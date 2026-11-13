@@ -17,7 +17,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../cli/lib/cluster/cluster-to-toml.mjs";
-import { lowerChannelGrants } from "../../cli/lib/cluster/connections.mjs";
+import { lowerBridgedConnections, lowerChannelGrants } from "../../cli/lib/cluster/connections.mjs";
 import { parsePlanArgs, planFromToml } from "../../cli/commands/runtime-plan.mjs";
 import { tableAdmits } from "./fixtures/platform-admits-table.mjs";
 
@@ -533,4 +533,79 @@ test("N4: cluster-to-toml drops only empty scalars from port/connection rows, ne
     appProtocol: "art.tcp", from: "a", name: "c",
     targets: [{ bundle: "b", env: "local", extra: { k: 1 }, port: "p" }],
   });
+});
+
+// ── bridged edge: microvm → kubernetes (cloister-55424e) ─────────────────
+
+const kPlace = (kind) => [{ env: "local", kind, manifest: kind === "kubernetes" ? "db.yaml" : "" }];
+function bridgeBundles(targetKind = "kubernetes") {
+  return [
+    { name: "app", kind: "external", executionMode: "microvm", ports: [], placements: [] },
+    { name: "db", kind: "external", executionMode: targetKind === "microvm" ? "microvm" : "", placements: kPlace(targetKind),
+      ports: [{ name: "sql", port: 3306, appProtocol: "art.http", expose: "cluster" }] },
+  ];
+}
+const bridgeConn = (name = "app-db") => ({
+  from: "app", name, appProtocol: "art.http", minStrength: "",
+  targets: [{ env: "local", bundle: "db", port: "sql" }],
+});
+const bridgeOpts = (over = {}) => ({ bundle: "app", env: "local", channelDir: CH, hostPort: () => 30306, ...over });
+
+test("lowerBridgedConnections: exact entry, appProtocol is art.tcp whatever the cluster declares", () => {
+  const seen = [];
+  const out = lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ hostPort: (b, p) => { seen.push([b, p]); return 30306; } }));
+  assert.deepEqual(out, [{
+    name: "app-db",
+    appProtocol: "art.tcp",
+    endpoint: { unix: `${CH}/db.sql.sock` },
+    target: { tcp: { host: "127.0.0.1", port: 30306 } },
+  }]);
+  assert.deepEqual(seen, [["db", "sql"]]);
+});
+
+test("lowerBridgedConnections: no bridged edge returns [] and never asks for a host port", () => {
+  const never = () => assert.fail("hostPort must not be called");
+  assert.deepEqual(lowerBridgedConnections(bridgeBundles("microvm"), [bridgeConn()], bridgeOpts({ hostPort: never })), []);
+  assert.deepEqual(lowerBridgedConnections(bridgeBundles(), [], bridgeOpts({ hostPort: never })), []);
+});
+
+const bridgedRefusals = [
+  ["a connection name that is not a DNS label", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn("App_Db")], bridgeOpts()), /connection "App_Db" \(from "app"\).*DNS label.*contains "A"/],
+  ["an endpoint path over the limit", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ channelDir: `/${"x".repeat(100)}` })), /connection "app-db" \(from "app"\): endpoint path is \d+ bytes, over the 103-byte limit/],
+  ["a path with a non-printable character", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ channelDir: "/tmp/é" })), /endpoint path contains a character outside printable ASCII/],
+  ["a path with a double quote", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ channelDir: '/tmp/a"b' })), /endpoint path contains "\\""/],
+  ["a path with a backslash", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ channelDir: "/tmp/a\\b" })), /endpoint path contains "\\\\"/],
+  ["a host port of 0", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ hostPort: () => 0 })), /host port for "db.sql" must be an integer 1-65535 \(got 0\)/],
+  ["a host port over 65535", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ hostPort: () => 65536 })), /1-65535 \(got 65536\)/],
+  ["a non-integer host port", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn()], bridgeOpts({ hostPort: () => "30306" })), /1-65535 \(got "30306"\)/],
+  ["two connections with the same name", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn(), bridgeConn()], bridgeOpts()), /two bridged connections from "app" are named "app-db"/],
+  ["two connections sharing an endpoint path", () => lowerBridgedConnections(bridgeBundles(), [bridgeConn("a"), bridgeConn("b")], bridgeOpts()), /connection "b" \(from "app"\): two bridged connections from "app" share the endpoint path/],
+];
+for (const [label, run, re] of bridgedRefusals) {
+  test(`lowerBridgedConnections refuses ${label}`, () => assert.throws(run, re));
+}
+
+test("lowerChannelGrants: a kubernetes target yields a connect grant with the declared guestPort", () => {
+  assert.deepEqual(
+    lowerChannelGrants(bridgeBundles(), [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
+    [{ path: `${CH}/db.sql.sock`, guestPort: 3306 }],
+  );
+});
+
+test("lowerChannelGrants still refuses kubernetes → microvm and a cloudRun target", () => {
+  const reverse = [
+    { name: "app", kind: "external", executionMode: "", ports: [], placements: kPlace("kubernetes") },
+    { name: "db", kind: "external", executionMode: "microvm", placements: [],
+      ports: [{ name: "sql", port: 3306, appProtocol: "art.http", expose: "cluster" }] },
+  ];
+  assert.throws(
+    () => lowerChannelGrants(reverse, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
+    /bundle "app" is placed "kubernetes"/,
+  );
+  const cloud = bridgeBundles();
+  cloud[1].placements = kPlace("cloudRun");
+  assert.throws(
+    () => lowerChannelGrants(cloud, [bridgeConn()], { bundle: "app", env: "local", channelDir: CH }),
+    /"db" is placed "cloudRun", which is not lowered yet/,
+  );
 });

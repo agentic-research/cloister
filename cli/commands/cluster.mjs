@@ -131,14 +131,16 @@ export function clusterComposePath(dir) {
  */
 export async function emitK8sDir({ root, env, out }) {
   const { parseTomlToCluster, checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
-  const { emitK8s } = await import("../lib/cluster/emit-k8s.mjs");
+  const { emitK8s, bridgedEdges } = await import("../lib/cluster/emit-k8s.mjs");
   const cluster = await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8"));
-  const files = emitK8s({
+  const lowering = {
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections ?? [],
     env,
     readManifest: (path) => readFileSync(resolve(root, path), "utf8"),
-  });
+  };
+  const files = emitK8s(lowering);
+  const bridged = bridgedEdges(lowering);
   if (files.length === 0) {
     throw new ClusterUsageError(`no bundle is placed "kubernetes" for env "${env}"`);
   }
@@ -162,6 +164,7 @@ export async function emitK8sDir({ root, env, out }) {
     writeFileSync(dest, f.content);
   }
   return {
+    bridged,
     files: files.map((f) => f.path),
     bundles: [...new Set(files.map((f) => f.path.split("/")[0]))],
   };
@@ -236,6 +239,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       const written = await emitK8sDir({ root: selectedRoot, env: args.env ?? "local", out: resolve(process.cwd(), outDir) });
       for (const f of written.files) log(`cloister cluster k8s: wrote ${join(outDir, f)}`);
       for (const b of written.bundles) log(`  kubectl apply -n ${b} -f ${join(outDir, b)}`);
+      for (const e of written.bridged) {
+        log(
+          `cloister cluster k8s: bridged: ${e.from} → ${e.to}.${e.port} through host 127.0.0.1:${e.hostPort} ` +
+            `(node port ${e.hostPort}; reachable by any local user or process on this host). ` +
+            `The cluster must publish that node port on host loopback, e.g. kind extraPortMappings ` +
+            `containerPort ${e.hostPort} hostPort ${e.hostPort} listenAddress 127.0.0.1.`,
+        );
+      }
       return 0;
     } catch (error) {
       errLog(`cloister cluster k8s: ${error.message}`);

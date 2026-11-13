@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-11 — A microvm → kubernetes edge is lowered (not yet run) (`cloister-55424e`)
+
+- **Both halves are emitted.** `cloister runtime plan` adds a top-level
+  `connections` array (`cloister/connections/v1`, for LLO's broker) beside the
+  matching §6 connect grant, which names the same socket path. `cloister cluster k8s`
+  emits a `cloister-bridge-*` NetworkPolicy on the target, with no `from`
+  clause, and prints each bridged edge with its host port.
+- **The host port is the operator's.** It is the `nodePort` of the target's
+  Service, read from the manifest; cloister does not choose it and adds no
+  `cluster.toml` field. A missing or ClusterIP Service is refused by name.
+- **The declared appProtocol is not enforced on a bridged edge.** The broker
+  relays bytes, so every entry says `art.tcp` whatever the connection declares.
+- **The kubernetes end is not capability-strength.** The node port is reachable
+  by any local user or process on the host, so the edge's strength stays `policy`.
+- **`cluster up` refuses the edge** by connection name until LLO's broker ships
+  (`ley-line-open-5308b7`, `cloister-f40a86`); nothing is started.
+- Every other cross-placement edge (kubernetes → microvm, anything touching
+  workerd or cloudRun) is still refused. Plans without a bridged edge are
+  byte-identical to before.
+
 ### 2026-11 — Platform admission is answered by LLO, not mirrored (`cloister-b94b14`)
 
 - **New host-runtime verb.** `cloister-host-runtime platform-admits --platform <p> <candidate>...`

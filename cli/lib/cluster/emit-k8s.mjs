@@ -59,6 +59,18 @@ function isLabelMap(v) {
     && Object.values(v).every((x) => typeof x === "string");
 }
 
+/** The bundle's one Service, or a refusal by name. */
+function singleService(objects, ns, label) {
+  const services = objects.filter((o) => o.kind === "Service");
+  if (services.length !== 1) {
+    throw new Error(
+      `${label}: bundle "${ns}" must declare exactly one Service (found ${services.length}); ` +
+        `its selector is what the NetworkPolicies select`,
+    );
+  }
+  return services[0];
+}
+
 /**
  * Check one kubernetes-placed bundle's manifest against its declarations, and
  * return what the overlay needs: whether it declares its own Namespace, the
@@ -67,7 +79,6 @@ function isLabelMap(v) {
 export function inspectManifest(bundle, objects, label) {
   const ns = bundle.name;
   let declaresNamespace = false;
-  const services = [];
   for (const obj of objects) {
     const name = obj.metadata?.name ?? "<unnamed>";
     if (obj.kind === "Namespace") {
@@ -87,16 +98,9 @@ export function inspectManifest(bundle, objects, label) {
           `objects must be in namespace "${ns}" or declare none`,
       );
     }
-    if (obj.kind === "Service") services.push(obj);
   }
 
-  if (services.length !== 1) {
-    throw new Error(
-      `${label}: bundle "${ns}" must declare exactly one Service (found ${services.length}); ` +
-        `its selector is what the NetworkPolicies select`,
-    );
-  }
-  const svc = services[0];
+  const svc = singleService(objects, ns, label);
   const svcName = svc.metadata?.name ?? "<unnamed>";
   const selector = svc.spec?.selector;
   if (!isLabelMap(selector)) {
@@ -134,6 +138,59 @@ export function inspectManifest(bundle, objects, label) {
     podPorts.set(p.name, sp.targetPort ?? sp.port);
   }
   return { declaresNamespace, selector, podPorts };
+}
+
+/**
+ * The host port a microvm → kubernetes edge dials: the `nodePort` of the
+ * bundle's Service port `portName`. Cloister reads it from the operator's
+ * manifest; it does not choose it.
+ */
+export function publishedHostPort(bundle, objects, label, portName) {
+  const svc = singleService(objects, bundle.name, label);
+  const svcName = svc.metadata?.name ?? "<unnamed>";
+  const where = `${label}: Service "${svcName}" port "${portName}"`;
+  const sp = (Array.isArray(svc.spec?.ports) ? svc.spec.ports : []).find((x) => x?.name === portName);
+  if (!sp) throw new Error(`${where} is missing — a microvm bundle dials "${bundle.name}.${portName}"`);
+  const type = svc.spec?.type;
+  if (type !== "NodePort" && type !== "LoadBalancer") {
+    throw new Error(
+      `${where}: Service type is ${JSON.stringify(type ?? "ClusterIP")}; an edge from a microvm needs ` +
+        `the port published on the host. Cloister reads the port from the operator's manifest and does ` +
+        `not choose it: set \`type: NodePort\` with a \`nodePort\` on that Service port.`,
+    );
+  }
+  const np = sp.nodePort;
+  if (np === undefined || np === null) {
+    throw new Error(
+      `${where} has no nodePort; an edge from a microvm needs the port published on the host. ` +
+        `Cloister reads the port from the operator's manifest and does not choose it: set ` +
+        `\`type: NodePort\` with a \`nodePort\` on that Service port.`,
+    );
+  }
+  if (!Number.isInteger(np) || np < 1 || np > 65535) {
+    throw new Error(`${where} has nodePort ${JSON.stringify(np)}, which is not an integer 1-65535`);
+  }
+  return np;
+}
+
+function allowBridge(conn, target, podPort) {
+  return {
+    apiVersion: "networking.k8s.io/v1",
+    kind: "NetworkPolicy",
+    metadata: {
+      name: `cloister-bridge-${conn.from}-${conn.name}`,
+      namespace: target.name,
+      labels: { ...MANAGED_BY },
+      annotations: { "cloister.art/bridged-from": conn.from, "cloister.art/connection": conn.name },
+    },
+    spec: {
+      podSelector: { matchLabels: { ...target.selector } },
+      policyTypes: ["Ingress"],
+      // No `from`: traffic arrives through the node port, so there is no
+      // in-cluster source to select.
+      ingress: [{ ports: [{ protocol: "TCP", port: podPort }] }],
+    },
+  };
 }
 
 function namespaceObject(ns) {
@@ -213,6 +270,7 @@ export function emitK8s({ bundles, connections, env, readManifest }) {
     }
     const toKind = placementFor(bundles.find((b) => b.name === target.bundle), env);
     if (fromKind !== "kubernetes" && toKind !== "kubernetes") continue;
+    if (fromKind === "microvm" && toKind === "kubernetes") continue; // bridged edge
     if (fromKind !== toKind) refuseCrossPlacement(c, c.from, fromKind, target.bundle, toKind, env);
   }
 
@@ -240,10 +298,39 @@ export function emitK8s({ bundles, connections, env, readManifest }) {
       const t = c.targets.find((x) => x.env === env);
       if (!t || t.bundle !== b.name) continue;
       const source = inspected.get(c.from);
-      if (!source) continue; // not kubernetes-placed; refused above if it touched this bundle
+      if (!source) {
+        // A microvm source is a bridged edge (refused above for any other kind).
+        if (placementFor(bundles.find((x) => x.name === c.from), env) === "microvm") {
+          policies.push(allowBridge(c, info, info.podPorts.get(t.port)));
+        }
+        continue;
+      }
       policies.push(allowEdge(c, source, info, info.podPorts.get(t.port)));
     }
     files.push({ path: `${b.name}/20-networkpolicy.yaml`, content: yamlDocs(policies) });
   }
   return files;
+}
+
+/**
+ * The bridged edges `emitK8s` lowered: one per connection from a microvm bundle
+ * to a kubernetes bundle in `env`, with the host port read from the target's
+ * Service (cloister-55424e).
+ *
+ * @returns {Array<{connection: string, from: string, to: string, port: string, hostPort: number}>}
+ */
+export function bridgedEdges({ bundles, connections, env, readManifest }) {
+  const out = [];
+  for (const c of connections) {
+    const t = c.targets.find((x) => x.env === env);
+    if (!t) continue;
+    const from = bundles.find((b) => b.name === c.from);
+    const to = bundles.find((b) => b.name === t.bundle);
+    if (placementFor(from, env) !== "microvm" || placementFor(to, env) !== "kubernetes") continue;
+    const path = placementManifest(to, env);
+    const label = `bundle "${to.name}" manifest ${path}`;
+    const hostPort = publishedHostPort(to, parseManifest(readManifest(path), label), label, t.port);
+    out.push({ connection: c.name, from: c.from, to: to.name, port: t.port, hostPort });
+  }
+  return out;
 }

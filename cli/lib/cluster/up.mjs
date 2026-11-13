@@ -187,6 +187,9 @@ export async function clusterUp({ root, env, deps = {} }) {
   // Which recorded rows that platform admits: LLO's rule, via the host runtime
   // (cloister-b94b14).
   const platformAdmits = deps.platformAdmits ?? ((p, c) => queryPlatformAdmits(p, c, { env: procEnv }));
+  // Manifest paths are cluster-dir relative; a bridged edge reads its target's
+  // Service from one (cloister-55424e).
+  const readManifest = deps.readManifest ?? ((path) => readFileSync(resolve(absRoot, path), "utf8"));
 
   // ── stop control ─────────────────────────────────────────────────────────
   const runs = [];
@@ -262,8 +265,23 @@ export async function clusterUp({ root, env, deps = {} }) {
     edgeListeners = await (deps.openEdge ?? openEdgeListeners)(edgePorts(cluster, order, channelDir), { errLog });
     const plans = order.map((name) => {
       const opts = parsePlanArgs([name, "--workspace", absRoot, "--env", env, "--channel-dir", channelDir]);
-      return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits });
+      return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits, readManifest });
     });
+    // A bridged edge needs LLO's connection broker to run. Refused before
+    // anything starts, by connection name (the edge listeners reserved above
+    // are closed by the finally block).
+    const bridged = plans.flatMap((plan) => (plan.connections ?? []).map((c) => ({ ...c, bundle: plan.bundle })));
+    if (bridged.length > 0) {
+      for (const c of bridged) {
+        errLog(
+          `cloister cluster up: connection "${c.name}" (from "${c.bundle}") is bridged to a kubernetes bundle; ` +
+            `running it needs LLO's connection broker, which the installed LLO does not have ` +
+            `(ley-line-open-5308b7, cloister-f40a86). \`cloister runtime plan\` and \`cloister cluster k8s\` ` +
+            `already lower it. Nothing was started.`,
+        );
+      }
+      return 1;
+    }
     for (const plan of plans) {
       for (const p of bindPaths(plan)) {
         if (Buffer.byteLength(p) > MAX_UNIX_SOCKET_PATH) throw new Error(`channel socket path over ${MAX_UNIX_SOCKET_PATH} bytes: ${p}`);

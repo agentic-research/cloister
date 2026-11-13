@@ -428,10 +428,10 @@ export function refuseNonMicrovm(label, kind, env) {
 }
 
 /**
- * Refuse an edge whose two ends are placed differently. Such an edge is legal
- * in the graph — it is how constructed and forwarded tiers meet — but no
- * emitter joins two placements directly: that is LLO's broker
- * (ley-line-open-e2c5ce), which does not exist yet.
+ * Refuse an edge this lowering does not join. The one cross-placement edge that
+ * IS lowered is a microvm bundle dialling a kubernetes bundle (a bridged edge,
+ * cloister-55424e); everything else is refused here: kubernetes → microvm, and
+ * any edge touching a `workerd` / `cloudRun` bundle.
  */
 export function refuseCrossPlacement(c, fromName, fromKind, toName, toKind, env) {
   for (const [end, kind] of [[fromName, fromKind], [toName, toKind]]) {
@@ -444,8 +444,8 @@ export function refuseCrossPlacement(c, fromName, fromKind, toName, toKind, env)
   }
   throw new Error(
     `connection "${c.name}" (from "${fromName}") env "${env}" joins "${fromName}" ` +
-      `(${fromKind}) to "${toName}" (${toKind}): an edge across placements needs ` +
-      `LLO's broker (ley-line-open-e2c5ce), which no emitter lowers yet`,
+      `(${fromKind}) to "${toName}" (${toKind}): only a microvm bundle dialing a ` +
+      `kubernetes bundle is lowered across placements (cloister-55424e)`,
   );
 }
 
@@ -506,12 +506,14 @@ export function lowerChannelGrants(bundles, connections, options) {
     }
     const tb = bundles.find((b) => b.name === target.bundle);
     const targetKind = placementFor(tb, env);
-    if (targetKind !== "microvm") {
-      // The other end would never bind the socket: a non-microvm target is a
-      // different placement, and constructed ↔ other joins go through LLO's
-      // broker (ADR-0070 §4), which this lowering does not emit.
+    if (targetKind !== "microvm" && targetKind !== "kubernetes") {
+      // The other end would never bind the socket: any other placement is not
+      // joined by this lowering (ADR-0070 §4).
       refuseCrossPlacement(c, name, "microvm", target.bundle, targetKind, env);
     }
+    // A kubernetes target's socket is served by LLO's broker from the bundle's
+    // connections document (cloister-55424e), so the grant is the same
+    // connect grant a microvm peer gets.
     const port = tb.ports.find((p) => p.name === target.port);
     grants.push({ path: channelSocketPath(channelDir, target.bundle, port.name), guestPort: port.port });
   }
@@ -540,4 +542,76 @@ export function lowerChannelGrants(bundles, connections, options) {
     }
   }
   return grants;
+}
+
+/** Printable ASCII with no `"` or `\`: the connections/v1 string alphabet. */
+function connectionsStringProblem(v) {
+  for (const ch of v) {
+    const code = ch.codePointAt(0);
+    if (code < 0x20 || code > 0x7e) return `contains a character outside printable ASCII (${JSON.stringify(ch)})`;
+    if (ch === '"' || ch === "\\") return `contains ${JSON.stringify(ch)}`;
+  }
+  return null;
+}
+
+/**
+ * Lower bundle `options.bundle`'s outbound connections to kubernetes-placed
+ * bundles into `cloister/connections/v1` entries (cloister-55424e), the input
+ * of LLO's connection broker. The broker listens on each entry's unix socket
+ * and dials `127.0.0.1:<hostPort>`; `appProtocol` is always `art.tcp` because
+ * it copies bytes and delivers no protocol.
+ *
+ * `options.hostPort(targetBundle, portName)` supplies the published host port
+ * and is not called when there is no bridged connection.
+ *
+ * @param {Array} bundles normalized bundles
+ * @param {Array} connections normalized connections
+ * @param {{bundle: string, env: string, channelDir: string, hostPort: Function}} options
+ */
+export function lowerBridgedConnections(bundles, connections, options) {
+  const { bundle: name, env, channelDir, hostPort } = options;
+  const self = bundles.find((b) => b.name === name);
+  if (placementFor(self, env) !== "microvm") return [];
+  const entries = [];
+  const names = new Set();
+  const paths = new Set();
+  for (const c of connections.filter((x) => x.from === name)) {
+    const target = c.targets.find((t) => t.env === env);
+    if (!target) continue;
+    const tb = bundles.find((b) => b.name === target.bundle);
+    if (placementFor(tb, env) !== "kubernetes") continue;
+    const where = `connection "${c.name}" (from "${name}")`;
+    const nameProblem = dnsLabelProblem(c.name);
+    if (nameProblem) {
+      throw new Error(`${where}: a bridged connection's name must be a DNS label (it names a broker entry) but it ${nameProblem}`);
+    }
+    const port = (tb.ports ?? []).find((p) => p.name === target.port);
+    if (!port) throw new Error(`${where}: bundle "${target.bundle}" declares no port named "${target.port}"`);
+    const path = channelSocketPath(channelDir, target.bundle, port.name);
+    if (Buffer.byteLength(path) > MAX_UNIX_SOCKET_PATH) {
+      throw new Error(
+        `${where}: endpoint path is ${Buffer.byteLength(path)} bytes, over the ` +
+          `${MAX_UNIX_SOCKET_PATH}-byte limit: ${path} — use a shorter --channel-dir`,
+      );
+    }
+    const pathProblem = connectionsStringProblem(path);
+    if (pathProblem) throw new Error(`${where}: endpoint path ${pathProblem}: ${JSON.stringify(path)}`);
+    if (names.has(c.name)) throw new Error(`${where}: two bridged connections from "${name}" are named "${c.name}"`);
+    if (paths.has(path)) {
+      throw new Error(`${where}: two bridged connections from "${name}" share the endpoint path ${path}`);
+    }
+    const hp = hostPort(target.bundle, port.name);
+    if (!Number.isInteger(hp) || hp < 1 || hp > 65535) {
+      throw new Error(`${where}: host port for "${target.bundle}.${port.name}" must be an integer 1-65535 (got ${JSON.stringify(hp)})`);
+    }
+    names.add(c.name);
+    paths.add(path);
+    entries.push({
+      name: c.name,
+      appProtocol: "art.tcp",
+      endpoint: { unix: path },
+      target: { tcp: { host: "127.0.0.1", port: hp } },
+    });
+  }
+  return entries;
 }
