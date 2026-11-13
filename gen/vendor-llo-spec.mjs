@@ -80,6 +80,18 @@ export const LLO_SPECS = Object.freeze([
       "test-vectors/reserved-response-headers.json",
     ],
   },
+  {
+    // The document a bridged edge is built into (cloister-55424e). The
+    // BLAKE3-256 pins are LLO's own, which the Rust vector test checks.
+    spec: "connections/v1",
+    into: "test/fixtures/llo-connections-v1",
+    files: [
+      "CONNECTIONS_DIGESTS.blake3",
+      "test-vectors/connections-canonical.json",
+      "test-vectors/connections-cases.json",
+      "test-vectors/connections-multi.json",
+    ],
+  },
 ]);
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");

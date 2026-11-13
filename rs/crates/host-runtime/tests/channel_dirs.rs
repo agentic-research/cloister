@@ -37,6 +37,7 @@ fn plan(grants: Vec<(&Path, &str)>) -> LaunchPlan {
         control_socket: "/tmp/control.sock".into(),
         environment: Vec::new(),
         workspace_access: String::new(),
+        connections: Vec::new(),
     }
 }
 

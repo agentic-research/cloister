@@ -121,6 +121,11 @@ fn run() -> Result<()> {
                 "valid: bundle={} mode={} artifact={}@{}",
                 plan.bundle, plan.mode, plan.artifact.image, plan.artifact.digest
             );
+            #[cfg(feature = "llo-execution")]
+            if let Some(document) = cloister_host_runtime::execution::connections_document(&plan)? {
+                println!("connectionsDigest blake3-256:{}", document.digest_hex());
+                println!("connections {}", document.connections().len());
+            }
             Ok(())
         }
         "run" => {

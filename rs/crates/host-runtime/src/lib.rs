@@ -180,6 +180,41 @@ pub struct LaunchPlan {
     /// declared, so a plan for a bundle that declares none is unchanged.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub workspace_access: String,
+    /// Bridged edges (cloister/connections/v1): each names a channel socket
+    /// the workload dials and the TCP target the host reaches on its behalf.
+    /// Validated here; the document is built in `execution`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connections: Vec<PlanConnection>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PlanConnection {
+    pub name: String,
+    pub app_protocol: String,
+    pub endpoint: PlanEndpoint,
+    pub target: PlanTarget,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PlanEndpoint {
+    pub unix: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PlanTarget {
+    pub tcp: PlanTcpTarget,
+}
+
+/// `port` is `u32` so an out-of-range number is refused by connection name
+/// instead of failing to deserialize anonymously.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PlanTcpTarget {
+    pub host: String,
+    pub port: u32,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -351,6 +386,39 @@ impl LaunchPlan {
                 "confinement unixSocket guestPort {} is presented by two grants",
                 pair[0]
             )));
+        }
+        for connection in &self.connections {
+            let name = &connection.name;
+            if connection.app_protocol != "art.tcp" {
+                return Err(RuntimeError::InvalidPlan(format!(
+                    "connection {name:?}: appProtocol must be \"art.tcp\", got {:?}",
+                    connection.app_protocol
+                )));
+            }
+            let port = connection.target.tcp.port;
+            if !(1..=65535).contains(&port) {
+                return Err(RuntimeError::InvalidPlan(format!(
+                    "connection {name:?}: target port {port} must be 1-65535"
+                )));
+            }
+            let path = &connection.endpoint.unix;
+            let grants = || {
+                self.confinement
+                    .unix_socket
+                    .allow
+                    .iter()
+                    .filter(move |entry| &entry.path == path)
+            };
+            if grants().any(|entry| entry.mode == "bind" || entry.mode == "connect-bind") {
+                return Err(RuntimeError::InvalidPlan(format!(
+                    "connection {name:?}: endpoint {path} is granted bind in confinement.unixSocket.allow; a bridged endpoint is connect-only"
+                )));
+            }
+            if !grants().any(|entry| entry.mode.is_empty() || entry.mode == "connect") {
+                return Err(RuntimeError::InvalidPlan(format!(
+                    "connection {name:?}: endpoint {path} has no connect grant in confinement.unixSocket.allow"
+                )));
+            }
         }
         Ok(())
     }
