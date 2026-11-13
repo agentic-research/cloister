@@ -198,14 +198,18 @@ export class LockedRefusal extends Error {
 
 export async function emitK8sDir({ root, env, out, locked = false }) {
   const { parseTomlToCluster, checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
-  const { lowerK8s } = await import("../lib/cluster/emit-k8s.mjs");
+  const { lowerK8s, bridgedEdges } = await import("../lib/cluster/emit-k8s.mjs");
   const cluster = await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8"));
-  const { files, applies, checked, references, unreferenced, unread, images: manifests } = lowerK8s({
+  const lowering = {
     bundles: cluster.bundles.map(checkableBundle),
     connections: cluster.connections ?? [],
     env,
     readManifest: (path) => readFileSync(resolve(root, path), "utf8"),
-  });
+  };
+  const { files, applies, checked, references, unreferenced, unread, images: manifests } = lowerK8s(lowering);
+  // A microvm bundle's connection into a kubernetes bundle, dialled at the
+  // target Service's node port through LLO's broker (cloister-55424e).
+  const bridged = bridgedEdges(lowering);
   if (locked) {
     // Before anything is written: a locked lowering applies only pinned images (ADR-0083 §5).
     const { lockedManifestProblems } = await import("../lib/cluster/emit-k8s.mjs");
@@ -243,6 +247,7 @@ export async function emitK8sDir({ root, env, out, locked = false }) {
   const { secretBorne } = await import("../lib/cluster/connections.mjs");
   const inSecret = secretBorne(cluster.bundles);
   return {
+    bridged,
     files: files.map((f) => f.path),
     applies,
     checked,
@@ -388,6 +393,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         } else {
           log(`cloister cluster k8s: connection "${c.name}" from "${c.from}" to "${c.to}": no env, args or command value names it`);
         }
+      }
+      for (const e of written.bridged) {
+        log(
+          `cloister cluster k8s: bridged: ${e.from} → ${e.to}.${e.port} through host 127.0.0.1:${e.hostPort} ` +
+            `(node port ${e.hostPort}; reachable by any local user or process on this host). ` +
+            `The cluster must publish that node port on host loopback, e.g. kind extraPortMappings ` +
+            `containerPort ${e.hostPort} hostPort ${e.hostPort} listenAddress 127.0.0.1.`,
+        );
       }
       return 0;
     } catch (error) {
