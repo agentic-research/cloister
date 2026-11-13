@@ -45,7 +45,7 @@ pub fn connections_document(
             .filter(|ip| ip.to_string() == *text)
             .ok_or_else(|| {
                 RuntimeError::InvalidPlan(format!(
-                    "connection {:?}: target host {text} is not a canonical IP literal",
+                    "connection {:?}: target host {text:?} is not a canonical IP literal",
                     c.name
                 ))
             })?;
