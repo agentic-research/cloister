@@ -615,6 +615,7 @@ dependencies = [
  "anyhow",
  "leyline-fs",
  "leyline-runtime",
+ "leyline-schema-spec",
  "libc",
  "parking_lot",
  "serde",

@@ -150,6 +150,7 @@ fn plan() -> LaunchPlan {
         workspace: "/tmp/workspace".into(),
         control_socket: "/tmp/control.sock".into(),
         environment: Vec::new(),
+        connections: Vec::new(),
     }
 }
 
@@ -860,4 +861,59 @@ fn a_request_carrying_environment_passes_llos_own_validation() {
         !text.contains("InvalidSpec") && !text.contains("environment"),
         "LLO refused cloister's environment before reaching the worker: {text}"
     );
+}
+
+// ── connections (cloister/connections/v1) ──────────────────────────────────
+
+fn plan_with_connection(host: &str) -> LaunchPlan {
+    let mut p = plan_with_channel("");
+    p.connections = vec![cloister_host_runtime::PlanConnection {
+        name: "orders-db".into(),
+        app_protocol: "art.tcp".into(),
+        endpoint: cloister_host_runtime::PlanEndpoint {
+            unix: "/run/cloister/alpha/edge.sock".into(),
+        },
+        target: cloister_host_runtime::PlanTarget {
+            tcp: cloister_host_runtime::PlanTcpTarget {
+                host: host.into(),
+                port: 30306,
+            },
+        },
+    }];
+    p
+}
+
+#[test]
+fn a_plan_with_connections_is_refused_before_anything_starts() {
+    let recorder = Arc::new(RecordingBackend::default());
+    let backend = Arc::new(LeylineExecutionBackend::new(
+        Arc::clone(&recorder),
+        deployment(),
+    ));
+    let error = HostRuntime::new(None, Some(backend))
+        .launch(&plan_with_connection("127.0.0.1"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("orders-db"), "{error}");
+    assert!(error.contains("connectionsDigest blake3-256:"), "{error}");
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 0);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn connections_document_refuses_non_canonical_hosts_by_name() {
+    for host in ["localhost", "127.000.0.1"] {
+        let error =
+            cloister_host_runtime::execution::connections_document(&plan_with_connection(host))
+                .unwrap_err()
+                .to_string();
+        assert!(
+            error.contains("orders-db") && error.contains(host),
+            "{host}: {error}"
+        );
+        assert!(
+            error.contains("not a canonical IP literal"),
+            "{host}: {error}"
+        );
+    }
 }

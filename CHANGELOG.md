@@ -27,6 +27,14 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 - Every other cross-placement edge (kubernetes → microvm, anything touching
   workerd or cloudRun) is still refused. Plans without a bridged edge are
   byte-identical to before.
+- **The host runtime accepts `connections` in a plan.** It validates each
+  entry by name (appProtocol, port range, a connect grant for the endpoint and no
+  bind grant on it) and builds the document through LLO's `leyline-schema-spec`,
+  reproducing LLO's vendored vectors byte for byte.
+- **`validate` prints the `connectionsDigest`** and the connection count for a
+  plan that carries any; output for other plans is unchanged.
+- **`run` refuses such a plan by connection name** and starts nothing, until
+  LLO's broker reaches direct embedders (`ley-line-open-5308b7`, `cloister-f40a86`).
 
 ### 2026-11 — Platform admission is answered by LLO, not mirrored (`cloister-b94b14`)
 
