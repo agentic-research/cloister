@@ -53,7 +53,13 @@ function withUnwritableHome(fn) {
   // thing denied is then the decoy write, which is precisely the outer-sandbox
   // shape we are reproducing.
   const home = mkdtempSync(join(homedir(), ".cloister-ro-home-"));
+  // Both places nono keeps that state: `~/.nono`, and `$XDG_STATE_HOME/nono`
+  // (default `~/.local/state/nono`), where nono 0.82.0 writes its sessions
+  // (nono-cli src/state_paths.rs). With only the first, 0.82.0 could not
+  // start in the sealed home, and the suite failed for that reason
+  // (cloister-2eb5ff).
   mkdirSync(join(home, ".nono"), { recursive: true });
+  mkdirSync(join(home, ".local", "state", "nono"), { recursive: true });
   chmodSync(home, 0o555);
   try {
     return fn(home);

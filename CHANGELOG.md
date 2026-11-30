@@ -8,6 +8,24 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-11 — the nono isolation tests pass with nono 0.82.0 (cloister-2eb5ff)
+
+- With nono 0.82.0 installed, 10 of the 12 nono isolation tests failed, which
+  stopped every push that ran them. Two changes in nono's CLI caused it:
+  - nono no longer makes a program's own directory readable, and Homebrew's
+    and the Node version managers' trees left its default policy. The
+    confined node exited 127 before any assertion ran. The tests now grant,
+    read-only, the directory of node's executable and of each shared library
+    it loads, as the running node reports them (`process.report`). They
+    refuse to run if one of those directories holds `$HOME`, since the grant
+    would then make the decoy readable.
+  - nono now writes its state to `$XDG_STATE_HOME/nono` (default
+    `~/.local/state/nono`), not `~/.nono`. The test that seals `$HOME` to
+    reproduce an outer sandbox now keeps both writable, so only the decoy
+    write is denied.
+- The harness itself is unaffected: it confines through the nono library and
+  grants its binary's install tree explicitly.
+
 ### 2026-11 — ley-line-open 0.32.0
 
 - Every LLO channel moves to v0.32.0 (`c5a14f60`) in one step (`task llo:bump`):
