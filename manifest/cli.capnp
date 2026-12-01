@@ -140,9 +140,15 @@ struct DialRef $Traits.doc("A dial the inputs show.") {
   where   @4 :Text;
 }
 
+struct PlacementRef $Traits.doc("A bundle placed in the environment checked (--env), and the name it is looked for by there.") {
+  bundle @0 :Text;
+  env    @1 :Text;
+  name   @2 :Text $Traits.doc("Its placement row's name for that environment, or the bundle's own name when the row gives none.");
+}
+
 # Union variants carry no $Traits.doc: schema-bridge v0.30.0 maps no
 # annotation on a union variant. Their meanings are in the struct's doc.
-struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares).") {
+struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for).") {
   union {
     unchecked  @0 :Void;
     wire       @1 :WireRef;
@@ -152,6 +158,7 @@ struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unch
     exposure   @5 :ExposureRef;
     binding    @6 :BindingRef;
     dial       @7 :DialRef;
+    placement  @8 :PlacementRef;
   }
 }
 
@@ -214,9 +221,10 @@ struct Attribute {
 }
 
 struct AccessRow {
-  label     @0 :Text;
-  principal @1 :Text;
-  public    @2 :Bool $Traits.doc("True when the row admits anyone.");
+  label       @0 :Text;
+  principal   @1 :Text;
+  public      @2 :Bool $Traits.doc("True when the row admits anyone.");
+  conditional @3 :Bool $Traits.doc("True when the grant is made under a condition, which cloister does not evaluate: it holds only when the condition does.");
 }
 
 struct ReportResource $Traits.doc("A resource in a report section.") {
@@ -306,6 +314,26 @@ struct ConfigurationReference $Traits.doc("A resource the configuration wires in
   name     @2 :Text;
 }
 
+struct CheckoutFile $Traits.doc("A file the checkout supplied to `cloister inspect`.") {
+  file    @0 :Text $Traits.doc("The path, as cluster.toml or the flag names it.");
+  holds   @1 :Text $Traits.doc("'crd' or 'mapping'.");
+  from    @2 :Text $Traits.doc("Where it is named: 'cluster.toml', '--crd' or '--mapping'.");
+  env     @3 :Text $Traits.doc("The environment a CRD row is for. Empty means every environment.");
+  applies @4 :Bool $Traits.doc("Whether this run read it: a CRD row for another environment is not.");
+}
+
+struct CheckedKind $Traits.doc("A kind of object the checkout added or changed: the schema it was checked against, what that replaced, and the entry that read it.") {
+  kind     @0 :Text $Traits.doc("'<apiVersion> <kind>'.");
+  schema   @1 :Text $Traits.doc("The CRD file the kind was checked against, or the projection cloister ships.");
+  replaced @2 :Text $Traits.doc("The definition that schema replaced. Empty when it replaced none.");
+  entry    @3 :Text $Traits.doc("The mapping file whose entry read the kind, or 'cloister'.");
+}
+
+struct InspectCheckout $Traits.doc("What the checkout supplied ([inspect] in cluster.toml, --crd, --mapping), and what each file checked.") {
+  files @0 :List(CheckoutFile);
+  kinds @1 :List(CheckedKind);
+}
+
 struct InspectReport $Traits.doc("The output of `cloister inspect --json`.") {
   formatVersion             @0  :Text $Traits.doc("\"MAJOR.MINOR\". Refuse a major you do not know; ignore fields you do not know.");
   document                  @1  :TerraformDocument;
@@ -325,4 +353,5 @@ struct InspectReport $Traits.doc("The output of `cloister inspect --json`.") {
   unlisted                  @15 :List(UnlistedResource);
   findings                  @16 :List(Finding);
   skipped                   @17 :List(SkippedType);
+  checkout                  @18 :InspectCheckout $Traits.doc("What the checkout supplied, and what it checked. Empty lists when it supplied nothing.");
 }

@@ -14,9 +14,10 @@
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
-import { checkableBundle, placementName, portsFor, secretBorne } from "../cluster/connections.mjs";
+import { FORWARDED_KINDS, checkableBundle, environmentsOf, placementName, portsFor, secretBorne } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
-import { bindingTarget, isWorkloadBinding, mappedEntries, mappedType, resolveBinding, resolveRelations } from "./cloudflare.mjs";
+import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, resolveBinding, resolveRelations } from "./cloudflare.mjs";
+import { entryOf, rowAt, within } from "./facts.mjs";
 
 const SCRIPT = "cloudflare_workers_script";
 const WRANGLER = "wrangler_worker";
@@ -69,7 +70,7 @@ function hostOf(value) {
  * an edge is never guessed. A resource with no `standsFor` is itself.
  */
 function standsFor(fact, facts) {
-  const rule = mappedType(fact.type)?.report?.standsFor;
+  const rule = entryOf(fact)?.report?.standsFor;
   if (!rule) return fact;
   const selector = Object.entries(fact.attrs.maps?.[rule.selector] ?? {});
   if (selector.length === 0) return null;
@@ -102,7 +103,7 @@ function dialsOf(fact, entry, facts, kind, addressed) {
     const existing = out.find((d) => d.address === target.address);
     // The value itself is better evidence than the reference it was built from.
     if (existing) { if (existing.by === "configuration" && by === "address") Object.assign(existing, { by, where }); return; }
-    out.push({ address: target.address, to: target.name, section: mappedType(target.type)?.report?.section ?? "", by, where });
+    out.push({ address: target.address, to: target.name, section: entryOf(target)?.report?.section ?? "", by, where });
   };
   for (const dial of entry.report.dials ?? []) {
     for (const row of fact.attrs[dial.list] ?? []) {
@@ -123,7 +124,7 @@ function dialsOf(fact, entry, facts, kind, addressed) {
         const target = facts.find((f) => f.address === address);
         // Where in the block the reference is written, when the configuration says.
         const site = (fact.attrs.referenceSites?.[attr] ?? []).find((s) => s.address === address);
-        if (target && mappedType(target.type)?.report) add(target, "configuration", site?.where ?? attr);
+        if (target && entryOf(target)?.report) add(target, "configuration", site?.where ?? attr);
       }
     }
   }
@@ -144,31 +145,76 @@ function principalOf(fact, rule) {
  * provider's default when the mapping states one, and that is recorded, so a
  * draft can say the port was assumed and not read.
  */
+/**
+ * The one container a bundle is drafted from (ADR-0074, amendment of
+ * 2026-11-26). A bundle is one process, and a workload may run several
+ * containers. With one, it is that one. With several, it is the one the
+ * platform says serves, where it says (`serving`: Cloud Run and Knative let
+ * only that container have a port), and otherwise none: which container is
+ * the workload is not guessed, and two are never merged into one.
+ */
+function containerOf(fact, rule) {
+  const rows = fact.attrs[rule.list] ?? [];
+  const names = rows.map((row, i) => (typeof row.name === "string" && row.name !== "" ? row.name : `#${i + 1}`));
+  if (rows.length <= 1) return { chosen: rows[0] ?? null, names };
+  if (rule.serving !== undefined) {
+    const serving = rows.filter((row) => (fact.attrs[rule.serving] ?? []).some((inner) => within(rowAt(inner), rowAt(row))));
+    if (serving.length === 1) return { chosen: serving[0], names };
+  }
+  return { chosen: null, names, undetermined: true };
+}
+
 function bundleOf(fact, rule, facts, withRun, addressed) {
-  const image = rule.image ? (fact.attrs[rule.image.list] ?? []).map((row) => row[rule.image.value]).find((v) => typeof v === "string" && v !== "") ?? "" : "";
+  const container = rule.container ? containerOf(fact, rule.container) : { chosen: null, names: [] };
+  // What is read about a process is read from its container only.
+  const mine = (rows) => (container.chosen ? rows.filter((row) => within(rowAt(row), rowAt(container.chosen))) : rows);
+  const image = rule.image && container.chosen && typeof container.chosen[rule.image.value] === "string" ? container.chosen[rule.image.value] : "";
   const ports = [];
+  // A default stands in for what is absent, never for what the document
+  // withholds: a port that is there, unread, is not a port that is not there.
+  let portsWithheld = false;
   if (rule.ports) {
-    for (const row of fact.attrs[rule.ports.list] ?? []) {
+    portsWithheld = fact.attrs[`${rule.ports.list}Withheld`] === true;
+    for (const row of mine(fact.attrs[rule.ports.list] ?? [])) {
+      const hidden = row[WITHHELD_FIELDS] ?? [];
+      if (hidden.includes(rule.ports.port)) { portsWithheld = true; continue; }
       const port = row[rule.ports.port];
       if (!Number.isInteger(port)) continue;
-      // An unnamed port is served the provider's default way.
-      const wire = typeof row[rule.ports.name] === "string" && row[rule.ports.name] !== "" ? row[rule.ports.name] : rule.ports.default?.name ?? "";
+      // An unnamed port is served the provider's default way. One whose name
+      // is withheld is served a way these inputs do not show.
+      const nameWithheld = hidden.includes(rule.ports.name);
+      const stated = typeof row[rule.ports.name] === "string" && row[rule.ports.name] !== "";
+      const wire = stated ? row[rule.ports.name] : nameWithheld ? "" : rule.ports.default?.name ?? "";
       const appProtocol = Object.hasOwn(rule.wires ?? {}, wire) ? rule.wires[wire] : "";
       // Where a port's name is free text, a protocol read from it is a
       // convention, and the draft says it was not declared.
-      ports.push({ name: wire, port, appProtocol, assumed: false, byConvention: rule.ports.byConvention === true && appProtocol !== "" });
+      ports.push({
+        name: wire, port, appProtocol, assumed: false, byConvention: rule.ports.byConvention === true && appProtocol !== "",
+        ...(nameWithheld ? { nameWithheld: true } : {}),
+      });
     }
-    if (ports.length === 0 && rule.ports.default) {
+    if (ports.length === 0 && !portsWithheld && rule.ports.default) {
       const { name, port } = rule.ports.default;
       ports.push({ name, port, appProtocol: rule.wires[name], assumed: true });
     }
   }
-  const strings = (ref) => (ref ? (fact.attrs[ref.list] ?? []).flatMap((row) => row[ref.strings] ?? []) : []);
-  const bundle = { placement: rule.placement, runs: rule.runs ?? "service", image, ports, exposure: exposureOf(fact, rule.exposure) };
+  const strings = (ref) => (ref && container.chosen ? container.chosen[ref.strings] ?? [] : []);
+  const bundle = {
+    placement: rule.placement, runs: rule.runs ?? "service", image, ports, exposure: exposureOf(fact, rule.exposure),
+    // Every container the workload runs, and the one this bundle is (null
+    // when it runs several and nothing says which serves).
+    containers: container.names,
+    container: container.chosen ? container.names[(fact.attrs[rule.container.list] ?? []).indexOf(container.chosen)] : null,
+    ...(portsWithheld ? { portsWithheld: true } : {}),
+  };
   // What it is started with is read only when a caller is going to write a
   // manifest from it. The report never carries it: an argument or an env value
   // may hold an address or worse, and the report is printed.
-  if (withRun) bundle.run = { args: strings(rule.args), command: strings(rule.command), env: envOf(fact, rule.env, facts, addressed) };
+  if (withRun) {
+    bundle.run = { args: strings(rule.args), command: strings(rule.command), env: envOf(fact, rule.env, facts, addressed, mine) };
+    // Read from the values, a list the document withholds is missing here.
+    if (rule.env?.list !== undefined) bundle.run.envFromValues = true;
+  }
   return bundle;
 }
 
@@ -182,10 +228,13 @@ function bundleOf(fact, rule, facts, withRun, addressed) {
  */
 function exposureOf(fact, rule) {
   if (!rule) return null;
-  const value = fact.attrs[rule.attr];
+  // With a key, the setting is one entry of a map the entry reads (a label).
+  const value = rule.key === undefined ? fact.attrs[rule.attr] : fact.attrs.maps?.[rule.attr]?.[rule.key];
   const setting = typeof value === "string" ? value : "";
   const expose = rule.cluster.includes(setting) ? "cluster" : rule.edge.includes(setting) ? "edge" : "";
-  return { attr: rule.attr, setting, expose };
+  // A value the mapping leaves unsorted on purpose says why.
+  const why = Object.hasOwn(rule.unsorted ?? {}, setting) ? rule.unsorted[setting] : "";
+  return { attr: rule.key === undefined ? rule.attr : `${rule.attr}["${rule.key}"]`, setting, expose, ...(why ? { why } : {}) };
 }
 
 /**
@@ -214,15 +263,17 @@ function addressedBy(value, fact, facts, addressed) {
   const targets = addressed.get(url.hostname) ?? [];
   if (targets.length !== 1) return null;
   const target = standsFor(targets[0], facts);
-  if (!target || target.address === fact.address || !mappedType(target.type)?.report?.bundle) return null;
+  if (!target || target.address === fact.address || !entryOf(target)?.report?.bundle) return null;
   if (url.username || url.password) return null;
   const path = `${url.pathname === "/" && !value.endsWith("/") ? "" : url.pathname}${url.search}`;
   return { target, path };
 }
 
-function envOf(fact, rule, facts, addressed = new Map()) {
-  const rows = rule ? fact.attrs.configured?.[rule.configured] : undefined;
-  if (!rows) return null;
+function envOf(fact, rule, facts, addressed = new Map(), mine = (rows) => rows) {
+  if (rule?.list !== undefined) return valueEnvOf(fact, rule, facts, addressed, mine);
+  const configured = rule ? fact.attrs.configured?.[rule.configured] : undefined;
+  if (!configured) return null;
+  const rows = mine(configured);
   const out = [];
   for (const row of rows) {
     const name = row[rule.name]?.constant;
@@ -237,13 +288,13 @@ function envOf(fact, rule, facts, addressed = new Map()) {
       // it is written as a literal. It is still an address: different in
       // every placement, so it is carried as a binding and not as text.
       const dialled = addressedBy(String(value.constant), fact, facts, addressed);
-      if (dialled) out.push({ name, kind: "workload", to: dialled.target.name, section: mappedType(dialled.target.type).report.section, path: dialled.path });
+      if (dialled) out.push({ name, kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path });
       else out.push({ name, kind: "constant", value: String(value.constant) });
     } else if (value) {
       const targets = value.references.map((address) => facts.find((f) => f.address === address)).map((f) => (f ? standsFor(f, facts) : f));
-      const workloads = targets.filter((f) => f && mappedType(f.type)?.report?.bundle);
+      const workloads = targets.filter((f) => f && entryOf(f)?.report?.bundle);
       if (workloads.length === 1 && targets.length === 1 && value.unresolved.length === 0) {
-        out.push({ name, kind: "workload", to: workloads[0].name, section: mappedType(workloads[0].type).report.section });
+        out.push({ name, kind: "workload", to: workloads[0].name, section: entryOf(workloads[0]).report.section });
       } else {
         out.push({ name, kind: "unknown", from: [...value.references, ...value.unresolved] });
       }
@@ -254,20 +305,79 @@ function envOf(fact, rule, facts, addressed = new Map()) {
   return out;
 }
 
+/**
+ * Env rows read from the values, where the configuration has no rows to read:
+ * an object held whole is one expression (ADR-0073, amendment of 2026-11-23).
+ *
+ * A value here is what the document says will be applied. The configuration
+ * says what the object's expression takes from, but not which value took
+ * what. So a value is drafted as a constant only when the expression takes
+ * from nothing: every value in the object is then the source's own text.
+ * Otherwise, or when the document has no configuration for it (a state, a
+ * child module), the value is unknown, named with everything the expression
+ * takes from. A secret reference names a Secret, and a value that is one
+ * workload's whole address is that address: each is what it is, wherever
+ * the value came from.
+ */
+function valueEnvOf(fact, rule, facts, addressed, mine) {
+  const rows = fact.attrs[rule.list] && mine(fact.attrs[rule.list]);
+  if (!Array.isArray(rows)) return null;
+  const takenFrom = fact.attrs.takenFrom;
+  const asWritten = takenFrom !== undefined && takenFrom.references.length === 0 && takenFrom.unresolved.length === 0;
+  const from = takenFrom ? [...takenFrom.references, ...takenFrom.unresolved] : [];
+  const out = [];
+  for (const row of rows) {
+    const name = row[rule.name];
+    if (typeof name !== "string" || name === "") continue;
+    const secret = rule.secret ? row[rule.secret] : undefined;
+    const value = row[rule.value];
+    if (typeof secret === "string" && secret !== "") {
+      const version = rule.secretVersion ? row[rule.secretVersion] : undefined;
+      out.push({ name, kind: "secret", secret, version: typeof version === "string" ? version : "" });
+      continue;
+    }
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      const dialled = addressedBy(String(value), fact, facts, addressed);
+      if (dialled) {
+        out.push({ name, kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path });
+        continue;
+      }
+      if (asWritten) {
+        out.push({ name, kind: "constant", value: String(value) });
+        continue;
+      }
+      // There is a value, and where it came from is not written down.
+      out.push({ name, kind: "unknown", from, inObject: true });
+      continue;
+    }
+    out.push({ name, kind: "unknown", from: [] });
+  }
+  return out;
+}
+
 /** The report's declared sections. Exported for the draft, which reads the same resources. */
 export const sectionsOf = (facts, kind, options) => declaredSections(facts, kind, options);
 
-function declaredSections(facts, kind, { withRun = false } = {}) {
-  const byType = (type) => facts.filter((f) => f.type === type);
-  const entries = mappedEntries();
+/**
+ * `registry` is the mappings the facts were read with (importFacts returns
+ * it): its entries declare the sections, in their order, and each section
+ * holds the facts its entry read.
+ */
+function declaredSections(facts, kind, { withRun = false, registry = SHIPPED } = {}) {
+  const readBy = (entry) => facts.filter((f) => entryOf(f) === entry);
+  const entries = registry.mappedEntries();
   const sections = new Map();
   // host → the resources reached there, for every type that declares an address.
   const addressed = new Map();
-  for (const [type, entry] of entries) {
+  for (const [, entry] of entries) {
     if (!entry.report?.address && !entry.report?.hosts) continue;
-    for (const fact of byType(type)) {
+    for (const fact of readBy(entry)) {
       const hosts = [];
-      if (entry.report.address) hosts.push(hostOf(fact.attrs[entry.report.address]));
+      // One address attribute, or several; a list of strings is every URL it answers on.
+      for (const attr of [].concat(entry.report.address ?? [])) {
+        const value = fact.attrs[attr];
+        for (const one of Array.isArray(value) ? value : [value]) hosts.push(hostOf(one));
+      }
       // Names a resource answers to that are built, not stored: a cluster
       // DNS name is made of a Service's name and namespace.
       for (const template of entry.report.hosts ?? []) hosts.push(fillHost(template, fact));
@@ -278,19 +388,35 @@ function declaredSections(facts, kind, { withRun = false } = {}) {
     if (!entry.report) continue;
     const accessTypes = entries.filter(([, e]) => e.access && (e.relations ?? []).some((r) => r.toType === type));
     const labels = [...new Set(accessTypes.flatMap(([, e]) => Object.values(e.access.roles)))];
-    const resources = byType(type).map((fact) => {
+    const resources = readBy(entry).map((fact) => {
       const access = [];
-      for (const [accessType, { access: rule }] of accessTypes) {
-        for (const row of byType(accessType)) {
+      for (const [, accessEntry] of accessTypes) {
+        const rule = accessEntry.access;
+        for (const row of readBy(accessEntry)) {
           const role = row.attrs[rule.role];
-          const principal = row.attrs[rule.principal];
+          // A member row names one principal; a binding names a list of them.
+          const principals = rule.principals !== undefined ? row.attrs[rule.principals] ?? [] : [row.attrs[rule.principal]];
           // Own property only: the role comes from the document.
-          if (typeof role !== "string" || !Object.hasOwn(rule.roles, role) || !principal) continue;
+          if (typeof role !== "string" || !Object.hasOwn(rule.roles, role)) continue;
           if (!resolveRelations(row, facts, kind).some((r) => r.to?.address === fact.address)) continue;
           const label = rule.roles[role];
-          if (access.some((a) => a.label === label && a.principal === principal)) continue;
-          access.push({ label, principal, public: (rule.publicPrincipals ?? []).includes(principal) });
+          // A grant made under a condition holds only when the condition does,
+          // and cloister does not evaluate one. It is never evidence that the
+          // grant holds, and it is said to be conditional.
+          const conditional = rule.condition !== undefined && row.attrs.present?.[rule.condition] === true;
+          for (const principal of principals) {
+            if (typeof principal !== "string" || principal === "") continue;
+            if (access.some((a) => a.label === label && a.principal === principal && (a.conditional === true) === conditional)) continue;
+            access.push({ label, principal, public: (rule.publicPrincipals ?? []).includes(principal), ...(conditional ? { conditional: true } : {}) });
+          }
         }
+      }
+      // A setting that turns the check off grants the label to anyone the
+      // network lets through. The plan says so, so it is read as that, as a
+      // public member row would be (Cloud Run's invoker_iam_disabled).
+      const unchecked = entry.report.unchecked;
+      if (unchecked && fact.attrs[unchecked.attr] === true) {
+        access.push({ label: unchecked.label, principal: `anyone, since ${unchecked.attr} is true`, public: true });
       }
       return {
         name: fact.name,
@@ -308,7 +434,8 @@ function declaredSections(facts, kind, { withRun = false } = {}) {
         bundle: entry.report.bundle ? bundleOf(fact, entry.report.bundle, facts, withRun, addressed) : null,
         // A list the document marks sensitive is not read. Say so: "no edge
         // found" would otherwise read as "no edge".
-        withheld: (entry.lists ?? []).map((list) => list.path.split(".").pop()).filter((key) => fact.attrs[`${key}Withheld`] === true),
+        withheld: (entry.lists ?? []).map((list) => list.path.split(".").pop())
+          .filter((key) => fact.attrs[`${key}Withheld`] === true || (fact.attrs[key] ?? []).some((row) => (row[WITHHELD_FIELDS] ?? []).length > 0)),
       };
     });
     if (resources.length === 0) continue;
@@ -389,6 +516,31 @@ function compareConnections(sections, cluster, env) {
       reason: `${renamed.map((n) => `"${n}"`).join(", ")} ${renamed.length === 1 ? "goes" : "go"} by another name in some environment; pass --env <name> so resources are matched by it`,
     });
   }
+  // With --env, what cluster.toml places in that environment beside what the
+  // inputs hold. A name matches only exactly (ADR-0074 §4). Where the two
+  // named their workloads differently nothing joined: the workloads were
+  // listed as having no bundle, and the report found nothing to say (#389).
+  if (env !== undefined && cluster) {
+    if (!environmentsOf(cluster).has(env)) {
+      findings.push({
+        kind: "unknown",
+        unchecked: true,
+        reason: `cluster.toml places nothing in "${env}", so no workload in these inputs could be matched to a bundle. A bundle that runs there needs a "${env}" placement row, with name = "<what it is called there>" when that is not its own name`,
+      });
+    } else {
+      for (const b of cluster.bundles ?? []) {
+        const row = (checkableBundle(b).placements ?? []).find((p) => p.env === env);
+        // A constructed placement is built by cloister, so no input describes it.
+        if (!row || !FORWARDED_KINDS.includes(row.kind) || named(b.name).length) continue;
+        const name = row.name || b.name;
+        findings.push({
+          kind: "unknown",
+          placement: { bundle: b.name, env, name },
+          reason: `it is placed ${row.kind} in "${env}", and no resource in these inputs is named "${name}". If it goes by another name there, its "${env}" placement row says so: name = "<that name>"`,
+        });
+      }
+    }
+  }
   for (const connection of declared) {
     const sources = named(connection.from).filter((r) => r.dialer);
     const missing = sources.length === 0 ? connection.from : named(connection.to).length === 0 ? connection.to : null;
@@ -446,10 +598,13 @@ function compareConnections(sections, cluster, env) {
         const access = { from: connection.from, to: connection.to, name: connection.name, env: connection.env, label };
         const sources = named(connection.from);
         const identity = sources.length === 1 ? sources[0].identity : "";
+        const granted = (a) => `${a.principal}${a.conditional ? " (under a condition)" : ""}`;
         if (open.length) {
-          findings.push({ kind: "contradicted", access, reason: `${label} is granted to ${open.map((a) => a.principal).join(", ")}, so it is not only "${connection.from}" that may call it` });
-        } else if (identity !== "" && rows.some((a) => a.principal === identity)) {
+          findings.push({ kind: "contradicted", access, reason: `${label} is granted to ${open.map(granted).join(", ")}, so it is not only "${connection.from}" that may call it` });
+        } else if (identity !== "" && rows.some((a) => a.principal === identity && !a.conditional)) {
           findings.push({ kind: "evidenced", access, principal: identity });
+        } else if (identity !== "" && rows.some((a) => a.principal === identity)) {
+          findings.push({ kind: "unknown", access, reason: `${label} is granted to ${identity} only under a condition, which cloister does not evaluate` });
         } else if (identity === "") {
           findings.push({ kind: "unknown", access, reason: `these inputs do not state who "${connection.from}" runs as` });
         } else {
@@ -476,7 +631,8 @@ function compareConnections(sections, cluster, env) {
     for (const port of ports.filter((p) => p.expose === "cluster" || p.expose === "edge")) {
       const exposure = { bundle: b.name, port: port.name, expose: port.expose, section: same[0].section };
       if (expose === "") {
-        findings.push({ kind: "unknown", exposure, reason: setting === "" ? `these inputs do not state its ${attr}` : `its ${attr} is ${setting}, which the mapping does not sort` });
+        const { why } = same[0].bundle.exposure;
+        findings.push({ kind: "unknown", exposure, reason: setting === "" ? `these inputs do not state its ${attr}` : why ? `its ${attr} is ${setting}: ${why}` : `its ${attr} is ${setting}, which the mapping does not sort` });
       } else if (expose === port.expose) {
         findings.push({ kind: "evidenced", exposure, setting: `${attr} ${setting}` });
       } else {
@@ -497,7 +653,12 @@ function compareConnections(sections, cluster, env) {
 /** How a dialled edge was found, in words. */
 const dialHow = (dial) => (dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`);
 
-export function buildReport({ facts, skipped, kind, formatVersion }, cluster, { env } = {}) {
+/**
+ * `checkout` is what the checkout supplied, from readWithCheckout
+ * (checkout.mjs): its files, and each kind it added or changed. The report
+ * says what checked each kind, so a reviewer sees the check grow.
+ */
+export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null } = {}) {
   const byType = (type) => facts.filter((f) => f.type === type);
 
   // Workers: Terraform scripts, Terraform Workers with their versions, and
@@ -597,7 +758,7 @@ export function buildReport({ facts, skipped, kind, formatVersion }, cluster, { 
     }
   }
 
-  const sections = declaredSections(facts, kind);
+  const sections = declaredSections(facts, kind, { registry });
   const connections = compareConnections(sections, cluster, env);
 
   const workerNames = new Set(workers.map((w) => w.name));
@@ -649,6 +810,7 @@ export function buildReport({ facts, skipped, kind, formatVersion }, cluster, { 
     unlisted: connections.unlisted,
     findings: [...findings, ...connections.findings],
     skipped,
+    checkout,
   };
 }
 
@@ -680,6 +842,18 @@ export function renderReport(report) {
     (kind ? `Terraform ${kind} document (format ${formatVersion}). ` : "No Terraform document given. ") +
       "Read-only: nothing was run or written.",
   );
+  if (report.checkout) {
+    // What the checkout changed about the check comes first: it is what a
+    // reviewer of the checkout has to see (ADR-0073, amendment of 2026-11-24).
+    section("Checked with the checkout's files:");
+    for (const k of report.checkout.kinds) {
+      lines.push(`  ${k.kind}: schema ${k.schema}${k.replaced ? `, replacing ${k.replaced}` : ""}; read by ${k.entry === "cloister" ? "cloister's entry" : k.entry}`);
+    }
+    for (const f of report.checkout.files) {
+      const where = [f.from, f.env && `for ${f.env}`].filter(Boolean).join(", ");
+      lines.push(`  file: ${f.file} (${f.holds}, ${where})${f.applies ? "" : "  not read for this environment"}`);
+    }
+  }
 
   section("Discovered workloads:");
   if (report.workloads.length === 0) lines.push("  (none)");
@@ -708,7 +882,7 @@ export function renderReport(report) {
     section(`${declared.title}:`);
     for (const r of declared.resources) {
       lines.push(`  ${[r.name, ...Object.values(r.attrs)].filter((v) => v !== "").join("  ")}`);
-      for (const a of r.access) lines.push(`    ${a.label}: ${a.principal}${a.public ? "  (public)" : ""}`);
+      for (const a of r.access) lines.push(`    ${a.label}: ${a.principal}${a.conditional ? "  (under a condition)" : ""}${a.public ? "  (public)" : ""}`);
       for (const key of r.withheld) lines.push(`    ${key}: withheld (the document marks it sensitive, so it was not read)`);
       for (const d of r.dials) lines.push(`    dials: ${d.to}  (${[d.section, dialHow(d)].filter(Boolean).join("; ")})`);
       for (const label of r.accessLabels) {
@@ -742,6 +916,8 @@ export function renderReport(report) {
     } else if (f.exposure) {
       const what = `${f.exposure.bundle} port "${f.exposure.port}" expose = "${f.exposure.expose}"`;
       lines.push(f.kind === "evidenced" ? `  evidenced   ${what}: ${f.setting}` : `  ${f.kind.padEnd(11)} ${what}: ${f.reason}`);
+    } else if (f.placement) {
+      lines.push(`  unknown     ${f.placement.bundle} in env ${f.placement.env}: ${f.reason}`);
     } else if (f.connection) {
       const edge = `${f.connection.from} → ${f.connection.to} (connection "${f.connection.name}", env ${f.connection.env})`;
       lines.push(f.kind === "evidenced" ? `  evidenced   ${edge}: ${dialHow(f.dial)}` : `  unknown     ${edge}: ${f.reason}`);

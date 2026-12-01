@@ -258,6 +258,273 @@ schema, and a test runs every mapped type, not only those in a fixture.
 None of this lets a fact carry authority. A resolved Service is still an
 observation that one workload names another.
 
+**Amendment (2026-11-23): an object a resource holds whole.** Some resources
+carry an object of another API whole, in one attribute their provider leaves
+untyped (`dynamic` in its schema). Kubernetes' `kubernetes_manifest` holds any
+Kubernetes object in `manifest`. A workload written that way was not read at
+all. The report counted it under "Not read", and a check could pass because it
+never looked at it. It is now read like the same object written as the
+provider's typed resource:
+
+- **The mapping declares the resource under `objects`**: the attribute that
+  holds the object, and the fields that say what it is (`by`: `apiVersion` and
+  `kind`). The validator checks the attribute against the provider's schema:
+  it must exist, and the provider must leave it untyped.
+- **Each kind it reads is a type of its own**, named
+  `<resource type> <apiVersion> <kind>` (`kubernetes_manifest apps/v1 Deployment`).
+  Its entry uses the object's own field names (`containers`, `containerPort`),
+  not the provider's (`container`, `container_port`), so a typed entry's paths
+  do not carry over. Where the names are the same (a Service's selector, a
+  Namespace's name), the entry is `like` the typed one.
+- **Its paths are checked against the API's own published schema**, as a typed
+  entry's are against the provider's. For Kubernetes that is the OpenAPI v3
+  document each release publishes (`api/openapi-spec/v3`), projected to the
+  kinds the mapping reads by `gen/facts-spec.mjs --api`, at a pinned release
+  (1.37.0). A test regenerates the projection byte for byte when it is given
+  the documents. kubeconform validates manifests against schemas generated
+  from the same documents.
+- **A kind no entry reads is named on the "Not read" line**
+  (`kubernetes_manifest networking.k8s.io/v1 Ingress`), not only counted. An
+  object whose kind cannot be read (absent, not text, or marked sensitive) is
+  counted as `kubernetes_manifest (kind not stated)`.
+- **The configuration is one expression for the whole object.** It says what
+  the object takes from. It does not say where in the object each reference
+  sits, or which value took what. Nothing is guessed from it:
+  - its references are not read as edges. An edge comes from a value (an env
+    value or an argument holding a workload's address). A value that is
+    unknown until apply gives no edge, and a declared connection that relied
+    on it is reported unknown.
+  - an env value is drafted as a constant only when the expression takes from
+    nothing, so every value is the source's own text. Otherwise it is
+    unknown, named with what the expression takes from. A secret reference
+    names a Secret, and a value that is one workload's whole address is that
+    address, so each is drafted as what it is.
+- **An object that does not state its namespace has none here.** The cluster
+  the provider talks to decides where it lands, and the document does not say.
+  A Service's names cannot be built without one, so nothing resolves to it,
+  rather than to a guessed `default`.
+- **A sensitivity marker on a parent covers everything under it.** A document
+  may mark a whole object sensitive. Walking past that marker found no marker
+  below it, so the value under it read as public. The walk now stops at the
+  marker, for every mapping. A manifest makes the case common, but any path
+  two levels under a marked block could reach it.
+
+**Amendment (2026-11-24): a custom resource is checked against its CRD.** A
+Knative Service (`serving.knative.dev/v1 Service`) is a custom resource.
+Kubernetes' own documents do not define it; its CustomResourceDefinition does,
+in `openAPIV3Schema`. Cloister places Knative Services itself, so it reads
+them back:
+
+- **A CRD is a published schema.** `gen/facts-spec.mjs --api` reads one (YAML)
+  as an input. Each version it serves is a kind, and the projection holds the
+  kinds the mapping reads.
+- **Its metadata is Kubernetes'.** A CRD may not describe `metadata`: every
+  object's is the API server's ObjectMeta. That part is projected from a
+  Kubernetes OpenAPI document, and the projection records which release
+  (`objectMeta`). A test holds it to the release of the Kubernetes projection.
+- **One projection per published source**: Kubernetes 1.37.0's kinds, and
+  Knative Serving 1.24.0's Service. Every kind the mapping reads is defined by
+  exactly one. The validator refuses a kind in none, and a kind in two.
+- **A Knative Service is a workload placed `knative`, and its own address**
+  (`<name>.<namespace>.svc.cluster.local`, and `.svc`). Its one port's name is
+  its protocol (`http1` or `h2c`), so the protocol is read, not taken by
+  convention. With no port declared it is served on 8080 over `http1`, which
+  the draft says was assumed, as for Cloud Run.
+- **Exposure may be one key of a map the entry reads**: here the
+  `networking.knative.dev/visibility` label. `cluster-local` sorts as cluster.
+  No value sorts as edge: with no label, the cluster's own default decides,
+  and a plan does not state it, so it is unknown. A sort list may be empty, as
+  long as some value is sorted.
+
+**Amendment (2026-11-24): what is withheld stays withheld, and every
+projection is rebuilt from its source.** A review of the reader's types found
+places where a value the document withholds, or a marker it malforms, was
+read as if it were absent or public:
+
+- **Withheld is not absent.** A default stands in for a value the document
+  does not have, never for one it withholds. A list row keeps the names of the
+  fields the document marks sensitive (`(withheld)`), so a withheld port is not
+  replaced by the default port, and a port whose name is withheld is not given
+  the default protocol. The draft says each was not read. A name the entry says
+  where to find, withheld or absent, is no name: it does not fall back to the
+  Terraform label, which no address may be built from.
+- **A marker that cannot be read marks what it is on.** A row, or an object in
+  one, marked whole is withheld at every level of a list's path, the last
+  included. Markers that are not an object mark the whole resource, and the
+  object it holds.
+- **What an expression names is sorted totally**: a managed resource address, a
+  path into one, or unresolved. Nothing it names is dropped, so a value is a
+  constant only when its expression names nothing.
+- **The mapping format is closed.** Every level refuses a key it does not
+  define, and two lists kept under one key, or under a key the fact already
+  uses, are refused by name. Mappings and projections are frozen once
+  validated. A fact names the provider of the mapping that read it, and an
+  entry no loaded mapping holds is refused rather than labeled Cloudflare.
+- **Every vendored projection is rebuilt from the release it records.** The
+  checks skipped without their sources, so no gate ran them, and the Cloudflare
+  projection recorded provider 5.23.0 while being 5.29.0's. It now records
+  5.29.0. `gen/facts-sources.mjs` fetches each source at the release its
+  projection records, and CI's `facts-checked` job runs the facts tests with
+  `FACTS_SOURCES_REQUIRED=1`, under which a missing source fails.
+
+**Amendment (2026-11-24; built 2026-11-26): a checkout supplies the CRDs, and
+the entries, for kinds cloister does not ship.** A cluster runs custom resources
+cloister has never heard of: an operator's own, or a vendor's. Shipping a
+projection for each would tie every one to a cloister release, and to the
+version cloister picked rather than the one the cluster runs.
+
+- **The checkout names its CRDs and its mapping files**, in `cluster.toml`:
+
+  ```toml
+  [inspect]
+  mappings = ["deploy/inspect.mapping.json"]
+
+  [[inspect.crds]]
+  file = "deploy/crds/rollouts.yaml"                  # every environment
+
+  [[inspect.crds]]
+  env = "prod"                                        # only where the plan describes prod
+  file = "deploy/crds/prod/rollouts.yaml"
+  replaces = ["argoproj.io/v1alpha1 Rollout"]         # in prod, instead of the row above
+
+  [[inspect.crds]]
+  file = "deploy/crds/knative-serving.yaml"
+  replaces = ["serving.knative.dev/v1 Service"]       # instead of cloister's projection
+  ```
+
+  A CRD file is the CRD as the cluster has it (`kubectl get crd <name> -o
+  yaml`, or the vendor's release file). Cloister never asks a cluster: the
+  operator exports the CRD, as they render a plan. A CRD belongs to a
+  cluster, and `cluster.toml` names clusters by environment, so a CRD row may
+  name its environment, as a placement row does; with none it applies to
+  every one. `cloister inspect --crd <file> --mapping <file>` adds files for
+  one run. The plan-check Action reads them from `cluster.toml`, so CI and a
+  local run check the same way.
+- **A declaration wins only where it says it does.** No precedence rule
+  decides between two definitions of a kind, so each replacement is written
+  down, and a reviewer reads it in the diff:
+  - a row may replace a kind's definition above it, and lists each such kind
+    in `replaces`. Above a row for every environment are the projections
+    cloister ships. Above a row for one environment are those and every row
+    for every environment, so it replaces what applies there, in that
+    environment only;
+  - a kind a row defines that is already defined above it, and that the row
+    does not list, is refused, by name. So is a listed kind the row does not
+    define, or that nothing above it defines: a replacement that replaces
+    nothing is a mistake, not a no-op;
+  - two rows at one level (both for every environment, or both for the same
+    environment) may not define one kind, since neither is above the other;
+  - a file a flag adds (`--crd`) may only add kinds. Replacing one is declared
+    in `cluster.toml`, where the checkout carries it;
+  - a row's `env` must be an environment `cluster.toml` declares. One that is
+    not is refused, since a misspelled environment would otherwise never apply;
+  - when any row names an environment, `inspect` without `--env` is refused,
+    since which CRDs apply would not be stated.
+- **That is a new field on `Cluster`**, because `cluster.toml` is the TOML form
+  of `cluster.capnp`, and its parser refuses a key the schema does not define:
+  a mistyped key is refused, never dropped. The field is added at the next
+  ordinal, so every existing `cluster.toml` stays valid, and the generated zod,
+  Go and published schema follow from it. Declaring the files there, rather
+  than only in flags, is what makes the checkout carry its own check: flags
+  alone would leave the list in every caller, free to differ.
+- **A supplied CRD is projected when `inspect` runs**, by the code that
+  projects Knative's today, which moves from `gen/` into the CLI. Each served
+  version is a kind. Its metadata is the ObjectMeta of the Kubernetes release
+  cloister ships.
+- **A CRD cannot mark a field sensitive.** OpenAPI v3 has no such mark, so the
+  validator's refusal of a sensitive attribute never fires for a CRD's kind.
+  What is sensitive in an object is what the plan marks in `sensitive_values`,
+  and the reader withholds it, failing closed on a marker it cannot read (the
+  amendment above). The report lists every path a checkout entry reads.
+- **The checkout's entries say what each kind means.** A CRD gives a kind's
+  shape, not its meaning: that one field holds a pod template, or that the
+  kind is a workload at all. Reading meaning from shape would be a guess, so
+  an entry says it, in the format the shipped mappings use:
+  - a checkout mapping holds entries only, each keyed by its object type
+    (`kubernetes_manifest <apiVersion> <kind>`). It may not declare `objects`,
+    `provider` or `bindingRelations`: which resources hold objects, and how a
+    kind is chosen, belong to cloister, and a checkout that redeclared them
+    could change how a shipped kind is read;
+  - an entry may name where its pod template is (`podTemplate:
+    "spec.template"`). That is shorthand, expanded into the paths it stands
+    for before validation, so each expanded path is checked against the CRD as
+    if written out. Its containers, env, ports and labels are then read as a
+    Deployment's are, and its report and bundle are what the entry states;
+  - the provider of the resource that held the object, and the entry's file,
+    are recorded on each fact. A fact from an entry no loaded mapping holds is
+    refused, never labeled.
+- **Held to the same validation** when the files load. The format is closed:
+  an unknown key is refused at every level, and two lists kept under one key
+  are refused. A path the CRD does not have, and a read of something that is
+  not a value, are each refused by name. Once the declared replacements are
+  made, every kind is defined by exactly one schema, and read by exactly one
+  entry: two entries for one kind are refused.
+- **What a checkout may change.** It may add kinds. It may replace the
+  projection of a kind cloister ships (a Knative Service) with its own CRD, by
+  listing the kind in `replaces`, because the cluster's version is the one to
+  check against. The shipped entries for that kind are then validated against
+  the replacement, and a path one reads that the cluster's CRD does not have
+  refuses the run, by name: the entry cannot be read against that version,
+  and checking it against another would check something else. It may not
+  replace a shipped entry. A plan check is a gate, and an entry decides what
+  the check looks at, so changing how a shipped kind is read is a change to
+  cloister.
+- **`standsFor` stays closed.** A shipped Service entry stands for the shipped
+  workload kinds it names, and a checkout kind is not added to them, since
+  that would change how a shipped kind is read. A Service whose selector
+  matches a checkout kind's pods resolves to nothing, and what dials it is
+  reported unknown, never guessed.
+- **The report says what checked each kind**: a shipped schema, or a file in
+  the checkout, and which definition it replaced. An entry the checkout adds
+  is listed, and so is a file a flag added, so a reviewer sees the check grow.
+- **Not read through mache.** mache also reads JSON by a declarative schema,
+  but it neither checks a path against the source's published schema nor
+  obeys a document's sensitivity markers, and both are what a fact rests on.
+
+As built, these settle what the text above left open:
+
+- **A file `cluster.toml` names is a path inside the checkout**, relative to
+  `cluster.toml`. An absolute path, or one that leaves the directory, is
+  refused: the checkout would not carry it. A file a flag names may be
+  anywhere, for that run.
+- **Every CRD file is read, whichever environment it is for**, and must hold
+  a CRD, so a broken file is found in any run. One that defines no kind an
+  entry reads is refused: it would check nothing.
+- **The projection is one piece of code**, `cli/lib/facts/object-spec.mjs`,
+  which `gen/facts-spec.mjs` imports. A CRD's metadata at run time is
+  `spec/kubernetes-object-meta.schema.json`: ObjectMeta and the schemas it
+  refers to, as Kubernetes 1.37.0 defines them, rebuilt in CI. Knative's CRD
+  projected with it is the shipped Knative projection, byte for byte.
+- **`podTemplate` reads like cloister's Deployment entry**: the lists and maps
+  that entry reads under `spec.template`, rooted where the entry says.
+- **A fact holds the entry that read it.** The report asks the fact, never its
+  type again, and a run's mappings are its own: a checkout's entries never
+  reach cloister's.
+- **The report starts with what the checkout checked**, and `--json` carries
+  it as `checkout` (InspectReport 1.1).
+
+Providers are the same rule, later: a checkout's provider projection, made by
+`gen/facts-spec.mjs` from `tofu providers schema -json`, for a type cloister
+does not ship.
+
+**Amendment (2026-11-26): a setting that turns a check off is read, and a
+value is sorted only by what it decides.** A review of how Cloud Run is read
+found two places where the plan's own setting was not taken for what it says:
+
+- **`invoker_iam_disabled = true`** turns Cloud Run's invoker check off:
+  anyone the network lets through may call the service. Only invoker member
+  rows were read, so access was reported unknown where the plan says it is
+  open. A mapping may now name such a setting (`report.unchecked`, a bool the
+  entry reads, and the label it opens), and when it is true the label is
+  granted to anyone, as a public member row grants it. A connection to the
+  service is then contradicted, as it is by an `allUsers` row.
+- **`INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` is unknown, not edge.** It admits
+  traffic from outside only through an external load balancer, and cloister
+  reads no load balancer, so whether one fronts the service is not in what it
+  reads. Sorting it as reachable from outside assumed one. A mapping may leave
+  a value unsorted and say why (`exposure.unsorted`), and the report and the
+  draft give that reason.
+
 ## What exists today
 
 | Part | State |
@@ -272,6 +539,12 @@ observation that one workload names another.
 | Google types: Cloud Run services and jobs with invoker member rows, Cloud SQL, Cloud Tasks | built; own mapping and spec; report sections declared in the mapping |
 | Plan `configuration` references as a relation source | built; root module only |
 | Invoker evidence listing (`publicly invocable`, or unknown) | built; member rows are non-authoritative |
+| Kubernetes types: Deployments, StatefulSets, DaemonSets, Jobs, Services and Namespaces (amendment of 2026-11-19) | built; own mapping and spec |
+| Objects a resource holds whole: `kubernetes_manifest` objects of the same six kinds, checked against Kubernetes' published schema (amendment of 2026-11-23) | built |
+| A custom resource held whole, checked against its CRD: Knative Services (amendment of 2026-11-24) | built |
+| Every vendored projection rebuilt from the release it records, in CI (second amendment of 2026-11-24) | built |
+| Other built-in kinds held whole (an Ingress) | not built; each is an entry and a projection cloister ships, since a built-in kind has no CRD a checkout could supply |
+| CRDs and entries a checkout supplies, for kinds cloister does not ship (third amendment of 2026-11-24) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 

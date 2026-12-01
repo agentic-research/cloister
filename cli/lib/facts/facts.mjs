@@ -28,7 +28,38 @@ const AUTHORITY_KEYS = new Set([
  * names that script"); the report shows them beside declarations and nothing
  * consumes them as authority.
  */
-export function makeFact(fields) {
+/**
+ * The mapping entry that read a fact, held on the fact itself. A symbol, and
+ * not enumerable, so it is no field of the fact: JSON, the report and every
+ * walk over a fact's values never see it.
+ */
+const ENTRY = Symbol("the entry that read this fact");
+
+/**
+ * The mapping entry that read `fact`, or undefined for a fact no mapping
+ * entry read (a wrangler config's). What a fact means is asked of the entry
+ * that read it, never looked up again by its type: a run may read with
+ * entries a checkout supplies (ADR-0073, amendment of 2026-11-24).
+ */
+export const entryOf = (fact) => (fact && typeof fact === "object" ? fact[ENTRY] : undefined);
+
+/**
+ * Where a list row sits in the document: the index of each list item on its
+ * path, joined by dots ("0.1.2" is the third env row of the second container
+ * of the first template). Held like a fact's entry, as no field of the row,
+ * so a row's own fields are only what the mapping read. A row of a list
+ * nested in another is within the outer row whose place begins its own.
+ */
+const AT = Symbol("where this row is in the document");
+export const rowAt = (row) => (row && typeof row === "object" ? row[AT] : undefined);
+export function atRow(row, at) {
+  Object.defineProperty(row, AT, { value: at, enumerable: false });
+  return row;
+}
+/** True when `inner` (a row's place) is within the row at `outer`. */
+export const within = (inner, outer) => typeof inner === "string" && typeof outer === "string" && inner.startsWith(`${outer}.`);
+
+export function makeFact(fields, { entry } = {}) {
   for (const key of Object.keys(fields)) {
     if (AUTHORITY_KEYS.has(key)) {
       throw new Error(
@@ -44,13 +75,15 @@ export function makeFact(fields) {
       throw new Error(`a resource fact needs a non-empty "${key}"`);
     }
   }
-  return deepFreeze(printable({
+  const fact = printable({
     source: fields.source,
     address: fields.address,
     type: fields.type,
     name: typeof fields.name === "string" ? fields.name : "",
     attrs: fields.attrs ?? {},
-  }));
+  });
+  if (entry !== undefined) Object.defineProperty(fact, ENTRY, { value: entry, enumerable: false });
+  return deepFreeze(fact);
 }
 
 /**
@@ -65,12 +98,15 @@ function printable(value) {
   if (typeof value === "string") return value.replace(CONTROL, "\ufffd");
   if (Array.isArray(value)) return value.map(printable);
   if (value && typeof value === "object") {
-    return Object.fromEntries(Object.entries(value).map(([k, v]) => [printable(k), printable(v)]));
+    const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [printable(k), printable(v)]));
+    // A row's place is not a field, and is carried over as one is not.
+    if (rowAt(value) !== undefined) atRow(out, rowAt(value));
+    return out;
   }
   return value;
 }
 
-function deepFreeze(value) {
+export function deepFreeze(value) {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     for (const inner of Object.values(value)) deepFreeze(inner);
     Object.freeze(value);

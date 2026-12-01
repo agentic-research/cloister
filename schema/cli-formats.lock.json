@@ -56,7 +56,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.0",
+      "formatVersion": "1.3",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -86,7 +86,8 @@
           "fields": {
             "label": "string",
             "principal": "string",
-            "public": "boolean"
+            "public": "boolean",
+            "conditional": "boolean"
           }
         },
         "AccessRowRef": {
@@ -121,6 +122,23 @@
           "fields": {
             "type": "string",
             "target": "string"
+          }
+        },
+        "CheckedKind": {
+          "fields": {
+            "kind": "string",
+            "schema": "string",
+            "replaced": "string",
+            "entry": "string"
+          }
+        },
+        "CheckoutFile": {
+          "fields": {
+            "file": "string",
+            "holds": "string",
+            "from": "string",
+            "env": "string",
+            "applies": "boolean"
           }
         },
         "ConfigurationReference": {
@@ -209,7 +227,8 @@
             "accessRow": "AccessRowRef",
             "exposure": "ExposureRef",
             "binding": "BindingRef",
-            "dial": "DialRef"
+            "dial": "DialRef",
+            "placement": "PlacementRef"
           }
         },
         "IngressRule": {
@@ -217,6 +236,12 @@
             "hostname": "string",
             "path": "string",
             "service": "string"
+          }
+        },
+        "InspectCheckout": {
+          "fields": {
+            "files": "CheckoutFile[]",
+            "kinds": "CheckedKind[]"
           }
         },
         "InspectReport": {
@@ -238,7 +263,15 @@
             "declaredConnections": "ConnectionRef[]",
             "unlisted": "UnlistedResource[]",
             "findings": "Finding[]",
-            "skipped": "SkippedType[]"
+            "skipped": "SkippedType[]",
+            "checkout": "InspectCheckout"
+          }
+        },
+        "PlacementRef": {
+          "fields": {
+            "bundle": "string",
+            "env": "string",
+            "name": "string"
           }
         },
         "PrivateService": {

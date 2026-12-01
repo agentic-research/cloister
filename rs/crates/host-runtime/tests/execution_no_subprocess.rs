@@ -98,6 +98,7 @@ impl AwaitRun for RecordingBackend {
                 Some(error) => BackendRunStatus::Failed(error.clone()),
             },
             output: self.guest_output.clone(),
+            connections: None,
         })
     }
 }
@@ -117,6 +118,7 @@ impl LeylineBackendTrait for RecordingBackend {
         &self,
         request: &ExecutionRequest,
         _workspaces: leyline_runtime::ServedWorkspaces,
+        _connections: leyline_runtime::RunConnections,
     ) -> Result<BackendRun, ExecutionError> {
         self.enforced.check(&request.limits)?;
         self.starts.fetch_add(1, Ordering::SeqCst);
@@ -151,6 +153,7 @@ fn plan() -> LaunchPlan {
         control_socket: "/tmp/control.sock".into(),
         environment: Vec::new(),
         workspace_access: String::new(),
+        connections: Vec::new(),
     }
 }
 
@@ -287,7 +290,11 @@ fn the_recording_tier_refuses_a_ceiling_it_cannot_enforce() {
 
     let native = RecordingBackend::tier(BackendClass::Native, EnforcedCeilings::wall_clock_only());
     let err = native
-        .start(&microvm_request, leyline_runtime::ServedWorkspaces::none())
+        .start(
+            &microvm_request,
+            leyline_runtime::ServedWorkspaces::none(),
+            leyline_runtime::RunConnections::none(),
+        )
         .expect_err("native without a cgroup root refuses memory");
     assert!(format!("{err}").contains("memory.limit"), "{err}");
     assert_eq!(native.starts.load(Ordering::SeqCst), 0);
@@ -427,6 +434,7 @@ fn llo_failed(detail: &str, output: GuestOutput) -> RunOutcome {
             &output,
         )),
         output: Some(output),
+        connections: None,
     }
 }
 
@@ -467,6 +475,7 @@ fn a_successful_run_prints_nothing() {
     let outcome = RunOutcome {
         status: BackendRunStatus::Succeeded,
         output: Some(guest("healthy service chatter\n", "")),
+        connections: None,
     };
     let (printed, result) = reported(&outcome);
     assert_eq!(printed, "");
@@ -486,6 +495,7 @@ fn a_ceiling_stop_prints_no_guest_output_and_keeps_its_own_detail() {
             &output,
         )),
         output: Some(output),
+        connections: None,
     };
     let (printed, result) = reported(&outcome);
     assert_eq!(printed, "", "a ceiling is not a workload failure");
@@ -505,6 +515,7 @@ fn a_failed_run_with_no_output_prints_nothing_and_keeps_the_whole_detail() {
     let outcome = RunOutcome {
         status: BackendRunStatus::Failed(ExecutionError::backend("worker exited")),
         output: None,
+        connections: None,
     };
     let (printed, result) = reported(&outcome);
     assert_eq!(printed, "");
@@ -877,4 +888,59 @@ fn a_request_carrying_environment_passes_llos_own_validation() {
         !text.contains("InvalidSpec") && !text.contains("environment"),
         "LLO refused cloister's environment before reaching the worker: {text}"
     );
+}
+
+// ── connections (cloister/connections/v1) ──────────────────────────────────
+
+fn plan_with_connection(host: &str) -> LaunchPlan {
+    let mut p = plan_with_channel("");
+    p.connections = vec![cloister_host_runtime::PlanConnection {
+        name: "orders-db".into(),
+        app_protocol: "art.tcp".into(),
+        endpoint: cloister_host_runtime::PlanEndpoint {
+            unix: "/run/cloister/alpha/edge.sock".into(),
+        },
+        target: cloister_host_runtime::PlanTarget {
+            tcp: cloister_host_runtime::PlanTcpTarget {
+                host: host.into(),
+                port: 30306,
+            },
+        },
+    }];
+    p
+}
+
+#[test]
+fn a_plan_with_connections_is_refused_before_anything_starts() {
+    let recorder = Arc::new(RecordingBackend::default());
+    let backend = Arc::new(LeylineExecutionBackend::new(
+        Arc::clone(&recorder),
+        deployment(),
+    ));
+    let error = HostRuntime::new(None, Some(backend))
+        .launch(&plan_with_connection("127.0.0.1"))
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("orders-db"), "{error}");
+    assert!(error.contains("connectionsDigest blake3-256:"), "{error}");
+    assert_eq!(recorder.starts.load(Ordering::SeqCst), 0);
+    assert!(recorder.seen.lock().unwrap().is_empty());
+}
+
+#[test]
+fn connections_document_refuses_non_canonical_hosts_by_name() {
+    for host in ["localhost", "127.000.0.1"] {
+        let error =
+            cloister_host_runtime::execution::connections_document(&plan_with_connection(host))
+                .unwrap_err()
+                .to_string();
+        assert!(
+            error.contains("orders-db") && error.contains(host),
+            "{host}: {error}"
+        );
+        assert!(
+            error.contains("not a canonical IP literal"),
+            "{host}: {error}"
+        );
+    }
 }

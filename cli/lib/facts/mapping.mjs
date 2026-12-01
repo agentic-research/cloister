@@ -52,3 +52,79 @@ export function expandMapping(mapping) {
   }
   return { ...mapping, types: out };
 }
+
+// A resource may hold an object of another API whole, in one attribute the
+// provider leaves untyped (ADR-0073, amendment of 2026-11-23). A mapping
+// declares it under `objects`:
+//
+//   "objects": { "kubernetes_manifest": { "attr": "manifest", "by": ["apiVersion", "kind"] } }
+//
+// and describes each kind of object it reads as a type of its own, named by
+// the resource type and the values of `by`, with single spaces between:
+//
+//   "kubernetes_manifest apps/v1 Deployment": { "name": "metadata.name", ... }
+//
+// A type name never holds a space otherwise, so the two cannot be confused.
+
+/** The `objects` declaration for a resource type, or undefined. */
+export function heldObject(mapping, resourceType) {
+  const objects = mapping?.objects ?? {};
+  return typeof resourceType === "string" && Object.hasOwn(objects, resourceType) ? objects[resourceType] : undefined;
+}
+
+/** The type that reads an object of the kind `values` name, held by a resource of `resourceType`. */
+export const objectType = (resourceType, values) => [resourceType, ...values].join(" ");
+
+/**
+ * What a type that reads a held object names: the resource type that holds
+ * it, the declaration, and the kind (the values of `by`, joined by spaces).
+ * Undefined for a type that reads a resource directly. A spaced name whose
+ * first word is not a declared resource type is still reported, with no
+ * declaration, so the validator can refuse it by name.
+ */
+export function objectKind(mapping, type) {
+  if (typeof type !== "string" || !type.includes(" ")) return undefined;
+  const [resourceType, ...values] = type.split(" ");
+  return { resourceType, object: heldObject(mapping, resourceType), values, kind: values.join(" ") };
+}
+
+// ── A pod template, named once ──────────────────────────────────────────────
+//
+// A custom resource that runs pods holds a pod template, as a Deployment
+// does, somewhere in its spec. An entry a checkout supplies may say where
+// (ADR-0073, amendment of 2026-11-24):
+//
+//   "kubernetes_manifest argoproj.io/v1alpha1 Rollout": { "podTemplate": "spec.template", ... }
+//
+// and the template is read as a Deployment's is: the lists and maps cloister's
+// Deployment entry reads under its `spec.template`, rooted where this entry
+// says. It is expanded before the entry is validated, so each path is checked
+// against the kind's own schema as if it were written out. What the entry
+// reports, and the bundle it drafts, are what the entry states.
+
+const TEMPLATE = "spec.template";
+const underTemplate = (path) => typeof path === "string" && path.startsWith(`${TEMPLATE}.`);
+const reroot = (path, at) => `${at}${path.slice(TEMPLATE.length)}`;
+
+/**
+ * `types` with every `podTemplate` expanded, read from `deployment` (the
+ * entry whose pod template is the model). The input is not changed.
+ */
+export function expandPodTemplates(types, deployment) {
+  const out = {};
+  for (const [type, entry] of Object.entries(types ?? {})) {
+    if (!isTable(entry) || entry.podTemplate === undefined) { out[type] = entry; continue; }
+    const { podTemplate: at, ...rest } = entry;
+    if (typeof at !== "string" || !/^[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)*$/.test(at)) {
+      throw new Error(`mapping: ${type} podTemplate must be the dotted path of the pod template in the object, for example "spec.template"`);
+    }
+    const lists = (deployment.lists ?? []).filter((list) => underTemplate(list.path)).map((list) => ({ ...structuredClone(list), path: reroot(list.path, at) }));
+    const maps = (deployment.maps ?? []).filter(underTemplate).map((path) => reroot(path, at));
+    out[type] = {
+      ...structuredClone(rest),
+      maps: [...(Array.isArray(rest.maps) ? rest.maps : []), ...maps],
+      lists: [...(Array.isArray(rest.lists) ? structuredClone(rest.lists) : []), ...lists],
+    };
+  }
+  return out;
+}

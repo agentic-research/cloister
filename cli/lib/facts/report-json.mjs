@@ -40,6 +40,10 @@ export function declaredFinding(f) {
     const { bundle, port, expose, section } = f.exposure;
     return { kind, subject: { exposure: { bundle, port, expose, section } }, basis: f.setting !== undefined ? { setting: f.setting } : { reason: f.reason } };
   }
+  if (f.placement) {
+    const { bundle, env, name } = f.placement;
+    return { kind, subject: { placement: { bundle, env, name } }, basis: { reason: f.reason } };
+  }
   if (f.kind === "undeclared" && f.dial) {
     const { to, section, by, where } = f.dial;
     return { kind, subject: { dial: { from: f.from, to, section, by, where } }, basis: { reason: f.reason } };
@@ -97,7 +101,7 @@ export function declaredReport(report) {
         name: r.name,
         attributes: attributesOf(r.attrs),
         identity: r.identity ?? "",
-        access: (r.access ?? []).map(({ label, principal, public: open }) => ({ label, principal, public: open === true })),
+        access: (r.access ?? []).map(({ label, principal, public: open, conditional }) => ({ label, principal, public: open === true, conditional: conditional === true })),
         accessLabels: [...(r.accessLabels ?? [])],
         withheld: [...(r.withheld ?? [])],
         dials: (r.dials ?? []).map(({ to, section, by, where }) => ({ from: r.name, to, section, by, where })),
@@ -109,5 +113,9 @@ export function declaredReport(report) {
     unlisted: report.unlisted.map(({ name, section }) => ({ name, section })),
     findings: report.findings.map(declaredFinding),
     skipped: Object.entries(report.skipped ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([type, count]) => ({ type, count })),
+    checkout: {
+      files: (report.checkout?.files ?? []).map(({ file, holds, from, env, applies }) => ({ file, holds, from, env, applies })),
+      kinds: (report.checkout?.kinds ?? []).map(({ kind, schema, replaced, entry }) => ({ kind, schema, replaced, entry })),
+    },
   };
 }

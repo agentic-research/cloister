@@ -15,7 +15,8 @@ import { main as inspectMain, isGitTracked, withoutGitEnv } from "../../commands
 import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, CLOUDFLARE_TYPES, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource } from "../../lib/facts/cloudflare.mjs";
 import { validateMapping, validateWranglerKeys } from "../../lib/facts/validate.mjs";
 import { WRANGLER_MAPPING, importWrangler } from "../../lib/facts/wrangler.mjs";
-import { projectSpec, renderSpec } from "../../../gen/facts-spec.mjs";
+import { projectSpec } from "../../../gen/facts-spec.mjs";
+import { renderSpec } from "../../lib/facts/object-spec.mjs";
 import { FACT_KEYS, isMarkedSensitive, makeFact, pickPublic } from "../../lib/facts/facts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
@@ -300,7 +301,9 @@ test("every attribute in the real mapping exists in the vendored spec and is not
 test("the spec projection is reproducible from the providers schema", (t) => {
   const source = process.env.FACTS_PROVIDERS_SCHEMA;
   if (!source) {
-    t.skip("set FACTS_PROVIDERS_SCHEMA to a `tofu providers schema -json` file to check the projection byte for byte");
+    // Fails rather than skips under FACTS_SOURCES_REQUIRED=1: gen/facts-sources.mjs --check, which CI's facts-checked job runs.
+    if (process.env.FACTS_SOURCES_REQUIRED === "1") assert.fail("FACTS_SOURCES_REQUIRED=1 and FACTS_PROVIDERS_SCHEMA is not set");
+    t.skip("set FACTS_PROVIDERS_SCHEMA to a `tofu providers schema -json` file to check the projection byte for byte (node gen/facts-sources.mjs fetches it)");
     return;
   }
   const schema = JSON.parse(readFileSync(source, "utf8"));
@@ -943,8 +946,10 @@ test("nested blocks: a sensitive env value is dropped, and a marker that cannot 
   // The document marks one env value and the whole args list sensitive.
   resource.sensitive_values = { template: [{ containers: [{ env: [{ value: true }, {}], args: true }] }] };
   let [fact] = importFacts(doc).facts;
-  assert.deepEqual(fact.attrs.env, [{ name: "TOKEN" }, { name: "PLAIN", value: "ok" }]);
+  // The row says its value was withheld, not absent: a default never stands in for it.
+  assert.deepEqual(fact.attrs.env, [{ name: "TOKEN", "(withheld)": ["value"] }, { name: "PLAIN", value: "ok" }]);
   assert.equal(Object.hasOwn(fact.attrs.containers[0], "args"), false);
+  assert.deepEqual(fact.attrs.containers[0]["(withheld)"], ["args"]);
   assert.ok(!strings(fact).includes("s3cret-value"));
   // A marker list shorter than the rows: the unmarked row is not known to be public.
   resource.sensitive_values = { template: [{ containers: [{ env: [{}] }] }] };
@@ -1037,7 +1042,9 @@ test("validateMapping holds dials, address and references to what the entry read
     return mapping;
   };
   validateMapping(withReport({}), GOOGLE_SPEC);
-  assert.throws(() => validateMapping(withReport({ address: "etag" }), GOOGLE_SPEC), /address "etag" is not in its "read" list/);
+  assert.throws(() => validateMapping(withReport({ address: "etag" }), GOOGLE_SPEC), /address "etag" is not in its "read" or "strings" list/);
+  assert.throws(() => validateMapping(withReport({ address: [] }), GOOGLE_SPEC), /address "" is not in its "read" or "strings" list/);
+  assert.throws(() => validateMapping(withReport({ address: ["uri", "etag"] }), GOOGLE_SPEC), /address "uri, etag" is not in its "read" or "strings" list/);
   assert.throws(() => validateMapping(withReport({ dials: [{ list: "volumes", value: "name", prefix: "x" }] }), GOOGLE_SPEC), /needs a "prefix" and a "list" the entry reads/);
   assert.throws(() => validateMapping(withReport({ dials: [{ list: "env", value: "secret", prefix: "env" }] }), GOOGLE_SPEC), /value "secret" is not read from list "env"/);
   assert.throws(() => validateMapping(withReport({ dials: [{ list: "containers", strings: "image", prefix: "x" }] }), GOOGLE_SPEC), /strings "image" is not read from list "containers"/);
@@ -1354,11 +1361,15 @@ test("a port's expose is evidenced when the plan agrees about reaching it from o
 test("expose is contradicted when cluster.toml says internal and the plan can be reached from outside, and the other way round", async () => {
   // cluster.toml was drafted from an internal-only plan; the plan then opens up.
   const internal = await draftedCluster();
-  for (const open of ["INGRESS_TRAFFIC_ALL", "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER"]) {
-    const report = buildReport(importFacts(withIngress("reconciler", open)), internal, { env: "prod" });
-    assert.deepEqual(exposureFindings(report)[0], ["contradicted", "reconciler", "h2c", "cluster", `its ingress is ${open}, so it can be reached from outside`]);
-    assert.match(renderReport(report), new RegExp(` {2}contradicted reconciler port "h2c" expose = "cluster": its ingress is ${open}, so it can be reached from outside\n`));
-  }
+  const open = buildReport(importFacts(withIngress("reconciler", "INGRESS_TRAFFIC_ALL")), internal, { env: "prod" });
+  assert.deepEqual(exposureFindings(open)[0], ["contradicted", "reconciler", "h2c", "cluster", "its ingress is INGRESS_TRAFFIC_ALL, so it can be reached from outside"]);
+  assert.match(renderReport(open), / {2}contradicted reconciler port "h2c" expose = "cluster": its ingress is INGRESS_TRAFFIC_ALL, so it can be reached from outside\n/);
+  // Through a load balancer only: whether one fronts it is not in what cloister reads, so it is unknown, and the mapping says why.
+  const balanced = buildReport(importFacts(withIngress("reconciler", "INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER")), internal, { env: "prod" });
+  assert.deepEqual(exposureFindings(balanced)[0], [
+    "unknown", "reconciler", "h2c", "cluster",
+    "its ingress is INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER: it is reached from outside only through an external load balancer, and cloister reads no load balancer",
+  ]);
   // And a cluster.toml that says edge, against a plan that is internal only.
   const edge = await draftedCluster(withIngress("reconciler", "INGRESS_TRAFFIC_ALL"));
   const report = buildReport(importFacts(googlePlan()), edge, { env: "prod" });
@@ -1393,7 +1404,12 @@ test("a mapping's exposure block names a read attribute and sorts each value onc
   };
   edited(() => {})();
   assert.throws(edited((e) => { e.attr = "uri_scheme"; }), /exposure needs an "attr" that is in the entry's "read" list/);
-  assert.throws(edited((e) => { e.edge = []; }), /exposure needs a non-empty "edge" list of values/);
+  // A value may mean only one of the two (a label that can only make a service
+  // cluster-local), but a list must be a list, and some value must be sorted.
+  assert.doesNotThrow(edited((e) => { e.edge = []; }));
+  assert.throws(edited((e) => { e.edge = "INGRESS_TRAFFIC_ALL"; }), /exposure needs "edge" to be a list of values/);
+  assert.throws(edited((e) => { e.edge = []; e.cluster = []; }), /exposure sorts no value as "cluster" or "edge"/);
+  assert.throws(edited((e) => { e.key = "visibility"; }), /exposure with a "key" needs an "attr" that is one of the entry's "maps"/);
   assert.throws(edited((e) => { e.edge.push("INGRESS_TRAFFIC_INTERNAL_ONLY"); }), /exposure lists one value as both "cluster" and "edge"/);
   assert.throws(edited((e) => { e.other = 1; }), /exposure has unknown key "other"/);
 });

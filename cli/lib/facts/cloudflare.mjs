@@ -29,32 +29,51 @@ import googleMapping from "./mappings/google.json" with { type: "json" };
 import kubernetesMapping from "./mappings/kubernetes.json" with { type: "json" };
 import cloudflareSpec from "./spec/cloudflare.schema.json" with { type: "json" };
 import googleSpec from "./spec/google.schema.json" with { type: "json" };
+import kubernetesApiSpec from "./spec/kubernetes-api.schema.json" with { type: "json" };
+import kubernetesObjectMeta from "./spec/kubernetes-object-meta.schema.json" with { type: "json" };
+import knativeServingSpec from "./spec/knative-serving.schema.json" with { type: "json" };
 import kubernetesSpec from "./spec/kubernetes.schema.json" with { type: "json" };
 
-import { isMarkedSensitive, makeFact, pickPublic } from "./facts.mjs";
-import { expandMapping } from "./mapping.mjs";
+import { atRow, deepFreeze, entryOf, isMarkedSensitive, makeFact, pickPublic } from "./facts.mjs";
+import { expandMapping, heldObject, objectKind, objectType } from "./mapping.mjs";
 import { validateMapping } from "./validate.mjs";
-import { SITES, configuredRows } from "./terraform.mjs";
+import { SITES, configuredRows, expressionSources } from "./terraform.mjs";
 
-/** A mapping, with every `like` resolved (see mapping.mjs). */
-const readMapping = (mapping) => expandMapping(structuredClone(mapping));
+/**
+ * A mapping, with every `like` resolved (see mapping.mjs), and frozen all the
+ * way down: it is validated once, at load, so nothing may change it after.
+ */
+const readMapping = (mapping) => deepFreeze(expandMapping(structuredClone(mapping)));
+const readSpec = (spec) => deepFreeze(structuredClone(spec));
 
-export const CLOUDFLARE_MAPPING = Object.freeze(readMapping(cloudflareMapping));
-export const CLOUDFLARE_SPEC = Object.freeze(structuredClone(cloudflareSpec));
+export const CLOUDFLARE_MAPPING = readMapping(cloudflareMapping);
+export const CLOUDFLARE_SPEC = readSpec(cloudflareSpec);
 validateMapping(CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC);
-export const GOOGLE_MAPPING = Object.freeze(readMapping(googleMapping));
-export const GOOGLE_SPEC = Object.freeze(structuredClone(googleSpec));
+export const GOOGLE_MAPPING = readMapping(googleMapping);
+export const GOOGLE_SPEC = readSpec(googleSpec);
 validateMapping(GOOGLE_MAPPING, GOOGLE_SPEC);
-export const KUBERNETES_MAPPING = Object.freeze(readMapping(kubernetesMapping));
-export const KUBERNETES_SPEC = Object.freeze(structuredClone(kubernetesSpec));
-validateMapping(KUBERNETES_MAPPING, KUBERNETES_SPEC);
+export const KUBERNETES_MAPPING = readMapping(kubernetesMapping);
+export const KUBERNETES_SPEC = readSpec(kubernetesSpec);
+// The objects a `kubernetes_manifest` holds are checked against the published
+// schema of their API, which the provider leaves to the API server:
+// Kubernetes' own for its kinds, and a custom resource's CRD for that kind.
+export const KUBERNETES_API_SPEC = readSpec(kubernetesApiSpec);
+export const KNATIVE_SERVING_SPEC = readSpec(knativeServingSpec);
+export const KUBERNETES_OBJECT_SPECS = Object.freeze([KUBERNETES_API_SPEC, KNATIVE_SERVING_SPEC]);
+// ObjectMeta as Kubernetes defines it, for a CRD a checkout supplies: a CRD
+// does not describe its kinds' metadata (see object-spec.mjs).
+export const KUBERNETES_OBJECT_META = readSpec(kubernetesObjectMeta);
+validateMapping(KUBERNETES_MAPPING, KUBERNETES_SPEC, KUBERNETES_OBJECT_SPECS);
 
-/** Every mapping, with the source name its facts carry. */
-const MAPPINGS = [CLOUDFLARE_MAPPING, GOOGLE_MAPPING, KUBERNETES_MAPPING];
+/**
+ * The source each entry's facts carry: the provider of the mapping that holds
+ * the entry. An entry a checkout supplies is held by the mapping whose
+ * resource holds its objects, so its facts carry that provider too.
+ */
 const SOURCE_OF = new WeakMap();
-for (const mapping of MAPPINGS) {
-  for (const entry of Object.values(mapping.types)) SOURCE_OF.set(entry, `terraform:${mapping.provider.split("/").pop()}`);
-}
+const registerSources = (mapping) => {
+  for (const entry of Object.values(mapping.types)) if (!SOURCE_OF.has(entry)) SOURCE_OF.set(entry, `terraform:${mapping.provider.split("/").pop()}`);
+};
 
 const WORKER_TYPE = "cloudflare_workers_script";
 const BINDING_RELATIONS = CLOUDFLARE_MAPPING.bindingRelations;
@@ -65,16 +84,84 @@ const BINDING_RELATIONS = CLOUDFLARE_MAPPING.bindingRelations;
  */
 const own = (table, key) => (typeof key === "string" && Object.hasOwn(table, key) ? table[key] : undefined);
 const relationsFor = (binding) => own(BINDING_RELATIONS, binding?.type) ?? [];
-/** The mapping entry for a resource type, or undefined when no mapping has it. */
-export const mappedType = (type) => {
-  for (const mapping of MAPPINGS) {
+/**
+ * The mappings one run reads with, validated before they are put here.
+ * Cloister's own (SHIPPED) are the default. A checkout's entries make another
+ * set, with them added (checkout.mjs). Each fact holds the entry that read it
+ * (entryOf), so what follows from a fact never looks its type up again.
+ */
+export function makeRegistry(mappings) {
+  const list = Object.freeze([...mappings]);
+  for (const mapping of list) registerSources(mapping);
+  const mappedType = (type) => {
+    for (const mapping of list) {
+      const entry = own(mapping.types, type);
+      if (entry) return entry;
+    }
+    return undefined;
+  };
+  return Object.freeze({
+    mappings: list,
+    /** The mapping entry for a resource type, or undefined when no mapping has it. */
+    mappedType,
+    /** Every `[type, entry]` across all mappings, in declaration order. */
+    mappedEntries: () => list.flatMap((mapping) => Object.entries(mapping.types)),
+    /** True for a type that reads an object a resource holds whole (see mapping.mjs). */
+    readsHeldObject: (type) => list.some((mapping) => objectKind(mapping, type)?.object !== undefined),
+    entryFor: (resource) => entryIn(list, mappedType, resource),
+  });
+}
+
+/** Cloister's own mappings, read when a checkout supplies none. */
+export const SHIPPED = makeRegistry([CLOUDFLARE_MAPPING, GOOGLE_MAPPING, KUBERNETES_MAPPING]);
+export const { mappedType, mappedEntries, readsHeldObject, entryFor } = SHIPPED;
+
+/**
+ * The entry that reads a resource, and the resource as that entry reads it.
+ *
+ * Most resources are read as they are. A resource that holds an object of
+ * another API whole (a mapping's `objects`) is read as that object, by the
+ * entry for its kind: the type becomes `<resource type> <values of by>`, and
+ * the values and sensitivity markers become the object's. The address stays
+ * the resource's, so the configuration's references still find it.
+ *
+ * Returns `{ skipped }`, the name to count as not read, when no entry reads
+ * it: the resource type, or for a held object the type of its kind, so the
+ * report names the kind it did not read. An object whose kind cannot be read
+ * (absent, not text, or marked sensitive) is counted as the resource type
+ * with "(kind not stated)".
+ */
+function entryIn(mappings, mappedTypeIn, resource) {
+  for (const mapping of mappings) {
+    const object = heldObject(mapping, resource.type);
+    if (!object) continue;
+    const value = own(resource.values, object.attr);
+    // A resource marked whole (malformed markers are read as that) marks its object whole.
+    const marker = resource.sensitive === true ? true : own(resource.sensitive ?? {}, object.attr);
+    const unread = { skipped: `${resource.type} (kind not stated)` };
+    if (!value || typeof value !== "object" || Array.isArray(value)) return unread;
+    // The whole object marked sensitive, or a marker of any other shape: nothing in it is read.
+    if (marker !== undefined && marker !== false && (marker === null || typeof marker !== "object" || Array.isArray(marker))) return unread;
+    const values = [];
+    for (const field of object.by) {
+      const at = own(value, field);
+      if (typeof at !== "string" || !/^\S+$/.test(at) || isMarkedSensitive(marker?.[field])) return unread;
+      values.push(at);
+    }
+    const type = objectType(resource.type, values);
     const entry = own(mapping.types, type);
-    if (entry) return entry;
+    if (!entry) return { skipped: type };
+    return {
+      entry,
+      resource: { ...resource, type, values: value, sensitive: marker && typeof marker === "object" ? marker : {}, heldIn: object.attr },
+    };
   }
-  return undefined;
-};
-/** Every `[type, entry]` across all mappings, in declaration order. */
-export const mappedEntries = () => MAPPINGS.flatMap((mapping) => Object.entries(mapping.types));
+  // A document's type is a Terraform identifier. One with a space would be
+  // read as a kind of held object without the object saying what it is.
+  if (/\s/.test(resource.type)) return { skipped: resource.type };
+  const entry = mappedTypeIn(resource.type);
+  return entry ? { entry, resource } : { skipped: resource.type };
+}
 /** Fact types that count as a Worker when a relation targets a Worker script. */
 const WORKER_FACT_TYPES = new Set([WORKER_TYPE, "wrangler_worker", "cloudflare_worker"]);
 /** Fact types whose NAME is the Worker's script name. */
@@ -91,11 +178,42 @@ const getPath = (obj, path) => path.split(".").reduce((o, k) => {
   return at && typeof at === "object" ? at[k] : undefined;
 }, obj);
 
+/**
+ * The sensitivity marker for the value at `path`, walked beside the value.
+ *
+ * A container the document marks whole (`true`) marks everything under it,
+ * so the walk stops there and returns `true`. Walking on, as `getPath` does
+ * for a value, would find no marker under a `true` and read the value as
+ * public. A single nested block's marker is a list of one, like its value; a
+ * marker list of any other length, or a marker of any other shape, is
+ * malformed and also returns `true`: fail closed.
+ */
+function markerAt(sensitive, path) {
+  let marker = sensitive;
+  for (const segment of path.split(".")) {
+    marker = unwrapMarker(marker);
+    if (marker === undefined) return undefined;
+    if (marker === true) return true;
+    marker = marker[segment];
+  }
+  return marker;
+}
+
+/** A marker with a list of one unwrapped: an object, `undefined` (nothing marked), or `true`. */
+function unwrapMarker(marker) {
+  if (marker === undefined || marker === false) return undefined;
+  if (Array.isArray(marker)) {
+    if (marker.length !== 1) return true;
+    return unwrapMarker(marker[0]);
+  }
+  return marker !== null && typeof marker === "object" ? marker : true;
+}
+
 function pickPath(values, sensitive, path) {
   const parts = path.split(".");
   const key = parts.pop();
   const v = parts.length ? single(getPath(values, parts.join("."))) : values;
-  const s = parts.length ? single(getPath(sensitive, parts.join("."))) : sensitive;
+  const s = parts.length ? unwrapMarker(markerAt(sensitive, parts.join("."))) : sensitive;
   return pickPublic(v, s, [key])[key];
 }
 
@@ -112,32 +230,61 @@ function pickPath(values, sensitive, path) {
  * marker per element. `true` means the whole list is sensitive. Any other
  * shape is malformed and is treated the same way. An element with no marker
  * of its own (a marker array shorter than the list) is not known to be public.
- * In each of those cases the rows are withheld and the caller is told.
+ * An element, or a nested object, marked whole (`true`) is withheld too, at
+ * every level, the last included: a row is never handed over with a `true`
+ * marker, which a reader indexing into it would see as "nothing marked". In
+ * each of those cases the rows are withheld and the caller is told.
+ *
+ * Every row returned carries a marker that is an object, or undefined.
  */
 function rowsAt(values, sensitive, segments) {
-  let level = [{ value: values, marker: sensitive }];
+  // `at` is the row's place: the index of every list item on the way to it.
+  let level = [{ value: values, marker: rowMarker(sensitive), at: [] }];
   let withheld = false;
   for (const segment of segments) {
     const next = [];
-    for (const { value, marker } of level) {
+    for (const { value, marker, at } of level) {
+      if (marker === WITHHELD) { withheld = true; continue; }
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const inner = value[segment];
-      const innerMarker = marker && typeof marker === "object" && !Array.isArray(marker) ? marker[segment] : marker === undefined ? undefined : null;
-      if (innerMarker === null) { withheld = true; continue; }
+      const innerMarker = marker?.[segment];
       if (!Array.isArray(inner)) {
-        if (inner !== undefined && inner !== null) next.push({ value: inner, marker: innerMarker });
+        if (inner !== undefined && inner !== null) next.push({ value: inner, marker: rowMarker(innerMarker), at });
         continue;
       }
-      if (innerMarker !== undefined && !Array.isArray(innerMarker)) { withheld = true; continue; }
+      if (innerMarker !== undefined && innerMarker !== false && !Array.isArray(innerMarker)) { withheld = true; continue; }
       inner.forEach((item, index) => {
         if (Array.isArray(innerMarker) && index >= innerMarker.length) { withheld = true; return; }
-        next.push({ value: item, marker: Array.isArray(innerMarker) ? innerMarker[index] : undefined });
+        next.push({ value: item, marker: Array.isArray(innerMarker) ? rowMarker(innerMarker[index]) : undefined, at: [...at, index] });
       });
     }
     level = next;
   }
-  return { rows: level.map(({ value, marker }) => ({ row: value, marker })), withheld };
+  const rows = [];
+  for (const { value, marker, at } of level) {
+    if (marker === WITHHELD) { withheld = true; continue; }
+    rows.push({ row: value, marker, at: at.join(".") });
+  }
+  return { rows, withheld };
 }
+
+/** A marker rowsAt cannot index into: the value is marked whole, or the marker is malformed. */
+const WITHHELD = Symbol("withheld");
+
+/** A row's marker as rowsAt carries it: an object, undefined (nothing marked), or WITHHELD. */
+function rowMarker(marker) {
+  if (marker === undefined || marker === false) return undefined;
+  if (marker !== null && typeof marker === "object" && !Array.isArray(marker)) return marker;
+  return WITHHELD;
+}
+
+/**
+ * The key, on a list row, naming the fields the document marks sensitive.
+ * Withheld is not absent: a field that is not there may take a default (a
+ * port's protocol, Knative's 8080), and one that is withheld never does. It
+ * cannot be a field's own name: a mapping path holds no parenthesis.
+ */
+export const WITHHELD_FIELDS = "(withheld)";
 
 /** The ONE generic importer: a resource of a mapped type in, a fact out. */
 export function importResource(resource, entry, references, expressions) {
@@ -146,6 +293,21 @@ export function importResource(resource, entry, references, expressions) {
   for (const path of entry.read ?? []) {
     const value = pickPath(values, sensitive, path);
     if (value !== undefined) attrs[path] = value;
+  }
+  // A top-level list of strings, read whole or not at all: any marker on it
+  // other than "nothing here is sensitive" withholds it.
+  for (const path of entry.strings ?? []) {
+    const list = getPath(values, path);
+    if (!Array.isArray(list)) continue;
+    if (isMarkedSensitive(markerAt(sensitive, path))) { attrs[`${path}Withheld`] = true; continue; }
+    attrs[path] = list.filter((item) => typeof item === "string");
+  }
+  // Whether a block is there. A marker that withholds it does not say it is
+  // not, so it counts as there: fail closed.
+  for (const path of entry.present ?? []) {
+    const block = getPath(values, path);
+    const there = Array.isArray(block) ? block.length > 0 : block !== undefined && block !== null;
+    (attrs.present ??= {})[path] = there || isMarkedSensitive(markerAt(sensitive, path));
   }
   attrs.ids = {};
   for (const path of entry.ids ?? []) {
@@ -157,17 +319,28 @@ export function importResource(resource, entry, references, expressions) {
     const { rows, withheld } = rowsAt(values, sensitive, list.path.split("."));
     attrs[key] = [];
     if (withheld) attrs[`${key}Withheld`] = true;
-    for (const { row, marker } of rows) {
+    for (const { row, marker, at } of rows) {
       if (!row || typeof row !== "object") continue;
-      const picked = pickPublic(row, marker, list.read ?? []);
+      // A field may be a path through nested objects (`valueFrom.secretKeyRef.name`).
+      const picked = {};
+      const withheldFields = [];
+      for (const path of list.read ?? []) {
+        const value = pickPath(row, marker, path);
+        if (value !== undefined) picked[path] = value;
+        else if (isMarkedSensitive(markerAt(marker, path))) withheldFields.push(path);
+      }
       for (const name of list.strings ?? []) {
         // A list of strings is read whole or not at all: any marker on it
         // other than "nothing here is sensitive" withholds it.
-        if (!Array.isArray(row[name]) || isMarkedSensitive(marker?.[name])) continue;
+        if (!Array.isArray(row[name])) continue;
+        if (isMarkedSensitive(markerAt(marker, name))) { withheldFields.push(name); continue; }
         const strings = row[name].filter((item) => typeof item === "string");
         if (strings.length > 0) picked[name] = strings;
       }
-      if (Object.keys(picked).length > 0) attrs[key].push(picked);
+      // A row whose every field is withheld is still a row: a port that is
+      // there, unread, is not a port that is not there.
+      if (withheldFields.length > 0) picked[WITHHELD_FIELDS] = withheldFields;
+      if (Object.keys(picked).length > 0) attrs[key].push(atRow(picked, at));
     }
   }
   // A map of strings read whole (a selector, a pod template's labels). Label
@@ -176,7 +349,7 @@ export function importResource(resource, entry, references, expressions) {
   for (const path of entry.maps ?? []) {
     const map = getPath(values, path);
     if (!map || typeof map !== "object" || Array.isArray(map)) continue;
-    if (isMarkedSensitive(getPath(sensitive, path))) continue;
+    if (isMarkedSensitive(markerAt(sensitive, path))) continue;
     const pairs = Object.entries(map).filter(([, v]) => typeof v === "string");
     if (pairs.length) (attrs.maps ??= {})[path] = Object.fromEntries(pairs);
   }
@@ -205,14 +378,29 @@ export function importResource(resource, entry, references, expressions) {
     }
     if (Object.keys(configured).length) attrs.configured = configured;
   }
-  const named = entry.name === undefined ? undefined : pickPath(values, sensitive, entry.name);
+  // An object held whole is one expression in the configuration, so where
+  // each of its values comes from is not written down. What the expression
+  // takes from at all is: the report needs it to know whether a value in the
+  // object is the source's own text (ADR-0073, amendment of 2026-11-23).
+  if (resource.heldIn !== undefined && expressions) {
+    const sources = expressionSources(expressions[resource.heldIn]);
+    if (sources) attrs.takenFrom = sources;
+  }
+  // An entry that says where the name is gets that name, or none. Falling
+  // back to the Terraform label would name the resource after something the
+  // document never said it is called, and its address would be built from it.
+  const named = entry.name === undefined ? resource.name : pickPath(values, sensitive, entry.name);
+  // Every entry is one of a mapping loaded and validated above, which names
+  // its provider. Any other entry has no provider to state, and none is assumed.
+  const source = SOURCE_OF.get(entry);
+  if (source === undefined) throw new Error(`facts: ${resource.address} was read with an entry no loaded mapping holds, so the provider its fact comes from is unknown`);
   return makeFact({
-    source: SOURCE_OF.get(entry) ?? "terraform:cloudflare",
+    source,
     address: resource.address,
     type: resource.type,
-    name: typeof named === "string" ? named : resource.name,
+    name: typeof named === "string" ? named : "",
     attrs,
-  });
+  }, { entry });
 }
 
 /** Resource type → mapping entry. A type not listed here produces no fact. */
@@ -220,7 +408,7 @@ export const CLOUDFLARE_TYPES = CLOUDFLARE_MAPPING.types;
 
 /** The value a fact exposes for a mapped join attribute, or undefined. */
 function joinValue(fact, attr) {
-  const entry = mappedType(fact.type);
+  const entry = entryOf(fact);
   if (fact.attrs.ids?.[attr] !== undefined) return fact.attrs.ids[attr];
   if (fact.attrs[attr] !== undefined) return fact.attrs[attr];
   if (entry?.name === attr || (NAME_IS_SCRIPT_NAME.has(fact.type) && attr === "script_name")) return fact.name || undefined;
@@ -324,7 +512,7 @@ function resolveByReference(fact, relation, facts) {
  * references (see resolveByReference). A state document never uses references.
  */
 export function resolveRelations(fact, facts, kind) {
-  const entry = mappedType(fact.type);
+  const entry = entryOf(fact);
   return (entry?.relations ?? []).map((relation) => {
     const value = joinValue(fact, relation.attr);
     let to = isScoped(relation) ? resolveScoped(value, fact, relation, facts) : resolveOne(value, relation, facts);

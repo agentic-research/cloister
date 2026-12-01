@@ -6,6 +6,7 @@
 
 import { validateAppProtocol } from "../app-protocol.mjs";
 import { FORWARDED_KINDS } from "../cluster/connections.mjs";
+import { objectKind } from "./mapping.mjs";
 
 const SCALARS = new Set(["string", "number", "bool"]);
 
@@ -16,7 +17,7 @@ function lookup(attributes, path, label) {
   const segments = path.split(".");
   for (const [i, segment] of segments.entries()) {
     entry = level?.[segment];
-    if (!entry) throw new Error(`mapping: unknown attribute "${label}${path}" (not in the provider spec)`);
+    if (!entry) throw new Error(`mapping: unknown attribute "${label}${path}" (not in the published schema)`);
     if (entry.sensitive) throw new Error(`mapping: sensitive attribute "${label}${path}" cannot be mapped`);
     if (i < segments.length - 1) {
       if (!entry.attributes) throw new Error(`mapping: "${label}${path}" is not a nested attribute`);
@@ -34,21 +35,77 @@ function scalar(attributes, path, label) {
   return entry;
 }
 
-/** Throws by name on the first violation. */
-export function validateMapping(mapping, spec) {
+/**
+ * Throws by name on the first violation.
+ *
+ * `objectSpecs` are the projections of the published schemas of the objects a
+ * resource holds whole (a mapping's `objects`; ADR-0073, amendment of
+ * 2026-11-23). A type that reads such an object is checked against it, and
+ * the declaration itself against the provider's schema: the attribute that
+ * holds the object must be one the provider leaves untyped.
+ */
+export function validateMapping(mapping, spec, objectSpecs = []) {
+  // One projection or several (Kubernetes' own kinds, a CRD's): a kind must be in exactly one.
+  const specs = Array.isArray(objectSpecs) ? objectSpecs : [objectSpecs];
   const resources = spec?.resources ?? {};
+  const objects = mapping.objects ?? {};
+  if (!isTable(objects)) throw new Error("mapping: \"objects\" must be a table");
+  for (const [type, object] of Object.entries(objects)) {
+    const where = `objects.${type}`;
+    if (!isTable(object)) throw new Error(`mapping: ${where} must be a table`);
+    onlyKeys(object, ["attr", "by"], where);
+    if (!isText(object.attr) || object.attr.includes(".")) throw new Error(`mapping: ${where} needs an "attr": the attribute that holds the object`);
+    if (!Array.isArray(object.by) || object.by.length === 0 || !object.by.every((f) => isText(f) && !/[\s.]/.test(f)) || new Set(object.by).size !== object.by.length) {
+      throw new Error(`mapping: ${where} "by" must list the object's fields that say what it is, each once`);
+    }
+    if (Object.hasOwn(mapping.types ?? {}, type)) throw new Error(`mapping: ${type} is read as the objects it holds, and cannot also be a type`);
+    if (!resources[type]) throw new Error(`mapping: unknown resource type "${type}" (${where}, not in the provider spec)`);
+    const held = lookup(resources[type].attributes, object.attr, `${type}.`);
+    if (held.type !== "dynamic") throw new Error(`mapping: ${type}.${object.attr} is typed by the provider; map its paths, not an object`);
+  }
   const attrsOf = (type, where) => {
+    const held = objectKind(mapping, type);
+    if (held) {
+      if (!held.object) throw new Error(`mapping: type "${type}" names "${held.resourceType}", which the mapping does not declare under "objects"`);
+      if (held.values.length !== held.object.by.length || held.values.some((v) => v === "")) {
+        throw new Error(`mapping: type "${type}" must name ${held.resourceType} and its ${held.object.by.join(" and ")}, one space apart`);
+      }
+      const found = specs.filter((s) => Object.hasOwn(s?.objects ?? {}, held.kind));
+      if (found.length === 0) {
+        throw new Error(`mapping: type "${type}" reads a kind, ${held.kind}, that no object spec defines (${specs.map((s) => s?.api).join(", ") || "none given"})`);
+      }
+      if (found.length > 1) throw new Error(`mapping: kind ${held.kind} is defined by more than one object spec (${found.map((s) => s.api).join(", ")})`);
+      return found[0].objects[held.kind].attributes;
+    }
     if (!resources[type]) throw new Error(`mapping: unknown resource type "${type}" (${where})`);
     return resources[type].attributes;
   };
+  // A key the format does not define is refused, at every level: a mistyped
+  // `lists` would otherwise read nothing, and say nothing.
+  onlyKeys(mapping, ["provider", "types", "objects", "bindingRelations"], "the mapping");
   for (const [type, entry] of Object.entries(mapping.types ?? {})) {
+    if (!isTable(entry)) throw new Error(`mapping: ${type} must be a table`);
+    onlyKeys(entry, ENTRY_KEYS, type);
     const attributes = attrsOf(type, "not in the provider spec");
+    const held = objectKind(mapping, type);
     const here = `${type}.`;
     if (entry.name !== undefined) scalar(attributes, entry.name, here);
     for (const path of [...(entry.read ?? []), ...(entry.ids ?? [])]) scalar(attributes, path, here);
     // A reference attribute only has to exist (and not be sensitive): it is
     // whatever the configuration wires into it, and only its references are read.
-    for (const path of entry.referenceAttrs ?? []) lookup(attributes, path, `${here}referenceAttrs.`);
+    // An object held whole is one expression in the configuration. Where in
+    // it a reference sits, and which row a value came from, is not written,
+    // so neither its references nor its rows are read from there.
+    if (held) {
+      if (entry.referenceAttrs !== undefined) {
+        throw new Error(`mapping: ${here}referenceAttrs: an object held whole is one expression, and where a reference sits in it is not written`);
+      }
+      if (entry.configLists !== undefined) {
+        throw new Error(`mapping: ${here}configLists: an object held whole has no rows in the configuration; read its rows with "lists"`);
+      }
+    } else {
+      for (const path of entry.referenceAttrs ?? []) lookup(attributes, path, `${here}referenceAttrs.`);
+    }
     // A configured list is read from the plan's configuration: the same
     // block, as the source wrote it. Every field must be a scalar the
     // provider does not mark sensitive, so a constant copied from it is one
@@ -76,6 +133,18 @@ export function validateMapping(mapping, spec) {
         }
       }
     }
+    // `strings`: an attribute that is a list of strings (an IAM binding's
+    // members), read whole or not at all, as a list row's `strings` is.
+    for (const path of entry.strings ?? []) {
+      const leaf = lookup(attributes, path, here);
+      const [collection, element] = Array.isArray(leaf.type) ? leaf.type : [];
+      if (!["list", "set"].includes(collection) || element !== "string") throw new Error(`mapping: "${here}${path}" is not a list of strings`);
+    }
+    // `present`: a block whose being there is what is read (an IAM grant's
+    // condition). Its fields need not be known for it to count.
+    for (const path of entry.present ?? []) {
+      if (!lookup(attributes, path, here).attributes) throw new Error(`mapping: "${here}${path}" is not a block, so its presence is not what can be read`);
+    }
     // A map read whole: it must be a map of strings the provider does not
     // mark sensitive. Nothing else can be read as a set of pairs.
     for (const path of entry.maps ?? []) {
@@ -88,7 +157,9 @@ export function validateMapping(mapping, spec) {
       checkTarget(rel, attrsOf, `${here}${rel.attr}`);
       checkScope(rel, attributes, attrsOf(rel.toType, "relation target"), `${here}${rel.attr}`);
     }
-    checkReport(type, entry, mapping.types);
+    // After the paths are checked, so a path that is not a value is refused as that.
+    checkListKeys(type, entry);
+    checkReport(type, entry, mapping.types, attributes);
   }
   const bindingList = mapping.types?.cloudflare_workers_script?.lists?.find((l) => l.path === "bindings");
   const bindingAttrs = bindingList && resources.cloudflare_workers_script?.attributes.bindings?.attributes;
@@ -120,6 +191,31 @@ function checkScope(rel, attributes, targetAttributes, from) {
 }
 
 const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/** Every key a mapping entry may have, once `like` is resolved. */
+const ENTRY_KEYS = ["name", "read", "ids", "strings", "present", "referenceAttrs", "maps", "lists", "configLists", "relations", "report", "access"];
+
+/** Keys a fact's attrs already hold, which a list read under its own name would overwrite. */
+const RESERVED_ATTRS = new Set(["ids", "maps", "present", "references", "referenceSites", "configured", "takenFrom"]);
+
+/**
+ * A list is kept in a fact's attrs under the last segment of its path, with
+ * `<key>Withheld` beside it. Two lists under one key, a key the attrs already
+ * use, or a key a read path also writes would overwrite each other: one
+ * list's rows with the other's flag. Each is refused by name.
+ */
+function checkListKeys(type, entry) {
+  const keys = new Map();
+  for (const list of entry.lists ?? []) {
+    if (!isTable(list) || !isText(list.path)) throw new Error(`mapping: ${type} lists needs a "path" on every list`);
+    onlyKeys(list, ["path", "read", "strings"], `${type} lists`);
+    const key = list.path.split(".").pop();
+    if (keys.has(key)) throw new Error(`mapping: ${type} lists "${keys.get(key)}" and "${list.path}" would both be kept as "${key}"`);
+    if (RESERVED_ATTRS.has(key) || key.endsWith("Withheld")) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which a fact already uses`);
+    if ((entry.read ?? []).includes(key)) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which its "read" list also writes`);
+    keys.set(key, list.path);
+  }
+}
 const isText = (v) => typeof v === "string" && v !== "";
 function onlyKeys(table, allowed, where) {
   for (const key of Object.keys(table)) {
@@ -133,14 +229,29 @@ function onlyKeys(table, allowed, where) {
  * above hold to the provider spec: the report cannot show, or decide on,
  * anything the importer was not allowed to read.
  */
-function checkReport(type, entry, types = {}) {
+function checkReport(type, entry, types = {}, attributes = {}) {
   const read = entry.read ?? [];
   if (entry.report !== undefined) {
     const { report } = entry;
     if (!isTable(report) || !isText(report.section) || !Array.isArray(report.show)) {
       throw new Error(`mapping: ${type}.report needs a "section" title and a "show" list`);
     }
-    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dials", "references", "bundle"], `${type}.report`);
+    onlyKeys(report, ["section", "show", "address", "hosts", "standsFor", "dials", "references", "bundle", "unchecked"], `${type}.report`);
+    // `unchecked`: a setting that turns an access check off (Cloud Run's
+    // invoker_iam_disabled). When it is true, the label is granted to anyone
+    // the network lets through. It must be a bool the entry reads, and the
+    // label one an access type gives this type.
+    if (report.unchecked !== undefined) {
+      const { unchecked } = report;
+      const where = `${type}.report unchecked`;
+      if (!isTable(unchecked)) throw new Error(`mapping: ${where} must be a table`);
+      onlyKeys(unchecked, ["attr", "label"], where);
+      if (!read.includes(unchecked.attr) || lookup(attributes, unchecked.attr, `${type}.`).type !== "bool") {
+        throw new Error(`mapping: ${where} needs an "attr" that is a bool in the entry's "read" list`);
+      }
+      const labels = Object.values(types).filter((e) => e.access && (e.relations ?? []).some((r) => r.toType === type)).flatMap((e) => Object.values(e.access.roles));
+      if (!labels.includes(unchecked.label)) throw new Error(`mapping: ${where} label "${unchecked.label}" is not one an access type gives ${type}`);
+    }
     // `hosts`: names this resource answers to that are built from what it
     // reads. Every `{attribute}` must be one the entry reads, or `{name}`.
     if (report.hosts !== undefined) {
@@ -179,8 +290,12 @@ function checkReport(type, entry, types = {}) {
       if (!read.includes(attr)) throw new Error(`mapping: ${type}.report shows "${attr}", which is not in its "read" list`);
     }
     // `address`: the attribute holding where this resource is reached.
-    if (report.address !== undefined && !read.includes(report.address)) {
-      throw new Error(`mapping: ${type}.report address "${report.address}" is not in its "read" list`);
+    // `address`: what the resource is dialled at. One attribute it reads, or
+    // several (a URL, and every URL it answers on), each in its "read" list or
+    // a list of strings in its "strings" list.
+    const addresses = report.address === undefined ? [] : Array.isArray(report.address) ? report.address : [report.address];
+    if (report.address !== undefined && (addresses.length === 0 || addresses.some((a) => !read.includes(a) && !(entry.strings ?? []).includes(a)))) {
+      throw new Error(`mapping: ${type}.report address "${addresses.join(", ")}" is not in its "read" or "strings" list`);
     }
     // `dials`: where this resource's own strings may name another resource's
     // address. Each names one of the entry's lists and a field that list reads.
@@ -218,7 +333,39 @@ function checkReport(type, entry, types = {}) {
       if (!isTable(bundle) || !FORWARDED_KINDS.includes(bundle.placement)) {
         throw new Error(`mapping: ${where} needs a "placement" that is one of ${FORWARDED_KINDS.join(", ")}`);
       }
-      onlyKeys(bundle, ["placement", "runs", "image", "args", "command", "env", "ports", "wires", "exposure", "identity"], where);
+      onlyKeys(bundle, ["placement", "runs", "container", "image", "args", "command", "env", "ports", "wires", "exposure", "identity"], where);
+      // `container`: the list of the workload's containers. A bundle is one
+      // container (ADR-0074, amendment of 2026-11-26): what it is started
+      // with is read from that one, never merged from several. `serving`
+      // names a list only the container that serves has rows in, where the
+      // platform says so (Cloud Run's and Knative's ports).
+      const nested = (key) => lists.has(key) && bundle.container !== undefined && lists.has(bundle.container.list) &&
+        lists.get(key).path.startsWith(`${lists.get(bundle.container.list).path}.`);
+      const readsProcess = ["image", "args", "command", "env", "ports"].some((key) => bundle[key] !== undefined);
+      if (readsProcess && bundle.container === undefined) {
+        throw new Error(`mapping: ${where} needs a "container": the list of the workload's containers, so that one container is drafted and several are never merged`);
+      }
+      if (bundle.container !== undefined) {
+        const { container } = bundle;
+        if (!isTable(container) || !lists.has(container.list)) throw new Error(`mapping: ${where} container needs a "list" the entry reads`);
+        onlyKeys(container, ["list", "serving"], `${where} container`);
+        if (container.serving !== undefined && !nested(container.serving)) {
+          throw new Error(`mapping: ${where} container serving "${container.serving}" must be a list the entry reads within each container`);
+        }
+        for (const key of ["image", "args", "command"]) {
+          if (bundle[key] !== undefined && bundle[key].list !== container.list) {
+            throw new Error(`mapping: ${where} ${key} must be read from the container list "${container.list}"`);
+          }
+        }
+        if (bundle.ports !== undefined && !nested(bundle.ports.list)) throw new Error(`mapping: ${where} ports must be a list within each container`);
+        if (bundle.env?.list !== undefined && !nested(bundle.env.list)) throw new Error(`mapping: ${where} env must be a list within each container`);
+        if (bundle.env?.configured !== undefined) {
+          const configured = (entry.configLists ?? []).find((list) => list.path.split(".").pop() === bundle.env.configured);
+          if (configured && !configured.path.startsWith(`${lists.get(container.list).path}.`)) {
+            throw new Error(`mapping: ${where} env must be configured within each container`);
+          }
+        }
+      }
       // `identity`: who the workload runs as, and how an access row names
       // that principal. The attribute must be one the entry reads; the
       // template holds exactly one `{}`, where the attribute's value goes.
@@ -234,21 +381,38 @@ function checkReport(type, entry, types = {}) {
       // `exposure`: the attribute that says whether the workload can be
       // reached from outside its network, and which of its values mean which.
       // It is what a port's `expose` is compared with (ADR-0074).
+      // With a `key`, the setting is one key of a map the entry reads (a
+      // label). A value may mean only one of the two, or none: a Knative
+      // Service's visibility label can make it cluster-local, and no value of
+      // it says it is public.
       if (bundle.exposure !== undefined) {
         const { exposure } = bundle;
-        onlyKeys(exposure, ["attr", "cluster", "edge"], `${where} exposure`);
-        if (!isTable(exposure) || !read.includes(exposure.attr)) {
-          throw new Error(`mapping: ${where} exposure needs an "attr" that is in the entry's "read" list`);
+        if (!isTable(exposure)) throw new Error(`mapping: ${where} exposure must be a table`);
+        onlyKeys(exposure, ["attr", "key", "cluster", "edge", "unsorted"], `${where} exposure`);
+        if (exposure.key === undefined ? !read.includes(exposure.attr) : !isText(exposure.key) || !(entry.maps ?? []).includes(exposure.attr)) {
+          throw new Error(exposure.key === undefined
+            ? `mapping: ${where} exposure needs an "attr" that is in the entry's "read" list`
+            : `mapping: ${where} exposure with a "key" needs an "attr" that is one of the entry's "maps"`);
         }
         const values = [];
         for (const key of ["cluster", "edge"]) {
-          if (!Array.isArray(exposure[key]) || exposure[key].length === 0 || !exposure[key].every(isText)) {
-            throw new Error(`mapping: ${where} exposure needs a non-empty "${key}" list of values`);
+          if (!Array.isArray(exposure[key]) || !exposure[key].every(isText)) {
+            throw new Error(`mapping: ${where} exposure needs "${key}" to be a list of values`);
           }
           values.push(...exposure[key]);
         }
+        if (values.length === 0) throw new Error(`mapping: ${where} exposure sorts no value as "cluster" or "edge"`);
         if (new Set(values).size !== values.length) {
           throw new Error(`mapping: ${where} exposure lists one value as both "cluster" and "edge"`);
+        }
+        // `unsorted`: a value left unsorted on purpose, and why. What the
+        // value does not say is said, rather than sorted one way.
+        if (exposure.unsorted !== undefined) {
+          if (!isTable(exposure.unsorted)) throw new Error(`mapping: ${where} exposure "unsorted" must be a table of value → why`);
+          for (const [value, why] of Object.entries(exposure.unsorted)) {
+            if (!isText(why)) throw new Error(`mapping: ${where} exposure unsorted "${value}" needs a reason`);
+            if (values.includes(value)) throw new Error(`mapping: ${where} exposure lists "${value}" as sorted and unsorted`);
+          }
         }
       }
       // How the workload runs: until it is stopped, or to completion.
@@ -262,17 +426,32 @@ function checkReport(type, entry, types = {}) {
           throw new Error(`mapping: ${where} ${key} needs a "list" the entry reads and a "strings" attribute it reads from it`);
         }
       }
+      // `env`: where a workload's environment is read. From the
+      // configuration (`configured`, a configList) where the source has rows;
+      // from the values (`list`, a list the entry reads) where it does not:
+      // an object held whole is one expression.
       if (bundle.env !== undefined) {
         const { env } = bundle;
-        onlyKeys(env, ["configured", "name", "value", "secret", "secretVersion"], `${where} env`);
-        const configured = (entry.configLists ?? []).find((list) => list.path.split(".").pop() === env.configured);
-        if (!isTable(env) || !configured) throw new Error(`mapping: ${where} env needs a "configured" list the entry declares in configLists`);
+        if (!isTable(env)) throw new Error(`mapping: ${where} env must be a table`);
+        onlyKeys(env, ["configured", "list", "name", "value", "secret", "secretVersion"], `${where} env`);
+        if ((env.configured === undefined) === (env.list === undefined)) {
+          throw new Error(`mapping: ${where} env needs exactly one of "configured" (a configList) or "list" (a list the entry reads)`);
+        }
+        let fields;
+        if (env.configured !== undefined) {
+          const configured = (entry.configLists ?? []).find((list) => list.path.split(".").pop() === env.configured);
+          if (!configured) throw new Error(`mapping: ${where} env needs a "configured" list the entry declares in configLists`);
+          fields = { of: `configured list "${env.configured}"`, names: configured.fields };
+        } else {
+          if (!lists.has(env.list)) throw new Error(`mapping: ${where} env "list" must be a list the entry reads`);
+          fields = { of: `list "${env.list}"`, names: lists.get(env.list).read ?? [] };
+        }
         for (const key of ["name", "value", "secret", "secretVersion"]) {
           if (key === "name" || key === "value" ? !isText(env[key]) : env[key] !== undefined && !isText(env[key])) {
             throw new Error(`mapping: ${where} env needs "name" and "value" fields`);
           }
-          if (env[key] !== undefined && !configured.fields.includes(env[key])) {
-            throw new Error(`mapping: ${where} env ${key} "${env[key]}" is not a field of configured list "${env.configured}"`);
+          if (env[key] !== undefined && !fields.names.includes(env[key])) {
+            throw new Error(`mapping: ${where} env ${key} "${env[key]}" is not a field of ${fields.of}`);
           }
         }
       }
@@ -320,9 +499,19 @@ function checkReport(type, entry, types = {}) {
     if (!isTable(access) || !isTable(access.roles) || Object.keys(access.roles).length === 0) {
       throw new Error(`mapping: ${type}.access needs "role", "principal" and a non-empty "roles" table`);
     }
-    onlyKeys(access, ["role", "principal", "roles", "publicPrincipals"], `${type}.access`);
-    for (const key of ["role", "principal"]) {
-      if (!read.includes(access[key])) throw new Error(`mapping: ${type}.access ${key} "${access[key]}" is not in its "read" list`);
+    onlyKeys(access, ["role", "principal", "principals", "condition", "roles", "publicPrincipals"], `${type}.access`);
+    if (!read.includes(access.role)) throw new Error(`mapping: ${type}.access role "${access.role}" is not in its "read" list`);
+    // One principal per row (a member), or a list of them (a binding's members).
+    if ((access.principal === undefined) === (access.principals === undefined)) {
+      throw new Error(`mapping: ${type}.access needs exactly one of "principal" (in its "read" list) or "principals" (in its "strings" list)`);
+    }
+    if (access.principal !== undefined && !read.includes(access.principal)) throw new Error(`mapping: ${type}.access principal "${access.principal}" is not in its "read" list`);
+    if (access.principals !== undefined && !(entry.strings ?? []).includes(access.principals)) {
+      throw new Error(`mapping: ${type}.access principals "${access.principals}" is not in its "strings" list`);
+    }
+    // `condition`: a block that, when there, makes the grant conditional.
+    if (access.condition !== undefined && !(entry.present ?? []).includes(access.condition)) {
+      throw new Error(`mapping: ${type}.access condition "${access.condition}" is not in its "present" list`);
     }
     for (const [role, label] of Object.entries(access.roles)) {
       if (!isText(label)) throw new Error(`mapping: ${type}.access role "${role}" needs a label`);

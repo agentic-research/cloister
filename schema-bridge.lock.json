@@ -40,43 +40,43 @@
     "platforms a family needs are read from this file, never from a fixed list."
   ],
   "repo": "agentic-research/ley-line-open",
-  "version": "v0.30.0",
+  "version": "v0.32.0",
   "binaries": {
     "capnpc-schema-bridge-zod": {
-      "darwin-amd64": "845753aa720d19165cc2333e95b58d919b2bf3299b6ddc56903be4a105563945",
-      "darwin-arm64": "2a3e1e59202bd36520dfc9ee36e3dd3017bd90945c6974562afde2e0950f4e3c",
-      "linux-amd64": "f9c88389ccbdb7d4540277cdc4c678c7cdb2d080263f8bbb8e9a4cfa4464d252",
-      "linux-arm64": "b28f7cb00e2a4ce2534f25951a3281b1fdddc31c31ef15bc483d7e1954fc6472"
+      "darwin-amd64": "af0bac1844b392a9c939a52c7168e502a0db4ee1f4477116dc07c83e4fc9acc9",
+      "darwin-arm64": "28656722e1d34aef18157945c831d7d99616bb20bc01f4c8384a1c967f7fa462",
+      "linux-amd64": "454882ad060cc0eb50e543eabdbaf2dcc9e937b446a957efd1caf376fb16671f",
+      "linux-arm64": "f50624f08be432a2d7dc434325f2abca029134804ce8834b810b1957a24c766c"
     },
     "capnpc-schema-bridge-go": {
-      "darwin-amd64": "d82bb20926753ede23a53a8d4cd05dcc312f8c1a507bc173c76e4de448c7c149",
-      "darwin-arm64": "9b90216f08f094a1a44a7b8ba506e789899389593b0f1620d0463ebc2687c213",
-      "linux-amd64": "5fa06ec4fccf3d148f1baf49548d2166618e25f979f28c7597b756c5033488ec",
-      "linux-arm64": "f5c0139bc8d1d475331920e62402e004ee0d28cd762c85c30698bd15e1f0ce80"
+      "darwin-amd64": "46ef7655756e70da3ea501f9e12ef1272fedaffa648cd43c0f1954e2dab6d652",
+      "darwin-arm64": "431103301e921f9e5e91b2db8392904e58071094ae9398eefdb58022754c45db",
+      "linux-amd64": "b5b9f4defe946fdfd74e7a37ddbca39503425ab1ba8fd1803d9000de58f027fa",
+      "linux-arm64": "f7ef048d7915459508d3d3b751633b45e4103741babf1df2583335118b285222"
     },
     "capnpc-schema-bridge-jsonschema": {
-      "darwin-amd64": "4936cb35c9ae3afd681b40a74f74127a33512ba64da8c14152aed5bd8b20bc06",
-      "darwin-arm64": "76e130462c6158efa1e4bcd9e35e3168f47c14c20d3007a8dfc5f1e1224175e2",
-      "linux-amd64": "0985ffd88ccc14723dffde7f4f8ed63cdb1e34abc1e4dfd5ff625f901765d872",
-      "linux-arm64": "1c1884e258f78b017b0b8d48d9b5702017ecb67710ad891417405110412e487e"
+      "darwin-amd64": "47ab0d1d248326d0eb277c108d7ebc83294fea1e2d2e884d5b6cbf200121ce43",
+      "darwin-arm64": "704386b331e79b77db4b67df5c9c196f783c8ead91c01d97bbbdb6e25b3c1ade",
+      "linux-amd64": "d25b4a5a94c7e35741d43efca919c621e1b6e3455e0577d2483559387f102170",
+      "linux-arm64": "8141f9f6cd68db54dd3e92e8bde2a4b620700e78c1a048eafa679a167141e109"
     },
     "capnpc-schema-bridge-tooldefs": {
-      "darwin-amd64": "e961c175f32258193b9c4ef5514b6a7a923270209df66b5b0e1d3ab3eb84c946",
-      "darwin-arm64": "c48b712acbbe8011c4d8e64390c3956d432b5771fd73183ebff42c6a47dc4926",
-      "linux-amd64": "251441d5c2e134c1f4629cbf0d9f2beee264bac7d374852be1304278dea66cdf",
-      "linux-arm64": "d3e8e8d77b1174a78cf88dba6c6c54075a82283744beb087d6dd93e4dfa8aadf"
+      "darwin-amd64": "3821160fb837811bce17795f96c38eeaeeff150cd86ba1fd25db5aa6b03bb0a4",
+      "darwin-arm64": "bb519ec8182e7686723c6f9e4e617ca8d8a036338dbeeb29ff70747f5ee9aefb",
+      "linux-amd64": "ee6c3a8e60bfd7ed4f44cc5470140165de8c60cef9dfdc79b0aed029d973e2fe",
+      "linux-arm64": "caedca3798a621435538ac0ae473a7277efad3449268feaa6c882995b431831d"
     },
     "leyline-krun-worker": {
-      "darwin-arm64": "42bb770e753a8bd16f71ac3bc59ebf8c26488c7fa32993e84417f7606c77e4a1"
+      "darwin-arm64": "d56e3db30ae50b0e319730af56bcefbec8e8b79660807d2126e1fc6530fcfce3"
     },
     "leyline": {
-      "darwin-amd64": "5ab4085ff3ddbc1a97fc2fbbe8e689cc3d14964cbf81f238575b892031546ea9",
-      "darwin-arm64": "3afdd4d9c77363d4b4f007fe366b4240d5175b4f9364d5078d27f77519eca43e",
-      "linux-amd64": "4c7e29bc49c20e2b16b9fc1ec67cbfe77f4067615716d03894f910525776b240",
-      "linux-arm64": "326a0fe5bc3da792e3fb85e809fb09b5f545dd0020c9a50d935bcba4e60438e0"
+      "darwin-amd64": "1c128b5b78a073406ee4819268c7e944de879c1cd15690331cd829fc96b9c82c",
+      "darwin-arm64": "fa0a71520cb4768f75053132197cb4d90b846d6ec20b55f9c96ce897152d59fa",
+      "linux-amd64": "412f410bff9bc1af90ff5263fd935a93eca34b111449e05ab9227739b7454287",
+      "linux-arm64": "17a44e8c5268deeb346c3b9abb3d71ab702bee6a6959563592b47109cbd0e98b"
     }
   },
   "wasm": {
-    "leyline_sign.wasm": "9d702e39fc1b111e7e18da2d2170e28541d225140b5c1186add0b2a3d10d406a"
+    "leyline_sign.wasm": "23481933e5364884f304ad29fb9cf801474903704d4cc858ddc24001fbfc3f92"
   }
 }

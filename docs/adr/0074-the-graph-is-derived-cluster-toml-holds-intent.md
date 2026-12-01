@@ -150,6 +150,29 @@ that the name is the one the operator stated for that environment.
 - It does not rename what cloister writes. A lowered manifest still names
   its objects after the bundle.
 
+**Amendment (2026-12-01): a name that does not join is reported.** One system
+deployed to two environments that name its workloads differently was checked
+against a `cluster.toml` drafted from the other one. Nothing joined: every
+workload was listed as having no bundle, and with no connection declared
+there the report had no findings, so a clean report said nothing about
+whether the two matched (#389). The alias above was the answer, but nothing
+pointed to it. Now, with `--env`:
+
+- **A bundle placed there that no resource is named for is unknown.** That
+  is a bundle with a forwarded placement row for the environment and no
+  resource of the name it goes by there. The finding names the bundle, the
+  environment and that name, and says how to state another (`name` on the
+  row). A constructed placement is not looked for, since cloister builds it
+  and no input describes it. `inspect --json` carries it as a finding about a
+  placement (`FindingSubject.placement`, InspectReport 1.3).
+- **An environment `cluster.toml` places nothing in is unchecked.** No bundle
+  has a row for it and no connection a target, so no workload could be
+  matched to one. The report says so, instead of listing every workload as
+  having no bundle and finding nothing.
+
+Nothing is matched by likeness: the report names what it looked for, and
+the operator states the name.
+
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
 service". The report already listed those rows. It now holds them beside the
@@ -170,6 +193,27 @@ For the same reason an evidenced row does not raise the edge's strength. A
 strength is what stops an undeclared caller, and a plan cannot show that.
 The edge stays `none` in `cluster graph`, with this as the reason a reader
 can check for themselves.
+
+**Amendment (2026-11-26): a grant is read with its condition, and a binding
+grants each member.** A provider's grant may be made under a condition: an
+IAM condition holds only while its expression is true, a deadline for
+instance. Member rows were read without it, so a grant that holds until next
+week was evidence that the caller may call the target. Now:
+
+- **A grant made under a condition is not evidence that it holds.** Cloister
+  does not evaluate a condition, so a connection whose caller is granted only
+  under one is unknown, and says so. A public grant under a condition still
+  opens the target, and is reported as contradicting, with its condition
+  named. A condition whose fields the document withholds is still a
+  condition.
+- **A binding grants its role to each of its members**, as a member row does
+  to its one. Its members are read whole or not at all.
+- **The report shows a grant's condition**, and `inspect --json` carries it
+  (`AccessRow.conditional`, InspectReport 1.2).
+
+A mapping says where a grant's condition is (`access.condition`, a block the
+entry reads the presence of) and where a binding's members are
+(`access.principals`).
 
 ### 5. Checking comes before drafting, and drafting before lowering
 
@@ -390,6 +434,34 @@ Deployment and Service (`port: 80, targetPort: 8080` when a row says so) or to
 a Knative Service (`containerPort: 8080`, dialled on 80). `inspect --draft
 --local <env> --local-kind knative` writes the row for each port.
 
+#### A bundle is one container (amendment 2026-11-26)
+
+A workload may run several containers: a Cloud Run service or a Knative
+Service with a sidecar beside the one that serves, a pod with a proxy. A
+bundle is one process. The draft read its image from the first container and
+its args and env from all of them, so a service with a sidecar was drafted as
+one process holding both containers' arguments, and an env name twice.
+
+- **What a bundle is started with is read from one container**: its image,
+  command, args, env and ports. With one container, that one.
+- **With several, the one the platform says serves.** Cloud Run and Knative
+  let only that container have a port, so the container with a port is the
+  one. A mapping says where its platform states this (`container.serving`).
+  The other containers are named in the draft's header, and not drafted.
+- **Kubernetes says no container serves.** A pod of several is not drafted,
+  whichever container has a port, and the header names its containers.
+  Several Cloud Run containers with no single one holding a port are not
+  drafted either.
+- **What the workload dials is still the workload's.** Its containers share
+  its network and its identity, so an edge from a sidecar is an edge from the
+  service, and is reported as one.
+
+Each list row the facts reader keeps records where it sits in the document,
+as no field of the row, so a container's env and ports are told from its
+sidecar's. A mapping that drafts a bundle must name the list of the
+workload's containers (`container.list`), and its validator refuses one that
+does not, so the merge cannot come back through a new entry.
+
 #### An address kept in a secret (amendment 2026-11-19)
 
 A database URL holds a password, so it lives in a secret. The edge it
@@ -474,10 +546,13 @@ A microVM is still given no secret (above), whatever the secret holds.
 | | State |
 |---|---|
 | Read a rendered Terraform plan or state | built (ADR-0073) |
-| Cloud Run services and jobs, their containers, env, args and ports | built |
+| Cloud Run services and jobs, their containers, env, args and ports | built; v1 services (`google_cloud_run_service`) too, their ingress from the `run.googleapis.com/ingress` annotation |
+| A Cloud Run service dialled at any URL it answers on (`urls`) | built, in a state document: a plan does not know a service's URLs until apply |
+| A bundle drafted from one container: the only one, or the one that serves where the platform says (amendment of 2026-11-26) | built |
 | Edges from addresses and from configuration references | built for Cloud Run |
 | `ingress` beside a port's `expose` | built (`inspect --terraform --dir`) |
 | Access rows (invoker) | compared with declared connections: `evidenced` when the row names the caller's own service account, `contradicted` when the row is public, `undeclared` when a workload is granted with no connection, otherwise `unknown`. Never raises an edge's strength |
+| Access from member and binding rows, each read with its condition (amendment of 2026-11-26) | built: a conditional grant is `unknown`, never `evidenced` |
 | Addresses in Kubernetes and Knative manifests, held to declared connections | built (`cluster k8s`) |
 | §5.1 Check a hand-written `cluster.toml` against the derived graph | built (`inspect --terraform --dir`) |
 | §5.2 Draft a `cluster.toml` | built (`inspect --terraform --draft --env`) |
@@ -488,7 +563,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`. Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
-| §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env` |
+| §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01) |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |

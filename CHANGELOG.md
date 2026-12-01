@@ -8,7 +8,7 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
-### 2026-11 — a wire is a connection whose source sits above its target (ADR-0075 §9)
+### 2026-12 — a wire is a connection whose source sits above its target (ADR-0075 §9)
 
 - Design only; no code changes yet. ADR-0075 §9 settles the question §4.2
   left open:
@@ -24,6 +24,249 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 - The change that lands it rewrites `cluster.toml` and the recipes. After
   it, the parser refuses `[[wires]]`, naming the connection to write
   instead.
+### 2026-12 — the nono isolation tests pass with nono 0.82.0 (cloister-2eb5ff)
+
+- With nono 0.82.0 installed, 10 of the 12 nono isolation tests failed, which
+  stopped every push that ran them. Two changes in nono's CLI caused it:
+  - nono no longer makes a program's own directory readable, and Homebrew's
+    and the Node version managers' trees left its default policy. The
+    confined node exited 127 before any assertion ran. The tests now grant,
+    read-only, the directory of node's executable and of each shared library
+    it loads, as the running node reports them (`process.report`). They
+    refuse to run if one of those directories holds `$HOME`, since the grant
+    would then make the decoy readable.
+  - nono now writes its state to `$XDG_STATE_HOME/nono` (default
+    `~/.local/state/nono`), not `~/.nono`. The test that seals `$HOME` to
+    reproduce an outer sandbox now keeps both writable, so only the decoy
+    write is denied.
+- The harness itself is unaffected: it confines through the nono library and
+  grants its binary's install tree explicitly.
+
+### 2026-12 — a microVM → kubernetes edge lowers to a connections/v1 entry (cloister-55424e; ADR-0084 amendment)
+
+- **`cloister runtime plan`** lowers a microVM bundle's connection to a
+  kubernetes bundle to a `cloister/connections/v1` entry:
+  - `art.tcp`, from the channel socket the workload dials to
+    `127.0.0.1:<nodePort>`;
+  - plus the §6 connect grant on the same socket path.
+
+  The node port is read from the operator's Service (`type: NodePort` with a
+  `nodePort`), never chosen.
+- **`cloister cluster k8s`** writes a NetworkPolicy admitting that port on
+  the target, and says the cluster must publish it on host loopback.
+- **The host runtime** builds the document with LLO's own type and canonical
+  form (`leyline_schema_spec::connections`), and reproduces LLO's vectors
+  byte for byte. `validate` prints its `connectionsDigest`. Running the edge
+  is refused by name until the host runtime starts a run with LLO's broker
+  (`cloister-f40a86`), and `cluster up` refuses it before anything starts.
+- **connections/v1's vectors are vendored like every LLO spec fixture**
+  (`gen/vendor-llo-spec.mjs`), so CI's `llo-checked` job holds them to the
+  pinned release.
+- **The two drivers meet at a composition root (ADR-0081).** The microVM
+  driver gets the kubernetes Service's node port from a reader that
+  `cli/index.mjs` and `cloister cluster up` hand it, so it never imports the
+  kubernetes driver.
+- **ADR-0084 is amended:** connections run through the host runtime until it
+  leaves, as glue over LLO's types, and `rust-budget` goes from 6000 to 6700.
+- Ported onto `main` from `feat/connections-document`.
+
+### 2026-12 — a check in which nothing joined is never clean (#389, ADR-0074 amendment)
+
+- Checking one environment's plan against a `cluster.toml` drafted from
+  another, which names its workloads differently, joined nothing. Every
+  workload was listed as having no bundle, and with no connection declared
+  there the report had no findings. Now, with `--env`:
+  - a bundle placed there (a forwarded kind) that no resource is named for is
+    `unknown`. The finding names the name it was looked for by, and says to
+    state another with `name` on the bundle's placement row for that
+    environment;
+  - an environment `cluster.toml` places nothing in is reported unchecked.
+- `inspect --json` is InspectReport 1.3, adding `FindingSubject.placement`.
+- `docs/plan-checker.md` shows a bundle named differently in another
+  environment.
+
+### 2026-11 — ley-line-open 0.32.0
+
+- Every LLO channel moves to v0.32.0 (`c5a14f60`) in one step (`task llo:bump`):
+  - the Cargo pins and both lockfiles;
+  - the input in `cluster.toml` and `cluster.lock.toml`;
+  - the generator and wasm digests in `schema-bridge.lock.json`;
+  - the vendored spec files.
+- Only `execution/v1`'s README changed in LLO's spec tree, where it describes
+  a daemon started with a connection broker. The IDL and every vendored file
+  are byte-identical to 0.31.0's, apart from their source line. The three
+  hand-written notes of the `confinement/v1` version move to 0.32.0.
+- The host runtime builds against `leyline-runtime` 0.32.0, whose
+  `Backend::start` takes the run's connections. It passes none, because
+  connections reach a run through LLO's execution daemon (ADR-0079), not
+  through cloister's Rust (ADR-0084). Its two test backends take the new
+  argument, and their `RunOutcome`s carry no connections.
+- **A lockfile is held to its manifest.** The bump moved
+  `tools/harness-sandbox/Cargo.toml` and left its `Cargo.lock` at 0.31.0. It
+  still built, because cargo re-resolves a stale lock, so every gate passed
+  and only `cargo build --locked` would have refused it. `lint:upstream-pins`
+  now checks that each workspace's lock names every crate its manifests pin,
+  at the pinned commit, and that the pin is a full commit. `task llo:bump`
+  re-resolves each of those locks with `cargo metadata`.
+- Not used yet: 0.32.0's connection broker (`leyline-conn-broker-darwin-arm64`,
+  served by `leyline execution-daemon --connection-broker`). A run carries
+  connections once cloister emits the `connections/v1` document
+  (`cloister-55424e`, ADR-0069) and can build a grant without Rust
+  (ley-line-open#606).
+
+### 2026-11 — `cloister inspect` reads v1 Cloud Run services, and every URL a v2 one answers on
+
+- `google_cloud_run_service` (the v1 resource, shaped like a Knative Service)
+  is read as a Cloud Run workload. Its containers, env, ports and service
+  account are read as the v2 service's are, and so is its ingress, from the
+  `run.googleapis.com/ingress` annotation (`internal` is cluster, `all` is
+  edge, `internal-and-cloud-load-balancing` is unknown and says why). v1
+  invoker members and bindings now reach v1 services as well as v2 ones.
+- A v2 service's `urls` (every URL it answers on, the deterministic
+  `<name>-<project number>.<region>.run.app` among them) are addresses it is
+  dialled at, beside `uri`. A report `address` may name several attributes.
+
+### 2026-11 — a grant is read with its condition, and a binding grants each member (ADR-0074 amendment)
+
+- An IAM member row made under a condition was read as an unconditional grant,
+  so a caller granted until a deadline was `evidenced`. A conditional grant is
+  now `unknown` for its principal, and a conditional public grant still
+  contradicts, with its condition named. A condition whose fields are withheld
+  still counts.
+- `google_cloud_run_service_iam_binding`, `google_cloud_run_v2_service_iam_binding`
+  and `google_cloud_run_v2_job_iam_binding` are read: a binding grants its role
+  to each member.
+- The text report marks a conditional grant. `inspect --json` is InspectReport
+  1.2, adding `AccessRow.conditional`.
+- A mapping entry may read a list of strings (`strings`) and whether a block
+  is there (`present`). An access rule names `principals` (a list) or
+  `principal`, and its `condition`.
+
+### 2026-11 — a bundle is one container; Cloud Run's own settings read as they say (ADR-0074, ADR-0073 amendments)
+
+- A draft read a bundle's image from a workload's first container and its
+  args and env from all of them, so a service with a sidecar was one bundle
+  holding both containers. A bundle is now one container: the only one, or
+  the one that serves where Cloud Run and Knative say (the one with a port).
+  The draft names the others. A Kubernetes pod of several is not drafted.
+- A workload entry must name its container list (`container`), and the
+  validator refuses one that does not.
+- A Cloud Run service with `invoker_iam_disabled = true` is reported open to
+  anyone, as an `allUsers` invoker row is, so a connection to it is
+  contradicted rather than unknown.
+- `INGRESS_TRAFFIC_INTERNAL_LOAD_BALANCER` is unknown, not edge: outside
+  traffic reaches it only through a load balancer, which cloister does not
+  read. The report and the draft say why (`exposure.unsorted`).
+
+### 2026-11 — a checkout supplies the CRDs and entries for kinds cloister does not ship (ADR-0073 amendment)
+
+- `cluster.toml`'s new `[inspect]` table names the checkout's mapping files and
+  CRD files (`[[inspect.crds]]`, each with an optional `env` and `replaces`).
+  `cloister inspect --crd <file> --mapping <file>` adds files for one run, and
+  `--draft` takes them that way. The plan-check Action reads them from
+  `cluster.toml`.
+- A CRD is projected when `inspect` runs, by the code that projects Knative's
+  (moved to `cli/lib/facts/object-spec.mjs`). Its metadata is ObjectMeta as
+  Kubernetes 1.37.0 defines it, now vendored and rebuilt in CI.
+- A checkout entry says what a kind means. `podTemplate` reads a pod template
+  as cloister's Deployment entry does. A checkout mapping holds entries only,
+  and may not replace one cloister ships.
+- A declaration wins only where it says it does. A row lists in `replaces`
+  each kind it replaces: an environment's row over a row for every
+  environment, or a row over cloister's projection. An unlisted overlap, a
+  listed kind with nothing to replace, and two rows at one level defining one
+  kind are each refused. cloister's entries for a replaced kind are checked
+  against the replacement. A file a flag adds may only add kinds.
+- The report starts with what the checkout checked. `inspect --json` is
+  InspectReport 1.1, with `checkout`.
+- Each fact holds the entry that read it, and a run's mappings are its own.
+
+### 2026-11 — `cloister inspect` never reads a withheld value as absent (ADR-0073 amendment)
+
+- A list row keeps the names of the fields the document marks sensitive. A
+  withheld port is not replaced by the default port, and a port whose name is
+  withheld is not given the default protocol. The draft says each was not read.
+- A row, or an object in one, marked sensitive whole is withheld at every level
+  of a list's path. Markers that are not an object mark the whole resource.
+- A name the mapping says where to find, withheld or absent, is no name, rather
+  than the Terraform label.
+- What an expression names is sorted totally, so a value taken from something
+  unclassified is never read as a constant. Resource names are Unicode
+  identifiers. A resource type with a space in it is skipped.
+- A mapping refuses a key its format does not define, at every level, and two
+  lists kept under one key. Mappings and projections are frozen.
+- A fact names the provider of the mapping that read it. An entry no loaded
+  mapping holds is refused, where it was labeled Cloudflare.
+- The vendored Cloudflare projection is provider 5.29.0's, and now says so (it
+  said 5.23.0). CI's `facts-checked` job rebuilds every vendored projection from
+  the release it records (`task facts:sources:check`), and the facts tests fail
+  there, rather than skip, without a source.
+
+### 2026-11 — `cloister inspect` reads Knative Services (ADR-0073 amendment)
+
+- A Knative Service written as `kubernetes_manifest` (`serving.knative.dev/v1
+  Service`) is read as a workload placed `knative`, which answers at its own
+  cluster name. It is checked against Knative Serving 1.24.0's published CRD,
+  projected by `gen/facts-spec.mjs --api`, which now reads a CRD. A CRD cannot
+  describe `metadata`, so that part is Kubernetes 1.37.0's ObjectMeta.
+- Its port's name is its protocol (`http1`, `h2c`). With no port it is served on
+  8080 over `http1`, and the draft says that was assumed.
+- Its `networking.knative.dev/visibility` label sorts its exposure: `cluster-local`
+  is cluster. With no label the plan does not say, and the draft says so
+  instead of choosing.
+- A mapping's exposure may read one key of a map it reads, and one of its two
+  sort lists may be empty.
+
+### 2026-11 — ley-line-open 0.31.0
+
+- Every LLO channel moves to v0.31.0 (`eb07092a`) in one step (`task llo:bump`):
+  - the Cargo pins and both lockfiles;
+  - the input in `cluster.toml` and `cluster.lock.toml`;
+  - the generator and wasm digests in `schema-bridge.lock.json`;
+  - the vendored spec files.
+- LLO's spec tree is byte-identical between the two releases. The vendored
+  files change only their source line, and the three hand-written copies of
+  `confinement/v1` move to 0.31.0 having been re-read against it.
+- **The worker and `leyline-runtime` move together.** The host runtime builds
+  against `leyline-runtime` 0.31.0, and `runtime install` fetches the 0.31.0
+  `leyline-krun-worker`. The worker now holds a lifeline to its host runtime:
+  when the host runtime ends, `SIGKILL` included, the worker exits and takes its
+  VM with it (ley-line-open-f963e6).
+- **Operators: re-run `cloister runtime install` after upgrading.** A run now
+  refuses an installed worker that the checkout's `schema-bridge.lock.json`
+  does not pin, and names that step: the worker and the host runtime were
+  installed together for another release. A worker set explicitly with
+  `CLOISTER_KRUN_WORKER` is the operator's, and is not checked. A VM an older
+  worker already started can still be running; `cluster up`'s messages and the
+  docs say how to find it.
+- The generators' output changes one header line, and every generated file is
+  regenerated.
+- `task llo:bump` asks GitHub's REST API for the release and its assets,
+  instead of `gh release view` and `gh release download`, which go through
+  GraphQL. It hashes each download itself, and stops if that disagrees with the
+  digest the release lists.
+- LLO's daemon wire break (`wire_format_major` 3, positional `query` rows) does
+  not reach cloister, which does not read daemon query rows.
+
+### 2026-11 — `cloister inspect` reads `kubernetes_manifest` (ADR-0073 amendment)
+
+- A workload written as `kubernetes_manifest` was not read at all. The report
+  counted it under "Not read", a connection declared for it was reported
+  `unknown`, and one it made that nobody declared could not be seen. A
+  Deployment, StatefulSet, DaemonSet, Job, Service or Namespace written that
+  way is now read like the provider's typed resource. A test rewrites the
+  whole Kubernetes plan as manifests and gets the same report and findings.
+- The kinds are mapping entries, checked against Kubernetes' published OpenAPI
+  schema (1.37.0), projected by `gen/facts-spec.mjs --api` and reproducible
+  byte for byte. A mapping declares the resource under `objects`.
+- A kind no entry reads is named on the "Not read" line
+  (`kubernetes_manifest networking.k8s.io/v1 Ingress`).
+- Nothing is guessed from a manifest's configuration, which is one expression
+  for the whole object. Its references are not read as edges. An env value is
+  drafted as a constant only when the expression takes from nothing; otherwise
+  it is unknown, named with what the expression takes from.
+- A sensitivity marker on a parent block now covers everything under it, for
+  every mapping. Before, a value two levels under a marked block read as public.
 
 ### 2026-11 — a token is minted only for a lease holder, in that holder's name (ADR-0086)
 

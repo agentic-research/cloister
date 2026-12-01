@@ -19,7 +19,7 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { emitK8s, KNATIVE_WIRES, lowerK8s } from "../../lib/cluster/emit-k8s.mjs";
+import { bridgedEdges, emitK8s, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, edgeStrength, meetStrength, strengthOf } from "../../lib/cluster/connections.mjs";
@@ -331,12 +331,114 @@ test("cluster k8s keeps its unlowered-kind refusal as defense in depth", () => {
   );
 });
 
-test("cluster k8s refuses a cross-tier edge (kubernetes → microvm): it needs LLO's broker", async () => {
+test("cluster k8s refuses a cross-tier edge (kubernetes → microvm): no lowering joins it", async () => {
   let t = asMicrovm(DEMO_TOML, "dolt", DOLT_IMAGE);
   t = placeAs(t, "dolt.yaml", MICROVM());
   await assert.rejects(
     emit(t),
-    /joins "orders" \(kubernetes\) to "dolt" \(microvm\): an edge across placements needs LLO's broker \(ley-line-open-e2c5ce\)/,
+    /joins "orders" \(kubernetes\) to "dolt" \(microvm\), and no lowering joins those two placements\. Across placements, a microvm bundle may dial a kubernetes one, through LLO's broker \(cloister-55424e\)/,
+  );
+});
+
+// ── bridged edge: microvm → kubernetes (cloister-55424e) ─────────────────
+
+const NODEPORT_SERVICE = `spec:
+  type: NodePort
+  selector:
+    app: dolt
+  ports:
+    - name: mysql
+      port: 3306
+      targetPort: 3306
+      nodePort: 30306
+      appProtocol: art.mysql
+`;
+const NODEPORT_DOLT = MANIFESTS["dolt.yaml"].replace(
+  /spec:\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      targetPort: 3306\n      appProtocol: art.mysql\n/,
+  NODEPORT_SERVICE,
+);
+assert.ok(NODEPORT_DOLT.includes("nodePort: 30306"), "fixture lost its Service");
+
+/** orders is a microvm bundle dialing dolt, which stays kubernetes. */
+function bridgedToml() {
+  let t = asMicrovm(DEMO_TOML, "orders", "dolt-grpc-demo:dev");
+  return placeAs(t, "orders.yaml", MICROVM());
+}
+const bridgedManifests = { ...MANIFESTS, "dolt.yaml": NODEPORT_DOLT };
+
+function svcObjects(servicePatch) {
+  return parseManifest(
+    `apiVersion: v1\nkind: Service\nmetadata:\n  name: dolt\nspec:\n${servicePatch}`,
+    "fixture",
+  );
+}
+const DOLT_BUNDLE = { name: "dolt", ports: [] };
+const publish = (objects, port = "mysql") => publishedHostPort(DOLT_BUNDLE, objects, "dolt.yaml", port);
+
+test("publishedHostPort reads the nodePort of the named Service port", () => {
+  assert.equal(publish(parseManifest(NODEPORT_DOLT, "x")), 30306);
+  const lb = svcObjects("  type: LoadBalancer\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 31000\n");
+  assert.equal(publish(lb), 31000);
+});
+
+const hostPortRefusals = [
+  ["a missing Service port", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: other\n      port: 1\n      nodePort: 30001\n", /Service "dolt" port "mysql" is missing/],
+  ["a ClusterIP Service", "  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 30306\n", /type is "ClusterIP".*does not choose it.*type: NodePort/s],
+  ["an absent nodePort", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n", /no nodePort; an edge from a microvm needs the port published on the host.*does not choose it.*`type: NodePort` with a `nodePort`/s],
+  ["a non-integer nodePort", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: abc\n", /nodePort "abc".*1-65535/],
+  ["an out-of-range nodePort", "  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 70000\n", /nodePort 70000.*1-65535/],
+];
+for (const [label, patch, re] of hostPortRefusals) {
+  test(`publishedHostPort refuses ${label}, by name`, () => {
+    assert.throws(() => publish(svcObjects(patch)), re);
+  });
+}
+
+test("publishedHostPort refuses a manifest without exactly one Service", () => {
+  assert.throws(() => publish([]), /must declare exactly one core v1 Service \(found 0\)/);
+});
+
+test("cluster k8s emits a bridge- NetworkPolicy with no from clause and the two annotations", async () => {
+  const files = await emit(bridgedToml(), bridgedManifests);
+  const policies = docs(files.find((f) => f.path === "dolt/20-networkpolicy.yaml").content);
+  const bridge = policies.find((p) => p.metadata.name.startsWith("cloister-bridge-"));
+  assert.deepEqual(bridge, {
+    apiVersion: "networking.k8s.io/v1",
+    kind: "NetworkPolicy",
+    metadata: {
+      name: "cloister-bridge-orders-orders-db",
+      namespace: "dolt",
+      labels: { "app.kubernetes.io/managed-by": "cloister" },
+      annotations: { "cloister.art/bridged-from": "orders", "cloister.art/connection": "orders-db" },
+    },
+    spec: {
+      podSelector: { matchLabels: { app: "dolt" } },
+      policyTypes: ["Ingress"],
+      ingress: [{ ports: [{ protocol: "TCP", port: 3306 }] }],
+    },
+  });
+  assert.equal("from" in bridge.spec.ingress[0], false);
+  assert.equal(files.some((f) => f.path.startsWith("orders/")), false, "the microvm bundle is not emitted");
+});
+
+test("bridgedEdges reports the connection, ends and host port", async () => {
+  const cluster = await parseTomlToCluster(bridgedToml());
+  const edges = bridgedEdges({
+    bundles: cluster.bundles.map(checkableBundle),
+    connections: cluster.connections,
+    env: "local",
+    readManifest: (p) => bridgedManifests[p],
+  });
+  assert.deepEqual(edges, [{ connection: "orders-db", from: "orders", to: "dolt", port: "mysql", hostPort: 30306 }]);
+});
+
+test("an all-kubernetes fixture emits no bridge policy and no bridged edge", async () => {
+  const files = await emit();
+  assert.equal(files.some((f) => f.content.includes("cloister-bridge-")), false);
+  const cluster = await parseTomlToCluster(DEMO_TOML);
+  assert.deepEqual(
+    bridgedEdges({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => MANIFESTS[p] }),
+    [],
   );
 });
 
@@ -353,10 +455,16 @@ function plan(toml, bundle) {
   });
 }
 
-test("runtime plan refuses the microvm end of a cross-tier edge, naming the broker", async () => {
-  let t = asMicrovm(DEMO_TOML, "orders", "dolt-grpc-demo:dev");
-  t = placeAs(t, "orders.yaml", MICROVM());
-  await assert.rejects(plan(t, "orders"), /joins "orders" \(microvm\) to "dolt" \(kubernetes\).*ley-line-open-e2c5ce/);
+test("runtime plan lowers a microvm → kubernetes edge: a connections entry and the same-path §6 grant", async () => {
+  const p = await planFromToml(bridgedToml(), lock, {
+    bundle: "orders", workspace: "/workspace", controlSocket: "/tmp/orders.sock", env: "local", channelDir: "/tmp/ch",
+    rootfsInCas: () => ({ present: true, casRoot: "/cas" }), guestPlatform: () => "linux/arm64", platformAdmits: ADMITS,
+    readManifest: (path) => bridgedManifests[path], nodePortReader,
+  });
+  assert.deepEqual(p.connections, [
+    { name: "orders-db", appProtocol: "art.tcp", endpoint: { unix: "/tmp/ch/dolt.mysql.sock" }, target: { tcp: { host: "127.0.0.1", port: 30306 } } },
+  ]);
+  assert.equal(p.connections[0].endpoint.unix, p.confinement.unixSocket.allow.find((g) => g.guestPort === 3306).path);
 });
 
 test("runtime plan refuses a bundle placed kubernetes, pointing at cluster k8s", async () => {

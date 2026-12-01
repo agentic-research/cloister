@@ -140,8 +140,10 @@ export const STOP_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", "SIGQU
  *   - a second signal during teardown does not kill `up`; it prints which
  *     bundles are still stopping. A THIRD signal SIGKILLs the remaining host
  *     runtimes (ADR-0071's escalation rule: a repeated signal, never a
- *     timeout) and says, loudly, that their VM workers may survive them until
- *     ley-line-open-f963e6.
+ *     timeout). A krun worker from LLO 0.31 on exits when its host runtime
+ *     does, SIGKILL included, and takes its VM with it (ley-line-open-f963e6);
+ *     one installed before that can survive it, and the message says how to
+ *     check.
  *   - if `up` itself dies (SIGKILL, crash), each host runtime sees EOF on the
  *     stdin pipe `up` holds open and stops its run (`run --stop-on-stdin-eof`).
  *   - any started run that ends on its own — during a later bundle's start,
@@ -189,6 +191,9 @@ export async function clusterUp({ root, env, deps = {} }) {
   // Which recorded rows that platform admits: LLO's rule, via the host runtime
   // (cloister-b94b14).
   const platformAdmits = deps.platformAdmits ?? ((p, c) => queryPlatformAdmits(p, c, { env: procEnv }));
+  // Manifest paths are cluster-dir relative; a bridged edge reads its target's
+  // Service from one (cloister-55424e).
+  const readManifest = deps.readManifest ?? ((path) => readFileSync(resolve(absRoot, path), "utf8"));
 
   // ── stop control ─────────────────────────────────────────────────────────
   const runs = [];
@@ -216,8 +221,9 @@ export async function clusterUp({ root, env, deps = {} }) {
     }
     errLog(
       `cloister cluster up: SIGKILLed host runtimes ${left.map((run) => `${run.bundle} (pid ${run.child.pid})`).join(", ") || "none"}. ` +
-        `Their krun workers — the VMs — may STILL BE RUNNING: a worker does not notice its ` +
-        `host runtime dying until ley-line-open-f963e6. Check \`ps\` for leyline-krun-worker.`,
+        `A krun worker from LLO 0.31 or later exits with its host runtime and takes its VM ` +
+        `with it (ley-line-open-f963e6). One installed before that can still be running: ` +
+        `check \`ps\` for leyline-krun-worker, and re-run \`cloister runtime install\`.`,
     );
   };
   const onSignal = (sig) => {
@@ -228,7 +234,7 @@ export async function clusterUp({ root, env, deps = {} }) {
     } else if (signalCount === 2) {
       errLog(
         `cloister cluster up: ${sig} again: still stopping ${describePending()}. ` +
-          `Waiting for them; one more signal SIGKILLs the host runtimes (their VMs may then survive — ley-line-open-f963e6).`,
+          `Waiting for them; one more signal SIGKILLs the host runtimes.`,
       );
     } else if (!forced) {
       forceKill();
@@ -264,8 +270,24 @@ export async function clusterUp({ root, env, deps = {} }) {
     edgeListeners = await (deps.openEdge ?? openEdgeListeners)(edgePorts(cluster, order, channelDir), { errLog });
     const plans = order.map((name) => {
       const opts = parsePlanArgs([name, "--workspace", absRoot, "--env", env, "--channel-dir", channelDir]);
-      return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits });
+      return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits, readManifest, nodePortReader: deps.nodePortReader });
     });
+    // A bridged edge runs through LLO's connection broker, which the host
+    // runtime does not start a run with yet (cloister-f40a86). Refused before
+    // anything starts, by connection name (the edge listeners reserved above
+    // are closed by the finally block).
+    const bridged = plans.flatMap((plan) => (plan.connections ?? []).map((c) => ({ ...c, bundle: plan.bundle })));
+    if (bridged.length > 0) {
+      for (const c of bridged) {
+        errLog(
+          `cloister cluster up: connection "${c.name}" (from "${c.bundle}") is bridged to a kubernetes bundle; ` +
+            `it runs through LLO's connection broker, which cloister's host runtime does not start a run ` +
+            `with yet (cloister-f40a86). \`cloister runtime plan\` and \`cloister cluster k8s\` ` +
+            `already lower it. Nothing was started.`,
+        );
+      }
+      return 1;
+    }
     for (const plan of plans) {
       for (const p of bindPaths(plan)) {
         if (Buffer.byteLength(p) > MAX_UNIX_SOCKET_PATH) throw new Error(`channel socket path over ${MAX_UNIX_SOCKET_PATH} bytes: ${p}`);

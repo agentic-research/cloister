@@ -303,8 +303,8 @@ export const cluster: Cluster = {
   "inputs": [
     {
       "name": "llo",
-      "ref": "github://agentic-research/ley-line-open/server.json@de638aeaf77133e6c14125a0f59f5f6b0acade00",
-      "version": "0.30.0",
+      "ref": "github://agentic-research/ley-line-open/server.json@c5a14f6039c1071912d8d21a9f311b90cd004761",
+      "version": "0.32.0",
       "digest": "",
       "from": "",
       "provides": [],
@@ -634,5 +634,9 @@ export const cluster: Cluster = {
     ]
   },
   "edges": [],
-  "connections": []
+  "connections": [],
+  "inspect": {
+    "mappings": [],
+    "crds": []
+  }
 } as const;
