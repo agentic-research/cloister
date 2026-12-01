@@ -8,6 +8,21 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a check in which nothing joined is never clean (#389, ADR-0074 amendment)
+
+- Checking one environment's plan against a `cluster.toml` drafted from
+  another, which names its workloads differently, joined nothing. Every
+  workload was listed as having no bundle, and with no connection declared
+  there the report had no findings. Now, with `--env`:
+  - a bundle placed there (a forwarded kind) that no resource is named for is
+    `unknown`. The finding names the name it was looked for by, and says to
+    state another with `name` on the bundle's placement row for that
+    environment;
+  - an environment `cluster.toml` places nothing in is reported unchecked.
+- `inspect --json` is InspectReport 1.3, adding `FindingSubject.placement`.
+- `docs/plan-checker.md` shows a bundle named differently in another
+  environment.
+
 ### 2026-11 — ley-line-open 0.32.0
 
 - Every LLO channel moves to v0.32.0 (`c5a14f60`) in one step (`task llo:bump`):

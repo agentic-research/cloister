@@ -156,6 +156,17 @@
       "required": ["from", "to", "section", "by", "where"],
       "additionalProperties": false
     },
+    "PlacementRef": {
+      "type": "object",
+      "description": "A bundle placed in the environment checked (--env), and the name it is looked for by there.",
+      "properties": {
+        "bundle": { "type": "string" },
+        "env": { "type": "string" },
+        "name": { "type": "string", "description": "Its placement row's name for that environment, or the bundle's own name when the row gives none." }
+      },
+      "required": ["bundle", "env", "name"],
+      "additionalProperties": false
+    },
     "FindingSubject": {
       "oneOf": [
         { "type": "object", "properties": { "unchecked": { "type": "null" } }, "required": ["unchecked"], "additionalProperties": false },
@@ -165,7 +176,8 @@
         { "type": "object", "properties": { "accessRow": { "$ref": "#/$defs/AccessRowRef" } }, "required": ["accessRow"], "additionalProperties": false },
         { "type": "object", "properties": { "exposure": { "$ref": "#/$defs/ExposureRef" } }, "required": ["exposure"], "additionalProperties": false },
         { "type": "object", "properties": { "binding": { "$ref": "#/$defs/BindingRef" } }, "required": ["binding"], "additionalProperties": false },
-        { "type": "object", "properties": { "dial": { "$ref": "#/$defs/DialRef" } }, "required": ["dial"], "additionalProperties": false }
+        { "type": "object", "properties": { "dial": { "$ref": "#/$defs/DialRef" } }, "required": ["dial"], "additionalProperties": false },
+        { "type": "object", "properties": { "placement": { "$ref": "#/$defs/PlacementRef" } }, "required": ["placement"], "additionalProperties": false }
       ]
     },
     "BoundAs": {

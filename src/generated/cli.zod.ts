@@ -259,7 +259,22 @@ export interface DialRef {
   where: string;
 }
 
-/** What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares). */
+/** A bundle placed in the environment checked (--env), and the name it is looked for by there. */
+export const PlacementRefSchema: z.ZodType<PlacementRef> = z.lazy(() =>
+  z.object({
+    bundle: z.string().default(""),
+    env: z.string().default(""),
+    /** Its placement row's name for that environment, or the bundle's own name when the row gives none. */
+    name: z.string().default(""),
+  }).strict());
+
+export interface PlacementRef {
+  bundle: string;
+  env: string;
+  name: string;
+}
+
+/** What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for). */
 export const FindingSubjectSchema: z.ZodType<FindingSubject> = z.lazy(() =>
   z.union([
     z.object({
@@ -286,9 +301,12 @@ export const FindingSubjectSchema: z.ZodType<FindingSubject> = z.lazy(() =>
     z.object({
       dial: DialRefSchema,
     }).strict(),
+    z.object({
+      placement: PlacementRefSchema,
+    }).strict(),
   ]));
 
-export type FindingSubject = { unchecked: null } | { wire: WireRef } | { connection: ConnectionRef } | { access: AccessRef } | { accessRow: AccessRowRef } | { exposure: ExposureRef } | { binding: BindingRef } | { dial: DialRef };
+export type FindingSubject = { unchecked: null } | { wire: WireRef } | { connection: ConnectionRef } | { access: AccessRef } | { accessRow: AccessRowRef } | { exposure: ExposureRef } | { binding: BindingRef } | { dial: DialRef } | { placement: PlacementRef };
 
 /** The binding that evidences a wire. */
 export const BoundAsSchema: z.ZodType<BoundAs> = z.lazy(() =>
