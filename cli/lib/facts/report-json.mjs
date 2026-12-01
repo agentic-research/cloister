@@ -40,6 +40,10 @@ export function declaredFinding(f) {
     const { bundle, port, expose, section } = f.exposure;
     return { kind, subject: { exposure: { bundle, port, expose, section } }, basis: f.setting !== undefined ? { setting: f.setting } : { reason: f.reason } };
   }
+  if (f.placement) {
+    const { bundle, env, name } = f.placement;
+    return { kind, subject: { placement: { bundle, env, name } }, basis: { reason: f.reason } };
+  }
   if (f.kind === "undeclared" && f.dial) {
     const { to, section, by, where } = f.dial;
     return { kind, subject: { dial: { from: f.from, to, section, by, where } }, basis: { reason: f.reason } };

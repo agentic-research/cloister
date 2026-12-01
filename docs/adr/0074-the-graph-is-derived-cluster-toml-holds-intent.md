@@ -150,6 +150,29 @@ that the name is the one the operator stated for that environment.
 - It does not rename what cloister writes. A lowered manifest still names
   its objects after the bundle.
 
+**Amendment (2026-12-01): a name that does not join is reported.** One system
+deployed to two environments that name its workloads differently was checked
+against a `cluster.toml` drafted from the other one. Nothing joined: every
+workload was listed as having no bundle, and with no connection declared
+there the report had no findings, so a clean report said nothing about
+whether the two matched (#389). The alias above was the answer, but nothing
+pointed to it. Now, with `--env`:
+
+- **A bundle placed there that no resource is named for is unknown.** That
+  is a bundle with a forwarded placement row for the environment and no
+  resource of the name it goes by there. The finding names the bundle, the
+  environment and that name, and says how to state another (`name` on the
+  row). A constructed placement is not looked for, since cloister builds it
+  and no input describes it. `inspect --json` carries it as a finding about a
+  placement (`FindingSubject.placement`, InspectReport 1.3).
+- **An environment `cluster.toml` places nothing in is unchecked.** No bundle
+  has a row for it and no connection a target, so no workload could be
+  matched to one. The report says so, instead of listing every workload as
+  having no bundle and finding nothing.
+
+Nothing is matched by likeness: the report names what it looked for, and
+the operator states the name.
+
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
 service". The report already listed those rows. It now holds them beside the
@@ -540,7 +563,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`. Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
-| §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env` |
+| §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01) |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |

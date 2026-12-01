@@ -8,7 +8,7 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
-### 2026-11 — the nono isolation tests pass with nono 0.82.0 (cloister-2eb5ff)
+### 2026-12 — the nono isolation tests pass with nono 0.82.0 (cloister-2eb5ff)
 
 - With nono 0.82.0 installed, 10 of the 12 nono isolation tests failed, which
   stopped every push that ran them. Two changes in nono's CLI caused it:
@@ -25,6 +25,21 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
     write is denied.
 - The harness itself is unaffected: it confines through the nono library and
   grants its binary's install tree explicitly.
+
+### 2026-12 — a check in which nothing joined is never clean (#389, ADR-0074 amendment)
+
+- Checking one environment's plan against a `cluster.toml` drafted from
+  another, which names its workloads differently, joined nothing. Every
+  workload was listed as having no bundle, and with no connection declared
+  there the report had no findings. Now, with `--env`:
+  - a bundle placed there (a forwarded kind) that no resource is named for is
+    `unknown`. The finding names the name it was looked for by, and says to
+    state another with `name` on the bundle's placement row for that
+    environment;
+  - an environment `cluster.toml` places nothing in is reported unchecked.
+- `inspect --json` is InspectReport 1.3, adding `FindingSubject.placement`.
+- `docs/plan-checker.md` shows a bundle named differently in another
+  environment.
 
 ### 2026-11 — ley-line-open 0.32.0
 
