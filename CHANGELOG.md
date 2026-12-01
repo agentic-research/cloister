@@ -19,11 +19,12 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   becomes an env row bound to the connection, `transport` becomes derived
   from where the two ends run, and a socket target becomes a port served on
   a unix socket.
-- A bundle's `ipcSocket` and `httpPort` are read as port rows, so each
-  listener has one source.
-- The change that lands it rewrites `cluster.toml` and the recipes. After
-  it, the parser refuses `[[wires]]`, naming the connection to write
-  instead.
+- An external bundle's `ipcSocket` and `httpPort` are read as port rows, so
+  each listener has one source.
+- The change that lands it rewrites every `[[wires]]` row: in `cluster.toml`,
+  the recipes, and the compose-hold test cluster, whose seven wires join
+  cluster-tier bundles and so become peer connections. After it, the parser
+  refuses `[[wires]]`, naming the connection to write instead.
 ### 2026-12 — the nono isolation tests pass with nono 0.82.0 (cloister-2eb5ff)
 
 - With nono 0.82.0 installed, 10 of the 12 nono isolation tests failed, which
