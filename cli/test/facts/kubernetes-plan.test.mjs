@@ -353,9 +353,13 @@ test("a bundle named differently from its resource is matched by its placement's
 });
 
 test("without the name, the same cluster is not matched: nothing is guessed from likeness", async () => {
-  const findings = kindsOf(await renamedCluster({ rowName: null }), { env: "prod" });
-  assert.deepEqual(findings.map(([kind]) => kind).sort(), ["undeclared", "undeclared", "unknown", "unknown"]);
+  const cluster = await renamedCluster({ rowName: null });
+  const findings = kindsOf(cluster, { env: "prod" });
+  assert.deepEqual(findings.map(([kind]) => kind).sort(), ["undeclared", "undeclared", "unknown", "unknown", "unknown"]);
   assert.ok(findings.some(([kind, text]) => kind === "unknown" && /caller→api/.test(text)));
+  // And the report says which bundle it looked for, and by what name (#389).
+  const placed = buildReport(importFacts(plan()), cluster, { env: "prod" }).findings.filter((f) => f.placement);
+  assert.deepEqual(placed.map((f) => f.placement), [{ bundle: "api", env: "prod", name: "api" }]);
 });
 
 test("a placement name applies to its environment only, and --env says which", async () => {

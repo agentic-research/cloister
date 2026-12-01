@@ -37,6 +37,16 @@ const withoutConnectionsFrom = (from) => (toml) => {
   bundle.external.env = (bundle.external.env ?? []).filter((row) => !names.includes(row.connection));
   return stringifyToml(doc);
 };
+/** The drafted file with bundle `from` called `to`, everywhere a bundle is named. */
+const renamedBundle = (from, to) => (toml) => {
+  const doc = parseToml(toml);
+  for (const b of doc.bundles) if (b.name === from) b.name = to;
+  for (const c of doc.connections ?? []) {
+    if (c.from === from) c.from = to;
+    for (const t of c.targets ?? []) if (t.bundle === from) t.bundle = to;
+  }
+  return stringifyToml(doc);
+};
 const WIRED = {
   bundles: [{ name: "cloister-router", workerdServiceName: "cloister" }, { name: "mache" }, { name: "rosary" }],
   wires: [
@@ -55,6 +65,8 @@ async function reports() {
   add(importFacts(kubernetesPlan()), await drafted(kubernetesPlan(), withoutConnectionsFrom("probe")), "prod");
   // An access row for a workload with no declared connection to the target.
   add(importFacts(googlePlan()), await drafted(googlePlan(), withoutConnectionsFrom("workqueue")), "prod");
+  // A bundle placed in prod whose name no resource in the plan has.
+  add(importFacts(googlePlan()), await drafted(googlePlan(), renamedBundle("workqueue", "called-otherwise")), "prod");
   // A public invoker row contradicts a private connection; an ingress that disagrees with expose.
   const open = googlePlan();
   for (const r of open.planned_values.root_module.resources) {
