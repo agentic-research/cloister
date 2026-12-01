@@ -270,7 +270,7 @@ export async function clusterUp({ root, env, deps = {} }) {
     edgeListeners = await (deps.openEdge ?? openEdgeListeners)(edgePorts(cluster, order, channelDir), { errLog });
     const plans = order.map((name) => {
       const opts = parsePlanArgs([name, "--workspace", absRoot, "--env", env, "--channel-dir", channelDir]);
-      return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits, readManifest });
+      return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits, readManifest, nodePortReader: deps.nodePortReader });
     });
     // A bridged edge runs through LLO's connection broker, which the host
     // runtime does not start a run with yet (cloister-f40a86). Refused before

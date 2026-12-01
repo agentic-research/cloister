@@ -6,8 +6,9 @@ tags: [rust, llo, boundary, migration, build]
 tracking-bead: cloister-ca2582
 # A coarse ceiling on cloister's Rust, in lines of tracked .rs files, read by
 # lint/rust-exits.mjs. It only comes down: lower it when a crate leaves.
-# Raising it is a change here that says why.
-rust-budget: 6000
+# Raising it is a change here that says why: 6000 → 6700 for the connections
+# bridge (amendment of 2026-12-01).
+rust-budget: 6700
 relates_to:
   - 0035-cloister-llo-boundary.md
   - 0049-cloister-host-runtime.md
@@ -88,13 +89,50 @@ needs LLO's Rust, it asks LLO for a surface that is not Rust.
 - an entry whose tree is gone is refused, so the list only shrinks;
 - cloister's Rust stays under `rust-budget`, in this ADR's frontmatter.
 
+### 4. Amendment (2026-12-01): connections run through the host runtime until it leaves
+
+ley-line-open 0.32.0 ships the connection broker (ADR-0046 Slice 1), so a
+microVM can reach a declared target through it. Cloister has two ways to use
+it:
+
+- **Through LLO's execution daemon**, with a grant cloister builds without
+  Rust. That is the host runtime's exit above, and it waits on
+  ley-line-open#602, #603 and #606, which have not started.
+- **Through the host runtime**, which already embeds LLO's backend and hands
+  it the run. LLO serves an embedder the same broker
+  (`leyline_runtime::Brokered`).
+
+The second is taken, as a bridge with three limits:
+
+- **The Rust holds no cloister policy.** What a run's connections are is
+  decided in JavaScript: `runtime plan` lowers each microVM → kubernetes edge
+  to a `cloister/connections/v1` entry and its confinement grant
+  (`cli/lib/cluster/connections.mjs`). The host runtime only converts the
+  plan's entries to LLO's own types, builds the document with LLO's
+  canonical form (`leyline_schema_spec::connections`), and hands it to LLO's
+  broker. That keeps ADR-0063 §1: no copy of a format LLO owns.
+- **It leaves with the crate.** The bridge has the host runtime's exit,
+  unchanged. When runs go through the daemon, the grant carries the same
+  document, built by the same JavaScript lowering, and this Rust is deleted
+  with the rest of the crate.
+- **The budget rises once, by what the bridge needs.** From 6000 to 6700:
+  the document builder and its vector tests (about 410 lines), and running a
+  plan's connections through the broker (`cloister-f40a86`). It comes down
+  when the crate leaves, as before.
+
+The alternative was no connections until LLO's three issues land. A
+connection that runs now proves the declared design end to end, and the
+part that survives the bridge (the lowering, the document, the grants) is
+the part the daemon path needs too.
+
 ## Consequences
 
 - ADR-0035's "bridge crates stay in cloister" ends with the cas crate's exit.
   No new bridge crate is added.
 - When the last tree leaves, cloister's build drops its Rust toolchain, the
   wasm build, and `cargo audit` and `cargo deny`.
-- Until then, a change to cloister's Rust is a fix, or it is one of these
+- Until then, a change to cloister's Rust is a fix, the connections bridge
+  (§4), or one of these
   exits.
 - The two asks of LLO are filed: the published wasm32 build is
   ley-line-open#605, and a non-Rust way to build a run is ley-line-open#606.

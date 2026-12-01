@@ -8,6 +8,7 @@ import { main as initMain } from "./commands/init.mjs";
 import { main as addMain } from "./commands/add.mjs";
 import { main as pullMain } from "./commands/artifacts-pull.mjs";
 import { main as planMain } from "./commands/runtime-plan.mjs";
+import { nodePortReader } from "./lib/cluster/emit-k8s.mjs";
 import { runHostRuntime } from "./lib/runtime/compatibility-client.mjs";
 import {
   lloCollect,
@@ -140,7 +141,8 @@ export async function main(argv = process.argv.slice(2), context = {}) {
     return inspectMain(rest, { log, errLog: error });
   }
   if (command === "runtime" && rest[0] === "plan") {
-    return planMain(rest.slice(1), { log, error });
+    // The two placements a bridged edge joins meet here, at the root (ADR-0081).
+    return planMain(rest.slice(1), { log, error, nodePortReader });
   }
   if (
     command === "runtime" && (

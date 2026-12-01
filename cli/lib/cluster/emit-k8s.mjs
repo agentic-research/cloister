@@ -723,6 +723,23 @@ export function emitK8s(opts) {
 }
 
 /**
+ * Where the host reaches a kubernetes-placed bundle's port: the node port its
+ * Service publishes, read from the placement's manifest (cloister-55424e).
+ * The microVM driver needs it to lower a bridged edge and may not import this
+ * driver (ADR-0081 §3), so a composition root hands it this reader.
+ *
+ * @returns {(target: string, port: string) => number}
+ */
+export function nodePortReader({ bundles, env, readManifest }) {
+  return (targetName, portName) => {
+    const target = bundles.find((b) => b.name === targetName);
+    const path = placementManifest(target, env);
+    const label = `bundle "${targetName}" manifest ${path}`;
+    return publishedHostPort(target, parseManifest(readManifest(path), label), label, portName);
+  };
+}
+
+/**
  * The bridged edges `emitK8s` lowered: one per connection from a microvm bundle
  * to a kubernetes bundle in `env`, with the host port read from the target's
  * Service (cloister-55424e).
@@ -730,6 +747,7 @@ export function emitK8s(opts) {
  * @returns {Array<{connection: string, from: string, to: string, port: string, hostPort: number}>}
  */
 export function bridgedEdges({ bundles, connections, env, readManifest }) {
+  const hostPort = nodePortReader({ bundles, env, readManifest });
   const out = [];
   for (const c of connections) {
     const t = c.targets.find((x) => x.env === env);
@@ -737,10 +755,7 @@ export function bridgedEdges({ bundles, connections, env, readManifest }) {
     const from = bundles.find((b) => b.name === c.from);
     const to = bundles.find((b) => b.name === t.bundle);
     if (placementFor(from, env) !== "microvm" || placementFor(to, env) !== "kubernetes") continue;
-    const path = placementManifest(to, env);
-    const label = `bundle "${to.name}" manifest ${path}`;
-    const hostPort = publishedHostPort(to, parseManifest(readManifest(path), label), label, t.port);
-    out.push({ connection: c.name, from: c.from, to: to.name, port: t.port, hostPort });
+    out.push({ connection: c.name, from: c.from, to: to.name, port: t.port, hostPort: hostPort(to.name, t.port) });
   }
   return out;
 }

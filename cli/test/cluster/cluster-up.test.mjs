@@ -25,6 +25,7 @@ import {
 } from "../../lib/runtime/rootfs-lock.mjs";
 import { main as importMain, parseImportArgs, registryReference } from "../../commands/runtime-import.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { carryRootfsFromPreviousLock } from "../../lib/cluster/resolve-inputs.mjs";
 import { carryDerived, LEGACY_ROOTFS_KEYS, ROOTFS_KEY } from "../../lib/cluster/lockfile.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
@@ -1130,6 +1131,8 @@ test("cluster up refuses a microvm → kubernetes edge by name, exit 1, and star
       hostRuntime: { command: "/fake", env: {} }, spawn: () => { spawned += 1; },
       openEdge: async () => [],
       signals: new EventEmitter(),
+      // As `cloister cluster up` hands it over (cli/commands/cluster.mjs).
+      nodePortReader,
     } });
     assert.equal(code, 1);
     assert.equal(spawned, 0);

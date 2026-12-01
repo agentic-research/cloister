@@ -34,9 +34,7 @@ import {
   URL_SCHEMES,
   lowerBridgedConnections,
   lowerChannels,
-  placementManifest,
 } from "../lib/cluster/connections.mjs";
-import { parseManifest, publishedHostPort } from "../lib/cluster/emit-k8s.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 
@@ -192,13 +190,15 @@ export function buildLaunchPlan(cluster, lock, options) {
     env,
     channelDir,
     hostPort: (targetName, portName) => {
-      if (typeof options.readManifest !== "function") {
-        throw new Error("internal: buildLaunchPlan needs readManifest to lower a bridged connection");
+      // Only the kubernetes placement reads its Service, and this driver may
+      // not import that one (ADR-0081 §3): the caller hands in its reader.
+      if (typeof options.nodePortReader !== "function" || typeof options.readManifest !== "function") {
+        throw new Error(
+          `a bridged connection to "${targetName}" is dialled at its Service's node port, which only the ` +
+            `kubernetes placement reads, and this caller gave no reader for it. Run \`cloister runtime plan\``,
+        );
       }
-      const target = bundles.find((b) => b.name === targetName);
-      const path = placementManifest(target, env);
-      const label = `bundle "${targetName}" manifest ${path}`;
-      return publishedHostPort(target, parseManifest(options.readManifest(path), label), label, portName);
+      return options.nodePortReader({ bundles, env, readManifest: options.readManifest })(targetName, portName);
     },
   });
   const baseConfinement = bundle.confinement;
@@ -427,6 +427,8 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       rootfsInCas: io.rootfsInCas ?? lazyRootfsInCas({ env: io.env ?? process.env, warn: error }),
       guestPlatform: io.guestPlatform ?? lazyGuestPlatform({ env: io.env ?? process.env }),
       readManifest: io.readManifest ?? ((path) => readFileSync(resolvePath(dirname(clusterPath), path), "utf8")),
+      // From the composition root (cli/index.mjs): the kubernetes driver's.
+      nodePortReader: io.nodePortReader,
       platformAdmits:
         io.platformAdmits ?? ((p, c) => queryPlatformAdmits(p, c, { env: io.env ?? process.env })),
     });

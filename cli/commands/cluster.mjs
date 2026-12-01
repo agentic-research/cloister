@@ -427,7 +427,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (args.locked) log("cloister cluster up: --locked: the microVM placement runs only the rootfs cluster.lock.toml records, by digest");
     try {
       const up = deps.clusterUp ?? (await import("../lib/cluster/up.mjs")).clusterUp;
-      return await up({ root: selectedRoot, env: args.env, deps: { log, errLog, env: deps.env ?? process.env } });
+      const { nodePortReader } = await import("../lib/cluster/emit-k8s.mjs");
+      return await up({ root: selectedRoot, env: args.env, deps: { log, errLog, env: deps.env ?? process.env, nodePortReader } });
     } catch (error) {
       errLog(`cloister cluster up: ${error.message}`);
       return 1;

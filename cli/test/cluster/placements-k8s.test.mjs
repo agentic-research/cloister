@@ -19,7 +19,7 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { bridgedEdges, emitK8s, KNATIVE_WIRES, lowerK8s, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { bridgedEdges, emitK8s, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, edgeStrength, meetStrength, strengthOf } from "../../lib/cluster/connections.mjs";
@@ -459,7 +459,7 @@ test("runtime plan lowers a microvm → kubernetes edge: a connections entry and
   const p = await planFromToml(bridgedToml(), lock, {
     bundle: "orders", workspace: "/workspace", controlSocket: "/tmp/orders.sock", env: "local", channelDir: "/tmp/ch",
     rootfsInCas: () => ({ present: true, casRoot: "/cas" }), guestPlatform: () => "linux/arm64", platformAdmits: ADMITS,
-    readManifest: (path) => bridgedManifests[path],
+    readManifest: (path) => bridgedManifests[path], nodePortReader,
   });
   assert.deepEqual(p.connections, [
     { name: "orders-db", appProtocol: "art.tcp", endpoint: { unix: "/tmp/ch/dolt.mysql.sock" }, target: { tcp: { host: "127.0.0.1", port: 30306 } } },
