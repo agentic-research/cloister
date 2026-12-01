@@ -27,7 +27,7 @@ import { spawnSync, spawn } from "node:child_process";
 import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, realpathSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir, homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, isAbsolute, join } from "node:path";
 
 const HAVE_NONO = (() => {
   try {
@@ -78,11 +78,32 @@ const DECOY_SKIP = (() => {
   }
 })();
 
+// What the confined node must read to start: the directory of its own
+// executable and of each shared library it loads, read-only. nono 0.82.0 no
+// longer grants an executable's directory, and Homebrew's and the Node
+// version managers' trees left its default policy, so node exited 127 before
+// any assertion ran (cloister-2eb5ff). The harness launch grants its binary's
+// install tree the same way (cli/lib/harness/launch.mjs). The running node
+// reports what it loaded, so no install layout is assumed. A library that is
+// not on disk is served from macOS's dyld shared cache, which nono's system
+// paths cover.
+const NODE_READS = (() => {
+  const loaded = [process.execPath, ...process.report.getReport().sharedObjects.filter(isAbsolute)];
+  const dirs = [...new Set(loaded.filter((f) => existsSync(f)).map((f) => dirname(realpathSync(f))))].sort();
+  // A grant that holds $HOME would make the decoy readable, and the denial
+  // tests would prove nothing.
+  const home = realpathSync(homedir());
+  const holding = dirs.filter((d) => home === d || home.startsWith(`${d}/`));
+  if (holding.length) throw new Error(`node loads files from ${holding.join(", ")}, which holds $HOME: granting it would let the confined node read the decoy`);
+  return dirs;
+})();
+
 // Base argv for a confined run: workdir rw, outbound network blocked.
 // `-s` silences nono's banner so assertions see only the child's output;
 // `--allow-cwd` because non-interactive runs can't prompt (cwd == workdir).
 const nonoArgs = (extra, argv) => [
   "run", "-s", "-a", workdir, "--allow-cwd", "--block-net", "--no-audit",
+  ...NODE_READS.flatMap((dir) => ["--read", dir]),
   ...extra, "--", ...argv,
 ];
 
