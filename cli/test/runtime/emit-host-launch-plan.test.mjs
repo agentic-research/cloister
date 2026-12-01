@@ -11,6 +11,8 @@ import {
   planFromToml,
 } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+// The kubernetes driver's reader, handed over as the root hands it to `runtime plan`.
+import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({
@@ -272,4 +274,86 @@ test("planFromToml refuses an env that is not { name, value } rows, never droppi
     planOptions,
   );
   assert.deepEqual(plan.environment, [{ name: "GREETING", value: "hi" }, { name: "EMPTY", value: "" }]);
+});
+
+// ── a bridged microvm → kubernetes edge (cloister-55424e) ─────────────────
+
+const BRIDGE_TOML = `
+[metadata]
+name = "p"
+version = "0.0.1"
+
+[storage]
+doStoragePath = "/data/do"
+
+[[bundles]]
+name = "mache"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+entryPoint = "/usr/bin/mache"
+executionMode = "microvm"
+
+[[bundles]]
+name = "db"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "x/db"
+entryPoint = "/usr/bin/db"
+executionMode = "microvm"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "db.yaml"
+
+[[bundles.ports]]
+name = "sql"
+port = 3306
+appProtocol = "art.mysql"
+expose = "cluster"
+
+[[connections]]
+from = "mache"
+name = "mache-db"
+appProtocol = "art.mysql"
+minStrength = "policy"
+
+[[connections.targets]]
+env = "local"
+bundle = "db"
+port = "sql"
+`;
+const DB_MANIFEST = "apiVersion: v1\nkind: Service\nmetadata:\n  name: db\nspec:\n  type: NodePort\n  selector:\n    app: db\n  ports:\n    - name: sql\n      port: 3306\n      nodePort: 30306\n      appProtocol: art.mysql\n";
+const bridgeOptions = {
+  bundle: "mache", workspace: "/workspace", controlSocket: "/tmp/m.sock", env: "local", channelDir: "/tmp/ch",
+  rootfsInCas: inCas, guestPlatform: () => "linux/arm64", platformAdmits: tableAdmits({ "linux/arm64": { admitted: ["linux/arm64"], overlapping: ["linux/arm64"] } }),
+};
+
+test("a plan with a bridged connection carries connections and the §6 grant for the SAME path", async () => {
+  const p = await planFromToml(BRIDGE_TOML, lock, { ...bridgeOptions, readManifest: () => DB_MANIFEST, nodePortReader });
+  assert.deepEqual(p.connections, [
+    { name: "mache-db", appProtocol: "art.tcp", endpoint: { unix: "/tmp/ch/db.sql.sock" }, target: { tcp: { host: "127.0.0.1", port: 30306 } } },
+  ]);
+  const grant = p.confinement.unixSocket.allow.find((g) => g.guestPort === 3306);
+  assert.deepEqual(grant, { path: "/tmp/ch/db.sql.sock", guestPort: 3306 });
+  assert.equal(p.connections[0].endpoint.unix, grant.path, "the broker serves the path the guest is granted");
+  assert.deepEqual(Object.keys(p).slice(0, 6), ["schema", "bundle", "mode", "artifact", "confinement", "connections"]);
+});
+
+test("a bridged connection with no node-port reader is refused by name, never a guessed port", async () => {
+  const refused = /a bridged connection to "db" is dialled at its Service's node port, which only the kubernetes placement reads, and this caller gave no reader for it\. Run `cloister runtime plan`/;
+  await assert.rejects(planFromToml(BRIDGE_TOML, lock, bridgeOptions), refused);
+  await assert.rejects(planFromToml(BRIDGE_TOML, lock, { ...bridgeOptions, readManifest: () => DB_MANIFEST }), refused);
+});
+
+test("a plan without a bridged connection has no connections key", () => {
+  const p = buildLaunchPlan(cluster, lock, {
+    bundle: "mache", workspace: "/w", controlSocket: "/tmp/m.sock",
+    rootfsInCas: inCas, guestPlatform: () => "linux/arm64", platformAdmits: ADMITS,
+  });
+  assert.equal("connections" in p, false);
 });

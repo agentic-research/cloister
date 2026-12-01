@@ -31,6 +31,7 @@ fn write_plan_full(
         control_socket: "/run/cloister/host.sock".into(),
         environment: Vec::new(),
         workspace_access: workspace_access.into(),
+        connections: Vec::new(),
     };
     fs::write(file.path(), serde_json::to_vec_pretty(&plan).unwrap()).unwrap();
     file

@@ -34,6 +34,7 @@ fn plan(mode: ExecutionMode) -> LaunchPlan {
         control_socket: "/run/cloister/host.sock".into(),
         environment: Vec::new(),
         workspace_access: String::new(),
+        connections: Vec::new(),
     }
 }
 
@@ -143,4 +144,91 @@ fn validate_refuses_a_malformed_environment_by_name_and_never_value() {
     let mut ok = plan(ExecutionMode::Microvm);
     ok.environment = vec![var("A", "1"), var("B", "")];
     ok.validate().expect("a sound environment validates");
+}
+
+// ── connections (cloister/connections/v1): feature-independent refusals ────
+
+fn conn_plan(grant_mode: Option<&str>) -> LaunchPlan {
+    let mut p = plan(ExecutionMode::Microvm);
+    if let Some(mode) = grant_mode {
+        p.confinement.unix_socket.allow = vec![cloister_host_runtime::UnixSocketAllowEntry {
+            path: "/run/cloister/orders.sock".into(),
+            mode: mode.into(),
+            guest_port: None,
+        }];
+    }
+    p.connections = vec![cloister_host_runtime::PlanConnection {
+        name: "orders-db".into(),
+        app_protocol: "art.tcp".into(),
+        endpoint: cloister_host_runtime::PlanEndpoint {
+            unix: "/run/cloister/orders.sock".into(),
+        },
+        target: cloister_host_runtime::PlanTarget {
+            tcp: cloister_host_runtime::PlanTcpTarget {
+                host: "127.0.0.1".into(),
+                port: 30306,
+            },
+        },
+    }];
+    p
+}
+
+fn refusal(p: &LaunchPlan) -> String {
+    p.validate().unwrap_err().to_string()
+}
+
+#[test]
+fn a_connection_with_a_connect_grant_validates() {
+    conn_plan(Some("")).validate().unwrap();
+}
+
+#[test]
+fn a_connect_grant_without_a_connection_is_a_legal_peer_channel() {
+    let mut p = conn_plan(Some(""));
+    p.connections.clear();
+    p.validate().unwrap();
+}
+
+#[test]
+fn a_connection_without_a_connect_grant_is_refused_by_name() {
+    let message = refusal(&conn_plan(None));
+    assert!(message.contains("orders-db"), "{message}");
+    assert!(
+        message.contains(
+            "/run/cloister/orders.sock has no connect grant in confinement.unixSocket.allow"
+        ),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_bridged_endpoint_must_not_be_bind_granted() {
+    for mode in ["bind", "connect-bind"] {
+        let message = refusal(&conn_plan(Some(mode)));
+        assert!(message.contains("orders-db"), "{mode}: {message}");
+    }
+}
+
+#[test]
+fn an_unknown_app_protocol_is_refused_by_name() {
+    let mut p = conn_plan(Some(""));
+    p.connections[0].app_protocol = "art.udp".into();
+    let message = refusal(&p);
+    assert!(
+        message.contains("orders-db") && message.contains("art.tcp"),
+        "{message}"
+    );
+}
+
+#[test]
+fn an_out_of_range_port_is_refused_by_name() {
+    for port in [0u32, 65536, 1_000_000] {
+        let mut p = conn_plan(Some(""));
+        p.connections[0].target.tcp.port = port;
+        let message = refusal(&p);
+        assert!(
+            message.contains("orders-db") && message.contains("1-65535"),
+            "{port}: {message}"
+        );
+    }
 }

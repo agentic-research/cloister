@@ -618,6 +618,7 @@ dependencies = [
  "leyline-envelope",
  "leyline-public-schema",
  "leyline-runtime",
+ "leyline-schema-spec",
  "libc",
  "parking_lot",
  "serde",
