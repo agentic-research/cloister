@@ -178,7 +178,10 @@ if [ "$SCENARIO" = "knative" ]; then
     url="${entry% *}"
     digest="${entry#* }"
     file="$WORK/$(basename "$url")"
-    curl -fsSL --retry 3 -o "$file" "$url"
+    # Any failed answer is tried again, not only the statuses curl calls
+    # transient: GitHub's release CDN has answered 618. The digest check
+    # below decides what is accepted.
+    curl -fsSL --retry 3 --retry-all-errors -o "$file" "$url"
     echo "$digest  $file" | sha256sum -c - >/dev/null || fail "$(basename "$url") does not match its pinned digest"
     k apply -f "$file" >/dev/null
     # The CRDs must be established before the objects that use them.
