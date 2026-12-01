@@ -32,6 +32,7 @@ import {
   DEFAULT_CHANNEL_DIR,
   checkableBundle,
   URL_SCHEMES,
+  lowerBridgedConnections,
   lowerChannels,
 } from "../lib/cluster/connections.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
@@ -177,15 +178,29 @@ export function buildLaunchPlan(cluster, lock, options) {
   // lower to confinement/v1 §6 grants. The declarations were checked by
   // parseTomlToCluster; lowerChannelGrants keeps its own refusals as defense
   // in depth.
-  const { grants, dials } = lowerChannels(
-    cluster.bundles.map(checkableBundle),
-    cluster.connections ?? [],
-    {
-      bundle: bundle.name,
-      env: options.env ?? "local",
-      channelDir: options.channelDir ?? DEFAULT_CHANNEL_DIR,
+  const bundles = cluster.bundles.map(checkableBundle);
+  const env = options.env ?? "local";
+  const channelDir = options.channelDir ?? DEFAULT_CHANNEL_DIR;
+  const { grants, dials } = lowerChannels(bundles, cluster.connections ?? [], { bundle: bundle.name, env, channelDir });
+  // A microvm → kubernetes edge also lowers to a connections/v1 entry for
+  // LLO's broker (cloister-55424e); the §6 connect grant above names the same
+  // socket path. The host port is read from the target's Service.
+  const connections = lowerBridgedConnections(bundles, cluster.connections ?? [], {
+    bundle: bundle.name,
+    env,
+    channelDir,
+    hostPort: (targetName, portName) => {
+      // Only the kubernetes placement reads its Service, and this driver may
+      // not import that one (ADR-0081 §3): the caller hands in its reader.
+      if (typeof options.nodePortReader !== "function" || typeof options.readManifest !== "function") {
+        throw new Error(
+          `a bridged connection to "${targetName}" is dialled at its Service's node port, which only the ` +
+            `kubernetes placement reads, and this caller gave no reader for it. Run \`cloister runtime plan\``,
+        );
+      }
+      return options.nodePortReader({ bundles, env, readManifest: options.readManifest })(targetName, portName);
     },
-  );
+  });
   const baseConfinement = bundle.confinement;
   // The key is added only when there is a grant, so a plan for a bundle with
   // no declarations is byte-identical to one emitted before this lowering.
@@ -206,6 +221,9 @@ export function buildLaunchPlan(cluster, lock, options) {
       args: Array.isArray(external.args) ? external.args : [],
     },
     confinement,
+    // Added only when a bridged edge exists, so every other plan is
+    // byte-identical to one emitted before this lowering (cloister-55424e).
+    ...(connections.length > 0 ? { connections } : {}),
     workspace: options.workspace,
     controlSocket: options.controlSocket,
     // Added only when declared, so a plan for a bundle with no env is
@@ -408,6 +426,9 @@ export async function main(argv = process.argv.slice(2), io = {}) {
       // the presence check — a detached volume is never read as "re-import".
       rootfsInCas: io.rootfsInCas ?? lazyRootfsInCas({ env: io.env ?? process.env, warn: error }),
       guestPlatform: io.guestPlatform ?? lazyGuestPlatform({ env: io.env ?? process.env }),
+      readManifest: io.readManifest ?? ((path) => readFileSync(resolvePath(dirname(clusterPath), path), "utf8")),
+      // From the composition root (cli/index.mjs): the kubernetes driver's.
+      nodePortReader: io.nodePortReader,
       platformAdmits:
         io.platformAdmits ?? ((p, c) => queryPlatformAdmits(p, c, { env: io.env ?? process.env })),
     });

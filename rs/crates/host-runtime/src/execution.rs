@@ -23,7 +23,49 @@ use leyline_runtime::{
     ResourceLimits, RunOutcome, DEFAULT_CPU_PERIOD_US,
 };
 
+use leyline_schema_spec::connections::{Connection, ConnectionsDocument};
+
 use crate::{Backend, LaunchPlan, RuntimeError};
+
+/// Build the cloister/connections/v1 document for a plan, through LLO's own
+/// type so the canonical bytes and digest are LLO's, not a reimplementation.
+/// `Ok(None)` when the plan bridges nothing.
+pub fn connections_document(
+    plan: &LaunchPlan,
+) -> Result<Option<ConnectionsDocument>, RuntimeError> {
+    if plan.connections.is_empty() {
+        return Ok(None);
+    }
+    let mut connections = Vec::with_capacity(plan.connections.len());
+    for c in &plan.connections {
+        let text = &c.target.tcp.host;
+        let host = text
+            .parse::<std::net::IpAddr>()
+            .ok()
+            .filter(|ip| ip.to_string() == *text)
+            .ok_or_else(|| {
+                RuntimeError::InvalidPlan(format!(
+                    "connection {:?}: target host {text:?} is not a canonical IP literal",
+                    c.name
+                ))
+            })?;
+        let port = u16::try_from(c.target.tcp.port).map_err(|_| {
+            RuntimeError::InvalidPlan(format!(
+                "connection {:?}: target port {} must be 1-65535",
+                c.name, c.target.tcp.port
+            ))
+        })?;
+        connections.push(Connection {
+            name: c.name.clone(),
+            endpoint_unix: c.endpoint.unix.clone(),
+            host,
+            port,
+        });
+    }
+    ConnectionsDocument::new(connections)
+        .map(Some)
+        .map_err(|error| RuntimeError::InvalidPlan(error.to_string()))
+}
 
 /// Default ceilings for a launch plan, which carries none of its own.
 ///
@@ -539,6 +581,19 @@ pub fn confinement_document(
 
 impl<B: LeylineBackendTrait + AwaitRun> Backend for LeylineExecutionBackend<B> {
     fn launch(&self, plan: &LaunchPlan) -> Result<(), RuntimeError> {
+        if let Some(document) = connections_document(plan)? {
+            let names: Vec<&str> = document
+                .connections()
+                .iter()
+                .map(|c| c.name.as_str())
+                .collect();
+            return Err(RuntimeError::Backend(format!(
+                "plan carries {} bridged connection(s) ({}) with connectionsDigest blake3-256:{}; they run through LLO's connection broker, which this runtime does not start a run with yet (cloister-f40a86). Nothing was started.",
+                names.len(),
+                names.join(", "),
+                document.digest_hex()
+            )));
+        }
         let request =
             to_execution_request(plan, &self.inner.capabilities().enforced, &self.deployment)?;
         // Say what ceiling this run carries, so a supervisor's log shows why a

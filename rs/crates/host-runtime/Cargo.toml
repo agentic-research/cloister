@@ -34,6 +34,10 @@ leyline-public-schema = { git = "https://github.com/agentic-research/ley-line-op
 leyline-envelope = { git = "https://github.com/agentic-research/ley-line-open", rev = "c5a14f6039c1071912d8d21a9f311b90cd004761", version = "0.32.0", package = "leyline-envelope", optional = true }
 capnp = { version = "=0.25.0", optional = true }
 blake3 = { version = "1.8.5", optional = true }
+# cloister/connections/v1 (ADR-0046 Slice 1): the document a bridged edge is
+# built into, with LLO's own type and canonical form (cloister-55424e). Same
+# rev and version as every pin above.
+leyline-schema-spec = { git = "https://github.com/agentic-research/ley-line-open", rev = "c5a14f6039c1071912d8d21a9f311b90cd004761", version = "0.32.0", package = "leyline-schema-spec", optional = true }
 
 [features]
 # Default is DELIBERATELY empty: no execution backend at all.
@@ -62,6 +66,7 @@ llo-execution = [
   "dep:leyline-envelope",
   "dep:capnp",
   "dep:blake3",
+  "dep:leyline-schema-spec",
 ]
 
 [dev-dependencies]

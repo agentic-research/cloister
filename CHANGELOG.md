@@ -26,6 +26,34 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 - The harness itself is unaffected: it confines through the nono library and
   grants its binary's install tree explicitly.
 
+### 2026-12 — a microVM → kubernetes edge lowers to a connections/v1 entry (cloister-55424e; ADR-0084 amendment)
+
+- **`cloister runtime plan`** lowers a microVM bundle's connection to a
+  kubernetes bundle to a `cloister/connections/v1` entry:
+  - `art.tcp`, from the channel socket the workload dials to
+    `127.0.0.1:<nodePort>`;
+  - plus the §6 connect grant on the same socket path.
+
+  The node port is read from the operator's Service (`type: NodePort` with a
+  `nodePort`), never chosen.
+- **`cloister cluster k8s`** writes a NetworkPolicy admitting that port on
+  the target, and says the cluster must publish it on host loopback.
+- **The host runtime** builds the document with LLO's own type and canonical
+  form (`leyline_schema_spec::connections`), and reproduces LLO's vectors
+  byte for byte. `validate` prints its `connectionsDigest`. Running the edge
+  is refused by name until the host runtime starts a run with LLO's broker
+  (`cloister-f40a86`), and `cluster up` refuses it before anything starts.
+- **connections/v1's vectors are vendored like every LLO spec fixture**
+  (`gen/vendor-llo-spec.mjs`), so CI's `llo-checked` job holds them to the
+  pinned release.
+- **The two drivers meet at a composition root (ADR-0081).** The microVM
+  driver gets the kubernetes Service's node port from a reader that
+  `cli/index.mjs` and `cloister cluster up` hand it, so it never imports the
+  kubernetes driver.
+- **ADR-0084 is amended:** connections run through the host runtime until it
+  leaves, as glue over LLO's types, and `rust-budget` goes from 6000 to 6700.
+- Ported onto `main` from `feat/connections-document`.
+
 ### 2026-12 — a check in which nothing joined is never clean (#389, ADR-0074 amendment)
 
 - Checking one environment's plan against a `cluster.toml` drafted from

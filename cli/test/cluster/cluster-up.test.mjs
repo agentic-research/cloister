@@ -25,6 +25,7 @@ import {
 } from "../../lib/runtime/rootfs-lock.mjs";
 import { main as importMain, parseImportArgs, registryReference } from "../../commands/runtime-import.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { carryRootfsFromPreviousLock } from "../../lib/cluster/resolve-inputs.mjs";
 import { carryDerived, LEGACY_ROOTFS_KEYS, ROOTFS_KEY } from "../../lib/cluster/lockfile.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
@@ -1105,6 +1106,39 @@ test("a busy edge port stops up before any bundle starts", async () => {
       } }),
     );
     assert.equal(spawned, 0);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+// ── a bridged edge is lowered but not run (cloister-55424e) ───────────────
+
+test("cluster up refuses a microvm → kubernetes edge by name, exit 1, and starts nothing", async () => {
+  const toml = DEMO_TOML
+    .replace('expose = "edge"     # published on host 127.0.0.1 by `cluster up` (ADR-0069 §2)\n\n[[bundles]]\nname = "orders"',
+      'expose = "cluster"\n\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "dolt.yaml"\n\n[[bundles]]\nname = "orders"')
+    .replace('minStrength = "capability"', 'minStrength = "policy"');
+  assert.ok(toml.includes('manifest = "dolt.yaml"'), "fixture edit applied");
+  const root = mkdtempSync(join(tmpdir(), "cloister-up-test-"));
+  try {
+    writeFileSync(join(root, "cluster.toml"), toml);
+    writeFileSync(join(root, "cluster.lock.toml"), lockText({ dolt: { digest: IMG("a") }, orders: { digest: IMG("c"), rootfs: RFS("d") } }));
+    writeFileSync(join(root, "dolt.yaml"), "apiVersion: v1\nkind: Service\nmetadata:\n  name: dolt\nspec:\n  type: NodePort\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      nodePort: 30306\n      appProtocol: art.mysql\n");
+    let spawned = 0;
+    const err = [];
+    const code = await clusterUp({ root, env: "local", deps: {
+      log: () => {}, errLog: (m) => err.push(m), rootfsInCas: () => ({ present: true, casRoot: "/cas" }), guestPlatform: () => ARM, platformAdmits: ADMITS,
+      hostRuntime: { command: "/fake", env: {} }, spawn: () => { spawned += 1; },
+      openEdge: async () => [],
+      signals: new EventEmitter(),
+      // As `cloister cluster up` hands it over (cli/commands/cluster.mjs).
+      nodePortReader,
+    } });
+    assert.equal(code, 1);
+    assert.equal(spawned, 0);
+    assert.deepEqual(err, [
+      'cloister cluster up: connection "orders-db" (from "orders") is bridged to a kubernetes bundle; it runs through LLO\'s connection broker, which cloister\'s host runtime does not start a run with yet (cloister-f40a86). `cloister runtime plan` and `cloister cluster k8s` already lower it. Nothing was started.',
+    ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
