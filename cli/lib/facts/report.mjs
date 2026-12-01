@@ -14,7 +14,7 @@
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
-import { checkableBundle, placementName, portsFor, secretBorne } from "../cluster/connections.mjs";
+import { FORWARDED_KINDS, checkableBundle, environmentsOf, placementName, portsFor, secretBorne } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, resolveBinding, resolveRelations } from "./cloudflare.mjs";
 import { entryOf, rowAt, within } from "./facts.mjs";
@@ -516,6 +516,31 @@ function compareConnections(sections, cluster, env) {
       reason: `${renamed.map((n) => `"${n}"`).join(", ")} ${renamed.length === 1 ? "goes" : "go"} by another name in some environment; pass --env <name> so resources are matched by it`,
     });
   }
+  // With --env, what cluster.toml places in that environment beside what the
+  // inputs hold. A name matches only exactly (ADR-0074 §4). Where the two
+  // named their workloads differently nothing joined: the workloads were
+  // listed as having no bundle, and the report found nothing to say (#389).
+  if (env !== undefined && cluster) {
+    if (!environmentsOf(cluster).has(env)) {
+      findings.push({
+        kind: "unknown",
+        unchecked: true,
+        reason: `cluster.toml places nothing in "${env}", so no workload in these inputs could be matched to a bundle. A bundle that runs there needs a "${env}" placement row, with name = "<what it is called there>" when that is not its own name`,
+      });
+    } else {
+      for (const b of cluster.bundles ?? []) {
+        const row = (checkableBundle(b).placements ?? []).find((p) => p.env === env);
+        // A constructed placement is built by cloister, so no input describes it.
+        if (!row || !FORWARDED_KINDS.includes(row.kind) || named(b.name).length) continue;
+        const name = row.name || b.name;
+        findings.push({
+          kind: "unknown",
+          placement: { bundle: b.name, env, name },
+          reason: `it is placed ${row.kind} in "${env}", and no resource in these inputs is named "${name}". If it goes by another name there, its "${env}" placement row says so: name = "<that name>"`,
+        });
+      }
+    }
+  }
   for (const connection of declared) {
     const sources = named(connection.from).filter((r) => r.dialer);
     const missing = sources.length === 0 ? connection.from : named(connection.to).length === 0 ? connection.to : null;
@@ -891,6 +916,8 @@ export function renderReport(report) {
     } else if (f.exposure) {
       const what = `${f.exposure.bundle} port "${f.exposure.port}" expose = "${f.exposure.expose}"`;
       lines.push(f.kind === "evidenced" ? `  evidenced   ${what}: ${f.setting}` : `  ${f.kind.padEnd(11)} ${what}: ${f.reason}`);
+    } else if (f.placement) {
+      lines.push(`  unknown     ${f.placement.bundle} in env ${f.placement.env}: ${f.reason}`);
     } else if (f.connection) {
       const edge = `${f.connection.from} → ${f.connection.to} (connection "${f.connection.name}", env ${f.connection.env})`;
       lines.push(f.kind === "evidenced" ? `  evidenced   ${edge}: ${dialHow(f.dial)}` : `  unknown     ${edge}: ${f.reason}`);

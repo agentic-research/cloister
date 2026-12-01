@@ -140,9 +140,15 @@ struct DialRef $Traits.doc("A dial the inputs show.") {
   where   @4 :Text;
 }
 
+struct PlacementRef $Traits.doc("A bundle placed in the environment checked (--env), and the name it is looked for by there.") {
+  bundle @0 :Text;
+  env    @1 :Text;
+  name   @2 :Text $Traits.doc("Its placement row's name for that environment, or the bundle's own name when the row gives none.");
+}
+
 # Union variants carry no $Traits.doc: schema-bridge v0.30.0 maps no
 # annotation on a union variant. Their meanings are in the struct's doc.
-struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares).") {
+struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for).") {
   union {
     unchecked  @0 :Void;
     wire       @1 :WireRef;
@@ -152,6 +158,7 @@ struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unch
     exposure   @5 :ExposureRef;
     binding    @6 :BindingRef;
     dial       @7 :DialRef;
+    placement  @8 :PlacementRef;
   }
 }
 

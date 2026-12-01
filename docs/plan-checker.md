@@ -97,6 +97,37 @@ drafted from the container that serves (the only one allowed a port), and the
 draft names the sidecar. A Kubernetes pod of several containers is not
 drafted, since Kubernetes does not say which one serves.
 
+## When another environment names things differently
+
+A draft names each bundle after the workload in the plan it was drafted from.
+Another environment of the same system may call that workload something else,
+and a name matches only exactly, so say what it is called there, on that
+environment's placement row:
+
+```toml
+[[bundles]]
+name = "orders"
+
+[[bundles.placements]]
+env = "prod"
+kind = "cloudRun"
+
+[[bundles.placements]]
+env = "staging"
+kind = "cloudRun"
+name = "orders-staging"
+```
+
+```sh
+node cloister.mjs inspect --terraform staging.json --env staging --dir .
+```
+
+Checked against staging's plan, the report then matches `orders-staging` to
+the bundle `orders` and speaks of `orders`. A bundle placed in the
+environment that no resource is named for is reported `unknown`, with the
+name it was looked for by. An environment `cluster.toml` places nothing in is
+reported unchecked. So a check in which nothing joined is never clean.
+
 ## Kinds cloister does not ship
 
 A custom resource cloister has no schema for (an operator's own, or a
