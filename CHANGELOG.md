@@ -8,6 +8,17 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — the generated schemas are loaded once per process
+
+- Each `cluster.toml` parse loaded the generated cluster schema again through
+  tsx's `tsImport`, which returns a new copy of the module on every call and
+  keeps each one. A process that parsed many files grew by a few megabytes a
+  parse and slowed as it went: 120 parses of one small file took 15 s and
+  left about 500 MB of heap. The schema is now loaded once per process, and
+  the same 120 parses take under half a second.
+- The CLI's output schema (`cli.zod.ts`), loaded the same way for each JSON
+  output, is loaded once too.
+
 ### 2026-12 — a wire is a connection whose source sits above its target (ADR-0075 §9)
 
 - Design only; no code changes yet. ADR-0075 §9 settles the question §4.2
