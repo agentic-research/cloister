@@ -143,33 +143,54 @@ function principalOf(fact, rule) {
 }
 
 /**
+ * The one container a bundle is drafted from (ADR-0074, amendments of
+ * 2026-11-26 and 2026-12-03). A bundle is one process, and a workload may run
+ * several containers. With one, it is that one. With several, it is the one
+ * the platform says serves, where it says (`serving`: Cloud Run and Knative
+ * let only that container have a port), and otherwise none: which container
+ * is the workload is not guessed, and two are never merged into one.
+ *
+ * `named` is the container the operator named for this workload
+ * (`inspect --draft --container`). Where the inputs do not say which
+ * container it is, the named one is (`named: true`). Where they do, it must
+ * be that one. A name that matches no container, or more than one, or
+ * contradicts the inputs is `refused`, with why, and no container is chosen.
+ */
+function containerOf(fact, rule, named) {
+  const rows = fact.attrs[rule.list] ?? [];
+  const names = rows.map((row, i) => (typeof row.name === "string" && row.name !== "" ? row.name : `#${i + 1}`));
+  const read = readContainer(fact, rule, rows);
+  if (named === undefined) return { chosen: read, names };
+  const matching = rows.filter((_, i) => names[i] === named);
+  if (matching.length !== 1) {
+    const runs = rows.length === 0 ? "these inputs show none of its containers" : `it runs ${names.map((n) => `"${n}"`).join(", ")}`;
+    return { chosen: null, names, refused: matching.length === 0 ? `"${fact.name}" runs no container "${named}"; ${runs}` : `"${fact.name}" runs ${matching.length} containers named "${named}"` };
+  }
+  // With one container, a name that matches is that one; so a contradiction
+  // is only ever with the container the platform says serves.
+  if (read !== null && read !== matching[0]) {
+    return { chosen: null, names, refused: `the container of "${fact.name}" that serves is "${names[rows.indexOf(read)]}", not "${named}"` };
+  }
+  return { chosen: matching[0], names, ...(read === null ? { named: true } : {}) };
+}
+
+/** The container the inputs say a workload is: its only one, or the one that serves. Null when they do not say. */
+function readContainer(fact, rule, rows) {
+  if (rows.length <= 1) return rows[0] ?? null;
+  if (rule.serving === undefined) return null;
+  const serving = rows.filter((row) => (fact.attrs[rule.serving] ?? []).some((inner) => within(rowAt(inner), rowAt(row))));
+  return serving.length === 1 ? serving[0] : null;
+}
+
+/**
  * The bundle a workload would be drafted as: its placement kind, image and
  * ports, as the mapping says to read them. A port carries the app_protocol
  * label its wire maps to. A workload that declares no port is given the
  * provider's default when the mapping states one, and that is recorded, so a
  * draft can say the port was assumed and not read.
  */
-/**
- * The one container a bundle is drafted from (ADR-0074, amendment of
- * 2026-11-26). A bundle is one process, and a workload may run several
- * containers. With one, it is that one. With several, it is the one the
- * platform says serves, where it says (`serving`: Cloud Run and Knative let
- * only that container have a port), and otherwise none: which container is
- * the workload is not guessed, and two are never merged into one.
- */
-function containerOf(fact, rule) {
-  const rows = fact.attrs[rule.list] ?? [];
-  const names = rows.map((row, i) => (typeof row.name === "string" && row.name !== "" ? row.name : `#${i + 1}`));
-  if (rows.length <= 1) return { chosen: rows[0] ?? null, names };
-  if (rule.serving !== undefined) {
-    const serving = rows.filter((row) => (fact.attrs[rule.serving] ?? []).some((inner) => within(rowAt(inner), rowAt(row))));
-    if (serving.length === 1) return { chosen: serving[0], names };
-  }
-  return { chosen: null, names, undetermined: true };
-}
-
-function bundleOf(fact, rule, facts, withRun, addressed) {
-  const container = rule.container ? containerOf(fact, rule.container) : { chosen: null, names: [] };
+function bundleOf(fact, rule, facts, withRun, addressed, named) {
+  const container = rule.container ? containerOf(fact, rule.container, named) : { chosen: null, names: [] };
   // What is read about a process is read from its container only.
   const mine = (rows) => (container.chosen ? rows.filter((row) => within(rowAt(row), rowAt(container.chosen))) : rows);
   const image = rule.image && container.chosen && typeof container.chosen[rule.image.value] === "string" ? container.chosen[rule.image.value] : "";
@@ -206,9 +227,12 @@ function bundleOf(fact, rule, facts, withRun, addressed) {
   const bundle = {
     placement: rule.placement, runs: rule.runs ?? "service", image, ports, exposure: exposureOf(fact, rule.exposure),
     // Every container the workload runs, and the one this bundle is (null
-    // when it runs several and nothing says which serves).
+    // when it runs several and nothing says which serves). Whether the
+    // operator named it, or why their choice cannot be used.
     containers: container.names,
     container: container.chosen ? container.names[(fact.attrs[rule.container.list] ?? []).indexOf(container.chosen)] : null,
+    ...(container.named ? { containerNamed: true } : {}),
+    ...(container.refused ? { containerRefused: container.refused } : {}),
     ...(portsWithheld ? { portsWithheld: true } : {}),
   };
   // What it is started with is read only when a caller is going to write a
@@ -365,9 +389,10 @@ export const sectionsOf = (facts, kind, options) => declaredSections(facts, kind
 /**
  * `registry` is the mappings the facts were read with (importFacts returns
  * it): its entries declare the sections, in their order, and each section
- * holds the facts its entry read.
+ * holds the facts its entry read. `containers` is the container the operator
+ * named for a workload, by the workload's name (`inspect --draft --container`).
  */
-function declaredSections(facts, kind, { withRun = false, registry = SHIPPED } = {}) {
+function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, containers = new Map() } = {}) {
   const readBy = (entry) => facts.filter((f) => entryOf(f) === entry);
   const entries = registry.mappedEntries();
   const sections = new Map();
@@ -435,7 +460,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED } =
         identity: principalOf(fact, entry.report.bundle?.identity),
         // What a bundle drafted from this resource would hold (ADR-0074 §3),
         // for a type whose mapping says it is a workload.
-        bundle: entry.report.bundle ? bundleOf(fact, entry.report.bundle, facts, withRun, addressed) : null,
+        bundle: entry.report.bundle ? bundleOf(fact, entry.report.bundle, facts, withRun, addressed, containers.get(fact.name)) : null,
         // A list the document marks sensitive is not read. Say so: "no edge
         // found" would otherwise read as "no edge".
         withheld: (entry.lists ?? []).map((list) => list.path.split(".").pop())

@@ -34,19 +34,29 @@ import { dnsLabelProblem } from "../cluster/connections.mjs";
 import { sectionsOf } from "./report.mjs";
 
 /**
+ * The operator named a container (`--container`) that cannot be used: a
+ * workload these inputs do not draft, a container it does not run, or one
+ * the inputs say it is not. Refused, never ignored. The CLI exits 2: it was
+ * called wrongly.
+ */
+export class ContainerChoiceError extends Error {}
+
+/**
  * @param {{facts: Array, skipped: Record<string, number>, kind: string|null}} imported
- * @param {{env: string, name?: string, local?: string, localKind?: string}} options `env` names
+ * @param {{env: string, name?: string, local?: string, localKind?: string, containers?: Map<string, string>}} options `env` names
  *   the environment the inputs describe. `local` names a second environment:
  *   each bundle also gets a placement there (`localKind`: "kubernetes", the
  *   default, or "knative"), with a manifest path that `cloister cluster lower`
- *   writes, and each connection a target there.
+ *   writes, and each connection a target there. `containers` names, by
+ *   workload, the container its bundle is drafted from, where the inputs do
+ *   not say (ADR-0074, amendment of 2026-12-03).
  * @returns {{toml: string, bundles: number, connections: number, notes: string[]}}
  */
-export function draftCluster(imported, { env, name = "drafted", local, localKind = "kubernetes" }) {
+export function draftCluster(imported, { env, name = "drafted", local, localKind = "kubernetes", containers: chosen = new Map() }) {
   if (!["kubernetes", "knative"].includes(localKind)) throw new Error(`--local-kind "${localKind}" is not one of kubernetes, knative`);
   if (local !== undefined && local === env) throw new Error(`--local and --env are both "${env}"; a second placement needs a second environment`);
   const notes = [];
-  const workloads = sectionsOf(imported.facts, imported.kind, { withRun: true, registry: imported.registry })
+  const workloads = sectionsOf(imported.facts, imported.kind, { withRun: true, registry: imported.registry, containers: chosen })
     .flatMap((section) => section.resources.map((r) => ({ ...r, section: section.title })))
     .filter((r) => r.bundle);
 
@@ -55,28 +65,47 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   const byName = new Map();
   for (const w of workloads) byName.set(w.name, [...(byName.get(w.name) ?? []), w]);
   const drafted = new Map();
+  // Why a workload is not drafted, for a --container that names it, and why
+  // a --container cannot be used, by the workload it names.
+  const left = new Map();
+  const refused = new Map();
   for (const [workloadName, same] of byName) {
     if (same.length > 1) {
-      notes.push(`"${workloadName}" is the name of ${same.length} workloads (${same.map((w) => w.section).join(", ")}); none is drafted, because a bundle name must mean one thing`);
+      left.set(workloadName, `"${workloadName}" is the name of ${same.length} workloads (${same.map((w) => w.section).join(", ")}); none is drafted, because a bundle name must mean one thing`);
+      notes.push(left.get(workloadName));
       continue;
     }
     const problem = dnsLabelProblem(workloadName);
     if (problem) {
-      notes.push(`"${workloadName}" (${same[0].section}) is not drafted: a bundle name must be a DNS label, and it ${problem}`);
+      left.set(workloadName, `"${workloadName}" (${same[0].section}) is not drafted: a bundle name must be a DNS label, and it ${problem}`);
+      notes.push(left.get(workloadName));
       continue;
     }
     // A bundle is one container (ADR-0074, amendment of 2026-11-26). Several,
-    // with nothing in the inputs to say which serves, are not one bundle, and
-    // two are never merged into one.
-    const { containers, container } = same[0].bundle;
+    // with nothing in the inputs to say which is the workload, are not one
+    // bundle unless the operator names one, and two are never merged into one.
+    const { containers, container, containerRefused } = same[0].bundle;
+    if (containerRefused) {
+      refused.set(workloadName, containerRefused);
+      continue;
+    }
     if (container === null && containers.length > 1) {
       notes.push(
         `"${workloadName}" (${same[0].section}) is not drafted: it runs ${containers.length} containers (${containers.map((c) => `"${c}"`).join(", ")}), ` +
-          "and these inputs do not say which one serves. A bundle is one container",
+          `and these inputs do not say which is its main one. A bundle is one container: name it with --container ${workloadName}=<container>`,
       );
       continue;
     }
     drafted.set(workloadName, same[0]);
+  }
+  for (const workloadName of chosen.keys()) {
+    if (drafted.has(workloadName) || refused.has(workloadName)) continue;
+    refused.set(workloadName, left.get(workloadName) ?? `these inputs have no workload "${workloadName}"`);
+  }
+  if (refused.size) {
+    // In the order the operator gave them.
+    const why = [...chosen].filter(([workloadName]) => refused.has(workloadName));
+    throw new ContainerChoiceError(why.map(([workloadName, container]) => `--container ${workloadName}=${container}: ${refused.get(workloadName)}`).join("; "));
   }
 
   const bundles = [];
@@ -86,8 +115,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     const beside = w.bundle.containers.filter((c) => c !== w.bundle.container);
     if (w.bundle.containers.length > 1) {
       notes.push(
-        `"${w.name}": drafted from its container "${w.bundle.container}", the one that serves. ${beside.map((c) => `"${c}"`).join(", ")} ` +
-          `${beside.length === 1 ? "runs" : "run"} beside it and ${beside.length === 1 ? "is" : "are"} not drafted: a bundle is one container`,
+        `"${w.name}": drafted from its container "${w.bundle.container}", ${w.bundle.containerNamed ? "named by --container, not read" : "the one that serves"}. ` +
+          `${beside.map((c) => `"${c}"`).join(", ")} ${beside.length === 1 ? "runs" : "run"} beside it and ${beside.length === 1 ? "is" : "are"} not drafted: a bundle is one container`,
       );
     }
     const external = {};

@@ -3,15 +3,22 @@
 // A bundle is one container (ADR-0074, amendment of 2026-11-26). A workload
 // may run several, a sidecar beside the one that serves. What a bundle is
 // started with is read from one container: the only one, or the one the
-// platform says serves (Cloud Run and Knative let only it have a port), and
-// otherwise the workload is not drafted. Two are never merged into one.
+// platform says serves (Cloud Run and Knative let only it have a port).
+// Where the inputs do not say, the operator may name one with --container
+// (amendment of 2026-12-03); otherwise the workload is not drafted. Two are
+// never merged into one.
 
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "node:test";
 import fc from "fast-check";
 
+import { main as inspectMain } from "../../commands/inspect.mjs";
+import { dnsLabelProblem } from "../../lib/cluster/connections.mjs";
 import { GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_OBJECT_SPECS, KUBERNETES_SPEC } from "../../lib/facts/cloudflare.mjs";
-import { draftCluster } from "../../lib/facts/draft.mjs";
+import { ContainerChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
@@ -51,8 +58,26 @@ function manifest(apiVersion, kind, containers) {
   };
 }
 
-const draft = async (doc) => {
-  const drafted = draftCluster(importFacts(doc), { env: "prod" });
+/** A plan of one Cloud Run v2 job running `containers` to completion, env read from its configuration. */
+function cloudRunJob(containers, name = "nightly") {
+  return {
+    format_version: "1.2",
+    planned_values: { root_module: { resources: [{
+      address: `google_cloud_run_v2_job.job`, mode: "managed", type: "google_cloud_run_v2_job", name: "job",
+      provider_name: "registry.opentofu.org/hashicorp/google",
+      values: { name, location: "us-central1", project: "example-project", template: [{ template: [{ containers }] }] },
+      sensitive_values: {},
+    }] } },
+    configuration: { root_module: { resources: [{
+      address: `google_cloud_run_v2_job.job`, mode: "managed", type: "google_cloud_run_v2_job", name: "job",
+      expressions: { template: [{ template: [{ containers: containers.map((c) => ({ env: (c.env ?? []).map((e) => ({ name: constant(e.name), value: constant(e.value) })) })) }] }] },
+    }] } },
+  };
+}
+
+/** Draft `doc` for env "prod". `containers` is what --container names: { workload: container }. */
+const draft = async (doc, containers = {}) => {
+  const drafted = draftCluster(importFacts(doc), { env: "prod", containers: new Map(Object.entries(containers)) });
   return { notes: drafted.notes, cluster: await parseTomlToCluster(drafted.toml) };
 };
 
@@ -76,7 +101,7 @@ test("Cloud Run: several containers and no single one with a port is not drafted
   for (const containers of [[APP, SIDECAR], [{ ...APP, ports: [{ container_port: 8080 }] }, { ...SIDECAR, ports: [{ container_port: 9090 }] }]]) {
     const { notes, cluster } = await draft(cloudRun(containers));
     assert.deepEqual(cluster.bundles, []);
-    assert.ok(notes.includes(`"api" (Cloud Run services) is not drafted: it runs 2 containers ("app", "collector"), and these inputs do not say which one serves. A bundle is one container`), notes.join("\n"));
+    assert.ok(notes.includes(`"api" (Cloud Run services) is not drafted: it runs 2 containers ("app", "collector"), and these inputs do not say which is its main one. A bundle is one container: name it with --container api=<container>`), notes.join("\n"));
   }
 });
 
@@ -104,6 +129,123 @@ test("Knative, as Cloud Run: the container with a port serves", async () => {
   assert.deepEqual(api.kind.external.args, ["--serve"]);
   assert.deepEqual(api.kind.external.env.map((e) => [e.name, e.value]), [["MODE", "app"]]);
   assert.ok(notes.some((n) => n.startsWith(`"api": drafted from its container "app", the one that serves. "agent" runs beside it`)), notes.join("\n"));
+});
+
+const TASK = { name: "task", image: digest(5), args: ["--batch", "nightly"], env: [{ name: "MODE", value: "task" }] };
+
+test("a Cloud Run job with a sidecar is not drafted, and the note names the --container that would draft it", async () => {
+  const { notes, cluster } = await draft(cloudRunJob([TASK, SIDECAR]));
+  assert.deepEqual(cluster.bundles, []);
+  assert.ok(notes.includes(`"nightly" (Cloud Run jobs) is not drafted: it runs 2 containers ("task", "collector"), and these inputs do not say which is its main one. A bundle is one container: name it with --container nightly=<container>`), notes.join("\n"));
+});
+
+test("--container drafts a job from the container it names, and the header says it was named, not read", async () => {
+  const { notes, cluster } = await draft(cloudRunJob([TASK, SIDECAR]), { nightly: "task" });
+  const [nightly] = cluster.bundles;
+  assert.equal(nightly.kind.external.image, TASK.image);
+  assert.deepEqual(nightly.kind.external.args, TASK.args);
+  assert.deepEqual(nightly.kind.external.env.map((e) => [e.name, e.value]), [["MODE", "task"]]);
+  assert.equal(nightly.kind.external.runs, "job");
+  assert.ok(notes.includes(`"nightly": drafted from its container "task", named by --container, not read. "collector" runs beside it and is not drafted: a bundle is one container`), notes.join("\n"));
+  // Whichever is named is the one drafted: the choice is the operator's.
+  const other = await draft(cloudRunJob([TASK, SIDECAR]), { nightly: "collector" });
+  assert.equal(other.cluster.bundles[0].kind.external.image, SIDECAR.image);
+  assert.deepEqual(other.cluster.bundles[0].kind.external.env.map((e) => [e.name, e.value]), [["MODE", "sidecar"]]);
+});
+
+test("a container with no name is named by its place, as the header names it", async () => {
+  const unnamed = [TASK, SIDECAR].map(({ name: _name, ...c }) => c);
+  const { notes } = await draft(cloudRunJob(unnamed));
+  assert.ok(notes.some((n) => n.startsWith(`"nightly" (Cloud Run jobs) is not drafted: it runs 2 containers ("#1", "#2")`)), notes.join("\n"));
+  const { cluster } = await draft(cloudRunJob(unnamed), { nightly: "#2" });
+  assert.equal(cluster.bundles[0].kind.external.image, SIDECAR.image);
+});
+
+test("a --container the inputs agree with is used: the only container, or the one that serves", async () => {
+  const only = await draft(cloudRun([APP]), { api: "app" });
+  assert.equal(only.cluster.bundles[0].kind.external.image, APP.image);
+  const serving = await draft(cloudRun([{ ...APP, ports: [{ name: "http1", container_port: 8080 }] }, SIDECAR]), { api: "app" });
+  assert.equal(serving.cluster.bundles[0].kind.external.image, APP.image);
+  // Read, not named: the inputs said it first.
+  assert.ok(serving.notes.some((n) => n.startsWith(`"api": drafted from its container "app", the one that serves.`)), serving.notes.join("\n"));
+});
+
+test("a --container that cannot be used is refused, never ignored, and every one is named at once", () => {
+  const refused = (doc, containers) => {
+    try {
+      draftCluster(importFacts(doc), { env: "prod", containers: new Map(Object.entries(containers)) });
+    } catch (error) {
+      assert.ok(error instanceof ContainerChoiceError, error.stack);
+      return error.message;
+    }
+    assert.fail(`drafted with ${JSON.stringify(containers)}`);
+  };
+  const job = cloudRunJob([TASK, SIDECAR]);
+  assert.equal(refused(job, { nightly: "nope" }), `--container nightly=nope: "nightly" runs no container "nope"; it runs "task", "collector"`);
+  assert.equal(refused(job, { ghost: "task" }), `--container ghost=task: these inputs have no workload "ghost"`);
+  assert.equal(refused(job, { nightly: "nope", ghost: "task" }), `--container nightly=nope: "nightly" runs no container "nope"; it runs "task", "collector"; --container ghost=task: these inputs have no workload "ghost"`);
+  // The inputs say which serves: naming another contradicts them.
+  const service = cloudRun([{ ...APP, ports: [{ name: "http1", container_port: 8080 }] }, SIDECAR]);
+  assert.equal(refused(service, { api: "collector" }), `--container api=collector: the container of "api" that serves is "app", not "collector"`);
+  assert.equal(refused(cloudRun([APP]), { api: "collector" }), `--container api=collector: "api" runs no container "collector"; it runs "app"`);
+  // A name that is two containers' is neither.
+  assert.equal(refused(cloudRunJob([TASK, { ...SIDECAR, name: "task" }]), { nightly: "task" }), `--container nightly=task: "nightly" runs 2 containers named "task"`);
+  // A workload that is not drafted for another reason is not drafted by naming its container.
+  assert.equal(
+    refused(cloudRunJob([TASK, SIDECAR], "Nightly_Job"), { Nightly_Job: "task" }),
+    `--container Nightly_Job=task: "Nightly_Job" (Cloud Run jobs) is not drafted: a bundle name must be a DNS label, and it ${dnsLabelProblem("Nightly_Job")}`,
+  );
+});
+
+test("inspect --container: only with --draft, as <workload>=<container>, once per workload; a refusal exits 2 and prints no draft", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "inspect-container-"));
+  try {
+    const plan = join(dir, "plan.json");
+    writeFileSync(plan, JSON.stringify(cloudRunJob([TASK, SIDECAR])));
+    const run = async (args) => {
+      const out = [];
+      const err = [];
+      const code = await inspectMain(args, { log: (l) => out.push(l), errLog: (l) => err.push(l), isGitTracked: () => false });
+      return { code, out: out.join("\n"), err: err.join("\n") };
+    };
+    const draftArgs = ["--terraform", plan, "--draft", "--env", "prod"];
+    const ok = await run([...draftArgs, "--container", "nightly=task"]);
+    assert.equal(ok.code, 0, ok.err);
+    assert.equal((await parseTomlToCluster(ok.out)).bundles[0].kind.external.image, TASK.image);
+    for (const [args, message] of [
+      [["--terraform", plan, "--container", "nightly=task"], /--container is only used with --draft/],
+      [[...draftArgs, "--container", "nightly"], /--container "nightly" is not <workload>=<container>/],
+      [[...draftArgs, "--container", "=task"], /--container "=task" is not <workload>=<container>/],
+      [[...draftArgs, "--container", "nightly="], /--container "nightly=" is not <workload>=<container>/],
+      [[...draftArgs, "--container", "nightly=task", "--container", "nightly=collector"], /--container names a container for "nightly" twice; a bundle is one container/],
+      [[...draftArgs, "--container", "nightly=nope"], /--container nightly=nope: "nightly" runs no container "nope"/],
+    ]) {
+      const r = await run(args);
+      assert.equal(r.code, 2, `${args.join(" ")}: ${r.err}`);
+      assert.match(r.err, message);
+      assert.equal(r.out, "", "nothing is printed");
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("∀ containers and the one named: the drafted bundle is exactly that container's", async () => {
+  await fc.assert(fc.asyncProperty(fc.array(fc.boolean(), { minLength: 1, maxLength: 4 }), fc.nat(), async (named, pick) => {
+    const chosen = pick % named.length;
+    const label = (i) => (named[i] ? `c${i}` : `#${i + 1}`);
+    const containers = named.map((hasName, i) => ({
+      ...(hasName ? { name: `c${i}` } : {}), image: digest(i + 1), args: [`--from=c${i}`], env: [{ name: `FROM_C${i}`, value: `c${i}` }],
+    }));
+    const { cluster, notes } = await draft(cloudRunJob(containers), { nightly: label(chosen) });
+    const [{ kind: { external } }] = cluster.bundles;
+    const beside = named.map((_, i) => label(i)).filter((_, i) => i !== chosen);
+    return external.image === digest(chosen + 1)
+      && external.args.every((a) => a === `--from=c${chosen}`)
+      && external.env.every((e) => e.name === `FROM_C${chosen}` && e.value === `c${chosen}`)
+      // With one container it is read; with several, said to be named, and the rest named beside it.
+      && (named.length === 1 || notes.some((n) => n.startsWith(`"nightly": drafted from its container "${label(chosen)}", named by --container, not read. ${beside.map((b) => `"${b}"`).join(", ")} `)));
+  }), { numRuns: 200 });
 });
 
 test("∀ containers: a drafted bundle is exactly one container's, and is drafted only when one can be named", async () => {
