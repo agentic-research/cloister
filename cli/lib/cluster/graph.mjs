@@ -35,7 +35,7 @@ import {
 } from "./connections.mjs";
 import { connectionEdgeOf, httpEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { bundleServices, socketExposure, socketPlan } from "./socket-dirs.mjs";
+import { bundleServices, connectionSocketExposure, socketExposure, socketPlan } from "./socket-dirs.mjs";
 
 /** The placement a wire runs in: what `cloister cluster up` starts. */
 export const WIRE_PLACEMENT = "compose";
@@ -103,23 +103,12 @@ function wireReach(wire, declared, plan, nets, services) {
     if (!(source?.kind && "external" in source.kind)) {
       return { over: `socket ${external.ipcSocket}`, strength: "none", why: `"${wire.from}" has no container of its own, so compose mounts the socket's directory into nothing for it and hands it no address` };
     }
-    const { path, dir, bound, callers, undeclared } = socketExposure(wire, plan);
-    const over = `socket ${path}`;
-    if (bound.length === 0) {
+    const reach = socketExposure(wire, plan);
+    const over = `socket ${reach.path}`;
+    if (reach.bound.length === 0) {
       return { over, strength: "none", why: `several tenants share the binding "${wire.binding}", so compose hands "${wire.from}" the bundle's declared socket, and no tenant's instance binds it: what answers there is the operator's own dispatch` };
     }
-    if (undeclared.length) {
-      return {
-        over,
-        strength: "none",
-        why: `${quoted(undeclared)} also ${undeclared.length === 1 ? "mounts" : "mount"} ${dir} (for a socket of ${undeclared.length === 1 ? "its" : "their"} own there, or a wire to another bundle that binds there) with no wire to this socket, and can open it. A directory of its own would hold it`,
-      };
-    }
-    return {
-      over,
-      strength: "capability",
-      why: `${dir} is mounted only into ${quoted(bound)} and its declared ${callers.length === 1 ? "caller" : "callers"} ${quoted(callers)}: a bundle with no wire has no path to the socket. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
-    };
+    return { over, ...socketHeld(reach) };
   }
   const http = httpEdgeOf(wire, nets);
   if (http) {
@@ -147,13 +136,39 @@ function wireReach(wire, declared, plan, nets, services) {
 }
 
 /**
+ * What holds an edge to a socket that something binds: who mounts its
+ * directory (ADR-0075 §5, §11). Every holder that binds the socket or is
+ * handed it by a wire or a connection is declared; any other makes it `none`.
+ */
+function socketHeld({ dir, bound, callers, undeclared }) {
+  if (undeclared.length) {
+    return {
+      strength: "none",
+      why: `${quoted(undeclared)} also ${undeclared.length === 1 ? "mounts" : "mount"} ${dir} (for a socket of ${undeclared.length === 1 ? "its" : "their"} own there, or an edge to another bundle that binds there) with no wire or connection to this socket, and can open it. A directory of its own would hold it`,
+    };
+  }
+  return {
+    strength: "capability",
+    why: `${dir} is mounted only into ${quoted(bound)} and its declared ${callers.length === 1 ? "caller" : "callers"} ${quoted(callers)}: a bundle with no wire or connection to the socket has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
+  };
+}
+
+/**
  * A connection between two compose bundles: what the network plan says holds
  * it (ADR-0075 §7). The same answer a wire over HTTP gets, because it is
- * carried the same way.
+ * carried the same way; and to a port served on a unix socket, the answer a
+ * wire to a socket gets (§11).
  */
-function composeConnection(c, nets, services) {
+function composeConnection(c, nets, plan, services) {
   const edge = connectionEdgeOf(c.from, c.name, nets);
   if (!edge) return { strength: "none", why: `the compose file is written for env "${nets.env}", and this connection has no target there` };
+  if (edge.kind === "socket") {
+    const over = `socket ${edge.path}`;
+    const reach = connectionSocketExposure(edge.from, edge.connection, plan);
+    if (reach?.path !== edge.path) return { over, strength: "none", why: `compose mounts no directory for ${edge.path} into "${edge.from}"` };
+    if (reach.bound.length === 0) return { over, strength: "none", why: `nothing binds ${edge.path}, so a dial there reaches no one` };
+    return { over, ...socketHeld(reach) };
+  }
   if (edge.kind !== "network") return { strength: "none", why: `${edge.reason}, so compose cannot carry it` };
   const { network, undeclared } = networkExposure(edge, nets, services);
   if (undeclared.length) {
@@ -197,7 +212,7 @@ export function clusterGraph(cluster, env) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, checkableBundle(b)]));
   // Edges of the compose cluster are read against what compose runs.
   const view = composeView(cluster);
-  const plan = socketPlan(view.cluster);
+  const plan = socketPlan(view.cluster, view.env);
   const nets = networkPlan(view.cluster, view.env);
   const services = bundleServices(view.cluster);
   const edges = [];
@@ -219,14 +234,14 @@ export function clusterGraph(cluster, env) {
     const lowered = fromKind !== null && toKind !== null && joinable(fromKind, toKind) && unwritten.length === 0;
     // Between two compose bundles the strength is a fact about this edge,
     // read from the network plan the emitter attaches services from.
-    const composed = fromKind === "compose" && toKind === "compose" ? composeConnection(c, nets, services) : null;
+    const composed = fromKind === "compose" && toKind === "compose" ? composeConnection(c, nets, plan, services) : null;
     const strength = composed ? composed.strength : lowered ? edgeStrength(fromKind, toKind) : "none";
     edges.push({
       from: c.from,
       to: target.bundle,
       declaredAs: "connection",
       name: c.name,
-      carrier: `${fromKind ?? "unplaced"} → ${toKind ?? "unplaced"}, port "${target.port}"`,
+      carrier: `${fromKind ?? "unplaced"} → ${toKind ?? "unplaced"}, port "${target.port}"${composed?.over ? `, ${composed.over}` : ""}`,
       strength,
       // "none" when cluster.toml asks for no minimum: every edge meets it.
       minStrength: c.minStrength || "none",

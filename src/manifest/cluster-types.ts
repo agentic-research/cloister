@@ -152,15 +152,25 @@ export interface ConnectionTarget {
 export interface PortSpec {
   /** a-z, 0-9 and hyphen; connections reference the port by this name. */
   name: string;
-  /** 1-65535. On microvm, the guest-loopback port the channel is presented on. */
+  /**
+   * 1-65535, or 0 when the port is a unix socket (`socket`): exactly one of
+   * the two. On microvm, the guest-loopback port the channel is presented on.
+   */
   port: number;
   /** ADR-0030 §A4 label. */
   appProtocol: string;
   /**
    * `"none"` | `"cluster"` | `"edge"`; `""` means `"none"` (ADR-0069 §2).
    * `"edge"` on microvm: `cluster up` also publishes it on 127.0.0.1:<port>.
+   * Never `"edge"` on a socket port: there is no number to publish.
    */
   expose: string;
+  /**
+   * The absolute path of the unix socket the bundle listens on, in place of
+   * a TCP number (ADR-0075 §9). Only compose carries it: it mounts the
+   * socket's directory into the bundle and its declared callers (§11).
+   */
+  socket: string;
 }
 
 /**

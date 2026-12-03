@@ -273,6 +273,12 @@ A connection is only as strong as the weaker of its two ends. If you set
 | `cloudRun` | Checked against a plan by `inspect`; nothing enforces it | `none` |
 | `workerd` | Service bindings inside the router | not a connection end |
 
+A port can be a unix socket instead of a number: `socket = "/run/app/app.sock"`
+in place of `port`. Only `compose` carries one. It mounts the socket's
+directory into the bundle and into each bundle with a connection to the port,
+and into nothing else
+([ADR-0075 §11](docs/adr/0075-one-graph.md#11-amendment-2026-12-03-only-compose-carries-a-port-served-on-a-unix-socket)).
+
 ### Commands
 
 ```sh

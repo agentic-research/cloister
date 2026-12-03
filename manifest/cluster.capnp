@@ -276,7 +276,10 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # The bundle's named inbound ports. Connections reference a port by NAME;
   # the number appears only here. On the microvm placement each port whose
   # `expose` is not "none" lowers to a confinement/v1 §6 bind grant with
-  # `guestPort = port` (ADR-0070 §4). Empty list = no declared ports.
+  # `guestPort = port` (ADR-0070 §4). A port may instead be a unix socket
+  # (`socket`, ADR-0075 §9). Only compose carries one, so a bundle that
+  # exposes a socket port is placed compose wherever it runs (ADR-0075 §11).
+  # Empty list = no declared ports.
   #
   # Append-only ordinal per ADR-0004.
   ports @10 :List(PortSpec) $Traits.doc("The bundle's named inbound ports. A connection refers to a port by name.");
@@ -354,11 +357,12 @@ struct PlacementPort $Traits.doc("What is different about one port in one placem
 
 # ── PortSpec (ADR-0069 §1 / cloister-991e65) ─────────────────────────────
 #
-# One named inbound port. Names are unique per bundle, numbers are unique per
-# bundle and non-zero — checked by toml-to-cluster, since capnp cannot.
-struct PortSpec $Traits.doc("One named inbound port.") {
+# One named inbound port: a TCP number or a unix socket, exactly one of the
+# two (ADR-0075 §9). Names, numbers and sockets are each unique per bundle —
+# checked by toml-to-cluster, since capnp cannot.
+struct PortSpec $Traits.doc("One named inbound port: a TCP port, or a unix socket.") {
   name @0 :Text $Traits.doc("The port's name. Unique per bundle. Connections refer to it.");
-  port @1 :UInt16 $Traits.doc("The port number. Unique per bundle, and not zero.");
+  port @1 :UInt16 $Traits.doc("The TCP port number. Unique per bundle. 0 when the port is a unix socket.");
   # ADR-0030 §A4 label (`art.*` blessed set or `x-<vendor>-*`). A connection to
   # this port must declare the same label.
   appProtocol @2 :Text $Traits.doc("What is spoken on the port: a blessed 'art.*' label such as 'art.http' or 'art.grpc', or a vendor 'x-' label. A connection to this port must declare the same label.");
@@ -367,8 +371,14 @@ struct PortSpec $Traits.doc("One named inbound port.") {
   # reachable only through declared connections. "edge": that, plus from
   # outside — on microvm, `cluster up` publishes it on the host at
   # 127.0.0.1:<port> (loopback only); compose does the same, and publishes
-  # no other port; `cluster k8s` refuses it, not lowered.
+  # no other port; `cluster k8s` refuses it, not lowered. A socket port is
+  # never "edge": publishing is of a TCP number.
   expose @3 :Text $Traits.doc("Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'.");
+  # The listener is a unix socket at this path, not a TCP number (ADR-0075
+  # §9). Compose mounts the socket's directory into the bundle and into each
+  # bundle with a connection to the port, and into nothing else (§5, §11).
+  # Append-only ordinal per ADR-0004.
+  socket @4 :Text $Traits.doc("The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it.");
 }
 
 # ── ConnectionSpec (ADR-0069 §1 / cloister-991e65) ───────────────────────

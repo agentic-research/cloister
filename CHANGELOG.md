@@ -8,6 +8,30 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a port can be a unix socket, and compose carries it (ADR-0075 §11)
+
+- A `[[bundles.ports]]` row may name the unix socket the bundle listens on,
+  `socket = "/run/app/app.sock"`, in place of `port`. A row sets exactly one
+  of the two.
+- Only compose carries a socket port. It mounts the socket's directory into
+  the bundle and into each bundle with a connection to the port, and into
+  nothing else. The env row bound to the connection holds the socket's path.
+- `toml-to-cluster` refuses, by name:
+  - a bundle that exposes a socket port and is placed anything but compose;
+  - a connection to a socket port from a bundle not placed compose;
+  - `expose = "edge"` on a socket port;
+  - a placement `ports` row that names one;
+  - a socket path compose cannot mount, or one socket declared twice;
+  - a `path` appended to a socket's address.
+- The emitter holds a connection to a socket port to its `minStrength`. It is
+  `capability` only when no other container mounts the socket's directory,
+  and `cluster graph` says the same. A `perTenant` bundle binds one socket,
+  since each tenant's container learns its path from one variable.
+- compose-hold's cluster gains `sockstore`, which `api` reaches through a
+  connection to its socket port. CI checks it against running containers.
+- `ipcSocket` and the new field share one path rule. Two unused helpers that
+  hand-listed schema fields are removed.
+
 ### 2026-12 — `cluster graph` shows each edge's role, from the tiers of its two ends (ADR-0075 §9, §10)
 
 - Every edge `cluster graph` prints now has a role. It is derived from the two

@@ -43,7 +43,7 @@ import { ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs"
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, httpEdgeOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { assertWiresRun, composeView } from "./compose-placement.mjs";
 import { STRENGTHS, envSource } from "./connections.mjs";
-import { bindPath, bundleServices, dialPath, socketMountsFor, socketPlan, tenantInstances } from "./socket-dirs.mjs";
+import { bindPath, bundleServices, connectionSocketExposure, dialPath, socketMountsFor, socketPlan, tenantInstances } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 
@@ -130,9 +130,9 @@ export function resolveTenancy(cluster) {
 /**
  * Every connection with a target in the compose env is one this emitter
  * lowers, or it says why not, by name. Nothing is left as an env row with no
- * network behind it.
+ * network, or no mounted socket directory, behind it.
  */
-function assertConnectionsLowered(netPlan, view, services) {
+function assertConnectionsLowered(netPlan, udsPlan, view, services) {
   for (const edge of netPlan.edges.filter((e) => e.declaredAs === "connection")) {
     const where = `emit-compose: connection "${edge.connection}" (${edge.from} → ${edge.to}) for env "${view.env}"`;
     if (edge.kind === "unjoined") {
@@ -144,6 +144,18 @@ function assertConnectionsLowered(netPlan, view, services) {
       );
     }
     if (edge.kind === "unaddressed") throw new Error(`${where} cannot be addressed: ${edge.reason}`);
+    if (edge.kind === "socket") {
+      // The address handed to the source and the directory mounted into it
+      // come from two plans. They agree, or nothing is written.
+      const reach = connectionSocketExposure(edge.from, edge.connection, udsPlan);
+      if (reach?.path !== edge.path) throw new Error(`${where}: the socket plan mounts no directory for ${edge.path} into "${edge.from}"`);
+      if (edge.minStrength === "" || STRENGTHS.indexOf("none") >= STRENGTHS.indexOf(edge.minStrength)) continue;
+      if (reach.bound.length === 0) throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. Nothing binds ${edge.path}, so the edge's strength is "none"`);
+      if (reach.undeclared.length) {
+        throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. ${reach.undeclared.map((s) => `"${s}"`).join(" and ")} also ${reach.undeclared.length === 1 ? "mounts" : "mount"} ${reach.dir}, with no wire or connection to ${edge.path}, which makes the edge's strength "none". A directory of its own would hold it`);
+      }
+      continue;
+    }
     if (edge.minStrength === "") continue;
     const { undeclared, network } = networkExposure(edge, netPlan, services);
     const strength = undeclared.length ? "none" : "capability";
@@ -221,11 +233,11 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   const perTenantDoVolumes = new Set();
   // One volume per socket directory, mounted only into the bundles that
   // bind in it or have a wire to one that does (ADR-0075 §4.1).
-  const udsPlan = socketPlan(cluster);
+  const udsPlan = socketPlan(cluster, view.env);
   // One network per wire carried over HTTP, joining its two ends and no
   // one else; no service is left on compose's shared `default` (ADR-0075 §6).
   const netPlan = networkPlan(cluster, view.env);
-  assertConnectionsLowered(netPlan, view, bundleServices(cluster));
+  assertConnectionsLowered(netPlan, udsPlan, view, bundleServices(cluster));
 
   for (const b of cluster.bundles) {
     if (!("external" in b.kind)) {
@@ -523,6 +535,11 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
       if (!edge) throw new Error(`${where} is bound to connection "${e.connection}", which has no target for env "${netPlan.env}"`);
       if (edge.address === "") {
         throw new Error(`${where}: connection "${e.connection}" speaks "${edge.appProtocol}", which has no URL form here. Set the variable with a literal value for this placement (it is reached at ${edge.hostPort})`);
+      }
+      // A socket's address is its path. toml-to-cluster refuses a `path` on
+      // such a row; this keeps the emitter from writing one if handed it.
+      if (edge.kind === "socket" && (e.path ?? "") !== "") {
+        throw new Error(`${where} appends path "${e.path}" to connection "${e.connection}", whose target is the unix socket ${edge.path}: a socket's address is its path, with nothing to append to`);
       }
       envVars.push(`${e.name}=${edge.address}${e.path ?? ""}`);
       continue;

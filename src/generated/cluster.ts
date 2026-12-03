@@ -49,7 +49,8 @@ export const cluster: Cluster = {
           "name": "mcp",
           "port": 8787,
           "appProtocol": "art.http",
-          "expose": "edge"
+          "expose": "edge",
+          "socket": ""
         }
       ],
       "placements": [],
@@ -170,7 +171,8 @@ export const cluster: Cluster = {
           "name": "mcp",
           "port": 7532,
           "appProtocol": "art.http",
-          "expose": "cluster"
+          "expose": "cluster",
+          "socket": ""
         }
       ],
       "placements": [

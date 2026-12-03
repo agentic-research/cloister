@@ -111,7 +111,7 @@ function plan(toml, bundle, extra = {}) {
 test("toml-to-cluster accepts the fixture and carries ports + connections", async () => {
   const cluster = await parseTomlToCluster(fixtureToml());
   assert.deepEqual(cluster.bundles.find((b) => b.name === "dolt").ports, [
-    { name: "mysql", port: 3306, appProtocol: "art.mysql", expose: "cluster" },
+    { name: "mysql", port: 3306, appProtocol: "art.mysql", expose: "cluster", socket: "" },
   ]);
   assert.deepEqual(cluster.connections, [
     {

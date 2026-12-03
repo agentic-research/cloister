@@ -439,6 +439,74 @@ it sits. `cli/test/cluster/graph.test.mjs` derives a role for every pair of
 tiers `cluster.capnp` declares, so adding a tier fails that test until this
 section gives the new tier a place.
 
+### 11. Amendment (2026-12-03): only compose carries a port served on a unix socket
+
+§9 lets a `[[bundles.ports]]` row name a unix socket in place of a number.
+This section says which placements can reach one, and how compose does.
+
+**Only compose carries one.** Compose reaches a socket the way §5 reaches a
+wire's. The socket's directory is a volume, mounted into the bundle that binds
+it and into each bundle with a connection to the port, and into nothing else.
+No other placement can reach one today:
+
+- A microVM is reached through confinement/v1 §6, which presents a guest's TCP
+  port (`guestPort`). It has no grant for a socket inside the guest.
+- A forwarded kind (`kubernetes`, `knative`, `cloudRun`) runs the bundle as a
+  workload of its own, which shares no filesystem with its callers.
+- A workerd bundle holds no channel end (ADR-0069 §3).
+
+So `toml-to-cluster` refuses each of these, by name:
+
+- A bundle that exposes a socket port and has any placement other than
+  `compose`, in any env, an implicit placement included. A port nothing
+  reaches (`expose = "none"`) is a declaration only, allowed on any bundle, as
+  it is for a number.
+- A connection to a socket port from a bundle not placed `compose` in that env.
+- A socket port exposed `edge`. Publishing is of a TCP number on the host's
+  loopback (§6), and a socket has none.
+- A placement `ports` row that names a socket port. A socket is not dialled on
+  a number.
+- A port that sets both `port` and `socket`, or neither.
+- A socket path compose cannot mount: relative, directly under `/`, or in a
+  directory with a character compose's mount line reads as syntax. That is
+  §5's rule for `ipcSocket`, now written once (`socketPathProblem`) and read
+  for both.
+- One socket declared by two ports of one bundle.
+- An env row bound to a connection to a socket port that appends a `path`. A
+  socket's address is its path.
+
+The microVM lowering keeps its own refusal of a socket port. A cluster that
+reaches it unchecked still never presents port 0.
+
+**How compose lowers it.** A connection to a socket port is carried by the
+socket's directory, not by a network. The socket plan (`socket-dirs.mjs`)
+mounts the directory into the connection's source, and the env row bound to
+the connection holds the socket's path, the value a wire to a socket is given.
+The emitter holds the connection to its `minStrength` as §5 judges a wire to a
+socket. It is `capability` only when every container that mounts the
+directory binds that socket, or is handed it by a wire or a connection. Any
+other holder makes it `none`, and the refusal names it. A socket port at the
+path of the bundle's `ipcSocket` is that listener: one bind, one directory.
+
+A `perTenant` bundle runs one container per tenant. Each binds its socket in
+a directory of its own (§5) and learns the path from one variable,
+`TENANT_SOCKET`. So a `perTenant` bundle binds one socket. A connection to its
+socket port names no tenant, so compose has no single path to hand the
+caller, and the emitter refuses it.
+
+`cluster graph` says the same: the edge is carried `socket <path>`, with the
+strength the emitter holds it to. Compose-hold's cluster declares one, `api`
+to `sockstore`. CI checks that `api` connects at the path its env row holds,
+and that no other container has the path.
+
+This is what §9's migration needs: each of compose-hold's four wires to a
+socket can be written as a connection to a socket port.
+
+**Not decided here:** reaching a socket port from another placement. A
+microVM needs confinement/v1 to grant a socket inside the guest, and a
+forwarded kind needs a filesystem shared with its callers or a broker. Until
+one exists, a bundle that exposes a socket port is placed compose.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -466,5 +534,5 @@ section gives the new tier a place.
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | decided (§9), not done |
 | Every edge shown as a wire, a peer or upward, from its two ends' tiers | implemented (§9, §10) |
-| A port served on a unix socket | decided (§9), not done |
+| A port served on a unix socket | implemented under compose (§11), checked against running containers in CI; refused for every other placement |
 | A strength for workerd | not decided (§4.3) |

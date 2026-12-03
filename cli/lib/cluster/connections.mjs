@@ -16,6 +16,8 @@
 // the same string, `<channelDir>/<bundle>.<port>.sock`, so two separately
 // emitted plans join on the host with no broker.
 
+import { posix } from "node:path";
+
 import { validateAppProtocol } from "../app-protocol.mjs";
 
 /** `expose` values. "" is accepted and means "none". */
@@ -35,17 +37,6 @@ function text(v) {
   return typeof v === "string" ? v : "";
 }
 
-/** Normalize `[[bundles.ports]]` rows to the PortSpec shape. */
-export function normalizePorts(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((p) => ({
-    name: text(p?.name),
-    port: typeof p?.port === "number" ? p.port : 0,
-    appProtocol: text(p?.appProtocol),
-    expose: text(p?.expose),
-  }));
-}
-
 /** Normalize `[[connections]]` rows to the ConnectionSpec shape. */
 export function normalizeConnections(raw) {
   if (!Array.isArray(raw)) return [];
@@ -62,17 +53,30 @@ export function normalizeConnections(raw) {
   }));
 }
 
-/** Normalize `[[bundles.placements]]` rows to the PlacementSpec shape. */
-export function normalizePlacements(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((p) => ({
-    env: text(p?.env),
-    kind: text(p?.kind),
-    manifest: text(p?.manifest),
-    ports: Array.isArray(p?.ports) ? p.ports.map((x) => ({ name: text(x?.name), port: x?.port ?? 0, expose: text(x?.expose) })) : [],
-    name: text(p?.name),
-    sharesNetworkOf: text(p?.sharesNetworkOf),
-  }));
+/**
+ * Why a unix socket path cannot be declared, or null (ADR-0075 §9).
+ *
+ * A socket is reached through the directory it is in: compose mounts that
+ * directory into the bundles that may open it (§5). So the path must name
+ * one: absolute (a relative path is relative to nothing two containers
+ * share), not directly under `/` (the mount would cover the container's
+ * root), and in letters, digits, ".", "_", "-" and "/" (the directory is
+ * written into compose's `volume:path` mount line, where a colon, a space or
+ * a `#` is syntax).
+ */
+export function socketPathProblem(path) {
+  if (!posix.isAbsolute(path)) return "is not an absolute path, so there is no directory to mount for it";
+  const dir = posix.dirname(posix.normalize(path));
+  if (dir === "/") return "is directly under /, and a socket volume cannot be mounted over the container's root. Put it in a directory";
+  if (!/^[A-Za-z0-9._/-]+$/.test(dir)) {
+    return `is in a directory with a character a compose mount line cannot carry. Use letters, digits, ".", "_", "-" and "/"`;
+  }
+  return null;
+}
+
+/** True when a port row names a unix socket rather than a TCP number. */
+export function isSocketPort(port) {
+  return text(port?.socket) !== "";
 }
 
 // ── Placements and channel strength (ADR-0070 §2–3) ──────────────────────
@@ -343,6 +347,9 @@ function assertPlacements(b) {
       }
       if (dialled.has(row.name)) throw new Error(`${where}: ports row for "${row.name}" appears more than once`);
       dialled.add(row.name);
+      if (isSocketPort(declared)) {
+        throw new Error(`${where}: port "${row.name}" is a unix socket, which is not dialled on a number, and a "${p.kind}" placement does not carry one (ADR-0075 §11)`);
+      }
       const number = row.port ?? 0;
       const expose = text(row.expose);
       if (number === 0 && expose === "") {
@@ -361,6 +368,7 @@ function assertPlacements(b) {
     }
     const numbers = new Map();
     for (const port of portsFor(b, p.env)) {
+      if (isSocketPort(port)) continue;
       if (numbers.has(port.port)) {
         throw new Error(`${where}: ports "${numbers.get(port.port)}" and "${port.name}" are both dialled on ${port.port}`);
       }
@@ -503,6 +511,29 @@ function endpointProblem(b, env) {
   return null;
 }
 
+/**
+ * Only compose carries a socket port (ADR-0075 §11): it mounts the socket's
+ * directory into the bundle and into each bundle with a connection to the
+ * port, and into nothing else. So a bundle that exposes one is placed compose
+ * wherever it runs.
+ */
+function assertSocketCarried(b, p) {
+  const rows = b.placements ?? [];
+  const placed = rows.length === 0 ? [{ env: "", kind: placementFor(b) }] : rows;
+  for (const { env, kind } of placed) {
+    if (kind === "compose") continue;
+    const at = env === ""
+      ? `is placed "${kind}" (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements)`
+      : `is placed "${kind}" for env "${env}"`;
+    const why = kind === "microvm"
+      ? "confinement/v1 §6 presents a guest's TCP port (guestPort), and has no grant for a socket inside the guest"
+      : FORWARDED_KINDS.includes(kind)
+        ? `a "${kind}" placement runs the bundle as a workload of its own, which shares no filesystem with its callers`
+        : `nothing lowers a socket for a "${kind}" placement`;
+    throw new Error(`bundle "${b.name}" exposes port "${p.name}", a unix socket, and ${at}. Only compose carries a socket: ${why} (ADR-0075 §11)`);
+  }
+}
+
 function assertEndpoint(b, role, env) {
   const problem = endpointProblem(b, env);
   if (problem) throw new Error(`bundle "${b.name}" ${role} but ${problem}`);
@@ -532,6 +563,7 @@ export function assertPortsAndConnections(bundles, connections) {
   for (const b of bundles) {
     const names = new Set();
     const numbers = new Map();
+    const sockets = new Map();
     for (const p of b.ports ?? []) {
       const where = `bundle "${b.name}" port "${p.name}"`;
       const nameProblem = portNameProblem(p.name);
@@ -542,26 +574,46 @@ export function assertPortsAndConnections(bundles, connections) {
         throw new Error(`bundle "${b.name}" declares port name "${p.name}" more than once`);
       }
       names.add(p.name);
-      if (!Number.isInteger(p.port) || p.port < 1 || p.port > 65535) {
-        throw new Error(`${where}: port must be 1-65535 (got ${p.port})`);
+      // A TCP number or a unix socket, exactly one of the two (ADR-0075 §9).
+      if (isSocketPort(p)) {
+        if (p.port !== 0) {
+          throw new Error(`${where} sets both port ${p.port} and socket ${JSON.stringify(p.socket)}: a port is a TCP number or a unix socket, exactly one of the two`);
+        }
+        const pathProblem = socketPathProblem(p.socket);
+        if (pathProblem) throw new Error(`${where}: socket ${JSON.stringify(p.socket)} ${pathProblem}`);
+        const path = posix.normalize(p.socket);
+        if (sockets.has(path)) {
+          throw new Error(`bundle "${b.name}" declares socket ${JSON.stringify(path)} twice ("${sockets.get(path)}" and "${p.name}")`);
+        }
+        sockets.set(path, p.name);
+      } else {
+        if (!Number.isInteger(p.port) || p.port < 1 || p.port > 65535) {
+          throw new Error(`${where}: port must be 1-65535 (got ${p.port}), unless the port is a unix socket, named in socket`);
+        }
+        if (numbers.has(p.port)) {
+          throw new Error(
+            `bundle "${b.name}" declares port number ${p.port} twice ` +
+              `("${numbers.get(p.port)}" and "${p.name}")`,
+          );
+        }
+        numbers.set(p.port, p.name);
       }
-      if (numbers.has(p.port)) {
-        throw new Error(
-          `bundle "${b.name}" declares port number ${p.port} twice ` +
-            `("${numbers.get(p.port)}" and "${p.name}")`,
-        );
-      }
-      numbers.set(p.port, p.name);
       if (p.expose !== "" && !EXPOSE_VALUES.includes(p.expose)) {
         throw new Error(
           `${where}: expose ${JSON.stringify(p.expose)} is not one of ${EXPOSE_VALUES.join(", ")}`,
         );
       }
+      if (isSocketPort(p) && p.expose === "edge") {
+        throw new Error(`${where}: expose "edge" publishes a TCP number on the host's loopback, and a unix socket has none. Expose it "cluster" and reach it through a connection`);
+      }
       const protoProblem = validateAppProtocol(p.appProtocol);
       if (protoProblem) throw new Error(`${where}: appProtocol ${protoProblem}`);
       // expose = "none" is a declaration only — no channel — so it is allowed
       // on any bundle. An exposed port is a channel end.
-      if (isExposed(p)) assertEndpoint(b, `exposes port "${p.name}"`);
+      if (isExposed(p)) {
+        assertEndpoint(b, `exposes port "${p.name}"`);
+        if (isSocketPort(p)) assertSocketCarried(b, p);
+      }
     }
   }
 
@@ -622,6 +674,13 @@ export function assertPortsAndConnections(bundles, connections) {
       assertEndpoint(target, `is the target of connection "${c.name}"`, t.env);
       const fromKind = placementFor(byName.get(c.from), t.env);
       const toKind = placementFor(target, t.env);
+      // A socket is reached through its directory, which compose mounts into
+      // each declared caller (ADR-0075 §5, §11). The target is placed compose
+      // wherever it runs (checked with its ports above), and so must the
+      // caller be here.
+      if (isSocketPort(port) && fromKind !== "compose") {
+        throw new Error(`${tw}: port "${t.bundle}.${t.port}" is a unix socket, which only compose carries, and "${c.from}" is placed "${fromKind}" for env "${t.env}" (ADR-0075 §11)`);
+      }
       // ADR-0070 §3: the edge is as strong as its weaker end. Not for an edge
       // between two compose bundles: its strength is a fact about THAT edge
       // (who else is on its network), not about the kind, so `emit-compose`
@@ -738,6 +797,14 @@ export function assertEnvBindings(bundles, connections) {
           `${where} is bound to connection "${row.connection}", but bundle "${b.name}" declares no connection of that name` +
             (own.length ? ` (it declares: ${own.join(", ")})` : " (it declares none)"),
         );
+      }
+      // A socket's address is its path, and there is no URL to append to.
+      if (text(row?.path) !== "" && source === "connection") {
+        const c = connections.find((x) => x.from === b.name && x.name === row.connection);
+        const socket = c.targets.find((t) => isSocketPort(bundles.find((x) => x.name === t.bundle)?.ports?.find((p) => p.name === t.port)));
+        if (socket) {
+          throw new Error(`${where} appends path ${JSON.stringify(row.path)} to connection "${row.connection}", whose target in env "${socket.env}" is the unix socket "${socket.bundle}.${socket.port}": a socket's address is its path, with nothing to append to`);
+        }
       }
     }
   }
@@ -868,8 +935,15 @@ function lowerGrants(bundles, connections, options, dials) {
     );
   }
 
+  // A socket port has no guestPort to present. toml-to-cluster refuses a
+  // microvm bundle that exposes one, and a connection from a microvm bundle
+  // to one (ADR-0075 §11); the two refusals below stay as defense in depth,
+  // so a plan never presents port 0.
   const grants = [];
   for (const p of exposed) {
+    if (isSocketPort(p)) {
+      throw new Error(`bundle "${name}" port "${p.name}" is a unix socket: confinement/v1 §6 presents a guest's TCP port, and has no grant for a socket inside the guest (ADR-0075 §11)`);
+    }
     grants.push({ path: channelSocketPath(channelDir, name, p.name), mode: "bind", guestPort: p.port });
   }
   for (const c of outbound) {
@@ -891,6 +965,9 @@ function lowerGrants(bundles, connections, options, dials) {
     // connections document (cloister-55424e), so the grant is the same
     // connect grant a microvm peer gets.
     const port = tb.ports.find((p) => p.name === target.port);
+    if (isSocketPort(port)) {
+      throw new Error(`connection "${c.name}" (from "${name}") reaches "${target.bundle}.${port.name}", a unix socket, which only compose carries (ADR-0075 §11)`);
+    }
     grants.push({ path: channelSocketPath(channelDir, target.bundle, port.name), guestPort: port.port });
     dials.set(c.name, { guestPort: port.port, appProtocol: c.appProtocol, to: target.bundle });
   }

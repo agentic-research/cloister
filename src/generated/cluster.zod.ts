@@ -345,17 +345,19 @@ export interface Confinement {
   credentialSource: string;
 }
 
-/** One named inbound port. */
+/** One named inbound port: a TCP port, or a unix socket. */
 export const PortSpecSchema: z.ZodType<PortSpec> = z.lazy(() =>
   z.object({
     /** The port's name. Unique per bundle. Connections refer to it. */
     name: z.string().default(""),
-    /** The port number. Unique per bundle, and not zero. */
+    /** The TCP port number. Unique per bundle. 0 when the port is a unix socket. */
     port: z.number().int().nonnegative().default(0),
     /** What is spoken on the port: a blessed 'art.*' label such as 'art.http' or 'art.grpc', or a vendor 'x-' label. A connection to this port must declare the same label. */
     appProtocol: z.string().default(""),
     /** Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'. */
     expose: z.string().default(""),
+    /** The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it. */
+    socket: z.string().default(""),
   }).strict());
 
 export interface PortSpec {
@@ -363,6 +365,7 @@ export interface PortSpec {
   port: number;
   appProtocol: string;
   expose: string;
+  socket: string;
 }
 
 /** Where a bundle runs in one environment. */

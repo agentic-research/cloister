@@ -28,7 +28,7 @@
 
 import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, normalizeConnections, portsFor } from "./connections.mjs";
 import { namespaceHosts } from "./compose-placement.mjs";
-import { bundleServices, socketOf } from "./socket-dirs.mjs";
+import { bundleServices, connectionSocket, socketOf } from "./socket-dirs.mjs";
 
 /** The host address every published port is bound to. */
 export const PUBLISH_ADDRESS = "127.0.0.1";
@@ -84,10 +84,15 @@ function httpEdge(wire, bundles, services, hosts) {
  * How a `[[connections]]` row is carried between two compose bundles
  * (ADR-0075 §7): the same network of two ends a wire over HTTP gets, to the
  * target's service name and the number of the port the connection names.
+ * A port served on a unix socket is reached through its directory instead,
+ * which the socket plan mounts into the caller (ADR-0075 §11).
  *
  *   network      its own network, joining the two ends
+ *   socket       the port's socket path, in a directory the caller mounts
  *   unjoined     an end is not a compose service, so there is nothing to join
- *   unaddressed  the target has no name of its own on any network
+ *   unaddressed  the target has no name of its own on any network, or (a
+ *                socket) it runs one container per tenant and the connection
+ *                names no tenant
  *
  * Null when the connection has no target in the compose env: it is another
  * placement's to lower.
@@ -98,6 +103,16 @@ function connectionEdge(c, env, bundles, services, hosts) {
   const base = { from: c.from, to: target.bundle, connection: c.name, declaredAs: "connection", appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
   const missing = [c.from, target.bundle].find((name) => !services.has(name));
   if (missing) return { ...base, kind: "unjoined", missing, reason: `"${missing}" is not a compose service` };
+  // A socket is reached through the filesystem, so sharing a network
+  // namespace has no bearing on it.
+  const socket = connectionSocket(c, env, bundles);
+  if (socket) {
+    const edge = { ...base, path: socket.path, address: socket.path };
+    if (services.get(target.bundle).length !== 1 || services.get(target.bundle)[0] !== target.bundle) {
+      return { ...edge, kind: "unaddressed", reason: `"${target.bundle}" runs as one container per tenant, each binding a socket of its own, and a connection names no tenant` };
+    }
+    return { ...edge, kind: "socket" };
+  }
   const port = portsFor(checkableBundle(bundles.get(target.bundle)), env).find((p) => p.name === target.port)?.port;
   const scheme = URL_SCHEMES[c.appProtocol] ?? "";
   const edge = { ...base, port, hostPort: `${target.bundle}:${port}`, address: scheme ? `${scheme}://${target.bundle}:${port}` : "" };
@@ -198,7 +213,11 @@ export function httpEdgeOf(wire, plan) {
   return plan.edges.find((e) => e.declaredAs !== "connection" && e.from === wire.from && e.to === wire.to && e.binding === wire.binding) ?? null;
 }
 
-/** How a bundle's connection is carried in the compose env, or null when it has no target there. */
+/**
+ * How a bundle's connection is carried in the compose env, or null when it
+ * has no target there. Its `address` is what the source is handed: a URL, or
+ * a socket's path.
+ */
 export function connectionEdgeOf(from, name, plan) {
   return plan.edges.find((e) => e.declaredAs === "connection" && e.from === from && e.connection === name) ?? null;
 }
