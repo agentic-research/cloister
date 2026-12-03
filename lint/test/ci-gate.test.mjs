@@ -56,6 +56,28 @@ test("a run on main is never cancelled by the next push", () => {
   }
 });
 
+test("a tool a workflow builds with cargo install is one pinned release, cached under that release", () => {
+  // An install that names no version builds whatever is newest, and the cache
+  // would hold it under a key that names another release.
+  let installs = 0;
+  for (const file of readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml"))) {
+    for (const [name, job] of Object.entries(load(file).jobs ?? {})) {
+      const steps = job.steps ?? [];
+      for (const line of steps.flatMap((s) => (s.run ?? "").split("\n")).filter((l) => /\bcargo install\b/.test(l))) {
+        const where = `${file} job ${name}: ${line.trim()}`;
+        const [, crate, version] = line.match(/^\s*cargo install --locked "([\w-]+)@\$\{(\w+)\}"$/) ?? [];
+        assert.ok(crate, `${where} does not name its version from the job's env`);
+        assert.match(String(job.env?.[version] ?? ""), /^\d+\.\d+\.\d+$/, `${where}: ${version} is not an exact release in the job's env`);
+        const restore = steps.find((s) => s.uses?.startsWith("actions/cache/restore@") && s.with.path.split("\n").includes(`~/.cargo/bin/${crate}`));
+        assert.ok(restore, `${where}: no actions/cache/restore step holds ~/.cargo/bin/${crate}`);
+        assert.ok(restore.with.key.includes(`\${{ env.${version} }}`), `${where}: the cache key does not name ${version}`);
+        installs += 1;
+      }
+    }
+  }
+  assert.ok(installs > 0, "no cargo install found: the workflow changed shape, so this test reads nothing");
+});
+
 test("the engine binary the smoke runs is pinned in the lock file, by digest, and nowhere else", () => {
   const lock = JSON.parse(readFileSync(join(ROOT, "schema-bridge.lock.json"), "utf8"));
   assert.match(lock.binaries.leyline["linux-amd64"], /^[0-9a-f]{64}$/);

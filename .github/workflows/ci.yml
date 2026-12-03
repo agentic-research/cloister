@@ -224,6 +224,12 @@ jobs:
       needs.changes.outputs.verify == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      # The two tools `task rs:audit` runs, pinned so the cache below holds
+      # exactly the release a run uses. Bump one here and the next run builds
+      # and caches it.
+      CARGO_AUDIT_VERSION: 0.23.0
+      CARGO_DENY_VERSION: 0.22.3
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -307,25 +313,43 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-harness-sandbox-
 
-      - name: Install cargo-audit
-        # `task rs:audit` (a verify dep) shells out to `cargo audit`.
-        # GH runner doesn't ship cargo-audit; install + lock for
-        # reproducibility. Only needed in the verify job — PR-time
-        # `task lint` doesn't run rs:audit. No untrusted input flows
-        # into this command.
-        run: cargo install --locked cargo-audit
+      - name: Restore cargo-audit + cargo-deny
+        # `task rs:audit` (a verify dep) runs `cargo audit` and `cargo deny
+        # check` (bans / advisories / licenses / sources). The runner ships
+        # neither. Compiling both took 3.7 to 5.3 minutes of this job's 15 on
+        # every run, so the binaries are cached under the versions the job's
+        # env pins. Only this job needs them: PR-time `task lint` doesn't run
+        # rs:audit.
+        id: audit-tools
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-deny
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-audit-${{ env.CARGO_AUDIT_VERSION }}-cargo-deny-${{ env.CARGO_DENY_VERSION }}
 
-      - name: Install cargo-deny
-        # `task rs:audit` (a verify dep) also runs `cargo deny check`
-        # for the bans / advisories / licenses / sources gates.
-        # GH runner doesn't ship cargo-deny either; install + lock for
-        # the same reproducibility reasons as cargo-audit above.
-        # Missing this install was failing the verify job at
-        # `cargo deny check` ("no such command: deny") after the
-        # 2026-05-13 adversarial-cycle close added the gate (a9bc8fe)
-        # without a coordinated CI workflow change. No untrusted input
-        # flows into this command.
-        run: cargo install --locked cargo-deny
+      - name: Install cargo-audit + cargo-deny
+        # On a cache miss only. `--locked` builds each with its own lockfile.
+        # A missing cargo-deny once failed this job at `cargo deny check`
+        # ("no such command: deny") after the 2026-05-13 adversarial-cycle
+        # close added the gate (a9bc8fe) without a coordinated workflow
+        # change; rs:audit's preflight now names a missing tool. No untrusted
+        # input flows into this command.
+        if: steps.audit-tools.outputs.cache-hit != 'true'
+        run: |
+          cargo install --locked "cargo-audit@${CARGO_AUDIT_VERSION}"
+          cargo install --locked "cargo-deny@${CARGO_DENY_VERSION}"
+
+      - name: Save cargo-audit + cargo-deny
+        # Saved here, not at job end: the end-of-job save is skipped when an
+        # earlier step fails, so every failing run would build them again.
+        if: steps.audit-tools.outputs.cache-hit != 'true'
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+        with:
+          path: |
+            ~/.cargo/bin/cargo-audit
+            ~/.cargo/bin/cargo-deny
+          key: ${{ steps.audit-tools.outputs.cache-primary-key }}
 
       - name: Verify (lint + capnp roundtrip + stub-companion smoke)
         # `task verify` adds the substrate-equivalence harness (production
