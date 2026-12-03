@@ -8,7 +8,8 @@
 //
 //   1. test/e2e/compose-hold/cluster.toml is emitted as a compose file
 //   2. `docker compose up` starts it
-//   3. for every wire to a socket, EVERY other container tries to connect
+//   3. for every wire or connection to a socket, EVERY other container
+//      tries to connect
 //
 // (and, first, docker parses every compose file the repository commits)
 //
@@ -21,7 +22,8 @@
 //     that bundle really can
 //   - one tenant's instance of a `perTenant` bundle cannot open another's
 //   - a [[connections]] row between two compose bundles is carried the
-//     same way, and the env row bound to it holds an address that answers
+//     same way, and the env row bound to it holds an address that answers:
+//     a URL, or the path of a port served on a unix socket (ADR-0075 §11)
 //   - a target reached over HTTP answers its declared callers, and no one
 //     else has a route: by its name, at its addresses, or through the host
 //     at the published port (ADR-0075 §6)
@@ -43,7 +45,8 @@ import { emitCompose } from "../cli/lib/cluster/emit-compose.mjs";
 import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
-import { bundleServices, socketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
+import { bundleServices, connectionSocketExposure, socketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
+import { normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -52,8 +55,8 @@ const say = (line) => console.log(`compose-hold: ${line}`);
 const fail = (line) => { console.error(`compose-hold: FAIL: ${line}`); process.exitCode = 1; };
 
 const declared = await parseTomlToCluster(readFileSync(INPUT, "utf8"));
-const graph = clusterGraph(declared, "local");
 const view = composeView(declared);
+const graph = clusterGraph(declared, view.env);
 const work = mkdtempSync(join(tmpdir(), "cloister-compose-hold-"));
 const file = join(work, "cluster.compose.yaml");
 writeFileSync(file, emitCompose(declared));
@@ -127,7 +130,7 @@ try {
 
   // From here on, the cluster is the one compose runs.
   const cluster = view.cluster;
-  const plan = socketPlan(cluster);
+  const plan = socketPlan(cluster, view.env);
 
   // A listener binds a moment after its container starts. Wait for each from
   // inside its OWN container, which holds the directory whatever else is true.
@@ -139,15 +142,26 @@ try {
     }
   }
 
-  // Every socket path a wire hands out, tried from EVERY service.
-  for (const wire of cluster.wires) {
-    const reach = socketExposure(wire, plan);
-    if (!reach) continue;
-    const edge = graph.edges.find((e) => e.declaredAs === "wire" && e.from === wire.from && e.to === wire.to && e.name === wire.binding);
+  // Every socket path a wire or a connection hands out, tried from EVERY
+  // service, against what the graph says of that edge.
+  const socketEdges = [
+    ...cluster.wires.map((wire) => ({
+      reach: socketExposure(wire, plan),
+      label: `wire ${wire.binding}`,
+      edge: graph.edges.find((e) => e.declaredAs === "wire" && e.from === wire.from && e.to === wire.to && e.name === wire.binding),
+    })),
+    ...normalizeConnections(cluster.connections ?? []).map((c) => ({
+      reach: connectionSocketExposure(c.from, c.name, plan),
+      label: `connection ${c.name}`,
+      edge: graph.edges.find((e) => e.declaredAs === "connection" && e.from === c.from && e.name === c.name),
+    })),
+  ].filter(({ reach }) => reach);
+  for (const { reach, label, edge } of socketEdges) {
+    if (!edge) throw new Error(`the graph has no edge for ${label}`);
     for (const service of services) {
       if (reach.bound.includes(service)) continue;
       const got = attempt(service, reach.path);
-      const line = `${service} → ${reach.path} (wire ${wire.binding}): ${got}`;
+      const line = `${service} → ${reach.path} (${label}): ${got}`;
       if (reach.callers.includes(service)) {
         if (got === "connected:ok") { declaredOk += 1; say(`ok    declared caller    ${line}`); }
         else fail(`a declared caller could not connect: ${line}`);
@@ -171,7 +185,7 @@ try {
   // target's container has, and through the host's address at the published
   // port. The last must fail for EVERYONE, callers included: a port published
   // on loopback is not reachable from a container at all.
-  const nets = networkPlan(cluster);
+  const nets = networkPlan(cluster, view.env);
   const serviceMap = bundleServices(cluster);
   for (const target of new Set(nets.edges.filter((e) => e.kind === "network").map((e) => e.to))) {
     const edges = nets.edges.filter((e) => e.to === target && e.kind === "network");
@@ -232,15 +246,18 @@ try {
       bound += 1;
       const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", b.name, "python3", "-c", `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`], { encoding: "utf8" });
       const value = run.stdout.trim();
-      const want = connectionEdgeOf(b.name, row.connection, nets).address + (row.path ?? "");
+      const edge = connectionEdgeOf(b.name, row.connection, nets);
+      const want = edge.address + (row.path ?? "");
       if (value !== want) { fail(`${b.name}'s ${row.name} is "${value}", and the connection's address is "${want}"`); continue; }
-      const got = fetchFrom(b.name, value);
-      if (got === "http:200") say(`ok    bound address      ${b.name} ${row.name} = ${value}: ${got}`);
-      else fail(`${b.name} fetched its own ${row.name} (${value}) and got "${got}"`);
+      // A socket's address is its path: connect there. Any other is a URL.
+      const got = edge.kind === "socket" ? attempt(b.name, value) : fetchFrom(b.name, value);
+      if (got === (edge.kind === "socket" ? "connected:ok" : "http:200")) say(`ok    bound address      ${b.name} ${row.name} = ${value}: ${got}`);
+      else fail(`${b.name} tried its own ${row.name} (${value}) and got "${got}"`);
     }
   }
   if (bound === 0) fail("the fixture has no env row bound to a connection, so an address was not tried");
   if (!nets.edges.some((e) => e.declaredAs === "connection" && e.kind === "network")) fail("the fixture has no connection between compose bundles, so one was not tried");
+  if (!socketEdges.some(({ label }) => label.startsWith("connection "))) fail("the fixture has no connection to a port served on a unix socket, so one was not tried");
   if (nets.edges.filter((e) => e.kind === "network").length === 0) fail("the fixture has no wire carried over a network, so HTTP was not tried");
   if (published === 0) fail("the fixture has no HTTP target with an edge port, so publishing was not tried");
   if (unpublished === 0) fail("the fixture has no HTTP target without an edge port, so NOT publishing was not tried");

@@ -349,16 +349,18 @@ type Confinement struct {
 	CredentialSource string `json:"credentialSource"`
 }
 
-// One named inbound port.
+// One named inbound port: a TCP port, or a unix socket.
 type PortSpec struct {
 	// The port's name. Unique per bundle. Connections refer to it.
 	Name string `json:"name"`
-	// The port number. Unique per bundle, and not zero.
+	// The TCP port number. Unique per bundle. 0 when the port is a unix socket.
 	Port uint16 `json:"port"`
 	// What is spoken on the port: a blessed 'art.*' label such as 'art.http' or 'art.grpc', or a vendor 'x-' label. A connection to this port must declare the same label.
 	AppProtocol string `json:"appProtocol"`
 	// Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'.
 	Expose string `json:"expose"`
+	// The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it.
+	Socket string `json:"socket"`
 }
 
 // Where a bundle runs in one environment.

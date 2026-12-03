@@ -26,6 +26,10 @@
 #                             `capability`. api's STORE_URL is set to the
 #                             address, api gets a page there, no one else has
 #                             a route, and the port is not on the host
+#   api       ──▶ sockstore   a connection to a port served on a unix socket
+#                             (ADR-0075 §11) that asks for `capability`.
+#                             api's SOCKSTORE_SOCK is the socket's path, api
+#                             connects there, and no one else has the path
 #
 # Compose is a placement (ADR-0070 §2 amendment). Every bundle here but one
 # has no placement rows and is not a microvm, so it is placed compose:
@@ -172,6 +176,10 @@ args = ["python3", "-c", "import time\ntime.sleep(10**9)\n"]
 name = "STORE_URL"
 connection = "store"
 
+[[bundles.external.env]]
+name = "SOCKSTORE_SOCK"
+connection = "sockstore"
+
 [[bundles]]
 name = "store"
 kind = "external"
@@ -185,6 +193,21 @@ args = ["python3", "-m", "http.server", "18082"]
 name = "main"
 port = 18082
 appProtocol = "art.http"
+expose = "cluster"
+
+[[bundles]]
+name = "sockstore"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
+args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/sockstore/s.sock"]
+
+[[bundles.ports]]
+name = "rpc"
+socket = "/run/hold/sockstore/s.sock"
+appProtocol = "x-cloister-hold"
 expose = "cluster"
 
 [[bundles]]
@@ -279,3 +302,14 @@ minStrength = "capability"
 env = "compose"
 bundle = "store"
 port = "main"
+
+[[connections]]
+from = "api"
+name = "sockstore"
+appProtocol = "x-cloister-hold"
+minStrength = "capability"
+
+[[connections.targets]]
+env = "compose"
+bundle = "sockstore"
+port = "rpc"

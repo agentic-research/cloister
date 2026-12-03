@@ -215,14 +215,15 @@
     },
     "PortSpec": {
       "type": "object",
-      "description": "One named inbound port.",
+      "description": "One named inbound port: a TCP port, or a unix socket.",
       "properties": {
         "name": { "type": "string", "description": "The port's name. Unique per bundle. Connections refer to it." },
-        "port": { "type": "integer", "minimum": 0, "description": "The port number. Unique per bundle, and not zero." },
+        "port": { "type": "integer", "minimum": 0, "description": "The TCP port number. Unique per bundle. 0 when the port is a unix socket." },
         "appProtocol": { "type": "string", "description": "What is spoken on the port: a blessed 'art.*' label such as 'art.http' or 'art.grpc', or a vendor 'x-' label. A connection to this port must declare the same label." },
-        "expose": { "type": "string", "description": "Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'." }
+        "expose": { "type": "string", "description": "Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'." },
+        "socket": { "type": "string", "description": "The absolute path of the unix socket the bundle listens on, in place of a TCP number. Unique per bundle. Only compose carries it." }
       },
-      "required": ["name", "port", "appProtocol", "expose"],
+      "required": ["name", "port", "appProtocol", "expose", "socket"],
       "additionalProperties": false
     },
     "PlacementSpec": {
