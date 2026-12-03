@@ -8,6 +8,23 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `verify` passes again: pin-project-lite 0.2.19, and the audit tools cached (`cloister-6ecd70`)
+
+- crates.io yanked pin-project-lite 0.2.17, which `rs/Cargo.lock` and
+  `tools/harness-sandbox/Cargo.lock` resolved, along with every release from
+  0.2.7 to 0.2.18. `task rs:audit` runs `cargo audit --deny warnings`, which
+  refuses a yanked crate, so `verify` failed on every branch. Both lockfiles
+  now resolve 0.2.19, the only release after 0.2.6 that is not yanked.
+  Nothing else in either lockfile changes.
+- The `verify` job compiled cargo-audit and cargo-deny from source on every
+  run, whichever release was newest. That took 3.7 to 5.3 of its 15 minutes,
+  and pull requests were reaching `rs:audit` with seconds to spare or being
+  cancelled first. Both are now pinned in the job's env (cargo-audit 0.23.0,
+  cargo-deny 0.22.3, the releases it was building) and cached under those
+  versions, saved as soon as they are built. `lint/test/ci-gate.test.mjs`
+  holds every `cargo install` in a workflow to a pinned release that its
+  cache key names.
+
 ### 2026-12 — a wire is a connection whose source sits above its target (ADR-0075 §9)
 
 - Design only; no code changes yet. ADR-0075 §9 settles the question §4.2
