@@ -26,10 +26,25 @@ export function formatVersion(name) {
   return held.formatVersion;
 }
 
-/** @returns {Promise<typeof import("../../src/generated/cli.zod.ts")>} */
-async function loadCliSchema() {
-  // As cli/lib/cluster/cluster-schema.mjs: a bundle imports the generated
-  // TypeScript literally; a checkout loads it through tsx.
+/** @type {Promise<typeof import("../../src/generated/cli.zod.ts")> | null} */
+let loading = null;
+
+/**
+ * As cli/lib/cluster/cluster-schema.mjs: a bundle imports the generated
+ * TypeScript literally; a checkout loads it through tsx, once per process,
+ * since each `tsImport` call keeps a new copy of the module.
+ *
+ * @returns {Promise<typeof import("../../src/generated/cli.zod.ts")>}
+ */
+export function loadCliSchema() {
+  loading ??= load().catch((error) => {
+    loading = null;
+    throw error;
+  });
+  return loading;
+}
+
+async function load() {
   if (globalThis.__CLOISTER_BUNDLE__ === true) {
     return import("../../src/generated/cli.zod.ts");
   } else {
