@@ -41,6 +41,8 @@ schema cannot:
 - a connection's port existing on its target bundle, with the same
   `appProtocol`;
 - a `minStrength` the placements can meet;
+- a port setting exactly one of `port` and `socket`, and a socket port being
+  exposed only by a bundle placed compose (ADR-0075 §11);
 - an `appProtocol` being a blessed `art.*` label or a vendor `x-` label;
 - a placement's `kind` being one cloister knows.
 

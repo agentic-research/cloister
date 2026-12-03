@@ -2,13 +2,15 @@
 //
 // Which compose container holds which socket directory (ADR-0075 §4.1).
 //
-// A bundle that declares `ipcSocket` binds a socket at that path. Under
-// compose the socket is reachable by any container that mounts the directory
-// it is in, and by no other. So the directory is the grant: `emit-compose`
-// gives each socket directory its own volume and mounts it into
+// A bundle binds a socket at its `ipcSocket` path, and at each port it serves
+// on a unix socket (ADR-0075 §9). Under compose the socket is reachable by any
+// container that mounts the directory it is in, and by no other. So the
+// directory is the grant: `emit-compose` gives each socket directory its own
+// volume and mounts it into
 //
 //   - every bundle that binds a socket in it, and
-//   - every bundle with a wire to one of those bundles.
+//   - every bundle with a wire to one of those bundles, or a connection to a
+//     socket port in it (ADR-0075 §11).
 //
 // Nothing else gets the mount. `graph.mjs` reads the same answer to say what
 // holds a wire, so the emitter and the graph cannot disagree: there is one
@@ -28,36 +30,58 @@
 //     relay's own edge, and it has its own row in the graph.
 
 import { posix } from "node:path";
+import { COMPOSE_ENV, isSocketPort, normalizeConnections, socketPathProblem } from "./connections.mjs";
 
 const external = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
 
-/** The socket a bundle binds, or "" when it binds none. */
+/** The socket a bundle's `ipcSocket` names, or "" when it names none. */
 export function socketOf(bundle) {
   return external(bundle)?.ipcSocket || "";
 }
 
 /**
- * The directory a socket path lives in.
+ * Every socket a bundle binds, each once: its `ipcSocket`, then each port it
+ * serves on a unix socket (ADR-0075 §9). A port row that names the
+ * `ipcSocket` path is that listener, not a second one.
  *
- * Refuses a path that names no directory to mount: a relative path (compose
- * would read it against a working directory this file does not know) and a
- * socket directly under `/` (the mount would replace the container's root).
- * Refuses a directory compose's mount syntax would misread.
+ * @returns {Array<{path: string, field: string}>} `field` says where the
+ *   socket is declared, for an error to name.
  */
-export function socketDir(socketPath, bundleName) {
-  if (!posix.isAbsolute(socketPath)) {
-    throw new Error(`bundle "${bundleName}": ipcSocket "${socketPath}" is not an absolute path, so there is no directory to mount for it`);
-  }
-  const dir = posix.dirname(posix.normalize(socketPath));
-  if (dir === "/") {
-    throw new Error(`bundle "${bundleName}": ipcSocket "${socketPath}" is directly under /, and a socket volume cannot be mounted over the container's root. Put it in a directory`);
-  }
-  // The directory goes into compose's `volume:path` mount line as written.
-  // A colon, a space or a `#` there would be read as syntax.
-  if (!/^[A-Za-z0-9._/-]+$/.test(dir)) {
-    throw new Error(`bundle "${bundleName}": the directory of ipcSocket "${socketPath}" has a character a compose mount line cannot carry. Use letters, digits, ".", "_", "-" and "/"`);
-  }
-  return dir;
+export function socketsOf(bundle) {
+  if (!external(bundle)) return [];
+  const declared = [
+    { path: socketOf(bundle), field: "ipcSocket" },
+    ...(bundle.ports ?? []).filter(isSocketPort).map((p) => ({ path: p.socket, field: `port "${p.name}" socket` })),
+  ];
+  const seen = new Set();
+  return declared.filter(({ path }) => {
+    if (path === "" || seen.has(posix.normalize(path))) return false;
+    seen.add(posix.normalize(path));
+    return true;
+  });
+}
+
+/**
+ * The directory a socket path lives in, by the rule `socketPathProblem`
+ * states: refused, naming the bundle and the field, when it names no
+ * directory compose can mount.
+ */
+export function socketDir(socketPath, bundleName, field = "ipcSocket") {
+  const problem = socketPathProblem(socketPath);
+  if (problem) throw new Error(`bundle "${bundleName}": ${field} "${socketPath}" ${problem}`);
+  return posix.dirname(posix.normalize(socketPath));
+}
+
+/**
+ * The unix socket a connection dials in `env`, or null when its target there
+ * is not one. Every caller dials the port's own path: a placement row cannot
+ * renumber a socket port (ADR-0075 §11).
+ */
+export function connectionSocket(c, env, bundles) {
+  const target = c.targets.find((t) => t.env === env);
+  const port = target ? (bundles.get(target.bundle)?.ports ?? []).find((p) => p.name === target.port) : null;
+  if (!isSocketPort(port)) return null;
+  return { to: target.bundle, port: port.name, path: posix.normalize(port.socket), field: `port "${port.name}" socket` };
 }
 
 /** A compose volume name for a directory: readable, and unique per directory. */
@@ -106,8 +130,8 @@ export function tenantInstances(bundleName, cluster) {
  * because under compose the directory is what is mounted: tenants that share
  * one can open each other's sockets.
  */
-export function tenantSocketPath(baseSocket, tenantName, bundleName) {
-  const dir = socketDir(baseSocket, bundleName);
+export function tenantSocketPath(baseSocket, tenantName, bundleName, field = "ipcSocket") {
+  const dir = socketDir(baseSocket, bundleName, field);
   if (!/^[A-Za-z0-9._-]+$/.test(tenantName) || tenantName === "." || tenantName === "..") {
     throw new Error(`bundle "${bundleName}": tenant "${tenantName}" cannot name a socket directory. Use letters, digits, ".", "_" and "-"`);
   }
@@ -158,17 +182,20 @@ export function bundleServices(cluster) {
  * `<bundle>-<tenant>`.
  *
  * @param {object} cluster a parsed cluster
+ * @param {string} env the environment connections are read for: the one the
+ *   compose file is written for
  * @returns {{
  *   dirs: Array<{dir: string, volume: string, holders: string[]}>,
  *   binds: Array<{service: string, bundle: string, tenant: string, path: string, dir: string}>,
- *   dials: Array<{service: string, from: string, to: string, binding: string, path: string, dir: string}>,
+ *   dials: Array<{service: string, from: string, to: string, binding?: string, connection?: string, declaredAs?: "connection", path: string, dir: string}>,
  * }}
  *   `binds` is every socket a service binds. `dials` is every socket path a
- *   wire hands its source, one row per service of the source. `dirs` is in
- *   directory order, holders in the order cluster.toml declares them, binders
- *   before callers.
+ *   wire or a connection hands its source, one row per service of the
+ *   source; a connection's row says `declaredAs: "connection"`. Every path
+ *   is normalized. `dirs` is in directory order, holders in the order
+ *   cluster.toml declares them, binders before callers.
  */
-export function socketPlan(cluster) {
+export function socketPlan(cluster, env = COMPOSE_ENV) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
   const tenantsOf = new Map();
   for (const b of cluster.bundles ?? []) {
@@ -179,17 +206,36 @@ export function socketPlan(cluster) {
 
   const binds = [];
   for (const b of cluster.bundles ?? []) {
-    const socket = socketOf(b);
-    if (!socket) continue;
+    const sockets = socketsOf(b);
+    if (sockets.length === 0) continue;
     const tenants = tenantsOf.get(b.name);
     if (tenants.length === 0) {
-      binds.push({ service: b.name, bundle: b.name, tenant: "", path: socket, dir: socketDir(socket, b.name) });
+      for (const { path, field } of sockets) {
+        binds.push({ service: b.name, bundle: b.name, tenant: "", path: posix.normalize(path), dir: socketDir(path, b.name, field) });
+      }
       continue;
     }
+    // Each tenant's container is told where to bind by one variable,
+    // TENANT_SOCKET, so it binds one socket.
+    if (sockets.length > 1) {
+      throw new Error(`bundle "${b.name}" runs one container per tenant and binds ${sockets.length} sockets (${sockets.map((s) => s.field).join(", ")}). Each tenant's container is handed one path to bind, TENANT_SOCKET, so a perTenant bundle binds one socket`);
+    }
+    const [{ path: socket, field }] = sockets;
     for (const t of tenants) {
-      const path = tenantSocketPath(socket, t.name, b.name);
+      const path = tenantSocketPath(socket, t.name, b.name, field);
       binds.push({ service: `${b.name}-${t.name}`, bundle: b.name, tenant: t.name, path, dir: posix.dirname(path) });
     }
+  }
+
+  // One socket, one bundle. Two that bind one path each take it from the
+  // other, and a caller reaches whichever bound last: a capability for
+  // neither (ADR-0075 §5).
+  const binder = new Map();
+  for (const { bundle, path } of binds) {
+    if (binder.has(path) && binder.get(path) !== bundle) {
+      throw new Error(`bundles "${binder.get(path)}" and "${bundle}" both bind ${path}. A socket is bound by one bundle: give each its own path`);
+    }
+    binder.set(path, bundle);
   }
 
   const dials = [];
@@ -200,9 +246,19 @@ export function socketPlan(cluster) {
     // process: there is nothing to mount a directory into.
     if (!socket || !external(bundles.get(w.from))) continue;
     const tenant = tenantsOf.get(w.to).length ? tenantOfWire(w, cluster) : null;
-    const path = tenant ? tenantSocketPath(socket, tenant.name, w.to) : socket;
+    const path = tenant ? tenantSocketPath(socket, tenant.name, w.to) : posix.normalize(socket);
     for (const service of servicesOf(w.from)) {
       dials.push({ service, from: w.from, to: w.to, binding: w.binding, path, dir: socketDir(path, w.to) });
+    }
+  }
+  // A connection to a socket port hands its source the port's path. One to
+  // a perTenant bundle names no tenant, so it dials nothing here: the network
+  // plan calls it unaddressed, and emit-compose refuses it for that reason.
+  for (const c of normalizeConnections(cluster.connections ?? [])) {
+    const target = connectionSocket(c, env, bundles);
+    if (!target || !external(bundles.get(c.from)) || !external(bundles.get(target.to)) || tenantsOf.get(target.to).length) continue;
+    for (const service of servicesOf(c.from)) {
+      dials.push({ service, from: c.from, to: target.to, connection: c.name, declaredAs: "connection", path: target.path, dir: socketDir(target.path, target.to, target.field) });
     }
   }
 
@@ -223,7 +279,12 @@ export function socketMountsFor(service, plan) {
 
 /** The socket path a wire hands its source, or "" when the target binds none. */
 export function dialPath(wire, plan) {
-  return plan.dials.find((d) => d.from === wire.from && d.to === wire.to && d.binding === wire.binding)?.path ?? "";
+  return plan.dials.find((d) => d.declaredAs !== "connection" && d.from === wire.from && d.to === wire.to && d.binding === wire.binding)?.path ?? "";
+}
+
+/** The socket path a bundle's connection hands it, or "" when the connection dials no socket here. */
+export function connectionDialPath(from, name, plan) {
+  return plan.dials.find((d) => d.declaredAs === "connection" && d.from === from && d.connection === name)?.path ?? "";
 }
 
 /** Where a service binds its socket, or "" when it binds none. */
@@ -232,21 +293,31 @@ export function bindPath(service, plan) {
 }
 
 /**
- * Who can open the socket a wire dials.
+ * Who can open a socket path.
  *
- * @returns {{path: string, dir: string, bound: string[], callers: string[], undeclared: string[]} | null}
- *   null when the wire dials no socket. `bound` is the services that bind
- *   exactly this path (empty when nothing does). `callers` is the services a
- *   wire hands this path. `undeclared` is every other service that mounts the
- *   directory: it binds another socket there, or dials one.
+ * @returns {{path: string, dir: string, bound: string[], callers: string[], undeclared: string[]}}
+ *   `bound` is the services that bind exactly this path (empty when nothing
+ *   does). `callers` is the services a wire or a connection hands this path.
+ *   `undeclared` is every other service that mounts the directory: it binds
+ *   another socket there, or dials one.
  */
-export function socketExposure(wire, plan) {
-  const path = dialPath(wire, plan);
-  if (!path) return null;
+function pathExposure(path, plan) {
   const dir = posix.dirname(path);
   const bound = plan.binds.filter((b) => b.path === path).map((b) => b.service);
   const callers = [...new Set(plan.dials.filter((d) => d.path === path).map((d) => d.service))];
   const holding = plan.dirs.find((d) => d.dir === dir)?.holders ?? [];
   const undeclared = holding.filter((service) => !bound.includes(service) && !callers.includes(service));
   return { path, dir, bound, callers, undeclared };
+}
+
+/** Who can open the socket a wire dials (see `pathExposure`), or null when it dials none. */
+export function socketExposure(wire, plan) {
+  const path = dialPath(wire, plan);
+  return path ? pathExposure(path, plan) : null;
+}
+
+/** Who can open the socket a bundle's connection dials (see `pathExposure`), or null when it dials none. */
+export function connectionSocketExposure(from, name, plan) {
+  const path = connectionDialPath(from, name, plan);
+  return path ? pathExposure(path, plan) : null;
 }
