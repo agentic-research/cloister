@@ -95,7 +95,18 @@ is named on the report's "Not read" line.
 A bundle is one container. A Cloud Run or Knative service with a sidecar is
 drafted from the container that serves (the only one allowed a port), and the
 draft names the sidecar. A Kubernetes pod of several containers is not
-drafted, since Kubernetes does not say which one serves.
+drafted, since Kubernetes does not say which one serves. Nor is a Cloud Run
+job with a sidecar: a job serves nothing, and Cloud Run does not say which
+container is its main one. Name it, once per workload, and the draft says it
+was named, not read:
+
+```sh
+node cloister.mjs inspect --terraform plan.json --draft --env prod --container nightly=app > cluster.toml
+```
+
+A container with no name is `#1`, `#2`, by its place. A name that matches no
+workload or container, or contradicts the container that serves, is refused
+and nothing is printed.
 
 ## When another environment names things differently
 
