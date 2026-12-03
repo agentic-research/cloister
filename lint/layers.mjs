@@ -246,7 +246,6 @@ export const LAYERS = Object.freeze({
   "tools/edge-probe/": "tooling",
   "vitest.config.ts": "tooling",
   "vitest.bench.config.ts": "tooling",
-  "cluster.capnp": "config",
   "cloister.capnp": "config",
   "recipes/": "example",
   "tools/dolt-grpc-demo/": "example",

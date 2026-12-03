@@ -17,7 +17,7 @@
         "from": { "type": "string", "description": "The calling bundle." },
         "to": { "type": "string", "description": "The bundle called." },
         "declaredAs": { "$ref": "#/$defs/EdgeDeclaration", "description": "How cluster.toml declares it." },
-        "name": { "type": "string", "description": "The connection's name, or the wire's binding." },
+        "name": { "type": "string", "description": "The connection's name." },
         "carrier": { "type": "string", "description": "What carries it where it runs, in a phrase." },
         "strength": { "$ref": "#/$defs/Strength", "description": "What the emitter for its placement writes today, never what is intended." },
         "minStrength": { "$ref": "#/$defs/Strength", "description": "The minimum cluster.toml asks for; none when it asks for no minimum." },
@@ -56,7 +56,7 @@
       "properties": {
         "formatVersion": { "type": "string", "description": "\"MAJOR.MINOR\". Refuse a major you do not know; ignore fields you do not know." },
         "env": { "type": "string", "description": "The environment the graph is for." },
-        "edges": { "type": "array", "items": { "$ref": "#/$defs/GraphEdge" }, "description": "Every connection with a target in env, and every wire." },
+        "edges": { "type": "array", "items": { "$ref": "#/$defs/GraphEdge" }, "description": "Every connection with a target in env." },
         "elsewhere": { "type": "array", "items": { "$ref": "#/$defs/GraphElsewhere" }, "description": "Connections with no target in env, listed rather than dropped." },
         "counts": { "$ref": "#/$defs/StrengthCounts", "description": "Edges by strength." }
       },
@@ -76,11 +76,11 @@
     },
     "WireRef": {
       "type": "object",
-      "description": "A [[wires]] row.",
+      "description": "A name a bundle reads through a connection: an env row bound to a connection, with one bundle the connection targets.",
       "properties": {
-        "from": { "type": "string" },
-        "to": { "type": "string" },
-        "binding": { "type": "string", "description": "The binding name the wire grants." }
+        "from": { "type": "string", "description": "The bundle with the env row." },
+        "to": { "type": "string", "description": "A bundle the connection targets." },
+        "binding": { "type": "string", "description": "The env row's name: the binding name a Worker reads." }
       },
       "required": ["from", "to", "binding"],
       "additionalProperties": false
@@ -184,7 +184,7 @@
     },
     "BoundAs": {
       "type": "object",
-      "description": "The binding that evidences a wire.",
+      "description": "The Worker binding that evidences a name its bundle reads through a connection.",
       "properties": {
         "type": { "type": "string" },
         "target": { "type": "string" }
@@ -467,7 +467,7 @@
         "storage": { "type": "array", "items": { "$ref": "#/$defs/Storage" } },
         "sections": { "type": "array", "items": { "$ref": "#/$defs/ReportSection" }, "description": "The resources each mapping reads, by section." },
         "dns": { "type": "array", "items": { "$ref": "#/$defs/DnsRecord" } },
-        "declaredWires": { "type": "array", "items": { "$ref": "#/$defs/WireRef" }, "description": "The [[wires]] rows of cluster.toml; empty without one." },
+        "declaredWires": { "type": "array", "items": { "$ref": "#/$defs/WireRef" }, "description": "Every name a bundle reads through a connection, per target, for --env or every environment; empty without cluster.toml." },
         "declaredConnections": { "type": "array", "items": { "$ref": "#/$defs/ConnectionRef" }, "description": "The [[connections]] targets compared, for --env or every environment." },
         "unlisted": { "type": "array", "items": { "$ref": "#/$defs/UnlistedResource" } },
         "findings": { "type": "array", "items": { "$ref": "#/$defs/Finding" } },

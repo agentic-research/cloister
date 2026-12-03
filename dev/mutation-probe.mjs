@@ -111,7 +111,7 @@ const MUTANTS = [
     anchor: 'inInputsSection = line.startsWith("[inputs.") || line.startsWith("[[inputs");',
     replace: "inInputsSection = true;",
     run: () => NODE_TEST("lint/test/dev-escape.test.mjs"),
-    why: "`from` is overloaded — [[wires]] from is a bundle name. Losing the [inputs.*] scoping must fail",
+    why: "`from` is overloaded — [[connections]] from is a bundle name. Losing the [inputs.*] scoping must fail",
   },
   {
     id: "rail/trust-env-locality:word-boundary",

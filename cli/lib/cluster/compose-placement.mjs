@@ -27,7 +27,7 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
  *   env: string,
  *   legacy: boolean,
  *   cluster: object,
- *   skipped: Array<{name: string, reason: string}>,
+ *   skipped: Array<{name: string, kind: string|null, reason: string}>,
  * }}
  *   `cluster` is the input with the external bundles compose does not run
  *   removed (bundles that run inside the gateway stay: they have no service
@@ -44,6 +44,7 @@ export function composeView(cluster, env = COMPOSE_ENV) {
     if (kind === "compose") return true;
     skipped.push({
       name: b.name,
+      kind,
       reason: kind === null
         ? `it has placements, and none is for env "${env}"`
         : `it is placed "${kind}" for env "${env}"${(b.placements ?? []).length === 0 ? " (implicitly, from its executionMode)" : ""}`,
@@ -85,21 +86,4 @@ export function namespaceHosts(cluster, env = COMPOSE_ENV) {
     if (host !== "") hosts.set(b.name, host);
   }
   return hosts;
-}
-
-/**
- * Refuse a wire that has an end compose does not run: the address it would
- * hand its source names a service that is not in the file.
- */
-export function assertWiresRun(view) {
-  for (const w of view.cluster.wires ?? []) {
-    for (const end of [w.from, w.to]) {
-      const gone = view.skipped.find((s) => s.name === end);
-      if (!gone) continue;
-      throw new Error(
-        `emit-compose: wire "${w.binding}" (${w.from} → ${w.to}) has an end compose does not run: "${end}" is not a service here because ${gone.reason}. ` +
-          `Add \`[[bundles.placements]] env = "${view.env}", kind = "compose"\` to "${end}", or remove the wire`,
-      );
-    }
-  }
 }

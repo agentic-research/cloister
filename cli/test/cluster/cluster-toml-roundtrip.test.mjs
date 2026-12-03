@@ -108,14 +108,7 @@ function minimalCluster() {
         },
       },
     ],
-    wires: [
-      {
-        from: "alpha",
-        to: "alpha",
-        binding: "SELF",
-        transport: { uds: null },
-      },
-    ],
+    wires: [],
     storage: { doStoragePath: "/data/do" },
     inputs: [], // ADR-0026 / cloister-cf7a3b Phase 1a — required schema field
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
@@ -125,7 +118,7 @@ function minimalCluster() {
   };
 }
 
-/** Cluster covering both union variants for kind + transport. */
+/** Cluster covering both kind variants, and a connection with the env row bound to it. */
 function richCluster() {
   return {
     metadata: { name: "rich", version: "0.0.2" },
@@ -145,7 +138,7 @@ function richCluster() {
             ipcSocket: "/run/router.sock",
             httpPort: 8787,
             args: ["--ipc-socket", "/run/router.sock"],
-            env: [{ name: "DEBUG", value: "1" }],
+            env: [{ name: "DEBUG", value: "1" }, { name: "STORE_URL", connection: "store" }],
             entryPoint: "",
             executionMode: "",
           },
@@ -162,20 +155,32 @@ function richCluster() {
         confinement: EMPTY_CONFINEMENT,
         kind: { workerd: { entryPoint: "src/bundles/tool/index.ts" } },
       },
+      {
+        name: "store",
+        description: "store bundle",
+        tier: "cluster",
+        holdsCredential: [],
+        workerdServiceName: "",
+        hypervisorRationale: "",
+        perTenant: false,
+        confinement: EMPTY_CONFINEMENT,
+        ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }],
+        kind: {
+          external: {
+            image: "store:0.1",
+            ipcSocket: "",
+            httpPort: 0,
+            args: [],
+            env: [],
+            entryPoint: "",
+            executionMode: "",
+          },
+        },
+      },
     ],
-    wires: [
-      {
-        from: "router",
-        to: "tool",
-        binding: "TOOL",
-        transport: { uds: null },
-      },
-      {
-        from: "router",
-        to: "router",
-        binding: "LOOPBACK",
-        transport: { leylineNet: null },
-      },
+    wires: [],
+    connections: [
+      { from: "router", name: "store", appProtocol: "art.http", targets: [{ env: "compose", bundle: "store", port: "http" }] },
     ],
     storage: { doStoragePath: "/data/do" },
     inputs: [], // ADR-0026 / cloister-cf7a3b Phase 1a — required schema field
@@ -212,12 +217,6 @@ httpPort = 0
 image = "alpha:0.1"
 ipcSocket = "/run/alpha.sock"
 
-[[wires]]
-binding = "SELF"
-from = "alpha"
-to = "alpha"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 `;
@@ -234,8 +233,6 @@ doStoragePath = "/data/do"
     "bundle.kind must be the { external: {...} } union shape after un-flattening",
   );
   assert.equal(validated.bundles[0].kind.external.image, "alpha:0.1");
-  // Wire transport (un-flattened from transport = "uds"):
-  assert.deepEqual(validated.wires[0].transport, { uds: null });
 });
 
 // ── [inspect] (ADR-0073, amendment of 2026-11-24) ───────────────────────────
@@ -351,12 +348,12 @@ doStoragePath = "/data/do"
   );
 });
 
-// ── Contract 3: semantic wire-ref rejection ───────────────────────────────
+// ── Contract 3: semantic reference rejection ──────────────────────────────
 
-test("toml-to-cluster: rejects TOML where a wire references a nonexistent bundle", async () => {
-  // Wire.from references a bundle that isn't declared. zod doesn't
-  // catch this (schema lets any string in wire.from); the semantic
-  // pass must reject it.
+test("toml-to-cluster: rejects TOML where a connection names a nonexistent bundle", async () => {
+  // A connection's from names a bundle that isn't declared. zod doesn't
+  // catch this (the schema lets any string in from); the semantic pass must
+  // reject it.
   const bad = `
 [metadata]
 name = "test"
@@ -366,31 +363,33 @@ version = "0.0.1"
 name = "real"
 description = "exists"
 tier = "cluster"
-holdsCredential = []
-workerdServiceName = ""
-hypervisorRationale = ""
 kind = "external"
 
 [bundles.external]
 image = "real:0.1"
-ipcSocket = ""
-httpPort = 0
-args = []
-env = []
 
-[[wires]]
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
+
+[[connections]]
 from = "ghost"
-to = "real"
-binding = "X"
-transport = "uds"
+name = "x"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "real"
+port = "http"
 
 [storage]
 doStoragePath = "/data/do"
 `;
   await assert.rejects(
     () => parseTomlToCluster(bad),
-    (err) => /ghost/.test(err.message) || /unknown.*bundle/i.test(err.message),
-    "expected a semantic error citing the unknown bundle 'ghost'",
+    /connection "x" \(from "ghost"\): from "ghost" is not a declared bundle/,
   );
 });
 
@@ -403,16 +402,26 @@ test("cluster-to-toml: emits canonical TOML (deterministic key order — two cal
   assert.equal(t1, t2, "canonical output must be byte-stable across calls");
 });
 
-test("cluster-to-toml: canonical TOML has metadata before bundles before wires before storage", () => {
+test("cluster-to-toml: canonical TOML has metadata before bundles before connections before storage", () => {
   const c = richCluster();
   const t = clusterToToml(c);
   const iMeta = t.indexOf("[metadata]");
   const iBund = t.indexOf("[[bundles]]");
-  const iWire = t.indexOf("[[wires]]");
+  const iConn = t.indexOf("[[connections]]");
   const iStor = t.indexOf("[storage]");
   assert.ok(iMeta >= 0 && iBund > iMeta, "metadata must come before bundles");
-  assert.ok(iWire > iBund, "bundles must come before wires");
-  assert.ok(iStor > iWire, "wires must come before storage");
+  assert.ok(iConn > iBund, "bundles must come before connections");
+  assert.ok(iStor > iConn, "connections must come before storage");
+  assert.equal(t.indexOf("wires"), -1, "a cluster with no wires writes no wires key");
+});
+
+test("cluster-to-toml: a cluster that carries a wire is refused, naming what to write instead", () => {
+  const c = richCluster();
+  c.wires = [{ from: "router", to: "store", binding: "STORE", transport: { uds: null } }];
+  assert.throws(
+    () => clusterToToml(c),
+    /the cluster carries 1 wire\(s\), which are retired: write each as a \[\[connections\]\] row and an env row on its source bound to it \(ADR-0075 §9\)/,
+  );
 });
 
 // ── Contract 5: discriminated unions flatten to kind = "<variant>" ────────
@@ -431,22 +440,6 @@ test("cluster-to-toml: discriminated unions emit as kind = \"<variant>\" + [bund
   assert.match(t, /kind = "workerd"/, "workerd bundle must emit kind = \"workerd\"");
   assert.match(t, /\[bundles\.workerd\]/, "workerd bundle must have a [bundles.workerd] subtable");
   assert.match(t, /entryPoint = "src\/bundles\/tool\/index\.ts"/);
-});
-
-// ── Contract 6: void union variants emit just the discriminator ───────────
-
-test("cluster-to-toml: void union variants (transport.uds, transport.leylineNet) emit as transport = \"<variant>\" with no payload subtable", () => {
-  const c = richCluster();
-  const t = clusterToToml(c);
-
-  // Both void variants must appear as a string tag, NOT as a table
-  // or null sentinel. Per ADR-0025 §Discriminated unions.
-  assert.match(t, /transport = "uds"/, "uds wire must emit transport = \"uds\"");
-  assert.match(t, /transport = "leylineNet"/, "leylineNet wire must emit transport = \"leylineNet\"");
-
-  // No [wires.uds] or [wires.leylineNet] subtables for void variants.
-  assert.equal(t.indexOf("[wires.uds]"), -1, "void variants must NOT emit a payload subtable");
-  assert.equal(t.indexOf("[wires.leylineNet]"), -1, "void variants must NOT emit a payload subtable");
 });
 
 test("cluster-to-toml: omits bundle schema defaults while preserving semantic roundtrip", async () => {
@@ -551,11 +544,7 @@ test("roundtrip: cluster object → TOML → cluster object is semantically equi
 // ── Contract 9: duplicate bundle names rejected ──────────────────────────
 
 test("toml-to-cluster: rejects TOML with duplicate bundle names", async () => {
-  // `wires = []` at the top is required by TOML 1.0.0 (top-level
-  // scalars must precede any table sections); zod also requires
-  // `wires` to be present (empty is fine).
-  const bad = `wires = []
-
+  const bad = `
 [metadata]
 name = "test"
 version = "0.0.1"
@@ -600,9 +589,11 @@ doStoragePath = "/data/do"
   );
 });
 
-// ── Contract 10: duplicate wire bindings rejected ────────────────────────
+// ── Contract 10: an env row's name is declared once per bundle ───────────
 
-test("toml-to-cluster: rejects TOML with duplicate wire bindings", async () => {
+test("toml-to-cluster: rejects TOML with an env row declared twice on one bundle", async () => {
+  // The name a wire's source read its address under was unique per source.
+  // It is an env row now (ADR-0075 §9), and a bundle declares each name once.
   const bad = `
 [metadata]
 name = "test"
@@ -610,44 +601,56 @@ version = "0.0.1"
 
 [[bundles]]
 name = "alpha"
-description = "a"
 tier = "cluster"
-holdsCredential = []
-workerdServiceName = ""
-hypervisorRationale = ""
 kind = "external"
+
 [bundles.external]
 image = "alpha:0.1"
-ipcSocket = "/alpha.sock"
-httpPort = 0
-args = []
-env = []
 
-[[wires]]
-from = "alpha"
-to = "alpha"
-binding = "DUPED"
-transport = "uds"
+[[bundles.external.env]]
+name = "DUPED"
+connection = "beta"
 
-[[wires]]
+[[bundles.external.env]]
+name = "DUPED"
+value = "1"
+
+[[bundles]]
+name = "beta"
+tier = "cluster"
+kind = "external"
+
+[bundles.external]
+image = "beta:0.1"
+
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
+
+[[connections]]
 from = "alpha"
-to = "alpha"
-binding = "DUPED"
-transport = "uds"
+name = "beta"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "beta"
+port = "http"
 
 [storage]
 doStoragePath = "/data/do"
 `;
   await assert.rejects(
     () => parseTomlToCluster(bad),
-    (err) => /wire binding "DUPED" is declared more than once/.test(err.message),
-    "expected duplicate-wire-binding rejection citing the collision",
+    /bundle "alpha" env "DUPED" is declared more than once: a variable has one value, so declare it once/,
   );
 });
 
 // ── Contract 11: empty cluster roundtrips deterministically ──────────────
 
-test("roundtrip: empty bundles/wires arrays are byte-equal across roundtrip (TOML hoists them per spec — known artifact, documented in ADR-0025 §Canonicalization)", async () => {
+test("roundtrip: empty bundles/connections arrays are byte-equal across roundtrip (TOML hoists them per spec — known artifact, documented in ADR-0025 §Canonicalization)", async () => {
   const empty = {
     metadata: { name: "empty", version: "0.0.1" },
     bundles: [],
@@ -699,12 +702,6 @@ workerdServiceName = ""
 
 [storage]
 doStoragePath = "/data/do"
-
-[[wires]]
-binding = "SELF"
-from = "probe"
-to = "probe"
-transport = "uds"
 `;
 
 function runChain(workDir, tomlPath, tsPath) {
@@ -868,12 +865,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[[wires]]
-from      = "router"
-to        = "router"
-binding   = "SELF"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 
@@ -962,12 +953,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 `;
@@ -986,7 +971,7 @@ test("inputs: empty inputs array omits the [inputs] section from emitted TOML (b
         kind: { external: { image: "a:0.1", ipcSocket: "/run/a", httpPort: 0, args: [], env: [] } },
       },
     ],
-    wires: [{ from: "alpha", to: "alpha", binding: "SELF", transport: { uds: null } }],
+    wires: [],
     storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
@@ -1030,12 +1015,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1082,12 +1061,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1173,12 +1146,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[[wires]]
-from      = "router"
-to        = "router"
-binding   = "SELF"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 
@@ -1240,12 +1207,6 @@ kind = "external"
   httpPort = 0
   args = []
   env = []
-
-[[wires]]
-from = "x"
-to = "x"
-binding = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1310,12 +1271,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 
@@ -1359,12 +1314,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1414,12 +1363,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1515,18 +1458,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[[wires]]
-from      = "alice-bundle"
-to        = "alice-bundle"
-binding   = "T_ALICE"
-transport = "uds"
-
-[[wires]]
-from      = "bob-bundle"
-to        = "bob-bundle"
-binding   = "T_BOB"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 
@@ -1584,12 +1515,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 
@@ -1641,12 +1566,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1714,12 +1633,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1814,12 +1727,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 
@@ -1890,12 +1797,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -1968,12 +1869,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[[wires]]
-from      = "alpha"
-to        = "alpha"
-binding   = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"
@@ -2114,12 +2009,6 @@ kind = "external"
   args = []
   env = []
 
-[[wires]]
-from = "alpha"
-to = "alpha"
-binding = "SELF"
-transport = "uds"
-
 [storage]
 doStoragePath = "/data/do"
 `;
@@ -2151,12 +2040,6 @@ kind = "external"
   httpPort = 0
   args = []
   env = []
-
-[[wires]]
-from = "rosary"
-to = "rosary"
-binding = "SELF"
-transport = "uds"
 
 [storage]
 doStoragePath = "/data/do"

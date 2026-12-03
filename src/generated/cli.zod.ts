@@ -43,7 +43,7 @@ export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
     to: z.string().default(""),
     /** How cluster.toml declares it. */
     declaredAs: EdgeDeclarationSchema.default("connection"),
-    /** The connection's name, or the wire's binding. */
+    /** The connection's name. */
     name: z.string().default(""),
     /** What carries it where it runs, in a phrase. */
     carrier: z.string().default(""),
@@ -110,7 +110,7 @@ export const GraphSchema: z.ZodType<Graph> = z.lazy(() =>
     formatVersion: z.string().default(""),
     /** The environment the graph is for. */
     env: z.string().default(""),
-    /** Every connection with a target in env, and every wire. */
+    /** Every connection with a target in env. */
     edges: z.array(GraphEdgeSchema).readonly().default([]),
     /** Connections with no target in env, listed rather than dropped. */
     elsewhere: z.array(GraphElsewhereSchema).readonly().default([]),
@@ -143,12 +143,14 @@ export interface Dial {
   where: string;
 }
 
-/** A [[wires]] row. */
+/** A name a bundle reads through a connection: an env row bound to a connection, with one bundle the connection targets. */
 export const WireRefSchema: z.ZodType<WireRef> = z.lazy(() =>
   z.object({
+    /** The bundle with the env row. */
     from: z.string().default(""),
+    /** A bundle the connection targets. */
     to: z.string().default(""),
-    /** The binding name the wire grants. */
+    /** The env row's name: the binding name a Worker reads. */
     binding: z.string().default(""),
   }).strict());
 
@@ -281,7 +283,7 @@ export interface PlacementRef {
   name: string;
 }
 
-/** What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for). */
+/** What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for). */
 export const FindingSubjectSchema: z.ZodType<FindingSubject> = z.lazy(() =>
   z.union([
     z.object({
@@ -315,7 +317,7 @@ export const FindingSubjectSchema: z.ZodType<FindingSubject> = z.lazy(() =>
 
 export type FindingSubject = { unchecked: null } | { wire: WireRef } | { connection: ConnectionRef } | { access: AccessRef } | { accessRow: AccessRowRef } | { exposure: ExposureRef } | { binding: BindingRef } | { dial: DialRef } | { placement: PlacementRef };
 
-/** The binding that evidences a wire. */
+/** The Worker binding that evidences a name its bundle reads through a connection. */
 export const BoundAsSchema: z.ZodType<BoundAs> = z.lazy(() =>
   z.object({
     type: z.string().default(""),
@@ -341,7 +343,7 @@ export interface SecretRef {
   variable: string;
 }
 
-/** What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the binding that evidences a wire), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret). */
+/** What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the Worker binding that evidences a name read through a connection), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret). */
 export const FindingBasisSchema: z.ZodType<FindingBasis> = z.lazy(() =>
   z.union([
     z.object({
@@ -721,7 +723,7 @@ export const InspectReportSchema: z.ZodType<InspectReport> = z.lazy(() =>
     /** The resources each mapping reads, by section. */
     sections: z.array(ReportSectionSchema).readonly().default([]),
     dns: z.array(DnsRecordSchema).readonly().default([]),
-    /** The [[wires]] rows of cluster.toml; empty without one. */
+    /** Every name a bundle reads through a connection, per target, for --env or every environment; empty without cluster.toml. */
     declaredWires: z.array(WireRefSchema).readonly().default([]),
     /** The [[connections]] targets compared, for --env or every environment. */
     declaredConnections: z.array(ConnectionRefSchema).readonly().default([]),

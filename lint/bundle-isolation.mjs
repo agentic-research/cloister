@@ -27,45 +27,51 @@
 //           and reach an in-cluster upstream the lint never blessed.
 //
 //   Inv 2 — Vault / credential bindings only on declared tenants.
-//           The allow-list is read from `cluster.capnp` bundles[].
+//           The allow-list is read from `cluster.toml` bundles[].
 //           holdsCredential (per math-friend gap 2). NO hand-edited JS
 //           table — bindings that grant credential material live in
 //           the manifest, audited as part of the same review that
 //           tier-promotes a bundle.
 //
-//   Inv 3 — Every bundle in cluster.capnp MUST declare a tier AND, if
+//   Inv 3 — Every bundle in cluster.toml MUST declare a tier AND, if
 //           tier=hypervisor, a non-empty hypervisorRationale per math-
 //           friend gap 1. The capnp schema enforces tier presence; the
 //           rationale gate makes tier promotion a code-review event.
 //
 //   Inv 4 — Cluster-tier bundles' service bindings MUST resolve to one
 //           of two legitimate targets:
-//             (a) a wire in cluster.capnp (cross-bundle topology), or
+//             (a) an env row of the bundle's, of the binding's name,
+//                 bound to a connection (cross-bundle topology,
+//                 ADR-0075 §9), or
 //             (b) an `external` service entry in config.capnp (workerd
 //                 ExternalServer — terminates at a workerd-declared
-//                 address inside the same bundle, not a cluster wire).
+//                 address inside the same bundle, not a cluster edge).
 //           Orphan bindings — those that resolve to neither — are
 //           footguns: they grant capability the topology never
 //           authorized. The (b) carve-out was added by cloister-b65a20
 //           when the MCP upstreams moved from URL vars to
 //           `external`-backed Service bindings; those bindings live
 //           entirely inside config.capnp's `services[]` list and
-//           don't need a cluster.capnp wire because there's no other
+//           don't need a connection because there's no other
 //           bundle on the other end (the upstream is a non-workerd
 //           process reachable at the declared address).
 //
-//   Inv 5 — Hypervisor-to-hypervisor service bindings MUST appear in
-//           cluster.capnp `wires[]`. Per math-friend ADR-0018 review
+//   Inv 5 — Hypervisor-to-hypervisor service bindings MUST be env rows
+//           bound to connections. Per math-friend ADR-0018 review
 //           gap 5: once notme-identity lands as a second hypervisor
 //           tier bundle, inter-hypervisor topology becomes the next
 //           ungoverned seam — a hypervisor bundle could grant itself
 //           a service binding to another hypervisor without ever
-//           appearing in the wire topology. Inv 5 closes that.
+//           appearing in the declared graph. Inv 5 closes that.
+//
+// The four checks that read edges (Inv 4, 5, 7, 9) read connections and
+// the env rows bound to them. Those were `[[wires]]` rows until ADR-0075
+// §9 wrote every wire as a connection: a wire's `binding` is the env row.
 //
 // Hypervisor-tier bundles get a pass on Inv 1, 2, 4 because they are
 // the bundles ADR-0011's three-criterion test puts in charge of
 // mediating trust. Inv 5 binds them — every hypervisor-to-hypervisor
-// edge must be on the wire diagram.
+// edge must be in the declared graph.
 //
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
@@ -286,7 +292,7 @@ function tierForWorker(workerName, cluster, serviceToBundle, warnings) {
   if (!bundleName) {
     warnings.push(
       `lint-bundle-isolation: workerd service "${workerName}" has no ` +
-      `matching bundle in cluster.capnp (no bundle declares ` +
+      `matching bundle in cluster.toml (no bundle declares ` +
       `workerdServiceName = "${workerName}"). Treating as cluster-tier ` +
       `(strict default). If this Worker IS a cluster bundle, add ` +
       `workerdServiceName = "${workerName}" to its entry. If it's an ` +
@@ -336,7 +342,7 @@ function checkInvariant1(workerSvc, tier, services, violations) {
   }
   // Per math-friend gap 4: an external-server-backed service is also a
   // network-reachable upstream. A cluster-tier bundle pointing
-  // globalOutbound at one bypasses Inv 4's wire/external discipline by
+  // globalOutbound at one bypasses Inv 4's connection/external discipline by
   // making ALL unbound fetch() egress reach that target.
   if (isExternalServerService(svc)) {
     violations.push(
@@ -365,7 +371,7 @@ function checkInvariant2(workerSvc, bundleName, credentialAllowList, violations)
         `lint-bundle-isolation: Worker "${workerSvc.name}" has credential ` +
         `binding "${b.name}" but is not mapped to any cluster bundle ` +
         `(no bundle declares workerdServiceName = "${workerSvc.name}"). ` +
-        `Add the bundle to cluster.capnp with holdsCredential = [..., ` +
+        `Add the bundle to cluster.toml with holdsCredential = [..., ` +
         `"${b.name}", ...] OR remove the binding from the workerd config.`,
       );
       continue;
@@ -376,7 +382,7 @@ function checkInvariant2(workerSvc, bundleName, credentialAllowList, violations)
         `"${bundleName}") has binding "${b.name}" but is not on the ` +
         `credential-binding allow-list (allowed: ${allow.join(", ")}) — ` +
         `Inv 2, ADR-0013. To grant this binding, add "${b.name}" to the ` +
-        `bundle's holdsCredential list in cluster.capnp.`,
+        `bundle's holdsCredential list in cluster.toml.`,
       );
     }
   }
@@ -386,7 +392,7 @@ function checkInvariant3(cluster, violations) {
   for (const b of cluster.bundles ?? []) {
     if (!b.tier) {
       violations.push(
-        `lint-bundle-isolation: bundle "${b.name}" in cluster.capnp missing ` +
+        `lint-bundle-isolation: bundle "${b.name}" in cluster.toml missing ` +
         `tier classification — Inv 3, ADR-0011.`,
       );
       continue;
@@ -575,35 +581,90 @@ function checkInvariant6(cluster, violations) {
 }
 
 /**
+ * The names bundles read through connections (ADR-0075 §9): every env row
+ * bound to a connection, with the connection. What a `[[wires]]` row's
+ * `binding` was. The parser holds each such row to a connection its own
+ * bundle declares (`connections.mjs`, `assertEnvBindings`); a row that names
+ * none is a violation here too, rather than a name that grants nothing.
+ *
+ * @returns {Array<{from: string, binding: string, connection: string, to: string[]}>}
+ *   `to` is every bundle the connection targets, in any env, in target order.
+ */
+function connectionBindings(cluster, violations) {
+  const connections = cluster.connections ?? [];
+  const out = [];
+  for (const b of cluster.bundles ?? []) {
+    const ext = b.kind && "external" in b.kind ? b.kind.external : null;
+    for (const row of ext?.env ?? []) {
+      if (!row.connection) continue;
+      const c = connections.find((x) => x.from === b.name && x.name === row.connection);
+      if (!c) {
+        violations.push(
+          `lint-bundle-isolation: bundle "${b.name}" env row "${row.name}" is bound to ` +
+          `connection "${row.connection}", which "${b.name}" does not declare (ADR-0075 §9).`,
+        );
+        continue;
+      }
+      out.push({ from: b.name, binding: row.name, connection: c.name, to: [...new Set((c.targets ?? []).map((t) => t.bundle))] });
+    }
+  }
+  return out;
+}
+
+/** The names `bundleName` reads through a connection, from its env rows. */
+function connectionBindingNames(bindings, bundleName) {
+  return new Set(bindings.filter((x) => x.from === bundleName).map((x) => x.binding));
+}
+
+/** What to declare for a service binding no connection grants. */
+function bindingRemedy(cluster, bundleName, binding, target) {
+  const bundle = (cluster.bundles ?? []).find((b) => b.name === bundleName);
+  if (bundle?.kind && "workerd" in bundle.kind) {
+    return `"${bundleName}" runs in workerd, which holds no connection end (ADR-0069 §3), so ` +
+      `declare an external service named "${target}" in config.capnp, or remove the binding.`;
+  }
+  return `Either declare a [[connections]] row from "${bundleName}" and, under its ` +
+    `[bundles.external], an env row name = "${binding}" bound to it (ADR-0075 §9), ` +
+    `declare an external service named "${target}" in config.capnp, or remove the binding.`;
+}
+
+/**
  * Invariant 7 (ADR-0034 / cloister-ce936e): every `TenantDispatchRow`
- * in a `tenantDispatch` route MUST resolve to a `[[wires]]` entry
- * whose `to` bundle hosts inputs sharing the same `workerdId` as the
- * row's `name`. This is the tenant-dispatch ↔ workerd-alignment
- * invariant — without it, an operator can declare routing to a
- * tenant that has no actual workerd to receive it.
+ * in a `tenantDispatch` route MUST resolve, through an env row of its
+ * `binding`'s name bound to a connection, to the bundles the connection
+ * targets, and each such bundle must host inputs sharing the same
+ * `workerdId` as the row's `name`. This is the tenant-dispatch ↔
+ * workerd-alignment invariant — without it, an operator can declare
+ * routing to a tenant that has no actual workerd to receive it.
  *
  * Per `docs/reference/tenancy-model.md`. The substrate's two tenancy
  * primitives (`InputSpec.tenancy` per-input + `TenantDispatchRow`
  * per-route) compose via this invariant: the row's `binding` resolves
- * a wire to a bundle; that bundle hosts inputs; those inputs declare a
+ * a connection to a bundle; that bundle hosts inputs; those inputs declare a
  * `workerdId` that MUST match the row's `name`.
+ *
+ * A wire's binding was unique across the cluster; an env row's name is
+ * unique only within its bundle. So a binding may resolve to more than one
+ * bundle, and then EVERY one must host the tenant: which env row the
+ * dispatcher reads is not something this rail guesses.
  *
  * Skipped (no-op) when no tenantDispatch route is declared (pre-ADR-0034
  * single-tenant deployments are back-compat by construction).
  */
-function checkInvariant7(cluster, violations) {
+function checkInvariant7(cluster, bindings, violations) {
   const routes = cluster.routes ?? [];
   const tenantDispatchRoutes = routes.filter((r) => r.kind?.tenantDispatch);
   if (tenantDispatchRoutes.length === 0) return; // no-op: single-tenant
 
-  const wires    = cluster.wires ?? [];
   const bundles  = cluster.bundles ?? [];
   const inputs   = cluster.inputs ?? [];
 
-  // Index: binding name → wire.to bundle name
-  const bindingToBundle = new Map();
-  for (const w of wires) {
-    if (w.binding && w.to) bindingToBundle.set(w.binding, w.to);
+  // Index: binding name → every bundle a connection bound to it targets
+  const bindingToBundles = new Map();
+  for (const x of bindings) {
+    const set = bindingToBundles.get(x.binding) ?? new Set();
+    for (const to of x.to) set.add(to);
+    bindingToBundles.set(x.binding, set);
   }
   // Index: bundle name → set of workerdIds hosted (from inputs declaring
   // this bundle as their workerdId resolution target). Per ADR-0030 §A5
@@ -626,17 +687,22 @@ function checkInvariant7(cluster, violations) {
     const tenants = route.kind.tenantDispatch.tenants ?? [];
     for (const row of tenants) {
       if (!row.binding) continue; // operator error caught elsewhere
-      const targetBundle = bindingToBundle.get(row.binding);
-      if (!targetBundle) {
+      const targetBundles = [...(bindingToBundles.get(row.binding) ?? [])];
+      if (targetBundles.length === 0) {
         violations.push(
           `lint-bundle-isolation: tenantDispatch row "${row.name}" ` +
           `(binding=${JSON.stringify(row.binding)}) does not resolve to any ` +
-          `[[wires]] entry — Inv 7, ADR-0034 / cloister-ce936e. Declare a ` +
-          `wire with binding=${JSON.stringify(row.binding)} OR remove the ` +
-          `tenant row.`,
+          `connection — Inv 7, ADR-0034 / cloister-ce936e. Declare an env row ` +
+          `named ${JSON.stringify(row.binding)} bound to a connection to the ` +
+          `tenant's bundle (ADR-0075 §9) OR remove the tenant row.`,
         );
         continue;
       }
+      // Soft check: when no inputs are declared (pre-ADR-0026 cluster.toml),
+      // skip the alignment check — the recipe demonstrates the routing
+      // primitive without requiring a full inputs declaration.
+      if (inputs.length === 0) continue;
+      for (const targetBundle of targetBundles) {
       // Find the set of workerdIds that inputs assign to this bundle.
       // Phase 1 acceptance: if ANY input resolves to targetBundle with
       // workerdId == row.name, the row aligns. Stricter checks (every
@@ -652,10 +718,6 @@ function checkInvariant7(cluster, violations) {
           return wid === row.name;
         },
       );
-      // Soft check: when no inputs are declared (pre-ADR-0026 cluster.toml),
-      // skip the alignment check — the recipe demonstrates the routing
-      // primitive without requiring a full inputs declaration.
-      if (inputs.length === 0) continue;
       if (!aligned) {
         violations.push(
           `lint-bundle-isolation: tenantDispatch row "${row.name}" routes to ` +
@@ -665,6 +727,7 @@ function checkInvariant7(cluster, violations) {
           `workerdId="${row.name}" OR rename the tenant row to match an ` +
           `existing input's workerdId.`,
         );
+      }
       }
     }
   }
@@ -678,10 +741,9 @@ function checkInvariant7(cluster, violations) {
  * route external traffic to them.
  *
  * Stricter sub-check: if a `tenantDispatch` route exists, at least ONE
- * of its tenants' `binding` values SHOULD wire to the perTenant bundle.
- * Phase 1 implements only the existence check; the binding-wires-to-this-
- * bundle correlation is deferred to a future Inv 9 (needs the wire graph
- * walked + per-bundle binding resolution).
+ * of its tenants' `binding` values SHOULD reach the perTenant bundle.
+ * This invariant implements only the existence check; Inv 9 walks the
+ * binding → connection → bundle chain.
  *
  * Per `docs/reference/tenancy-model.md`. The substrate's `perTenant`
  * field (cluster.capnp Bundle.perTenant @8) signals to emit-compose
@@ -713,28 +775,27 @@ function checkInvariant8(cluster, violations) {
 
 /**
  * Invariant 9 (ADR-0034 / cloister-cedcf3 Phase 2 piece 3): each
- * perTenant=true bundle must be the `to` of at least one `[[wires]]`
- * entry whose `binding` appears in a `tenantDispatch` row. Otherwise
- * the perTenant declaration is reachable only via direct in-cluster
- * bindings — external traffic can't dispatch to a per-tenant instance
- * of the bundle.
+ * perTenant=true bundle must be the target of at least one connection
+ * bound to an env row whose name appears as a `tenantDispatch` row's
+ * `binding`. Otherwise the perTenant declaration is reachable only via
+ * direct in-cluster bindings — external traffic can't dispatch to a
+ * per-tenant instance of the bundle.
  *
  * The chain Inv 9 enforces:
  *
- *   tenantDispatch row.binding ──► [[wires]].binding (same name)
- *                                   └─► [[wires]].to == this perTenant bundle's name
+ *   tenantDispatch row.binding ──► an env row of that name, bound to a connection
+ *                                   └─► a target of that connection == this perTenant bundle
  *
  * Without this chain, an operator might declare `perTenant=true` and a
- * tenantDispatch route, but wire their tenantDispatch rows to a
+ * tenantDispatch route, but point their tenantDispatch rows at a
  * DIFFERENT bundle. Inv 8 catches the no-route case; Inv 9 catches the
  * wrong-route case.
  *
  * Skipped (no-op) when there are no perTenant bundles OR no
  * tenantDispatch routes (Inv 8 covers those edges).
  */
-function checkInvariant9(cluster, violations) {
+function checkInvariant9(cluster, bindings, violations) {
   const bundles    = cluster.bundles ?? [];
-  const wires      = cluster.wires ?? [];
   const routes     = cluster.routes ?? [];
   const perTenantBundles = bundles.filter((b) => b.perTenant === true);
   const tenantDispatchRoutes = routes.filter((r) => r.kind?.tenantDispatch);
@@ -752,69 +813,63 @@ function checkInvariant9(cluster, violations) {
     }
   }
 
-  // For each perTenant bundle, find at least one wire whose `to` matches
-  // AND whose `binding` is in dispatchedBindings.
+  // For each perTenant bundle, find at least one connection that targets
+  // it AND is bound to an env row named in dispatchedBindings.
   for (const b of perTenantBundles) {
-    const incomingWires = wires.filter((w) => w.to === b.name);
-    const matchingWire  = incomingWires.find((w) => dispatchedBindings.has(w.binding));
-    if (!matchingWire) {
+    const incoming = bindings.filter((x) => x.to.includes(b.name));
+    const matching = incoming.find((x) => dispatchedBindings.has(x.binding));
+    if (!matching) {
       const tenantBindingsList = Array.from(dispatchedBindings).sort().join(", ");
-      const incomingBindingsList = incomingWires.map((w) => w.binding).sort().join(", ") || "(none)";
+      const incomingBindingsList = incoming.map((x) => x.binding).sort().join(", ") || "(none)";
       violations.push(
-        `lint-bundle-isolation: perTenant=true bundle "${b.name}" has no [[wires]] ` +
-        `entry whose binding is referenced by any tenantDispatch row — Inv 9, ADR-0034 / cloister-cedcf3. ` +
-        `tenantDispatch bindings: [${tenantBindingsList}]; incoming wire bindings on this bundle: [${incomingBindingsList}]. ` +
-        `Either point a tenantDispatch row's binding at one of the incoming wires, or add a wire ` +
-        `to this bundle with binding matching a tenantDispatch row.`,
+        `lint-bundle-isolation: perTenant=true bundle "${b.name}" is the target of no connection ` +
+        `bound to an env row named by a tenantDispatch row's binding — Inv 9, ADR-0034 / cloister-cedcf3. ` +
+        `tenantDispatch bindings: [${tenantBindingsList}]; env rows bound to connections to this bundle: [${incomingBindingsList}]. ` +
+        `Either point a tenantDispatch row's binding at one of those env rows, or add a connection ` +
+        `to this bundle and an env row bound to it named as a tenantDispatch row's binding (ADR-0075 §9).`,
       );
     }
   }
 }
 
-function checkInvariant4(workerSvc, tier, bundleName, cluster, services, violations) {
+function checkInvariant4(workerSvc, tier, bundleName, cluster, services, bindings, violations) {
   if (tier !== "cluster") return;
   if (!bundleName) return; // already flagged by tier defaulting + Inv 3
-  const wireBindings = new Set(
-    (cluster.wires ?? [])
-      .filter((w) => w.from === bundleName)
-      .map((w) => w.binding),
-  );
+  const connected = connectionBindingNames(bindings, bundleName);
   // External-server-backed bindings (cloister-b65a20). A service binding
   // whose target is a config.capnp service with `external = (...)` lands
-  // entirely inside this workerd config — no cluster wire is required
+  // entirely inside this workerd config — no connection is required
   // because no other bundle is on the other end. Build the allow-set
   // once for every service binding scan below.
   const externalServices = new Set(
     services.filter((s) => s.external).map((s) => s.name),
   );
   for (const b of bindingsOf(workerSvc)) {
-    // Only service bindings need wires — text / DO-namespace / kv bindings
-    // are intra-bundle declarations, not cross-bundle topology.
+    // Only service bindings need connections — text / DO-namespace / kv
+    // bindings are intra-bundle declarations, not cross-bundle topology.
     if (!b.service) continue;
-    if (wireBindings.has(b.name)) continue;                // (a) wired
+    if (connected.has(b.name)) continue;                   // (a) connected
     const target = typeof b.service === "string" ? b.service : b.service.name;
     if (externalServices.has(target)) continue;            // (b) external
     violations.push(
       `lint-bundle-isolation: Worker "${workerSvc.name}" (cluster-tier ` +
       `bundle "${bundleName}") has service binding "${b.name}" (→ "${target}") ` +
-      `but no matching wire in cluster.capnp AND no \`external\` service ` +
-      `entry in config.capnp — orphan binding (Inv 4, ADR-0013). ` +
-      `Either add a wire from "${bundleName}" with binding="${b.name}", ` +
-      `declare an external service named "${target}" in config.capnp, ` +
-      `or remove the binding.`,
+      `but "${bundleName}" has no env row of that name bound to a connection AND ` +
+      `config.capnp has no \`external\` service entry for it — orphan binding ` +
+      `(Inv 4, ADR-0013). ${bindingRemedy(cluster, bundleName, b.name, target)}`,
     );
   }
 }
 
-// Inv 5 — Hypervisor-to-hypervisor service bindings MUST appear in
-// cluster.capnp `wires[]`. Per math-friend ADR-0018 review gap 5.
+// Inv 5 — Hypervisor-to-hypervisor service bindings MUST be env rows bound
+// to connections (ADR-0075 §9). Per math-friend ADR-0018 review gap 5.
 //
 // The check: for a hypervisor-tier Worker, every service binding whose
 // target maps to ANOTHER hypervisor-tier bundle (via workerdServiceName
-// or a `service` entry whose name matches a bundle) must have a
-// corresponding wire entry. External-server-backed bindings still get
-// the (b) carve-out — those don't address a bundle.
-function checkInvariant5(workerSvc, tier, bundleName, cluster, services, serviceToBundle, violations) {
+// or a `service` entry whose name matches a bundle) must be an env row of
+// the Worker's bundle bound to a connection. External-server-backed
+// bindings still get the (b) carve-out — those don't address a bundle.
+function checkInvariant5(workerSvc, tier, bundleName, cluster, services, serviceToBundle, bindings, violations) {
   if (tier !== "hypervisor") return;
   if (!bundleName) return;
   const externalServices = new Set(
@@ -824,11 +879,7 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
   const hypervisorBundles = new Set(
     (cluster.bundles ?? []).filter((b) => b.tier === "hypervisor").map((b) => b.name),
   );
-  const wireBindings = new Set(
-    (cluster.wires ?? [])
-      .filter((w) => w.from === bundleName)
-      .map((w) => w.binding),
-  );
+  const connected = connectionBindingNames(bindings, bundleName);
   for (const b of bindingsOf(workerSvc)) {
     if (!b.service) continue;
     const target = typeof b.service === "string" ? b.service : b.service.name;
@@ -842,17 +893,16 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
     const mappedBundle = serviceToBundle[target];
     const targetBundle = mappedBundle ?? target;
     if (!hypervisorBundles.has(targetBundle)) continue;
-    // Self-binding (hypervisor bundle binding to itself) — no wire
+    // Self-binding (hypervisor bundle binding to itself) — no connection
     // required; intra-bundle plumbing.
     if (targetBundle === bundleName) continue;
-    if (wireBindings.has(b.name)) continue;       // wired ✓
+    if (connected.has(b.name)) continue;          // connected ✓
     violations.push(
       `lint-bundle-isolation: hypervisor-tier bundle "${bundleName}" has ` +
       `service binding "${b.name}" (→ hypervisor "${targetBundle}") but no ` +
-      `matching wire in cluster.capnp — Inv 5, ADR-0018 review gap 5. ` +
-      `Inter-hypervisor topology must be on the wire diagram even when ` +
-      `both ends are hypervisor-tier. Add a wire from "${bundleName}" to ` +
-      `"${targetBundle}" with binding="${b.name}".`,
+      `env row of that name bound to a connection — Inv 5, ADR-0018 review gap 5. ` +
+      `Inter-hypervisor topology must be in the declared graph even when ` +
+      `both ends are hypervisor-tier. ${bindingRemedy(cluster, bundleName, b.name, targetBundle)}`,
     );
   }
 }
@@ -1128,7 +1178,7 @@ function checkInvariant11(cluster, violations) {
  * Object — but until this rail, nothing checked that a binding naming a DO
  * class actually had that class declared anywhere. Grep for `durableObject`
  * in this file used to return nothing; the chain `tenantDispatch
- * row.binding → wire → bundle ← input.workerdId` (Inv 6-9) was enforced,
+ * row.binding → connection → bundle ← input.workerdId` (Inv 6-9) was enforced,
  * but the parallel chain `bundle DO binding → durableObjectNamespaces
  * entry` was not. A binding whose class isn't declared resolves at
  * config-eval time (capnp doesn't cross-check this) but fails — or
@@ -1324,14 +1374,15 @@ try {
 
 checkInvariant3(cluster, violations);
 checkInvariant6(cluster, violations);
-checkInvariant7(cluster, violations);
+const bindings = connectionBindings(cluster, violations);
+checkInvariant7(cluster, bindings, violations);
 checkInvariant8(cluster, violations);
-checkInvariant9(cluster, violations);
+checkInvariant9(cluster, bindings, violations);
 const oci = loadOci(warnings);
 checkInvariant10(cluster, oci.byInput, warnings, oci.byBundle);
 /**
- * Inv 14 (cloister-d8e8fb) — a bundle's tier / kind / wire fact must AGREE with
- * what the producing input declares about it.
+ * Inv 14 (cloister-d8e8fb) — a bundle's tier, kind, httpPort and ipcSocket must
+ * AGREE with what the producing input declares about it.
  *
  * cluster.toml restates these by hand for notme's two bundles, and until now
  * nothing checked them. That is the exact shape cloister-cb735c measured for
@@ -1428,8 +1479,8 @@ for (const wsvc of workersIn(config)) {
   const { tier, bundleName } = tierForWorker(wsvc.name, cluster, serviceToBundle, warnings);
   checkInvariant1(wsvc, tier, services, violations);
   checkInvariant2(wsvc, bundleName, credentialAllowList, violations);
-  checkInvariant4(wsvc, tier, bundleName, cluster, services, violations);
-  checkInvariant5(wsvc, tier, bundleName, cluster, services, serviceToBundle, violations);
+  checkInvariant4(wsvc, tier, bundleName, cluster, services, bindings, violations);
+  checkInvariant5(wsvc, tier, bundleName, cluster, services, serviceToBundle, bindings, violations);
   checkInvariant12(wsvc, bundleName, config, violations);
 }
 

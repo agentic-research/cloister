@@ -49,9 +49,9 @@ const DEFAULT_CLUSTER_TS = resolve(REPO_ROOT, "src/generated/cluster.ts");
  * Convert a validated Cluster JS object into canonical TOML.
  *
  * Canonicalization rules (per ADR-0025 §Canonicalization):
- *   - top-level keys: metadata, bundles, wires, storage (declaration order)
+ *   - top-level keys: metadata, bundles, inputs, …, storage (declaration order)
  *   - inside a single table: alphabetical by key
- *   - arrays-of-tables ([[bundles]], [[wires]]): preserve declaration order
+ *   - arrays-of-tables ([[bundles]], [[connections]]): preserve declaration order
  *   - discriminated unions: kind = "<variant>" + [parent.<variant>] subtable;
  *     void variants emit just the kind tag (no subtable)
  *
@@ -73,7 +73,7 @@ export function clusterToToml(cluster) {
 
 /**
  * Build the canonical-form JS object. Top-level keys land in
- * declaration order (metadata → bundles → wires → storage). Every
+ * declaration order (metadata → bundles → … → storage). Every
  * table-shaped value has its keys sorted alphabetically before
  * stringification.
  */
@@ -83,9 +83,18 @@ function canonicalizeCluster(c) {
   // identity first, composition second, durable-state last.
   if (c.metadata) out.metadata = sortKeys(c.metadata);
   out.bundles = (c.bundles ?? []).map(canonicalizeBundle);
-  out.wires = (c.wires ?? []).map(canonicalizeWire);
+  // A wire is a connection (ADR-0075 §9), and the parser refuses a
+  // `[[wires]]` row. A cluster that still carries one is refused here too,
+  // rather than written to a file that cannot be read back or written
+  // without it, which would drop the edge.
+  if ((c.wires ?? []).length > 0) {
+    throw new Error(
+      `clusterToToml: the cluster carries ${c.wires.length} wire(s), which are retired: ` +
+        `write each as a [[connections]] row and an env row on its source bound to it (ADR-0075 §9)`,
+    );
+  }
   // ADR-0026 / cloister-cf7a3b Phase 1a — inputs land BEFORE storage in
-  // the declaration order: identity → composition (bundles + wires) →
+  // the declaration order: identity → composition (bundles) →
   // external inputs (tools / skills / agent defs) → durable state.
   // Emitted as a TOML table keyed by `name` (`[inputs.<name>]` blocks)
   // which is the operator-friendly form. Omitted entirely if empty so
@@ -527,30 +536,6 @@ function canonicalizeKindPayload(p) {
 }
 
 /**
- * Flatten the zod-nested `transport: { uds: null }` into the TOML
- * void-variant shape `transport = "uds"`. Sorts all keys.
- */
-function canonicalizeWire(w) {
-  const { transport, ...scalars } = w;
-  const flat = { ...scalars };
-
-  if (transport && typeof transport === "object" && !Array.isArray(transport)) {
-    const tag = pickUnionTag(transport, "Wire.transport");
-    flat.transport = tag;
-    // All transport variants today are Void — no payload. Future
-    // non-void variants would mirror the kind-payload pattern above.
-  } else if (typeof transport === "string") {
-    flat.transport = transport;
-  } else {
-    throw new Error(
-      `Wire (binding=${JSON.stringify(w.binding)}): transport union is malformed ` +
-        `(expected { <variant>: null } or "<variant>", got ${JSON.stringify(transport)})`,
-    );
-  }
-  return sortKeys(flat);
-}
-
-/**
  * Flatten one Route's discriminated union into the TOML-flat shape.
  * Per cloister-345ad1 / ADR-0031 Phase 2.
  *
@@ -564,7 +549,7 @@ function canonicalizeWire(w) {
  * Backend.kind union that also gets flattened.
  *
  * Void variants emit just the discriminator string with NO sibling
- * payload table (mirrors the Wire.transport pattern). Payload
+ * payload table. Payload
  * variants emit `kind = "<variant>"` + a sibling table; the table's
  * keys are sorted alphabetically.
  */

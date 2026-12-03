@@ -19,7 +19,7 @@ fails if a tenant declared in either file lacks a matching page here.
 | [rsry-mcp](rsry-mcp.md) | cluster | `mcpProxy` (Service binding `ROSARY_BUNDLE`) | `rsry_` | ~35 `rsry_*` tools — `rsry_bead_create`, `rsry_bead_search`, `rsry_status`, `rsry_dispatch`, … (full list in `cluster.toml`) |
 | [mache-mcp](mache-mcp.md) | cluster | `mcpProxy` (Service binding `MACHE_MCP`) | `mache_` | `mache_*` — derived from upstream (ADR-0006) |
 | [identity-bridge](identity-bridge.md) | hypervisor | `wellKnownIdentityBridge` | *(non-MCP)* | `/.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/webfinger`, `/.well-known/nostr.json`, `/oauth/token` |
-| [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | Reached only by the `COMPANION` wire from cloister-router — no public path. Holds the bridge cert; every outbound call and every UDS dial transits it. |
+| [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | Reached only by the `COMPANION` connection from cloister-router — no public path. Holds the bridge cert; every outbound call and every UDS dial transits it. |
 
 `lsp_*` tools (`lsp_hover`, `lsp_defs`, `lsp_refs`, `lsp_symbols`,
 `lsp_diagnostics`) plus the `reparse` / `enrich` / `status` lifecycle
@@ -31,7 +31,7 @@ service binding. So they're real and live, but not first-class tenants
 — see the generated `[generated_backends]` block in
 `cluster.lock.toml` for the canonical list.
 
-Tier comes from [`cluster.capnp`](../../cluster.capnp) per ADR-0011's
+Tier comes from each bundle's `tier` in [`cluster.toml`](../../cluster.toml) per ADR-0011's
 three-criterion test. Backend kind comes from the `kind :union` variant
 on `Backend` in [`manifest/cloister.capnp`](../../manifest/cloister.capnp) —
 the five variants + per-kind purpose are documented in
@@ -57,7 +57,8 @@ something a deployer can swap out:
 1. Declare it in [`cloister.capnp`](../../cloister.capnp) (`routes[].mcp.backends[]`
    for an MCP tenant; a new `Route.kind` variant for a non-MCP one).
 2. If it's a sibling process, declare it in
-   [`cluster.capnp`](../../cluster.capnp) and regenerate
+   [`cluster.toml`](../../cluster.toml), with a `[[connections]]` row
+   from each bundle that calls it, and regenerate
    `cluster.compose.yaml` via `task cluster:emit`.
 3. Create `docs/tenants/<name>.md` here. The drift lint matches the
    backend name (or compose service name) to the doc filename — see

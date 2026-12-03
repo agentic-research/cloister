@@ -40,10 +40,10 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { tsImport } from "tsx/esm/api";
 import { ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
-import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, httpEdgeOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
-import { assertWiresRun, composeView } from "./compose-placement.mjs";
-import { STRENGTHS, envSource } from "./connections.mjs";
-import { bindPath, bundleServices, connectionSocketExposure, dialPath, socketMountsFor, socketPlan, tenantInstances } from "./socket-dirs.mjs";
+import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
+import { composeView } from "./compose-placement.mjs";
+import { STRENGTHS, envSource, tenantInstances } from "./connections.mjs";
+import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 
@@ -133,14 +133,18 @@ export function resolveTenancy(cluster) {
  * network, or no mounted socket directory, behind it.
  */
 function assertConnectionsLowered(netPlan, udsPlan, view, services) {
-  for (const edge of netPlan.edges.filter((e) => e.declaredAs === "connection")) {
+  for (const edge of netPlan.edges) {
     const where = `emit-compose: connection "${edge.connection}" (${edge.from} → ${edge.to}) for env "${view.env}"`;
     if (edge.kind === "unjoined") {
       const gone = view.skipped.find((s) => s.name === edge.missing);
+      const broker = "An edge across two placements needs a broker that nothing lowers yet";
+      if (!gone) throw new Error(`${where} has an end compose does not run: "${edge.missing}" runs inside the gateway and has no container. ${broker}`);
+      // With no placement for this env the fix is a row. Placed as another
+      // kind, the edge crosses two placements, and the row is one of two fixes.
       throw new Error(
-        `${where} has an end compose does not run: "${edge.missing}" is not a service here` +
-          (gone ? ` because ${gone.reason}` : ": it runs inside the gateway and has no container") +
-          `. An edge across two placements needs a broker that nothing lowers yet`,
+        `${where} has an end compose does not run: "${edge.missing}" is not a service here because ${gone.reason}. ` +
+          `Add \`[[bundles.placements]] env = "${view.env}", kind = "compose"\` to "${edge.missing}"` +
+          (gone.kind === null ? "" : `, or remove the connection's target in env "${view.env}": ${broker.charAt(0).toLowerCase()}${broker.slice(1)}`),
       );
     }
     if (edge.kind === "unaddressed") throw new Error(`${where} cannot be addressed: ${edge.reason}`);
@@ -152,11 +156,18 @@ function assertConnectionsLowered(netPlan, udsPlan, view, services) {
       if (edge.minStrength === "" || STRENGTHS.indexOf("none") >= STRENGTHS.indexOf(edge.minStrength)) continue;
       if (reach.bound.length === 0) throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. Nothing binds ${edge.path}, so the edge's strength is "none"`);
       if (reach.undeclared.length) {
-        throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. ${reach.undeclared.map((s) => `"${s}"`).join(" and ")} also ${reach.undeclared.length === 1 ? "mounts" : "mount"} ${reach.dir}, with no wire or connection to ${edge.path}, which makes the edge's strength "none". A directory of its own would hold it`);
+        throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. ${reach.undeclared.map((s) => `"${s}"`).join(" and ")} also ${reach.undeclared.length === 1 ? "mounts" : "mount"} ${reach.dir}, with no connection to ${edge.path}, which makes the edge's strength "none". A directory of its own would hold it`);
       }
       continue;
     }
     if (edge.minStrength === "") continue;
+    // Inside its caller's namespace the target is reached at 127.0.0.1, and
+    // who else can reach it is the address it listens on, which compose does
+    // not constrain (ADR-0075 §8).
+    if (edge.kind === "namespace") {
+      if (STRENGTHS.indexOf("none") >= STRENGTHS.indexOf(edge.minStrength)) continue;
+      throw new Error(`${where}: minStrength "${edge.minStrength}" is not met. "${edge.to}" runs inside "${edge.from}"'s network namespace, and who else reaches it depends on the address it listens on, which compose does not constrain, so the edge's strength is "none"`);
+    }
     const { undeclared, network } = networkExposure(edge, netPlan, services);
     const strength = undeclared.length ? "none" : "capability";
     if (STRENGTHS.indexOf(strength) < STRENGTHS.indexOf(edge.minStrength)) {
@@ -178,7 +189,6 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // env. Everything below reads this view, not the cluster as declared, so a
   // bundle that is not run is not mounted, attached, or handed an address.
   const view = composeView(declared, opts.env);
-  assertWiresRun(view);
   const cluster = view.cluster;
   const ociByBundle = opts.ociByBundle ?? new Map();
   const warn = opts.warn ?? console.warn;
@@ -202,12 +212,21 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     );
   }
 
+  // One volume per socket directory, mounted only into the bundles that bind
+  // in it or have a connection to one that does (ADR-0075 §5, §11).
+  const udsPlan = socketPlan(cluster, view.env);
+  // One network per pair of bundles a connection joins, holding its two ends
+  // and no one else; no service is left on compose's shared `default`
+  // (ADR-0075 §6, §7).
+  const netPlan = networkPlan(cluster, view.env);
+  assertConnectionsLowered(netPlan, udsPlan, view, bundleServices(cluster, view.env));
+
   const lines = [];
   lines.push(`# AUTO-GENERATED by cloister cluster generate. Do NOT edit by hand.`);
   lines.push(`# Regenerate via \`cloister cluster generate\` after editing cluster.toml.`);
   lines.push(`#`);
   lines.push(`# Cluster: ${cluster.metadata.name} v${cluster.metadata.version}`);
-  lines.push(`# ${cluster.bundles.length} bundle(s), ${cluster.wires.length} wire(s)`);
+  lines.push(`# ${cluster.bundles.length} bundle(s), ${netPlan.edges.length} connection(s) for env "${view.env}"`);
   if ((cluster.inputs ?? []).length > 0) {
     lines.push(`# ${cluster.inputs.length} input(s); tenancy resolved per ADR-0030 §A5`);
   }
@@ -231,13 +250,6 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // the YAML must declare each one. Set keeps emission deterministic
   // (insertion order) without duplicates.
   const perTenantDoVolumes = new Set();
-  // One volume per socket directory, mounted only into the bundles that
-  // bind in it or have a wire to one that does (ADR-0075 §4.1).
-  const udsPlan = socketPlan(cluster, view.env);
-  // One network per wire carried over HTTP, joining its two ends and no
-  // one else; no service is left on compose's shared `default` (ADR-0075 §6).
-  const netPlan = networkPlan(cluster, view.env);
-  assertConnectionsLowered(netPlan, udsPlan, view, bundleServices(cluster));
 
   for (const b of cluster.bundles) {
     if (!("external" in b.kind)) {
@@ -249,7 +261,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     // tenantDispatch row (cedcf3 Phase 2 piece 2). If the chain
     // resolves to zero rows (shouldn't — lint Inv 8 + Inv 9 catch
     // that), fall back to single-emission.
-    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster) : [];
+    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, view.env) : [];
     if (tenants.length > 0) {
       for (const tenant of tenants) {
         emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins);
@@ -355,9 +367,9 @@ function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, 
  * declares it). The bundle's socket directory is still mounted so
  * the router can reach each tenant's per-tenant UDS path.
  *
- * Source-side wires targeting this bundle get their env vars rewritten
- * by `perTenantSocketForWire` when the binding maps to exactly one
- * dispatch row (Phase 3 piece 3).
+ * A connection to a tenant's instance hands its source that tenant's
+ * socket: the tenant whose dispatch row names the connection's env row
+ * (`connectionDial`, ADR-0075 §12).
  *
  * Per cloister-cedcf3 Phase 2 piece 2 + Phase 3 pieces 1, 2, 3.
  */
@@ -429,8 +441,8 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
     for (const a of ext.args) lines.push(`      - ${JSON.stringify(a)}`);
   }
 
-  // A container is on the networks of its own wires and no others. One
-  // that joins another's namespace is on that one's networks instead.
+  // A container is on the networks of its own connections and no others.
+  // One that joins another's namespace is on that one's networks instead.
   const nsHost = netPlan.hosts.get(b.name) ?? "";
   if (nsHost) {
     lines.push(`    network_mode: ${yamlStr(`service:${nsHost}`)}`);
@@ -441,13 +453,13 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
 
   // A port reaches the host only if the bundle declares it with
   // `expose = "edge"` (ADR-0069 §2: the one value that means "also from
-  // outside"). `httpPort` alone is where a wire reaches the bundle and says
-  // nothing about the host, so it is not published, and the file says so.
+  // outside"). `httpPort` alone says where the bundle listens and nothing
+  // about the host, so it is not published, and the file says so.
   //
   // Published on the host's loopback only, as `cluster up` does for an
   // `edge` port. A port published on every interface is reachable from
   // EVERY container through the host's address, whatever network that
-  // container is on, which would undo the per-wire networks above. An
+  // container is on, which would undo the per-connection networks above. An
   // operator who wants the port on the LAN says so in a compose overlay.
   const edge = edgePortsOf(b);
   if (edge.length > 0 && nsHost) {
@@ -461,7 +473,11 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
     lines.push(`    # not published: ${edge.map((p) => p.port).join(", ")} — one host port cannot serve every tenant's instance`);
   }
   if (ext.httpPort > 0 && !nsHost && !edge.some((p) => p.port === ext.httpPort)) {
-    lines.push(`    # not published: httpPort ${ext.httpPort} is reached through this bundle's wires only. A [[bundles.ports]] row for it with expose = "edge" publishes it on ${PUBLISH_ADDRESS}`);
+    // The bundle's own port row for this listener, when it declares one.
+    const row = (b.ports ?? []).find((p) => (p.socket ?? "") === "" && p.port === ext.httpPort);
+    lines.push(row
+      ? `    # not published: port "${row.name}" (${ext.httpPort}) is exposed "${row.expose || "none"}", so it is reached through the connections to this bundle only. expose = "edge" publishes it on ${PUBLISH_ADDRESS}`
+      : `    # not published: httpPort ${ext.httpPort} is reached through the connections to this bundle only. A [[bundles.ports]] row for it with expose = "edge" publishes it on ${PUBLISH_ADDRESS}`);
   }
 
   const mounts = socketMountsFor(serviceName, udsPlan).map((d) => `${d.volume}:${d.dir}`);
@@ -495,30 +511,14 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
   }
 
   const envVars = [];
-  for (const w of cluster.wires) {
-    if (w.from !== b.name) continue;
-    const target = cluster.bundles.find((x) => x.name === w.to);
-    if (target && "external" in target.kind && target.kind.external.ipcSocket) {
-      // The path comes from the socket plan, the same one the volumes are
-      // mounted from: the tenant's own socket when this wire's binding maps
-      // to exactly one dispatch row, else the bundle's declared ipcSocket
-      // (a binding several tenants share is the operator's dispatch shape,
-      // not ours to second-guess).
-      envVars.push(`${w.binding}=${dialPath(w, udsPlan)}`);
-    } else {
-      // Over HTTP: the address is the one the network plan carries it at.
-      const http = httpEdgeOf(w, netPlan);
-      if (http) envVars.push(`${w.binding}=${http.address}`);
-    }
-  }
   if (tenant) {
     envVars.push(`TENANT_ID=${tenant.name}`);
     envVars.push(`TENANT_MODE=${tenant.mode}`);
     envVars.push(`TENANT_MATCH_VALUE=${tenant.matchValue}`);
     // TENANT_SOCKET tells this per-tenant container where to bind its
     // UDS: a directory of the tenant's own, mounted into this container
-    // and into the bundles whose wire reaches this tenant, and into no
-    // other tenant's container (ADR-0075 §5).
+    // and into the bundles whose connection reaches this tenant, and into no
+    // other tenant's container (ADR-0075 §5, §12).
     const ownSocket = bindPath(serviceName, udsPlan);
     if (ownSocket) envVars.push(`TENANT_SOCKET=${ownSocket}`);
   }

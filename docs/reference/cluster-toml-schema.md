@@ -120,7 +120,7 @@ on the whole bundle.
   them.** A description is a `$Traits.doc("...")` annotation on a struct or
   field in `cluster.capnp`. LLO's generator turns it into `description`, which
   is what an editor shows on hover. The cluster, bundles, ports, placements,
-  connections, confinement, wires, storage and the main input fields have
+  connections, confinement, storage and the main input fields have
   one. Routes, the gateway, harness targets, tenancy and edges do not yet.
   The `#` comments in `cluster.capnp` reach no generated file
   (`ley-line-open-d554a0`), so a description has to be written as an

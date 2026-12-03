@@ -83,7 +83,7 @@ func (u *WireTransportUnion) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-// A service binding from one bundle to another.
+// Retired: a wire is written as a connection (ADR-0075 §9).
 type Wire struct {
 	// The source bundle.
 	From string `json:"from"`
@@ -289,7 +289,7 @@ type Cluster struct {
 	Metadata ClusterMetadata `json:"metadata"`
 	// The processes that make up the cluster.
 	Bundles []Bundle `json:"bundles"`
-	// Service bindings between bundles: one bundle reaches another through a named binding.
+	// Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write.
 	Wires []Wire `json:"wires"`
 	// Where durable state is mounted.
 	Storage StoragePolicy `json:"storage"`

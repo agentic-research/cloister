@@ -9,7 +9,7 @@
 # into a typed TS module which the deployment emitters consume — no
 # runtime parsing.
 #
-# This is the "Helm chart" of a cloister deployment: bundles + wires +
+# This is the "Helm chart" of a cloister deployment: bundles + connections +
 # storage policy. Emitters that consume it include:
 #
 #   cli/lib/cluster/emit-compose.mjs        → docker-compose.yaml (nerdctl/podman/compose)
@@ -50,7 +50,11 @@ using Traits = import "_traits.capnp";
 struct Cluster $Traits.doc("A cloister cluster: its bundles, how they connect, and the gateway in front of them.") {
   metadata @0 :ClusterMetadata $Traits.doc("The cluster's name and version.");
   bundles  @1 :List(Bundle) $Traits.doc("The processes that make up the cluster.");
-  wires    @2 :List(Wire) $Traits.doc("Service bindings between bundles: one bundle reaches another through a named binding.");
+  # Retired by ADR-0075 §9: every edge is a `connections` row, and the name a
+  # wire's source read is an env row bound to one. The parser refuses a
+  # `[[wires]]` row and names the connection to write. The field keeps its
+  # ordinal (ADR-0004) and is always empty.
+  wires    @2 :List(Wire) $Traits.doc("Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write.");
   storage  @3 :StoragePolicy $Traits.doc("Where durable state is mounted.");
   # Per ADR-0026 / cloister-cf7a3b Phase 1a — composable inputs
   # (tools / skills / agent defs / bundles). Operator names the input
@@ -340,8 +344,8 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # on. It is how a gateway image that dials its backends at loopback is run
   # under compose. `compose` only. It names an external bundle placed
   # `compose` in the same env that does not itself join another's namespace.
-  # A wire that touches the host is not held: the bundle named here can reach
-  # what the host can. Append-only ordinal per ADR-0004.
+  # A connection that touches the host is not held: the bundle named here can
+  # reach what the host can. Append-only ordinal per ADR-0004.
   sharesNetworkOf @5 :Text $Traits.doc("The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own.");
 }
 
@@ -441,11 +445,11 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, outside the
   image @0 :Text $Traits.doc("The OCI image reference.");
 
   # UDS socket path the bundle listens on for capnp ToolCall traffic.
-  # Bundles MUST share a volume mount that includes this path so wires
-  # can reach across container boundaries. Convention: /run/cloister-uds/<bundle>/.
+  # A connection reaches it through the port row the bundle declares at this
+  # path (ADR-0075 §9, §11). Convention: /run/cloister-uds/<bundle>/.
   # Under compose the directory is the grant: it is mounted only into this
-  # bundle and the bundles wired to it, so a directory of the bundle's own
-  # is what holds the socket (ADR-0075 §5).
+  # bundle and the bundles with a connection to it, so a directory of the
+  # bundle's own is what holds the socket (ADR-0075 §5).
   ipcSocket @1 :Text $Traits.doc("The unix socket path the bundle listens on for tool calls.");      # e.g. "/run/cloister-uds/mache/mache.sock"
 
   # Optional TCP port — for bundles that ALSO want to be reachable over
@@ -593,27 +597,26 @@ struct ConfinementPort $Traits.doc("The listener the bundle may bind.") {
   address @1 :Text $Traits.doc("The address to bind. Empty means 127.0.0.1.");
 }
 
-# ── Wire: service-binding relationship between bundles ────────────────────
+# ── Wire: retired (ADR-0075 §9) ─────────────────────────────────────────────
 #
-# A wire declares "bundle A talks to bundle B via env var BINDING". The
-# emitters use this to:
-#   - inject env var BINDING into A's container, set to B's ipcSocket
-#     path (for external bundles) or workerd service-binding name (for
-#     workerd bundles)
-#   - ensure A and B share the volume mount holding the UDS file
-#   - validate the wire at compile time: `from`/`to` must reference
-#     declared bundles
+# A wire said "bundle A reaches bundle B through the name BINDING". That is a
+# connection whose source sits above its target, and two declarations of one
+# edge are two places for it to drift, so a wire is written as a connection:
 #
-# Wires are directional. Bidirectional comms = two wires.
-struct Wire $Traits.doc("A service binding from one bundle to another.") {
+#   - BINDING is an env row on A, `{ name = BINDING, connection = <name> }`;
+#   - B is the port B declares at its ipcSocket path or its httpPort number;
+#   - the transport is derived from where A and B run, never declared.
+#
+# The parser refuses a `[[wires]]` row and prints the connection to write.
+# The struct and the Cluster field keep their ordinals, per ADR-0004: a
+# consumer built against an older schema still parses, and finds no wires.
+struct Wire $Traits.doc("Retired: a wire is written as a connection (ADR-0075 §9).") {
   from    @0 :Text $Traits.doc("The source bundle.");        # source bundle name
   to      @1 :Text $Traits.doc("The target bundle.");        # target bundle name
   binding @2 :Text $Traits.doc("The binding name the source uses to reach the target.");        # env var name on `from`'s container
 
-  # Transport kind. Intra-cluster is plain capnp over UDS (per ADR-0005
-  # amendment 2026-04-30: no AEAD inside the trust boundary). The
-  # leylineNet variant is reserved for cross-cluster wires that need
-  # signed-capnp + AEAD; not used in Phase 1 cluster-in-a-pod.
+  # What a wire declared as its transport. A connection's carrier is derived
+  # from where its two ends run (ADR-0075 §9), so nothing reads this.
   transport :union {
     uds        @3 :Void;   # capnp ToolCall over UDS (default, intra-cluster)
     leylineNet @4 :Void;   # signed capnp + AEAD (cross-cluster; future)
@@ -806,7 +809,7 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
 # data-backend input adds a transport variant and a vaultSlice with no schema
 # break and no connection string.
 struct Connection {
-  # Transport kind. Mirrors the Wire.transport idiom above.
+  # Transport kind: a union of Void variants, the variant is the statement.
   #
   # `uds` is the point of this ADR: a same-host MCP server needs NO listening
   # TCP port at all, so its exposure is scoped by filesystem permissions rather

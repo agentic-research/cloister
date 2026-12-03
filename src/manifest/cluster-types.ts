@@ -19,6 +19,7 @@
 export interface Cluster {
   metadata: ClusterMetadata;
   bundles:  readonly Bundle[];
+  /** Retired (ADR-0075 §9): always empty. Every edge is a `connections` row. */
   wires:    readonly Wire[];
   storage:  StoragePolicy;
   /**
@@ -498,11 +499,12 @@ export interface ExternalBundle {
   /** OCI image ref, e.g. "cloister:0.1.0". */
   image:     string;
   /**
-   * UDS socket path the bundle listens on for capnp ToolCall traffic.
-   * Convention: `/run/cloister-uds/<bundle>/<bundle>.sock`. Under compose
-   * the directory is the grant: it is mounted only into this bundle and the
-   * bundles wired to it, so a directory of its own is what holds the socket
-   * (ADR-0075 §5).
+   * UDS socket path the bundle listens on for capnp ToolCall traffic. A
+   * connection reaches it through the port row declared at this path
+   * (ADR-0075 §9, §11). Convention: `/run/cloister-uds/<bundle>/<bundle>.sock`.
+   * Under compose the directory is the grant: it is mounted only into this
+   * bundle and the bundles with a connection to it, so a directory of its own
+   * is what holds the socket (ADR-0075 §5).
    */
   ipcSocket: string;
   /**
@@ -559,21 +561,21 @@ export interface EnvVar {
 }
 
 /**
- * Service-binding relationship: bundle `from` reaches bundle `to`
- * through env var `binding`. The emitters inject the env var into
- * `from`'s container and ensure both bundles share the volume mount
- * holding the UDS file.
- *
- * Wires are directional. Bidirectional comms = two wires.
+ * Retired (ADR-0075 §9). A wire said "bundle `from` reaches bundle `to`
+ * through the name `binding`", which is a connection whose source sits above
+ * its target. It is written as one: a `connections` row to the port `to`
+ * serves, and an env row on `from` named `binding` and bound to it. The type
+ * stays because capnp keeps the struct for its ordinal (ADR-0004), and the
+ * parser refuses a `[[wires]]` row.
  */
 export interface Wire {
   /** Source bundle name (must reference a declared `Bundle.name`). */
   from:      string;
   /** Target bundle name (must reference a declared `Bundle.name`). */
   to:        string;
-  /** Env var name on `from`'s container, set to `to`'s ipcSocket. */
+  /** The name `from` read: an env row bound to the connection, now. */
   binding:   string;
-  /** Transport kind. Intra-cluster is UDS; cross-cluster (future) is leylineNet. */
+  /** What a wire declared as its transport. A connection's carrier is derived. */
   transport: WireTransport;
 }
 
@@ -601,8 +603,8 @@ export interface StoragePolicy {
  * `TypeError` with a precise message on any structural error:
  *
  *   - duplicate bundle names
- *   - wire references undeclared bundle (in `from` or `to`)
- *   - empty bundle name / empty wire binding
+ *   - a wire, retired by ADR-0075 §9
+ *   - empty bundle name
  *   - bundle with unknown tier
  *
  * Called by `cli/lib/cluster/toml-to-cluster.mjs` BEFORE writing the TS output;
@@ -634,19 +636,14 @@ export function validateCluster(c: Cluster): void {
     }
   }
 
-  for (const w of c.wires) {
-    if (!w.from || !w.to || !w.binding) {
-      throw new TypeError(`cluster.wires[]: from/to/binding all required (got from=${w.from} to=${w.to} binding=${w.binding})`);
-    }
-    if (!names.has(w.from)) {
-      throw new TypeError(`cluster.wires[]: from "${w.from}" references undeclared bundle`);
-    }
-    if (!names.has(w.to)) {
-      throw new TypeError(`cluster.wires[]: to "${w.to}" references undeclared bundle`);
-    }
-    if (w.from === w.to) {
-      throw new TypeError(`cluster.wires[]: self-wire on "${w.from}" not allowed`);
-    }
+  // A wire is a connection (ADR-0075 §9). The field keeps its capnp ordinal
+  // and is always empty: the parser refuses a `[[wires]]` row and names the
+  // connection to write.
+  if (c.wires.length > 0) {
+    throw new TypeError(
+      `cluster.wires[]: ${c.wires.length} wire(s), which are retired: write each as a ` +
+      `[[connections]] row and an env row on its source bound to it (ADR-0075 §9)`,
+    );
   }
 }
 

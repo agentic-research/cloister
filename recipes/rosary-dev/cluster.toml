@@ -16,6 +16,18 @@ httpPort = 8787
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/router.sock"
 
+[[bundles.external.env]]
+name = "MACHE_BUNDLE"
+connection = "mache-bundle"
+
+[[bundles.external.env]]
+name = "ROSARY_BUNDLE"
+connection = "rosary-bundle"
+
+[[bundles.external.env]]
+name = "NOTME"
+connection = "notme"
+
 [[bundles.ports]]
 name = "mcp"
 port = 8787
@@ -33,6 +45,12 @@ tier = "hypervisor"
 httpPort = 8788
 image = "notme:0.1.0"
 
+[[bundles.ports]]
+name = "http"
+port = 8788
+appProtocol = "art.http"
+expose = "cluster"
+
 [[bundles]]
 description = "Code intelligence — symbol search, definitions, callgraph"
 kind = "external"
@@ -43,6 +61,12 @@ tier = "cluster"
 args = [ "serve", "--http", "localhost:7532" ]
 httpPort = 7532
 image = "mache:0.8.0"
+
+[[bundles.ports]]
+name = "mcp"
+port = 7532
+appProtocol = "art.http"
+expose = "cluster"
 
 [[bundles]]
 description = "Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch"
@@ -55,23 +79,41 @@ args = [ "mcp", "--ipc-socket", "/run/cloister-uds/rosary.sock" ]
 image = "rosary:0.2.0"
 ipcSocket = "/run/cloister-uds/rosary.sock"
 
-[[wires]]
-binding = "MACHE_BUNDLE"
-from = "cloister-router"
-to = "mache"
-transport = "uds"
+[[bundles.ports]]
+name = "mcp"
+socket = "/run/cloister-uds/rosary.sock"
+appProtocol = "art.http"
+expose = "cluster"
 
-[[wires]]
-binding = "ROSARY_BUNDLE"
+[[connections]]
 from = "cloister-router"
-to = "rosary"
-transport = "uds"
+name = "mache-bundle"
+appProtocol = "art.http"
 
-[[wires]]
-binding = "NOTME"
+[[connections.targets]]
+env = "compose"
+bundle = "mache"
+port = "mcp"
+
+[[connections]]
 from = "cloister-router"
-to = "notme-identity"
-transport = "uds"
+name = "rosary-bundle"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "rosary"
+port = "mcp"
+
+[[connections]]
+from = "cloister-router"
+name = "notme"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "notme-identity"
+port = "http"
 
 [inputs.llo]
 ref = "io.github.org/agentic-research/ley-line-open@main"

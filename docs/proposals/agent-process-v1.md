@@ -143,6 +143,10 @@ A new workerd bundle `agent-runtime` (NOT a separate workerd process — that's 
   transport = "uds"
   ```
 
+  *Since this draft, `[[wires]]` is retired and the parser refuses it. A
+  `workerd` bundle holds no connection end: workerd bundles reach peers
+  through service bindings (ADR-0075 §12).*
+
 - **New DO namespace**: `AgentProcess` — one instance per session. Holds:
   - ACP session state (initialize handshake result, MCP server set, current prompt context)
   - Provider call state (in-flight HTTP, accumulated tokens, tool-call count)

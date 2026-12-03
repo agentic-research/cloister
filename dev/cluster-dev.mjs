@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * cluster-dev — mac-native launcher for `cluster.capnp`. Runs the same
+ * cluster-dev — mac-native launcher for the cluster `cluster.toml` declares. Runs the same
  * bundle topology as `task cluster:up` but without containers. Per
  * cloister-be0607c.
  *
@@ -28,7 +28,7 @@
  * - **cloister-router is launched via `wrangler dev`** — it's a worker,
  *   so we boot it through the same path `task dev` uses. The mache /
  *   rosary / notme bundles are spawned as their native binaries with
- *   the cluster.capnp-declared args.
+ *   the cluster.toml-declared args.
  * - **Missing binaries are surfaced, not fatal** — if `mache` isn't on
  *   PATH, that bundle is skipped with a clear "install: ..." hint.
  *   The router still boots; you just lose the mache_* tools. This
@@ -68,6 +68,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
+import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isSocketPort, normalizeConnections, portsFor } from "../cli/lib/cluster/connections.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 
 const REPO  = process.cwd();
@@ -99,6 +100,27 @@ const mod = await import(pathToFileURL(INPUT_PATH).href);
 const cluster = mod.cluster;
 const { validateCluster } = await import(pathToFileURL(resolve(REPO, "src/manifest/cluster-types.ts")).href);
 validateCluster(cluster);
+const connections = normalizeConnections(cluster.connections ?? []);
+
+/**
+ * The address an env row bound to a connection holds when the bundles run on
+ * this host (ADR-0075 §9): its connection's target in the compose env, the
+ * env `task cluster:up` starts. A port served on a unix socket is the socket,
+ * relocated as every socket here is. A port on a number is on loopback, where
+ * every bundle here listens. A protocol with no URL form is refused, as
+ * emit-compose refuses it.
+ */
+function devAddress(bundle, row) {
+  const where = `cluster-dev: bundle "${bundle.name}" env "${row.name}"`;
+  const c = connections.find((x) => x.from === bundle.name && x.name === row.connection);
+  const target = c?.targets.find((t) => t.env === COMPOSE_ENV);
+  if (!target) throw new Error(`${where} is bound to connection "${row.connection}", which has no target for env "${COMPOSE_ENV}", the one this launcher runs`);
+  const port = portsFor(checkableBundle(cluster.bundles.find((x) => x.name === target.bundle)), COMPOSE_ENV).find((x) => x.name === target.port);
+  if (isSocketPort(port)) return relocateSocket(port.socket);
+  const scheme = URL_SCHEMES[c.appProtocol] ?? "";
+  if (!scheme) throw new Error(`${where}: connection "${row.connection}" speaks "${c.appProtocol}", which has no URL form. Give the row a literal value to run it here (it listens on 127.0.0.1:${port.port})`);
+  return `${scheme}://127.0.0.1:${port.port}${row.path ?? ""}`;
+}
 
 // ── Resolve per-bundle launch plans ───────────────────────────────────────
 //
@@ -106,7 +128,7 @@ validateCluster(cluster);
 //   - cloister-router: workerd via `wrangler dev` (HTTP on httpPort,
 //                       DO storage in DO_DIR)
 //   - notme-identity:  workerd via wrangler too — same shape
-//   - mache:           native `mache` binary, args from cluster.capnp,
+//   - mache:           native `mache` binary, args from cluster.toml,
 //                       UDS socket path injected into the args
 //   - rosary:          native `rsry` binary (binary name differs from
 //                       bundle name; the convention is bundle-name →
@@ -156,9 +178,9 @@ for (const b of cluster.bundles) {
     continue;
   }
 
-  // Build the UDS path: cluster.capnp declares /run/cloister-uds/X.sock
+  // Build the UDS path: cluster.toml declares /run/cloister-uds/X.sock
   // but on mac we relocate to /tmp/cloister-dev/run/X.sock. Rewrite both
-  // the bundle's own ipcSocket AND any wire bindings pointing at it.
+  // the bundle's own ipcSocket AND the env rows of its callers that hold it.
   const localSocket = ext.ipcSocket ? relocateSocket(ext.ipcSocket) : "";
 
   // Translate bundle-declared args by substituting the relocated UDS path,
@@ -175,21 +197,17 @@ for (const b of cluster.bundles) {
     return a;
   });
 
-  // Build env: wire bindings (with relocated sockets), then bundle env.
+  // Build env: an env row bound to a connection holds its target's address
+  // here (a relocated socket, or loopback), and any other row its value.
   const env = {};
-  for (const w of cluster.wires) {
-    if (w.from !== b.name) continue;
-    const target = cluster.bundles.find(x => x.name === w.to);
-    if (!target || !("external" in target.kind)) continue;
-    const t = target.kind.external;
-    if (t.ipcSocket) {
-      env[w.binding] = relocateSocket(t.ipcSocket);
-    } else if (t.httpPort > 0) {
-      // No UDS — use HTTP. Mac dev mode binds to 127.0.0.1.
-      env[w.binding] = `http://127.0.0.1:${t.httpPort}`;
+  for (const e of ext.env) {
+    try {
+      env[e.name] = e.connection ? devAddress(b, e) : e.value;
+    } catch (error) {
+      console.error(error.message);
+      process.exit(1);
     }
   }
-  for (const e of ext.env) env[e.name] = e.value;
 
   // cloister-router special case: wrangler dev needs to know about
   // local DO storage. wrangler.toml handles that in this repo via
@@ -203,7 +221,7 @@ for (const b of cluster.bundles) {
   let resolvedArgs = args;
   let cwd = REPO;
   if (b.name === "cloister-router") {
-    // wrangler dev binds to httpPort (default 8787 from cluster.capnp).
+    // wrangler dev binds to httpPort (default 8787 from cluster.toml).
     resolvedArgs = [
       "dev",
       "--local",

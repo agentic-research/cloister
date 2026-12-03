@@ -8,7 +8,7 @@ the cloister authors use day-to-day.
 ## Operator surface
 
 After scaffolding, edit `cluster.toml` — the operator-readable
-declaration of bundles, wires, storage, inputs (e.g. `[inputs.llo]` for
+declaration of bundles, connections, storage, inputs (e.g. `[inputs.llo]` for
 the ley-line-open language server), and routes. Per ADR-0031 Phase 3
 (cloister-6b572a), `cluster.toml` is the source-of-truth operator
 surface; `cloister.capnp` is the runtime artifact the workerd substrate
@@ -62,7 +62,8 @@ Plus the non-MCP tenants:
 
 ## What's NOT included
 
-- No companion/leylineNet backends — wires use UDS only.
+- No companion/leylineNet backends — the router reaches rosary on a unix
+  socket, and mache and notme-identity over HTTP, each by a connection.
 - No vault-slice bindings — credentials still flow through env vars
   (ADR-0010 enforcement work in flight).
 - No off-platform peering / CF-Tunnel wiring.

@@ -8,6 +8,41 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — every `[[wires]]` row is written as a connection (ADR-0075 §12)
+
+- The parser refuses `[[wires]]` and prints what to write in its place: an env
+  row `{ name = <binding>, connection = <name> }` on the source, and a
+  `[[connections]]` row with one target, in env `"compose"`, at a port the
+  target declares. Where the target declares no matching port, it says to
+  declare one, because what a listener speaks is the operator's to state.
+- Every committed cluster (the root, the four recipes, compose-hold) declares
+  its edges as connections. The compose files they emit carry the same
+  environment, mounts and ports. A network is now named `edge-<from>-<to>`
+  rather than `wire-<from>-<to>`.
+- The companion's port is labelled `art.http`, like every HTTP listener:
+  it carries capnp in an HTTP body (ADR-0005).
+- A connection to a `perTenant` bundle names its tenant through the one env
+  row bound to it, which exactly one `tenantDispatch` row binds. Two
+  connections that address different tenants are distinct edges. For a socket
+  port, a connection that names no single tenant is refused. Before, a wire
+  whose binding several tenants shared was handed the bundle's declared
+  socket, which no tenant's container serves.
+- Two `tenantDispatch` rows that name one tenant of a `perTenant` bundle are
+  refused. Compose wrote two containers of one name for them, each with one
+  row's `mode` and `matchValue`.
+- An env row's name is declared once per bundle.
+- `cloister inspect`'s report checks a connection from a Worker in its inputs
+  by the Worker's bindings, and one from any other source by what it is
+  started with. When neither is there, it names both what it looked for and
+  the Worker the bundle declares it runs as.
+- `cluster graph` and the rails (Inv 4, 5, 7, 9) read connections. The schema
+  keeps `Wire` and `Cluster.wires`, always empty (ADR-0004). The published
+  cluster.toml schema drops `wires`, and `cluster-to-toml` and
+  `validateCluster` refuse a non-empty one.
+- The hand-written root `cluster.capnp` is removed. Nothing had read it since
+  `cluster.ts` started being generated from `cluster.toml`, except
+  `lint:paths`, which now reads `cluster.toml`.
+
 ### 2026-12 — `inspect --draft --container` names the container a bundle is drafted from (ADR-0074, #390)
 
 - A Cloud Run job may run sidecars beside its main container. A job serves

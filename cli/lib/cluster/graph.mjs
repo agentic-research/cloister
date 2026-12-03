@@ -2,13 +2,12 @@
 //
 // One graph (ADR-0075).
 //
-// cluster.toml states edges in two vocabularies. A `[[connections]]` row is an
-// edge between bundles placed in an environment. A `[[wires]]` row is an edge
-// the gateway's own bundles use: a binding on one bundle that reaches another.
-// They are the same kind of statement, "this bundle may reach that one", and
-// until now nothing showed them together or said, for a wire, what holds it.
+// cluster.toml states every edge as a `[[connections]]` row: this bundle may
+// reach that port of that one, in an environment. The gateway's own edges
+// were `[[wires]]` rows once, and are connections too (ADR-0075 §9): a wire
+// is the role of a connection whose source sits above its target.
 //
-// This module reads both and gives every edge the same three facts:
+// This module reads them and gives every edge the same facts:
 //
 //   carrier    how the edge is carried where it runs
 //   strength   what stops a bundle that is NOT the declared caller
@@ -33,12 +32,9 @@ import {
   placementFor,
   placementManifest,
 } from "./connections.mjs";
-import { connectionEdgeOf, httpEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
+import { connectionEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { bundleServices, connectionSocketExposure, socketExposure, socketPlan } from "./socket-dirs.mjs";
-
-/** The placement a wire runs in: what `cloister cluster up` starts. */
-export const WIRE_PLACEMENT = "compose";
+import { bundleServices, connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(" and ");
 
@@ -76,88 +72,35 @@ const ROLE_PHRASE = {
 };
 
 /**
- * How compose carries a wire, and what holds it.
- *
- * The address is chosen by the same test `emit-compose` uses: a socket path
- * if the target declares one, else its HTTP port. Who holds a socket is read
- * from `socket-dirs.mjs`, and who is on a wire's network from
- * `http-networks.mjs`: the functions the emitter mounts volumes and attaches
- * networks from, so this cannot describe a compose file other than the one
- * written.
- *
- * A wire is `capability` only when every container that mounts the socket's
- * directory binds that socket or is handed it by a wire. Any other holder,
- * and the answer is `none` with that holder named. A `perTenant` target is
- * one container per tenant, each in a directory of its own, so a wire that
- * reaches one tenant is judged against that tenant's directory.
- *
- * The bundle-isolation rails (Inv 1, 4, 5) hold the WORKER's bindings to the
- * wires, which is a different thing: they bound what the gateway's own code
- * can name, not what a container beside it can dial.
- */
-function wireReach(wire, declared, plan, nets, services) {
-  const target = declared.get(wire.to);
-  const source = declared.get(wire.from);
-  const external = target?.kind?.external;
-  if (external?.ipcSocket) {
-    if (!(source?.kind && "external" in source.kind)) {
-      return { over: `socket ${external.ipcSocket}`, strength: "none", why: `"${wire.from}" has no container of its own, so compose mounts the socket's directory into nothing for it and hands it no address` };
-    }
-    const reach = socketExposure(wire, plan);
-    const over = `socket ${reach.path}`;
-    if (reach.bound.length === 0) {
-      return { over, strength: "none", why: `several tenants share the binding "${wire.binding}", so compose hands "${wire.from}" the bundle's declared socket, and no tenant's instance binds it: what answers there is the operator's own dispatch` };
-    }
-    return { over, ...socketHeld(reach) };
-  }
-  const http = httpEdgeOf(wire, nets);
-  if (http) {
-    const over = `HTTP port ${http.port} at ${http.address}`;
-    if (http.kind === "unaddressed") {
-      return { over, strength: "none", why: `${http.reason}, so compose hands "${wire.from}" an address nothing answers at` };
-    }
-    if (http.kind === "namespace") {
-      return { over, strength: "none", why: `"${wire.to}" runs inside "${wire.from}"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "${wire.from}" is on can` };
-    }
-    const { network, undeclared } = networkExposure(http, nets, services);
-    if (undeclared.length) {
-      return { over, strength: "none", why: `${quoted(undeclared)} ${undeclared.length === 1 ? "shares" : "share"} the network namespace of an end of this wire, so ${undeclared.length === 1 ? "it is" : "they are"} on network ${network} too, with no wire to "${wire.to}"` };
-    }
-    return {
-      over,
-      strength: "capability",
-      why: `only "${wire.from}" and "${wire.to}" are on network ${network}, and no container is on a shared one, so a bundle with no wire has no route to the port. The network joins them both ways: "${wire.to}" can reach "${wire.from}"'s ports too`,
-    };
-  }
-  if (external?.httpPort > 0) {
-    return { over: `HTTP port ${external.httpPort}`, strength: "none", why: `"${wire.from}" has no container of its own, so compose attaches nothing to a network for it and hands it no address` };
-  }
-  return { over: "no address", strength: "none", why: "the target declares neither a socket nor a port, so compose hands the source no address" };
-}
-
-/**
  * What holds an edge to a socket that something binds: who mounts its
  * directory (ADR-0075 §5, §11). Every holder that binds the socket or is
- * handed it by a wire or a connection is declared; any other makes it `none`.
+ * handed it by a connection is declared; any other makes it `none`.
  */
 function socketHeld({ dir, bound, callers, undeclared }) {
   if (undeclared.length) {
     return {
       strength: "none",
-      why: `${quoted(undeclared)} also ${undeclared.length === 1 ? "mounts" : "mount"} ${dir} (for a socket of ${undeclared.length === 1 ? "its" : "their"} own there, or an edge to another bundle that binds there) with no wire or connection to this socket, and can open it. A directory of its own would hold it`,
+      why: `${quoted(undeclared)} also ${undeclared.length === 1 ? "mounts" : "mount"} ${dir} (for a socket of ${undeclared.length === 1 ? "its" : "their"} own there, or an edge to another bundle that binds there) with no connection to this socket, and can open it. A directory of its own would hold it`,
     };
   }
   return {
     strength: "capability",
-    why: `${dir} is mounted only into ${quoted(bound)} and its declared ${callers.length === 1 ? "caller" : "callers"} ${quoted(callers)}: a bundle with no wire or connection to the socket has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
+    why: `${dir} is mounted only into ${quoted(bound)} and its declared ${callers.length === 1 ? "caller" : "callers"} ${quoted(callers)}: a bundle with no connection to the socket has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
   };
 }
 
 /**
- * A connection between two compose bundles: what the network plan says holds
- * it (ADR-0075 §7). The same answer a wire over HTTP gets, because it is
- * carried the same way; and to a port served on a unix socket, the answer a
- * wire to a socket gets (§11).
+ * A connection between two compose bundles: what the plans the emitter writes
+ * from say holds it. Its network (ADR-0075 §6, §7), the caller's own
+ * namespace (§8), or, to a port served on a unix socket, who mounts the
+ * socket's directory (§5, §11). Read from `socket-dirs.mjs` and
+ * `http-networks.mjs`, the functions the emitter mounts volumes and attaches
+ * networks from, so this cannot describe a compose file other than the one
+ * written.
+ *
+ * The bundle-isolation rails (Inv 1, 4, 5) hold the WORKER's bindings to the
+ * declared connections, which is a different thing: they bound what the
+ * gateway's own code can name, not what a container beside it can dial.
  */
 function composeConnection(c, nets, plan, services) {
   const edge = connectionEdgeOf(c.from, c.name, nets);
@@ -169,21 +112,27 @@ function composeConnection(c, nets, plan, services) {
     if (reach.bound.length === 0) return { over, strength: "none", why: `nothing binds ${edge.path}, so a dial there reaches no one` };
     return { over, ...socketHeld(reach) };
   }
-  if (edge.kind !== "network") return { strength: "none", why: `${edge.reason}, so compose cannot carry it` };
+  const over = edge.address || edge.hostPort || "";
+  if (edge.kind === "namespace") {
+    return { over, strength: "none", why: `"${edge.to}" runs inside "${edge.from}"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "${edge.from}" is on can` };
+  }
+  if (edge.kind !== "network") return { over, strength: "none", why: `${edge.reason}, so compose cannot carry it` };
   const { network, undeclared } = networkExposure(edge, nets, services);
   if (undeclared.length) {
-    return { strength: "none", why: `${quoted(undeclared)} ${undeclared.length === 1 ? "shares" : "share"} the network namespace of an end of this connection, so ${undeclared.length === 1 ? "it is" : "they are"} on network ${network} too, with no connection to "${edge.to}"` };
+    return { over, strength: "none", why: `${quoted(undeclared)} ${undeclared.length === 1 ? "shares" : "share"} the network namespace of an end of this connection, so ${undeclared.length === 1 ? "it is" : "they are"} on network ${network} too, with no connection to "${edge.to}"` };
   }
   return {
+    over,
     strength: "capability",
     why: `only "${edge.from}" and "${edge.to}" are on network ${network}, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "${edge.to}" can reach "${edge.from}"'s ports too`,
   };
 }
 
 /** Why a connection edge has the strength it has, from the kinds of its ends. */
-function connectionWhy(fromKind, toKind, strength, unwritten) {
+function connectionWhy(ends, fromKind, toKind, strength, unwritten) {
   if (fromKind === null || toKind === null) {
-    return "an end has no placement in this environment, so nothing lowers the edge";
+    const unplaced = ends.filter(([, kind]) => kind === null).map(([name]) => `"${name}"`);
+    return `${unplaced.join(" and ")} ${unplaced.length === 1 ? "has" : "have"} no placement in this environment, so nothing lowers the edge`;
   }
   if (unwritten.length) {
     return `${unwritten.map((name) => `"${name}"`).join(" and ")} ${unwritten.length === 1 ? "names" : "name"} no manifest here, so cloister writes no policy for it: what holds this edge is whatever its plan applies`;
@@ -201,8 +150,7 @@ function connectionWhy(fromKind, toKind, strength, unwritten) {
  * Every edge cluster.toml declares, for one environment.
  *
  * @param {object} cluster a parsed cluster (the zod shape)
- * @param {string} env the environment connections are read for. Wires are not
- *   per-environment: they describe the compose cluster.
+ * @param {string} env the environment connections are read for
  * @returns {{env: string, edges: Array, elsewhere: Array, counts: Record<string, number>}}
  *   `elsewhere` lists connections with no target in `env`, so none is dropped
  *   without a word.
@@ -214,7 +162,7 @@ export function clusterGraph(cluster, env) {
   const view = composeView(cluster);
   const plan = socketPlan(view.cluster, view.env);
   const nets = networkPlan(view.cluster, view.env);
-  const services = bundleServices(view.cluster);
+  const services = bundleServices(view.cluster, view.env);
   const edges = [];
   const elsewhere = [];
 
@@ -246,28 +194,8 @@ export function clusterGraph(cluster, env) {
       // "none" when cluster.toml asks for no minimum: every edge meets it.
       minStrength: c.minStrength || "none",
       meetsMinimum: STRENGTHS.indexOf(strength) >= STRENGTHS.indexOf(c.minStrength || "none"),
-      why: composed ? composed.why : connectionWhy(fromKind, toKind, strength, unwritten),
+      why: composed ? composed.why : connectionWhy([[c.from, fromKind], [target.bundle, toKind]], fromKind, toKind, strength, unwritten),
       role: edgeRole(c.from, target.bundle, declared),
-    });
-  }
-
-  for (const w of cluster.wires ?? []) {
-    const notRun = [w.from, w.to].map((end) => view.skipped.find((s) => s.name === end)).find(Boolean);
-    const reach = notRun
-      ? { over: "no address", strength: "none", why: `compose does not run "${notRun.name}": ${notRun.reason}. A wire is an edge of the compose cluster, so this one is carried nowhere` }
-      : wireReach(w, declared, plan, nets, services);
-    edges.push({
-      from: w.from,
-      to: w.to,
-      declaredAs: "wire",
-      name: w.binding,
-      carrier: `${WIRE_PLACEMENT}, binding ${w.binding}, ${reach.over}`,
-      strength: reach.strength,
-      // A wire cannot ask for a strength yet (ADR-0075 §4).
-      minStrength: "none",
-      meetsMinimum: true,
-      why: reach.why,
-      role: edgeRole(w.from, w.to, declared),
     });
   }
 

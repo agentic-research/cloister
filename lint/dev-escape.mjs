@@ -22,8 +22,8 @@
 //
 // IMPORTANT — `from` is overloaded in cluster.toml, and a naive check is wrong:
 //
-//   [[wires]]
-//   from = "cloister-router"        ← a BUNDLE NAME. Legitimate; 12 in-tree.
+//   [[connections]]
+//   from = "cloister-router"        ← a BUNDLE NAME. Legitimate.
 //
 //   [inputs.llo]
 //   from = "file:///abs/path"       ← the ADR-0026 dev escape. Never committed.
@@ -74,7 +74,7 @@ export function findDevEscapes(rel, text) {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i].trim();
     if (line === "" || line.startsWith("#")) continue;
-    // Section header. `[inputs.llo]` is in scope; `[[wires]]`, `[gateway]` etc.
+    // Section header. `[inputs.llo]` is in scope; `[[connections]]`, `[gateway]` etc.
     // are not. Note `[[inputs]]` (array-of-tables form) counts too.
     if (line.startsWith("[")) {
       inInputsSection = line.startsWith("[inputs.") || line.startsWith("[[inputs");

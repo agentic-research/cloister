@@ -2,7 +2,7 @@
 # Regenerate via `cloister cluster generate` after editing cluster.toml.
 #
 # Cluster: art-default v0.1.0
-# 5 bundle(s), 5 wire(s)
+# 5 bundle(s), 5 connection(s) for env "compose"
 # 5 input(s); tenancy resolved per ADR-0030 §A5
 #
 # Runs the bundles placed "compose" for env "compose".
@@ -25,7 +25,7 @@ services:
       - "cloister.description=cloister:0.1.0 — Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
       - "cloister.colocated-inputs=llo,notme,canonical-hours"
     networks:
-      - wire-cloister-router-notme-identity
+      - edge-cloister-router-notme-identity
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
@@ -47,8 +47,8 @@ services:
       - "cloister.tier=hypervisor"
       - "cloister.description=ghcr.io/agentic-research/notme@sha256:56fd69dd51e5f4269f11cd541245e061ca54acd3f6f8ea52b12155b7f421b95b — Identity authority — Signet master CA, lease cert mint"
     networks:
-      - wire-cloister-router-notme-identity
-    # not published: httpPort 8788 is reached through this bundle's wires only. A [[bundles.ports]] row for it with expose = "edge" publishes it on 127.0.0.1
+      - edge-cloister-router-notme-identity
+    # not published: port "http" (8788) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
   notme-proxy:
     image: ghcr.io/agentic-research/notme-proxy@sha256:fdfa077c3eecfb568879393e10c8ee7e81f04b41c31e25fb8bc479f63cffac64
@@ -125,12 +125,12 @@ volumes:
     # SQLite DO storage — survives container restarts; backup target
 
 networks:
+  edge-cloister-router-notme-identity:
+    # cloister-router → notme-identity
+    driver: bridge
   solo-notme-proxy:
     # notme-proxy alone
     driver: bridge
   solo-rosary:
     # rosary alone
-    driver: bridge
-  wire-cloister-router-notme-identity:
-    # cloister-router → notme-identity
     driver: bridge

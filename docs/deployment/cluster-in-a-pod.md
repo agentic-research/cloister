@@ -1,6 +1,6 @@
 # Cluster-in-a-pod deployment
 
-Operator-facing guide for the [`cluster.capnp`](../../cluster.capnp)
+Operator-facing guide for the [`cluster.toml`](../../cluster.toml)
 deployment shape that lands [ADR-0009](../adr/0009-compute-substrate-portability.md)
 Phase 1 (via [cloister-be0607](../../.beads/)). The result: **one
 declarative file → three deployment targets (mac dev, Linux container,
@@ -8,14 +8,15 @@ k8s pod) — same source of truth.**
 
 ## What this gets you
 
-A single `cluster.capnp` describes a deployable cloister cluster.
+A single `cluster.toml` describes a deployable cloister cluster
+([ADR-0025](../adr/0025-bidi-toml-pipeline.md)); its schema is
+[`manifest/cluster.capnp`](../../manifest/cluster.capnp).
 The four default bundles and their tier classification live in
 [`docs/reference/bundle-topology.md`](../reference/bundle-topology.md);
 this doc focuses on the deployment commands that launch them.
 
-`task cluster:emit` compiles `cluster.capnp` into a
-`cluster.compose.yaml` (OCI compose spec, no docker-specific
-directives). `task cluster:up` invokes whatever compose-capable
+`task cluster:emit` generates `cluster.compose.yaml` from
+`cluster.toml` (OCI compose spec, no docker-specific directives). `task cluster:up` invokes whatever compose-capable
 runtime you have (`nerdctl`, `podman`, or `docker compose`) — it
 auto-detects, you don't pick.
 
@@ -29,9 +30,12 @@ task cluster:dev   # spawns each bundle as a native process
                    # DO storage in $HOME/.cache/cloister-dev/do/
 ```
 
-No container layer — same `cluster.capnp`, parsed by
+No container layer — same `cluster.toml`, read by
 [`dev/cluster-dev.mjs`](../../dev/cluster-dev.mjs) and
-spawned as subprocesses with the wire bindings injected as env vars.
+spawned as subprocesses. An env row bound to a connection is set to the
+connection's target for env `compose`: a port served on a unix socket is
+that socket, moved under the run dir, and a port on a number is
+`http://127.0.0.1:<port>` (a protocol with no URL form is refused).
 Fast iteration; survives Ctrl-C cleanly (SIGTERM each child, SIGKILL
 stragglers after 5s). DO state persists in `$HOME/.cache/cloister-dev/`
 across runs.
@@ -183,9 +187,9 @@ matrix table at the end:
 
 Run it before cutting a release or after touching any of:
 
-- `cluster.capnp` / `cli/lib/cluster/emit-compose.mjs`
+- `cluster.toml` / `cli/lib/cluster/emit-compose.mjs`
 - A sibling repo's apko / Dockerfile
-- The wire bindings in `cluster.compose.yaml`
+- A `[[connections]]` row, or an env row bound to one, in `cluster.toml`
 
 ```sh
 task cluster:test                  # full run (cold ≈ 5–10 min)
@@ -203,15 +207,21 @@ requires the companion-in-pod topology).
 ## Schema anatomy
 
 The full schema is in [`manifest/cluster.capnp`](../../manifest/cluster.capnp).
-A consumer manifest declares one `Cluster` value:
+[`cluster.toml`](../../cluster.toml) declares one `Cluster`:
 
-```capnp
-const cluster :Cluster.Cluster = (
-  metadata = ( name = "art-default", version = "0.1.0" ),
-  bundles = [ ... ],   # 4 bundles in the default config
-  wires = [ ... ],     # service-binding relationships
-  storage = ( doStoragePath = "/var/lib/cloister/do" ),
-);
+```toml
+[metadata]
+name = "art-default"
+version = "0.1.0"
+
+[[bundles]]       # who runs: one table per bundle
+# ...
+
+[[connections]]   # who reaches whom: one row per edge (ADR-0075)
+# ...
+
+[storage]
+doStoragePath = "/data/do"
 ```
 
 ### Bundle kinds
@@ -242,22 +252,37 @@ three-criterion test:
 
 The tier is documentation + audit, not a runtime gate.
 
-### Wires
+### Connections
 
-Each `Wire` declares "bundle A reaches bundle B via env var BINDING".
-The emitters:
-1. Inject env var `BINDING` into A's container, set to B's `ipcSocket`
-   path (UDS) or `httpPort` URL.
-2. Ensure A and B both mount the volume containing the UDS file.
-3. Validate at compile time that `from`/`to` reference declared bundles
-   (no dangling wires).
+Each `[[connections]]` row declares "bundle A reaches a port bundle B
+declares". A names the connection in an env row under its
+`[bundles.external]`, `{ name = "BINDING", connection = "<name>" }`, and
+reads the address there. Every edge is a connection: `[[wires]]` is
+retired, and the parser refuses it, printing the connection to write
+(ADR-0075 §9, §12). For a connection between two compose bundles, `emit-compose`:
 
-Wires are directional. Bidirectional comms = two wires.
+1. Sets env var `BINDING` in A's container to the address of B's port:
+   the socket's path for a port served on a unix socket; for a port on a
+   number, `http://<B>:<port>`, or `http://127.0.0.1:<port>` when B joins
+   A's network namespace with `sharesNetworkOf` (ADR-0075 §8).
+2. Gives A its reach. A socket's directory is mounted into each bundle
+   that binds a socket in it and each bundle with a connection to one,
+   and into no other (ADR-0075 §5, §11). A port on a number is reached
+   over a network that attaches A and B and nothing else,
+   `edge-<A>-<B>` (ADR-0075 §6, §7).
 
-The default `transport` is `uds` — capnp ToolCall over a Unix Domain
-Socket, plain (no AEAD, per [ADR-0005](../adr/0005-internal-wire-leyline-net.md)
-amendment 2026-04-30). The `leylineNet` variant is reserved for
-cross-cluster reach (signed capnp + AEAD); not used intra-pod.
+The parser refuses a connection whose ends or port are not declared.
+`emit-compose` refuses one whose address it cannot hand to A: a protocol
+with no URL form on a port on a number, or a per-tenant target it cannot
+address (see [the tenancy model](../reference/tenancy-model.md)).
+
+A connection is directional. Two bundles that each call the other
+declare two.
+
+A connection names no transport: what carries it is derived from where
+its two ends run. Inside the pod it is plain, with no AEAD, per the
+[ADR-0005](../adr/0005-internal-wire-leyline-net.md) amendment of
+2026-04-30.
 
 **How a workerd bundle (cloister-router) actually reaches a UDS sibling:**
 workerd can't dial `AF_UNIX` from JS. cloister-router's
@@ -272,10 +297,11 @@ X-Cloister-Socket-Path: /run/cloister-uds/<bundle>.sock
 Companion connects to the named socket, proxies the bytes, returns
 the ToolResult. The companion therefore MUST mount the socket directory
 of every bundle whose socket it dials. Under compose that follows from a
-wire: `emit-compose` mounts a socket directory into the bundle that binds
-there and the bundles with a wire to it, and into no other, so the
-companion's dial is declared as a wire from the companion to that bundle
-(ADR-0075 §5).
+connection: `emit-compose` mounts a socket directory into the bundles that
+bind a socket there and the bundles with a connection to one, and into no
+other, so the companion's dial is declared as a connection from the
+companion to that bundle (ADR-0075 §5, §11). In `cluster.toml` that is `notme-proxy`'s
+connection `rosary-socket`, read under its env row `ROSARY_SOCKET`.
 
 ## Bootstrap path (cold-start)
 
@@ -313,11 +339,11 @@ The path `/data/do` is hard-coded today across THREE files:
 
 - [`apko.yaml`](../../apko.yaml) — creates the dir at image build (uid 65532)
 - [`config.capnp`](../../config.capnp) — workerd `do-storage` service points here
-- [`cluster.capnp`](../../cluster.capnp) — `storage.doStoragePath = "/data/do"`
+- [`cluster.toml`](../../cluster.toml) — `[storage] doStoragePath = "/data/do"`
 
-Drift between these three is silently broken. A path lint is filed
-under `cloister-7c12cc`. Until that lands, **don't change `/data/do`
-in any one file without updating all three in the same commit.**
+Drift between these three is silently broken, so `task lint:paths`
+(`cloister-7c12cc`, part of `task lint`) fails when they disagree.
+**Change `/data/do` in all three in the same commit.**
 
 A more dangerous class of drift — timing/security constants — is
 tracked under `cloister-7ea4c4`: cert TTL ↔ bundle refresh ↔ seen_nonces
@@ -405,8 +431,8 @@ nerdctl inspect cloister-cloister-router | grep -A2 Mounts
 nerdctl inspect cloister-mache           | grep -A2 Mounts
 ```
 
-Each should show the socket directories it binds in or is wired to, and no
-others. `cloister cluster graph` lists who holds which.
+Each should show the socket directories it binds in or has a connection
+to, and no others. `cloister cluster graph` lists who holds which.
 
 ### CA bundle unavailable (503 from /mcp)
 
@@ -416,11 +442,16 @@ it, every request needs auth + a fetchable bundle. See
 [ADR-0007](../adr/0007-interlace-substrate.md) + the
 [threat model](../security/threat-model.md) for the full pipeline.
 
-### Workerd config error: "binding name not unique"
+### "is declared more than once: a variable has one value"
 
-`emit-compose` infers env-var names from wire `binding` fields. If
-two wires share a binding name, the workerd config will reject. Pick
-distinct names per wire.
+An env row's name is declared once per bundle, the rows bound to
+connections included (ADR-0075 §12). The parser refuses a second:
+
+```
+bundle "cloister-router" env "NOTME" is declared more than once: a variable has one value, so declare it once
+```
+
+Give each row a name of its own.
 
 ## Self-distribution — in-cluster OCI registry (cloister-cabd57)
 
@@ -502,6 +533,7 @@ exist.
 - [ADR-0005](../adr/0005-internal-wire-leyline-net.md) — internal wire
   + intra-cluster plain-capnp amendment
 - [`manifest/cluster.capnp`](../../manifest/cluster.capnp) — schema
-- [`cluster.capnp`](../../cluster.capnp) — default consumer manifest
+- [`cluster.toml`](../../cluster.toml) — the default cluster's declaration
+  (ADR-0025)
 - [`cli/lib/cluster/emit-compose.mjs`](../../cli/lib/cluster/emit-compose.mjs) — the
   first emitter

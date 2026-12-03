@@ -109,11 +109,11 @@ plane** as the compute-substrate lands.
 - **Slice-grant** (ADR-0013) — a bundle reaches a credential or a peer bundle
   *only* through a declared service binding; cluster-tier bundles can't hold vault
   bindings they didn't declare. `lint` Inv 1, 2, 4, 5.
-- **Multi-tenant chain** (ADR-0034) — `tenantDispatch row.binding → wire → bundle
-  ← input.workerdId` for per-tenant deployments. `lint` Inv 6–9.
+- **Multi-tenant chain** (ADR-0034) — `tenantDispatch row.binding → env row →
+  connection → bundle ← input.workerdId` for per-tenant deployments. `lint` Inv 6–9.
 - **Process/container separation** — `deployment/cluster-in-a-pod.md` runs each
   service as its own container with its own bindings; peers reach each other only
-  over declared wires.
+  over declared connections.
 
 These are **declarative and CI-gated**: the isolation is what the manifest says,
 and `task lint` fails the build if a bundle's declared reach violates an

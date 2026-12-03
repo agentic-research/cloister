@@ -40,7 +40,7 @@
     },
     "Wire": {
       "type": "object",
-      "description": "A service binding from one bundle to another.",
+      "description": "Retired: a wire is written as a connection (ADR-0075 §9).",
       "properties": {
         "from": { "type": "string", "description": "The source bundle." },
         "to": { "type": "string", "description": "The target bundle." },
@@ -162,7 +162,7 @@
       "properties": {
         "metadata": { "$ref": "#/$defs/ClusterMetadata", "description": "The cluster's name and version." },
         "bundles": { "type": "array", "items": { "$ref": "#/$defs/Bundle" }, "description": "The processes that make up the cluster." },
-        "wires": { "type": "array", "items": { "$ref": "#/$defs/Wire" }, "description": "Service bindings between bundles: one bundle reaches another through a named binding." },
+        "wires": { "type": "array", "items": { "$ref": "#/$defs/Wire" }, "description": "Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write." },
         "storage": { "$ref": "#/$defs/StoragePolicy", "description": "Where durable state is mounted." },
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/InputSpec" }, "description": "External tools, skills and bundles the cluster composes, each pinned by reference and version." },
         "routes": { "type": "array", "items": { "$ref": "#/$defs/Route" }, "description": "The HTTP routes the gateway serves." },

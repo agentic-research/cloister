@@ -149,7 +149,7 @@ test("the TOML-only shapes are written the way an operator writes them", () => {
     { properties: { kind: { const: "external" }, workerd: false } },
   ]);
   // A union that carries nothing is a word.
-  assert.deepEqual(def("Wire").properties.transport, { type: "string", enum: ["uds", "leylineNet"] });
+  assert.deepEqual(def("Connection").properties.transport, { type: "string", enum: ["unset", "uds"] });
   // [inputs.<name>]: keyed by name, and the row has no `name` of its own.
   const [byName, asList] = schema.properties.inputs.oneOf;
   assert.deepEqual(byName.additionalProperties, { $ref: "#/$defs/InputSpecByName" });
@@ -164,6 +164,18 @@ test("the TOML-only shapes are written the way an operator writes them", () => {
     // A struct with a union requires its tag and nothing else.
     if (d.oneOf) assert.deepEqual(d.required.length, 1, `${name} requires only its tag`);
   }
+});
+
+test("a retired field is not offered, and the parser refuses it, naming what to write", async () => {
+  // capnp keeps the field for its ordinal (ADR-0004); a cluster.toml may not
+  // write it (ADR-0075 §9).
+  const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
+  assert.ok(Object.hasOwn(source.$defs.Cluster.properties, "wires"));
+  assert.equal(Object.hasOwn(schema.properties, "wires"), false);
+  assert.equal(Object.hasOwn(schema.$defs, "Wire"), false, "nothing a cluster.toml can write reaches it");
+  const withWire = `${BASE}\n[[wires]]\nfrom = "mache"\nto = "mache"\nbinding = "SELF"\ntransport = "uds"\n`;
+  assert.deepEqual(errorsFor(withWire), ['$: unexpected property "wires"']);
+  await assert.rejects(parseTomlToCluster(withWire), /\[\[wires\]\], which are retired[\s\S]*ADR-0075 §9[\s\S]*\[\[connections\]\]/);
 });
 
 test("a route's variants and a vault service's injection are unions too", () => {

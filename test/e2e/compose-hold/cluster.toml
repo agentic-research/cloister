@@ -1,35 +1,35 @@
 # The input to `task smoke:compose-hold` (dev/compose-hold.mjs): a small
 # cluster that is emitted as a compose file, started, and then tried.
 #
-# It exists to show that what `cloister cluster graph` says about a wire under
-# compose is true of running containers (ADR-0075 §5). Each bundle is one
-# public Python image that either serves a Unix socket or does nothing.
+# It exists to show that what `cloister cluster graph` says about an edge
+# under compose is true of running containers. Every edge is a
+# [[connections]] row, and the name its source reads the address under is an
+# env row bound to it (ADR-0075 §9). Each bundle is one public Python image
+# that serves a Unix socket, serves HTTP, or does nothing.
+#
+# To a port served on a unix socket (ADR-0075 §5, §11):
 #
 #   caller    ──▶ listener    declared, and listener has a directory of its
 #                             own: caller connects, no one else can.
 #                             caller also binds a socket of its own in the
 #                             directory ABOVE listener's, the shape the
 #                             gateway has in this repository's cluster
-#   bystander  ✗  listener    binds its own socket elsewhere, has no wire:
-#                             the path does not exist in its container
+#   bystander  ✗  listener    binds its own socket elsewhere, has no
+#                             connection: the path does not exist in its
+#                             container
 #   idle       ✗  listener    binds nothing, dials nothing: the same
 #   caller    ──▶ shared-a    declared, but shared-b binds in the same
 #                             directory: the graph says `none` and names
 #                             shared-b, and shared-b really can connect
 #   caller    ──▶ tenant      one container per tenant (alice, bob), each in
-#                             a directory of its own: caller reaches both,
-#                             and neither tenant can open the other's socket
-#
-# And as a connection, not a wire (ADR-0075 §7):
-#
-#   api       ──▶ store       a [[connections]] row that asks for
-#                             `capability`. api's STORE_URL is set to the
-#                             address, api gets a page there, no one else has
-#                             a route, and the port is not on the host
-#   api       ──▶ sockstore   a connection to a port served on a unix socket
-#                             (ADR-0075 §11) that asks for `capability`.
-#                             api's SOCKSTORE_SOCK is the socket's path, api
-#                             connects there, and no one else has the path
+#                             a directory of its own. A connection per
+#                             tenant, each naming its tenant by the env row
+#                             bound to it (ADR-0075 §12): caller reaches
+#                             both, and neither tenant can open the other's
+#                             socket
+#   api       ──▶ sockstore   asks for `capability`. api's SOCKSTORE_SOCK is
+#                             the socket's path, api connects there, and no
+#                             one else has the path
 #
 # Compose is a placement (ADR-0070 §2 amendment). Every bundle here but one
 # has no placement rows and is not a microvm, so it is placed compose:
@@ -37,7 +37,7 @@
 #   elsewhere                 placed kubernetes for env "prod" and nothing for
 #                             the compose env: it is not started at all
 #
-# And over HTTP (ADR-0075 §6):
+# Over HTTP (ADR-0075 §6, §7):
 #
 #   caller    ──▶ web         declared, on a network of the two alone: caller
 #                             gets a page, and no one else has a route, by
@@ -49,6 +49,9 @@
 #                             host's network namespace (sharesNetworkOf): the
 #                             graph says `none` and names joiner, and joiner
 #                             really gets the page
+#   api       ──▶ store       asks for `capability`. api's STORE_URL is set to
+#                             the address, api gets a page there, no one else
+#                             has a route, and the port is not on the host
 
 [metadata]
 name = "compose-hold"
@@ -66,6 +69,12 @@ image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2d
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/listener/l.sock"]
 ipcSocket = "/run/hold/listener/l.sock"
 
+[[bundles.ports]]
+name = "rpc"
+socket = "/run/hold/listener/l.sock"
+appProtocol = "x-cloister-hold"
+expose = "cluster"
+
 [[bundles]]
 name = "caller"
 kind = "external"
@@ -75,6 +84,30 @@ tier = "cluster"
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/caller.sock"]
 ipcSocket = "/run/hold/caller.sock"
+
+[[bundles.external.env]]
+name = "LISTENER_SOCK"
+connection = "listener-sock"
+
+[[bundles.external.env]]
+name = "SHARED_A_SOCK"
+connection = "shared-a-sock"
+
+[[bundles.external.env]]
+name = "T_ALICE"
+connection = "t-alice"
+
+[[bundles.external.env]]
+name = "T_BOB"
+connection = "t-bob"
+
+[[bundles.external.env]]
+name = "WEB_URL"
+connection = "web-url"
+
+[[bundles.external.env]]
+name = "INNER_URL"
+connection = "inner-url"
 
 [[bundles]]
 name = "bystander"
@@ -105,6 +138,12 @@ image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2d
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/shared/a.sock"]
 ipcSocket = "/run/hold/shared/a.sock"
 
+[[bundles.ports]]
+name = "rpc"
+socket = "/run/hold/shared/a.sock"
+appProtocol = "x-cloister-hold"
+expose = "cluster"
+
 [[bundles]]
 name = "shared-b"
 kind = "external"
@@ -125,6 +164,12 @@ perTenant = true
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import os,socket,sys\ns=socket.socket(socket.AF_UNIX)\ns.bind(os.environ.get(\"TENANT_SOCKET\") or sys.argv[1])\ns.listen()\nwhile True:\n    c,_=s.accept()\n    c.sendall(b\"ok\")\n    c.close()\n", "/run/hold/tenant/t.sock"]
 ipcSocket = "/run/hold/tenant/t.sock"
+
+[[bundles.ports]]
+name = "rpc"
+socket = "/run/hold/tenant/t.sock"
+appProtocol = "x-cloister-hold"
+expose = "cluster"
 [[bundles]]
 name = "web"
 kind = "external"
@@ -149,6 +194,12 @@ tier = "cluster"
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-m", "http.server", "18081"]
 httpPort = 18081
+
+[[bundles.ports]]
+name = "http"
+port = 18081
+appProtocol = "art.http"
+expose = "cluster"
 
 [[bundles]]
 name = "elsewhere"
@@ -219,6 +270,10 @@ tier = "cluster"
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import time\ntime.sleep(10**9)\n"]
 
+[[bundles.external.env]]
+name = "ROUTER_WEB_URL"
+connection = "router-web-url"
+
 [[bundles]]
 name = "joiner"
 kind = "external"
@@ -228,35 +283,80 @@ tier = "cluster"
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
 args = ["python3", "-c", "import time\ntime.sleep(10**9)\n"]
 
-
 [[bundles.placements]]
 env = "compose"
 kind = "compose"
 sharesNetworkOf = "host"
 
-[[wires]]
-binding = "LISTENER_SOCK"
+[[connections]]
 from = "caller"
-to = "listener"
-transport = "uds"
+name = "listener-sock"
+appProtocol = "x-cloister-hold"
 
-[[wires]]
-binding = "SHARED_A_SOCK"
-from = "caller"
-to = "shared-a"
-transport = "uds"
+[[connections.targets]]
+env = "compose"
+bundle = "listener"
+port = "rpc"
 
-[[wires]]
-binding = "T_ALICE"
+[[connections]]
 from = "caller"
-to = "tenant"
-transport = "uds"
+name = "shared-a-sock"
+appProtocol = "x-cloister-hold"
 
-[[wires]]
-binding = "T_BOB"
+[[connections.targets]]
+env = "compose"
+bundle = "shared-a"
+port = "rpc"
+
+[[connections]]
 from = "caller"
-to = "tenant"
-transport = "uds"
+name = "t-alice"
+appProtocol = "x-cloister-hold"
+
+[[connections.targets]]
+env = "compose"
+bundle = "tenant"
+port = "rpc"
+
+[[connections]]
+from = "caller"
+name = "t-bob"
+appProtocol = "x-cloister-hold"
+
+[[connections.targets]]
+env = "compose"
+bundle = "tenant"
+port = "rpc"
+
+[[connections]]
+from = "caller"
+name = "web-url"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "web"
+port = "http"
+
+[[connections]]
+from = "host"
+name = "router-web-url"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "web"
+port = "http"
+
+[[connections]]
+from = "caller"
+name = "inner-url"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "inner"
+port = "http"
 
 [[routes]]
 kind = "tenantDispatch"
@@ -273,24 +373,6 @@ binding = "T_BOB"
 matchValue = "/t/bob"
 mode = "path-prefix"
 name = "bob"
-
-[[wires]]
-binding = "WEB_URL"
-from = "caller"
-to = "web"
-transport = "uds"
-
-[[wires]]
-binding = "ROUTER_WEB_URL"
-from = "host"
-to = "web"
-transport = "uds"
-
-[[wires]]
-binding = "INNER_URL"
-from = "caller"
-to = "inner"
-transport = "uds"
 
 [[connections]]
 from = "api"

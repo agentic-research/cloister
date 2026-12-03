@@ -322,12 +322,6 @@ kind = "external"
 image = "a:0.1"
 ipcSocket = "/run/a.sock"
 
-[[wires]]
-from = "alpha"
-to = "alpha"
-binding = "SELF"
-transport = "uds"
-
 [[routes]]
 path = "/health"
 kind = "health"

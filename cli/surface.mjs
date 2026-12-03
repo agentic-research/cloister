@@ -401,7 +401,7 @@ export const COMMANDS = [
     summary: "Show every declared edge, what carries it, and what holds it",
     detail:
       "Reads cluster.toml and prints one graph: every [[connections]] row that has a target " +
-      "in --env, and every [[wires]] row. For each edge it says what carries it where it " +
+      "in --env. For each edge it says what carries it where it " +
       "runs, its strength (none, policy or capability: what stops a bundle that is not the " +
       "declared caller), and the mechanism in a sentence. A strength is what the emitter " +
       "for that placement writes today, never what is intended: an edge nothing enforces " +
@@ -458,8 +458,8 @@ export const COMMANDS = [
     detail:
       "Reads the output of `terraform show -json` (or `tofu show -json`), state or " +
       "plan, and/or wrangler configs (where a Worker's bindings live), and lists the " +
-      "workloads, bindings, routes, tunnels and storage they describe. With a cluster.toml it also reports, for each declared wire, " +
-      "whether the document shows a matching binding, and lists bindings between " +
+      "workloads, bindings, routes, tunnels and storage they describe. With a cluster.toml it also reports, for each declared connection, " +
+      "whether the document shows a matching binding or dial, and lists bindings between " +
       "workloads that cluster.toml does not declare. Read-only: it runs no tool and " +
       "writes nothing. Discovered resources are facts, never grants. Only an " +
       "allowlist of non-secret attributes is read, and a file tracked by git is " +

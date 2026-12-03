@@ -2,7 +2,7 @@
 # Regenerate via `cloister cluster generate` after editing cluster.toml.
 #
 # Cluster: art-default v0.1.0
-# 4 bundle(s), 3 wire(s)
+# 4 bundle(s), 3 connection(s) for env "compose"
 # 1 input(s); tenancy resolved per ADR-0030 §A5
 #
 # No bundle declares a placement, so every external bundle is run here.
@@ -29,7 +29,7 @@ services:
       - "cloister.description=cloister:0.1.0 — Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
       - "cloister.colocated-inputs=llo"
     networks:
-      - wire-cloister-router-notme-identity
+      - edge-cloister-router-notme-identity
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
@@ -49,8 +49,8 @@ services:
       - "cloister.tier=hypervisor"
       - "cloister.description=notme:0.1.0 — Identity authority — Signet master CA, lease cert mint"
     networks:
-      - wire-cloister-router-notme-identity
-    # not published: httpPort 8788 is reached through this bundle's wires only. A [[bundles.ports]] row for it with expose = "edge" publishes it on 127.0.0.1
+      - edge-cloister-router-notme-identity
+    # not published: port "http" (8788) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
   mache:
     image: mache:0.8.0
@@ -96,9 +96,9 @@ volumes:
     # SQLite DO storage — survives container restarts; backup target
 
 networks:
+  edge-cloister-router-notme-identity:
+    # cloister-router → notme-identity
+    driver: bridge
   solo-rosary:
     # rosary alone
-    driver: bridge
-  wire-cloister-router-notme-identity:
-    # cloister-router → notme-identity
     driver: bridge

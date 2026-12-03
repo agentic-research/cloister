@@ -67,7 +67,7 @@ export interface Bundle {
   kind: { workerd: WorkerdBundle } | { external: ExternalBundle };
 }
 
-/** A service binding from one bundle to another. */
+/** Retired: a wire is written as a connection (ADR-0075 §9). */
 export const WireSchema: z.ZodType<Wire> = z.lazy(() =>
   z.object({
     /** The source bundle. */
@@ -245,7 +245,7 @@ export const ClusterSchema: z.ZodType<Cluster> = z.lazy(() =>
     metadata: ClusterMetadataSchema,
     /** The processes that make up the cluster. */
     bundles: z.array(BundleSchema).readonly().default([]),
-    /** Service bindings between bundles: one bundle reaches another through a named binding. */
+    /** Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write. */
     wires: z.array(WireSchema).readonly().default([]),
     /** Where durable state is mounted. */
     storage: StoragePolicySchema,

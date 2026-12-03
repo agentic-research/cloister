@@ -21,9 +21,9 @@ test("flags a non-empty from inside an [inputs.*] section", () => {
   assert.ok(v[0].value.startsWith("file:///"));
 });
 
-test("does NOT flag [[wires]] from — that is a bundle name, not a dev escape", () => {
-  // The overload that makes a naive rail wrong: 12 legitimate in-tree wires.
-  const toml = ['[[wires]]', 'from = "cloister-router"', 'to = "rosary"'].join("\n");
+test("does NOT flag [[connections]] from — that is a bundle name, not a dev escape", () => {
+  // The overload that makes a naive rail wrong: every connection has one.
+  const toml = ['[[connections]]', 'from = "cloister-router"', 'name = "rosary-bundle"'].join("\n");
   assert.equal(findDevEscapes("cluster.toml", toml).length, 0);
 });
 
@@ -37,12 +37,12 @@ test("an empty from is allowed (schema default, means use ref)", () => {
   assert.equal(findDevEscapes("cluster.toml", toml).length, 0);
 });
 
-test("section scoping resets — a wires from AFTER an inputs section is not flagged", () => {
+test("section scoping resets — a connection's from AFTER an inputs section is not flagged", () => {
   const toml = [
     "[inputs.llo]",
     'ref = "x"',
     "",
-    "[[wires]]",
+    "[[connections]]",
     'from = "cloister-router"',
   ].join("\n");
   assert.equal(findDevEscapes("cluster.toml", toml).length, 0);

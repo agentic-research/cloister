@@ -290,7 +290,7 @@ No deprecation cycle is required. Existing proxies continue to work; they just d
 * The `mcpProxy` backend kind (the renamed `httpForward` per the SEP's terminology alignment) handles the proxy-as-client lifecycle including `notifications/initialized`, per-upstream session management, and upstream state tracking.
 * `proxy/upstreams` is exposed through the `McpEdgeRoute` handler.
 * The `proxy` capability is advertised in cloister's `initialize` response (and, when SEP-2575 lands, in `server/discover`).
-* Per-upstream consent (`perUpstreamConsent: true`) is enforced through the `cluster.capnp` manifest's `wires` declarations — bundles only get bindings to upstreams the operator explicitly grants.
+* Per-upstream consent (`perUpstreamConsent: true`) is enforced through `cluster.toml`'s `[[connections]]` — a bundle only gets a binding to an upstream the operator declares a connection to.
 * The token-passthrough prohibition (Obligation 3) is enforced architecturally: cloister obtains its own Interlace lease for each upstream and never forwards the client-issued lease.
 
 A spec-compliance test fixture at `test/spec/mcp-proxy-server-compliance.test.ts` exercises every normative obligation against the cloister implementation. The fixture is structured so it can be lifted into the official `modelcontextprotocol/spec` test suite if this SEP advances to Final.

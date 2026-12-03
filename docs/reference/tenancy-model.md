@@ -7,7 +7,7 @@ this substrate. ADR-0030 + ADR-0034 reference here; recipes link
 here; the lint script (`lint:bundle-isolation`) enforces what this
 page describes.
 
-## Two existing tenancy primitives (in cluster.capnp)
+## Two existing tenancy primitives (in `manifest/cluster.capnp`)
 
 The substrate has **TWO** tenancy concepts today. They serve different
 purposes and compose; an operator declaring a multi-tenant deployment
@@ -87,16 +87,22 @@ the two primitives:
 3. The two pair via a naming convention: every `TenantDispatchRow.name`
    in the dispatch table SHOULD correspond to a `workerdId` value
    that appears on at least one `InputSpec.tenancy`. The
-   `binding` resolves to the per-tenant workerd's service binding in
-   `cluster.toml [[wires]]`.
+   `binding` names an env row bound to a `[[connections]]` row whose
+   target is the tenant's bundle (ADR-0075 §12).
 
 The substrate enforces this composition via `lint:bundle-isolation`
 **Invariant 7** (added by cloister-ce936e):
 
-> Every `TenantDispatchRow.binding` MUST resolve to a `[[wires]]`
-> entry whose `to` bundle hosts inputs sharing the same `workerdId`
-> as the row's `name`. Mismatches surface at lint time, not at
-> request time.
+> Every `TenantDispatchRow.binding` MUST name an env row bound to a
+> connection, and every bundle such a connection targets MUST host
+> inputs sharing the same `workerdId` as the row's `name`. Mismatches
+> surface at lint time, not at request time.
+
+An env row's name is unique only within its bundle, so a binding can
+name env rows on more than one bundle. Inv 7 then holds every bundle
+those connections target to the row, rather than guess which env row
+the dispatcher reads. A cluster that declares no inputs is checked only
+for the first half: that the binding resolves.
 
 (Invariants 1-6 are documented in `lint/bundle-isolation.mjs`;
 Inv 7 extends the existing tenancy-resolution machinery without
@@ -104,8 +110,9 @@ introducing a new concept.)
 
 ## What a multi-tenant deployment looks like
 
-A minimal two-tenant cluster.toml. Per Inv 6, `tenancy.workerdId` MUST
-match a bundle's `name`, so tenants name their bundles after their
+A minimal two-tenant cluster.toml (the router's own fields and each
+bundle's `executionMode` are left out). Per Inv 6, `tenancy.workerdId`
+MUST match a bundle's `name`, so tenants name their bundles after their
 tenant identity:
 
 ```toml
@@ -119,37 +126,73 @@ tier = "hypervisor"
 kind = "external"
 # ... (the dispatcher; one instance, hosts the tenantDispatch route)
 
+  [[bundles.external.env]]
+  name = "T_ALICE"            # the name the router reads alice's address under
+  connection = "t-alice"
+
+  [[bundles.external.env]]
+  name = "T_BOB"
+  connection = "t-bob"
+
 [[bundles]]
 name = "alice"                # bundle name MATCHES workerdId per Inv 6
 tier = "cluster"
 kind = "external"
+
   [bundles.external]
   image = "rosary:0.2.0"
   args = [ "mcp", "--ipc-socket", "/run/cloister-uds/alice/rosary.sock" ]
-  env = [ "BEADS_DIR=/data/alice/beads" ]
   ipcSocket = "/run/cloister-uds/alice/rosary.sock"
+
+  [[bundles.external.env]]
+  name = "BEADS_DIR"
+  value = "/data/alice/beads"
+
+  [[bundles.ports]]
+  name = "mcp"
+  socket = "/run/cloister-uds/alice/rosary.sock"
+  appProtocol = "art.http"
+  expose = "cluster"
 
 [[bundles]]
 name = "bob"                  # same convention; bob's rosary sidecar
 tier = "cluster"
 kind = "external"
+
   [bundles.external]
   image = "rosary:0.2.0"
   args = [ "mcp", "--ipc-socket", "/run/cloister-uds/bob/rosary.sock" ]
-  env = [ "BEADS_DIR=/data/bob/beads" ]
   ipcSocket = "/run/cloister-uds/bob/rosary.sock"
 
-[[wires]]
-from = "cloister-router"
-to = "alice"
-binding = "T_ALICE"
-transport = "uds"
+  [[bundles.external.env]]
+  name = "BEADS_DIR"
+  value = "/data/bob/beads"
 
-[[wires]]
+  [[bundles.ports]]
+  name = "mcp"
+  socket = "/run/cloister-uds/bob/rosary.sock"
+  appProtocol = "art.http"
+  expose = "cluster"
+
+[[connections]]
 from = "cloister-router"
-to = "bob"
-binding = "T_BOB"
-transport = "uds"
+name = "t-alice"
+appProtocol = "art.http"
+
+  [[connections.targets]]
+  env = "compose"
+  bundle = "alice"
+  port = "mcp"
+
+[[connections]]
+from = "cloister-router"
+name = "t-bob"
+appProtocol = "art.http"
+
+  [[connections.targets]]
+  env = "compose"
+  bundle = "bob"
+  port = "mcp"
 
 [inputs.alice]                # input name == bundle name == workerdId
 ref = "io.github.org/agentic-research/rosary@main"
@@ -185,11 +228,11 @@ path = "/"
 The substrate's invariant chain:
 
 - `TenantDispatchRow.name = "alice"` ⇔ `[inputs.alice].tenancy.workerdId = "alice"`
-- The binding `T_ALICE` ↔ `[[wires]] binding = "T_ALICE"` ↔ `to = "alice"` bundle ↔ `[bundles.alice]`
+- The binding `T_ALICE` ↔ the router's env row `T_ALICE` ↔ its connection `t-alice` ↔ that connection's target, the bundle named `alice`
 - Inv 6 verifies `workerdId == "alice"` matches a bundle named `"alice"`
 - Inv 7 verifies the dispatch row aligns: routing to T_ALICE reaches a bundle hosting an input with workerdId == "alice"
 - Inv 8 verifies that any bundle with `perTenant = true` has a `tenantDispatch` route declared (existence check)
-- Inv 9 verifies that the perTenant bundle is wired by at least one tenantDispatch row's binding (binding-correlation check)
+- Inv 9 verifies that a perTenant bundle is the target of a connection bound to an env row that a tenantDispatch row names as its binding (binding-correlation check)
 
 The naming convention (`tenant_name == bundle_name == workerdId`) is
 the only way to satisfy both Inv 6 and Inv 7. Operators who want
@@ -235,10 +278,10 @@ handles the rest.
 |---|---|---|
 | 1 | `perTenant: Bool` field on BundleSpec | ✓ shipped |
 | 2 piece 1 | Inv 8 (perTenant requires tenantDispatch route) | ✓ shipped |
-| 2 piece 3 | Inv 9 (binding-correlation: wire reaches perTenant bundle) | ✓ shipped |
+| 2 piece 3 | Inv 9 (binding-correlation: a connection reaches the perTenant bundle) | ✓ shipped |
 | 2 piece 2 | emit-compose per-tenant container emission | ✓ first-cut shipped 2026-06-24 — service name + container name + per-tenant labels + `TENANT_ID`/`TENANT_MODE`/`TENANT_MATCH_VALUE` env. |
-| 3 piece 1 | per-tenant ipcSocket fanout (container `TENANT_SOCKET` env) | ✓ shipped 2026-06-24, path changed 2026-11-19 — each tenant's instance binds the bundle's socket file in a directory of the tenant's own (`<dir>/<tenant>/<file>`), handed to it as `TENANT_SOCKET`. That directory is a volume mounted into that instance and the bundles whose wire reaches that tenant, and into no other tenant's container (ADR-0075 §5). Before, the tenant was a tag in the file name and every instance shared one directory, so one tenant's instance could open another's socket. |
-| 3 piece 3 | per-tenant wire env rewriting (router side) | ✓ shipped 2026-06-24 — when a wire targets a perTenant bundle AND its binding maps to exactly one dispatch row, the router's env var for that wire resolves to the per-tenant derived socket. Ambiguous (shared) bindings fall back to the bundle's declared `ipcSocket` (operator owns dispatch). |
+| 3 piece 1 | per-tenant ipcSocket fanout (container `TENANT_SOCKET` env) | ✓ shipped 2026-06-24, path changed 2026-11-19 — each tenant's instance binds the bundle's socket file in a directory of the tenant's own (`<dir>/<tenant>/<file>`), handed to it as `TENANT_SOCKET`. That directory is a volume mounted into that instance and the bundles whose connection reaches that tenant, and into no other tenant's container (ADR-0075 §5, §12). Before, the tenant was a tag in the file name and every instance shared one directory, so one tenant's instance could open another's socket. |
+| 3 piece 3 | per-tenant env rewriting (caller side) | ✓ shipped 2026-06-24, changed 2026-12-03 — a connection to a perTenant bundle reaches the one tenant named by the one env row bound to it, which exactly one dispatch row names as its binding, and that env var holds the tenant's socket. Anything else is unaddressed, and emit-compose refuses the cluster (ADR-0075 §12). Before, a wire whose binding several dispatch rows shared was handed the bundle's declared `ipcSocket`, where no tenant's instance binds. |
 | 3 piece 2 | per-tenant DO storage volume | ✓ shipped 2026-06-24 — each per-tenant container mounts its own `cloister-do-<bundle>-<tenant>:` named volume at the cluster's `storage.doStoragePath`. Operator offboarding is mechanically atomic: `docker volume rm cloister-do-<bundle>-<tenant>`. |
 
 ### Inv 9 binding-correlation chain
@@ -248,24 +291,73 @@ handles the rest.
     │
     │  (same string)
     ▼
-[[wires]].binding
+[[bundles.external.env]] name, on any bundle
     │
-    │  to: ...
+    │  connection = ...
+    ▼
+[[connections]] row from that bundle
+    │
+    │  [[connections.targets]] bundle = ...
     ▼
 [[bundles]] (perTenant = true)
 ```
 
-Without all three links, Inv 8 OR Inv 9 fails at lint time:
+Without every link, Inv 8 OR Inv 9 fails at lint time:
 
 | Failure | Lint catches |
 |---|---|
 | No `tenantDispatch` route exists | Inv 8 — "NO tenantDispatch route" |
-| Route exists, but its bindings don't reach the perTenant bundle | Inv 9 — "no [[wires]] entry whose binding is referenced" |
-| Route + wire exist, but workerdId on inputs disagrees | Inv 7 (separate chain, for the per-input tenancy primitive) |
+| Route exists, but its bindings don't reach the perTenant bundle | Inv 9 — "is the target of no connection bound to an env row named by a tenantDispatch row's binding" |
+| Route + connection exist, but workerdId on inputs disagrees | Inv 7 (separate chain, for the per-input tenancy primitive) |
+
+### Reaching one tenant (ADR-0075 §12)
+
+A perTenant bundle with tenants runs one container per tenant,
+`<bundle>-<tenant>`. Each binds its socket, if it serves one, in a
+directory of its own. A connection to it reaches one tenant: the one
+whose `tenantDispatch` row names, as its binding, the one env row bound
+to the connection. The dispatcher names a tenant the same way, by
+binding, so a caller that reaches two tenants declares two connections,
+as in the example below.
+
+Anything else names no one tenant, and the connection is unaddressed:
+no env row bound to it, more than one, a name no `tenantDispatch` row
+binds, or one that several rows bind. The parser accepts it, and so
+does `lint:bundle-isolation`; `emit-compose` refuses the cluster, with
+the reason. For the example below with both tenant rows' binding set
+to `T_ALICE`:
+
+```
+emit-compose: connection "rosary-alice" (cloister-router → rosary) for env "compose" cannot be addressed: "rosary" runs as one instance per tenant, and connection "rosary-alice" names no one tenant: its env row "T_ALICE" is the binding of 2 tenantDispatch rows (alice, bob). Give each tenant a binding of its own
+```
+
+The parser refuses two `tenantDispatch` rows that name one tenant of
+the bundle: the tenant's container is one, and carries one row's `mode`
+and `matchValue` ("name each tenant once"). Two connections from one
+bundle that name no tenant are refused for that, not as a duplicate
+edge.
+
+Compose carries this for a port served on a unix socket. Over HTTP a
+perTenant target is unaddressed: each tenant's container answers to
+its own name, nothing hands that name to a caller yet, and
+`emit-compose` refuses the connection ("runs as one container per
+tenant, and none of them answers to the bundle's name").
 
 ### Operator opt-in shape (Phase 1 + 2 lint)
 
 ```toml
+[[bundles]]
+name = "cloister-router"
+# ... (the dispatcher)
+
+  [[bundles.external.env]]
+  name = "T_ALICE"
+  connection = "rosary-alice"
+
+  [[bundles.external.env]]
+  name = "T_BOB"
+  connection = "rosary-bob"
+
 [[bundles]]
 name = "rosary"
 description = "Per-tenant bead orchestrator (perTenant=true)"
@@ -273,11 +365,35 @@ tier = "cluster"
 kind = "external"
 perTenant = true                     # cedcf3 Phase 1
 
-[[wires]]
+  [bundles.external]
+  image = "rosary:0.2.0"
+  ipcSocket = "/run/cloister-uds/rosary/rosary.sock"
+
+  [[bundles.ports]]
+  name = "mcp"
+  socket = "/run/cloister-uds/rosary/rosary.sock"
+  appProtocol = "art.http"
+  expose = "cluster"
+
+[[connections]]                      # one connection per tenant (ADR-0075 §12)
 from = "cloister-router"
-to = "rosary"
-binding = "T_ROSARY"
-transport = "uds"
+name = "rosary-alice"
+appProtocol = "art.http"
+
+  [[connections.targets]]
+  env = "compose"
+  bundle = "rosary"
+  port = "mcp"
+
+[[connections]]
+from = "cloister-router"
+name = "rosary-bob"
+appProtocol = "art.http"
+
+  [[connections.targets]]
+  env = "compose"
+  bundle = "rosary"
+  port = "mcp"
 
 [[routes]]
 kind = "tenantDispatch"
@@ -286,12 +402,19 @@ path = "/"
   name = "alice"
   mode = "sni"
   matchValue = "alice.cluster.example"
-  binding = "T_ROSARY"                # binding-correlation chain — Inv 9
+  binding = "T_ALICE"                 # binding-correlation chain — Inv 9
+  [[routes.tenantDispatch.tenants]]
+  name = "bob"
+  mode = "path-prefix"
+  matchValue = "/t/bob"
+  binding = "T_BOB"
 ```
 
-`task lint` walks all three checks; once Phase 2 piece 2 lands, the
-same shape will emit `rosary-alice` + `rosary-bob` containers from
-emit-compose.
+`task lint` walks all three checks, and emit-compose emits
+`rosary-alice` and `rosary-bob`. Each binds
+`/run/cloister-uds/rosary/<tenant>/rosary.sock`, handed to it as
+`TENANT_SOCKET`, and the router's `T_ALICE` and `T_BOB` hold alice's
+and bob's paths.
 
 ## Cross-references
 

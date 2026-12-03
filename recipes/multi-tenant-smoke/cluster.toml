@@ -16,6 +16,14 @@ httpPort = 8787
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/router.sock"
 
+[[bundles.external.env]]
+name = "T_ALICE"
+connection = "t-alice"
+
+[[bundles.external.env]]
+name = "T_BOB"
+connection = "t-bob"
+
 [[bundles.ports]]
 name = "mcp"
 port = 8787
@@ -32,6 +40,12 @@ tier = "cluster"
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/alice/alice.sock"
 
+[[bundles.ports]]
+name = "http"
+socket = "/run/cloister-uds/alice/alice.sock"
+appProtocol = "art.http"
+expose = "cluster"
+
 [[bundles]]
 description = "Tenant bob — echoes inbound request URLs as proof of routing"
 kind = "external"
@@ -42,17 +56,31 @@ tier = "cluster"
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/bob/bob.sock"
 
-[[wires]]
-binding = "T_ALICE"
-from = "cloister-router"
-to = "alice-tenant"
-transport = "uds"
+[[bundles.ports]]
+name = "http"
+socket = "/run/cloister-uds/bob/bob.sock"
+appProtocol = "art.http"
+expose = "cluster"
 
-[[wires]]
-binding = "T_BOB"
+[[connections]]
 from = "cloister-router"
-to = "bob-tenant"
-transport = "uds"
+name = "t-alice"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "alice-tenant"
+port = "http"
+
+[[connections]]
+from = "cloister-router"
+name = "t-bob"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "bob-tenant"
+port = "http"
 
 [[routes]]
 kind = "health"
