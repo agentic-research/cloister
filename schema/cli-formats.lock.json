@@ -2,11 +2,18 @@
   "$comment": "The format version of each JSON output the cloister CLI prints, and the shape it was recorded at (ADR-0077). Written by `node gen/cli-schema.mjs --bump <Output>`; checked by `task cli:schema:check`. Do not edit by hand.",
   "outputs": {
     "Graph": {
-      "formatVersion": "1.0",
+      "formatVersion": "1.1",
       "shape": {
         "EdgeDeclaration": {
           "enum": [
             "connection",
+            "wire"
+          ]
+        },
+        "EdgeRole": {
+          "enum": [
+            "peer",
+            "upward",
             "wire"
           ]
         },
@@ -29,7 +36,8 @@
             "strength": "Strength",
             "minStrength": "Strength",
             "meetsMinimum": "boolean",
-            "why": "string"
+            "why": "string",
+            "role": "EdgeRole"
           }
         },
         "GraphElsewhere": {

@@ -34,6 +34,15 @@ enum EdgeDeclaration $Traits.doc("How cluster.toml declares the edge.") {
   wire       @1 $Traits.doc("A [[wires]] row.");
 }
 
+# A wire runs down a tier, a peer stays in one, and an upward edge climbs one
+# (ADR-0075 §9, §10). The graph derives it from the two ends' `tier` fields;
+# nothing declares it.
+enum EdgeRole $Traits.doc("What the edge is, from the tiers of its two ends (ADR-0075 §9, §10).") {
+  wire   @0 $Traits.doc("From the hypervisor tier to the cluster tier: the hypervisor reaching what it mediates (ADR-0011).");
+  peer   @1 $Traits.doc("Both ends in one tier.");
+  upward @2 $Traits.doc("From the cluster tier to the hypervisor tier: a bundle reaching what mediates it, as a tool bundle reaches the vault (ADR-0013).");
+}
+
 struct GraphEdge $Traits.doc("One edge: what carries it where it runs, and what holds it.") {
   from         @0 :Text            $Traits.doc("The calling bundle.");
   to           @1 :Text            $Traits.doc("The bundle called.");
@@ -44,6 +53,7 @@ struct GraphEdge $Traits.doc("One edge: what carries it where it runs, and what 
   minStrength  @6 :Strength        $Traits.doc("The minimum cluster.toml asks for; none when it asks for no minimum.");
   meetsMinimum @7 :Bool            $Traits.doc("False when strength is below minStrength.");
   why          @8 :Text            $Traits.doc("The mechanism, or the absence of one, in a sentence.");
+  role         @9 :EdgeRole        $Traits.doc("What the edge is, from the tiers of its two ends. Not declared, derived.");
 }
 
 struct GraphElsewhere $Traits.doc("A connection with no target in this environment.") {

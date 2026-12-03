@@ -14,6 +14,8 @@
 //   strength   what stops a bundle that is NOT the declared caller
 //              (none < policy < capability, ADR-0070 §3)
 //   why        the mechanism, or the absence of one, in a sentence
+//   role       wire, peer or upward, from the tiers of its two ends
+//              (ADR-0075 §9, §10)
 //
 // A strength here is never a hope. It is what the emitter for that placement
 // writes today. Where nothing enforces an edge the answer is "none", with the
@@ -39,6 +41,39 @@ import { bundleServices, socketExposure, socketPlan } from "./socket-dirs.mjs";
 export const WIRE_PLACEMENT = "compose";
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(" and ");
+
+// The hypervisor tier sits above the cluster tier: it mediates what runs there
+// (ADR-0011). A tier not ranked here is refused, never placed by a guess.
+const TIER_RANK = new Map([["cluster", 0], ["hypervisor", 1]]);
+
+/**
+ * What an edge is, from the tiers of its two ends (ADR-0075 §9, §10). A wire
+ * runs from the hypervisor tier down to the cluster tier, a peer joins two
+ * bundles of one tier, and an upward edge runs from the cluster tier up to the
+ * hypervisor tier.
+ *
+ * Nothing declares the role. Each end's `tier` is read as the parsed cluster
+ * states it: the schema gives every bundle one, and the parser refuses an edge
+ * that names a bundle it does not declare.
+ */
+export function edgeRole(from, to, declared) {
+  const [source, target] = [from, to].map((name) => {
+    const bundle = declared.get(name);
+    if (!bundle) throw new Error(`graph: "${name}" is an end of an edge and not a declared bundle`);
+    if (!TIER_RANK.has(bundle.tier)) {
+      throw new Error(`graph: bundle "${name}" has tier ${JSON.stringify(bundle.tier)}, which is not one of ${[...TIER_RANK.keys()].join(", ")}`);
+    }
+    return TIER_RANK.get(bundle.tier);
+  });
+  return source > target ? "wire" : source === target ? "peer" : "upward";
+}
+
+/** The role, as the text output says it. */
+const ROLE_PHRASE = {
+  wire: "from the hypervisor tier to the cluster tier",
+  peer: "both ends in one tier",
+  upward: "from the cluster tier to the hypervisor tier",
+};
 
 /**
  * How compose carries a wire, and what holds it.
@@ -158,6 +193,7 @@ function connectionWhy(fromKind, toKind, strength, unwritten) {
  *   without a word.
  */
 export function clusterGraph(cluster, env) {
+  const declared = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, checkableBundle(b)]));
   // Edges of the compose cluster are read against what compose runs.
   const view = composeView(cluster);
@@ -196,10 +232,10 @@ export function clusterGraph(cluster, env) {
       minStrength: c.minStrength || "none",
       meetsMinimum: STRENGTHS.indexOf(strength) >= STRENGTHS.indexOf(c.minStrength || "none"),
       why: composed ? composed.why : connectionWhy(fromKind, toKind, strength, unwritten),
+      role: edgeRole(c.from, target.bundle, declared),
     });
   }
 
-  const declared = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
   for (const w of cluster.wires ?? []) {
     const notRun = [w.from, w.to].map((end) => view.skipped.find((s) => s.name === end)).find(Boolean);
     const reach = notRun
@@ -216,6 +252,7 @@ export function clusterGraph(cluster, env) {
       minStrength: "none",
       meetsMinimum: true,
       why: reach.why,
+      role: edgeRole(w.from, w.to, declared),
     });
   }
 
@@ -231,6 +268,7 @@ export function renderGraph(graph) {
   for (const e of graph.edges) {
     lines.push("");
     lines.push(`${e.from} → ${e.to}   [${e.strength}]   ${e.declaredAs} "${e.name}"`);
+    lines.push(`  role:    ${e.role}, ${ROLE_PHRASE[e.role]}`);
     lines.push(`  carried: ${e.carrier}`);
     lines.push(`  held by: ${e.why}`);
     if (!e.meetsMinimum) lines.push(`  BELOW its minStrength "${e.minStrength}"`);
