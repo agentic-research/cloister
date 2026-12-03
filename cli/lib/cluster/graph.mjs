@@ -129,9 +129,10 @@ function composeConnection(c, nets, plan, services) {
 }
 
 /** Why a connection edge has the strength it has, from the kinds of its ends. */
-function connectionWhy(fromKind, toKind, strength, unwritten) {
+function connectionWhy(ends, fromKind, toKind, strength, unwritten) {
   if (fromKind === null || toKind === null) {
-    return "an end has no placement in this environment, so nothing lowers the edge";
+    const unplaced = ends.filter(([, kind]) => kind === null).map(([name]) => `"${name}"`);
+    return `${unplaced.join(" and ")} ${unplaced.length === 1 ? "has" : "have"} no placement in this environment, so nothing lowers the edge`;
   }
   if (unwritten.length) {
     return `${unwritten.map((name) => `"${name}"`).join(" and ")} ${unwritten.length === 1 ? "names" : "name"} no manifest here, so cloister writes no policy for it: what holds this edge is whatever its plan applies`;
@@ -193,7 +194,7 @@ export function clusterGraph(cluster, env) {
       // "none" when cluster.toml asks for no minimum: every edge meets it.
       minStrength: c.minStrength || "none",
       meetsMinimum: STRENGTHS.indexOf(strength) >= STRENGTHS.indexOf(c.minStrength || "none"),
-      why: composed ? composed.why : connectionWhy(fromKind, toKind, strength, unwritten),
+      why: composed ? composed.why : connectionWhy([[c.from, fromKind], [target.bundle, toKind]], fromKind, toKind, strength, unwritten),
       role: edgeRole(c.from, target.bundle, declared),
     });
   }

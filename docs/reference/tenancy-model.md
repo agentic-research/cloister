@@ -331,9 +331,11 @@ to `T_ALICE`:
 emit-compose: connection "rosary-alice" (cloister-router → rosary) for env "compose" cannot be addressed: "rosary" runs as one instance per tenant, and connection "rosary-alice" names no one tenant: its env row "T_ALICE" is the binding of 2 tenantDispatch rows (alice, bob). Give each tenant a binding of its own
 ```
 
-Two connections from one bundle that name the same tenant are one
-edge declared twice, and the parser refuses them ("a duplicate edge;
-declare it once").
+The parser refuses two `tenantDispatch` rows that name one tenant of
+the bundle: the tenant's container is one, and carries one row's `mode`
+and `matchValue` ("name each tenant once"). Two connections from one
+bundle that name no tenant are refused for that, not as a duplicate
+edge.
 
 Compose carries this for a port served on a unix socket. Over HTTP a
 perTenant target is unaddressed: each tenant's container answers to

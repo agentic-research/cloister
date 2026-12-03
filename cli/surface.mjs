@@ -458,8 +458,8 @@ export const COMMANDS = [
     detail:
       "Reads the output of `terraform show -json` (or `tofu show -json`), state or " +
       "plan, and/or wrangler configs (where a Worker's bindings live), and lists the " +
-      "workloads, bindings, routes, tunnels and storage they describe. With a cluster.toml it also reports, for each declared wire, " +
-      "whether the document shows a matching binding, and lists bindings between " +
+      "workloads, bindings, routes, tunnels and storage they describe. With a cluster.toml it also reports, for each declared connection, " +
+      "whether the document shows a matching binding or dial, and lists bindings between " +
       "workloads that cluster.toml does not declare. Read-only: it runs no tool and " +
       "writes nothing. Discovered resources are facts, never grants. Only an " +
       "allowlist of non-secret attributes is read, and a file tracked by git is " +

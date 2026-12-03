@@ -550,8 +550,12 @@ Compose then has no one path to hand the source, and `emit-compose` refuses
 the cluster, with the reason.
 
 So a source reaches two tenants through two connections, and the parser holds
-them to be two edges, not one declared twice. Two connections that name the
-same tenant are still one edge declared twice, and refused.
+them to be two edges, not one declared twice. Two `tenantDispatch` rows that
+name one tenant of the bundle are refused: the tenant's instance is one
+container, and carries one row's `mode` and `matchValue`, so choosing between
+the rows would be a guess. Two connections from one source that name no
+tenant are refused for that, not as a duplicate edge, since declaring one of
+them would not be enough.
 
 A wire whose binding several `tenantDispatch` rows shared was handed the
 bundle's declared socket. No tenant's instance binds there (§5), so that

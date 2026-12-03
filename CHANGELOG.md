@@ -27,7 +27,14 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   port, a connection that names no single tenant is refused. Before, a wire
   whose binding several tenants shared was handed the bundle's declared
   socket, which no tenant's container serves.
+- Two `tenantDispatch` rows that name one tenant of a `perTenant` bundle are
+  refused. Compose wrote two containers of one name for them, each with one
+  row's `mode` and `matchValue`.
 - An env row's name is declared once per bundle.
+- `cloister inspect`'s report checks a connection from a Worker in its inputs
+  by the Worker's bindings, and one from any other source by what it is
+  started with. When neither is there, it names both what it looked for and
+  the Worker the bundle declares it runs as.
 - `cluster graph` and the rails (Inv 4, 5, 7, 9) read connections. The schema
   keeps `Wire` and `Cluster.wires`, always empty (ADR-0004). The published
   cluster.toml schema drops `wires`, and `cluster-to-toml` and

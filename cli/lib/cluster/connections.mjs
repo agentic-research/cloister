@@ -576,11 +576,26 @@ export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
     for (const name of boundRowNames(c, bundles)) incoming.add(name);
   }
   if (incoming.size === 0) return [];
+  // One instance per tenant, named for it, carrying its row's mode and
+  // matchValue. Two rows that name one tenant would be two containers of one
+  // name, and choosing one row's settings would be a guess.
   const rows = [];
+  const byName = new Map();
   for (const route of cluster.routes ?? []) {
     if (!("tenantDispatch" in route.kind)) continue;
     for (const row of route.kind.tenantDispatch.tenants) {
-      if (incoming.has(row.binding)) rows.push(row);
+      if (!incoming.has(row.binding)) continue;
+      const first = byName.get(row.name);
+      if (first) {
+        const describe = (r) => `binding "${r.binding}", ${r.mode} "${r.matchValue}"`;
+        throw new Error(
+          `bundle "${bundleName}" runs one instance per tenant, and two tenantDispatch rows name tenant "${row.name}" ` +
+            `(${describe(first)}; ${describe(row)}). Its instance is one container, "${bundleName}-${row.name}", ` +
+            `which carries one row's mode and matchValue: name each tenant once`,
+        );
+      }
+      byName.set(row.name, row);
+      rows.push(row);
     }
   }
   return rows;
@@ -781,15 +796,19 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       // later as a guestPort collision that names neither connection. A
       // bundle that runs one instance per tenant is a target per tenant, so
       // two connections to it are two edges when each names a tenant of its
-      // own (ADR-0075 §12).
+      // own (ADR-0075 §12). Two that name one tenant cannot both be written:
+      // each is bound to an env row of its own, and two dispatch rows naming
+      // one tenant are refused (`tenantInstances`).
       const addressed = target.perTenant ? connectionTenant(c, t.env, cluster) : null;
       const tenant = addressed !== null && "tenant" in addressed ? addressed.tenant : "";
       const edge = `${c.from}\u0000${t.env}\u0000${t.bundle}\u0000${t.port}\u0000${tenant}`;
       if (edges.has(edge)) {
-        throw new Error(
-          `connections "${edges.get(edge)}" and "${c.name}" (from "${c.from}") both reach ` +
-            `"${t.bundle}.${t.port}"${tenant === "" ? "" : ` for tenant "${tenant}"`} in env "${t.env}" — a duplicate edge; declare it once`,
-        );
+        const both = `connections "${edges.get(edge)}" and "${c.name}" (from "${c.from}") both reach "${t.bundle}.${t.port}" in env "${t.env}"`;
+        // Neither names a tenant, so they are the same edge only for want of
+        // one: say that, not "declare it once", which would not be enough.
+        throw new Error(addressed !== null && "unaddressed" in addressed
+          ? `${both}, and neither names one tenant. ${addressed.unaddressed}`
+          : `${both} — a duplicate edge; declare it once`);
       }
       edges.set(edge, c.name);
     }

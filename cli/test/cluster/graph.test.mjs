@@ -160,12 +160,12 @@ test("a connection with an end compose does not run is carried nowhere, and says
     connections: [{ from: "a", name: "vm", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "vm", port: "http" }] }],
   }, "compose");
 
-  // Placed for another env only: the end with no placement here is named by
-  // its place in the carrier.
+  // Placed for another env only: the end with no placement here is named,
+  // in the explanation and by its place in the carrier.
   const unplaced = graphOf("local").edges.find((e) => e.to === "vm");
   assert.equal(unplaced.strength, "none");
   assert.equal(unplaced.carrier, `compose → unplaced, port "http"`);
-  assert.match(unplaced.why, /an end has no placement in this environment, so nothing lowers the edge/);
+  assert.equal(unplaced.why, `"vm" has no placement in this environment, so nothing lowers the edge`);
 
   // Placed microvm here: compose runs one end and not the other.
   const across = graphOf("compose").edges.find((e) => e.to === "vm");
@@ -231,7 +231,7 @@ test("a connection over HTTP: held on a network of its own, and not when a names
   const inProcess = { bundles: [{ name: "w", tier: "cluster", kind: { workerd: {} } }, ext("web", { httpPort: 80 })], connections: [connection("w", "web")] };
   assert.equal(edge(inProcess, "w", "web").strength, "none");
   assert.equal(edge(inProcess, "w", "web").carrier, `unplaced → compose, port "http"`);
-  assert.match(edge(inProcess, "w", "web").why, /an end has no placement in this environment/);
+  assert.equal(edge(inProcess, "w", "web").why, `"w" has no placement in this environment, so nothing lowers the edge`);
 });
 
 test("a connection to a socket is not held when someone else is in the directory, when tenants share its binding, or when the source has no container", () => {
@@ -290,7 +290,7 @@ test("a connection to a socket is not held when someone else is in the directory
   const inProcess = { bundles: [ext("a", "/run/s/a/a.sock"), { name: "w", tier: "cluster", kind: { workerd: {} } }], connections: [connection("w", "a")] };
   assert.equal(edge(inProcess, "w", "a").strength, "none");
   assert.equal(edge(inProcess, "w", "a").carrier, `unplaced → compose, port "rpc"`);
-  assert.match(edge(inProcess, "w", "a").why, /an end has no placement in this environment/);
+  assert.equal(edge(inProcess, "w", "a").why, `"w" has no placement in this environment, so nothing lowers the edge`);
 });
 
 test("a connection's strength is what its two placements deliver, with the mechanism named", async () => {

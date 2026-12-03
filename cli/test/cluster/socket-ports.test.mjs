@@ -253,17 +253,40 @@ for (const [label, parts, name, reason, binds] of unaddressed) {
   });
 }
 
-test("two connections from one bundle to one perTenant port are one edge declared twice when they name the same tenant", async () => {
-  // Two dispatch rows name the tenant alice, so api's two connections, each
-  // bound to a row of its own, both reach store-alice.
+// Two dispatch rows that name one tenant of a bundle would be two containers
+// of one name, store-alice, each carrying one row's mode and matchValue. The
+// rows are refused, whoever reaches them: one bundle by two connections, or
+// two bundles by one each (where no edge is declared twice).
+const TWO_ALICES = /bundle "store" runs one instance per tenant, and two tenantDispatch rows name tenant "alice" \(binding "T_ALICE", sni "alice\.example"; binding "T_ALICE_TOO", sni "alice\.example"\)\. Its instance is one container, "store-alice", which carries one row's mode and matchValue: name each tenant once/;
+
+test("two tenantDispatch rows that name one tenant of a perTenant bundle are refused, from one source", async () => {
   const parts = perTenant({
     apiEnv: envRow({ name: "T_ALICE", connection: "t-alice" }) + envRow({ name: "T_ALICE_TOO", connection: "t-alice-too" }),
     connections: connectionRows({ name: "t-alice" }) + connectionRows({ name: "t-alice-too" }),
     tenants: [["alice", "T_ALICE"], ["alice", "T_ALICE_TOO"]],
   });
+  await assert.rejects(parseTomlToCluster(fixture(parts)), TWO_ALICES);
+});
+
+test("two tenantDispatch rows that name one tenant of a perTenant bundle are refused, from two sources", async () => {
+  const parts = perTenant({
+    apiEnv: envRow({ name: "T_ALICE", connection: "t-alice" }),
+    connections: connectionRows({ name: "t-alice" }) + connectionRows({ from: "other", name: "t-alice-too" }),
+    tenants: [["alice", "T_ALICE"], ["alice", "T_ALICE_TOO"]],
+  });
+  parts.other = { env: envRow({ name: "T_ALICE_TOO", connection: "t-alice-too" }) };
+  await assert.rejects(parseTomlToCluster(fixture(parts)), TWO_ALICES);
+});
+
+test("two connections from one bundle to one perTenant port that name no tenant are refused for that, not as a duplicate", async () => {
+  const parts = perTenant({
+    apiEnv: envRow({ name: "T_ALICE", connection: "t-alice" }),
+    connections: connectionRows({ name: "t-alice" }) + connectionRows({ name: "first" }) + connectionRows({ name: "second" }),
+    tenants: [["alice", "T_ALICE"]],
+  });
   await assert.rejects(
     parseTomlToCluster(fixture(parts)),
-    /connections "t-alice" and "t-alice-too" \(from "api"\) both reach "store\.rpc" for tenant "alice" in env "compose" — a duplicate edge; declare it once/,
+    /^Error: .*connections "first" and "second" \(from "api"\) both reach "store\.rpc" in env "compose", and neither names one tenant\. "store" runs as one instance per tenant, and connection "second" names no one tenant: a tenant is named by the one env row bound to the connection, and none is\. Declare a connection per tenant$/,
   );
 });
 
