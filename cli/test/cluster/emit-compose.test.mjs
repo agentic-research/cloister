@@ -244,15 +244,30 @@ test("emitCompose: emits volumes block + a volume for the socket directory + clo
 
 // ── emitCompose: a socket directory goes only to who binds or dials (ADR-0075 §4.1) ──
 
-function socketCluster(sockets, wires) {
+/**
+ * Each [from, to] pair is a connection to a port `to` serves on its ipcSocket,
+ * and the env row on `from` bound to it (ADR-0075 §9).
+ */
+function socketCluster(sockets, edges) {
   const c = baseCluster();
   const router = c.bundles[0];
   c.bundles = Object.entries(sockets).map(([name, ipcSocket]) => ({
     ...router,
     name,
-    kind: { external: { ...router.kind.external, ipcSocket, httpPort: 0 } },
+    ports: [],
+    kind: { external: { ...router.kind.external, ipcSocket, httpPort: 0, env: [] } },
   }));
-  c.wires = wires.map(([from, to]) => ({ from, to, binding: `${to.toUpperCase()}_SOCK`, transport: { uds: null } }));
+  const byName = new Map(c.bundles.map((b) => [b.name, b]));
+  c.connections = edges.map(([from, to]) => {
+    const target = byName.get(to);
+    if (!target.ports.some((p) => p.name === "rpc")) {
+      target.ports.push({ name: "rpc", port: 0, socket: target.kind.external.ipcSocket, appProtocol: "art.http", expose: "cluster" });
+    }
+    const binding = `${to.toUpperCase()}_SOCK`;
+    const name = binding.toLowerCase().replaceAll("_", "-");
+    byName.get(from).kind.external.env.push({ name: binding, value: "", connection: name, path: "", secret: "", secretKey: "" });
+    return { from, name, appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: to, port: "rpc" }] };
+  });
   return c;
 }
 const mountsOf = (yaml, service) => {
@@ -441,8 +456,15 @@ test("emitCompose: deterministic — two emits produce byte-identical output", (
 
 // ── perTenant fanout (cedcf3 Phase 2 piece 2) ────────────────────────────
 
-/** Cluster fixture with one perTenant bundle + N tenantDispatch rows. */
+/**
+ * Cluster fixture with one perTenant bundle + N tenantDispatch rows. The
+ * router reaches tenant-app's socket port by one connection per binding the
+ * rows name, each with one env row on the router, named for that binding
+ * (ADR-0075 §9, §12).
+ */
 function perTenantCluster(tenants) {
+  const bindings = [...new Set(tenants.map((t) => t.binding))];
+  const connectionOf = (binding) => binding.toLowerCase().replaceAll("_", "-");
   return baseCluster({
     bundles: [
       {
@@ -453,7 +475,12 @@ function perTenantCluster(tenants) {
         workerdServiceName: "cloister",
         hypervisorRationale: "test",
         perTenant: false,
-        kind: { external: { image: "cloister:0.1", ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: [], env: [] } },
+        kind: {
+          external: {
+            image: "cloister:0.1", ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: [],
+            env: bindings.map((binding) => ({ name: binding, value: "", connection: connectionOf(binding), path: "", secret: "", secretKey: "" })),
+          },
+        },
       },
       {
         name: "tenant-app",
@@ -463,12 +490,14 @@ function perTenantCluster(tenants) {
         workerdServiceName: "",
         hypervisorRationale: "",
         perTenant: true,
+        ports: [{ name: "rpc", port: 0, socket: "/run/cloister-uds/tenant.sock", appProtocol: "art.http", expose: "cluster" }],
         kind: { external: { image: "cloister:0.1", ipcSocket: "/run/cloister-uds/tenant.sock", httpPort: 0, args: [], env: [] } },
       },
     ],
-    wires: [
-      { from: "cloister-router", to: "tenant-app", binding: "T_APP", transport: { uds: null } },
-    ],
+    connections: bindings.map((binding) => ({
+      from: "cloister-router", name: connectionOf(binding), appProtocol: "art.http", minStrength: "",
+      targets: [{ env: "compose", bundle: "tenant-app", port: "rpc" }],
+    })),
     routes: [
       {
         path: "/",
@@ -479,9 +508,11 @@ function perTenantCluster(tenants) {
 }
 
 test("emitCompose: perTenant=true bundle fans out to one service per tenantDispatch row", () => {
+  // A binding of its own per tenant: one that several tenants share names no
+  // one tenant, and is refused (ADR-0075 §12, tested below).
   const yaml = emitCompose(perTenantCluster([
-    { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" },
-    { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP" },
+    { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
+    { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP_BOB" },
   ]));
   // Two service names derived from `<bundle>-<tenant>`.
   assert.match(yaml, /^ {2}tenant-app-alice:$/m);
@@ -514,6 +545,8 @@ test("emitCompose: perTenant containers do NOT bind host ports (avoid collision)
   withPort.bundles.find((b) => b.name === "tenant-app").kind.external.httpPort = 9000;
   const yaml = emitCompose(withPort);
   const aliceIdx = yaml.indexOf("tenant-app-alice:");
+  // Without the service there is no block, and the check below holds of nothing.
+  assert.ok(aliceIdx >= 0, `tenant-app-alice is a service:\n${yaml}`);
   const nextSvcIdx = yaml.indexOf("\nvolumes:", aliceIdx);
   const aliceBlock = yaml.slice(aliceIdx, nextSvcIdx);
   assert.ok(!aliceBlock.includes("ports:"), `tenant-app-alice block should not have ports: \n${aliceBlock}`);
@@ -556,40 +589,31 @@ test("emitCompose: perTenant=true with no dispatch chain → falls back to singl
   assert.ok(!yaml.includes("cloister.tenant="));
 });
 
-test("emitCompose: shared binding across tenants → router env keeps the bundle's declared socket (operator owns dispatch)", () => {
-  // Two tenant rows share `binding = "T_APP"`. Per-tenant socket
-  // derivation is ambiguous (one binding → which tenant?), so the
-  // router's T_APP env var falls through to the bundle's declared
-  // ipcSocket. The dispatch behavior at that single socket is the
-  // operator's responsibility (front-load-balancer, internal tenant
-  // routing inside the worker, etc.).
-  const yaml = emitCompose(perTenantCluster([
+test("emitCompose: a binding several tenants share names no one tenant, and its connection is refused (ADR-0075 §12)", () => {
+  // Two tenant rows share `binding = "T_APP"`, so the one env row bound to
+  // the router's connection names two tenants, and there is no one socket
+  // to hand the router: each tenant's instance binds in a directory of its
+  // own. This used to fall back to the bundle's declared socket, which no
+  // instance binds. Now the connection is unaddressed, and refused by name.
+  assert.throws(() => emitCompose(perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" },
     { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP" },
-  ]));
-  const routerIdx = yaml.indexOf("cloister-router:");
-  const firstTenantIdx = yaml.indexOf("\n  tenant-app-", routerIdx);
-  const routerBlock = yaml.slice(routerIdx, firstTenantIdx);
-  assert.ok(routerBlock.includes('"T_APP=/run/cloister-uds/tenant.sock"'),
-    `shared binding → router falls back to declared ipcSocket:\n${routerBlock}`);
+  ])), /connection "t-app" \(cloister-router → tenant-app\) for env "compose" cannot be addressed: "tenant-app" runs as one instance per tenant, and connection "t-app" names no one tenant: its env row "T_APP" is the binding of 2 tenantDispatch rows \(alice, bob\)\. Give each tenant a binding of its own/);
 });
 
-// ── cedcf3 Phase 3: per-tenant socket fanout + wire env rewriting ────────
+// ── cedcf3 Phase 3: per-tenant socket fanout + connection env rewriting ──
 
 test("emitCompose: per-tenant binding shape → router env rewritten with per-tenant socket", () => {
-  // Operator declares one wire + one dispatch row per tenant, using
-  // distinct bindings (T_APP_ALICE, T_APP_BOB). Each wire's binding
-  // matches exactly one dispatch row, so the source-side env emit
-  // derives a per-tenant socket: /run/cloister-uds/tenant.sock →
-  // /run/cloister-uds/alice/tenant.sock (and bob/tenant.sock).
+  // Operator declares one connection + one dispatch row per tenant, using
+  // distinct bindings (T_APP_ALICE, T_APP_BOB). The one env row bound to
+  // each connection is the binding of exactly one dispatch row, so the
+  // source-side env emit derives a per-tenant socket:
+  // /run/cloister-uds/tenant.sock → /run/cloister-uds/alice/tenant.sock
+  // (and bob/tenant.sock).
   const cluster = perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
     { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP_BOB" },
   ]);
-  cluster.wires = [
-    { from: "cloister-router", to: "tenant-app", binding: "T_APP_ALICE", transport: { uds: null } },
-    { from: "cloister-router", to: "tenant-app", binding: "T_APP_BOB",   transport: { uds: null } },
-  ];
   const yaml = emitCompose(cluster);
   const routerIdx = yaml.indexOf("cloister-router:");
   const firstTenantIdx = yaml.indexOf("\n  tenant-app-", routerIdx);
@@ -620,8 +644,8 @@ test("emitCompose: per-tenant container mounts its own cloister-do-<bundle>-<ten
   // tenant's SQLite/Dolt state is isolated and operationally
   // offboardable with `docker volume rm cloister-do-<bundle>-<tenant>`.
   const yaml = emitCompose(perTenantCluster([
-    { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" },
-    { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP" },
+    { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
+    { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP_BOB" },
   ]));
   // Each per-tenant block declares its own volume mount.
   const aliceIdx = yaml.indexOf("tenant-app-alice:");
@@ -654,10 +678,10 @@ test("emitCompose: a tenant's socket keeps the bundle's file name, whatever that
   const cluster = perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
   ]);
-  cluster.bundles.find((b) => b.name === "tenant-app").kind.external.ipcSocket = "/run/cloister-uds/bare";
-  cluster.wires = [
-    { from: "cloister-router", to: "tenant-app", binding: "T_APP_ALICE", transport: { uds: null } },
-  ];
+  // The listener the connection targets: its socket port, at its ipcSocket.
+  const app = cluster.bundles.find((b) => b.name === "tenant-app");
+  app.kind.external.ipcSocket = "/run/cloister-uds/bare";
+  app.ports[0].socket = "/run/cloister-uds/bare";
   const yaml = emitCompose(cluster);
   assert.ok(yaml.includes('"T_APP_ALICE=/run/cloister-uds/alice/bare"'), yaml);
   assert.ok(yaml.includes('"TENANT_SOCKET=/run/cloister-uds/alice/bare"'), "TENANT_SOCKET is the path the router is handed");
@@ -668,10 +692,6 @@ test("emitCompose: each tenant's instance mounts its own socket directory and no
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
     { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP_BOB" },
   ]);
-  cluster.wires = [
-    { from: "cloister-router", to: "tenant-app", binding: "T_APP_ALICE", transport: { uds: null } },
-    { from: "cloister-router", to: "tenant-app", binding: "T_APP_BOB",   transport: { uds: null } },
-  ];
   const yaml = emitCompose(cluster);
   assert.deepEqual(mountsOf(yaml, "tenant-app-alice"), ["uds-run-cloister-uds-alice:/run/cloister-uds/alice"]);
   assert.deepEqual(mountsOf(yaml, "tenant-app-bob"), ["uds-run-cloister-uds-bob:/run/cloister-uds/bob"]);
@@ -808,29 +828,44 @@ test("every socket volume is tmpfs with 1777 — bundles do not share a uid", ()
   }
 });
 
-// ── emitCompose: a network per wire carried over HTTP (ADR-0075 §6) ──────
+// ── emitCompose: a network per connection carried over HTTP (ADR-0075 §6) ──
 
-function httpCluster(bundles, wires) {
+/**
+ * Each [from, to] pair is a connection to a port `to` serves at its httpPort,
+ * and the env row on `from` bound to it (ADR-0075 §9).
+ */
+function httpCluster(bundles, edges) {
   const c = baseCluster();
   const router = c.bundles[0];
   c.bundles = Object.entries(bundles).map(([name, httpPort]) => ({
     ...router,
     name,
-    kind: { external: { ...router.kind.external, ipcSocket: "", httpPort } },
+    kind: { external: { ...router.kind.external, ipcSocket: "", httpPort, env: [] } },
   }));
-  c.wires = wires.map(([from, to]) => ({ from, to, binding: `${to.toUpperCase().replace(/-/g, "_")}_URL`, transport: { uds: null } }));
+  const byName = new Map(c.bundles.map((b) => [b.name, b]));
+  c.connections = edges.map(([from, to]) => {
+    const target = byName.get(to);
+    target.ports ??= [];
+    if (!target.ports.some((p) => p.name === "http")) {
+      target.ports.push({ name: "http", port: target.kind.external.httpPort, appProtocol: "art.http", expose: "cluster" });
+    }
+    const binding = `${to.toUpperCase().replace(/-/g, "_")}_URL`;
+    const name = binding.toLowerCase().replaceAll("_", "-");
+    byName.get(from).kind.external.env.push({ name: binding, value: "", connection: name, path: "", secret: "", secretKey: "" });
+    return { from, name, appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: to, port: "http" }] };
+  });
   return c;
 }
 const serviceBlock = (yaml, service) => new RegExp(`^  ${service}:\\n((?:    .*\\n|\\n)*)`, "m").exec(yaml)?.[1] ?? "";
 const networksOf = (yaml, service) => /^    networks:\n((?:      - .*\n)*)/m.exec(serviceBlock(yaml, service))?.[1].trim().split("\n").map((l) => l.replace(/^\s*- /, "")) ?? [];
 
-test("emitCompose: a wire over HTTP gets a network of its two ends, and everyone else a network alone", () => {
+test("emitCompose: a connection over HTTP gets a network of its two ends, and everyone else a network alone", () => {
   const yaml = emitCompose(httpCluster({ a: 0, b: 0, web: 8080, idle: 0 }, [["a", "web"], ["b", "web"]]));
-  assert.deepEqual(networksOf(yaml, "a"), ["wire-a-web"]);
-  assert.deepEqual(networksOf(yaml, "b"), ["wire-b-web"], "two callers of one target do not share a network with each other");
-  assert.deepEqual(networksOf(yaml, "web"), ["wire-a-web", "wire-b-web"]);
-  assert.deepEqual(networksOf(yaml, "idle"), ["solo-idle"], "a service on no wire is not left on the shared default network");
-  assert.match(yaml, /^networks:\n  solo-idle:\n    # idle alone\n    driver: bridge\n  wire-a-web:\n    # a → web\n/m);
+  assert.deepEqual(networksOf(yaml, "a"), ["edge-a-web"]);
+  assert.deepEqual(networksOf(yaml, "b"), ["edge-b-web"], "two callers of one target do not share a network with each other");
+  assert.deepEqual(networksOf(yaml, "web"), ["edge-a-web", "edge-b-web"]);
+  assert.deepEqual(networksOf(yaml, "idle"), ["solo-idle"], "a service on no connection is not left on the shared default network");
+  assert.match(yaml, /^networks:\n  edge-a-web:\n    # a → web\n    driver: bridge\n  edge-b-web:\n    # b → web\n    driver: bridge\n  solo-idle:\n    # idle alone\n    driver: bridge\n/m);
   assert.match(serviceBlock(yaml, "a"), /"WEB_URL=http:\/\/web:8080"/);
 });
 
@@ -847,10 +882,14 @@ test("emitCompose: only a port declared `edge` is published, and on the host's l
 });
 
 test("emitCompose: httpPort alone publishes nothing, and the file says so", () => {
-  for (const ports of [[], [["http", 8080, "cluster"]], [["other", 9000, "edge"]]]) {
+  // With no port row for the listener, the file names the row that would
+  // publish it. With one, it names that row and how it is exposed.
+  const unrowed = /    # not published: httpPort 8080 is reached through the connections to this bundle only\. A \[\[bundles\.ports\]\] row for it with expose = "edge" publishes it on 127\.0\.0\.1\n/;
+  const rowed = /    # not published: port "http" \(8080\) is exposed "cluster", so it is reached through the connections to this bundle only\. expose = "edge" publishes it on 127\.0\.0\.1\n/;
+  for (const [ports, says] of [[[], unrowed], [[["http", 8080, "cluster"]], rowed], [[["other", 9000, "edge"]], unrowed]]) {
     const block = serviceBlock(emitCompose(withPorts(httpCluster({ web: 8080 }, []), "web", ports)), "web");
     assert.doesNotMatch(block, /:8080:8080/);
-    assert.match(block, /    # not published: httpPort 8080 is reached through this bundle's wires only\. A \[\[bundles\.ports\]\] row for it with expose = "edge" publishes it on 127\.0\.0\.1\n/);
+    assert.match(block, says);
   }
 });
 
@@ -861,7 +900,8 @@ test("emitCompose: an edge port on the bundle inside the gateway's namespace is 
 
 test("emitCompose: a tenant instance's edge port is not published, and the file says why", () => {
   const cluster = perTenantCluster([{ name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" }]);
-  withPorts(cluster, "tenant-app", [["http", 8080, "edge"]]);
+  // Added beside the socket port the router's connection targets.
+  cluster.bundles.find((b) => b.name === "tenant-app").ports.push({ name: "http", port: 8080, appProtocol: "art.http", expose: "edge" });
   const block = serviceBlock(emitCompose(cluster), "tenant-app-alice");
   assert.doesNotMatch(block, /    ports:/);
   assert.match(block, /    # not published: 8080 — one host port cannot serve every tenant's instance\n/);
@@ -869,6 +909,10 @@ test("emitCompose: a tenant instance's edge port is not published, and the file 
 
 test("emitCompose: network names that would collide are told apart", () => {
   const yaml = emitCompose(httpCluster({ "a-b": 0, c: 80, a: 0, "b-c": 80 }, [["a-b", "c"], ["a", "b-c"]]));
+  // Each caller is on its connection's network, shared with its target: with
+  // no edges, every service is alone, and the names differ trivially.
+  assert.deepEqual(networksOf(yaml, "a-b"), networksOf(yaml, "c"));
+  assert.deepEqual(networksOf(yaml, "a"), networksOf(yaml, "b-c"));
   assert.notDeepEqual(networksOf(yaml, "a-b"), networksOf(yaml, "a"));
   assert.equal(networksOf(yaml, "a-b").length, 1);
 });
@@ -914,10 +958,10 @@ test("emitCompose: once a bundle declares a placement, only bundles placed compo
   assert.doesNotMatch(yaml, /solo-vm|solo-k8s|solo-elsewhere/, "a bundle that is not run is on no network");
 });
 
-test("emitCompose: a wire to a bundle compose does not run is refused, naming the row that would run it", () => {
+test("emitCompose: a connection to a bundle compose does not run is refused, naming why it is not run", () => {
   const cluster = httpCluster({ a: 0, vm: 8080 }, [["a", "vm"]]);
   placed(cluster, "vm", [["local", "microvm"]], "microvm");
-  assert.throws(() => emitCompose(cluster), /wire "VM_URL" \(a → vm\) has an end compose does not run: "vm" is not a service here because it has placements, and none is for env "compose"\. Add `\[\[bundles\.placements\]\] env = "compose", kind = "compose"` to "vm"/);
+  assert.throws(() => emitCompose(cluster), /connection "vm-url" \(a → vm\) for env "compose" has an end compose does not run: "vm" is not a service here because it has placements, and none is for env "compose"\. Add `\[\[bundles\.placements\]\] env = "compose", kind = "compose"` to "vm"$/);
 });
 
 // ── emitCompose: a connection between two compose bundles (ADR-0075 §7) ──
@@ -934,8 +978,8 @@ const bound = (name, extra = {}) => ({ name, value: "", connection: "store", pat
 
 test("emitCompose: a connection is a network of its two ends, and its env row is the address", () => {
   const yaml = emitCompose(connectionCluster({ env: [bound("STORE_URL"), bound("STORE_API", { path: "/v1" })] }));
-  assert.deepEqual(networksOf(yaml, "api"), ["wire-api-db"]);
-  assert.deepEqual(networksOf(yaml, "db"), ["wire-api-db"]);
+  assert.deepEqual(networksOf(yaml, "api"), ["edge-api-db"]);
+  assert.deepEqual(networksOf(yaml, "db"), ["edge-api-db"]);
   assert.deepEqual(networksOf(yaml, "other"), ["solo-other"]);
   assert.match(serviceBlock(yaml, "api"), /"STORE_URL=http:\/\/db:5000"/);
   assert.match(serviceBlock(yaml, "api"), /"STORE_API=http:\/\/db:5000\/v1"/);
@@ -943,12 +987,12 @@ test("emitCompose: a connection is a network of its two ends, and its env row is
 });
 
 test("emitCompose: a connection with no env row still gets its network", () => {
-  assert.deepEqual(networksOf(emitCompose(connectionCluster()), "db"), ["wire-api-db"]);
+  assert.deepEqual(networksOf(emitCompose(connectionCluster()), "db"), ["edge-api-db"]);
 });
 
 test("emitCompose: a connection in a protocol with no URL form refuses an address row, and says where it is reached", () => {
   assert.throws(() => emitCompose(connectionCluster({ protocol: "art.mysql", env: [bound("DB")] })), /bundle "api" env "DB": connection "store" speaks "art\.mysql", which has no URL form here\. Set the variable with a literal value for this placement \(it is reached at db:5000\)/);
-  assert.deepEqual(networksOf(emitCompose(connectionCluster({ protocol: "art.mysql" })), "db"), ["wire-api-db"], "without the row, the network is still there");
+  assert.deepEqual(networksOf(emitCompose(connectionCluster({ protocol: "art.mysql" })), "db"), ["edge-api-db"], "without the row, the network is still there");
 });
 
 test("emitCompose: an env row that takes its value from a secret is refused, not written empty", () => {
@@ -958,7 +1002,7 @@ test("emitCompose: an env row that takes its value from a secret is refused, not
 test("emitCompose: a connection with an end compose does not run is refused by name", () => {
   const c = connectionCluster();
   placed(c, "db", [["compose", "kubernetes"]]);
-  assert.throws(() => emitCompose(c), /connection "store" \(api → db\) for env "compose" has an end compose does not run: "db" is not a service here because it is placed "kubernetes" for env "compose"\. An edge across two placements needs a broker/);
+  assert.throws(() => emitCompose(c), /connection "store" \(api → db\) for env "compose" has an end compose does not run: "db" is not a service here because it is placed "kubernetes" for env "compose"\. Add `\[\[bundles\.placements\]\] env = "compose", kind = "compose"` to "db", or remove the connection's target in env "compose": an edge across two placements needs a broker that nothing lowers yet$/);
 });
 
 test("emitCompose: a connection to the bundle inside the gateway's namespace cannot be addressed", () => {
@@ -969,14 +1013,14 @@ test("emitCompose: a connection to the bundle inside the gateway's namespace can
 });
 
 test("emitCompose: minStrength is held to what this edge delivers", () => {
-  assert.match(emitCompose(connectionCluster({ minStrength: "capability" })), /wire-api-db/);
+  assert.match(emitCompose(connectionCluster({ minStrength: "capability" })), /edge-api-db/);
   // mache shares the gateway's namespace, so an edge from the gateway is not held.
   const c = httpCluster({ "cloister-router": 0, mache: 0, db: 0 }, []);
   withPorts(c, "db", [["main", 5000, "cluster"]]);
   c.connections = [{ from: "cloister-router", name: "store", appProtocol: "art.http", minStrength: "capability", targets: [{ env: "compose", bundle: "db", port: "main" }] }];
   assert.throws(() => emitCompose(c), /connection "store" \(cloister-router → db\) for env "compose": minStrength "capability" is not met\. "mache" shares the network namespace of an end/);
   c.connections[0].minStrength = "";
-  assert.match(emitCompose(c), /wire-cloister-router-db/);
+  assert.match(emitCompose(c), /edge-cloister-router-db/);
 });
 
 // ── emitCompose: joining another bundle's network namespace is declared (ADR-0075 §8) ──
@@ -999,7 +1043,7 @@ test("emitCompose: once placements are declared, a bundle named mache is not spe
   placed(cluster, "other", [["compose", "compose"]]);   // any row ends the compatibility rule
   const yaml = emitCompose(cluster);
   assert.doesNotMatch(serviceBlock(yaml, "mache"), /network_mode/);
-  assert.deepEqual(networksOf(yaml, "mache"), ["wire-cloister-router-mache"]);
+  assert.deepEqual(networksOf(yaml, "mache"), ["edge-cloister-router-mache"]);
   assert.match(serviceBlock(yaml, "cloister-router"), /"MACHE_URL=http:\/\/mache:7532"/);
 });
 

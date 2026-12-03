@@ -13,17 +13,18 @@
  *       │
  *       │  smol-toml parse      (TOML → JS object)
  *       ▼
- *   { metadata, bundles, wires, storage }   (TOML-flat shape)
+ *   { metadata, bundles, connections, storage, … }   (TOML-flat shape)
  *       │
+ *       │  refuse a retired `[[wires]]` row, naming the connection to write
  *       │  un-flatten discriminated unions to the zod-expected shape
  *       ▼
- *   { …, kind: { external: {…} }, transport: { uds: null } }
+ *   { …, kind: { external: {…} } }
  *       │
  *       │  ClusterSchema.parse  (zod gate, fail-fast)
  *       ▼
  *   validated Cluster
  *       │
- *       │  semantic check: every Wire.from/to references a declared bundle
+ *       │  semantic checks: names, ports, connections, env bindings, …
  *       ▼
  *   render → src/generated/cluster.ts
  *
@@ -36,7 +37,7 @@
 
 import { parse as parseToml } from "smol-toml";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startedAsScript } from "../started-as-script.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
@@ -64,7 +65,8 @@ const DEFAULT_OUTPUT = resolve(REPO_ROOT, "src/generated/cluster.ts");
  * Throws on:
  *   - TOML parse errors (malformed syntax)
  *   - zod schema violations (wrong shape, missing fields)
- *   - semantic violations (wire references nonexistent bundle)
+ *   - semantic violations (a connection names a port no bundle declares)
+ *   - a `[[wires]]` row, retired by ADR-0075 §9
  *
  * @param {string} tomlString
  * @returns {Promise<object>} validated Cluster
@@ -77,6 +79,7 @@ export async function parseTomlToCluster(tomlString) {
   } catch (e) {
     throw new Error(`TOML parse error: ${e.message}`);
   }
+  refuseWires(raw);
 
   // 2. Un-flatten discriminated unions: TOML uses `kind = "<tag>"` +
   //    `[parent.<tag>]` sibling; zod expects `kind: { <tag>: payload }`.
@@ -161,33 +164,6 @@ export async function parseTomlToCluster(tomlString) {
     );
   }
 
-  //    4b. Wire binding names are unique. The binding becomes the
-  //        workerd service-binding ENV name on the `from` bundle;
-  //        duplicates collide at runtime with no parse-time signal.
-  const wireBindings = validated.wires.map((w) => w.binding);
-  const duplicateBinding = firstDuplicate(wireBindings);
-  if (duplicateBinding) {
-    throw new Error(
-      `wire binding "${duplicateBinding}" is declared more than once ` +
-        `(at indices ${findAllIndices(wireBindings, duplicateBinding).join(", ")})`,
-    );
-  }
-
-  //    4c. Every wire's from/to references a declared bundle.
-  //        Schema lets any string in wire.from/to; this is the
-  //        cross-field invariant the schema can't express.
-  const known = new Set(bundleNames);
-  validated.wires.forEach((w, i) => {
-    for (const endpoint of ["from", "to"]) {
-      if (!known.has(w[endpoint])) {
-        throw new Error(
-          `wire ${i} (binding=${w.binding}): ${endpoint} = "${w[endpoint]}" references unknown bundle ` +
-            `(known: ${[...known].join(", ") || "<none>"})`,
-        );
-      }
-    }
-  });
-
   //    4c-1. Declared ports, placements + connections resolve (ADR-0069 §1–2,
   //        cloister-991e65). Port names / numbers unique per bundle, every
   //        connection's target names an exposed port on another declared
@@ -196,13 +172,15 @@ export async function parseTomlToCluster(tomlString) {
   assertPortsAndConnections(
     validated.bundles.map(checkableBundle),
     validated.connections ?? [],
+    validated,
   );
   //    4c-1a. A bundle that joins another's network namespace names one that
   //        can host it (ADR-0075 §8).
   assertNamespaces(validated.bundles.map(checkableBundle));
-  //    4c-1b. Env bindings and run mode (ADR-0074 §7): an env row takes its
-  //        value from exactly one place, and a connection binding names a
-  //        connection the bundle declares.
+  //    4c-1b. Env bindings and run mode (ADR-0074 §7): an env row's name is
+  //        declared once on its bundle, it takes its value from exactly one
+  //        place, and a connection binding names a connection the bundle
+  //        declares.
   assertEnvBindings(validated.bundles, validated.connections ?? []);
   //    4c-1c. A bundle placed "microvm" declares no confinement grant the
   //        microVM tier cannot apply (a path, egress, a raw listener, a
@@ -221,8 +199,9 @@ export async function parseTomlToCluster(tomlString) {
   //        a table because the TOML spec requires it, but two `[[bundles]]` or
   //        two `[[gateway.harnessTargets]]` with the same `name` are perfectly
   //        legal TOML and silently wrong — every consumer does `.find()`, which
-  //        takes the first and ignores the rest. Bundles and wires were already
-  //        guarded above; the gateway lists were not.
+  //        takes the first and ignores the rest. Bundles were already guarded
+  //        above, connections in 4c-1 and env rows in 4c-1b; the gateway lists
+  //        were not.
   const gatewayLists = [
     ["gateway.vaultProxyServices", validated.gateway?.vaultProxyServices, "name"],
     ["gateway.harnessTargets", validated.gateway?.harnessTargets, "name"],
@@ -414,9 +393,6 @@ function unflattenForSchema(raw) {
   if (Array.isArray(raw.bundles)) {
     out.bundles = raw.bundles.map(unflattenBundleKind);
   }
-  if (Array.isArray(raw.wires)) {
-    out.wires = raw.wires.map(unflattenWireTransport);
-  }
   // ADR-0026 / cloister-cf7a3b Phase 1a — `[inputs.<name>]` TOML blocks
   // parse into an OBJECT keyed by name; zod expects an ARRAY of
   // InputSpec where `name` is a first-class field. Convert here.
@@ -470,7 +446,7 @@ function unflattenEdges(raw) {
  * (for payload variants) a sibling `<variant> = {...}` table; the
  * zod ClusterSchema expects `kind: { <variant>: <payload> }` where
  * void variants set the payload to `null`. Same shape pattern the
- * Bundle.kind + Wire.transport un-flatteners already use.
+ * Bundle.kind un-flattener already uses.
  *
  * `mcp` is the deepest nesting: route.kind.mcp.backends[] each carry
  * their own union (BackendKind) which we delegate to the bundle-style
@@ -966,17 +942,73 @@ function normalizeBundleDefaults(bundle) {
   return result;
 }
 
-function unflattenWireTransport(w) {
-  if (w && typeof w === "object" && w.transport && typeof w.transport === "object") {
-    return w;
-  }
-  if (!w || typeof w.transport !== "string") {
-    return w;
-  }
-  const { transport, ...rest } = w;
-  // Void variants always carry `null` as the payload — matches the
-  // zod schema (`z.object({ uds: z.null() }).strict()`).
-  return { ...rest, transport: { [transport]: null } };
+/**
+ * Refuse a `[[wires]]` row, naming the connection to write instead
+ * (ADR-0075 §9). A wire and a connection are one statement, and two
+ * declarations of one edge are two places for it to drift.
+ *
+ * What a wire declared is a connection, exactly:
+ *
+ *   - its `binding` is an env row on the source, bound to the connection;
+ *   - its `transport` has no row: a connection's carrier is derived from
+ *     where its two ends run;
+ *   - its target is a port: the `[[bundles.ports]]` row the target declares
+ *     for its `ipcSocket` path or its `httpPort` number. A connection's
+ *     appProtocol is its port's, so where the target declares no such row
+ *     the refusal says to declare one. What the listener speaks is the
+ *     operator's to state, not this parser's to guess.
+ *
+ * The connection is named after the binding, in lowercase with "-" for "_":
+ * a binding was unique per source, and so is that name. Its one target is in
+ * env "compose", where a wire was carried (`cloister cluster up`).
+ */
+function refuseWires(raw) {
+  if (raw?.wires === undefined) return;
+  const wires = Array.isArray(raw.wires) ? raw.wires : [];
+  const bundles = Array.isArray(raw.bundles) ? raw.bundles : [];
+  const text = (v) => (typeof v === "string" ? v : "");
+  const rows = wires.map((w, i) => {
+    const binding = text(w?.binding);
+    const from = text(w?.from);
+    const to = text(w?.to);
+    const name = binding.toLowerCase().replaceAll("_", "-") || `wire-${i}`;
+    const head = `  [[wires]] row ${i} (${binding || "no binding"}: ${from || "?"} → ${to || "?"})`;
+    const target = bundles.find((b) => b?.name === to);
+    if (!target) return `${head} names "${to}", which is not a declared bundle. Remove it, or declare the bundle and write the connection below for it`;
+    const ipcSocket = text(target.external?.ipcSocket);
+    const httpPort = Number.isInteger(target.external?.httpPort) ? target.external.httpPort : 0;
+    const ports = Array.isArray(target.ports) ? target.ports : [];
+    const normal = (path) => posix.normalize(path);
+    const port = ipcSocket !== ""
+      ? ports.find((p) => text(p?.socket) !== "" && normal(p.socket) === normal(ipcSocket))
+      : httpPort > 0 ? ports.find((p) => text(p?.socket) === "" && p?.port === httpPort) : undefined;
+    const listener = ipcSocket !== "" ? `its ipcSocket ${JSON.stringify(ipcSocket)}` : httpPort > 0 ? `its httpPort ${httpPort}` : "";
+    const missing = port
+      ? ""
+      : listener === ""
+        ? `\n      "${to}" declares neither an ipcSocket nor an httpPort, so the wire named no listener: declare the [[bundles.ports]] row "${to}" serves`
+        : `\n      "${to}" declares no [[bundles.ports]] row for ${listener}: declare one, with ${ipcSocket !== "" ? `socket = ${JSON.stringify(ipcSocket)}` : `port = ${httpPort}`}, expose = "cluster" and the appProtocol it speaks`;
+    return [
+      `${head} is written as:${missing}`,
+      `      [[connections]]`,
+      `      from = ${JSON.stringify(from)}`,
+      `      name = ${JSON.stringify(name)}`,
+      `      appProtocol = ${JSON.stringify(text(port?.appProtocol) || "<what the port speaks>")}`,
+      `      [[connections.targets]]`,
+      `      env = "compose"`,
+      `      bundle = ${JSON.stringify(to)}`,
+      `      port = ${JSON.stringify(text(port?.name) || "<the port's name>")}`,
+      `    and, in bundle ${JSON.stringify(from)}'s [bundles.external]:`,
+      `      [[bundles.external.env]]`,
+      `      name = ${JSON.stringify(binding)}`,
+      `      connection = ${JSON.stringify(name)}`,
+    ].join("\n");
+  });
+  throw new Error(
+    `cluster.toml declares [[wires]], which are retired: every edge is a [[connections]] row, ` +
+      `and the name a wire's source read is an env row bound to it (ADR-0075 §9).` +
+      (rows.length ? `\n${rows.join("\n")}` : ` Remove the empty \`wires\` key`),
+  );
 }
 
 /**
@@ -1026,7 +1058,7 @@ export async function main(_argv = process.argv.slice(2), deps = {}) {
     `toml-to-cluster:   ${cluster.metadata?.name ?? "?"} v${cluster.metadata?.version ?? "?"}`,
   );
   log(
-    `toml-to-cluster:   ${cluster.bundles?.length ?? 0} bundle(s), ${cluster.wires?.length ?? 0} wire(s)`,
+    `toml-to-cluster:   ${cluster.bundles?.length ?? 0} bundle(s), ${cluster.connections?.length ?? 0} connection(s)`,
   );
   return 0;
 }

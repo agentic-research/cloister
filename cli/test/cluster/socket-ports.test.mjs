@@ -137,19 +137,27 @@ test("minStrength capability is refused when another bundle mounts the socket's 
   const other = { external: { ipcSocket: "/run/t/store/o.sock" } };
   await assert.rejects(
     (async () => emitCompose(await parseTomlToCluster(fixture({ other, connections: connectionRows({ minStrength: "capability" }) }))))(),
-    /connection "store" \(api → store\) for env "compose": minStrength "capability" is not met\. "other" also mounts \/run\/t\/store, with no wire or connection to \/run\/t\/store\/s\.sock, which makes the edge's strength "none"/,
+    /connection "store" \(api → store\) for env "compose": minStrength "capability" is not met\. "other" also mounts \/run\/t\/store, with no connection to \/run\/t\/store\/s\.sock, which makes the edge's strength "none"/,
   );
   // Asking for nothing, the same cluster is written.
   assert.deepEqual(listOf(emitCompose(await parseTomlToCluster(fixture({ other }))), "other", "volumes"), ["uds-run-t-store:/run/t/store"]);
 });
 
-test("a socket port at the ipcSocket path is that listener: one bind, one directory, reached by a wire and a connection alike", async () => {
-  const wire = rows("wires", { binding: "STORE_WIRE", from: "api", to: "store", transport: "uds" });
-  const c = await parseTomlToCluster(fixture({ store: { external: { ipcSocket: SOCK }, after: portRow({ name: "rpc", socket: SOCK }) }, tail: wire }));
+test("a socket port at the ipcSocket path is that listener: one bind, one directory, reached by every connection to it alike", async () => {
+  // Two sources reach store.rpc, each by a connection of its own, read
+  // through an env row bound to it (ADR-0075 §9).
+  const c = await parseTomlToCluster(fixture({
+    store: { external: { ipcSocket: SOCK }, after: portRow({ name: "rpc", socket: SOCK }) },
+    other: { env: envRow({ name: "OTHER_SOCK", connection: "store" }) },
+    tail: connectionRows({ from: "other" }),
+  }));
   assert.deepEqual(socketPlan(c).binds.map((b) => [b.service, b.path]), [["store", SOCK]]);
   const yaml = emitCompose(c);
   assert.deepEqual(listOf(yaml, "store", "volumes"), ["uds-run-t-store:/run/t/store"]);
-  assert.deepEqual(listOf(yaml, "api", "environment"), [`"STORE_WIRE=${SOCK}"`, `"STORE_SOCK=${SOCK}"`]);
+  assert.deepEqual(listOf(yaml, "api", "environment"), [`"STORE_SOCK=${SOCK}"`]);
+  assert.deepEqual(listOf(yaml, "other", "environment"), [`"OTHER_SOCK=${SOCK}"`]);
+  assert.deepEqual(listOf(yaml, "api", "volumes"), ["uds-run-t-store:/run/t/store"]);
+  assert.deepEqual(listOf(yaml, "other", "volumes"), ["uds-run-t-store:/run/t/store"]);
 });
 
 test("one socket is bound by one bundle, whichever field declares it", async () => {
@@ -158,23 +166,109 @@ test("one socket is bound by one bundle, whichever field declares it", async () 
   assert.throws(() => emitCompose(c), /both bind/);
 });
 
-/** store as one container per tenant, alice and bob, by a dispatch route on a wire's binding. */
-function perTenant(storeExternal = {}) {
-  const tail = rows("wires", { binding: "T_STORE", from: "api", to: "store", transport: "uds" }) +
-    rows("routes", { kind: "tenantDispatch", path: "/" }) +
-    rows("routes.tenantDispatch.tenants", { binding: "T_STORE", matchValue: "alice.example", mode: "sni", name: "alice" }) +
-    rows("routes.tenantDispatch.tenants", { binding: "T_STORE", matchValue: "bob.example", mode: "sni", name: "bob" });
-  return { store: { top: { perTenant: true }, external: storeExternal, after: portRow({ name: "rpc", socket: SOCK }) }, tail };
+/**
+ * store as one container per tenant, alice and bob, by a dispatch route
+ * (ADR-0075 §12). By default api names each tenant by a connection of its
+ * own and the env row bound to it, which one dispatch row names as its
+ * binding. Each part can be replaced.
+ */
+function perTenant({
+  storeExternal = {},
+  apiEnv = envRow({ name: "T_ALICE", connection: "t-alice" }) + envRow({ name: "T_BOB", connection: "t-bob" }),
+  connections = connectionRows({ name: "t-alice" }) + connectionRows({ name: "t-bob" }),
+  tenants = [["alice", "T_ALICE"], ["bob", "T_BOB"]],
+} = {}) {
+  const tail = rows("routes", { kind: "tenantDispatch", path: "/" }) +
+    tenants.map(([name, binding]) => rows("routes.tenantDispatch.tenants", { binding, matchValue: `${name}.example`, mode: "sni", name })).join("");
+  return { store: { top: { perTenant: true }, external: storeExternal, after: portRow({ name: "rpc", socket: SOCK }) }, api: { env: apiEnv }, connections, tail };
 }
 
-test("a connection to a perTenant bundle's socket port names no tenant, and is refused by that reason", async () => {
+const ALICE = "/run/t/store/alice/s.sock";
+const BOB = "/run/t/store/bob/s.sock";
+
+test("a connection to a perTenant bundle's socket port reaches the one tenant its env row names, at that tenant's own path", async () => {
+  // Two connections from api to store.rpc are two edges: each names a tenant of its own.
   const c = await parseTomlToCluster(fixture(perTenant()));
-  assert.deepEqual(socketPlan(c).binds.map((b) => b.path), ["/run/t/store/alice/s.sock", "/run/t/store/bob/s.sock"]);
-  assert.throws(() => emitCompose(c), /connection "store" \(api → store\) for env "compose" cannot be addressed: "store" runs as one container per tenant, each binding a socket of its own, and a connection names no tenant/);
+  assert.deepEqual(socketPlan(c).binds.map((b) => [b.service, b.path]), [["store-alice", ALICE], ["store-bob", BOB]]);
+  const yaml = emitCompose(c);
+  assert.deepEqual(listOf(yaml, "api", "environment"), [`"T_ALICE=${ALICE}"`, `"T_BOB=${BOB}"`]);
+  // Each tenant's directory is mounted into that tenant's container and its
+  // caller, and into no other. (Each tenant's container also has a Durable
+  // Object store of its own, cedcf3.)
+  assert.deepEqual(listOf(yaml, "store-alice", "volumes"), ["uds-run-t-store-alice:/run/t/store/alice", "cloister-do-store-alice:/var/lib/cloister/do"]);
+  assert.deepEqual(listOf(yaml, "store-bob", "volumes"), ["uds-run-t-store-bob:/run/t/store/bob", "cloister-do-store-bob:/var/lib/cloister/do"]);
+  assert.deepEqual(listOf(yaml, "api", "volumes"), ["uds-run-t-store-alice:/run/t/store/alice", "uds-run-t-store-bob:/run/t/store/bob"]);
+  assert.deepEqual(listOf(yaml, "other", "volumes"), []);
+  assert.deepEqual(clusterGraph(c, "compose").edges.map((e) => [e.name, e.strength]), [["t-alice", "capability"], ["t-bob", "capability"]]);
+});
+
+// A connection to a perTenant bundle that names no one tenant is unaddressed,
+// and emit-compose refuses it with the reason (ADR-0075 §12). Each row: what
+// the cluster declares, the connection refused, the reason, and the sockets
+// the bundle's tenants still bind.
+const NO_ONE = (name) => `connection "${name}" \\(api → store\\) for env "compose" cannot be addressed: "store" runs as one instance per tenant, and connection "${name}" names no one tenant: `;
+const unaddressed = [
+  [
+    "no env row is bound to the connection",
+    perTenant({ connections: connectionRows({ name: "t-alice" }) + connectionRows({ name: "t-bob" }) + connectionRows({ name: "store" }) }),
+    "store",
+    "a tenant is named by the one env row bound to the connection, and none is\\. Declare a connection per tenant",
+    [ALICE, BOB],
+  ],
+  [
+    "two env rows are bound to the connection",
+    perTenant({ apiEnv: envRow({ name: "T_ALICE", connection: "store" }) + envRow({ name: "T_BOB", connection: "store" }), connections: connectionRows() }),
+    "store",
+    "a tenant is named by the one env row bound to the connection, and 2 are \\(T_ALICE, T_BOB\\)\\. Declare a connection per tenant",
+    [ALICE, BOB],
+  ],
+  [
+    "no tenantDispatch row names the env row",
+    perTenant({
+      apiEnv: envRow({ name: "T_ALICE", connection: "t-alice" }) + envRow({ name: "STORE_SOCK", connection: "store" }),
+      connections: connectionRows({ name: "t-alice" }) + connectionRows(),
+      tenants: [["alice", "T_ALICE"]],
+    }),
+    "store",
+    'no tenantDispatch row names its env row "STORE_SOCK" as a binding',
+    [ALICE],
+  ],
+  [
+    "two tenantDispatch rows share the env row as their binding",
+    perTenant({ apiEnv: envRow({ name: "T_STORE", connection: "store" }), connections: connectionRows(), tenants: [["alice", "T_STORE"], ["bob", "T_STORE"]] }),
+    "store",
+    'its env row "T_STORE" is the binding of 2 tenantDispatch rows \\(alice, bob\\)\\. Give each tenant a binding of its own',
+    [ALICE, BOB],
+  ],
+];
+
+for (const [label, parts, name, reason, binds] of unaddressed) {
+  test(`a connection to a perTenant bundle that names no one tenant is refused by that reason: ${label}`, async () => {
+    const c = await parseTomlToCluster(fixture(parts));
+    assert.deepEqual(socketPlan(c).binds.map((b) => b.path), binds);
+    assert.throws(() => emitCompose(c), new RegExp(NO_ONE(name) + reason));
+    const edge = clusterGraph(c, "compose").edges.find((e) => e.name === name);
+    assert.equal(edge.strength, "none");
+    assert.match(edge.why, new RegExp(`names no one tenant: ${reason}, so compose cannot carry it`));
+  });
+}
+
+test("two connections from one bundle to one perTenant port are one edge declared twice when they name the same tenant", async () => {
+  // Two dispatch rows name the tenant alice, so api's two connections, each
+  // bound to a row of its own, both reach store-alice.
+  const parts = perTenant({
+    apiEnv: envRow({ name: "T_ALICE", connection: "t-alice" }) + envRow({ name: "T_ALICE_TOO", connection: "t-alice-too" }),
+    connections: connectionRows({ name: "t-alice" }) + connectionRows({ name: "t-alice-too" }),
+    tenants: [["alice", "T_ALICE"], ["alice", "T_ALICE_TOO"]],
+  });
+  await assert.rejects(
+    parseTomlToCluster(fixture(parts)),
+    /connections "t-alice" and "t-alice-too" \(from "api"\) both reach "store\.rpc" for tenant "alice" in env "compose" — a duplicate edge; declare it once/,
+  );
 });
 
 test("a perTenant bundle binds one socket: each tenant's container is handed one path", async () => {
-  const c = await parseTomlToCluster(fixture({ ...perTenant({ ipcSocket: "/run/t/store/a.sock" }), connections: "", api: { env: "" } }));
+  const c = await parseTomlToCluster(fixture(perTenant({ storeExternal: { ipcSocket: "/run/t/store/a.sock" } })));
   assert.throws(() => socketPlan(c), /bundle "store" runs one container per tenant and binds 2 sockets \(ipcSocket, port "rpc" socket\)\. Each tenant's container is handed one path to bind, TENANT_SOCKET/);
 });
 
@@ -195,7 +289,7 @@ test("the graph holds a connection to a socket port by who mounts its directory"
 
   const shared = edgeOf(clusterGraph(await parseTomlToCluster(fixture({ other: { external: { ipcSocket: "/run/t/store/o.sock" } } })), "compose"));
   assert.equal(shared.strength, "none");
-  assert.match(shared.why, /"other" also mounts \/run\/t\/store .* with no wire or connection to this socket, and can open it/);
+  assert.match(shared.why, /"other" also mounts \/run\/t\/store .* with no connection to this socket, and can open it/);
 });
 
 // ── The microVM lowering refuses one, should a cluster reach it unchecked ──

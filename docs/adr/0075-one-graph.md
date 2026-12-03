@@ -492,7 +492,8 @@ A `perTenant` bundle runs one container per tenant. Each binds its socket in
 a directory of its own (§5) and learns the path from one variable,
 `TENANT_SOCKET`. So a `perTenant` bundle binds one socket. A connection to its
 socket port names no tenant, so compose has no single path to hand the
-caller, and the emitter refuses it.
+caller, and the emitter refuses it. *§12 replaces this last sentence: a
+connection names its tenant by the env row bound to it.*
 
 `cluster graph` says the same: the edge is carried `socket <path>`, with the
 strength the emitter holds it to. Compose-hold's cluster declares one, `api`
@@ -506,6 +507,80 @@ socket can be written as a connection to a socket port.
 microVM needs confinement/v1 to grant a socket inside the guest, and a
 forwarded kind needs a filesystem shared with its callers or a broker. Until
 one exists, a bundle that exposes a socket port is placed compose.
+
+### 12. Amendment (2026-12-03): every wire is written as a connection
+
+§9 decided this. This section records what the change that lands it settled
+where §9 left a choice, and what the migration found that §9 did not say.
+
+**Every `[[wires]]` row is a connection now**, in `cluster.toml`, the four
+recipes and compose-hold's cluster. Each wire became:
+
+- an env row on its source, `{ name = "<binding>", connection = "<name>" }`,
+  the connection named for the binding (lowercased, `_` to `-`);
+- a connection from the source with one target, for env `compose`;
+- a port row on the target for the listener the wire reached: a socket port at
+  its `ipcSocket`, or a TCP port at its `httpPort`, exposed `cluster`.
+
+Each cluster was rendered before and after: every value compose hands a
+bundle, every mount, published port and network membership is the same. A
+network is named `edge-<from>-<to>` where it was `wire-<from>-<to>`.
+
+**A port row is declared, not inferred.** §9 said `ipcSocket` and `httpPort`
+would each be read as a port row. They are not: a port row has a name and an
+`appProtocol`, and neither field states either, so reading one would mean
+guessing both. A connection targets a declared row. A declared row at the
+`ipcSocket` path, or the `httpPort` number, is that listener: one bind. The
+parser's refusal of a wire prints the rows to write, with the socket or number
+filled in, and says when the target needs a port row and what it must state.
+
+**Each port says what is spoken on it.** Every HTTP listener is `art.http`,
+the companion's included: the gateway sends it capnp in an HTTP body
+(ADR-0005). Compose-hold's socket servers write two bytes and close, a
+protocol of their own, `x-cloister-hold` (ADR-0030 §A4's private form).
+
+**A connection to a per-tenant bundle names its tenant.** A `perTenant`
+bundle with tenants runs one instance per tenant (§5). A connection to it
+reaches the one tenant its source names, as the gateway's dispatch does: by
+the one env row bound to the connection, which exactly one `tenantDispatch`
+row names as its binding (`connectionTenant`). Anything else names no one
+tenant, and the edge is unaddressed: no env row bound to the connection,
+several, a name no `tenantDispatch` row binds, or one that several rows bind.
+Compose then has no one path to hand the source, and `emit-compose` refuses
+the cluster, with the reason.
+
+So a source reaches two tenants through two connections, and the parser holds
+them to be two edges, not one declared twice. Two connections that name the
+same tenant are still one edge declared twice, and refused.
+
+A wire whose binding several `tenantDispatch` rows shared was handed the
+bundle's declared socket. No tenant's instance binds there (§5), so that
+address answered nothing. Such a connection is refused instead.
+
+Compose lowers this for a socket port. Over HTTP a per-tenant target stays
+unaddressed, as it was for a wire: each tenant's container answers to its own
+name, `<bundle>-<tenant>`, and nothing hands that name to a source yet.
+
+**The rails read connections.** Inv 4 and Inv 5 grant a Worker's service
+binding when the Worker's bundle has an env row of that name bound to a
+connection, or when the binding is an external service. Inv 7 resolves a
+`tenantDispatch` binding to every bundle a connection bound to an env row of
+that name reaches, and every one of them must host the tenant: the rail does
+not guess which env row the dispatcher reads. Inv 9 holds a `perTenant` bundle
+to be the target of a connection whose env row a `tenantDispatch` row names.
+An env row is declared once per bundle, as a wire's binding was once per
+source. `cloister inspect` reads a declared binding the same way.
+
+**A workerd bundle holds no connection end** (ADR-0069 §3). A `workerd`-kind
+bundle has an entry point and no env rows, so it can be the source of no
+connection. No committed cluster declared a wire from one. Inv 4 and Inv 5
+grant its service bindings only as external services, and say so.
+
+**The schema keeps the field.** `Cluster.wires @2` and `struct Wire` stay in
+`cluster.capnp`, which never renumbers (ADR-0004), and are always empty: the
+parser refuses a `[[wires]]` row or key, `cluster-to-toml` refuses a cluster
+that carries one, and so does `validateCluster`. The published cluster.toml
+schema no longer defines `wires`.
 
 ## Consequences
 
@@ -523,7 +598,7 @@ one exists, a bundle that exposes a socket port is placed compose.
 
 | Part | State |
 |---|---|
-| `cloister cluster graph`, connections and wires together | implemented |
+| `cloister cluster graph` | implemented: every edge is a connection (§12) |
 | Strength and reason for a wire under compose | implemented, read from every committed compose file by a test |
 | Holding a wire to a socket under compose | implemented (§5), checked against running containers in CI |
 | Holding a wire to an HTTP target under compose | implemented (§6), checked against running containers in CI |
@@ -532,7 +607,8 @@ one exists, a bundle that exposes a socket port is placed compose.
 | How the gateway finds its other backends under compose | not settled: needs a run of the real images (§8) |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
-| Every wire written as a connection | decided (§9), not done |
+| Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |
+| A connection to a per-tenant bundle names its tenant | implemented for a socket port under compose (§12), checked against running containers in CI; over HTTP a per-tenant target is unaddressed |
 | Every edge shown as a wire, a peer or upward, from its two ends' tiers | implemented (§9, §10) |
 | A port served on a unix socket | implemented under compose (§11), checked against running containers in CI; refused for every other placement |
 | A strength for workerd | not decided (§4.3) |

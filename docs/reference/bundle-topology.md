@@ -1,8 +1,8 @@
 # Bundle topology — reference
 
-The canonical map of bundles declared in `cluster.toml` /
-`cluster.capnp` for the default cloister cluster, their tier, their
-transport, and their purpose.
+The canonical map of bundles declared in [`cluster.toml`](../../cluster.toml)
+for the default cloister cluster, their tier, their transport, and their
+purpose.
 
 **This page is the source of truth.** Other docs (`README.md`,
 `docs/ARCHITECTURE.md`, `recipes/agent-cluster/README.md`,
@@ -24,7 +24,7 @@ three-criterion test) and [ADR-0009](../adr/0009-compute-substrate-portability.m
 
 | Bundle | Tier | Bundle.kind | Transport in | Purpose |
 |---|---|---|---|---|
-| **`cloister-router`** | hypervisor | `external` (its own workerd container) | HTTP (`:8787` default) | Public face: SSE/HTTP MCP edge, DO state holder (BeadStore, TrustStore, BlobStore, CredentialVault), wires every cluster-tier sibling. |
+| **`cloister-router`** | hypervisor | `external` (its own workerd container) | HTTP (`:8787` default) | Public face: SSE/HTTP MCP edge, DO state holder (BeadStore, TrustStore, BlobStore, CredentialVault), holds a connection to every cluster-tier sibling. |
 | **`notme-identity`** | hypervisor | `external` (its own workerd container) | UDS via service binding | Signet master CA, mints lease certs, hosts the OIDC + WebFinger + Nostr identity bridge. |
 | **`mache`** | cluster | `external` (Go binary) | UDS via service binding | Code intelligence — `mache_*` MCP tools (dynamic, derived via ADR-0006) plus the lifecycle endpoints (`reparse`, `enrich`, `status`). |
 | **`rosary`** | cluster | `external` (Rust binary) | UDS via service binding (with `cloister-companion` as the AF_UNIX bridge) | Bead orchestrator — `rsry_*` MCP tools, work-dispatch + Dolt-backed bead store. |
@@ -65,7 +65,7 @@ enforcement that ACTUALLY isolates bundles lives at the binding layer
 
 ## Bundle kinds
 
-Two `Bundle.kind` variants in `cluster.capnp`:
+Two `Bundle.kind` variants in [`manifest/cluster.capnp`](../../manifest/cluster.capnp):
 
 | Kind | Use for | Phase 1 shipping? |
 |---|---|---|
@@ -97,8 +97,8 @@ load-bearing for the ADR-0011 three-criterion test.
 
 ## When this list changes
 
-If you add or remove a bundle in `cluster.toml` / `cluster.capnp`,
-update the table above. Other docs that mention the topology link to
+If you add or remove a bundle in `cluster.toml`, update the table
+above. Other docs that mention the topology link to
 this page; they don't need to know.
 
 For per-recipe variations (which bundles a specific recipe includes

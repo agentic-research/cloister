@@ -2,27 +2,28 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // dev/compose-hold.mjs — start what `emit-compose` writes, and see that the
-// graph's word for each wire is true of running containers (ADR-0075 §5).
+// graph's word for each connection is true of running containers (ADR-0075
+// §5, §6, §11).
 //
 // Every other test of this stops at the YAML. This one runs it:
 //
 //   1. test/e2e/compose-hold/cluster.toml is emitted as a compose file
 //   2. `docker compose up` starts it
-//   3. for every wire or connection to a socket, EVERY other container
-//      tries to connect
+//   3. for every connection to a socket, EVERY other container tries to
+//      connect
 //
 // (and, first, docker parses every compose file the repository commits)
 //
 // and each attempt must come out the way `cloister cluster graph` says:
 //
 //   - a declared caller connects
-//   - where the graph says `capability`, a bundle with no wire is refused,
-//     and refused because the path does not exist in its container
+//   - where the graph says `capability`, a bundle with no connection is
+//     refused, and refused because the path does not exist in its container
 //   - where the graph says `none` and names who else can open the socket,
 //     that bundle really can
-//   - one tenant's instance of a `perTenant` bundle cannot open another's
-//   - a [[connections]] row between two compose bundles is carried the
-//     same way, and the env row bound to it holds an address that answers:
+//   - one tenant's instance of a `perTenant` bundle cannot open another's,
+//     and a connection reaches the one tenant its env row names (§12)
+//   - the env row bound to each connection holds an address that answers:
 //     a URL, or the path of a port served on a unix socket (ADR-0075 §11)
 //   - a target reached over HTTP answers its declared callers, and no one
 //     else has a route: by its name, at its addresses, or through the host
@@ -45,7 +46,7 @@ import { emitCompose } from "../cli/lib/cluster/emit-compose.mjs";
 import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
-import { bundleServices, connectionSocketExposure, socketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
+import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
 import { normalizeConnections } from "../cli/lib/cluster/connections.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
@@ -119,7 +120,7 @@ try {
 
   // Compose is a placement: what is running is what the view says, no more.
   const running = compose("ps", "--services", "--status", "running").split("\n").filter(Boolean).sort();
-  const expected = [...bundleServices(view.cluster).values()].flat().sort();
+  const expected = [...bundleServices(view.cluster, view.env).values()].flat().sort();
   if (JSON.stringify(running) === JSON.stringify(expected)) say(`ok    running            ${running.length} services, the bundles placed compose`);
   else fail(`running services [${running.join(", ")}] are not the bundles placed compose [${expected.join(", ")}]`);
   if (view.skipped.length === 0) fail("the fixture has no bundle placed elsewhere, so NOT running one was not tried");
@@ -142,20 +143,13 @@ try {
     }
   }
 
-  // Every socket path a wire or a connection hands out, tried from EVERY
-  // service, against what the graph says of that edge.
-  const socketEdges = [
-    ...cluster.wires.map((wire) => ({
-      reach: socketExposure(wire, plan),
-      label: `wire ${wire.binding}`,
-      edge: graph.edges.find((e) => e.declaredAs === "wire" && e.from === wire.from && e.to === wire.to && e.name === wire.binding),
-    })),
-    ...normalizeConnections(cluster.connections ?? []).map((c) => ({
-      reach: connectionSocketExposure(c.from, c.name, plan),
-      label: `connection ${c.name}`,
-      edge: graph.edges.find((e) => e.declaredAs === "connection" && e.from === c.from && e.name === c.name),
-    })),
-  ].filter(({ reach }) => reach);
+  // Every socket path a connection hands out, tried from EVERY service,
+  // against what the graph says of that edge.
+  const socketEdges = normalizeConnections(cluster.connections ?? []).map((c) => ({
+    reach: connectionSocketExposure(c.from, c.name, plan),
+    label: `connection ${c.name}`,
+    edge: graph.edges.find((e) => e.from === c.from && e.name === c.name),
+  })).filter(({ reach }) => reach);
   for (const { reach, label, edge } of socketEdges) {
     if (!edge) throw new Error(`the graph has no edge for ${label}`);
     for (const service of services) {
@@ -167,7 +161,7 @@ try {
         else fail(`a declared caller could not connect: ${line}`);
       } else if (edge.strength === "capability") {
         if (got === "refused:FileNotFoundError") { refusals += 1; say(`ok    refused, no path   ${line}`); }
-        else fail(`the graph says "capability", and a service with no wire got "${got}": ${line}`);
+        else fail(`the graph says "capability", and a service with no connection got "${got}": ${line}`);
       } else if (edge.why.includes(`"${service}"`)) {
         if (got === "connected:ok") { namedEntries += 1; say(`ok    open, as stated    ${line}`); }
         else fail(`the graph names "${service}" as able to open this socket, and it could not: ${line}`);
@@ -179,14 +173,15 @@ try {
     }
   }
   // ── Over HTTP ────────────────────────────────────────────────────────────
-  // For each target a wire reaches over HTTP: its callers get a page. So does
-  // a container the graph names as sharing a caller's namespace. No one else
-  // has a route, tried three ways: by the target's name, by each address the
-  // target's container has, and through the host's address at the published
-  // port. The last must fail for EVERYONE, callers included: a port published
-  // on loopback is not reachable from a container at all.
+  // For each target a connection reaches over a network: its callers get a
+  // page. So does a container the graph names as sharing a caller's
+  // namespace. No one else has a route, tried three ways: by the target's
+  // name, by each address the target's container has, and through the host's
+  // address at the published port. The last must fail for EVERYONE, callers
+  // included: a port published on loopback is not reachable from a container
+  // at all.
   const nets = networkPlan(cluster, view.env);
-  const serviceMap = bundleServices(cluster);
+  const serviceMap = bundleServices(cluster, view.env);
   for (const target of new Set(nets.edges.filter((e) => e.kind === "network").map((e) => e.to))) {
     const edges = nets.edges.filter((e) => e.to === target && e.kind === "network");
     const port = edges[0].port;
@@ -228,7 +223,7 @@ try {
         const tries = [["by name", byName], ...ips.map((ip) => [`at ${ip}`, fetchFrom(service, `http://${ip}:${port}/`)])];
         for (const [how, got] of tries) {
           if (got.startsWith("refused:")) { refusals += 1; say(`ok    refused, no route  ${service} → ${target} ${how}: ${got}`); }
-          else fail(`"${service}" has no wire to "${target}" and got "${got}" ${how}`);
+          else fail(`"${service}" has no connection to "${target}" and got "${got}" ${how}`);
         }
       }
       const gateway = gatewayOf(service);
@@ -256,9 +251,8 @@ try {
     }
   }
   if (bound === 0) fail("the fixture has no env row bound to a connection, so an address was not tried");
-  if (!nets.edges.some((e) => e.declaredAs === "connection" && e.kind === "network")) fail("the fixture has no connection between compose bundles, so one was not tried");
-  if (!socketEdges.some(({ label }) => label.startsWith("connection "))) fail("the fixture has no connection to a port served on a unix socket, so one was not tried");
-  if (nets.edges.filter((e) => e.kind === "network").length === 0) fail("the fixture has no wire carried over a network, so HTTP was not tried");
+  if (socketEdges.length === 0) fail("the fixture has no connection to a port served on a unix socket, so one was not tried");
+  if (nets.edges.filter((e) => e.kind === "network").length === 0) fail("the fixture has no connection carried over a network, so HTTP was not tried");
   if (published === 0) fail("the fixture has no HTTP target with an edge port, so publishing was not tried");
   if (unpublished === 0) fail("the fixture has no HTTP target without an edge port, so NOT publishing was not tried");
 

@@ -38,5 +38,5 @@ if (!result.success) {
   process.exit(1);
 }
 console.log(
-  `OK — cluster validates against ClusterSchema (${cluster.bundles.length} bundle(s), ${cluster.wires.length} wire(s))`,
+  `OK — cluster validates against ClusterSchema (${cluster.bundles.length} bundle(s), ${(cluster.connections ?? []).length} connection(s))`,
 );

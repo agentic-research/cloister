@@ -62,8 +62,11 @@ func TestClusterRoundTrip(t *testing.T) {
 	if len(first.Bundles) == 0 {
 		t.Fatal("cluster.bundles empty after unmarshal — list field broken?")
 	}
-	if len(first.Wires) == 0 {
-		t.Fatal("cluster.wires empty after unmarshal")
+	if len(first.Connections) == 0 {
+		t.Fatal("cluster.connections empty after unmarshal")
+	}
+	if len(first.Routes) == 0 {
+		t.Fatal("cluster.routes empty after unmarshal")
 	}
 
 	// Every bundle must have either a populated workerd OR external
@@ -78,26 +81,38 @@ func TestClusterRoundTrip(t *testing.T) {
 		}
 	}
 
-	// Void-variant round-trip — Wire.transport unions use `*struct{}`
-	// pointers, and capnp's JSON encoding is `{"variant":null}`.
-	// Without C's custom (Un)MarshalJSON, the default Go decoder
-	// would treat `null` as "set the pointer to nil" — losing the
-	// variant selection silently. Guard: every wire must have
-	// EXACTLY ONE Transport variant populated after unmarshal.
-	for i, w := range first.Wires {
+	// Void-variant round-trip — a route kind's void variants (health,
+	// caBundle, ...) are `*struct{}` pointers, and capnp's JSON encoding is
+	// `{"variant":null}`. Without the custom (Un)MarshalJSON, the default Go
+	// decoder would treat `null` as "set the pointer to nil", losing the
+	// variant selection silently. Guard: every route has EXACTLY ONE kind
+	// populated after unmarshal, and at least one route's kind is a void
+	// variant, so the void path is exercised. (Wires' transport was the
+	// guard's subject until wires were retired, ADR-0075 §9.)
+	voidKind := reflect.TypeOf(&struct{}{})
+	voids := 0
+	for i, r := range first.Routes {
 		set := 0
-		if w.Transport.Uds != nil {
+		kind := reflect.ValueOf(r.Kind)
+		for f := 0; f < kind.NumField(); f++ {
+			variant := kind.Field(f)
+			if variant.IsNil() {
+				continue
+			}
 			set++
-		}
-		if w.Transport.LeylineNet != nil {
-			set++
+			if variant.Type() == voidKind {
+				voids++
+			}
 		}
 		if set != 1 {
 			t.Errorf(
-				"wires[%d] (%s→%s): Transport must have exactly one variant populated after unmarshal, got %d (Uds=%v LeylineNet=%v) — Void-variant marshaler broken (cloister-765d83)",
-				i, w.From, w.To, set, w.Transport.Uds, w.Transport.LeylineNet,
+				"routes[%d] (%s): Kind must have exactly one variant populated after unmarshal, got %d — union marshaler broken (cloister-765d83)",
+				i, r.Path, set,
 			)
 		}
+	}
+	if voids == 0 {
+		t.Fatal("no route's kind is a void variant, so the void-variant decode is not exercised")
 	}
 
 	// Go ↔ JSON ↔ Go round-trip must converge. Two unmarshals

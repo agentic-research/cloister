@@ -425,7 +425,7 @@ is the isolation property this tier exists for.
 
 ### Editing the cluster shape
 
-Add a bundle, change a wire, tweak storage paths? Edit
+Add a bundle, change a connection, tweak storage paths? Edit
 [`cluster.toml`](cluster.toml) at the repo root, then run:
 
 ```sh
@@ -447,7 +447,7 @@ task cluster:toml:export -- --write cluster.toml     # reverse-only (rare — wh
 ```
 
 `cluster.toml` is the operator surface ([ADR-0025](docs/adr/0025-bidi-toml-pipeline.md));
-`cluster.capnp` + `manifest/cluster.capnp` remain the substrate
+`manifest/cluster.capnp` remains the substrate
 schema authority. `src/generated/cluster.ts` is a derived artifact
 (committed for review-time visibility; regenerated whenever
 cluster.toml changes). The TOML reader fail-fasts on schema or

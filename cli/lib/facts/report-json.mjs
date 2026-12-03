@@ -50,7 +50,7 @@ export function declaredFinding(f) {
   }
   if (f.kind === "undeclared" && f.binding) {
     const { name, type, target } = f.binding;
-    return { kind, subject: { binding: { from: f.from, name, type, target: target ?? "" } }, basis: { reason: "declares no such wire" } };
+    return { kind, subject: { binding: { from: f.from, name, type, target: target ?? "" } }, basis: { reason: f.reason } };
   }
   // Every finding report.mjs builds has a place above. One that does not is a
   // new kind of finding, and needs a variant in manifest/cli.capnp first.

@@ -29,6 +29,9 @@
 //      which is why LLO marks them all required. A hand-written file omits
 //      most of them. Only what such a file must state is required here, and
 //      each entry in REQUIRED is something the parser enforces.
+//   4. Retired fields. capnp keeps a field's ordinal for good (ADR-0004), so
+//      a field cluster.toml may no longer write stays in the capnp schema.
+//      The parser refuses each one in RETIRED, so this schema does not offer it.
 //
 // Descriptions come through when the capnp schema carries `$Doc` annotations,
 // which LLO's generator turns into `description`. cluster.capnp has none yet.
@@ -58,6 +61,17 @@ const ROOT = "Cluster";
 const REQUIRED = Object.freeze({
   Cluster: ["metadata", "storage"],
   ClusterMetadata: ["name", "version"],
+});
+
+/**
+ * Fields the capnp schema keeps for their ordinals that a cluster.toml may no
+ * longer write, as `<Definition>.<field>` → the decision that retired it. The
+ * parser refuses each one and names what to write instead.
+ */
+const RETIRED = Object.freeze({
+  // toml-to-cluster refuseWires: a wire is a connection, written as a
+  // [[connections]] row and an env row bound to it.
+  "Cluster.wires": "ADR-0075 §9",
 });
 
 /**
@@ -116,6 +130,7 @@ function structToToml(name, def) {
       unions.push({ key, variants });
       continue;
     }
+    if (Object.hasOwn(RETIRED, `${name}.${key}`)) continue;
     if (value.oneOf) throw new Error(`${name}.${key}: a union this generator does not know how to write in TOML`);
     plain[key] = Object.hasOwn(SUGAR, `${name}.${key}`) ? SUGAR[`${name}.${key}`](value) : value;
   }
@@ -178,6 +193,12 @@ function refsIn(node, out = new Set()) {
  */
 export function buildTomlSchema(source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"))) {
   if (!source.$defs?.[ROOT]) throw new Error(`the source schema has no ${ROOT} definition`);
+  for (const path of Object.keys(RETIRED)) {
+    const [name, field] = path.split(".");
+    if (!Object.hasOwn(source.$defs[name]?.properties ?? {}, field)) {
+      throw new Error(`RETIRED names ${path}, which the source schema does not define`);
+    }
+  }
   const defs = {};
   for (const [name, def] of Object.entries(source.$defs)) defs[name] = structToToml(name, def);
   for (const [name, derive] of Object.entries(DERIVED)) {

@@ -39,7 +39,7 @@ so "declared" is not mistaken for "enforced".
 ```mermaid
 graph TB
     RENDERED["what your tools already render<br/>Terraform plan · manifests · wrangler config"]
-    TOML["cluster.toml<br/>bundles · connections and wires · placements"]
+    TOML["cluster.toml<br/>bundles · connections · placements"]
     GRAPH["cluster graph<br/>every edge, its strength, and why"]
 
     subgraph places ["one declaration, lowered per placement"]
@@ -73,16 +73,12 @@ Workers in production.
 Stated here because a reader would otherwise find them one at a time
 ([ADR-0075](adr/0075-one-graph.md) §4):
 
-- **The gateway's own edges are still `[[wires]]`.** A connection between
-  two compose bundles is lowered like any other and can ask for a
-  `minStrength`. The gateway's wires are not rewritten as connections yet: a
-  wire also names the binding the Worker reads, and rails check it.
-- **A wire under compose is held unless something is shared.** A socket in
-  a directory another bundle binds in is not held. Neither is an HTTP wire
-  with an end whose network namespace another container shares, which is
-  true of both HTTP wires in this repository's own cluster: mache declares
-  that it joins the gateway's namespace, because the gateway's image dials it
-  at loopback.
+- **An edge under compose is held unless something is shared.** A socket in
+  a directory another bundle binds in is not held. Neither is an HTTP
+  connection with an end whose network namespace another container shares,
+  which is true of both HTTP connections in this repository's own cluster:
+  mache declares that it joins the gateway's namespace, because the
+  gateway's image dials it at loopback.
   A caller that relays (the companion) extends its reach to whoever can
   reach it. `cluster graph` says which, and
   `task smoke:compose-hold` tries it against running containers.

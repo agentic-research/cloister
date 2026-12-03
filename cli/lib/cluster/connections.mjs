@@ -547,14 +547,93 @@ function assertEndpoint(b, role, env) {
   }
 }
 
+const externalOf = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
+
+/**
+ * The names a connection's source reads its address under: the env rows on
+ * the source bound to it (ADR-0069 §1). A `tenantDispatch` row names one of
+ * these as its binding.
+ *
+ * @param {object} c a normalized connection
+ * @param {Map<string, object>} bundles validated bundles (the zod shape), by name
+ */
+export function boundRowNames(c, bundles) {
+  return (externalOf(bundles.get(c.from))?.env ?? []).filter((row) => (row.connection ?? "") === c.name).map((row) => row.name);
+}
+
+/**
+ * The tenant instances a `perTenant` bundle fans out to: every
+ * `tenantDispatch` row whose binding is the name of an env row bound to a
+ * connection that reaches the bundle in `env`, in dispatch-table order. Empty
+ * when no row matches, in which case the bundle runs as one container (lint
+ * Inv 8 and Inv 9 refuse that cluster).
+ */
+export function tenantInstances(bundleName, cluster, env = COMPOSE_ENV) {
+  const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
+  const incoming = new Set();
+  for (const c of normalizeConnections(cluster.connections ?? [])) {
+    if (c.targets.find((t) => t.env === env)?.bundle !== bundleName) continue;
+    for (const name of boundRowNames(c, bundles)) incoming.add(name);
+  }
+  if (incoming.size === 0) return [];
+  const rows = [];
+  for (const route of cluster.routes ?? []) {
+    if (!("tenantDispatch" in route.kind)) continue;
+    for (const row of route.kind.tenantDispatch.tenants) {
+      if (incoming.has(row.binding)) rows.push(row);
+    }
+  }
+  return rows;
+}
+
+/**
+ * The one tenant a connection reaches in `env` (ADR-0075 §12).
+ *
+ * A `perTenant` bundle with tenants runs one instance per tenant. A
+ * connection to it reaches the tenant its source names the way the gateway's
+ * dispatch does, by binding: the one env row bound to the connection, which
+ * exactly one `tenantDispatch` row names. Anything else names no one tenant,
+ * and the result is `unaddressed`, with the reason.
+ *
+ * @param {object} c a normalized connection
+ * @param {string} env
+ * @param {object} cluster the validated cluster (the zod shape)
+ * @returns {null | {tenant: string} | {unaddressed: string}} null when the
+ *   connection has no target in `env`, or its target there runs as one
+ *   instance.
+ */
+export function connectionTenant(c, env, cluster, bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]))) {
+  const to = c.targets.find((t) => t.env === env)?.bundle;
+  if (to === undefined) return null;
+  const target = bundles.get(to);
+  const tenants = externalOf(target) && target.perTenant === true ? tenantInstances(to, cluster, env) : [];
+  if (tenants.length === 0) return null;
+  const rows = boundRowNames(c, bundles);
+  const noOne = `"${to}" runs as one instance per tenant, and connection "${c.name}" names no one tenant`;
+  if (rows.length !== 1) {
+    return { unaddressed: `${noOne}: a tenant is named by the one env row bound to the connection, and ${rows.length === 0 ? "none is" : `${rows.length} are (${rows.join(", ")})`}. Declare a connection per tenant` };
+  }
+  const named = tenants.filter((t) => t.binding === rows[0]);
+  if (named.length === 0) {
+    return { unaddressed: `${noOne}: no tenantDispatch row names its env row "${rows[0]}" as a binding` };
+  }
+  if (named.length > 1) {
+    return { unaddressed: `${noOne}: its env row "${rows[0]}" is the binding of ${named.length} tenantDispatch rows (${named.map((t) => t.name).join(", ")}). Give each tenant a binding of its own` };
+  }
+  return { tenant: named[0].name };
+}
+
 /**
  * Build-time checks capnp cannot express. Throws on the first violation,
  * naming the bundle / connection at fault.
  *
  * @param {Array<{name, kind, executionMode, ports}>} bundles see `checkableBundle`
  * @param {Array} connections normalized connections
+ * @param {object} cluster the validated cluster: a connection to a `perTenant`
+ *   bundle reaches the tenant its source's env row names (`connectionTenant`),
+ *   read from the source's env rows and the `tenantDispatch` routes
  */
-export function assertPortsAndConnections(bundles, connections) {
+export function assertPortsAndConnections(bundles, connections, cluster) {
   const byName = new Map();
   for (const b of bundles) byName.set(b.name, b);
 
@@ -699,12 +778,17 @@ export function assertPortsAndConnections(bundles, connections) {
       }
       // Two connections from one bundle to the same port in one env are one
       // edge declared twice. Refused here, by name, rather than surfacing
-      // later as a guestPort collision that names neither connection.
-      const edge = `${c.from}\u0000${t.env}\u0000${t.bundle}\u0000${t.port}`;
+      // later as a guestPort collision that names neither connection. A
+      // bundle that runs one instance per tenant is a target per tenant, so
+      // two connections to it are two edges when each names a tenant of its
+      // own (ADR-0075 §12).
+      const addressed = target.perTenant ? connectionTenant(c, t.env, cluster) : null;
+      const tenant = addressed !== null && "tenant" in addressed ? addressed.tenant : "";
+      const edge = `${c.from}\u0000${t.env}\u0000${t.bundle}\u0000${t.port}\u0000${tenant}`;
       if (edges.has(edge)) {
         throw new Error(
           `connections "${edges.get(edge)}" and "${c.name}" (from "${c.from}") both reach ` +
-            `"${t.bundle}.${t.port}" in env "${t.env}" — a duplicate edge; declare it once`,
+            `"${t.bundle}.${t.port}"${tenant === "" ? "" : ` for tenant "${tenant}"`} in env "${t.env}" — a duplicate edge; declare it once`,
         );
       }
       edges.set(edge, c.name);
@@ -770,8 +854,15 @@ export function assertEnvBindings(bundles, connections) {
         throw new Error(`bundle "${b.name}" runs = "job" but exposes port "${exposed.name}": a job runs to completion, so nothing can depend on reaching it`);
       }
     }
+    const names = new Set();
     for (const row of external.env ?? []) {
       const where = `bundle "${b.name}" env ${JSON.stringify(text(row?.name))}`;
+      // A variable has one value. Two rows of one name would each be emitted,
+      // and which one the bundle reads would be up to the placement.
+      if (names.has(text(row?.name))) {
+        throw new Error(`${where} is declared more than once: a variable has one value, so declare it once`);
+      }
+      names.add(text(row?.name));
       const set = [["value", row?.value], ["connection", row?.connection], ["secret", row?.secret]].filter(([, v]) => text(v) !== "").map(([k]) => k);
       // One source for the value. `secret` with `connection` is not two
       // sources: the value comes from the secret, and `connection` says what

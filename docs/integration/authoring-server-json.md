@@ -130,7 +130,7 @@ declare — this is a default, not a mandate.
 ```
 
 - `default_mode`: `"co-located"` (share a workerd process — the default),
-  `"external"` (own process/container, reached over a wire — the right
+  `"external"` (own process/container, reached over a connection — the right
   answer for Go-native / non-V8 servers like rosary), or `"per-tenant"`
   (own process per tenant, strongest isolation).
 - `trusted_tier`: `true` only if the server may carry hypervisor-layer

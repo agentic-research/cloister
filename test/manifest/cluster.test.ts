@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { validateCluster, type Bundle, type Cluster, type Wire } from "../../src/manifest/cluster-types.js";
+import { validateCluster, type Bundle, type Cluster } from "../../src/manifest/cluster-types.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -29,10 +29,6 @@ function bundle(name: string, over: Partial<Bundle> = {}): Bundle {
   };
 }
 
-function wire(from: string, to: string, binding: string): Wire {
-  return { from, to, binding, transport: { uds: null } };
-}
-
 function cluster(over: Partial<Cluster> = {}): Cluster {
   return {
     metadata: { name: "test-cluster", version: "0.0.1" },
@@ -50,16 +46,16 @@ describe("validateCluster — happy path", () => {
     expect(() => validateCluster(cluster())).not.toThrow();
   });
 
-  it("accepts a cluster with bundles + wires + storage", () => {
+  it("accepts a cluster with bundles + connections + storage", () => {
     expect(() => validateCluster(cluster({
       bundles: [
         bundle("cloister-router", { tier: "hypervisor" }),
         bundle("mache"),
         bundle("rosary"),
       ],
-      wires: [
-        wire("cloister-router", "mache",  "MACHE_BUNDLE"),
-        wire("cloister-router", "rosary", "ROSARY_BUNDLE"),
+      connections: [
+        { from: "cloister-router", name: "mache-bundle", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "mache", port: "mcp" }] },
+        { from: "cloister-router", name: "rosary-bundle", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "rosary", port: "mcp" }] },
       ],
     }))).not.toThrow();
   });
@@ -132,45 +128,19 @@ describe("validateCluster — bundles", () => {
   });
 });
 
-// ── wire validation ─────────────────────────────────────────────────────
+// ── wires are retired ───────────────────────────────────────────────────
+//
+// A wire is a connection and an env row bound to it (ADR-0075 §9). The field
+// keeps its capnp ordinal and is always empty. What validateCluster checked of
+// a wire (its ends declared, distinct, named) the parser checks of a
+// connection: cli/test/cluster/declared-connections.test.mjs.
 
 describe("validateCluster — wires", () => {
-  it("rejects wire with empty from/to/binding", () => {
-    expect(() => validateCluster(cluster({
-      bundles: [bundle("a")],
-      wires: [wire("", "a", "BINDING")],
-    }))).toThrow(/from\/to\/binding all required/);
-
-    expect(() => validateCluster(cluster({
-      bundles: [bundle("a")],
-      wires: [wire("a", "", "BINDING")],
-    }))).toThrow(/from\/to\/binding all required/);
-
+  it("refuses any wire, naming the connection to write", () => {
     expect(() => validateCluster(cluster({
       bundles: [bundle("a"), bundle("b")],
-      wires: [wire("a", "b", "")],
-    }))).toThrow(/from\/to\/binding all required/);
-  });
-
-  it("rejects wire `from` referencing undeclared bundle", () => {
-    expect(() => validateCluster(cluster({
-      bundles: [bundle("a")],
-      wires: [wire("ghost", "a", "BINDING")],
-    }))).toThrow(/from "ghost" references undeclared bundle/);
-  });
-
-  it("rejects wire `to` referencing undeclared bundle", () => {
-    expect(() => validateCluster(cluster({
-      bundles: [bundle("a")],
-      wires: [wire("a", "ghost", "BINDING")],
-    }))).toThrow(/to "ghost" references undeclared bundle/);
-  });
-
-  it("rejects self-wire (bundle wiring to itself)", () => {
-    expect(() => validateCluster(cluster({
-      bundles: [bundle("a")],
-      wires: [wire("a", "a", "SELF_BINDING")],
-    }))).toThrow(/self-wire on "a" not allowed/);
+      wires: [{ from: "a", to: "b", binding: "B", transport: { uds: null } }],
+    }))).toThrow(/cluster\.wires\[\]: 1 wire\(s\), which are retired: write each as a \[\[connections\]\] row and an env row on its source bound to it \(ADR-0075 §9\)/);
   });
 });
 
@@ -194,31 +164,48 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     ]);
   });
 
+  // An edge, read as the name its source reads the address under: the env row
+  // bound to a connection, and that connection's target (ADR-0075 §9).
+  type Real = typeof import("../../src/generated/cluster.js")["cluster"];
+  function edgesOf(real: Real): Array<{ from: string; as: string; to: string; port: string }> {
+    const out: Array<{ from: string; as: string; to: string; port: string }> = [];
+    for (const b of real.bundles) {
+      if (!("external" in b.kind)) continue;
+      for (const row of b.kind.external.env ?? []) {
+        if (!row.connection) continue;
+        const c = (real.connections ?? []).find(x => x.from === b.name && x.name === row.connection);
+        for (const t of c?.targets ?? []) out.push({ from: b.name, as: row.name, to: t.bundle, port: t.port });
+      }
+    }
+    return out;
+  }
+
   // notme-proxy is the cloister-companion (ADR-0005; cloister-46fc1a,
   // cloister-4cdba5) — the UDS bridge workerd dials through and the holder of
   // the bridge cert. It was reachable only by hand-editing COMPANION_URL away
   // from the stub until it was declared here (cloister-af3d5d), so assert both
-  // the bundle and its wire rather than a bare count.
-  it("declares notme-proxy as a hypervisor-tier companion with a COMPANION wire", async () => {
+  // the bundle and the connection to it rather than a bare count.
+  it("declares notme-proxy as a hypervisor-tier companion, reached as COMPANION", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.js");
     const proxy = real.bundles.find(b => b.name === "notme-proxy");
     expect(proxy?.tier).toBe("hypervisor");
     expect(proxy?.hypervisorRationale ?? "").not.toBe("");
 
-    const wire = real.wires.find(w => w.binding === "COMPANION");
-    expect(wire?.to).toBe("notme-proxy");
-    // WireTransport is a tagged union ({uds:null} | {leylineNet:null}), not a
-    // string — intra-cluster must be uds, never the cross-cluster leylineNet.
-    expect(wire?.transport).toEqual({ uds: null });
+    const edge = edgesOf(real).find(e => e.as === "COMPANION");
+    expect(edge?.to).toBe("notme-proxy");
+    // Intra-cluster, the companion is reached on its unix socket, never over a
+    // network: the port the connection targets is a socket.
+    const port = proxy?.ports.find(p => p.name === edge?.port);
+    expect(port?.socket).toBe("/run/cloister-uds/companion.sock");
   });
 
   // The gateway is workerd and cannot open a Unix socket: the companion opens
-  // rosary's for it. That dial is an edge, so it is a wire, and the wire is
-  // what mounts rosary's socket directory into the companion's container
-  // (ADR-0075 §5). Every other wire originates at the gateway.
-  it("every wire originates at cloister-router, except the companion's dial of rosary", async () => {
+  // rosary's for it. That dial is an edge, so it is a connection, and the
+  // connection is what mounts rosary's socket directory into the companion's
+  // container (ADR-0075 §5, §11). Every other edge originates at the gateway.
+  it("every connection originates at cloister-router, except the companion's dial of rosary", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.js");
-    const edges = real.wires.map(w => `${w.from} → ${w.to} as ${w.binding}`).sort();
+    const edges = edgesOf(real).map(e => `${e.from} → ${e.to} as ${e.as}`).sort();
     expect(edges).toEqual([
       "cloister-router → mache as MACHE_BUNDLE",
       "cloister-router → notme-identity as NOTME",

@@ -47,11 +47,23 @@ const renamedBundle = (from, to) => (toml) => {
   }
   return stringifyToml(doc);
 };
-const WIRED = {
-  bundles: [{ name: "cloister-router", workerdServiceName: "cloister" }, { name: "mache" }, { name: "rosary" }],
-  wires: [
-    { from: "cloister-router", to: "mache", binding: "MACHE_BUNDLE" },
-    { from: "cloister-router", to: "rosary", binding: "ROSARY_BUNDLE" },
+/** The router's edges as this repository declares them: env rows bound to connections (ADR-0075 §9). */
+const CONNECTED = {
+  bundles: [
+    {
+      name: "cloister-router",
+      workerdServiceName: "cloister",
+      kind: { external: { env: [
+        { name: "MACHE_BUNDLE", connection: "mache-bundle" },
+        { name: "ROSARY_BUNDLE", connection: "rosary-bundle" },
+      ] } },
+    },
+    { name: "mache", ports: [{ name: "mcp", port: 7532, appProtocol: "art.http", expose: "cluster" }] },
+    { name: "rosary", ports: [{ name: "mcp", socket: "/run/cloister-uds/rosary/rosary.sock", appProtocol: "art.http", expose: "cluster" }] },
+  ],
+  connections: [
+    { from: "cloister-router", name: "mache-bundle", appProtocol: "art.http", targets: [{ env: "compose", bundle: "mache", port: "mcp" }] },
+    { from: "cloister-router", name: "rosary-bundle", appProtocol: "art.http", targets: [{ env: "compose", bundle: "rosary", port: "mcp" }] },
   ],
 };
 
@@ -78,12 +90,15 @@ async function reports() {
   const unseen = googlePlan();
   delete unseen.configuration.root_module.resources.find((r) => r.address === "google_cloud_run_v2_service.workqueue").expressions.template;
   add(importFacts(unseen), await drafted(googlePlan(), (t) => t.replace('name = "RECONCILER_URL"\nconnection = "reconciler"', 'name = "RECONCILER_URL"\nsecret = "reconciler-url"\nconnection = "reconciler"')), "prod");
-  // Wires: bindings read from a wrangler config, and none at all.
+  // Names a Worker reads through connections: bindings read from a wrangler
+  // config, none declared at all, and no Worker in the inputs.
   const withWrangler = importFacts(cloudflareState());
   withWrangler.facts.push(importWrangler(WRANGLER));
-  add(withWrangler, WIRED);
-  add(importFacts(cloudflareState()), { bundles: [{ name: "cloister-router", workerdServiceName: "cloister" }, { name: "mache" }], wires: [] });
-  add({ kind: null, formatVersion: null, facts: [], skipped: {} }, WIRED);
+  add(withWrangler, CONNECTED);
+  add(importFacts(cloudflareState()), { bundles: [{ name: "cloister-router", workerdServiceName: "cloister" }, { name: "mache" }], connections: [] });
+  add({ kind: null, formatVersion: null, facts: [], skipped: {} }, CONNECTED);
+  // An environment cluster.toml places nothing in: nothing could be matched (#389).
+  add(importFacts(googlePlan()), await drafted(googlePlan()), "staging");
   return out;
 }
 

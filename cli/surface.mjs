@@ -401,7 +401,7 @@ export const COMMANDS = [
     summary: "Show every declared edge, what carries it, and what holds it",
     detail:
       "Reads cluster.toml and prints one graph: every [[connections]] row that has a target " +
-      "in --env, and every [[wires]] row. For each edge it says what carries it where it " +
+      "in --env. For each edge it says what carries it where it " +
       "runs, its strength (none, policy or capability: what stops a bundle that is not the " +
       "declared caller), and the mechanism in a sentence. A strength is what the emitter " +
       "for that placement writes today, never what is intended: an edge nothing enforces " +

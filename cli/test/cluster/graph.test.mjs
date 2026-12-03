@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// One graph (ADR-0075): connections and wires are shown together, and each
-// edge is given the strength its placement really delivers.
+// One graph (ADR-0075): every edge is a connection, the gateway's wires
+// included (a wire is the role of a connection whose source sits above its
+// target, §9), and each edge is given the strength its placement really
+// delivers.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -22,11 +24,11 @@ const cluster = async (path) => parseTomlToCluster(readFileSync(resolve(ROOT, pa
 const bundle = (name, kind) => ({ name, tier: "cluster", kind: { external: {} }, ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }], placements: [{ env: "local", kind, ...(["kubernetes", "knative"].includes(kind) ? { manifest: `${name}.yaml` } : {}) }] });
 const connection = (from, to, extra = {}) => ({ from, name: to, appProtocol: "art.http", targets: [{ env: "local", bundle: to, port: "http" }], ...extra });
 
-test("this repository's own cluster: every wire is an edge, and a socket in a directory of its own is held", async () => {
-  const graph = clusterGraph(await cluster("cluster.toml"), "local");
-  const wires = graph.edges.filter((e) => e.declaredAs === "wire");
-  assert.ok(wires.length >= 5, "the gateway's wires are edges of the graph");
-  const strength = Object.fromEntries(wires.map((e) => [`${e.from} → ${e.to}`, e.strength]));
+test("this repository's own cluster: every edge is a connection, and a socket in a directory of its own is held", async () => {
+  const graph = clusterGraph(await cluster("cluster.toml"), "compose");
+  assert.ok(graph.edges.length >= 5, "the gateway's edges are edges of the graph");
+  assert.deepEqual([...new Set(graph.edges.map((e) => e.declaredAs))], ["connection"], "the gateway's wires are connections (ADR-0075 §9)");
+  const strength = Object.fromEntries(graph.edges.map((e) => [`${e.from} → ${e.to}`, e.strength]));
   assert.deepEqual(strength, {
     "cloister-router → mache": "none",
     "cloister-router → rosary": "capability",
@@ -36,19 +38,19 @@ test("this repository's own cluster: every wire is an edge, and a socket in a di
     // so it is declared, and it is what puts the directory in its container.
     "notme-proxy → rosary": "capability",
   });
-  const by = Object.fromEntries(wires.filter((e) => e.from === "cloister-router").map((e) => [e.to, e]));
+  const by = Object.fromEntries(graph.edges.filter((e) => e.from === "cloister-router").map((e) => [e.to, e]));
   assert.match(by.rosary.carrier, /socket \/run\/cloister-uds\/rosary\/rosary\.sock/);
   assert.match(by.rosary.why, /mounted only into "rosary" and its declared callers "cloister-router" and "notme-proxy"/);
   // The two HTTP targets are not held, each for the reason that is true of
   // it: mache runs inside the gateway's namespace, which also puts it on the
   // network the gateway shares with notme-identity.
-  assert.match(by["notme-identity"].carrier, /HTTP port 8788 at http:\/\/notme-identity:8788/);
-  assert.match(by["notme-identity"].why, /"mache" shares the network namespace of an end of this wire/);
-  assert.match(by.mache.carrier, /HTTP port 7532 at http:\/\/127\.0\.0\.1:7532/);
+  assert.match(by["notme-identity"].carrier, /^compose → compose, port "http", http:\/\/notme-identity:8788$/);
+  assert.match(by["notme-identity"].why, /"mache" shares the network namespace of an end of this connection/);
+  assert.match(by.mache.carrier, /^compose → compose, port "mcp", http:\/\/127\.0\.0\.1:7532$/);
   assert.match(by.mache.why, /runs inside "cloister-router"'s network namespace/);
 });
 
-// What the graph says about a wire is a claim about the compose file. This
+// What the graph says about an edge is a claim about the compose file. This
 // reads the RENDERED file, works out from its `volumes:` lines alone which
 // services can open each socket, and requires the graph to agree. It runs on
 // this repository's cluster and on every recipe, so a change to the emitter
@@ -56,7 +58,15 @@ test("this repository's own cluster: every wire is an edge, and a socket in a di
 const RENDERED = ["", ...readdirSync(resolve(ROOT, "recipes"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => `recipes/${d.name}/`)]
   .filter((dir) => existsSync(resolve(ROOT, `${dir}cluster.compose.yaml`)) && existsSync(resolve(ROOT, `${dir}cluster.toml`)));
 
-test("a wire to a socket is `capability` exactly when the rendered compose file mounts its directory into no one else", async () => {
+/** Each connection with a target in the compose env, with the port it reaches there. */
+const composeTargets = (parsed) => (parsed.connections ?? []).flatMap((c) => {
+  const target = c.targets.find((t) => t.env === "compose");
+  if (!target) return [];
+  const port = parsed.bundles.find((b) => b.name === target.bundle)?.ports.find((p) => p.name === target.port);
+  return [{ c, to: target.bundle, port, socket: port?.socket ? posix.normalize(port.socket) : "" }];
+});
+
+test("a connection to a socket is `capability` exactly when the rendered compose file mounts its directory into no one else", async () => {
   let held = 0;
   let open = 0;
   assert.ok(RENDERED.length >= 4, "the repository's cluster and its recipes are all read");
@@ -67,16 +77,16 @@ test("a wire to a socket is `capability` exactly when the rendered compose file 
     const mounting = (path) => Object.values(compose.services)
       .filter((s) => (s.volumes ?? []).some((v) => String(v).split(":")[1] === path))
       .map(bundleOf);
-    const graph = clusterGraph(parsed, "local");
-    for (const w of parsed.wires) {
-      const socket = parsed.bundles.find((b) => b.name === w.to)?.kind?.external?.ipcSocket;
+    const graph = clusterGraph(parsed, "compose");
+    const targets = composeTargets(parsed);
+    for (const { c, to, socket } of targets) {
       if (!socket) continue;
-      const callers = parsed.wires.filter((x) => x.to === w.to).map((x) => x.from);
-      const others = mounting(posix.dirname(socket)).filter((name) => name !== w.to && !callers.includes(name));
-      const edge = graph.edges.find((e) => e.declaredAs === "wire" && e.from === w.from && e.to === w.to);
-      const where = `${dir}cluster.toml ${w.from} → ${w.to}`;
-      assert.ok(mounting(posix.dirname(socket)).includes(w.to), `${where}: the target mounts its own socket directory`);
-      assert.ok(mounting(posix.dirname(socket)).includes(w.from), `${where}: the declared caller mounts the directory`);
+      const callers = targets.filter((x) => x.socket === socket).map((x) => x.c.from);
+      const others = mounting(posix.dirname(socket)).filter((name) => name !== to && !callers.includes(name));
+      const edge = graph.edges.find((e) => e.from === c.from && e.name === c.name);
+      const where = `${dir}cluster.toml ${c.from} → ${to} (connection "${c.name}")`;
+      assert.ok(mounting(posix.dirname(socket)).includes(to), `${where}: the target mounts its own socket directory`);
+      assert.ok(mounting(posix.dirname(socket)).includes(c.from), `${where}: the declared caller mounts the directory`);
       if (others.length === 0) {
         assert.equal(edge.strength, "capability", where);
         held += 1;
@@ -87,47 +97,47 @@ test("a wire to a socket is `capability` exactly when the rendered compose file 
       }
     }
   }
-  assert.ok(held > 0, "at least one rendered wire is held, so the capability branch ran");
+  assert.ok(held > 0, "at least one rendered connection to a socket is held, so the capability branch ran");
   // Nothing rendered in this repository shares a socket directory with a
   // stranger any more. The `none` branch above still guards a file that does,
   // and the next test drives it with clusters built for the purpose.
-  assert.equal(open, 0, "a rendered wire is open to a bundle with no wire to it: give its target a directory of its own");
+  assert.equal(open, 0, "a rendered socket is open to a bundle with no connection to it: give its target a directory of its own");
 });
 
-// The same for a wire carried over HTTP, again from the RENDERED file alone:
-// who is on a network with the target is read from `networks:` and
+// The same for a connection carried over TCP, again from the RENDERED file
+// alone: who is on a network with the target is read from `networks:` and
 // `network_mode:`, and the graph must agree. Two facts the whole scheme rests
 // on are checked for every service on the way: none is left on compose's
 // shared default network, and every published port is on the host's loopback.
-test("a wire over HTTP is `capability` exactly when the rendered compose file puts no one else on a network with its target", async () => {
+test("a connection over TCP is `capability` exactly when the rendered compose file puts no one else on a network with its target", async () => {
   let tried = 0;
   for (const dir of RENDERED) {
     const parsed = await cluster(`${dir}cluster.toml`);
     const compose = parseYaml(readFileSync(resolve(ROOT, `${dir}cluster.compose.yaml`), "utf8"));
     const entries = Object.entries(compose.services);
     for (const [name, s] of entries) {
-      assert.ok((s.networks ?? []).length > 0 || /^service:/.test(s.network_mode ?? ""), `${dir}${name}: on a network of its own wires, or in another's namespace, never on the shared default`);
+      assert.ok((s.networks ?? []).length > 0 || /^service:/.test(s.network_mode ?? ""), `${dir}${name}: on a network of its own connections (or of its own alone), or in another's namespace, never on the shared default`);
       for (const p of s.ports ?? []) assert.match(String(p), /^127\.0\.0\.1:\d+:\d+$/, `${dir}${name}: a published port is on the host's loopback`);
     }
     for (const n of Object.keys(compose.networks ?? {})) assert.notEqual(n, "default", `${dir}: no shared default network is declared`);
     const hostOf = (s) => /^service:(.+)$/.exec(s.network_mode ?? "")?.[1];
-    const graph = clusterGraph(parsed, "local");
-    for (const w of parsed.wires) {
-      const target = parsed.bundles.find((b) => b.name === w.to)?.kind?.external;
-      if (!target || target.ipcSocket || !(target.httpPort > 0)) continue;
+    const graph = clusterGraph(parsed, "compose");
+    const targets = composeTargets(parsed);
+    for (const { c, to, port, socket } of targets) {
+      if (socket || !(port?.port > 0)) continue;
       tried += 1;
-      const edge = graph.edges.find((e) => e.declaredAs === "wire" && e.from === w.from && e.to === w.to);
-      const where = `${dir}cluster.toml ${w.from} → ${w.to}`;
-      const service = compose.services[w.to];
+      const edge = graph.edges.find((e) => e.from === c.from && e.name === c.name);
+      const where = `${dir}cluster.toml ${c.from} → ${to} (connection "${c.name}")`;
+      const service = compose.services[to];
       if (hostOf(service)) {
         assert.equal(edge.strength, "none", `${where}: a target inside another's namespace is not held`);
         continue;
       }
       const onNetwork = entries.filter(([, s]) => (s.networks ?? []).some((n) => service.networks.includes(n))).map(([name]) => name);
       const reaching = entries.filter(([name, s]) => onNetwork.includes(name) || onNetwork.includes(hostOf(s))).map(([name]) => name);
-      const callers = parsed.wires.filter((x) => x.to === w.to).map((x) => x.from);
-      const others = reaching.filter((name) => name !== w.to && !callers.includes(name));
-      assert.ok(reaching.includes(w.from), `${where}: the declared caller is on a network with the target`);
+      const callers = targets.filter((x) => x.to === to && !x.socket).map((x) => x.c.from);
+      const others = reaching.filter((name) => name !== to && !callers.includes(name));
+      assert.ok(reaching.includes(c.from), `${where}: the declared caller is on a network with the target`);
       if (others.length === 0) assert.equal(edge.strength, "capability", where);
       else {
         assert.equal(edge.strength, "none", where);
@@ -135,101 +145,152 @@ test("a wire over HTTP is `capability` exactly when the rendered compose file pu
       }
     }
   }
-  assert.ok(tried >= 4, "the rendered clusters hold HTTP wires, so this ran");
+  assert.ok(tried >= 4, "the rendered clusters hold connections over TCP, so this ran");
 });
 
-test("a wire with an end compose does not run is carried nowhere, and says which end and why", () => {
+// The emitter's refusal of the same connection, naming the end and compose's
+// reason for not running it, is emit-compose.test.mjs's ("a connection with
+// an end compose does not run is refused by name").
+test("a connection with an end compose does not run is carried nowhere, and says which end and why", () => {
   const ext = (name, extra = {}, more = {}) => ({ name, tier: "cluster", kind: { external: { ipcSocket: "", httpPort: 0, ...extra } }, ...more });
-  const c = {
-    bundles: [ext("a"), ext("vm", { httpPort: 80, executionMode: "microvm" }, { placements: [{ env: "local", kind: "microvm" }] })],
-    wires: [{ from: "a", to: "vm", binding: "VM_URL", transport: "uds" }],
-  };
-  const edge = clusterGraph(c, "local").edges.find((e) => e.to === "vm");
-  assert.equal(edge.strength, "none");
-  assert.match(edge.why, /compose does not run "vm": it has placements, and none is for env "compose"/);
+  const http = [{ name: "http", port: 80, appProtocol: "art.http", expose: "cluster" }];
+  const vm = (env) => ext("vm", { executionMode: "microvm" }, { ports: http, placements: [{ env, kind: "microvm" }] });
+  const graphOf = (placedFor) => clusterGraph({
+    bundles: [ext("a", { env: [{ name: "VM_URL", connection: "vm" }] }), vm(placedFor)],
+    connections: [{ from: "a", name: "vm", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "vm", port: "http" }] }],
+  }, "compose");
+
+  // Placed for another env only: the end with no placement here is named by
+  // its place in the carrier.
+  const unplaced = graphOf("local").edges.find((e) => e.to === "vm");
+  assert.equal(unplaced.strength, "none");
+  assert.equal(unplaced.carrier, `compose → unplaced, port "http"`);
+  assert.match(unplaced.why, /an end has no placement in this environment, so nothing lowers the edge/);
+
+  // Placed microvm here: compose runs one end and not the other.
+  const across = graphOf("compose").edges.find((e) => e.to === "vm");
+  assert.equal(across.strength, "none");
+  assert.equal(across.carrier, `compose → microvm, port "http"`);
+  assert.match(across.why, /no emitter joins a compose bundle to a microvm one: that needs a broker/);
 });
 
-test("a connection between two compose bundles is held the way a wire over HTTP is, and says so", () => {
+test("a connection between two compose bundles is held by a network of its own, and says so", () => {
   const ext = (name, ports = []) => ({ name, tier: "cluster", kind: { external: { ipcSocket: "", httpPort: 0 } }, ports });
   const port = { name: "main", port: 5000, appProtocol: "art.http", expose: "cluster" };
   const store = (from) => ({ from, name: "store", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "db", port: "main" }] });
 
-  const held = clusterGraph({ bundles: [ext("api"), ext("db", [port])], connections: [store("api")], wires: [] }, "compose").edges[0];
+  const held = clusterGraph({ bundles: [ext("api"), ext("db", [port])], connections: [store("api")] }, "compose").edges[0];
   assert.deepEqual([held.declaredAs, held.strength], ["connection", "capability"]);
   assert.match(held.carrier, /compose → compose, port "main"/);
-  assert.match(held.why, /only "api" and "db" are on network wire-api-db/);
+  assert.match(held.why, /only "api" and "db" are on network edge-api-db/);
 
-  const shared = clusterGraph({ bundles: [ext("cloister-router"), ext("mache"), ext("db", [port])], connections: [store("cloister-router")], wires: [] }, "compose").edges[0];
+  const shared = clusterGraph({ bundles: [ext("cloister-router"), ext("mache"), ext("db", [port])], connections: [store("cloister-router")] }, "compose").edges[0];
   assert.equal(shared.strength, "none");
   assert.match(shared.why, /"mache" shares the network namespace of an end of this connection/);
 
   // A minStrength the edge does not meet is marked, as for any connection.
-  const below = clusterGraph({ bundles: [ext("cloister-router"), ext("mache"), ext("db", [port])], connections: [{ ...store("cloister-router"), minStrength: "capability" }], wires: [] }, "compose").edges[0];
+  const below = clusterGraph({ bundles: [ext("cloister-router"), ext("mache"), ext("db", [port])], connections: [{ ...store("cloister-router"), minStrength: "capability" }] }, "compose").edges[0];
   assert.equal(below.meetsMinimum, false);
 });
 
-test("a wire over HTTP: held on a network of its own, and not when a namespace is shared or nothing answers", () => {
-  const ext = (name, extra = {}) => ({ name, tier: "cluster", kind: { external: { ipcSocket: "", httpPort: 0, ...extra } } });
-  const wire = (from, to) => ({ from, to, binding: `${to.toUpperCase().replace(/-/g, "_")}_URL`, transport: "uds" });
-  const edge = (c, from, to) => clusterGraph(c, "local").edges.find((e) => e.from === from && e.to === to);
+test("a connection over HTTP: held on a network of its own, and not when a namespace is shared or nothing answers", () => {
+  // Each source reads the connection through an env row bound to it, and
+  // each target serves `http` on a TCP port (ADR-0075 §9).
+  const envName = (to) => `${to.toUpperCase().replace(/-/g, "_")}_URL`;
+  const ext = (name, { httpPort = 0, to = [] } = {}) => ({
+    name,
+    tier: "cluster",
+    kind: { external: { ipcSocket: "", httpPort, env: to.map((t) => ({ name: envName(t), connection: t })) } },
+    ports: httpPort ? [{ name: "http", port: httpPort, appProtocol: "art.http", expose: "cluster" }] : [],
+  });
+  const connection = (from, to) => ({ from, name: to, appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: to, port: "http" }] });
+  const edge = (c, from, to) => clusterGraph(c, "compose").edges.find((e) => e.from === from && e.to === to);
 
-  const alone = { bundles: [ext("a"), ext("web", { httpPort: 80 }), ext("b")], wires: [wire("a", "web")] };
+  const alone = { bundles: [ext("a", { to: ["web"] }), ext("web", { httpPort: 80 }), ext("b")], connections: [connection("a", "web")] };
   assert.equal(edge(alone, "a", "web").strength, "capability");
-  assert.match(edge(alone, "a", "web").why, /only "a" and "web" are on network wire-a-web/);
+  assert.match(edge(alone, "a", "web").why, /only "a" and "web" are on network edge-a-web/);
   assert.match(edge(alone, "a", "web").why, /both ways/);
 
   // The one bundle the emitter places in another's namespace, by name.
-  const shared = { bundles: [ext("cloister-router"), ext("mache", { httpPort: 7532 }), ext("web", { httpPort: 80 })], wires: [wire("cloister-router", "web"), wire("cloister-router", "mache")] };
+  const shared = {
+    bundles: [ext("cloister-router", { to: ["web", "mache"] }), ext("mache", { httpPort: 7532 }), ext("web", { httpPort: 80 })],
+    connections: [connection("cloister-router", "web"), connection("cloister-router", "mache")],
+  };
   assert.equal(edge(shared, "cloister-router", "web").strength, "none");
   assert.match(edge(shared, "cloister-router", "web").why, /"mache" shares the network namespace/);
   assert.equal(edge(shared, "cloister-router", "mache").strength, "none");
 
-  const stranger = { bundles: [ext("a"), ext("cloister-router"), ext("mache", { httpPort: 7532 })], wires: [wire("a", "mache")] };
+  const stranger = { bundles: [ext("a", { to: ["mache"] }), ext("cloister-router"), ext("mache", { httpPort: 7532 })], connections: [connection("a", "mache")] };
   assert.equal(edge(stranger, "a", "mache").strength, "none");
   assert.match(edge(stranger, "a", "mache").why, /has no name of its own on any network/);
 
-  const inProcess = { bundles: [{ name: "w", tier: "cluster", kind: { workerd: {} } }, ext("web", { httpPort: 80 })], wires: [wire("w", "web")] };
+  // A workerd bundle runs inside the gateway: it has no placement, and so no
+  // container, of its own. cluster.toml cannot declare this edge (the parser
+  // refuses a workerd end, declared-connections.test.mjs); handed one
+  // anyway, the graph does not credit it.
+  const inProcess = { bundles: [{ name: "w", tier: "cluster", kind: { workerd: {} } }, ext("web", { httpPort: 80 })], connections: [connection("w", "web")] };
   assert.equal(edge(inProcess, "w", "web").strength, "none");
-  assert.match(edge(inProcess, "w", "web").why, /no container of its own/);
+  assert.equal(edge(inProcess, "w", "web").carrier, `unplaced → compose, port "http"`);
+  assert.match(edge(inProcess, "w", "web").why, /an end has no placement in this environment/);
 });
 
-test("a wire is not held when someone else is in the directory, when tenants share its binding, or when the source has no container", () => {
-  const ext = (name, ipcSocket, extra = {}) => ({ name, tier: "cluster", kind: { external: { ipcSocket, httpPort: 0 } }, ...extra });
-  const wire = (from, to) => ({ from, to, binding: `${to.toUpperCase()}_SOCK`, transport: "uds" });
-  const edge = (c, from, to) => clusterGraph(c, "local").edges.find((e) => e.from === from && e.to === to);
+test("a connection to a socket is not held when someone else is in the directory, when tenants share its binding, or when the source has no container", () => {
+  // A target serves `rpc` on a socket port at its ipcSocket; a source reads
+  // each connection through the env row bound to it (ADR-0075 §9).
+  const ext = (name, ipcSocket, { env = [], ...extra } = {}) => ({
+    name,
+    tier: "cluster",
+    kind: { external: { ipcSocket, httpPort: 0, env: env.map(([row, connection]) => ({ name: row, connection })) } },
+    ports: ipcSocket ? [{ name: "rpc", port: 0, socket: ipcSocket, appProtocol: "x-rpc", expose: "cluster" }] : [],
+    ...extra,
+  });
+  const connection = (from, to, name = to) => ({ from, name, appProtocol: "x-rpc", minStrength: "", targets: [{ env: "compose", bundle: to, port: "rpc" }] });
+  const edge = (c, from, to) => clusterGraph(c, "compose").edges.find((e) => e.from === from && e.to === to);
 
-  const shared = { bundles: [ext("a", "/run/s/a.sock"), ext("b", "/run/s/b.sock"), ext("c", "")], wires: [wire("c", "a")] };
+  const shared = { bundles: [ext("a", "/run/s/a.sock"), ext("b", "/run/s/b.sock"), ext("c", "", { env: [["A_SOCK", "a"]] })], connections: [connection("c", "a")] };
   assert.equal(edge(shared, "c", "a").strength, "none");
   assert.match(edge(shared, "c", "a").why, /"b" also mounts \/run\/s/);
 
-  const apart = { bundles: [ext("a", "/run/s/a/a.sock"), ext("b", "/run/s/b/b.sock"), ext("c", "")], wires: [wire("c", "a")] };
+  const apart = { bundles: [ext("a", "/run/s/a/a.sock"), ext("b", "/run/s/b/b.sock"), ext("c", "", { env: [["A_SOCK", "a"]] })], connections: [connection("c", "a")] };
   assert.equal(edge(apart, "c", "a").strength, "capability");
 
   // A caller of ANOTHER socket in the directory holds this one too.
-  const viaWire = { bundles: [ext("a", "/run/s/a.sock"), ext("b", "/run/s/b.sock"), ext("c", ""), ext("d", "")], wires: [wire("c", "a"), wire("d", "b"), wire("c", "b")] };
-  assert.match(edge(viaWire, "c", "a").why, /"b" and "d" also mount/);
+  const viaConnection = {
+    bundles: [ext("a", "/run/s/a.sock"), ext("b", "/run/s/b.sock"), ext("c", "", { env: [["A_SOCK", "a"], ["B_SOCK", "b"]] }), ext("d", "", { env: [["B_SOCK", "b"]] })],
+    connections: [connection("c", "a"), connection("d", "b"), connection("c", "b")],
+  };
+  assert.match(edge(viaConnection, "c", "a").why, /"b" and "d" also mount/);
 
   // A perTenant bundle is one container per tenant, each in a directory of
-  // its own. A wire that reaches one tenant is held; one whose binding
-  // several tenants share is handed a socket nothing binds.
+  // its own. A connection names one tenant by the one env row bound to it,
+  // which one tenantDispatch row names as its binding (ADR-0075 §12), and is
+  // held; one whose env row several tenants share as a binding names no one
+  // tenant, and compose cannot carry it.
   const rows = (...tenants) => [{ path: "/", kind: { tenantDispatch: { tenants: tenants.map(([name, binding]) => ({ name, binding, mode: "sni", matchValue: `${name}.example` })) } } }];
   const perTenant = {
-    bundles: [ext("t", "/run/t/t.sock", { perTenant: true }), ext("c", "")],
-    wires: [{ ...wire("c", "t"), binding: "T_ALICE" }, { ...wire("c", "t"), binding: "T_BOB" }],
+    bundles: [ext("t", "/run/t/t.sock", { perTenant: true }), ext("c", "", { env: [["T_ALICE", "t-alice"], ["T_BOB", "t-bob"]] })],
+    connections: [connection("c", "t", "t-alice"), connection("c", "t", "t-bob")],
     routes: rows(["alice", "T_ALICE"], ["bob", "T_BOB"]),
   };
-  const tenantEdges = clusterGraph(perTenant, "local").edges;
-  assert.deepEqual(tenantEdges.map((e) => [e.name, e.strength]), [["T_ALICE", "capability"], ["T_BOB", "capability"]]);
+  const tenantEdges = clusterGraph(perTenant, "compose").edges;
+  assert.deepEqual(tenantEdges.map((e) => [e.name, e.strength]), [["t-alice", "capability"], ["t-bob", "capability"]]);
   assert.match(tenantEdges[0].carrier, /socket \/run\/t\/alice\/t\.sock/);
   assert.match(tenantEdges[0].why, /mounted only into "t-alice" and its declared caller "c"/);
+  assert.match(tenantEdges[1].carrier, /socket \/run\/t\/bob\/t\.sock/);
 
-  const sharedBinding = { ...perTenant, wires: [{ ...wire("c", "t"), binding: "T_ANY" }], routes: rows(["alice", "T_ANY"], ["bob", "T_ANY"]) };
+  const sharedBinding = {
+    bundles: [perTenant.bundles[0], ext("c", "", { env: [["T_ANY", "t-any"]] })],
+    connections: [connection("c", "t", "t-any")],
+    routes: rows(["alice", "T_ANY"], ["bob", "T_ANY"]),
+  };
   assert.equal(edge(sharedBinding, "c", "t").strength, "none");
-  assert.match(edge(sharedBinding, "c", "t").why, /no tenant's instance binds it/);
+  assert.match(edge(sharedBinding, "c", "t").why, /connection "t-any" names no one tenant: its env row "T_ANY" is the binding of 2 tenantDispatch rows \(alice, bob\)\. Give each tenant a binding of its own, so compose cannot carry it/);
 
-  const inProcess = { bundles: [ext("a", "/run/s/a/a.sock"), { name: "w", tier: "cluster", kind: { workerd: {} } }], wires: [wire("w", "a")] };
+  // A workerd source runs inside the gateway (see the HTTP test above).
+  const inProcess = { bundles: [ext("a", "/run/s/a/a.sock"), { name: "w", tier: "cluster", kind: { workerd: {} } }], connections: [connection("w", "a")] };
   assert.equal(edge(inProcess, "w", "a").strength, "none");
-  assert.match(edge(inProcess, "w", "a").why, /no container of its own/);
+  assert.equal(edge(inProcess, "w", "a").carrier, `unplaced → compose, port "rpc"`);
+  assert.match(edge(inProcess, "w", "a").why, /an end has no placement in this environment/);
 });
 
 test("a connection's strength is what its two placements deliver, with the mechanism named", async () => {
@@ -276,8 +337,8 @@ test("a connection with no target in the environment is listed, not dropped", ()
 });
 
 // ADR-0075 §9, §10: what an edge is comes from the tiers of its two ends, and
-// from nothing else. Not from how cluster.toml declares it: a [[wires]] row
-// and a [[connections]] row between the same two bundles are the same edge.
+// from nothing else. Every edge is declared as a [[connections]] row; a wire
+// is the role of one whose source sits above its target, not a row of its own.
 const ROLE = {
   "hypervisor → cluster": "wire",
   "hypervisor → hypervisor": "peer",
@@ -297,25 +358,36 @@ test("an edge's role is read from its two ends' tiers, for every pair of tiers c
       const pair = `${from} → ${to}`;
       assert.ok(pair in ROLE, `no role is decided for an edge from the ${from} tier to the ${to} tier: rank the new tier (ADR-0075 §10)`);
       const bundles = [{ ...bundle("a", "kubernetes"), tier: from }, { ...bundle("b", "kubernetes"), tier: to }];
-      const graph = clusterGraph({ bundles, connections: [connection("a", "b")], wires: [{ from: "a", to: "b", binding: "B", transport: "uds" }] }, "local");
-      assert.deepEqual(graph.edges.map((e) => [e.declaredAs, e.role]), [["connection", ROLE[pair]], ["wire", ROLE[pair]]], pair);
+      const graph = clusterGraph({ bundles, connections: [connection("a", "b")] }, "local");
+      assert.deepEqual(graph.edges.map((e) => [e.declaredAs, e.role]), [["connection", ROLE[pair]]], pair);
       assert.ok(renderGraph(graph).split("\n").includes(ROLE_LINE[ROLE[pair]]), pair);
     }
   }
 });
 
-test("this repository's own wires: the gateway's to the cluster tier are wires, and its two inside the hypervisor tier are peers", async () => {
+test("this repository's own edges: the gateway's to the cluster tier are wires, and its two inside the hypervisor tier are peers", async () => {
   const roles = (graph) => Object.fromEntries(graph.edges.map((e) => [`${e.from} → ${e.to} ${e.name}`, e.role]));
-  assert.deepEqual(roles(clusterGraph(await cluster("cluster.toml"), "local")), {
-    "cloister-router → mache MACHE_BUNDLE": "wire",
-    "cloister-router → rosary ROSARY_BUNDLE": "wire",
-    "cloister-router → notme-identity NOTME": "peer",
-    "cloister-router → notme-proxy COMPANION": "peer",
-    "notme-proxy → rosary ROSARY_SOCKET": "wire",
+  assert.deepEqual(roles(clusterGraph(await cluster("cluster.toml"), "compose")), {
+    "cloister-router → mache mache-bundle": "wire",
+    "cloister-router → rosary rosary-bundle": "wire",
+    "cloister-router → notme-identity notme": "peer",
+    "cloister-router → notme-proxy companion": "peer",
+    "notme-proxy → rosary rosary-socket": "wire",
   });
-  // compose-hold's wires join cluster-tier bundles (ADR-0075 §9), so each is a peer.
-  const hold = clusterGraph(await cluster("test/e2e/compose-hold/cluster.toml"), "local");
-  assert.equal(hold.edges.filter((e) => e.declaredAs === "wire").length, 7);
+  // compose-hold's edges, its seven former wires among them, join
+  // cluster-tier bundles (ADR-0075 §9), so each is a peer.
+  const hold = clusterGraph(await cluster("test/e2e/compose-hold/cluster.toml"), "compose");
+  assert.deepEqual(hold.edges.map((e) => [e.declaredAs, `${e.from} → ${e.to} ${e.name}`]), [
+    ["connection", "caller → listener listener-sock"],
+    ["connection", "caller → shared-a shared-a-sock"],
+    ["connection", "caller → tenant t-alice"],
+    ["connection", "caller → tenant t-bob"],
+    ["connection", "caller → web web-url"],
+    ["connection", "host → web router-web-url"],
+    ["connection", "caller → inner inner-url"],
+    ["connection", "api → store store"],
+    ["connection", "api → sockstore sockstore"],
+  ]);
   assert.deepEqual([...new Set(hold.edges.map((e) => e.role))], ["peer"]);
 });
 

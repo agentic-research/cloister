@@ -4,12 +4,16 @@
 // (ADR-0073). It reads both and changes neither.
 //
 // Three kinds of finding, and what each one does NOT mean:
-//   evidenced   a declared wire has a matching binding in the inputs.
-//   unknown     a declared wire has none here. That is absence of evidence in
-//               THESE inputs, not proof the edge is unenforced.
+//   evidenced   a declared binding has a matching binding in the inputs.
+//   unknown     a declared binding has none here. That is absence of evidence
+//               in THESE inputs, not proof the edge is unenforced.
 //   undeclared  the inputs bind one workload to another and cluster.toml
-//               declares no such wire. It is reported. It is never adopted:
+//               declares no such binding. It is reported. It is never adopted:
 //               only a declaration grants (ADR-0070 §2).
+//
+// A declared binding is an env row bound to a connection: the name the
+// connection's source reads (ADR-0075 §9). A Worker in the inputs is checked
+// by its bindings; any other source, by what it is started with.
 //
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
@@ -459,7 +463,7 @@ function routeHost(pattern) {
  *
  * A bundle and a resource are the same thing when they have the same name,
  * exactly. Nothing else joins them. Three findings, with the same meanings
- * the wire findings have:
+ * the binding findings have:
  *
  *   evidenced   a declared connection's source is started with something that
  *               names its target.
@@ -474,8 +478,13 @@ function routeHost(pattern) {
  *
  * `unlisted` is the workloads in the inputs that cluster.toml has no bundle
  * for: with a hand-written cluster.toml, the services nobody added.
+ *
+ * A connection whose source is a Worker in these inputs is checked by the
+ * Worker's bindings instead (`connectionRefs`), since a Worker reaches a
+ * target through a binding and is started with nothing that names one.
+ * `workerBundles` names those sources.
  */
-function compareConnections(sections, cluster, env) {
+function compareConnections(sections, cluster, env, workerBundles = new Set()) {
   // A resource is matched to a bundle by name (ADR-0074 §4). With --env, the
   // name is the one the bundle goes by in that environment: its placement
   // row's `name`, when it has one. Everything below then speaks in bundle
@@ -542,10 +551,23 @@ function compareConnections(sections, cluster, env) {
     }
   }
   for (const connection of declared) {
+    if (workerBundles.has(connection.from)) {
+      // Checked through the Worker's bindings, by the env rows bound to it.
+      const bound = (bundleExternal(cluster, connection.from)?.env ?? []).filter((row) => row.connection === connection.name);
+      if (bound.length === 0) {
+        findings.push({ kind: "unknown", connection, reason: `"${connection.from}" is a Worker in these inputs, and no env row is bound to connection "${connection.name}", so there is no binding name to look for` });
+      }
+      continue;
+    }
     const sources = named(connection.from).filter((r) => r.dialer);
     const missing = sources.length === 0 ? connection.from : named(connection.to).length === 0 ? connection.to : null;
     if (missing) {
-      findings.push({ kind: "unknown", connection, reason: `no resource named "${missing}" in these inputs` });
+      // A source that declares the Worker it runs as is checked by that
+      // Worker's bindings when the Worker is in the inputs. It is not, so say
+      // which Worker was looked for as well, by the name the bundle declares.
+      const worker = missing === connection.from ? declaredBundle(cluster, missing)?.workerdServiceName ?? "" : "";
+      const alsoWorker = worker === "" ? "" : `, and no Worker "${worker}", the one it runs as (pass --wrangler <file>)`;
+      findings.push({ kind: "unknown", connection, reason: `no resource named "${missing}" in these inputs${alsoWorker}` });
       continue;
     }
     if (sources.length > 1) {
@@ -650,6 +672,51 @@ function compareConnections(sections, cluster, env) {
   return { declared, findings, unlisted };
 }
 
+/** The bundle cluster.toml declares by this name, or undefined. */
+function declaredBundle(cluster, name) {
+  return (cluster?.bundles ?? []).find((b) => b.name === name);
+}
+
+/** A bundle's external table, or null for a bundle that runs in workerd. */
+function bundleExternal(cluster, name) {
+  const bundle = declaredBundle(cluster, name);
+  return bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null;
+}
+
+/**
+ * Every name a bundle reads through a connection, as `{from, to, binding}`:
+ * an env row bound to a connection (ADR-0075 §9), once for each bundle the
+ * connection targets in `env`, or in any env when `env` is undefined. This is
+ * what a `[[wires]]` row declared, and what a Worker's binding is held to.
+ */
+function connectionRefs(cluster, env) {
+  const refs = [];
+  const seen = new Set();
+  for (const b of cluster?.bundles ?? []) {
+    for (const row of bundleExternal(cluster, b.name)?.env ?? []) {
+      if (!row.connection) continue;
+      const c = (cluster.connections ?? []).find((x) => x.from === b.name && x.name === row.connection);
+      for (const t of c?.targets ?? []) {
+        if (env !== undefined && t.env !== env) continue;
+        const key = `${b.name}\u0000${t.bundle}\u0000${row.name}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        refs.push({ from: b.name, to: t.bundle, binding: row.name });
+      }
+    }
+  }
+  return refs;
+}
+
+/** Why a Worker's binding is not among the declared ones, exactly. */
+function undeclaredBindingReason(cluster, bundleName, binding, env) {
+  const row = (bundleExternal(cluster, bundleName)?.env ?? []).find((r) => r.name === binding);
+  if (row?.connection) {
+    return `binds it to connection "${row.connection}", which has no target${env === undefined ? "" : ` in env "${env}"`}`;
+  }
+  return "declares no connection bound to it";
+}
+
 /** How a dialled edge was found, in words. */
 const dialHow = (dial) => (dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`);
 
@@ -685,7 +752,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
   const workers = [...workerMap.values()].map(({ seen: _seen, ...w }) => ({ ...w, withheld: w.withheld && !w.wrangler }));
 
   // Observation only: what the configuration wires into a Worker's bindings
-  // beyond the targets its bindings already resolve to. No wire, no finding.
+  // beyond the targets its bindings already resolve to. It is not a finding.
   const referencedByConfiguration = workers.flatMap((w) => {
     const resolved = new Set(w.bindings.map((b) => resolveBinding(b, facts).to?.address).filter(Boolean));
     return [...w.references].sort().filter((address) => !resolved.has(address)).map((address) => {
@@ -696,7 +763,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
   });
 
   const bundles = cluster?.bundles ?? [];
-  const wires = cluster?.wires ?? [];
+  const refs = connectionRefs(cluster, env);
   const bundleOfScript = (scriptName) =>
     bundles.find((b) => b.workerdServiceName === scriptName || b.name === scriptName);
   const scriptOfBundle = (bundleName) => {
@@ -718,48 +785,42 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     })),
   }));
 
+  // A declared binding whose source is a Worker in these inputs is held to the
+  // Worker's bindings. Any other source is a workload, and compareConnections
+  // reads what it is started with.
   const findings = [];
-  if (workers.length === 0 && wires.length > 0) {
-    findings.push({
-      kind: "unknown",
-      unchecked: wires.length,
-      reason: `no Worker in these inputs; ${wires.length} declared wires could not be checked (pass --wrangler <file>)`,
-    });
-  } else {
-    for (const wire of wires) {
-      const script = scriptOfBundle(wire.from);
-      if (!script) {
-        findings.push({ kind: "unknown", wire, reason: `no Worker for bundle "${wire.from}" in these inputs` });
-        continue;
-      }
-      if (script.withheld) {
-        findings.push({ kind: "unknown", wire, reason: `"${script.name}"'s bindings are marked sensitive and were not read` });
-        continue;
-      }
-      const binding = script.bindings.find((b) => b.name === wire.binding);
-      if (binding) {
-        findings.push({ kind: "evidenced", wire, binding: { type: binding.type, target: describeTarget(binding, facts) } });
-      } else {
-        findings.push({ kind: "unknown", wire, reason: `"${script.name}" has no binding named ${wire.binding} in these inputs` });
-      }
+  const workerBundles = new Set(bundles.filter((b) => scriptOfBundle(b.name)).map((b) => b.name));
+  for (const ref of refs) {
+    const script = scriptOfBundle(ref.from);
+    if (!script) continue;
+    if (script.withheld) {
+      findings.push({ kind: "unknown", wire: ref, reason: `"${script.name}"'s bindings are marked sensitive and were not read` });
+      continue;
+    }
+    const binding = script.bindings.find((b) => b.name === ref.binding);
+    if (binding) {
+      findings.push({ kind: "evidenced", wire: ref, binding: { type: binding.type, target: describeTarget(binding, facts) } });
+    } else {
+      findings.push({ kind: "unknown", wire: ref, reason: `"${script.name}" has no binding named ${ref.binding} in these inputs` });
     }
   }
   for (const script of workers) {
     const bundle = bundleOfScript(script.name);
     if (!bundle) continue;
-    const declared = new Set(wires.filter((w) => w.from === bundle.name).map((w) => w.binding));
+    const declared = new Set(refs.filter((r) => r.from === bundle.name).map((r) => r.binding));
     for (const binding of script.bindings) {
       if (!isWorkloadBinding(binding) || declared.has(binding.name)) continue;
       findings.push({
         kind: "undeclared",
         from: bundle.name,
         binding: { name: binding.name, type: binding.type, target: bindingTarget(binding) },
+        reason: undeclaredBindingReason(cluster, bundle.name, binding.name, env),
       });
     }
   }
 
   const sections = declaredSections(facts, kind, { registry });
-  const connections = compareConnections(sections, cluster, env);
+  const connections = compareConnections(sections, cluster, env, workerBundles);
 
   const workerNames = new Set(workers.map((w) => w.name));
   const routes = byType("cloudflare_workers_route").map((f) => {
@@ -805,7 +866,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     ],
     sections,
     dns: byType("cloudflare_dns_record").map((f) => ({ name: f.name, type: f.attrs.type ?? "", proxied: f.attrs.proxied === true })),
-    declared: wires.map((w) => ({ from: w.from, to: w.to, binding: w.binding })),
+    declared: refs,
     declaredConnections: connections.declared,
     unlisted: connections.unlisted,
     findings: [...findings, ...connections.findings],
@@ -892,7 +953,7 @@ export function renderReport(report) {
   }
   list("DNS names:", report.dns.map((d) => `${d.name}  ${d.type}${d.proxied ? "  proxied" : ""}`));
 
-  section("Declared wires (cluster.toml):");
+  section("Declared bindings (cluster.toml env rows bound to a connection):");
   if (report.declared.length === 0) lines.push("  (none, or no cluster.toml given)");
   for (const d of report.declared) lines.push(`  ${d.from} → ${d.to}  as ${d.binding}`);
 
@@ -930,7 +991,7 @@ export function renderReport(report) {
     } else if (f.kind === "unknown") {
       lines.push(`  unknown     ${f.wire.from} → ${f.wire.to} (${f.wire.binding}): ${f.reason}`);
     } else {
-      lines.push(`  undeclared  ${f.from} binds ${f.binding.name} (${f.binding.type}${f.binding.target ? ` → ${f.binding.target}` : ""}), and cluster.toml declares no such wire`);
+      lines.push(`  undeclared  ${f.from} binds ${f.binding.name} (${f.binding.type}${f.binding.target ? ` → ${f.binding.target}` : ""}), and cluster.toml ${f.reason}`);
     }
   }
   lines.push(

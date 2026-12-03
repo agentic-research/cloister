@@ -43,15 +43,25 @@ const jsrDoc = () => JSON.parse(readFileSync(JSR_FIXTURE, "utf8"));
 /** One declared report section by title; a section with no resources is absent. */
 const sectionOf = (report, title) => report.sections.find((s) => s.title === title) ?? { title, accessLabels: [], resources: [] };
 const fixture = () => JSON.parse(readFileSync(FIXTURE, "utf8"));
+// The router's edges to mache and rosary as this repository's cluster.toml
+// declares them (ADR-0075 §9): a connection to a port on each target, and the
+// name the router's Worker reads it by, an env row bound to that connection.
 const CLUSTER = {
   bundles: [
-    { name: "cloister-router", workerdServiceName: "cloister" },
-    { name: "mache" },
-    { name: "rosary" },
+    {
+      name: "cloister-router",
+      workerdServiceName: "cloister",
+      kind: { external: { env: [
+        { name: "MACHE_BUNDLE", connection: "mache-bundle" },
+        { name: "ROSARY_BUNDLE", connection: "rosary-bundle" },
+      ] } },
+    },
+    { name: "mache", ports: [{ name: "mcp", port: 7532, appProtocol: "art.http", expose: "cluster" }] },
+    { name: "rosary", ports: [{ name: "mcp", socket: "/run/cloister-uds/rosary/rosary.sock", appProtocol: "art.http", expose: "cluster" }] },
   ],
-  wires: [
-    { from: "cloister-router", to: "mache", binding: "MACHE_BUNDLE" },
-    { from: "cloister-router", to: "rosary", binding: "ROSARY_BUNDLE" },
+  connections: [
+    { from: "cloister-router", name: "mache-bundle", appProtocol: "art.http", targets: [{ env: "compose", bundle: "mache", port: "mcp" }] },
+    { from: "cloister-router", name: "rosary-bundle", appProtocol: "art.http", targets: [{ env: "compose", bundle: "rosary", port: "mcp" }] },
   ],
 };
 
@@ -132,6 +142,7 @@ test("the three finding kinds: evidenced, unknown, undeclared", () => {
   assert.match(report.findings[1].reason, /no binding named ROSARY_BUNDLE/);
   assert.deepEqual(report.findings[2], {
     kind: "undeclared", from: "cloister-router", binding: { name: "BILLING", type: "service", target: "billing" },
+    reason: "declares no connection bound to it",
   });
   // Storage and config bindings are not workload edges and are never "undeclared".
   assert.ok(!report.findings.some((f) => f.binding?.name === "SESSIONS" || f.binding?.name === "API_TOKEN"));
@@ -141,7 +152,11 @@ test("a report never changes the declared graph, and an undeclared binding adds 
   const cluster = structuredClone(CLUSTER);
   const report = buildReport(importFacts(fixture()), cluster);
   assert.deepEqual(cluster, CLUSTER);
-  assert.equal(report.declared.length, CLUSTER.wires.length);
+  // One per env row bound to a connection, per target: what CLUSTER declares.
+  assert.deepEqual(report.declared, [
+    { from: "cloister-router", to: "mache", binding: "MACHE_BUNDLE" },
+    { from: "cloister-router", to: "rosary", binding: "ROSARY_BUNDLE" },
+  ]);
   assert.ok(!report.declared.some((d) => d.binding === "BILLING"));
 });
 
@@ -411,13 +426,65 @@ test("report: an unresolved tunnel is (unnamed); a relation that matches nothing
   assert.equal(resolveRelations(config, imported.facts)[0].to, null);
 });
 
-test("report: no Worker in the inputs gives one line, not one finding per wire", () => {
+test("report: with no Worker in the inputs, each connection from a bundle that runs as one is unknown once, and names the Worker", () => {
   const imported = importFacts(docOf([["cloudflare_d1_database", "d", { id: ones, uuid: ones, name: "ledger" }]]));
   const report = buildReport(imported, CLUSTER);
-  assert.equal(report.findings.length, 1);
+  // A bundle whose Worker is not in the inputs is checked as any other
+  // workload is, by what it is started with. Nothing here is named for it,
+  // and the Worker it declares it runs as (workerdServiceName) is not here
+  // either: the reason names that Worker, and where one is read from.
+  const reason = 'no resource named "cloister-router" in these inputs, and no Worker "cloister", the one it runs as (pass --wrangler <file>)';
+  assert.deepEqual(report.findings, [
+    { kind: "unknown", connection: { from: "cloister-router", name: "mache-bundle", to: "mache", env: "compose" }, reason },
+    { kind: "unknown", connection: { from: "cloister-router", name: "rosary-bundle", to: "rosary", env: "compose" }, reason },
+  ]);
   assert.match(
     renderReport(report),
-    /unknown: no Worker in these inputs; 2 declared wires could not be checked \(pass --wrangler <file>\)/,
+    / {2}unknown {5}cloister-router → mache \(connection "mache-bundle", env compose\): no resource named "cloister-router" in these inputs, and no Worker "cloister", the one it runs as \(pass --wrangler <file>\)\n/,
+  );
+});
+
+test("report: a source that declares no Worker is named alone when nothing in the inputs is named for it", () => {
+  const imported = importFacts(docOf([["cloudflare_d1_database", "d", { id: ones, uuid: ones, name: "ledger" }]]));
+  const cluster = structuredClone(CLUSTER);
+  delete cluster.bundles[0].workerdServiceName;
+  const report = buildReport(imported, cluster);
+  assert.deepEqual(report.findings.map((f) => f.reason), [
+    'no resource named "cloister-router" in these inputs',
+    'no resource named "cloister-router" in these inputs',
+  ]);
+});
+
+test("report: a connection from a Worker in the inputs with no env row bound to it has no binding name to look for", () => {
+  const cluster = structuredClone(CLUSTER);
+  cluster.bundles.push({ name: "audit-log", ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }] });
+  cluster.connections.push({ from: "cloister-router", name: "audit", appProtocol: "art.http", targets: [{ env: "compose", bundle: "audit-log", port: "http" }] });
+  const report = buildReport(importFacts(fixture()), cluster);
+  // The two connections the router's env rows are bound to are checked by
+  // its Worker's bindings, and give the binding findings; this one is not.
+  assert.deepEqual(report.findings.filter((f) => f.connection), [{
+    kind: "unknown",
+    connection: { from: "cloister-router", name: "audit", to: "audit-log", env: "compose" },
+    reason: '"cloister-router" is a Worker in these inputs, and no env row is bound to connection "audit", so there is no binding name to look for',
+  }]);
+});
+
+test("report: a binding whose env row is bound to a connection with no target in --env is undeclared there, and says why", () => {
+  const report = buildReport(importFacts(fixture()), CLUSTER, { env: "staging" });
+  assert.deepEqual(report.declared, []);
+  assert.deepEqual(report.findings.filter((f) => f.kind === "undeclared"), [
+    {
+      kind: "undeclared", from: "cloister-router", binding: { name: "MACHE_BUNDLE", type: "service", target: "mache" },
+      reason: 'binds it to connection "mache-bundle", which has no target in env "staging"',
+    },
+    {
+      kind: "undeclared", from: "cloister-router", binding: { name: "BILLING", type: "service", target: "billing" },
+      reason: "declares no connection bound to it",
+    },
+  ]);
+  assert.match(
+    renderReport(report),
+    / {2}undeclared {2}cloister-router binds MACHE_BUNDLE \(service → mache\), and cluster\.toml binds it to connection "mache-bundle", which has no target in env "staging"\n/,
   );
 });
 
@@ -1098,7 +1165,7 @@ test("real plan: the trimmed fixture is what the trimmer produces from itself", 
 // implies from a declared bundle is declared, or undeclared.
 
 const connection = (from, name, to, env = "local") => ({ from, name, appProtocol: "art.http", targets: [{ env, bundle: to, port: "http" }] });
-const handWritten = (bundles, connections) => ({ bundles: bundles.map((name) => ({ name })), wires: [], connections });
+const handWritten = (bundles, connections) => ({ bundles: bundles.map((name) => ({ name })), connections });
 const connectionFindings = (report) => report.findings.filter((f) => f.connection || f.dial);
 
 test("declared connections: evidenced, unknown, and a bundle the plan does not have", () => {

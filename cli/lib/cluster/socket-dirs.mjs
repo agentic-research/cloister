@@ -9,28 +9,31 @@
 // volume and mounts it into
 //
 //   - every bundle that binds a socket in it, and
-//   - every bundle with a wire to one of those bundles, or a connection to a
-//     socket port in it (ADR-0075 §11).
+//   - every bundle with a connection to a port served on a socket in it
+//     (ADR-0075 §9, §11).
 //
 // Nothing else gets the mount. `graph.mjs` reads the same answer to say what
-// holds a wire, so the emitter and the graph cannot disagree: there is one
-// function, and both call it.
+// holds a connection, so the emitter and the graph cannot disagree: there is
+// one function, and both call it.
 //
 // A `perTenant` bundle runs one container per tenant. Each binds its socket in
 // a directory of that tenant's own, `<dir>/<tenant>/<file>`, so one tenant's
-// instance holds no other tenant's socket.
+// instance holds no other tenant's socket. A connection reaches one tenant:
+// the one whose `tenantDispatch` row names, as its binding, the env row bound
+// to the connection.
 //
 // What this does NOT settle, and the graph says so:
 //
 //   - Two bundles that bind in the SAME directory each hold the other's
-//     socket. A wire to either is held only if every other holder is one of
-//     its declared callers. Give a bundle a directory of its own to hold it.
+//     socket. A connection to either is held only if every other holder is
+//     one of its declared callers. Give a bundle a directory of its own to
+//     hold it.
 //   - A declared caller that relays requests (the companion opens sockets for
 //     the gateway) extends its reach to whoever can reach IT. That is the
 //     relay's own edge, and it has its own row in the graph.
 
 import { posix } from "node:path";
-import { COMPOSE_ENV, isSocketPort, normalizeConnections, socketPathProblem } from "./connections.mjs";
+import { COMPOSE_ENV, connectionTenant, isSocketPort, normalizeConnections, socketPathProblem, tenantInstances } from "./connections.mjs";
 
 const external = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
 
@@ -98,29 +101,6 @@ function volumeNames(dirs) {
 }
 
 /**
- * The tenant instances a `perTenant` bundle fans out to: every
- * `tenantDispatch` row whose binding is the binding of a wire to the bundle,
- * in dispatch-table order. Empty when no row matches, in which case the
- * bundle runs as one container (lint Inv 8 and Inv 9 refuse that cluster
- * before it gets here).
- *
- * One wire whose binding several rows share yields several tenants. So does
- * one wire and one row per tenant.
- */
-export function tenantInstances(bundleName, cluster) {
-  const incoming = new Set((cluster.wires ?? []).filter((w) => w.to === bundleName).map((w) => w.binding));
-  if (incoming.size === 0) return [];
-  const rows = [];
-  for (const route of cluster.routes ?? []) {
-    if (!("tenantDispatch" in route.kind)) continue;
-    for (const row of route.kind.tenantDispatch.tenants) {
-      if (incoming.has(row.binding)) rows.push(row);
-    }
-  }
-  return rows;
-}
-
-/**
  * Where one tenant's instance binds: the bundle's socket file, in a directory
  * named for the tenant inside the bundle's socket directory.
  *
@@ -139,24 +119,26 @@ export function tenantSocketPath(baseSocket, tenantName, bundleName, field = "ip
 }
 
 /**
- * The one tenant a wire reaches, or null.
+ * Where a connection's source dials, in `env`, a port served on a unix socket
+ * (ADR-0075 §9, §11), or null when its target there is not one.
  *
- * A wire whose binding is the binding of exactly one dispatch row reaches
- * that tenant. A binding several rows share reaches no one tenant: the source
- * is handed the bundle's declared socket, and what answers there is the
- * operator's dispatch.
+ * A `perTenant` target with tenants is one container per tenant, each binding
+ * in a directory of its own. The connection reaches the one tenant it names
+ * (`connectionTenant`, ADR-0075 §12). One that names no one tenant is
+ * `unaddressed`, with the reason: there is no one path to hand the source.
+ *
+ * @returns {null | {to: string, port: string, field: string, path: string, tenant: string}
+ *   | {to: string, port: string, field: string, path: string, unaddressed: string}}
+ *   `path` is normalized: the tenant's own path when one is named, else the
+ *   port's declared socket.
  */
-function tenantOfWire(wire, cluster) {
-  let matched = null;
-  for (const route of cluster.routes ?? []) {
-    if (!("tenantDispatch" in route.kind)) continue;
-    for (const row of route.kind.tenantDispatch.tenants) {
-      if (row.binding !== wire.binding) continue;
-      if (matched) return null;
-      matched = row;
-    }
-  }
-  return matched;
+export function connectionDial(c, env, cluster, bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]))) {
+  const dial = connectionSocket(c, env, bundles);
+  if (!dial) return null;
+  const addressed = connectionTenant(c, env, cluster, bundles);
+  if (addressed === null) return { ...dial, tenant: "" };
+  if ("unaddressed" in addressed) return { ...dial, unaddressed: addressed.unaddressed };
+  return { ...dial, tenant: addressed.tenant, path: tenantSocketPath(dial.path, addressed.tenant, dial.to, dial.field) };
 }
 
 /**
@@ -164,11 +146,11 @@ function tenantOfWire(wire, cluster) {
  * own name, or, for a `perTenant` bundle with tenants, one per tenant named
  * `<bundle>-<tenant>`. A bundle with no container of its own is absent.
  */
-export function bundleServices(cluster) {
+export function bundleServices(cluster, env = COMPOSE_ENV) {
   const services = new Map();
   for (const b of cluster.bundles ?? []) {
     if (!external(b)) continue;
-    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster) : [];
+    const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, env) : [];
     services.set(b.name, tenants.length ? tenants.map((t) => `${b.name}-${t.name}`) : [b.name]);
   }
   return services;
@@ -187,21 +169,20 @@ export function bundleServices(cluster) {
  * @returns {{
  *   dirs: Array<{dir: string, volume: string, holders: string[]}>,
  *   binds: Array<{service: string, bundle: string, tenant: string, path: string, dir: string}>,
- *   dials: Array<{service: string, from: string, to: string, binding?: string, connection?: string, declaredAs?: "connection", path: string, dir: string}>,
+ *   dials: Array<{service: string, from: string, to: string, connection: string, tenant: string, path: string, dir: string}>,
  * }}
  *   `binds` is every socket a service binds. `dials` is every socket path a
- *   wire or a connection hands its source, one row per service of the
- *   source; a connection's row says `declaredAs: "connection"`. Every path
- *   is normalized. `dirs` is in directory order, holders in the order
+ *   connection hands its source, one row per service of the source. Every
+ *   path is normalized. `dirs` is in directory order, holders in the order
  *   cluster.toml declares them, binders before callers.
  */
 export function socketPlan(cluster, env = COMPOSE_ENV) {
   const bundles = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
   const tenantsOf = new Map();
   for (const b of cluster.bundles ?? []) {
-    tenantsOf.set(b.name, external(b) && b.perTenant === true ? tenantInstances(b.name, cluster) : []);
+    tenantsOf.set(b.name, external(b) && b.perTenant === true ? tenantInstances(b.name, cluster, env) : []);
   }
-  const services = bundleServices(cluster);
+  const services = bundleServices(cluster, env);
   const servicesOf = (name) => services.get(name) ?? [name];
 
   const binds = [];
@@ -238,27 +219,17 @@ export function socketPlan(cluster, env = COMPOSE_ENV) {
     binder.set(path, bundle);
   }
 
+  // A connection to a socket port hands its source the port's path, or the
+  // path of the one tenant it names. One that names no one tenant dials
+  // nothing here: the network plan calls it unaddressed, and emit-compose
+  // refuses it for that reason.
   const dials = [];
-  for (const w of cluster.wires ?? []) {
-    const target = bundles.get(w.to);
-    const socket = socketOf(target);
-    // A source with no container of its own runs inside the gateway's
-    // process: there is nothing to mount a directory into.
-    if (!socket || !external(bundles.get(w.from))) continue;
-    const tenant = tenantsOf.get(w.to).length ? tenantOfWire(w, cluster) : null;
-    const path = tenant ? tenantSocketPath(socket, tenant.name, w.to) : posix.normalize(socket);
-    for (const service of servicesOf(w.from)) {
-      dials.push({ service, from: w.from, to: w.to, binding: w.binding, path, dir: socketDir(path, w.to) });
-    }
-  }
-  // A connection to a socket port hands its source the port's path. One to
-  // a perTenant bundle names no tenant, so it dials nothing here: the network
-  // plan calls it unaddressed, and emit-compose refuses it for that reason.
   for (const c of normalizeConnections(cluster.connections ?? [])) {
-    const target = connectionSocket(c, env, bundles);
-    if (!target || !external(bundles.get(c.from)) || !external(bundles.get(target.to)) || tenantsOf.get(target.to).length) continue;
+    if (!external(bundles.get(c.from))) continue;
+    const dial = connectionDial(c, env, cluster, bundles);
+    if (!dial || dial.unaddressed || !external(bundles.get(dial.to))) continue;
     for (const service of servicesOf(c.from)) {
-      dials.push({ service, from: c.from, to: target.to, connection: c.name, declaredAs: "connection", path: target.path, dir: socketDir(target.path, target.to, target.field) });
+      dials.push({ service, from: c.from, to: dial.to, connection: c.name, tenant: dial.tenant, path: dial.path, dir: socketDir(dial.path, dial.to, dial.field) });
     }
   }
 
@@ -277,14 +248,9 @@ export function socketMountsFor(service, plan) {
   return plan.dirs.filter((d) => d.holders.includes(service));
 }
 
-/** The socket path a wire hands its source, or "" when the target binds none. */
-export function dialPath(wire, plan) {
-  return plan.dials.find((d) => d.declaredAs !== "connection" && d.from === wire.from && d.to === wire.to && d.binding === wire.binding)?.path ?? "";
-}
-
 /** The socket path a bundle's connection hands it, or "" when the connection dials no socket here. */
 export function connectionDialPath(from, name, plan) {
-  return plan.dials.find((d) => d.declaredAs === "connection" && d.from === from && d.connection === name)?.path ?? "";
+  return plan.dials.find((d) => d.from === from && d.connection === name)?.path ?? "";
 }
 
 /** Where a service binds its socket, or "" when it binds none. */
@@ -297,7 +263,7 @@ export function bindPath(service, plan) {
  *
  * @returns {{path: string, dir: string, bound: string[], callers: string[], undeclared: string[]}}
  *   `bound` is the services that bind exactly this path (empty when nothing
- *   does). `callers` is the services a wire or a connection hands this path.
+ *   does). `callers` is the services a connection hands this path.
  *   `undeclared` is every other service that mounts the directory: it binds
  *   another socket there, or dials one.
  */
@@ -308,12 +274,6 @@ function pathExposure(path, plan) {
   const holding = plan.dirs.find((d) => d.dir === dir)?.holders ?? [];
   const undeclared = holding.filter((service) => !bound.includes(service) && !callers.includes(service));
   return { path, dir, bound, callers, undeclared };
-}
-
-/** Who can open the socket a wire dials (see `pathExposure`), or null when it dials none. */
-export function socketExposure(wire, plan) {
-  const path = dialPath(wire, plan);
-  return path ? pathExposure(path, plan) : null;
 }
 
 /** Who can open the socket a bundle's connection dials (see `pathExposure`), or null when it dials none. */

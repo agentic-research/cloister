@@ -60,10 +60,43 @@ export const cluster: Cluster = {
           "ipcSocket": "/run/cloister-uds/router.sock",
           "httpPort": 8787,
           "args": [],
-          "env": [],
+          "env": [
+            {
+              "name": "MACHE_BUNDLE",
+              "value": "",
+              "connection": "mache-bundle",
+              "path": "",
+              "secret": "",
+              "secretKey": ""
+            },
+            {
+              "name": "ROSARY_BUNDLE",
+              "value": "",
+              "connection": "rosary-bundle",
+              "path": "",
+              "secret": "",
+              "secretKey": ""
+            },
+            {
+              "name": "NOTME",
+              "value": "",
+              "connection": "notme",
+              "path": "",
+              "secret": "",
+              "secretKey": ""
+            },
+            {
+              "name": "COMPANION",
+              "value": "",
+              "connection": "companion",
+              "path": "",
+              "secret": "",
+              "secretKey": ""
+            }
+          ],
           "entryPoint": "",
           "executionMode": "process",
-          "executionModeRationale": "workerd keeps Workers in V8 isolates and starts no microVMs, so it can run inside one, keeping its isolates (ADR-0080). It needs, to run as a guest: its wires as declared connections, with the broker joining a connection between two placements and carrying its outbound fetches and its key helper on the host (ley-line-open-e2c5ce); Durable Object storage that survives a run (ley-line-open#600); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
+          "executionModeRationale": "workerd keeps Workers in V8 isolates and starts no microVMs, so it can run inside one, keeping its isolates (ADR-0080). It needs, to run as a guest: the broker joining its connections between two placements and carrying its outbound fetches and its key helper on the host (ley-line-open-e2c5ce); Durable Object storage that survives a run (ley-line-open#600); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
           "runs": "",
           "workspace": ""
         }
@@ -90,7 +123,15 @@ export const cluster: Cluster = {
         },
         "credentialSource": ""
       },
-      "ports": [],
+      "ports": [
+        {
+          "name": "http",
+          "port": 8788,
+          "appProtocol": "art.http",
+          "expose": "cluster",
+          "socket": ""
+        }
+      ],
       "placements": [],
       "kind": {
         "external": {
@@ -128,7 +169,15 @@ export const cluster: Cluster = {
         },
         "credentialSource": ""
       },
-      "ports": [],
+      "ports": [
+        {
+          "name": "ipc",
+          "port": 0,
+          "appProtocol": "art.http",
+          "expose": "cluster",
+          "socket": "/run/cloister-uds/companion.sock"
+        }
+      ],
       "placements": [],
       "kind": {
         "external": {
@@ -136,7 +185,16 @@ export const cluster: Cluster = {
           "ipcSocket": "/run/cloister-uds/companion.sock",
           "httpPort": 0,
           "args": [],
-          "env": [],
+          "env": [
+            {
+              "name": "ROSARY_SOCKET",
+              "value": "",
+              "connection": "rosary-socket",
+              "path": "",
+              "secret": "",
+              "secretKey": ""
+            }
+          ],
           "entryPoint": "",
           "executionMode": "process",
           "executionModeRationale": "It holds the bridge credential and mediates every attested egress. It already listens on TCP (--listen), which is how a guest is handed a channel (confinement/v1 §6). It needs, to run as a guest: its outbound mTLS through the broker (ley-line-open-e2c5ce); a path for the bridge credential into a guest (ADR-0076, Part B); its dial to rosary joined across placements until rosary is a guest too; a service run with no wall-clock ceiling (ley-line-open-e6b1bb); and its entryPoint declared (cloister-701b33).",
@@ -235,7 +293,15 @@ export const cluster: Cluster = {
         },
         "credentialSource": ""
       },
-      "ports": [],
+      "ports": [
+        {
+          "name": "mcp",
+          "port": 0,
+          "appProtocol": "art.http",
+          "expose": "cluster",
+          "socket": "/run/cloister-uds/rosary/rosary.sock"
+        }
+      ],
       "placements": [],
       "kind": {
         "external": {
@@ -257,48 +323,7 @@ export const cluster: Cluster = {
       }
     }
   ],
-  "wires": [
-    {
-      "from": "cloister-router",
-      "to": "mache",
-      "binding": "MACHE_BUNDLE",
-      "transport": {
-        "uds": null
-      }
-    },
-    {
-      "from": "cloister-router",
-      "to": "rosary",
-      "binding": "ROSARY_BUNDLE",
-      "transport": {
-        "uds": null
-      }
-    },
-    {
-      "from": "cloister-router",
-      "to": "notme-identity",
-      "binding": "NOTME",
-      "transport": {
-        "uds": null
-      }
-    },
-    {
-      "from": "cloister-router",
-      "to": "notme-proxy",
-      "binding": "COMPANION",
-      "transport": {
-        "uds": null
-      }
-    },
-    {
-      "from": "notme-proxy",
-      "to": "rosary",
-      "binding": "ROSARY_SOCKET",
-      "transport": {
-        "uds": null
-      }
-    }
-  ],
+  "wires": [],
   "storage": {
     "doStoragePath": "/data/do"
   },
@@ -636,7 +661,73 @@ export const cluster: Cluster = {
     ]
   },
   "edges": [],
-  "connections": [],
+  "connections": [
+    {
+      "from": "cloister-router",
+      "name": "mache-bundle",
+      "appProtocol": "art.http",
+      "targets": [
+        {
+          "env": "compose",
+          "bundle": "mache",
+          "port": "mcp"
+        }
+      ],
+      "minStrength": ""
+    },
+    {
+      "from": "cloister-router",
+      "name": "rosary-bundle",
+      "appProtocol": "art.http",
+      "targets": [
+        {
+          "env": "compose",
+          "bundle": "rosary",
+          "port": "mcp"
+        }
+      ],
+      "minStrength": ""
+    },
+    {
+      "from": "cloister-router",
+      "name": "notme",
+      "appProtocol": "art.http",
+      "targets": [
+        {
+          "env": "compose",
+          "bundle": "notme-identity",
+          "port": "http"
+        }
+      ],
+      "minStrength": ""
+    },
+    {
+      "from": "cloister-router",
+      "name": "companion",
+      "appProtocol": "art.http",
+      "targets": [
+        {
+          "env": "compose",
+          "bundle": "notme-proxy",
+          "port": "ipc"
+        }
+      ],
+      "minStrength": ""
+    },
+    {
+      "from": "notme-proxy",
+      "name": "rosary-socket",
+      "appProtocol": "art.http",
+      "targets": [
+        {
+          "env": "compose",
+          "bundle": "rosary",
+          "port": "mcp"
+        }
+      ],
+      "minStrength": ""
+    }
+  ],
   "inspect": {
     "mappings": [],
     "crds": []

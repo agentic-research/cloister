@@ -29,9 +29,11 @@ enum Strength $Traits.doc("What stops a bundle that is not the declared caller f
 
 # ── cloister cluster graph --json (ADR-0075) ────────────────────────────────
 
+# `wire` stays for its ordinal (ADR-0004). Every edge is a connection since
+# ADR-0075 §9, and the graph no longer prints it.
 enum EdgeDeclaration $Traits.doc("How cluster.toml declares the edge.") {
   connection @0 $Traits.doc("A [[connections]] row.");
-  wire       @1 $Traits.doc("A [[wires]] row.");
+  wire       @1 $Traits.doc("Retired: a [[wires]] row, now written as a connection (ADR-0075 §9). Not printed.");
 }
 
 # A wire runs down a tier, a peer stays in one, and an upward edge climbs one
@@ -47,7 +49,7 @@ struct GraphEdge $Traits.doc("One edge: what carries it where it runs, and what 
   from         @0 :Text            $Traits.doc("The calling bundle.");
   to           @1 :Text            $Traits.doc("The bundle called.");
   declaredAs   @2 :EdgeDeclaration $Traits.doc("How cluster.toml declares it.");
-  name         @3 :Text            $Traits.doc("The connection's name, or the wire's binding.");
+  name         @3 :Text            $Traits.doc("The connection's name.");
   carrier      @4 :Text            $Traits.doc("What carries it where it runs, in a phrase.");
   strength     @5 :Strength        $Traits.doc("What the emitter for its placement writes today, never what is intended.");
   minStrength  @6 :Strength        $Traits.doc("The minimum cluster.toml asks for; none when it asks for no minimum.");
@@ -71,7 +73,7 @@ struct StrengthCounts $Traits.doc("How many edges have each strength.") {
 struct Graph $Traits.doc("The output of `cloister cluster graph --json`.") {
   formatVersion @0 :Text                 $Traits.doc("\"MAJOR.MINOR\". Refuse a major you do not know; ignore fields you do not know.");
   env           @1 :Text                 $Traits.doc("The environment the graph is for.");
-  edges         @2 :List(GraphEdge)      $Traits.doc("Every connection with a target in env, and every wire.");
+  edges         @2 :List(GraphEdge)      $Traits.doc("Every connection with a target in env.");
   elsewhere     @3 :List(GraphElsewhere) $Traits.doc("Connections with no target in env, listed rather than dropped.");
   counts        @4 :StrengthCounts       $Traits.doc("Edges by strength.");
 }
@@ -101,10 +103,12 @@ struct Dial $Traits.doc("Where a workload was seen to dial another.") {
   where   @2 :Text      $Traits.doc("Where: an env name, an argument, or the configuration path.");
 }
 
-struct WireRef $Traits.doc("A [[wires]] row.") {
-  from    @0 :Text;
-  to      @1 :Text;
-  binding @2 :Text $Traits.doc("The binding name the wire grants.");
+# Named for the `[[wires]]` row it once was. A wire is a connection now
+# (ADR-0075 §9), and the name its source read is an env row bound to it.
+struct WireRef $Traits.doc("A name a bundle reads through a connection: an env row bound to a connection, with one bundle the connection targets.") {
+  from    @0 :Text $Traits.doc("The bundle with the env row.");
+  to      @1 :Text $Traits.doc("A bundle the connection targets.");
+  binding @2 :Text $Traits.doc("The env row's name: the binding name a Worker reads.");
 }
 
 struct ConnectionRef $Traits.doc("A [[connections]] row's target in one environment.") {
@@ -158,7 +162,7 @@ struct PlacementRef $Traits.doc("A bundle placed in the environment checked (--e
 
 # Union variants carry no $Traits.doc: schema-bridge v0.30.0 maps no
 # annotation on a union variant. Their meanings are in the struct's doc.
-struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire, connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload no wire declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for).") {
+struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for).") {
   union {
     unchecked  @0 :Void;
     wire       @1 :WireRef;
@@ -172,7 +176,7 @@ struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unch
   }
 }
 
-struct BoundAs $Traits.doc("The binding that evidences a wire.") {
+struct BoundAs $Traits.doc("The Worker binding that evidences a name its bundle reads through a connection.") {
   type   @0 :Text;
   target @1 :Text;
 }
@@ -182,7 +186,7 @@ struct SecretRef $Traits.doc("Where cluster.toml says an address is kept. A secr
   variable @1 :Text $Traits.doc("The environment variable it is read into.");
 }
 
-struct FindingBasis $Traits.doc("What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the binding that evidences a wire), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret).") {
+struct FindingBasis $Traits.doc("What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the Worker binding that evidences a name read through a connection), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret).") {
   union {
     reason    @0 :Text;
     dial      @1 :Dial;
@@ -358,7 +362,7 @@ struct InspectReport $Traits.doc("The output of `cloister inspect --json`.") {
   storage                   @10 :List(Storage);
   sections                  @11 :List(ReportSection) $Traits.doc("The resources each mapping reads, by section.");
   dns                       @12 :List(DnsRecord);
-  declaredWires             @13 :List(WireRef)       $Traits.doc("The [[wires]] rows of cluster.toml; empty without one.");
+  declaredWires             @13 :List(WireRef)       $Traits.doc("Every name a bundle reads through a connection, per target, for --env or every environment; empty without cluster.toml.");
   declaredConnections       @14 :List(ConnectionRef) $Traits.doc("The [[connections]] targets compared, for --env or every environment.");
   unlisted                  @15 :List(UnlistedResource);
   findings                  @16 :List(Finding);

@@ -110,7 +110,17 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
 //
 // Returns a TS module string exporting `cluster`. Same shape as the
 // real src/generated/cluster.ts that toml-to-cluster.mjs emits.
-function clusterTs({ bundles, wires = [], inputs = [], routes = [] }) {
+//
+// ADR-0075 §9: an edge is a [[connections]] row, and the name its source
+// reads the address under is an env row bound to it — what a [[wires]] row's
+// `binding` was. Each `connections` entry { from, to, binding } declares all
+// three, the way this repository's own wires were rewritten:
+//   - on `to`, a port "rpc" served on its ipcSocket (ADR-0075 §11);
+//   - a connection from `from`, named for the binding (lowercased, "_" → "-"),
+//     to that port for env "compose";
+//   - on `from`, an env row named `binding` bound to that connection.
+const connectionName = (binding) => binding.toLowerCase().replaceAll("_", "-");
+function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
   const cluster = {
     metadata: { name: "test", version: "0.0.1" },
     // ADR-0034 / Inv 7: routes optionally include tenantDispatch. Each
@@ -157,6 +167,9 @@ function clusterTs({ bundles, wires = [], inputs = [], routes = [] }) {
       // cloister-a34edc: Inv 11 confinement facet — tests pass a malformed
       // confinement to exercise the §2-4 validity checks.
       ...(confinement ? { confinement } : {}),
+      ports: connections.some((c) => c.to === name)
+        ? [{ name: "rpc", port: 0, socket: `/run/cloister-uds/${name}.sock`, appProtocol: "art.http", expose: "cluster" }]
+        : [],
       kind: {
         external: {
           image,
@@ -165,15 +178,19 @@ function clusterTs({ bundles, wires = [], inputs = [], routes = [] }) {
           ipcSocket: `/run/cloister-uds/${name}.sock`,
           httpPort: 0,
           args: [],
-          env: [],
+          env: connections
+            .filter((c) => c.from === name)
+            .map((c) => ({ name: c.binding, connection: connectionName(c.binding) })),
         },
       },
     })),
-    wires: wires.map(({ from, to, binding }) => ({
+    wires: [],
+    connections: connections.map(({ from, to, binding }) => ({
       from,
-      to,
-      binding,
-      transport: { uds: null },
+      name: connectionName(binding),
+      appProtocol: "art.http",
+      minStrength: "",
+      targets: [{ env: "compose", bundle: to, port: "rpc" }],
     })),
     storage: { doStoragePath: "/data/do" },
     // ADR-0030 §A5 inputs with optional tenancy. Pass tenancy = {} to
@@ -272,7 +289,7 @@ test("clean baseline — single hypervisor bundle with no extra bindings", () =>
         tier: "hypervisor",
         workerdServiceName: "cloister",
       }],
-      wires: [],
+      connections: [],
     }),
     configCapnp: configCapnp({
       workers: [{
@@ -431,7 +448,7 @@ test("Inv 1 — cluster-tier worker with internet-bound globalOutbound is reject
 test("Inv 1 (gap 4) — cluster-tier globalOutbound to external-server service is rejected", () => {
   // Per math-friend ADR-0018 review gap 4: a cluster-tier bundle that
   // points globalOutbound at an `external = (...)` service entry
-  // bypasses Inv 4's wire/external discipline — any unbound fetch()
+  // bypasses Inv 4's connection/external discipline — any unbound fetch()
   // would reach that target without an authorized binding name.
   const scenario = makeScenario({
     clusterTs: clusterTs({
@@ -608,9 +625,9 @@ test("Inv 3 (gap 1) — tier=hypervisor without hypervisorRationale is rejected"
   }
 });
 
-test("Inv 4 — cluster-tier worker with service binding but no wire is rejected (orphan)", () => {
+test("Inv 4 — cluster-tier worker with service binding but no connection is rejected (orphan)", () => {
   // Orphan scenario: the binding's target is a network-egress service —
-  // NOT a wire in cluster.capnp AND NOT an `external` service (which the
+  // NOT an env row bound to a connection AND NOT an `external` service (which the
   // cloister-b65a20 carve-out would otherwise treat as legitimate). This
   // is the "neither (a) nor (b)" footgun that Inv 4 exists to catch.
   const scenario = makeScenario({
@@ -619,7 +636,7 @@ test("Inv 4 — cluster-tier worker with service binding but no wire is rejected
         { name: "tool-y", tier: "cluster", workerdServiceName: "tool-y" },
         { name: "other",  tier: "cluster", workerdServiceName: "" },
       ],
-      wires: [], // tool-y → other binding declared in config but missing here
+      connections: [], // tool-y → other binding declared in config, and no connection here
     }),
     configCapnp: configCapnp({
       workers: [{
@@ -639,23 +656,37 @@ test("Inv 4 — cluster-tier worker with service binding but no wire is rejected
   }
 });
 
-test("Inv 4 — cluster-tier worker with wired service binding passes", () => {
-  const scenario = makeScenario({
+test("Inv 4 — cluster-tier worker whose service binding is an env row bound to a connection passes", () => {
+  // The binding targets the Worker of the bundle the connection reaches: not
+  // an `external` service, so the carve-out does not apply, and the env row
+  // bound to the connection is what grants it. Without the connection the
+  // same scenario is refused, which is checked first so this test cannot pass
+  // through the carve-out.
+  const scenarioFor = (connections) => makeScenario({
     clusterTs: clusterTs({
       bundles: [
         { name: "tool-z", tier: "cluster", workerdServiceName: "tool-z" },
-        { name: "other",  tier: "cluster", workerdServiceName: "" },
+        { name: "other",  tier: "cluster", workerdServiceName: "other" },
       ],
-      wires: [{ from: "tool-z", to: "other", binding: "OTHER_BINDING" }],
+      connections,
     }),
     configCapnp: configCapnp({
-      workers: [{
-        name: "tool-z",
-        bindings: [{ name: "OTHER_BINDING", service: "other-svc" }],
-      }],
-      services: [{ name: "other-svc", external: true }],
+      workers: [
+        { name: "tool-z", bindings: [{ name: "OTHER_BINDING", service: "other" }] },
+        { name: "other", bindings: [] },
+      ],
     }),
   });
+  const without = scenarioFor([]);
+  try {
+    const r = runLint(without.workDir, without.clusterTsPath);
+    assert.equal(r.status, 1, `without the connection the binding is an orphan, got status=${r.status}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /Inv 4/);
+    assert.match(r.stderr, /OTHER_BINDING/);
+  } finally {
+    without.cleanup();
+  }
+  const scenario = scenarioFor([{ from: "tool-z", to: "other", binding: "OTHER_BINDING" }]);
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 0, `expected clean lint, got status=${r.status}\nstderr:${r.stderr}\nstdout:${r.stdout}`);
@@ -668,11 +699,11 @@ test("Inv 4 — cluster-tier worker with external-server-backed binding passes (
   // The cloister-b65a20 carve-out: a service binding whose target has an
   // `external = (...)` entry in config.capnp is legitimate — it
   // terminates at a workerd-declared address inside the same bundle,
-  // not at another bundle, so no cluster.capnp wire is required.
+  // not at another bundle, so no connection is required.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "tool-w", tier: "cluster", workerdServiceName: "tool-w" }],
-      wires: [],
+      connections: [],
     }),
     configCapnp: configCapnp({
       workers: [{
@@ -690,12 +721,12 @@ test("Inv 4 — cluster-tier worker with external-server-backed binding passes (
   }
 });
 
-test("Inv 5 (gap 5) — hypervisor-to-hypervisor service binding without wire is rejected", () => {
+test("Inv 5 (gap 5) — hypervisor-to-hypervisor service binding without a connection is rejected", () => {
   // Per math-friend ADR-0018 review gap 5: once notme-identity lands as
   // a second hypervisor-tier bundle, hypervisor-to-hypervisor topology
-  // must remain on the wire diagram. A hypervisor bundle that declares
-  // a service binding pointing at another hypervisor bundle without a
-  // matching wire is rejected by Inv 5.
+  // must remain in the declared graph. A hypervisor bundle that declares
+  // a service binding pointing at another hypervisor bundle without an
+  // env row of that name bound to a connection is rejected by Inv 5.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
@@ -710,7 +741,7 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor service binding without wire is
           workerdServiceName: "router-b",
         },
       ],
-      wires: [], // router-a → router-b binding declared in config but no wire
+      connections: [], // router-a → router-b binding declared in config, and no connection
     }),
     configCapnp: configCapnp({
       workers: [{
@@ -729,10 +760,10 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor service binding without wire is
   }
 });
 
-test("Inv 5 (gap 5) — hypervisor-to-hypervisor with matching wire passes", () => {
-  // Positive case: same shape, but with the wire declared. This is
-  // exactly the topology ADR-0018 ships (cloister-router → notme-identity
-  // via NOTME binding).
+test("Inv 5 (gap 5) — hypervisor-to-hypervisor with a matching connection passes", () => {
+  // Positive case: same shape, but with the connection declared and the
+  // env row PEER_HYPER bound to it. This is exactly the topology ADR-0018
+  // ships (cloister-router → notme-identity, read as NOTME).
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
@@ -747,7 +778,7 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor with matching wire passes", () 
           workerdServiceName: "router-b",
         },
       ],
-      wires: [{ from: "router-a", to: "router-b", binding: "PEER_HYPER" }],
+      connections: [{ from: "router-a", to: "router-b", binding: "PEER_HYPER" }],
     }),
     configCapnp: configCapnp({
       workers: [{
@@ -904,7 +935,7 @@ test("Inv 6 — clusters with no inputs trivially pass (back-compat)", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
-      wires: [],
+      connections: [],
       inputs: [], // explicit empty
     }),
     configCapnp: configCapnp({
@@ -1203,7 +1234,7 @@ test("Inv 7 — no tenantDispatch route → no-op (back-compat for single-tenant
   }
 });
 
-test("Inv 7 — tenantDispatch row whose binding has no [[wires]] entry is rejected", () => {
+test("Inv 7 — tenantDispatch row whose binding names no env row bound to a connection is rejected", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
@@ -1239,18 +1270,18 @@ test("Inv 7 — tenantDispatch row whose binding has no [[wires]] entry is rejec
 });
 
 test("Inv 7 — tenantDispatch row with matching input.tenancy.workerdId is accepted", () => {
-  // alice's binding wires to a bundle named "alice"; an input declares
-  // tenancy.workerdId="alice" (must match a bundle name per Inv 6).
-  // The chain is well-formed: row.name "alice" matches the input's
-  // workerdId, the wire's `to` bundle is "alice", and Inv 6's
-  // bundle-existence check is satisfied.
+  // alice's binding is an env row bound to a connection to a bundle named
+  // "alice"; an input declares tenancy.workerdId="alice" (must match a
+  // bundle name per Inv 6). The chain is well-formed: row.name "alice"
+  // matches the input's workerdId, the connection's target is "alice", and
+  // Inv 6's bundle-existence check is satisfied.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "alice",           tier: "cluster" },
       ],
-      wires: [
+      connections: [
         { from: "cloister-router", to: "alice", binding: "T_ALICE" },
       ],
       inputs: [
@@ -1287,7 +1318,7 @@ test("Inv 7 — tenantDispatch row with matching input.tenancy.workerdId is acce
 });
 
 test("Inv 7 — tenant name mismatched against input workerdId is rejected (with inputs declared)", () => {
-  // Operator wires alice's binding to bundle "bob", but the dispatch
+  // Operator binds alice's binding to a connection to bundle "bob", but the dispatch
   // row says binding T_ALICE for tenant "alice". The bundle's hosted
   // input declares workerdId="bob" (per Inv 6 requirement). Row name
   // "alice" doesn't match any input's workerdId on the target bundle.
@@ -1297,7 +1328,7 @@ test("Inv 7 — tenant name mismatched against input workerdId is rejected (with
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "bob",             tier: "cluster" },
       ],
-      wires: [
+      connections: [
         { from: "cloister-router", to: "bob", binding: "T_ALICE" },
       ],
       inputs: [
@@ -1346,7 +1377,7 @@ test("Inv 7 — empty inputs[] skips alignment check (recipe demos without full 
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "alice-bundle",    tier: "cluster" },
       ],
-      wires: [
+      connections: [
         { from: "cloister-router", to: "alice-bundle", binding: "T_ALICE" },
       ],
       // inputs: [] — recipe shape
@@ -1445,7 +1476,7 @@ test("Inv 8 — perTenant=true bundle WITH a tenantDispatch route is accepted", 
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "rosary",          tier: "cluster", perTenant: true },
       ],
-      wires: [
+      connections: [
         { from: "cloister-router", to: "rosary", binding: "T_ROSARY" },
       ],
       routes: [
@@ -1480,11 +1511,11 @@ test("Inv 8 — perTenant=true bundle WITH a tenantDispatch route is accepted", 
 
 // ── ADR-0034 / cloister-cedcf3: Inv 9 perTenant ↔ tenantDispatch binding chain ──
 
-test("Inv 9 — perTenant bundle with NO incoming wire matching any tenantDispatch binding is rejected", () => {
+test("Inv 9 — perTenant bundle with NO incoming connection bound to any tenantDispatch binding is rejected", () => {
   // Operator declared perTenant + tenantDispatch, but the
-  // tenantDispatch row's binding wires to a DIFFERENT bundle than the
-  // perTenant one. Inv 8 passes (route exists); Inv 9 catches the
-  // wrong-route case.
+  // tenantDispatch row's binding is bound to a connection to a DIFFERENT
+  // bundle than the perTenant one. Inv 8 passes (route exists); Inv 9
+  // catches the wrong-route case.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
@@ -1492,8 +1523,8 @@ test("Inv 9 — perTenant bundle with NO incoming wire matching any tenantDispat
         { name: "rosary",          tier: "cluster", perTenant: true },
         { name: "other",           tier: "cluster" }, // not perTenant
       ],
-      wires: [
-        // Wire goes to OTHER, not rosary — broken chain.
+      connections: [
+        // The connection goes to OTHER, not rosary — broken chain.
         { from: "cloister-router", to: "other", binding: "T_ALICE" },
       ],
       routes: [
@@ -1520,27 +1551,27 @@ test("Inv 9 — perTenant bundle with NO incoming wire matching any tenantDispat
   });
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 1, "perTenant bundle with no matching dispatch wire should fail");
+    assert.equal(r.status, 1, "perTenant bundle with no matching dispatch connection should fail");
     assert.match(r.stderr, /Inv 9/);
     assert.match(r.stderr, /rosary/);
-    assert.match(r.stderr, /no \[\[wires\]\] entry whose binding is referenced/);
+    assert.match(r.stderr, /is the target of no connection bound to an env row named by a tenantDispatch row's binding/);
   } finally {
     scenario.cleanup();
   }
 });
 
-test("Inv 9 — perTenant bundle WITH a wire whose binding is referenced by tenantDispatch is accepted", () => {
+test("Inv 9 — perTenant bundle WITH a connection bound to an env row tenantDispatch names is accepted", () => {
   // Well-formed chain:
   //   tenantDispatch row.binding "T_ROSARY"
-  //     ↔ [[wires]].binding "T_ROSARY" (to=rosary)
-  //       ↔ perTenant bundle "rosary"
+  //     ↔ env row "T_ROSARY" on cloister-router, bound to connection "t-rosary"
+  //       ↔ that connection's target, perTenant bundle "rosary"
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "rosary",          tier: "cluster", perTenant: true },
       ],
-      wires: [
+      connections: [
         { from: "cloister-router", to: "rosary", binding: "T_ROSARY" },
       ],
       routes: [
@@ -1583,7 +1614,7 @@ test("Inv 9 — multiple tenantDispatch rows all sharing the same binding to a p
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "rosary",          tier: "cluster", perTenant: true },
       ],
-      wires: [
+      connections: [
         { from: "cloister-router", to: "rosary", binding: "T_ROSARY" },
       ],
       routes: [
@@ -1617,9 +1648,9 @@ test("Inv 9 — multiple tenantDispatch rows all sharing the same binding to a p
   }
 });
 
-test("Inv 9 — perTenant bundle with NO incoming wires at all is rejected with clear message", () => {
-  // Edge case: operator declared perTenant=true but forgot the wire
-  // entirely. Without wires, the bundle is unreachable from cloister-
+test("Inv 9 — perTenant bundle with NO incoming connections at all is rejected with clear message", () => {
+  // Edge case: operator declared perTenant=true but forgot the connection
+  // entirely. Without one, the bundle is unreachable from cloister-
   // router. Inv 4 may also flag, but Inv 9 makes the perTenant-specific
   // failure path explicit.
   const scenario = makeScenario({
@@ -1628,7 +1659,7 @@ test("Inv 9 — perTenant bundle with NO incoming wires at all is rejected with 
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "rosary",          tier: "cluster", perTenant: true },
       ],
-      // No wires at all.
+      // No connections at all.
       routes: [
         {
           path: "/",
@@ -1652,9 +1683,9 @@ test("Inv 9 — perTenant bundle with NO incoming wires at all is rejected with 
   });
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 1, "perTenant bundle with no wires should fail Inv 9");
+    assert.equal(r.status, 1, "perTenant bundle with no connections should fail Inv 9");
     assert.match(r.stderr, /Inv 9/);
-    assert.match(r.stderr, /\(none\)/); // empty incoming wires list rendered
+    assert.match(r.stderr, /env rows bound to connections to this bundle: \[\(none\)\]/); // empty incoming list rendered
   } finally {
     scenario.cleanup();
   }

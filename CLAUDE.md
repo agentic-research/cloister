@@ -100,8 +100,8 @@ The `lint` is the inner-loop gate. Run it before every commit.
 | 1 | No globalOutbound to network / external on cluster-tier | ADR-0013 |
 | 2 | Vault / credential bindings only on declared holdsCredential bundles | ADR-0013 |
 | 3 | Every bundle has a tier + non-empty hypervisorRationale if hypervisor | ADR-0011 |
-| 4 | Cluster-tier service bindings resolve to a wire OR `external` service | ADR-0013 |
-| 5 | Hypervisor-to-hypervisor service bindings appear in `wires[]` | ADR-0018 gap 5 |
+| 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |
+| 5 | Hypervisor-to-hypervisor service bindings are env rows bound to connections | ADR-0018 gap 5 / ADR-0075 §12 |
 | 6 | Input tenancy.workerdId resolves to a bundle; trustedTier alignment | ADR-0030 §A5 |
 | 7 | tenantDispatch row.binding ↔ workerd alignment via input.workerdId | ADR-0034 / cloister-ce936e |
 | 8 | perTenant=true bundle has a tenantDispatch route declared | ADR-0034 / cloister-cedcf3 |
@@ -110,10 +110,10 @@ The `lint` is the inner-loop gate. Run it before every commit.
 | 11 | Confinement facet (fs.allow / allowHosts / port.bind) is valid + fail-closed | cloister-a34edc |
 | 12 | Every `durableObjectNamespace` binding on a bundle's Worker resolves to a declared `durableObjectNamespaces` entry (same-Worker or named cross-worker `serviceName`) | cloister-f9d473 |
 | 13 | Every external bundle declares an `executionMode` the host runtime implements (`microvm` \| `process`), and `process` — a bundle not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
-| 14 | Bundle tier / kind / wire fact agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
+| 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
 
-Together Inv 6-9 enforce the chain `tenantDispatch row.binding → wire → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
+Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 
 ### Trust-surface rails
 

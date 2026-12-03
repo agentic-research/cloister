@@ -16,6 +16,10 @@ httpPort = 8787
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/router.sock"
 
+[[bundles.external.env]]
+name = "MACHE_BUNDLE"
+connection = "mache-bundle"
+
 [[bundles.ports]]
 name = "mcp"
 port = 8787
@@ -33,11 +37,21 @@ args = [ "serve", "--http", "localhost:7532" ]
 httpPort = 7532
 image = "mache:0.8.0"
 
-[[wires]]
-binding = "MACHE_BUNDLE"
+[[bundles.ports]]
+name = "mcp"
+port = 7532
+appProtocol = "art.http"
+expose = "cluster"
+
+[[connections]]
 from = "cloister-router"
-to = "mache"
-transport = "uds"
+name = "mache-bundle"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "mache"
+port = "mcp"
 
 [[routes]]
 kind = "health"

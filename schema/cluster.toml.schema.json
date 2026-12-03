@@ -17,13 +17,6 @@
       },
       "description": "The processes that make up the cluster."
     },
-    "wires": {
-      "type": "array",
-      "items": {
-        "$ref": "#/$defs/Wire"
-      },
-      "description": "Service bindings between bundles: one bundle reaches another through a named binding."
-    },
     "storage": {
       "$ref": "#/$defs/StoragePolicy",
       "description": "Where durable state is mounted."
@@ -196,32 +189,6 @@
           }
         }
       ]
-    },
-    "Wire": {
-      "type": "object",
-      "description": "A service binding from one bundle to another.",
-      "additionalProperties": false,
-      "properties": {
-        "from": {
-          "type": "string",
-          "description": "The source bundle."
-        },
-        "to": {
-          "type": "string",
-          "description": "The target bundle."
-        },
-        "binding": {
-          "type": "string",
-          "description": "The binding name the source uses to reach the target."
-        },
-        "transport": {
-          "type": "string",
-          "enum": [
-            "uds",
-            "leylineNet"
-          ]
-        }
-      }
     },
     "StoragePolicy": {
       "type": "object",

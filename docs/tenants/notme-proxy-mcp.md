@@ -15,9 +15,10 @@ It fills two roles, both stated in the bundle's `hypervisorRationale` in
    carrying `X-Cloister-Transport: uds` are handed to this bundle, which does
    the dial. This is how `ROSARY_BUNDLE` reaches
    `/run/cloister-uds/rosary/rosary.sock` (ADR-0051). Because it does the
-   dial, it is a caller of that socket: the `notme-proxy → rosary` wire in
-   `cluster.toml` says so, and is what mounts rosary's socket directory into
-   this bundle's container (ADR-0075 §5).
+   dial, it is a caller of that socket: the `notme-proxy → rosary`
+   connection in `cluster.toml` (`rosary-socket`, read under its env row
+   `ROSARY_SOCKET`) says so, and is what mounts rosary's socket directory
+   into this bundle's container (ADR-0075 §5, §11).
 2. **mTLS forward proxy holding the bridge cert.** It holds the bridge
    certificate and its private key in process memory and presents them on
    outbound TLS, so **no Worker ever holds a credential** — the two-plane
@@ -34,22 +35,39 @@ tier = "hypervisor"
 
   [bundles.external]
   ipcSocket = "/run/cloister-uds/companion.sock"
+
+  [[bundles.external.env]]
+  connection = "rosary-socket"
+  name = "ROSARY_SOCKET"
+
+  [[bundles.ports]]
+  appProtocol = "art.http"
+  expose = "cluster"
+  name = "ipc"
+  socket = "/run/cloister-uds/companion.sock"
 ```
 
-One wire reaches it, and it is the only one:
+One connection reaches it, and it is the only one. The gateway reads its
+address under the env row `COMPANION`, bound to it:
 
 ```toml
-[[wires]]
-binding = "COMPANION"
+[[connections]]
+appProtocol = "art.http"
 from = "cloister-router"
-to = "notme-proxy"
-transport = "uds"
+name = "companion"
+
+  [[connections.targets]]
+  bundle = "notme-proxy"
+  env = "compose"
+  port = "ipc"
 ```
 
 Per the ADR-0005 amendment, cloister ↔ companion is **plain capnp IPC with no
 AEAD** — both ends are inside the trust boundary, so the wire encryption that
 protects companion ↔ backend would be protecting a hop that never leaves the
-host. `src/wire/codec.ts` is the cloister-side codec.
+host. `src/wire/codec.ts` is the cloister-side codec. The port is
+labelled `art.http` because the gateway sends that capnp in an HTTP body
+(ADR-0075 §12).
 
 ## Why hypervisor tier
 

@@ -8,7 +8,7 @@ dispatch" path per threat-model §13.7.1 / §13.7.6.
 ## Operator surface
 
 Edit `cluster.toml` — the operator-readable declaration of bundles,
-wires, storage, and routes. Per ADR-0031 the `cluster.toml` is the
+connections, storage, and routes. Per ADR-0031 the `cluster.toml` is the
 source-of-truth operator surface; `cloister.capnp` is the runtime
 artifact the workerd substrate consumes, regenerated via
 `task emit:cloister-capnp` on every edit.

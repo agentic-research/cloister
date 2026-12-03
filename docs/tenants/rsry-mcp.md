@@ -48,7 +48,7 @@ stateless per request; no `Mcp-Session-Id` lifecycle.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `ROSARY_BUNDLE` | service binding to the `rosary` bundle | [`cluster.toml [[wires]]`](../../cluster.toml), emitted into [`config.capnp`](../../config.capnp) | Production path — workerd `Fetcher` to the rosary bundle's `mcp --ipc-socket /run/cloister-uds/rosary.sock` endpoint via the notme-proxy UDS forwarder |
+| `ROSARY_BUNDLE` | service binding to the `rosary` bundle | [`cluster.toml`](../../cluster.toml) (the gateway's env row, bound to connection `rosary-bundle`), emitted into [`config.capnp`](../../config.capnp) | Production path — workerd `Fetcher` to the rosary bundle's `mcp --ipc-socket /run/cloister-uds/rosary/rosary.sock` endpoint via the notme-proxy UDS forwarder |
 | `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Local-dev fallback for `wrangler dev` (no compose, no UDS forwarder) |
 
 Per [CLAUDE.md](../../CLAUDE.md): "config.capnp wins locally
@@ -66,8 +66,8 @@ cross-tenant rosary consumption.
 [`cluster.compose.yaml`](../../cluster.compose.yaml) (service
 `rosary`). The compose service binds the UDS socket inside
 `/run/cloister-uds/rosary/`, a volume mounted into the rosary container
-and the two bundles wired to it, cloister-router and notme-proxy, and into
-no other (ADR-0075 §5).
+and the two bundles with a connection to it, cloister-router and
+notme-proxy, and into no other (ADR-0075 §5, §11).
 
 ## Upstream project
 

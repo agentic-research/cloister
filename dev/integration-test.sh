@@ -372,7 +372,7 @@ if [ "${SKIP_PHASE_B:-0}" != "1" ]; then
   log "═══ Phase B: cluster boot via task cluster:up ═════════════════════"
 
   # Re-tag cloister:latest → cloister:0.1.0 if necessary (cloister's image
-  # task defaults to TAG=latest; cluster.capnp pins :0.1.0).
+  # task defaults to TAG=latest; cluster.toml pins :0.1.0).
   if docker image inspect "cloister:0.1.0" >/dev/null 2>&1; then
     :
   elif docker image inspect "cloister:latest" >/dev/null 2>&1; then

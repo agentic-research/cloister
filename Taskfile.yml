@@ -70,7 +70,7 @@ tasks:
       - test/fixtures/golden/*
 
   cluster:test:
-    desc: "Tier 1 integration matrix (cloister-1b1124) — builds + smokes all 5 sibling OCI images then boots cluster.capnp via task cluster:up. Opt-in, not part of `task lint`. ~5-10 min cold; SKIP_BUILDS=1 reuses loaded images. See dev/integration-test.sh."
+    desc: "Tier 1 integration matrix (cloister-1b1124) — builds + smokes all 5 sibling OCI images then boots the root cluster.toml via task cluster:up. Opt-in, not part of `task lint`. ~5-10 min cold; SKIP_BUILDS=1 reuses loaded images. See dev/integration-test.sh."
     cmds:
       - bash dev/integration-test.sh
 

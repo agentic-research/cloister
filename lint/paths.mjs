@@ -13,9 +13,11 @@
 //
 //   - apko.yaml creates `/data/do` (uid 65532) at image build
 //   - config.capnp `do-storage` service points at `/data/do`
-//   - cluster.capnp StoragePolicy.doStoragePath = "/data/do"
+//   - cluster.toml [storage] doStoragePath = "/data/do"
 //
-// All three MUST agree.
+// All three MUST agree. cluster.toml is the operator's declaration
+// (ADR-0025); a hand-written root cluster.capnp used to restate it, and was
+// read here, after nothing else read it.
 //
 // Exit codes:
 //   0 — paths agree
@@ -24,6 +26,7 @@
 
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parse as parseToml } from "smol-toml";
 
 const REPO = process.cwd();
 
@@ -67,15 +70,14 @@ function extractConfigDoPath() {
   return m[1];
 }
 
-// ── cluster.capnp: extract StoragePolicy.doStoragePath ──────────────────
+// ── cluster.toml: [storage] doStoragePath ───────────────────────────────
 
 function extractClusterDoPath() {
-  const text = read("cluster.capnp");
-  const m = text.match(/doStoragePath\s*=\s*"([^"]+)"/);
-  if (!m) {
-    throw new Error("lint-paths: cluster.capnp has no `doStoragePath` field");
+  const path = parseToml(read("cluster.toml")).storage?.doStoragePath;
+  if (typeof path !== "string" || path === "") {
+    throw new Error("lint-paths: cluster.toml has no [storage] doStoragePath");
   }
-  return m[1];
+  return path;
 }
 
 // ── Run ──────────────────────────────────────────────────────────────────
@@ -95,16 +97,16 @@ const distinct = new Set(Object.values(allPaths));
 
 if (distinct.size === 1) {
   console.log(`lint-paths: clean ✓`);
-  console.log(`  do-storage path = ${apkoPath} (apko.yaml + config.capnp + cluster.capnp agree)`);
+  console.log(`  do-storage path = ${apkoPath} (apko.yaml + config.capnp + cluster.toml agree)`);
   process.exit(0);
 }
 
 console.error(`\n✗ lint-paths: do-storage path drift across files\n`);
 console.error(`  apko.yaml         : ${apkoPath}`);
 console.error(`  config.capnp      : ${configPath}`);
-console.error(`  cluster.capnp     : ${clusterPath}`);
+console.error(`  cluster.toml      : ${clusterPath}`);
 console.error("");
-console.error("All three MUST match. cluster.capnp is the operator-facing");
+console.error("All three MUST match. cluster.toml is the operator-facing");
 console.error("intent; apko + config.capnp are the build/runtime consumers.");
 console.error("Update them in the same commit. See cloister-7c12cc.");
 process.exit(1);

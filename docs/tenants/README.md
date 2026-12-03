@@ -31,7 +31,7 @@ service binding. So they're real and live, but not first-class tenants
 — see the generated `[generated_backends]` block in
 `cluster.lock.toml` for the canonical list.
 
-Tier comes from [`cluster.capnp`](../../cluster.capnp) per ADR-0011's
+Tier comes from each bundle's `tier` in [`cluster.toml`](../../cluster.toml) per ADR-0011's
 three-criterion test. Backend kind comes from the `kind :union` variant
 on `Backend` in [`manifest/cloister.capnp`](../../manifest/cloister.capnp) —
 the five variants + per-kind purpose are documented in
@@ -57,7 +57,8 @@ something a deployer can swap out:
 1. Declare it in [`cloister.capnp`](../../cloister.capnp) (`routes[].mcp.backends[]`
    for an MCP tenant; a new `Route.kind` variant for a non-MCP one).
 2. If it's a sibling process, declare it in
-   [`cluster.capnp`](../../cluster.capnp) and regenerate
+   [`cluster.toml`](../../cluster.toml), with a `[[connections]]` row
+   from each bundle that calls it, and regenerate
    `cluster.compose.yaml` via `task cluster:emit`.
 3. Create `docs/tenants/<name>.md` here. The drift lint matches the
    backend name (or compose service name) to the doc filename — see

@@ -32,13 +32,13 @@ tasks:
       - exclude: node_modules/**
 
   lint:paths:
-    desc: "Validate the do-storage path agrees across apko/config.capnp/cluster.capnp (cloister-7c12cc)"
+    desc: "Validate the do-storage path agrees across apko/config.capnp/cluster.toml (cloister-7c12cc)"
     cmds:
       - node lint/paths.mjs
     sources:
       - apko.yaml
       - config.capnp
-      - cluster.capnp
+      - cluster.toml
       - lint/paths.mjs
 
   lint:timing:
@@ -189,7 +189,7 @@ tasks:
       - src/harness-shim/index.ts
 
   lint:dev-escape:
-    desc: "ADR-0026 rail — a committed cluster.toml must not carry an [inputs.*] `from` dev-escape. `from` wins over `ref`, so committing it silently overrides the durable content-addressed ref for every checkout (and an absolute file:/// path resolves on exactly one machine). manifest/cluster.capnp documented this rule; nothing enforced it until recipes/rosary-dev shipped one. Scoped to [inputs.*] — [[wires]] `from` is a bundle name and is legitimate."
+    desc: "ADR-0026 rail — a committed cluster.toml must not carry an [inputs.*] `from` dev-escape. `from` wins over `ref`, so committing it silently overrides the durable content-addressed ref for every checkout (and an absolute file:/// path resolves on exactly one machine). manifest/cluster.capnp documented this rule; nothing enforced it until recipes/rosary-dev shipped one. Scoped to [inputs.*] — [[connections]] `from` is a bundle name and is legitimate."
     cmds:
       - node lint/dev-escape.mjs
     sources:
