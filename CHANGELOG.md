@@ -85,6 +85,34 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   committed cluster.toml declares one.
 - A tier the graph does not rank is refused, not placed by a guess.
 
+### 2026-12 — the generated schemas are loaded once per process
+
+- Each `cluster.toml` parse loaded the generated cluster schema again through
+  tsx's `tsImport`, which returns a new copy of the module on every call and
+  keeps each one. A process that parsed many files grew by a few megabytes a
+  parse and slowed as it went: 120 parses of one small file took 15 s and
+  left about 500 MB of heap. The schema is now loaded once per process, and
+  the same 120 parses take under half a second.
+- The CLI's output schema (`cli.zod.ts`), loaded the same way for each JSON
+  output, is loaded once too.
+
+### 2026-12 — `verify` passes again: pin-project-lite 0.2.19, and the audit tools cached (`cloister-6ecd70`)
+
+- crates.io yanked pin-project-lite 0.2.17, which `rs/Cargo.lock` and
+  `tools/harness-sandbox/Cargo.lock` resolved, along with every release from
+  0.2.7 to 0.2.18. `task rs:audit` runs `cargo audit --deny warnings`, which
+  refuses a yanked crate, so `verify` failed on every branch. Both lockfiles
+  now resolve 0.2.19, the only release after 0.2.6 that is not yanked.
+  Nothing else in either lockfile changes.
+- The `verify` job compiled cargo-audit and cargo-deny from source on every
+  run, whichever release was newest. That took 3.7 to 5.3 of its 15 minutes,
+  and pull requests were reaching `rs:audit` with seconds to spare or being
+  cancelled first. Both are now pinned in the job's env (cargo-audit 0.23.0,
+  cargo-deny 0.22.3, the releases it was building) and cached under those
+  versions, saved as soon as they are built. `lint/test/ci-gate.test.mjs`
+  holds every `cargo install` in a workflow to a pinned release that its
+  cache key names.
+
 ### 2026-12 — a wire is a connection whose source sits above its target (ADR-0075 §9)
 
 - Design only; no code changes yet. ADR-0075 §9 settles the question §4.2

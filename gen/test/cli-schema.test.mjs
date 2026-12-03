@@ -14,7 +14,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { JSON_SCHEMA, LOCK, changeBetween, check, outputsOf, signatureOf } from "../cli-schema.mjs";
-import { declaredOutput, formatVersion } from "../../cli/lib/output-format.mjs";
+import { declaredOutput, formatVersion, loadCliSchema } from "../../cli/lib/output-format.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const schema = JSON.parse(readFileSync(resolve(ROOT, JSON_SCHEMA), "utf8"));
@@ -94,4 +94,11 @@ test("a union's variants are part of its shape: added is minor, removed is major
   const removed = structuredClone(prev);
   delete removed.FindingSubject.union.wire;
   assert.equal(changeBetween(prev, removed).kind, "major");
+});
+
+test("the generated CLI schema is loaded once per process, as the cluster schema is", async () => {
+  // Each tsImport call keeps a new copy of the module, so a load per output grew the heap.
+  const [first, second] = await Promise.all([loadCliSchema(), loadCliSchema()]);
+  assert.equal(first, second);
+  assert.equal(await loadCliSchema(), first);
 });
