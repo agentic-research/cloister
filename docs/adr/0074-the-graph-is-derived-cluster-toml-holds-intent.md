@@ -462,6 +462,35 @@ sidecar's. A mapping that drafts a bundle must name the list of the
 workload's containers (`container.list`), and its validator refuses one that
 does not, so the merge cannot come back through a new entry.
 
+#### A container the operator names (amendment 2026-12-03)
+
+A Cloud Run job may run sidecars beside its main container (#390). A job
+serves no requests, so no container has a port to tell the main one from the
+others, and the draft left every such job out. Cloud Run states no rule for
+which container is a job's main one. Its page on configuring a job's
+containers says "the main job container" only in its console steps and in
+the placeholder for the first container's name in its `gcloud` example, and
+its API reference still describes a task's `containers` as holding "the
+single container that defines the unit of execution for this task". A pod of
+several containers is not drafted either (above). So cloister still does not
+choose. For a draft, the operator does:
+
+- **`--container <workload>=<container>`** names the container a workload is
+  drafted from. It is repeatable, once per workload, and taken only with
+  `--draft`. A container with no name is named by its place, `#1`, `#2`, as
+  the header names it.
+- **It is refused, never ignored**, when it names a workload these inputs do
+  not draft, a container the workload does not run (or runs twice, by one
+  name), or a container other than the one the platform says serves. A typo
+  would otherwise draft nothing and say nothing, or contradict the inputs.
+  Every refusal is listed at once, and nothing is printed.
+- **The header says the container was named, not read**, and names the
+  containers that run beside it, which are not drafted.
+
+The check does not need the choice. What a workload dials is the workload's,
+whichever of its containers dials it (above), so nothing the check compares
+depends on which container the bundle is.
+
 #### An address kept in a secret (amendment 2026-11-19)
 
 A database URL holds a password, so it lives in a secret. The edge it
@@ -549,6 +578,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | Cloud Run services and jobs, their containers, env, args and ports | built; v1 services (`google_cloud_run_service`) too, their ingress from the `run.googleapis.com/ingress` annotation |
 | A Cloud Run service dialled at any URL it answers on (`urls`) | built, in a state document: a plan does not know a service's URLs until apply |
 | A bundle drafted from one container: the only one, or the one that serves where the platform says (amendment of 2026-11-26) | built |
+| A container the operator names, where the inputs do not say which is a workload's main one (`inspect --draft --container`, amendment of 2026-12-03) | built |
 | Edges from addresses and from configuration references | built for Cloud Run |
 | `ingress` beside a port's `expose` | built (`inspect --terraform --dir`) |
 | Access rows (invoker) | compared with declared connections: `evidenced` when the row names the caller's own service account, `contradicted` when the row is public, `undeclared` when a workload is granted with no connection, otherwise `unknown`. Never raises an edge's strength |

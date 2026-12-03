@@ -8,6 +8,23 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `inspect --draft --container` names the container a bundle is drafted from (ADR-0074, #390)
+
+- A Cloud Run job may run sidecars beside its main container. A job serves
+  nothing, so no container has a port to tell the main one from the others,
+  and Cloud Run states no rule for it. The draft left every such job out.
+- `--container <workload>=<container>` names the container a workload is
+  drafted from, once per workload. A container with no name is `#1`, `#2`,
+  by its place. The draft's header says the container was named, not read,
+  and names the containers beside it.
+- It is refused when it names a workload the inputs do not draft, a
+  container the workload does not run, or a container other than the one
+  that serves. Every refusal is listed at once, nothing is printed, and the
+  CLI exits 2.
+- A workload left out for running several containers is now noted with the
+  `--container` that would draft it, and the note says the inputs do not say
+  "which is its main one", not "which one serves": a job serves nothing.
+
 ### 2026-12 — a wire is a connection whose source sits above its target (ADR-0075 §9)
 
 - Design only; no code changes yet. ADR-0075 §9 settles the question §4.2
@@ -25,6 +42,7 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   the recipes, and the compose-hold test cluster, whose seven wires join
   cluster-tier bundles and so become peer connections. After it, the parser
   refuses `[[wires]]`, naming the connection to write instead.
+
 ### 2026-12 — the nono isolation tests pass with nono 0.82.0 (cloister-2eb5ff)
 
 - With nono 0.82.0 installed, 10 of the 12 nono isolation tests failed, which

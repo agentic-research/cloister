@@ -11,7 +11,7 @@ import { basename, dirname, join, resolve } from "node:path";
 
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { checkoutRows, readWithCheckout } from "../lib/facts/checkout.mjs";
-import { draftCluster } from "../lib/facts/draft.mjs";
+import { ContainerChoiceError, draftCluster } from "../lib/facts/draft.mjs";
 import { importFacts } from "../lib/facts/import.mjs";
 import { buildReport, renderReport } from "../lib/facts/report.mjs";
 import { importWrangler } from "../lib/facts/wrangler.mjs";
@@ -32,7 +32,7 @@ export const FAIL_ON_KINDS = ["undeclared", "contradicted", "unknown"];
 export const EXIT_FINDINGS = 3;
 
 export function parseArgs(argv) {
-  const opts = { json: false, wrangler: [], crd: [], mapping: [] };
+  const opts = { json: false, wrangler: [], crd: [], mapping: [], containers: new Map() };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     const value = () => {
@@ -52,6 +52,7 @@ export function parseArgs(argv) {
     else if (arg === "--name") opts.name = value();
     else if (arg === "--local") opts.local = value();
     else if (arg === "--local-kind") opts.localKind = value();
+    else if (arg === "--container") parseContainer(value(), opts.containers);
     else if (arg === "--fail-on") opts.failOn = parseFailOn(value());
     else if (arg === "--help" || arg === "-h") opts.help = true;
     else throw new InspectUsageError(`unknown argument: ${arg}`);
@@ -69,10 +70,26 @@ export function parseArgs(argv) {
     if (opts.local === opts.env) throw new InspectUsageError(`--local and --env are both "${opts.env}"; a second placement needs a second environment`);
     if (opts.localKind && !opts.local) throw new InspectUsageError("--local-kind needs --local <env>");
     if (opts.localKind && !["kubernetes", "knative"].includes(opts.localKind)) throw new InspectUsageError(`--local-kind "${opts.localKind}" is not one of kubernetes, knative`);
-  } else if (opts.name || opts.local || opts.localKind) {
-    throw new InspectUsageError(`${opts.name ? "--name" : opts.local ? "--local" : "--local-kind"} is only used with --draft`);
+  } else {
+    const draftOnly = [["--name", opts.name], ["--local", opts.local], ["--local-kind", opts.localKind], ["--container", opts.containers.size > 0]];
+    const given = draftOnly.find(([, set]) => set);
+    if (given) throw new InspectUsageError(`${given[0]} is only used with --draft`);
   }
   return opts;
+}
+
+/**
+ * `--container <workload>=<container>`: the container a workload's bundle is
+ * drafted from, where the inputs do not say (ADR-0074, amendment of
+ * 2026-12-03). Once per workload: a bundle is one container.
+ */
+function parseContainer(text, containers) {
+  const at = text.indexOf("=");
+  const workload = at === -1 ? "" : text.slice(0, at);
+  const container = at === -1 ? "" : text.slice(at + 1);
+  if (workload === "" || container === "") throw new InspectUsageError(`--container "${text}" is not <workload>=<container>`);
+  if (containers.has(workload)) throw new InspectUsageError(`--container names a container for "${workload}" twice; a bundle is one container`);
+  containers.set(workload, container);
 }
 
 function parseFailOn(text) {
@@ -124,7 +141,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     throw error;
   }
   if (opts.help) {
-    log("Usage: cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name>] [--json] [--fail-on <kinds>]\n       cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind kubernetes|knative]] [--name <cluster name>]");
+    log("Usage: cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name>] [--json] [--fail-on <kinds>]\n       cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind kubernetes|knative]] [--container <workload>=<container>]... [--name <cluster name>]");
     return 0;
   }
 
@@ -172,7 +189,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       const { registry } = readWithCheckout({ ...flagged, read, env: opts.env });
       const imported = importFacts(document, registry);
       for (const wranglerFile of wranglerFiles) imported.facts.push(importWrangler(wranglerFile));
-      const draft = draftCluster(imported, { env: opts.env, name: opts.name, local: opts.local, localKind: opts.localKind });
+      const draft = draftCluster(imported, { env: opts.env, name: opts.name, local: opts.local, localKind: opts.localKind, containers: opts.containers });
       log(draft.toml);
       return 0;
     }
@@ -226,6 +243,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return 0;
   } catch (error) {
     errLog(`cloister inspect: ${error.message}`);
-    return 1;
+    // A --container these inputs cannot use was called wrongly; anything
+    // else means the inspection could not run.
+    return error instanceof ContainerChoiceError ? 2 : 1;
   }
 }
