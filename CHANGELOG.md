@@ -8,6 +8,15 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — pin-project-lite 0.2.19, since 0.2.7 through 0.2.18 are yanked (`cloister-6ecd70`)
+
+- crates.io yanked pin-project-lite 0.2.17, which `rs/Cargo.lock` and
+  `tools/harness-sandbox/Cargo.lock` resolved, along with every release from
+  0.2.7 to 0.2.18. `task rs:audit` runs `cargo audit --deny warnings`, which
+  refuses a yanked crate, so `verify` failed on every branch. Both lockfiles
+  now resolve 0.2.19, the only release after 0.2.6 that is not yanked.
+  Nothing else changes.
+
 ### 2026-12 — a wire is a connection whose source sits above its target (ADR-0075 §9)
 
 - Design only; no code changes yet. ADR-0075 §9 settles the question §4.2
