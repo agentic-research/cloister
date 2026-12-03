@@ -8,6 +8,24 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `cluster graph` shows each edge's role, from the tiers of its two ends (ADR-0075 §9, §10)
+
+- Every edge `cluster graph` prints now has a role. It is derived from the two
+  ends' `tier` fields, and nothing declares it:
+  - `wire`: from the hypervisor tier to the cluster tier;
+  - `peer`: both ends in one tier;
+  - `upward`: from the cluster tier to the hypervisor tier.
+- The text output prints the role under each edge. The JSON output carries it
+  as `role`, and the Graph format moves to 1.1, since the change only adds.
+- This repository's own wires show what §9 found. The gateway's wires to mache
+  and rosary, and `notme-proxy`'s to rosary, are wires. The gateway's to
+  `notme-identity` and `notme-proxy` are peers, since both ends are hypervisor
+  tier. The compose-hold test cluster's seven wires are peers.
+- ADR-0075 §10 names the case §9 did not: a cluster-tier bundle reaching a
+  hypervisor-tier one, as ADR-0013's tool bundle reaches the vault. No
+  committed cluster.toml declares one.
+- A tier the graph does not rank is refused, not placed by a guess.
+
 ### 2026-12 — a wire is a connection whose source sits above its target (ADR-0075 §9)
 
 - Design only; no code changes yet. ADR-0075 §9 settles the question §4.2

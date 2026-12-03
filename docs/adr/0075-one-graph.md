@@ -415,6 +415,30 @@ declarations of one edge would be two places for it to drift.
   Some of the gateway's wire bindings are read by nothing in the Worker today
   (§8), and rewriting them as connections does not answer it.
 
+### 10. Amendment (2026-12-03): an edge from the cluster tier to the hypervisor tier is upward
+
+§9 names two roles: a wire, whose source sits above its target, and a peer,
+whose two ends sit in one tier. It does not name the third case: a
+`cluster`-tier source and a `hypervisor`-tier target. Inv 4 allows one, since
+it accepts a cluster-tier bundle's service binding when a wire from that bundle
+grants it, whatever tier the wire ends in. ADR-0013 describes one: a tool
+bundle, which is cluster tier, reaching the vault, which is hypervisor tier. No
+committed `cluster.toml`, whether the repository's, a recipe's or a test
+cluster's, declares one today.
+
+That edge is `upward`: a bundle reaching what mediates it. `cluster graph` shows
+every edge's role, `wire`, `peer` or `upward`, in its text and as `role` in its
+JSON (the Graph format, version 1.1). The name says where the two ends sit and
+nothing more. It does not say the bundle has no other way out. ADR-0013 says
+that of a workerd tool bundle, and each edge's `strength` and `why` say what
+holds it.
+
+The graph reads each end's `tier` from the parsed cluster, ranks `hypervisor`
+above `cluster`, and refuses a tier it does not rank, rather than guess where
+it sits. `cli/test/cluster/graph.test.mjs` derives a role for every pair of
+tiers `cluster.capnp` declares, so adding a tier fails that test until this
+section gives the new tier a place.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -441,6 +465,6 @@ declarations of one edge would be two places for it to drift.
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | decided (§9), not done |
-| A connection shown as a wire or a peer, from its two ends' tiers | decided (§9), not done |
+| Every edge shown as a wire, a peer or upward, from its two ends' tiers | implemented (§9, §10) |
 | A port served on a unix socket | decided (§9), not done |
 | A strength for workerd | not decided (§4.3) |

@@ -5,6 +5,7 @@
   "$defs": {
     "Strength": { "type": "string", "description": "What stops a bundle that is not the declared caller from reaching the target (ADR-0070 §3).", "enum": ["none", "policy", "capability"] },
     "EdgeDeclaration": { "type": "string", "description": "How cluster.toml declares the edge.", "enum": ["connection", "wire"] },
+    "EdgeRole": { "type": "string", "description": "What the edge is, from the tiers of its two ends (ADR-0075 §9, §10).", "enum": ["wire", "peer", "upward"] },
     "FindingKind": { "type": "string", "description": "What the inputs say about a declared edge, or one cluster.toml does not declare.", "enum": ["evidenced", "unknown", "undeclared", "contradicted"] },
     "DialBasis": { "type": "string", "description": "How an address was found.", "enum": ["address", "configuration"] },
     "BindingSource": { "type": "string", "description": "Where a Worker's bindings were read.", "enum": ["terraform", "wrangler", "both"] },
@@ -21,9 +22,10 @@
         "strength": { "$ref": "#/$defs/Strength", "description": "What the emitter for its placement writes today, never what is intended." },
         "minStrength": { "$ref": "#/$defs/Strength", "description": "The minimum cluster.toml asks for; none when it asks for no minimum." },
         "meetsMinimum": { "type": "boolean", "description": "False when strength is below minStrength." },
-        "why": { "type": "string", "description": "The mechanism, or the absence of one, in a sentence." }
+        "why": { "type": "string", "description": "The mechanism, or the absence of one, in a sentence." },
+        "role": { "$ref": "#/$defs/EdgeRole", "description": "What the edge is, from the tiers of its two ends. Not declared, derived." }
       },
-      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why"],
+      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why", "role"],
       "additionalProperties": false
     },
     "GraphElsewhere": {
