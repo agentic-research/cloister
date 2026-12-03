@@ -15,6 +15,10 @@ export type Strength = "none" | "policy" | "capability";
 export const EdgeDeclarationSchema = z.enum(["connection", "wire"]);
 export type EdgeDeclaration = "connection" | "wire";
 
+/** What the edge is, from the tiers of its two ends (ADR-0075 §9, §10). */
+export const EdgeRoleSchema = z.enum(["wire", "peer", "upward"]);
+export type EdgeRole = "wire" | "peer" | "upward";
+
 /** What the inputs say about a declared edge, or one cluster.toml does not declare. */
 export const FindingKindSchema = z.enum(["evidenced", "unknown", "undeclared", "contradicted"]);
 export type FindingKind = "evidenced" | "unknown" | "undeclared" | "contradicted";
@@ -51,6 +55,8 @@ export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
     meetsMinimum: z.boolean().default(false),
     /** The mechanism, or the absence of one, in a sentence. */
     why: z.string().default(""),
+    /** What the edge is, from the tiers of its two ends. Not declared, derived. */
+    role: EdgeRoleSchema.default("wire"),
   }).strict());
 
 export interface GraphEdge {
@@ -63,6 +69,7 @@ export interface GraphEdge {
   minStrength: Strength;
   meetsMinimum: boolean;
   why: string;
+  role: EdgeRole;
 }
 
 /** A connection with no target in this environment. */

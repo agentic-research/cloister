@@ -408,7 +408,10 @@ export const COMMANDS = [
       "is shown as none, with the reason. An edge below its minStrength is marked. " +
       "Strength is reachability, not the isolation boundary under it: two compose " +
       "containers and two microVMs can both be capability, though the containers share " +
-      "the host kernel (ADR-0070 §3, amendment of 2026-11-20). A " +
+      "the host kernel (ADR-0070 §3, amendment of 2026-11-20). Each edge's role comes " +
+      "from the tiers of its two ends: a wire runs from the hypervisor tier to the " +
+      "cluster tier, a peer joins two bundles of one tier, and an upward edge runs from " +
+      "the cluster tier to the hypervisor tier (ADR-0075 §9, §10). A " +
       "connection with no target in --env is listed, not dropped. Nothing is written or " +
       "started. ADR-0075.",
     flags: [

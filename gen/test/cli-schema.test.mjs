@@ -62,7 +62,7 @@ test("a field removed or retyped, or an enum value removed, is a major change", 
 
 const edge = {
   from: "a", to: "b", declaredAs: "connection", name: "b", carrier: "x", strength: "none",
-  minStrength: "none", meetsMinimum: true, why: "nothing enforces it",
+  minStrength: "none", meetsMinimum: true, why: "nothing enforces it", role: "peer",
 };
 const graph = { env: "local", edges: [edge], elsewhere: [], counts: { none: 1, policy: 0, capability: 0 } };
 
