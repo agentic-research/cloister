@@ -228,7 +228,7 @@
           "type": "google_cloud_run_v2_job",
           "values": {
             "location": "us-central1",
-            "name": "batch",
+            "name": "batch-prod",
             "project": "example-project",
             "template": [
               {
@@ -305,7 +305,7 @@
           "type": "google_cloud_run_v2_job",
           "values": {
             "location": "us-central1",
-            "name": "probe",
+            "name": "probe-prod",
             "project": "example-project",
             "template": [
               {
@@ -367,7 +367,7 @@
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
             "location": "us-central1",
-            "name": "caller",
+            "name": "caller-prod",
             "project": "example-project",
             "template": [
               {
@@ -427,7 +427,7 @@
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
             "location": "us-central1",
-            "name": "server",
+            "name": "server-prod",
             "project": "example-project",
             "template": [
               {
@@ -515,7 +515,7 @@
           "values": {
             "location": "us-central1",
             "member": "serviceAccount:batch@example-project.iam.gserviceaccount.com",
-            "name": "server",
+            "name": "server-prod",
             "role": "roles/run.invoker"
           }
         },
@@ -529,7 +529,7 @@
           "values": {
             "location": "us-central1",
             "member": "serviceAccount:caller@example-project.iam.gserviceaccount.com",
-            "name": "server",
+            "name": "server-prod",
             "role": "roles/run.invoker"
           }
         },
@@ -543,7 +543,7 @@
           "values": {
             "location": "us-central1",
             "member": "serviceAccount:probe@example-project.iam.gserviceaccount.com",
-            "name": "server",
+            "name": "server-prod",
             "role": "roles/run.invoker"
           }
         }

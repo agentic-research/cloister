@@ -173,6 +173,78 @@ pointed to it. Now, with `--env`:
 Nothing is matched by likeness: the report names what it looked for, and
 the operator states the name.
 
+**Amendment (2026-12-04): a name is per environment; what runs is the
+bundle's.** A system that lives in GCP is also started on a kind cluster. Its
+workloads are called one thing in GCP (`server-prod`) and another on kind
+(`server`), and nothing derives one name from the other. What each one runs
+(its image, command, arguments, env and ports) is the same in both, and that
+is the bundle, declared once. Four decisions follow.
+
+1. **A join stays a declared name. A value is never a key.** Two workloads
+   that run the same image with the same arguments are not one workload: a
+   canary, a replica in another region, or a second job on one image share
+   every value. Joining by values would be the likeness match this section
+   refuses. So a resource is still matched to a bundle by the name the bundle
+   goes by in that environment, and that name is the one its placement row
+   states (amendment of 2026-11-19). Two things were wrong at that join, and
+   are fixed:
+   - **Where a bundle goes by another name, its own name is not it.** A
+     resource called `orders` in an environment where the bundle `orders`
+     goes by `orders-api-prod` was still matched to the bundle, so in that
+     environment one name meant two things. It is now a workload with no
+     bundle, and the report says the name the bundle goes by there.
+   - **A connection end that is not found is named both ways**: `no resource
+     named "payments-prod" (what "payments" is called in "prod")`.
+2. **The draft is told the names: `--bundle <workload>=<name>`.** A draft
+   named each bundle after the workload, so a bundle drafted from GCP was
+   called `server-prod` on kind as well, or was renamed by hand, which lost
+   the join. Now the operator says what a workload is drafted as, as
+   `--container` names a container:
+   - The bundle takes that name, and everything the draft writes uses it:
+     connections, env bindings, the second placement's manifest.
+   - The workload's own name is written as `name` on the bundle's `--env`
+     placement row, so the draft checks clean against the plan it came from.
+   - It is repeatable, once per workload, and taken only with `--draft`. It is
+     refused, never ignored, when it names a workload the inputs do not draft
+     (with the reason it is not drafted), a name that is not a DNS label, or a
+     name another workload is drafted as. Every refusal is listed at once,
+     with `--container`'s, and nothing is printed.
+   - A workload whose own name is not a DNS label was left out of a draft.
+     It can now be drafted under a name the operator gives, and the header
+     says so.
+   - Nothing derives a name. A naming rule per environment (a prefix or a
+     suffix, as Kustomize's `namePrefix`) is the convenience this section
+     declines. It is not decided here, and waits for a case that a name per
+     workload does not serve.
+3. **What a workload runs is the bundle's, in every placement.** *Next; not
+   built.* `inspect --env` compares edges, who may call, exposure and
+   placement. It does not yet compare what a workload runs with what its
+   bundle declares. The next slice does, by field and exactly: `runs`, the
+   image (by digest where both sides give one, since a registry path is per
+   environment and a digest is not), the command and arguments, each env row
+   (its literal text, the connection and path it is bound to, or its secret
+   name and key), and the ports. A difference is `contradicted`, a value the
+   bundle does not hold is `undeclared`, and anything the inputs do not show
+   exactly is `unknown`. A finding names the field, never the value: an
+   argument or an env value may hold an address or worse, and the report is
+   printed.
+4. **Which container is the bundle is per placement.** *Next; not built.* A
+   value check compares a bundle with one container, so it needs to know
+   which one in each environment. The draft knows it from `--container`, and
+   the placement row will say it. This will amend the line in §7 (amendment
+   of 2026-12-03) that the check does not need the choice: it does not for
+   edges, and it will for values.
+
+Not decided here, because the bundle does not hold them yet: a secret named
+differently in each environment, CPU and memory limits, and variables a
+platform sets itself (`PORT` and `K_SERVICE` on Cloud Run). Each is a field a
+bundle would need before it can be held equal across environments.
+
+The drafted kind smoke runs decisions 1 and 2 (`task smoke:lowered-drafted`).
+GCP calls four of its workloads `<name>-prod`, and the fifth what kind calls
+it. The draft names each, the check joins by GCP's names with every
+`--fail-on` kind, and everything lowered for kind is named after the bundle.
+
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
 service". The report already listed those rows. It now holds them beside the
@@ -594,7 +666,9 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`. Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
-| §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01) |
+| §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
+| §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
+| §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | not built: the next slice |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |
@@ -602,8 +676,11 @@ A microVM is still given no secret (above), whatever the secret holds.
 
 ## Open questions
 
-- **Aliases.** When the cloud name and the local name differ, where is the
-  alias declared, and is it per placement?
+- **Aliases: settled.** A bundle's name in an environment is declared on its
+  placement row for that environment (§4, amendment of 2026-11-19), the draft
+  writes it when told (`--bundle`, amendment of 2026-12-04), and a name means
+  one bundle in one environment. A naming rule per environment is not
+  decided.
 - **What a draft does with an existing file.** Merge, or only ever write a
   new file beside it? Section 3 says the operator commits; it does not say how
   a re-draft meets hand edits.

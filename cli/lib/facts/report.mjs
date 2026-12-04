@@ -514,26 +514,40 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
   // name is the one the bundle goes by in that environment: its placement
   // row's `name`, when it has one. Everything below then speaks in bundle
   // names, so a resource called `orders-api-prod` is the bundle `orders`.
+  // And a resource called `orders` there is not: that bundle goes by
+  // another name in that environment, and a name means one thing in one.
+  const bundles = new Set((cluster?.bundles ?? []).map((b) => b.name));
   const called = new Map();
+  const goesBy = new Map();
   const renamed = [];
   for (const b of cluster?.bundles ?? []) {
     const checkable = checkableBundle(b);
     if (env !== undefined) {
       const name = placementName(checkable, env);
-      if (name !== null && name !== b.name) called.set(name, b.name);
+      if (name !== null && name !== b.name) {
+        called.set(name, b.name);
+        goesBy.set(b.name, name);
+      }
     } else if ((checkable.placements ?? []).some((p) => (p.name ?? "") !== "")) {
       renamed.push(b.name);
     }
   }
-  const bundleNameOf = (name) => (called.has(name) ? called.get(name) : name);
+  // The bundle a name in the inputs is in this environment, or null. A
+  // resource keeps its own name; `bundleName` is what it joins by.
+  const bundleCalled = (name) => (called.has(name) ? called.get(name) : bundles.has(name) && !goesBy.has(name) ? name : null);
   const resources = sections.flatMap((s) => s.resources.map((r) => ({
     ...r,
-    name: bundleNameOf(r.name),
-    dials: (r.dials ?? []).map((d) => ({ ...d, to: bundleNameOf(d.to) })),
+    bundleName: bundleCalled(r.name),
+    dials: (r.dials ?? []).map((d) => ({ ...d, bundleName: bundleCalled(d.to) })),
     section: s.title,
   })));
-  const named = (name) => resources.filter((r) => r.name === name);
-  const bundles = new Set((cluster?.bundles ?? []).map((b) => b.name));
+  const named = (bundleName) => resources.filter((r) => r.bundleName === bundleName);
+  // A bundle by the name it is looked for by here, and why a name in the
+  // inputs is no bundle: none has it, or the bundle that does goes by another.
+  const lookedFor = (bundleName) => (goesBy.has(bundleName) ? `"${goesBy.get(bundleName)}" (what "${bundleName}" is called in "${env}")` : `"${bundleName}"`);
+  const noBundle = (name) => (goesBy.has(name)
+    ? `has no bundle called "${name}" in "${env}": the bundle "${name}" goes by "${goesBy.get(name)}" there`
+    : `has no bundle named "${name}"`);
   const declared = [];
   for (const c of cluster?.connections ?? []) {
     for (const t of c.targets ?? []) {
@@ -592,15 +606,15 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
       // which Worker was looked for as well, by the name the bundle declares.
       const worker = missing === connection.from ? declaredBundle(cluster, missing)?.workerdServiceName ?? "" : "";
       const alsoWorker = worker === "" ? "" : `, and no Worker "${worker}", the one it runs as (pass --wrangler <file>)`;
-      findings.push({ kind: "unknown", connection, reason: `no resource named "${missing}" in these inputs${alsoWorker}` });
+      findings.push({ kind: "unknown", connection, reason: `no resource named ${lookedFor(missing)} in these inputs${alsoWorker}` });
       continue;
     }
     if (sources.length > 1) {
-      findings.push({ kind: "unknown", connection, reason: `more than one resource named "${connection.from}" in these inputs (${sources.map((r) => r.section).join(", ")})` });
+      findings.push({ kind: "unknown", connection, reason: `more than one resource named ${lookedFor(connection.from)} in these inputs (${sources.map((r) => r.section).join(", ")})` });
       continue;
     }
     const [source] = sources;
-    const dial = source.dials.find((d) => d.to === connection.to);
+    const dial = source.dials.find((d) => d.bundleName === connection.to);
     if (dial) {
       findings.push({ kind: "evidenced", connection, dial: { section: dial.section, by: dial.by, where: dial.where } });
     } else {
@@ -616,14 +630,14 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
     }
   }
   for (const resource of resources) {
-    if (!resource.dialer || !bundles.has(resource.name)) continue;
+    if (!resource.dialer || resource.bundleName === null) continue;
     for (const dial of resource.dials) {
-      if (declared.some((c) => c.from === resource.name && c.to === dial.to)) continue;
+      if (declared.some((c) => c.from === resource.bundleName && c.to === dial.bundleName)) continue;
       findings.push({
         kind: "undeclared",
-        from: resource.name,
-        dial: { to: dial.to, section: dial.section, by: dial.by, where: dial.where },
-        reason: bundles.has(dial.to) ? "declares no such connection" : `has no bundle named "${dial.to}"`,
+        from: resource.bundleName,
+        dial: { to: dial.bundleName ?? dial.to, section: dial.section, by: dial.by, where: dial.where },
+        reason: dial.bundleName !== null ? "declares no such connection" : noBundle(dial.to),
       });
     }
   }
@@ -636,10 +650,10 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
   // hand. So a row is evidence for an edge, a public row contradicts a
   // private one, and the absence of a row is unknown, never "refused".
   for (const target of resources) {
-    if (!bundles.has(target.name)) continue;
+    if (target.bundleName === null) continue;
     for (const label of target.accessLabels ?? []) {
       const rows = (target.access ?? []).filter((a) => a.label === label);
-      const callers = declared.filter((c) => c.to === target.name);
+      const callers = declared.filter((c) => c.to === target.bundleName);
       const open = rows.filter((a) => a.public);
       for (const connection of callers) {
         const access = { from: connection.from, to: connection.to, name: connection.name, env: connection.env, label };
@@ -661,9 +675,10 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
       // A row for a workload that declares no connection to this target.
       for (const row of rows.filter((a) => !a.public)) {
         const holder = resources.filter((r) => r.identity === row.principal);
-        if (holder.length !== 1 || holder[0].name === target.name) continue;
-        if (callers.some((c) => c.from === holder[0].name)) continue;
-        findings.push({ kind: "undeclared", access: { from: holder[0].name, to: target.name, label }, reason: bundles.has(holder[0].name) ? "declares no such connection" : `has no bundle named "${holder[0].name}"` });
+        if (holder.length !== 1 || holder[0].bundleName === target.bundleName) continue;
+        if (callers.some((c) => c.from === holder[0].bundleName)) continue;
+        const from = holder[0].bundleName ?? holder[0].name;
+        findings.push({ kind: "undeclared", access: { from, to: target.bundleName, label }, reason: holder[0].bundleName !== null ? "declares no such connection" : noBundle(holder[0].name) });
       }
     }
   }
@@ -693,7 +708,7 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
       }
     }
   }
-  const unlisted = cluster ? resources.filter((r) => r.dialer && !bundles.has(r.name)).map((r) => ({ name: r.name, section: r.section })) : [];
+  const unlisted = cluster ? resources.filter((r) => r.dialer && r.bundleName === null).map((r) => ({ name: r.name, section: r.section })) : [];
   return { declared, findings, unlisted };
 }
 

@@ -38,6 +38,10 @@
 #       held to both places, GCP by the check and the kind cluster by
 #       observation, and the whole path from a plan to an enforcing cluster
 #       is run, not only the last step of it. And:
+#       - GCP calls four workloads something other than their bundles
+#         (server-prod is server here). Each is drafted as its bundle with
+#         `--bundle`, the check joins by GCP's names, and everything
+#         lowered for kind is named after the bundle
 #       - a job that runs two containers is drafted from the one
 #         `--container` names, and that is the one that runs: its Job
 #         completes, and what it printed is the server's answer
@@ -157,11 +161,15 @@ if [ "$SCENARIO" = "drafted" ]; then
   # prints secrets. This fixture is a trimmed plan of public test images with
   # none in it, so it is read from a copy outside the repository, which is
   # what the refusal tells an operator to do.
-  # `batch` runs two containers, and nothing in a Cloud Run job says which is
-  # the job, so the operator names it (ADR-0074, amendment of 2026-12-03).
+  # `batch-prod` runs two containers, and nothing in a Cloud Run job says
+  # which is the job, so the operator names it (ADR-0074, amendment of
+  # 2026-12-03). GCP calls server, caller, probe and batch by other names, and
+  # the operator says which bundle each is (amendment of 2026-12-04): the draft
+  # writes GCP's name on the bundle's prod row, and kind's from the bundle.
   cp "$ROOT/$INPUT" "$WORK/plan.json"
   node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --draft --name drafted-kind \
-    --env prod --local "$ENV_NAME" --container batch=main > "$WORK/cluster.toml"
+    --env prod --local "$ENV_NAME" --container batch-prod=main \
+    --bundle server-prod=server --bundle caller-prod=caller --bundle probe-prod=probe --bundle batch-prod=batch > "$WORK/cluster.toml"
   cat "$WORK/cluster.toml"
 
   say "check the plan against what was drafted: GCP holds the same graph"
@@ -169,10 +177,11 @@ if [ "$SCENARIO" = "drafted" ]; then
   # as its own service account, and nothing in the plan opens the server to
   # everyone, so Cloud Run lets a caller invoke it only with the invoker role.
   # Every declared edge must then be evidenced in the plan twice: by what its
-  # source is started with, and by a grant to its source's own account. A finding of any kind --fail-on takes stops the run
-  # before anything is lowered for kind: a grant cluster.toml does not
-  # declare (as when batch is left undrafted), a public grant, or an edge
-  # nothing in the plan shows.
+  # source is started with, and by a grant to its source's own account. Each
+  # resource joins its bundle by the name the bundle's prod row gives. A
+  # finding of any kind --fail-on takes stops the run before anything is
+  # lowered for kind: a grant cluster.toml does not declare (as when batch is
+  # left undrafted), a public grant, or an edge nothing in the plan shows.
   node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on undeclared,contradicted,unknown \
     || fail "the plan does not check clean against the drafted cluster.toml: the report above says why"
 else

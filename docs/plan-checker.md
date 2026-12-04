@@ -110,10 +110,10 @@ and nothing is printed.
 
 ## When another environment names things differently
 
-A draft names each bundle after the workload in the plan it was drafted from.
-Another environment of the same system may call that workload something else,
-and a name matches only exactly, so say what it is called there, on that
-environment's placement row:
+A draft names each bundle after the workload in the plan it was drafted from,
+unless told otherwise (below). Another environment of the same system may
+call that workload something else, and a name matches only exactly, so say
+what it is called there, on that environment's placement row:
 
 ```toml
 [[bundles]]
@@ -138,6 +138,25 @@ the bundle `orders` and speaks of `orders`. A bundle placed in the
 environment that no resource is named for is reported `unknown`, with the
 name it was looked for by. An environment `cluster.toml` places nothing in is
 reported unchecked. So a check in which nothing joined is never clean.
+
+When the plan you draft from is the one that names things differently, say
+what each of its workloads is drafted as. The bundle takes that name, and the
+plan's name is written as `name` on the bundle's row for that environment:
+
+```sh
+node cloister.mjs inspect --terraform prod.json --draft --env prod --local dev --bundle orders-api-prod=orders
+```
+
+The draft then checks clean against `prod.json`, matched by
+`orders-api-prod`, and `cluster lower --env dev` writes `orders.yaml`, whose
+objects are named `orders`. Nothing derives one name from another: name each
+one that differs. A `--bundle` that names a workload the plan does not draft,
+a name that is not a DNS label, or a name another workload is drafted as is
+refused, and nothing is printed.
+
+The names differ; what each workload runs does not. That is the bundle,
+declared once and lowered for each placement. Holding the plan's image,
+arguments and env to it is next (ADR-0074 §4, amendment of 2026-12-04).
 
 ## Kinds cloister does not ship
 

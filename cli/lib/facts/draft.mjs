@@ -34,25 +34,29 @@ import { dnsLabelProblem } from "../cluster/connections.mjs";
 import { sectionsOf } from "./report.mjs";
 
 /**
- * The operator named a container (`--container`) that cannot be used: a
- * workload these inputs do not draft, a container it does not run, or one
- * the inputs say it is not. Refused, never ignored. The CLI exits 2: it was
- * called wrongly.
+ * The operator named something the draft cannot use: a container
+ * (`--container`) a workload does not run or the inputs say it is not, a
+ * bundle name (`--bundle`) that is not a DNS label or that another workload
+ * is drafted as, or a workload these inputs do not draft. Refused, never
+ * ignored. The CLI exits 2: it was called wrongly.
  */
-export class ContainerChoiceError extends Error {}
+export class DraftChoiceError extends Error {}
 
 /**
  * @param {{facts: Array, skipped: Record<string, number>, kind: string|null}} imported
- * @param {{env: string, name?: string, local?: string, localKind?: string, containers?: Map<string, string>}} options `env` names
+ * @param {{env: string, name?: string, local?: string, localKind?: string, containers?: Map<string, string>, bundles?: Map<string, string>}} options `env` names
  *   the environment the inputs describe. `local` names a second environment:
  *   each bundle also gets a placement there (`localKind`: "kubernetes", the
  *   default, or "knative"), with a manifest path that `cloister cluster lower`
  *   writes, and each connection a target there. `containers` names, by
  *   workload, the container its bundle is drafted from, where the inputs do
- *   not say (ADR-0074, amendment of 2026-12-03).
+ *   not say (ADR-0074, amendment of 2026-12-03). `bundles` names, by
+ *   workload, the bundle it is drafted as, where that is not the workload's
+ *   own name. The workload's name is then what the bundle is called in `env`,
+ *   written as `name` on that placement row (amendment of 2026-12-04).
  * @returns {{toml: string, bundles: number, connections: number, notes: string[]}}
  */
-export function draftCluster(imported, { env, name = "drafted", local, localKind = "kubernetes", containers: chosen = new Map() }) {
+export function draftCluster(imported, { env, name = "drafted", local, localKind = "kubernetes", containers: chosen = new Map(), bundles: given = new Map() }) {
   if (!["kubernetes", "knative"].includes(localKind)) throw new Error(`--local-kind "${localKind}" is not one of kubernetes, knative`);
   if (local !== undefined && local === env) throw new Error(`--local and --env are both "${env}"; a second placement needs a second environment`);
   const notes = [];
@@ -65,19 +69,21 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   const byName = new Map();
   for (const w of workloads) byName.set(w.name, [...(byName.get(w.name) ?? []), w]);
   const drafted = new Map();
-  // Why a workload is not drafted, for a --container that names it, and why
-  // a --container cannot be used, by the workload it names.
+  // Why a workload is not drafted, for a --container or --bundle that names
+  // it, and why each of those cannot be used, by the workload it names.
   const left = new Map();
-  const refused = new Map();
+  const refusedContainer = new Map();
+  const refusedBundle = new Map();
   for (const [workloadName, same] of byName) {
     if (same.length > 1) {
       left.set(workloadName, `"${workloadName}" is the name of ${same.length} workloads (${same.map((w) => w.section).join(", ")}); none is drafted, because a bundle name must mean one thing`);
       notes.push(left.get(workloadName));
       continue;
     }
-    const problem = dnsLabelProblem(workloadName);
+    // A name the operator gives is checked with the other --bundle refusals.
+    const problem = given.has(workloadName) ? null : dnsLabelProblem(workloadName);
     if (problem) {
-      left.set(workloadName, `"${workloadName}" (${same[0].section}) is not drafted: a bundle name must be a DNS label, and it ${problem}`);
+      left.set(workloadName, `"${workloadName}" (${same[0].section}) is not drafted: a bundle name must be a DNS label, and it ${problem}. Name its bundle with --bundle ${workloadName}=<name>`);
       notes.push(left.get(workloadName));
       continue;
     }
@@ -86,42 +92,71 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // bundle unless the operator names one, and two are never merged into one.
     const { containers, container, containerRefused } = same[0].bundle;
     if (containerRefused) {
-      refused.set(workloadName, containerRefused);
+      refusedContainer.set(workloadName, containerRefused);
       continue;
     }
     if (container === null && containers.length > 1) {
-      notes.push(
+      left.set(
+        workloadName,
         `"${workloadName}" (${same[0].section}) is not drafted: it runs ${containers.length} containers (${containers.map((c) => `"${c}"`).join(", ")}), ` +
           `and these inputs do not say which is its main one. A bundle is one container: name it with --container ${workloadName}=<container>`,
       );
+      notes.push(left.get(workloadName));
       continue;
     }
     drafted.set(workloadName, same[0]);
   }
   for (const workloadName of chosen.keys()) {
-    if (drafted.has(workloadName) || refused.has(workloadName)) continue;
-    refused.set(workloadName, left.get(workloadName) ?? `these inputs have no workload "${workloadName}"`);
+    if (drafted.has(workloadName) || refusedContainer.has(workloadName)) continue;
+    refusedContainer.set(workloadName, left.get(workloadName) ?? `these inputs have no workload "${workloadName}"`);
   }
-  if (refused.size) {
-    // In the order the operator gave them.
-    const why = [...chosen].filter(([workloadName]) => refused.has(workloadName));
-    throw new ContainerChoiceError(why.map(([workloadName, container]) => `--container ${workloadName}=${container}: ${refused.get(workloadName)}`).join("; "));
+  // The bundle a workload is drafted as: the name the operator gave, or its own.
+  const nameOf = (workloadName) => given.get(workloadName) ?? workloadName;
+  const draftedAs = new Map();
+  for (const workloadName of drafted.keys()) draftedAs.set(nameOf(workloadName), [...(draftedAs.get(nameOf(workloadName)) ?? []), workloadName]);
+  for (const [workloadName, bundleName] of given) {
+    const problem = dnsLabelProblem(bundleName);
+    if (problem) {
+      refusedBundle.set(workloadName, `a bundle name must be a DNS label, and "${bundleName}" ${problem}`);
+      continue;
+    }
+    // Refused for its container, and said there.
+    if (refusedContainer.has(workloadName)) continue;
+    if (!drafted.has(workloadName)) {
+      refusedBundle.set(workloadName, left.get(workloadName) ?? `these inputs have no workload "${workloadName}"`);
+      continue;
+    }
+    // A bundle name means one thing (ADR-0074 §4).
+    const also = draftedAs.get(bundleName).filter((other) => other !== workloadName);
+    if (also.length) {
+      refusedBundle.set(workloadName, `"${bundleName}" is also what ${also.map((other) => `"${other}"`).join(", ")} ${also.length === 1 ? "is" : "are"} drafted as; a bundle name must mean one thing`);
+    }
   }
+  // Every refusal at once, flag by flag, each in the order the operator gave them.
+  const refusals = [
+    ...[...chosen].filter(([workloadName]) => refusedContainer.has(workloadName)).map(([workloadName, container]) => `--container ${workloadName}=${container}: ${refusedContainer.get(workloadName)}`),
+    ...[...given].filter(([workloadName]) => refusedBundle.has(workloadName)).map(([workloadName, bundleName]) => `--bundle ${workloadName}=${bundleName}: ${refusedBundle.get(workloadName)}`),
+  ];
+  if (refusals.length) throw new DraftChoiceError(refusals.join("; "));
+  // What the draft calls a workload these inputs name: its bundle's name when
+  // it is drafted, and its own otherwise.
+  const called = (workloadName) => (drafted.has(workloadName) ? nameOf(workloadName) : workloadName);
 
   const bundles = [];
   for (const w of drafted.values()) {
     const { run } = w.bundle;
-    const bundle = { name: w.name, kind: "external", tier: "cluster" };
+    const bundleName = nameOf(w.name);
+    const bundle = { name: bundleName, kind: "external", tier: "cluster" };
     const beside = w.bundle.containers.filter((c) => c !== w.bundle.container);
     if (w.bundle.containers.length > 1) {
       notes.push(
-        `"${w.name}": drafted from its container "${w.bundle.container}", ${w.bundle.containerNamed ? "named by --container, not read" : "the one that serves"}. ` +
+        `"${bundleName}": drafted from its container "${w.bundle.container}", ${w.bundle.containerNamed ? "named by --container, not read" : "the one that serves"}. ` +
           `${beside.map((c) => `"${c}"`).join(", ")} ${beside.length === 1 ? "runs" : "run"} beside it and ${beside.length === 1 ? "is" : "are"} not drafted: a bundle is one container`,
       );
     }
     const external = {};
     if (w.bundle.image) external.image = w.bundle.image;
-    else notes.push(`"${w.name}": no image was read; add [bundles.external] image by hand`);
+    else notes.push(`"${bundleName}": no image was read; add [bundles.external] image by hand`);
     // The first word of a command is the binary; the rest are its arguments.
     if (run.command.length) external.entryPoint = run.command[0];
     const args = [...run.command.slice(1), ...run.args];
@@ -133,40 +168,42 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // What the inputs say about reaching it from outside decides `expose`.
     const exposed = w.bundle.exposure?.expose ?? "";
     if (w.bundle.portsWithheld) {
-      notes.push(`"${w.name}": a port it declares is marked sensitive and was not read; no port is assumed in its place`);
+      notes.push(`"${bundleName}": a port it declares is marked sensitive and was not read; no port is assumed in its place`);
     }
     for (const p of w.bundle.ports) {
       if (p.nameWithheld) {
-        notes.push(`"${w.name}": port ${p.port}'s name, which says how it is served, is marked sensitive and was not read; it is not drafted`);
+        notes.push(`"${bundleName}": port ${p.port}'s name, which says how it is served, is marked sensitive and was not read; it is not drafted`);
         continue;
       }
       if (p.appProtocol === "") {
-        notes.push(`"${w.name}": port ${p.port} is served as "${p.name}", which has no appProtocol here; it is not drafted`);
+        notes.push(`"${bundleName}": port ${p.port} is served as "${p.name}", which has no appProtocol here; it is not drafted`);
         continue;
       }
       if (ports.some((q) => q.name === p.name || q.port === p.port)) {
-        notes.push(`"${w.name}": port ${p.port} ("${p.name}") repeats a name or number already drafted; it is not drafted`);
+        notes.push(`"${bundleName}": port ${p.port} ("${p.name}") repeats a name or number already drafted; it is not drafted`);
         continue;
       }
-      if (p.byConvention) notes.push(`"${w.name}": port ${p.port} is named "${p.name}", and its protocol (${p.appProtocol}) is taken from that name. A port name is free text here, so check it`);
-      if (p.assumed) notes.push(`"${w.name}": declares no port; ${p.port} ("${p.name}") is this provider's default and was assumed, not read`);
+      if (p.byConvention) notes.push(`"${bundleName}": port ${p.port} is named "${p.name}", and its protocol (${p.appProtocol}) is taken from that name. A port name is free text here, so check it`);
+      if (p.assumed) notes.push(`"${bundleName}": declares no port; ${p.port} ("${p.name}") is this provider's default and was assumed, not read`);
       ports.push({ name: p.name, port: p.port, appProtocol: p.appProtocol, expose: exposed === "edge" ? "edge" : "cluster" });
     }
     if (ports.length) bundle.ports = ports;
     if (ports.length && w.bundle.exposure) {
       const { attr, setting, why } = w.bundle.exposure;
       if (exposed === "edge") {
-        notes.push(`"${w.name}": its ${attr} is ${setting}, so it can be reached from outside and is drafted expose = "edge". If that is not intended, fix the deployment${local ? `. For "${local}" it is drafted expose = "cluster": internal there` : ""}`);
+        notes.push(`"${bundleName}": its ${attr} is ${setting}, so it can be reached from outside and is drafted expose = "edge". If that is not intended, fix the deployment${local ? `. For "${local}" it is drafted expose = "cluster": internal there` : ""}`);
       } else if (exposed === "") {
         const said = setting === "" ? `these inputs do not state its ${attr}` : why ? `its ${attr} is ${setting}: ${why}` : `its ${attr} is ${setting}, which the mapping does not sort`;
-        notes.push(`"${w.name}": ${said}, so whether it can be reached from outside is unknown. It is drafted expose = "cluster": check it`);
+        notes.push(`"${bundleName}": ${said}, so whether it can be reached from outside is unknown. It is drafted expose = "cluster": check it`);
       }
     }
-    bundle.placements = [{ env, kind: w.bundle.placement }];
+    // Where it is called something else, the placement row says so, and the
+    // join is by that name there (ADR-0074 §4).
+    bundle.placements = [{ env, kind: w.bundle.placement, ...(bundleName !== w.name ? { name: w.name } : {}) }];
     if (local) {
       // A job is not a Knative Service: it is a Kubernetes Job wherever it runs.
       const kind = w.bundle.runs === "job" ? "kubernetes" : localKind;
-      const row = { env: local, kind, manifest: `${w.name}.yaml` };
+      const row = { env: local, kind, manifest: `${bundleName}.yaml` };
       // What differs in the second placement, per port. A Knative Service is
       // dialled on 80 whatever its container listens on. And a service that
       // can be reached from outside where the inputs describe it is internal
@@ -180,14 +217,14 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         .filter((r) => Object.keys(r).length > 1);
       if (rows.length) row.ports = rows;
       bundle.placements.push(row);
-      if (kind !== localKind) notes.push(`"${w.name}": runs to completion, so it is placed "kubernetes" for "${local}", not "${localKind}"`);
+      if (kind !== localKind) notes.push(`"${bundleName}": runs to completion, so it is placed "kubernetes" for "${local}", not "${localKind}"`);
     }
     // Env rows are read from the configuration when there is one (a plan). A
     // state document has none, and its planned env may be withheld. Rows read
     // from the values (an object held whole) miss whatever is withheld.
     if ((run.env === null || run.envFromValues) && w.withheld.length) {
       const one = w.withheld.length === 1;
-      notes.push(`"${w.name}": its ${w.withheld.join(" and ")} ${one ? "is" : "are"} marked sensitive and ${one ? "was" : "were"} not read; an edge that is only in ${one ? "it" : "them"} is missing below`);
+      notes.push(`"${bundleName}": its ${w.withheld.join(" and ")} ${one ? "is" : "are"} marked sensitive and ${one ? "was" : "were"} not read; an edge that is only in ${one ? "it" : "them"} is missing below`);
     }
     bundles.push(bundle);
   }
@@ -197,52 +234,54 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
   for (const w of drafted.values()) {
     for (const dial of w.dials) {
       const how = dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`;
-      const edge = `${w.name} → ${dial.to} (${how})`;
+      // A target is called what the draft calls it: its bundle name, when it is drafted.
+      const edge = `${nameOf(w.name)} → ${called(dial.to)} (${how})`;
       const target = drafted.get(dial.to);
       if (!target || target.section !== dial.section) {
         notes.push(`${edge} is not drafted: "${dial.to}" (${dial.section}) is not a drafted bundle, and a connection's target must be one`);
         continue;
       }
-      const port = bundleNamed(target.name).ports?.[0];
+      const port = bundleNamed(nameOf(target.name)).ports?.[0];
       if (!port) {
-        notes.push(`${edge} is not drafted: "${dial.to}" has no drafted port for it to reach`);
+        notes.push(`${edge} is not drafted: "${called(dial.to)}" has no drafted port for it to reach`);
         continue;
       }
       connections.push({
-        from: w.name,
-        name: dial.to,
+        from: nameOf(w.name),
+        name: nameOf(dial.to),
         appProtocol: port.appProtocol,
-        targets: [{ env, bundle: dial.to, port: port.name }, ...(local ? [{ env: local, bundle: dial.to, port: port.name }] : [])],
+        targets: [{ env, bundle: nameOf(dial.to), port: port.name }, ...(local ? [{ env: local, bundle: nameOf(dial.to), port: port.name }] : [])],
       });
     }
   }
 
   // Env, once the connections exist: an address is drafted as a binding to one.
   for (const w of drafted.values()) {
+    const bundleName = nameOf(w.name);
     const rows = [];
     for (const entry of w.bundle.run.env ?? []) {
       if (entry.kind === "constant") {
         rows.push({ name: entry.name, value: entry.value });
       } else if (entry.kind === "workload") {
-        if (connections.some((c) => c.from === w.name && c.name === entry.to)) {
+        if (connections.some((c) => c.from === bundleName && c.name === called(entry.to))) {
           // A literal address shows what follows it. One taken from another
           // resource does not: the configuration records the reference, and
           // anything appended to it is not in the row.
           const known = typeof entry.path === "string";
-          rows.push({ name: entry.name, connection: entry.to, ...(known && entry.path !== "" ? { path: entry.path } : {}) });
-          if (!known) notes.push(`"${w.name}": env ${entry.name} is the address of "${entry.to}". If the inputs append a path to it, add \`path = "..."\` to that row`);
+          rows.push({ name: entry.name, connection: called(entry.to), ...(known && entry.path !== "" ? { path: entry.path } : {}) });
+          if (!known) notes.push(`"${bundleName}": env ${entry.name} is the address of "${called(entry.to)}". If the inputs append a path to it, add \`path = "..."\` to that row`);
         } else {
-          notes.push(`"${w.name}": env ${entry.name} is not drafted: it is the address of "${entry.to}" (${entry.section}), which has no drafted connection to bind it to`);
+          notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is the address of "${called(entry.to)}" (${entry.section}), which has no drafted connection to bind it to`);
         }
       } else if (entry.kind === "secret") {
         rows.push({ name: entry.name, secret: entry.secret, ...(entry.version ? { secretKey: entry.version } : {}) });
       } else if (entry.inObject) {
-        notes.push(`"${w.name}": env ${entry.name} is not drafted: its value is written in an object that takes values from ${entry.from.length ? entry.from.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`);
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: its value is written in an object that takes values from ${entry.from.length ? entry.from.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`);
       } else {
-        notes.push(`"${w.name}": env ${entry.name} is not drafted: it is taken from ${entry.from.length ? entry.from.join(", ") : "something the configuration does not name"}, which these inputs do not resolve`);
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: it is taken from ${entry.from.length ? entry.from.join(", ") : "something the configuration does not name"}, which these inputs do not resolve`);
       }
     }
-    if (rows.length) bundleNamed(w.name).external.env = rows;
+    if (rows.length) bundleNamed(bundleName).external.env = rows;
   }
 
   for (const [type, count] of Object.entries(imported.skipped ?? {}).sort(([a], [b]) => a.localeCompare(b))) {

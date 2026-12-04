@@ -21,9 +21,18 @@ provider "google" {
 # The service accounts are named here, not made, as they are when another
 # module makes them. One made in this module has the same email in the
 # rendered plan: the provider knows it before apply.
+#
+# Here a workload is called what GCP calls it, and on the kind cluster what
+# its bundle is called: server-prod here is server there, and so are caller,
+# probe and batch. stranger has one name in both. Nothing derives one name
+# from the other. The draft is told each one that differs
+# (`--bundle server-prod=server`) and writes the name used here as `name` on
+# the bundle's prod placement row, which the check joins by. What each
+# workload runs is the same in both places: one declaration, checked here and
+# lowered for kind.
 
 resource "google_cloud_run_v2_service" "server" {
-  name     = "server"
+  name     = "server-prod"
   location = "us-central1"
   ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   template {
@@ -41,7 +50,7 @@ resource "google_cloud_run_v2_service" "server" {
 }
 
 resource "google_cloud_run_v2_service" "caller" {
-  name     = "caller"
+  name     = "caller-prod"
   location = "us-central1"
   ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   template {
@@ -77,7 +86,7 @@ resource "google_cloud_run_v2_service" "stranger" {
 }
 
 resource "google_cloud_run_v2_job" "probe" {
-  name     = "probe"
+  name     = "probe-prod"
   location = "us-central1"
   template {
     template {
@@ -101,7 +110,7 @@ resource "google_cloud_run_v2_job" "probe" {
 # comes first and never exits. A bundle drafted from it would not be given the
 # server's address, and its Job would never complete.
 resource "google_cloud_run_v2_job" "batch" {
-  name     = "batch"
+  name     = "batch-prod"
   location = "us-central1"
   template {
     template {

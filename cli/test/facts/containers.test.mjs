@@ -18,7 +18,7 @@ import fc from "fast-check";
 import { main as inspectMain } from "../../commands/inspect.mjs";
 import { dnsLabelProblem } from "../../lib/cluster/connections.mjs";
 import { GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_OBJECT_SPECS, KUBERNETES_SPEC } from "../../lib/facts/cloudflare.mjs";
-import { ContainerChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
+import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
@@ -175,7 +175,7 @@ test("a --container that cannot be used is refused, never ignored, and every one
     try {
       draftCluster(importFacts(doc), { env: "prod", containers: new Map(Object.entries(containers)) });
     } catch (error) {
-      assert.ok(error instanceof ContainerChoiceError, error.stack);
+      assert.ok(error instanceof DraftChoiceError, error.stack);
       return error.message;
     }
     assert.fail(`drafted with ${JSON.stringify(containers)}`);
@@ -193,7 +193,7 @@ test("a --container that cannot be used is refused, never ignored, and every one
   // A workload that is not drafted for another reason is not drafted by naming its container.
   assert.equal(
     refused(cloudRunJob([TASK, SIDECAR], "Nightly_Job"), { Nightly_Job: "task" }),
-    `--container Nightly_Job=task: "Nightly_Job" (Cloud Run jobs) is not drafted: a bundle name must be a DNS label, and it ${dnsLabelProblem("Nightly_Job")}`,
+    `--container Nightly_Job=task: "Nightly_Job" (Cloud Run jobs) is not drafted: a bundle name must be a DNS label, and it ${dnsLabelProblem("Nightly_Job")}. Name its bundle with --bundle Nightly_Job=<name>`,
   );
 });
 
