@@ -243,7 +243,10 @@ is the bundle, declared once. Four decisions follow.
      either reading, `contradicted` only where they differ for every one, and
      `unknown` otherwise. A command of two words and no arguments is then not
      known to be a command of one and an argument; a bundle's `entryPoint` is
-     one word, so the draft writes it that way and says so.
+     one word, so the draft writes it that way and says so. On cloister's
+     side, every placement lowers a bundle's start the same way (`startOf`):
+     `entryPoint` replaces the image's entrypoint and its arguments, and
+     `args` follow it, or, with none, replace the image's arguments.
    - **`env`**, row by row, by name: the same text; the same secret, by name
      and by the key or version it reads; or, for a row bound to a
      connection, the whole address of the workload that connection's target

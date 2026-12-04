@@ -42,7 +42,7 @@ import { tsImport } from "tsx/esm/api";
 import { ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { STRENGTHS, envSource, tenantInstances } from "./connections.mjs";
+import { STRENGTHS, envSource, startOf, tenantInstances } from "./connections.mjs";
 import { workerConnections } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
@@ -455,9 +455,17 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
         `(for the gateway's image: serve --experimental /usr/share/cloister/dist/config.capnp) (ADR-0075 §14)`,
     );
   }
-  if (ext.args.length > 0) {
+  // What the bundle starts with, as every placement lowers it (`startOf`):
+  // its entryPoint is compose's `entrypoint`, which also drops the image's
+  // own command, and its args are compose's `command`.
+  const start = startOf(ext);
+  if (start.command.length > 0) {
+    lines.push(`    entrypoint:`);
+    for (const a of start.command) lines.push(`      - ${JSON.stringify(a)}`);
+  }
+  if (start.args.length > 0) {
     lines.push(`    command:`);
-    for (const a of [...ext.args, ...flags]) lines.push(`      - ${JSON.stringify(a)}`);
+    for (const a of [...start.args, ...flags]) lines.push(`      - ${JSON.stringify(a)}`);
   }
 
   // A container is on the networks of its own connections and no others.

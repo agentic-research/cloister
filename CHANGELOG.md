@@ -8,6 +8,21 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a bundle starts the same way in every placement (ADR-0074 §4)
+
+- Compose lowers a bundle's `entryPoint` as the service's `entrypoint`. It
+  wrote only `args`, as `command`, so the image's own entrypoint ran them,
+  while Kubernetes, Knative and the microVM plan started `entryPoint`. In
+  this repository that was mache, whose compose service now starts
+  `/usr/local/bin/mache`, as its microVM plan does.
+- `startOf` (connections.mjs) is the one definition of a bundle's start:
+  `entryPoint` replaces the image's entrypoint, and the image's own arguments
+  are then not passed; `args` follow it, or, with no `entryPoint`, replace
+  the image's arguments. Every placement and `inspect` read it, and the
+  schema's descriptions of `entryPoint` and `args` say so.
+- `cli/test/cluster/start.test.mjs` holds every placement to it, and every
+  compose service this repository ships.
+
 ### 2026-12 — what each workload runs is held to its bundle (ADR-0074 §4, decisions 3 and 4)
 
 - With `--env`, `inspect` compares the workload a bundle joins there with

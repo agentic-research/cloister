@@ -78,6 +78,8 @@ services:
       - "cloister.tier=cluster"
       - "cloister.description=ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7 — Code intelligence — symbol search, definitions, callgraph"
       - "cloister.colocated-inputs=mache"
+    entrypoint:
+      - "/usr/local/bin/mache"
     command:
       - "serve"
       - "--http"

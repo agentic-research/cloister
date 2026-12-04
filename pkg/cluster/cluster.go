@@ -321,11 +321,11 @@ type ExternalBundle struct {
 	IpcSocket string `json:"ipcSocket"`
 	// A TCP port the bundle also serves HTTP on. 0 means none.
 	HttpPort uint16 `json:"httpPort"`
-	// Command-line arguments, passed to the entry point exactly as written.
+	// Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments.
 	Args []string `json:"args"`
 	// Environment variables to set for the bundle. Stored in clear, so not for secrets.
 	Env []EnvVar `json:"env"`
-	// Absolute path of the binary inside the image. Required for a microvm bundle.
+	// The binary the bundle starts, in place of the image's entrypoint; the image's own arguments are then not passed. Absolute, and required, for a microvm bundle.
 	EntryPoint string `json:"entryPoint"`
 	// 'microvm' to run as a guest in a microVM, or 'process' for a bundle that is not yet a guest. 'process' needs executionModeRationale.
 	ExecutionMode string `json:"executionMode"`

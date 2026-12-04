@@ -519,11 +519,19 @@ export interface ExternalBundle {
    * cloister-router exposes /mcp on TCP). 0 = no TCP listener.
    */
   httpPort:  number;
-  /** Container entrypoint args spliced by the emitters. */
+  /**
+   * Arguments, as written: after `entryPoint`, or, with none, to the image's
+   * entrypoint in place of its own. Every placement lowers the start the
+   * same way (`startOf`, cli/lib/cluster/connections.mjs).
+   */
   args:      readonly string[];
   /** Container environment variables. */
   env:       readonly EnvVar[];
-  /** Absolute executable path inside the guest rootfs. */
+  /**
+   * The binary the bundle starts, in place of the image's entrypoint; the
+   * image's own arguments are then not passed. Absolute, and required, for a
+   * microvm bundle.
+   */
   entryPoint: string;
   /** Exact host-runtime backend: "microvm" or "process". */
   executionMode: string;

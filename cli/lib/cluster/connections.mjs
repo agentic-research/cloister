@@ -839,6 +839,20 @@ export const DEFAULT_SECRET_KEY = "latest";
  */
 export const secretKeyOf = (row) => (text(row?.secretKey) !== "" ? row.secretKey : DEFAULT_SECRET_KEY);
 
+/**
+ * What a bundle starts with, as every placement lowers it. `command` (its
+ * `entryPoint`) replaces the image's entrypoint, and the image's own
+ * arguments are then not passed; `args` follow it. With no command, `args`
+ * replace the image's own arguments, and with neither the image runs as it
+ * is. Compose writes the two as `entrypoint` and `command`, Kubernetes and
+ * Knative as `command` and `args`, and a microVM plan as its artifact's
+ * `entrypoint` and `args`. `inspect` reads a bundle's start here too.
+ */
+export const startOf = (external) => ({
+  command: text(external?.entryPoint) !== "" ? [external.entryPoint] : [],
+  args: [...(external?.args ?? [])],
+});
+
 /** Where an env row's value comes from: "value", "connection" or "secret". */
 export function envSource(row) {
   // A secret is where the value comes from, whatever else the row says about

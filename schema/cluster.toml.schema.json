@@ -583,7 +583,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Command-line arguments, passed to the entry point exactly as written."
+          "description": "Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments."
         },
         "env": {
           "type": "array",
@@ -594,7 +594,7 @@
         },
         "entryPoint": {
           "type": "string",
-          "description": "Absolute path of the binary inside the image. Required for a microvm bundle."
+          "description": "The binary the bundle starts, in place of the image's entrypoint; the image's own arguments are then not passed. Absolute, and required, for a microvm bundle."
         },
         "executionMode": {
           "type": "string",

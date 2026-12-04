@@ -469,17 +469,22 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, outside the
   # external clients). Bundles that are UDS-only set this to "" / 0.
   httpPort @2 :UInt16 $Traits.doc("A TCP port the bundle also serves HTTP on. 0 means none.");     # 0 = no TCP listener
 
-  # Container-startup command-line args. Emitters splice these into the
-  # entrypoint. Most bundles need at minimum the `--ipc-socket <path>`
-  # flag; declaring it here keeps the manifest self-describing.
-  args @3 :List(Text) $Traits.doc("Command-line arguments, passed to the entry point exactly as written.");
+  # Container-startup command-line args. Most bundles need at minimum the
+  # `--ipc-socket <path>` flag; declaring it here keeps the manifest
+  # self-describing. With entryPoint they follow it; without one they replace
+  # the image's own arguments, and the image's entrypoint runs them. Every
+  # placement lowers the two the same way (`startOf`,
+  # cli/lib/cluster/connections.mjs).
+  args @3 :List(Text) $Traits.doc("Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments.");
 
   # Environment variables to set inside the container. KV pairs.
   env @4 :List(EnvVar) $Traits.doc("Environment variables to set for the bundle. Stored in clear, so not for secrets.");
 
-  # Absolute binary path inside the guest rootfs. Host-runtime launch-plan
-  # emission refuses to guess this from a bundle name or mutable image tag.
-  entryPoint @5 :Text $Traits.doc("Absolute path of the binary inside the image. Required for a microvm bundle.");
+  # The binary the bundle starts, in place of the image's entrypoint; the
+  # image's own arguments are then not passed either, in any placement.
+  # Host-runtime launch-plan emission needs it absolute, and refuses to guess
+  # it from a bundle name or mutable image tag.
+  entryPoint @5 :Text $Traits.doc("The binary the bundle starts, in place of the image's entrypoint; the image's own arguments are then not passed. Absolute, and required, for a microvm bundle.");
 
   # Enforcement backend requested by the operator. Current values are
   # "microvm" and "process"; the host runtime selects exactly and never
