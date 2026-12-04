@@ -47,8 +47,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const DECLARED_ASYMMETRY = {
   MACHE_MCP:     "workerd service binding; the CF path reaches mache via MACHE_MCP_URL over HTTP",
   LSP_MCP:       "workerd service binding; the CF path reaches LLO's LSP via LLO_MCP_URL over HTTP",
-  ROSARY_MCP:    "workerd service binding; the CF path reaches rosary via ROSARY_MCP_URL over HTTP",
-  COMPANION_MCP: "workerd service binding; the CF path reaches the companion via COMPANION_URL over HTTP",
+  ROSARY_BUNDLE: "workerd service binding; the CF path reaches rosary via ROSARY_MCP_URL over HTTP",
+  COMPANION:     "workerd service binding; the CF path reaches the companion via COMPANION_URL (or a leylineNet backend's companionUrlBinding) over HTTP",
   KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
   // Inverse direction from the five above: CF-only, not workerd-only.
   NOTME_RECEIPTS: "wrangler-path-only: an RPC entrypoint binding (notme's ReceiptSigner, ADR-014). Same mechanism as NOTME_JWT below. `task dev` reaches it; `task serve:local` (raw workerd) falls back to RECEIPT_SIGNING_KEY, the Phase-1 env path",

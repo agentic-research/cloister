@@ -228,22 +228,31 @@ const cloisterWorker :Workerd.Worker = (
     # text var when both are set — config.capnp wins locally
     # (workerd-native shape), wrangler.toml's URL vars win on CF prod
     # (which can't declare external services). Per cloister-b65a20.
+    #
+    # One name per connection (ADR-0075 §13): a binding to a bundle has the
+    # name of cloister-router's env row bound to that connection in
+    # cluster.toml, which is the name the Worker reads. A binding to a peer
+    # that is not a bundle (the LLO daemon) has the name its input's
+    # `serviceBinding` declares. Inv 16 (lint/bundle-isolation.mjs) holds
+    # both, and holds every binding here to one service.
     ( name = "MACHE_MCP",
       service = "mache-mcp",
     ),
     ( name = "LSP_MCP",
       service = "llo-mcp",
     ),
-    ( name = "ROSARY_MCP",
+    ( name = "ROSARY_BUNDLE",
       service = "rosary-mcp",
     ),
-    ( name = "COMPANION_MCP",
+    ( name = "COMPANION",
       service = "companion-mcp",
     ),
     # Vault DO → leyline-sign-helper for keystore-backed KEK resolution
     # (ADR-0019 / threat-model §13.9.3, ADR-0039 Phase 1). Local-only;
     # env.KEK_HELPER is typed `Fetcher | undefined`, so CF prod (no
-    # binding, resolves KEK differently) is handled.
+    # binding, resolves KEK differently) is handled. It reaches the
+    # vault's key-encryption key, so cluster.toml lists it in
+    # cloister-router's holdsCredential (Inv 2, Inv 16).
     ( name = "KEK_HELPER",
       service = "kek-helper",
     ),

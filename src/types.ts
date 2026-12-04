@@ -150,6 +150,18 @@ export interface Env extends CoreEnv {
   /// cloister-companion endpoint (ADR-0005). Empty disables LeylineNet
   /// backends; `task companion:stub` provides a local-dev listener.
   COMPANION_URL?: string;
+  /// The gateway's connections, each by the one name cluster.toml's env row
+  /// on cloister-router gives it (ADR-0075 §13). Service bindings under
+  /// workerd (config.capnp); absent on the Cloudflare path, which reaches the
+  /// same peers through the URL vars above. See DECLARED_ASYMMETRY in
+  /// lint/binding-parity.mjs.
+  ///
+  /// Rosary: read by the `rosary` backend (its `serviceBinding`) and by the
+  /// bead-create orchestrator's rsry mode.
+  ROSARY_BUNDLE?: Fetcher;
+  /// The companion: read by the `udsForward` and `leylineNet` backends
+  /// (src/manifest/backends/companion.ts).
+  COMPANION?: Fetcher;
   /// Bead storage backend (cloister-decf0d / ADR-0033 D5 amendment).
   /// "do" (default) — Step 2 of the bead-create orchestrator writes to
   ///                  cloister's BeadStore DurableObject. The legacy path.

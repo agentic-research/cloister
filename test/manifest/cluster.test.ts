@@ -199,15 +199,17 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     expect(port?.socket).toBe("/run/cloister-uds/companion.sock");
   });
 
-  // The gateway is workerd and cannot open a Unix socket: the companion opens
-  // rosary's for it. That dial is an edge, so it is a connection, and the
-  // connection is what mounts rosary's socket directory into the companion's
-  // container (ADR-0075 §5, §11). Every other edge originates at the gateway.
+  // The companion dials rosary's unix socket. That dial is an edge, so it is a
+  // connection, and the connection is what mounts rosary's socket directory
+  // into the companion's container (ADR-0075 §5, §11). Every other edge
+  // originates at the gateway. (workerd can dial a unix socket as well,
+  // through an external service whose address is `unix:<path>`; ADR-0075 §13
+  // records it.)
   it("every connection originates at cloister-router, except the companion's dial of rosary", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.js");
     const edges = edgesOf(real).map(e => `${e.from} → ${e.to} as ${e.as}`).sort();
     expect(edges).toEqual([
-      "cloister-router → mache as MACHE_BUNDLE",
+      "cloister-router → mache as MACHE_MCP",
       "cloister-router → notme-identity as NOTME",
       "cloister-router → notme-proxy as COMPANION",
       "cloister-router → rosary as ROSARY_BUNDLE",

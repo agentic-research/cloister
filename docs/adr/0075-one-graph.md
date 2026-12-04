@@ -138,7 +138,10 @@ is what holds it. The emitter and the graph read one function
 **What §4.1 got wrong.** It said "mounted only into its two ends". The
 gateway is workerd and cannot open a Unix socket: the companion opens it on
 the gateway's behalf (ADR-0005, ADR-0051). The companion is therefore a
-caller of every socket the gateway uses, and that is an edge. It is now
+caller of every socket the gateway uses, and that is an edge. *§13 corrects
+the premise: workerd dials a unix socket through an external service whose
+address is `unix:<path>`. The companion opens whichever socket a request
+names, and that is still an edge.* It is now
 declared as one in this repository's `cluster.toml` (`notme-proxy → rosary`),
 which is what puts the directory in the companion's container. An edge the
 graph did not show was the reason one volume had to be everywhere.
@@ -337,7 +340,9 @@ under compose:
 | notme-identity | a network service, to a URL the Worker passes | depends on that URL, which nothing here sets for compose |
 
 The variables compose sets on the gateway from its wires (`MACHE_BUNDLE`,
-`COMPANION`) are read by nothing in the Worker. Which of these paths work can
+`COMPANION`) are read by nothing in the Worker. *§13 gives each connection
+the name the Worker reads, and binds it in `config.capnp`. workerd still
+reads its bindings from there, not compose's variables.* Which of these paths work can
 only be learned by starting the real images, which no check here does: they
 are not available to CI. Deciding the direction, addresses from the wires or
 one namespace for the gateway's backends, should follow that run, not
@@ -586,6 +591,121 @@ parser refuses a `[[wires]]` row or key, `cluster-to-toml` refuses a cluster
 that carries one, and so does `validateCluster`. The published cluster.toml
 schema no longer defines `wires`.
 
+### 13. Amendment (2026-12-04): one name per connection, bound
+
+§12 made the name a source reads a connection by the env row bound to it.
+Under workerd that name is a service binding on the source's Worker
+([ADR-0070](0070-placements-and-channel-strength.md) §4). For the gateway,
+three files stated the name and nothing compared them: the env row in
+`cluster.toml`, the binding in `config.capnp`, and what the Worker reads,
+which is an input's `serviceBinding` or a name in `src/`. They disagreed:
+
+| Connection | Env row | Bound in `config.capnp` | Read by the Worker |
+|---|---|---|---|
+| `mache-bundle` | `MACHE_BUNDLE` | `MACHE_MCP` | `MACHE_MCP` (input `mache`) |
+| `rosary-bundle` | `ROSARY_BUNDLE` | `ROSARY_MCP` | `ROSARY_BUNDLE` (input `rosary`, and the bead-create orchestrator's `rsry` mode) |
+| `companion` | `COMPANION` | `COMPANION_MCP` | neither: `udsForward` and `leylineNet` read only `COMPANION_URL` |
+| `notme` | `NOTME` | `NOTME` | `NOTME` |
+
+**What it did.** Under workerd the rosary backend found no `ROSARY_BUNDLE`
+binding and fell back to a `fetch()` of `ROSARY_MCP_URL`. A Worker's
+`fetch()` leaves through its `globalOutbound`, the `internet` service, which
+allows only public addresses, and workerd refused the loopback dial
+(`connect() blocked by restrictPeers()`). Rosary's tools were never listed.
+
+This was run by hand: the gateway built by `task build:local` and served by
+the pinned workerd (1.20260511.1) from the config that build emits, changed
+only to listen on `127.0.0.1`, to run in dev mode and to keep its storage in
+a scratch directory, with a stand-in for rosary at `127.0.0.1:8383`. Before
+this change, `tools/list` returned six tools and the stand-in received
+nothing. After it, `tools/list` returned seven, `rsry_bead_search` among
+them, and the stand-in received `initialize`, `notifications/initialized`
+and `tools/list`. The one CI job that runs the gateway with a backend behind
+it (`smoke-e2e`) starts it with `wrangler dev`, which reads `wrangler.toml`,
+not `config.capnp`.
+
+**The rule.** A Worker reads a connection by one name, and that name is
+bound:
+
+- An env row bound to a connection is a service binding of that name on the
+  source's Worker, to a service `config.capnp` declares.
+- A binding to a peer that is not a bundle has the name an input's
+  `serviceBinding` declares (the LLO daemon: `LSP_MCP`). A binding that
+  reaches credential material is listed in the bundle's `holdsCredential`
+  (`KEK_HELPER`).
+- A Worker binds an external service under one name.
+
+So each name moved to the one its reader uses. The mache env row is
+`MACHE_MCP`, in `cluster.toml` and three recipes. The rosary binding is
+`ROSARY_BUNDLE`, the companion's is `COMPANION`, and `KEK_HELPER` joins
+`cloister-router`'s `holdsCredential`. `udsForward` and `leylineNet` dial the
+`COMPANION` binding when the Worker has one, and the URL otherwise
+(`src/manifest/backends/companion.ts`). `COMPANION_URL` stays for the
+Cloudflare path, which declares no external service. `Env` declares
+`ROSARY_BUNDLE` and `COMPANION` as `Fetcher`s; the orchestrator read
+`ROSARY_BUNDLE` untyped.
+
+**The rail.** Inv 16 (`lint/bundle-isolation.mjs`) holds the rule for every
+Worker, the hypervisor tier included:
+
+- (a) each env row of the Worker's bundle bound to a connection is a service
+  binding of that name, to a declared service;
+- (b) each service binding to an `external` or `network` service is named in
+  `cluster.toml`: by such an env row, by an input's `serviceBinding`, or in
+  the bundle's `holdsCredential`;
+- (c) no two bindings on a Worker reach one `external` service;
+- (d) each input's `serviceBinding` is bound, on some Worker, to an
+  `external` service.
+
+(b) narrows Inv 4's carve-out, which granted a binding to an external service
+on `config.capnp`'s word alone. That is how `ROSARY_MCP` and `COMPANION_MCP`
+sat bound and read by nothing. On the tree before this change the rail
+reports seven violations: three unbound env rows, three bindings named
+nowhere, and the rosary input's unbound `serviceBinding`. Its tests run it on
+the shipped tree and require that it checked at least one name of each kind.
+
+**Names, not addresses.** Inv 16 does not check that a binding reaches its
+connection's target, and today several do not:
+
+- `config.capnp` gives rosary and the companion loopback TCP addresses
+  (`8383`, `8385`). Under compose each is a container of its own serving a
+  unix socket (§8's open row).
+- `NOTME` is bound to `notme-bot`, a network service allowed public
+  addresses, not to `notme-identity`'s port.
+- Compose hands the gateway each connection's address in a variable named
+  for the env row (`MACHE_MCP=http://127.0.0.1:7532`,
+  `ROSARY_BUNDLE=/run/cloister-uds/rosary/rosary.sock`). workerd reads none
+  of them: its bindings come from `config.capnp`.
+- The root gateway's `companion` connection is read by nothing: its manifest
+  declares no `udsForward` or `leylineNet` backend (the `agent-cluster`
+  recipe's does). So nothing asks the companion to dial rosary's socket,
+  which the `notme-proxy → rosary` connection mounts into it for (§5).
+
+Lowering the gateway's connections to its bindings, names and addresses
+together, is what ADR-0070 §4 says a workerd placement does with an edge, and
+it is the next change. That change can reach a socket port either way:
+**workerd dials a unix socket** through an external service whose address is
+`unix:<path>`. The run above, repeated with the stand-in listening on a unix
+socket and `rosary-mcp`'s address set to `unix:<path>`, listed
+`rsry_bead_search`, and the stand-in received the same three requests. A
+binding reaches the one socket `config.capnp` declares for it; what the
+companion adds is one binding that reaches whichever socket a request names
+(`udsForward` sends `X-Cloister-Socket-Path`). Whether the gateway dials a
+socket port itself or through the companion, the seam ADR-0005 chose, is
+that change's decision, made from the corrected premise. The premise that
+workerd cannot reach a unix socket is stated in §5, ADR-0005, ADR-0051,
+ADR-0076, `docs/reference/backend-kinds.md`,
+`src/manifest/backends/README.md`, the `udsForward` backend's header and
+`dev/e2e-smoke.sh`, and ADR-0033 describes the gateway's rosary connection
+as passing through the companion. That change corrects each with the reach
+it chooses. (Passages that say a Worker's JavaScript cannot open a socket are
+about the JavaScript API, which this run did not test.)
+
+**Not checked.** The rail reads this repository's cluster and its
+`config.capnp`. A recipe ships no `config.capnp`, so nothing checks a
+recipe's names: `multi-tenant-smoke`'s `T_ALICE` and `T_BOB`, which its
+`tenantDispatch` rows read, are bound to connections and to no binding.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -608,7 +728,9 @@ schema no longer defines `wires`.
 | Holding a wire to an HTTP target under compose | implemented (§6), checked against running containers in CI |
 | Holding this repository's own two HTTP wires | not done: mache joins the gateway's namespace because the gateway's image dials it at loopback (§8) |
 | Joining a network namespace, declared | implemented (§8), with a rail against `config.capnp` |
-| How the gateway finds its other backends under compose | not settled: needs a run of the real images (§8) |
+| How the gateway finds its other backends under compose | not settled: needs a run of the real images (§8). The names agree since §13; the addresses do not |
+| One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
+| The gateway's bindings lowered from its connections | not done: `config.capnp` is written by hand, and its addresses for rosary, the companion and notme are not their connections' targets (§13) |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |

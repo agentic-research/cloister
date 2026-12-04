@@ -93,7 +93,7 @@ The `lint` is the inner-loop gate. Run it before every commit.
 
 ### Substrate-property lint invariants (lint:bundle-isolation)
 
-`lint/bundle-isolation.mjs` runs fifteen invariants per `task lint`:
+`lint/bundle-isolation.mjs` runs sixteen invariants per `task lint`:
 
 | Inv | What | ADR |
 |---|---|---|
@@ -112,6 +112,7 @@ The `lint` is the inner-loop gate. Run it before every commit.
 | 13 | Every external bundle declares an `executionMode` the host runtime implements (`microvm` \| `process`), and `process` — a bundle not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
 | 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
+| 16 | One name per connection, bound: an env row bound to a connection is a service binding of that name on its bundle's Worker; every binding to an `external` or `network` service is named in cluster.toml (a connected env row, an input's `serviceBinding`, or `holdsCredential`); an external service is bound under one name; every input's `serviceBinding` is bound | ADR-0075 §13 |
 
 Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 

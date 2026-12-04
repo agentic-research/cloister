@@ -48,7 +48,7 @@ stateless per request; no `Mcp-Session-Id` lifecycle.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `ROSARY_BUNDLE` | service binding to the `rosary` bundle | [`cluster.toml`](../../cluster.toml): the gateway's env row, bound to connection `rosary-bundle`, which compose sets to the socket's path | Production path — workerd `Fetcher` to the rosary bundle's `mcp --ipc-socket /run/cloister-uds/rosary/rosary.sock` endpoint via the notme-proxy UDS forwarder |
+| `ROSARY_BUNDLE` | service binding | [`config.capnp`](../../config.capnp) binds it to the external service `rosary-mcp` (`127.0.0.1:8383`). [`cluster.toml`](../../cluster.toml) names it: the gateway's env row, bound to connection `rosary-bundle` | The workerd path. Under compose rosary serves `/run/cloister-uds/rosary/rosary.sock`, not that address, and the binding is not yet lowered from the connection ([ADR-0075 §13](../adr/0075-one-graph.md)) |
 | `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Local-dev fallback for `wrangler dev` (no compose, no UDS forwarder) |
 
 Per [CLAUDE.md](../../CLAUDE.md): "config.capnp wins locally

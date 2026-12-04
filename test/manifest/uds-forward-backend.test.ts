@@ -15,7 +15,8 @@ import { decodeToolCall } from "../../src/wire/tool-call.js";
  * of its default leyline-net path.
  *
  * These tests inject a fake fetcher and assert:
- *   - the request goes to env.COMPANION_URL,
+ *   - the request goes to the COMPANION service binding when the Worker has
+ *     one (ADR-0075 §13), and to env.COMPANION_URL otherwise,
  *   - the headers signal `uds` transport + the socket path verbatim,
  *   - the body is a parseable capnp ToolCall,
  *   - successful capnp ToolResult round-trips back to the caller,
@@ -67,13 +68,38 @@ function captureFetch(
 // ── Configuration / wiring ────────────────────────────────────────────────
 
 describe("UdsForwardToolBackend — configuration", () => {
-  it("throws -32603 when COMPANION_URL is unset", async () => {
+  it("throws -32603 naming both ways to reach the companion when neither is configured", async () => {
     const b = new UdsForwardToolBackend(BASE_SPEC, "mache_");
     await expect(b.invoke("mache_overview", {}, {} as Env)).rejects.toMatchObject({
       name: "JsonRpcInvocationError",
       code: -32603,
-      message: expect.stringContaining("COMPANION_URL"),
+      message: expect.stringContaining("neither the COMPANION binding nor COMPANION_URL is configured"),
     });
+  });
+
+  // Under workerd the gateway's Worker reaches the companion through its
+  // COMPANION service binding: a fetch() of the URL from inside the Worker
+  // goes out through its `internet` service, which refuses loopback
+  // (ADR-0075 §13). The binding wins even when the URL is also set.
+  it("POSTs through the COMPANION service binding when the Worker has one, not COMPANION_URL", async () => {
+    const okResult = encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false });
+    const seen: Request[] = [];
+    const env = {
+      COMPANION: { fetch: async (req: Request) => { seen.push(req); return new Response(bin(okResult), { status: 200 }); } },
+      COMPANION_URL: "http://127.0.0.1:8385/mcp",
+    } as unknown as Env;
+    const unused: typeof fetch = async () => { throw new Error("fetched COMPANION_URL although the COMPANION binding is set"); };
+    const b = new UdsForwardToolBackend(BASE_SPEC, "mache_", unused);
+    await b.invoke("mache_search", { query: "foo" }, env);
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].method).toBe("POST");
+    expect(seen[0].headers.get("X-Cloister-Transport")).toBe("uds");
+    expect(seen[0].headers.get("X-Cloister-Socket-Path")).toBe("/run/cloister-uds/mache.sock");
+    const tc = decodeToolCall(new Uint8Array(await seen[0].arrayBuffer()));
+    expect(tc.upstreamId).toBe("mache");
+    expect(tc.toolName).toBe("mache_search");
+    expect(new TextDecoder().decode(tc.argumentsJson)).toBe('{"query":"foo"}');
   });
 
   it("advertises tools and matches handlesPrefix", () => {

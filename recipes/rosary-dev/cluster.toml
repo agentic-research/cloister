@@ -17,7 +17,7 @@ image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/router.sock"
 
 [[bundles.external.env]]
-name = "MACHE_BUNDLE"
+name = "MACHE_MCP"
 connection = "mache-bundle"
 
 [[bundles.external.env]]

@@ -205,7 +205,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       provides: [],
       requires: [],
       urlBinding: "",
-      serviceBinding: "",
+      serviceBinding: i.serviceBinding ?? "",
       tenancy: {
         mode: i.mode ?? "",
         workerdId: i.workerdId ?? "",
@@ -699,11 +699,15 @@ test("Inv 4 — cluster-tier worker with external-server-backed binding passes (
   // The cloister-b65a20 carve-out: a service binding whose target has an
   // `external = (...)` entry in config.capnp is legitimate — it
   // terminates at a workerd-declared address inside the same bundle,
-  // not at another bundle, so no connection is required.
+  // not at another bundle, so no connection is required. cluster.toml
+  // still names it (Inv 16 (b)): a peer that is not a bundle is named by
+  // an input's serviceBinding, as this repository's [inputs.mache] names
+  // MACHE_MCP. The same Worker with no such input is the Inv 16 (b) case.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "tool-w", tier: "cluster", workerdServiceName: "tool-w" }],
       connections: [],
+      inputs: [{ name: "mache", workerdId: "tool-w", serviceBinding: "MACHE_MCP" }],
     }),
     configCapnp: configCapnp({
       workers: [{
@@ -744,10 +748,12 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor service binding without a conne
       connections: [], // router-a → router-b binding declared in config, and no connection
     }),
     configCapnp: configCapnp({
-      workers: [{
-        name: "router-a",
-        bindings: [{ name: "PEER_HYPER", service: "router-b" }],
-      }],
+      // router-b is declared, so the binding names a service workerd can
+      // start with (Inv 16 (a)); the only gap is the missing connection.
+      workers: [
+        { name: "router-a", bindings: [{ name: "PEER_HYPER", service: "router-b" }] },
+        { name: "router-b", bindings: [] },
+      ],
     }),
   });
   try {
@@ -781,10 +787,12 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor with a matching connection pass
       connections: [{ from: "router-a", to: "router-b", binding: "PEER_HYPER" }],
     }),
     configCapnp: configCapnp({
-      workers: [{
-        name: "router-a",
-        bindings: [{ name: "PEER_HYPER", service: "router-b" }],
-      }],
+      // The binding names a declared service: workerd refuses a binding to a
+      // service its config does not declare (Inv 16 (a)).
+      workers: [
+        { name: "router-a", bindings: [{ name: "PEER_HYPER", service: "router-b" }] },
+        { name: "router-b", bindings: [] },
+      ],
     }),
   });
   try {
@@ -1302,7 +1310,7 @@ test("Inv 7 — tenantDispatch row with matching input.tenancy.workerdId is acce
     }),
     configCapnp: configCapnp({
       workers: [
-        { name: "cloister", bindings: [] },
+        { name: "cloister", bindings: [{ name: "T_ALICE", service: "alice" }] }, // the gateway reads T_ALICE as a Fetcher (Inv 16 (a))
         { name: "alice", bindings: [] },
       ],
       services: [{ name: "internet", network: { allow: ["public"] } }],
@@ -1396,7 +1404,7 @@ test("Inv 7 — empty inputs[] skips alignment check (recipe demos without full 
     }),
     configCapnp: configCapnp({
       workers: [
-        { name: "cloister", bindings: [] },
+        { name: "cloister", bindings: [{ name: "T_ALICE", service: "alice-bundle" }] }, // the gateway reads T_ALICE as a Fetcher (Inv 16 (a))
         { name: "alice-bundle", bindings: [] },
       ],
       services: [{ name: "internet", network: { allow: ["public"] } }],
@@ -1494,7 +1502,7 @@ test("Inv 8 — perTenant=true bundle WITH a tenantDispatch route is accepted", 
     }),
     configCapnp: configCapnp({
       workers: [
-        { name: "cloister", bindings: [] },
+        { name: "cloister", bindings: [{ name: "T_ROSARY", service: "rosary" }] }, // the gateway reads T_ROSARY as a Fetcher (Inv 16 (a))
         { name: "rosary",   bindings: [] },
       ],
       services: [{ name: "internet", network: { allow: ["public"] } }],
@@ -1589,7 +1597,7 @@ test("Inv 9 — perTenant bundle WITH a connection bound to an env row tenantDis
     }),
     configCapnp: configCapnp({
       workers: [
-        { name: "cloister", bindings: [] },
+        { name: "cloister", bindings: [{ name: "T_ROSARY", service: "rosary" }] }, // the gateway reads T_ROSARY as a Fetcher (Inv 16 (a))
         { name: "rosary",   bindings: [] },
       ],
       services: [{ name: "internet", network: { allow: ["public"] } }],
@@ -1634,7 +1642,7 @@ test("Inv 9 — multiple tenantDispatch rows all sharing the same binding to a p
     }),
     configCapnp: configCapnp({
       workers: [
-        { name: "cloister", bindings: [] },
+        { name: "cloister", bindings: [{ name: "T_ROSARY", service: "rosary" }] }, // the gateway reads T_ROSARY as a Fetcher (Inv 16 (a))
         { name: "rosary",   bindings: [] },
       ],
       services: [{ name: "internet", network: { allow: ["public"] } }],
@@ -2465,4 +2473,192 @@ test("ADR-0080 — every shipped process rationale names an exit and opens with 
     assert.equal(retiredLabel(rationale), null, `${b.name} opens with a retired label`);
     assert.doesNotMatch(rationale, /\b(structural|permanent)\b/i, `${b.name} still calls itself structural or permanent`);
   }
+});
+
+// ── Inv 16 (ADR-0075 §13): one name per connection, bound ───────────────────
+//
+// The gateway reads each connection under one name, the env row bound to it;
+// under workerd that name must be a service binding on its Worker. These
+// fixtures follow this repository's gateway: cloister-router, hypervisor,
+// whose Worker is "cloister".
+
+/** Run the lint over one scenario and clean up. */
+function lintScenario({ cluster, config }) {
+  const scenario = makeScenario({ clusterTs: clusterTs(cluster), configCapnp: configCapnp(config) });
+  try {
+    return runLint(scenario.workDir, scenario.clusterTsPath);
+  } finally {
+    scenario.cleanup();
+  }
+}
+
+const GATEWAY = { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" };
+
+test("Inv 16 (a) — an env row bound to a connection is bound on the Worker, as a service binding", () => {
+  const cluster = {
+    bundles: [GATEWAY, { name: "mache", tier: "cluster" }],
+    connections: [{ from: "cloister-router", to: "mache", binding: "MACHE_MCP" }],
+  };
+  const services = [{ name: "mache-mcp", external: true }];
+
+  const unbound = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }], services } });
+  assert.equal(unbound.status, 1, unbound.stderr);
+  assert.match(unbound.stderr, /"cloister-router" reads connection "mache-mcp" as "MACHE_MCP" \(its env row\), and Worker "cloister" \(bundle "cloister-router"\) has no binding of that name/);
+  assert.match(unbound.stderr, /Inv 16, ADR-0075 §13/);
+
+  const asText = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [{ name: "MACHE_MCP", text: "http://127.0.0.1:7532/mcp" }] }], services,
+  } });
+  assert.equal(asText.status, 1, asText.stderr);
+  assert.match(asText.stderr, /binds "MACHE_MCP" as a text binding, not a service binding/);
+
+  const bound = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [{ name: "MACHE_MCP", service: "mache-mcp" }] }], services,
+  } });
+  assert.equal(bound.status, 0, bound.stderr);
+});
+
+test("Inv 16 (b) — a hypervisor Worker's binding to an external service is named in cluster.toml", () => {
+  // Hypervisor-tier Workers were exempt from every orphan-binding check
+  // (Inv 4 is cluster-tier only; Inv 5 skips external services), which is
+  // how ROSARY_MCP sat bound and read by nothing.
+  const config = {
+    workers: [{ name: "cloister", bindings: [{ name: "KEK_HELPER", service: "kek-helper" }] }],
+    services: [{ name: "kek-helper", external: true }],
+  };
+  const unnamed = lintScenario({ cluster: { bundles: [GATEWAY] }, config });
+  assert.equal(unnamed.status, 1, unnamed.stderr);
+  assert.match(unnamed.stderr, /Worker "cloister" \(bundle "cloister-router"\) has service binding "KEK_HELPER" \(→ external service "kek-helper"\), and cluster\.toml names it nowhere/);
+
+  const credential = lintScenario({ cluster: { bundles: [{ ...GATEWAY, holdsCredential: ["KEK_HELPER"] }] }, config });
+  assert.equal(credential.status, 0, credential.stderr);
+
+  const input = lintScenario({
+    cluster: { bundles: [GATEWAY], inputs: [{ name: "helper", serviceBinding: "KEK_HELPER" }] },
+    config,
+  });
+  assert.equal(input.status, 0, input.stderr);
+});
+
+test("Inv 16 (b) — a binding to a network service is named too", () => {
+  const config = {
+    workers: [{ name: "cloister", bindings: [{ name: "NOTME", service: "notme-bot" }] }],
+    services: [{ name: "notme-bot", network: { allow: ["public"] } }],
+  };
+  const unnamed = lintScenario({ cluster: { bundles: [GATEWAY, { name: "notme-identity", tier: "hypervisor" }] }, config });
+  assert.equal(unnamed.status, 1, unnamed.stderr);
+  assert.match(unnamed.stderr, /service binding "NOTME" \(→ network service "notme-bot"\), and cluster\.toml names it nowhere/);
+
+  const connected = lintScenario({
+    cluster: {
+      bundles: [GATEWAY, { name: "notme-identity", tier: "hypervisor" }],
+      connections: [{ from: "cloister-router", to: "notme-identity", binding: "NOTME" }],
+    },
+    config,
+  });
+  assert.equal(connected.status, 0, connected.stderr);
+});
+
+test("Inv 16 (c) — two names for one external service are refused", () => {
+  const r = lintScenario({
+    cluster: {
+      bundles: [GATEWAY, { name: "rosary", tier: "cluster" }],
+      connections: [{ from: "cloister-router", to: "rosary", binding: "ROSARY_BUNDLE" }],
+      inputs: [{ name: "rosary", serviceBinding: "ROSARY_MCP" }],
+    },
+    config: {
+      workers: [{ name: "cloister", bindings: [
+        { name: "ROSARY_BUNDLE", service: "rosary-mcp" },
+        { name: "ROSARY_MCP", service: "rosary-mcp" },
+      ] }],
+      services: [{ name: "rosary-mcp", external: true }],
+    },
+  });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /binds external service "rosary-mcp" under 2 names \(ROSARY_BUNDLE, ROSARY_MCP\)/);
+});
+
+test("Inv 16 (d) — an input's serviceBinding is bound, to an external service", () => {
+  const cluster = { bundles: [GATEWAY], inputs: [{ name: "llo", serviceBinding: "LSP_MCP" }] };
+  const unbound = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }] } });
+  assert.equal(unbound.status, 1, unbound.stderr);
+  assert.match(unbound.stderr, /input "llo" declares serviceBinding "LSP_MCP", and no Worker in config\.capnp binds that name/);
+
+  const asText = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [{ name: "LSP_MCP", text: "http://127.0.0.1:8384/mcp" }] }],
+  } });
+  assert.equal(asText.status, 1, asText.stderr);
+  assert.match(asText.stderr, /input "llo" declares serviceBinding "LSP_MCP", and Worker "cloister" binds it as a text binding/);
+
+  const bound = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [{ name: "LSP_MCP", service: "llo-mcp" }] }],
+    services: [{ name: "llo-mcp", external: true }],
+  } });
+  assert.equal(bound.status, 0, bound.stderr);
+});
+
+test("Inv 16 — the gateway as declared before ADR-0075 §13 is refused, every disagreement named", () => {
+  // The shape this repository shipped: the env rows said MACHE_BUNDLE and
+  // ROSARY_BUNDLE, config.capnp bound MACHE_MCP and ROSARY_MCP, and the
+  // manifest read MACHE_MCP and ROSARY_BUNDLE. Under workerd the rosary
+  // backend found no binding and its loopback fallback was refused.
+  const bundles = [GATEWAY, { name: "mache", tier: "cluster" }, { name: "rosary", tier: "cluster" }];
+  const inputs = [
+    { name: "mache", serviceBinding: "MACHE_MCP" },
+    { name: "rosary", serviceBinding: "ROSARY_BUNDLE" },
+  ];
+  const services = [{ name: "mache-mcp", external: true }, { name: "rosary-mcp", external: true }];
+  const before = lintScenario({
+    cluster: {
+      bundles, inputs,
+      connections: [
+        { from: "cloister-router", to: "mache", binding: "MACHE_BUNDLE" },
+        { from: "cloister-router", to: "rosary", binding: "ROSARY_BUNDLE" },
+      ],
+    },
+    config: {
+      workers: [{ name: "cloister", bindings: [
+        { name: "MACHE_MCP", service: "mache-mcp" },
+        { name: "ROSARY_MCP", service: "rosary-mcp" },
+      ] }],
+      services,
+    },
+  });
+  assert.equal(before.status, 1, before.stderr);
+  assert.match(before.stderr, /reads connection "mache-bundle" as "MACHE_BUNDLE" \(its env row\), and Worker "cloister" \(bundle "cloister-router"\) has no binding of that name/);
+  assert.match(before.stderr, /reads connection "rosary-bundle" as "ROSARY_BUNDLE" \(its env row\), and Worker "cloister" \(bundle "cloister-router"\) has no binding of that name/);
+  assert.match(before.stderr, /service binding "ROSARY_MCP" \(→ external service "rosary-mcp"\), and cluster\.toml names it nowhere/);
+  assert.match(before.stderr, /input "rosary" declares serviceBinding "ROSARY_BUNDLE", and no Worker in config\.capnp binds that name/);
+  assert.match(before.stderr, /4 violation\(s\)/);
+
+  // One name per connection: the env row renamed to what the manifest reads
+  // (MACHE_MCP), the binding renamed to what the env row and manifest say
+  // (ROSARY_BUNDLE).
+  const after = lintScenario({
+    cluster: {
+      bundles, inputs,
+      connections: [
+        { from: "cloister-router", to: "mache", binding: "MACHE_MCP" },
+        { from: "cloister-router", to: "rosary", binding: "ROSARY_BUNDLE" },
+      ],
+    },
+    config: {
+      workers: [{ name: "cloister", bindings: [
+        { name: "MACHE_MCP", service: "mache-mcp" },
+        { name: "ROSARY_BUNDLE", service: "rosary-mcp" },
+      ] }],
+      services,
+    },
+  });
+  assert.equal(after.status, 0, after.stderr);
+});
+
+test("Inv 16 holds on the SHIPPED tree, and looked at the gateway's names", () => {
+  // Non-vacuity: a mapping that silently lost the gateway's Worker would
+  // check nothing and pass. The count line says what was checked.
+  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(r.status, 0, `the shipped tree must satisfy Inv 16:\n${r.stdout}${r.stderr}`);
+  const m = r.stdout.match(/(\d+) connection name\(s\) on a Worker and (\d+) input serviceBinding\(s\) bound, once, for Inv 16/);
+  assert.ok(m, `no Inv 16 count line:\n${r.stdout}`);
+  assert.ok(Number(m[1]) > 0 && Number(m[2]) > 0, `Inv 16 checked nothing on the shipped tree:\n${r.stdout}`);
 });

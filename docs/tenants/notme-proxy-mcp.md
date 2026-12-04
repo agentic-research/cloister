@@ -11,14 +11,16 @@ which direction it faces.
 It fills two roles, both stated in the bundle's `hypervisorRationale` in
 [`cluster.toml`](../../cluster.toml):
 
-1. **UDS bridge for workerd.** Workerd cannot dial a Unix socket. Requests
-   carrying `X-Cloister-Transport: uds` are handed to this bundle, which does
-   the dial. This is how `ROSARY_BUNDLE` reaches
-   `/run/cloister-uds/rosary/rosary.sock` (ADR-0051). Because it does the
-   dial, it is a caller of that socket: the `notme-proxy → rosary`
+1. **UDS bridge for workerd.** Requests carrying `X-Cloister-Transport: uds`
+   are handed to this bundle, which dials the socket the request names
+   (`X-Cloister-Socket-Path`), so one binding reaches any socket (ADR-0051).
+   A bundle it dials has it as a caller: the `notme-proxy → rosary`
    connection in `cluster.toml` (`rosary-socket`, read under its env row
    `ROSARY_SOCKET`) says so, and is what mounts rosary's socket directory
-   into this bundle's container (ADR-0075 §5, §11).
+   into this bundle's container (ADR-0075 §5, §11). Nothing in this
+   repository's manifest sends it such a request yet: the gateway reaches
+   rosary through `ROSARY_BUNDLE`, an external service at a TCP address
+   (ADR-0075 §13).
 2. **mTLS forward proxy holding the bridge cert.** It holds the bridge
    certificate and its private key in process memory and presents them on
    outbound TLS, so **no Worker ever holds a credential** — the two-plane

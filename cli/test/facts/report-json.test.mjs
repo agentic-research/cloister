@@ -54,7 +54,7 @@ const CONNECTED = {
       name: "cloister-router",
       workerdServiceName: "cloister",
       kind: { external: { env: [
-        { name: "MACHE_BUNDLE", connection: "mache-bundle" },
+        { name: "MACHE_MCP", connection: "mache-bundle" },
         { name: "ROSARY_BUNDLE", connection: "rosary-bundle" },
       ] } },
     },
