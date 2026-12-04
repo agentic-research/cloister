@@ -17,7 +17,7 @@ import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { draftCluster } from "../../lib/facts/draft.mjs";
+import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport } from "../../lib/facts/report.mjs";
 
@@ -411,14 +411,25 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
 // The input of the drafted smoke (`dev/lowered-kind.sh drafted`). Nobody wrote
 // its cluster.toml: it is drafted from this plan and lowered unedited, so a
 // change to drafting or lowering that the cluster would reject shows here.
-// Its job "batch" runs two containers, a sidecar and then main. Nothing in a
-// Cloud Run job says which is the job, so the smoke names one, as an operator
-// would: --container batch=main (ADR-0074, amendment of 2026-12-03).
+// GCP calls four of its workloads something other than their bundles, as an
+// environment does: server-prod there is server on kind. The smoke names each
+// with --bundle, and the draft writes GCP's name as `name` on the bundle's prod
+// placement row (ADR-0074, amendment of 2026-12-04). Its job "batch-prod" runs
+// two containers, a sidecar and then main. Nothing in a Cloud Run job says
+// which is the job, so the smoke names one, as an operator would:
+// --container batch-prod=main (ADR-0074, amendment of 2026-12-03).
 const DRAFTED_PLAN = () => JSON.parse(readFileSync(fileURLToPath(new URL("../../../test/e2e/drafted-kind/plan.show.json", import.meta.url)), "utf8"));
 const MAIN_RUN = [["sh"], ["-c", 'curl -fsS --max-time 20 "$SERVER_URL/hostname"']];
+// The bundle each workload is drafted as, where GCP calls it something else.
+// stranger has one name in both.
+const AS_BUNDLES = new Map([["server-prod", "server"], ["caller-prod", "caller"], ["probe-prod", "probe"], ["batch-prod", "batch"]]);
+const WITHOUT_BATCH = new Map([...AS_BUNDLES].filter(([workload]) => workload !== "batch-prod"));
+/** The smoke's draft: batch-prod drafted from `container`, or not drafted when null. */
+const draftSmoke = (container, bundles = container === null ? WITHOUT_BATCH : AS_BUNDLES) =>
+  draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local", containers: container === null ? new Map() : new Map([["batch-prod", container]]), bundles });
 
 test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edit, with the graph the smoke observes", async () => {
-  const draft = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local", containers: new Map([["batch", "main"]]) });
+  const draft = draftSmoke("main");
   assert.equal(draft.bundles, 5);
   assert.equal(draft.connections, 3);
   // Nothing was left out for a person to fill in: every note is about a
@@ -427,6 +438,16 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
   const chosen = '"batch": drafted from its container "main", named by --container, not read. "sidecar" runs beside it and is not drafted: a bundle is one container';
   assert.ok(draft.notes.includes(chosen), draft.notes.join("\n"));
   for (const note of draft.notes.filter((n) => n !== chosen)) assert.match(note, /was assumed, not read|If the inputs append a path/, note);
+  // Each bundle is called what GCP calls it on its prod row, and nothing on
+  // kind, where it goes by its own name.
+  const cluster = await parseTomlToCluster(draft.toml);
+  assert.deepEqual(cluster.bundles.map((b) => [b.name, b.placements.map((p) => [p.env, p.name])]).sort(), [
+    ["batch", [["prod", "batch-prod"], ["local", ""]]],
+    ["caller", [["prod", "caller-prod"], ["local", ""]]],
+    ["probe", [["prod", "probe-prod"], ["local", ""]]],
+    ["server", [["prod", "server-prod"], ["local", ""]]],
+    ["stranger", [["prod", ""], ["local", ""]]],
+  ]);
   await inDir(draft.toml, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual([...written].sort(), ["batch.yaml", "caller.yaml", "probe.yaml", "server.yaml", "stranger.yaml"]);
@@ -437,18 +458,20 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
     assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]).sort(), ["batch", "caller", "probe"]);
     assert.ok(!policy.includes("stranger"));
     // The smoke reads the caller's address back from this field, and the Jobs
-    // dial the same one.
+    // dial the same one: the server by its bundle's name, never GCP's.
     for (const file of ["batch.yaml", "caller.yaml", "probe.yaml"]) {
       assert.equal(containerOf(readFileSync(join(dir, file), "utf8")).env.find((e) => e.name === "SERVER_URL").value, "http://server.server.svc.cluster.local:8080");
     }
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) assert.ok(!readFileSync(join(dir, file), "utf8").includes("-prod"), file);
     // batch's Job runs main, and only main: the sidecar is not in it.
     const batch = objectsOf(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
     assert.deepEqual(batch.spec.template.spec.containers.map((c) => [c.command, c.args]), [MAIN_RUN]);
     const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
     assert.ok(script.includes("test/e2e/drafted-kind/plan.show.json"));
-    // The smoke drafts with the same choice, checks the plan against the draft
-    // with every kind --fail-on takes, and observes batch's Job.
-    assert.ok(script.includes("--container batch=main"));
+    // The smoke drafts with the same choices, checks the plan against the
+    // draft with every kind --fail-on takes, and observes batch's Job.
+    assert.ok(script.includes("--container batch-prod=main"));
+    for (const [workload, bundle] of AS_BUNDLES) assert.ok(script.includes(`--bundle ${workload}=${bundle}`), `dev/lowered-kind.sh does not draft ${workload} as ${bundle}`);
     assert.ok(script.includes(`inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on ${FAIL_ON_KINDS.join(",")}`));
     assert.ok(script.includes("job/batch"));
   });
@@ -457,44 +480,44 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
 // The GCP half of the drafted smoke. Each workload in the plan runs as its own
 // service account, and the server grants the invoker role to exactly the
 // declared callers. So the cluster.toml the kind run lowers checks clean
-// against the plan it was drafted from (ADR-0074 §5, §6), whichever of batch's
-// containers it is drafted from: the check does not need the choice. Left
-// undrafted, batch is granted in GCP and has no bundle, and the smoke's
-// --fail-on refuses that before anything is lowered.
+// against the plan it was drafted from (ADR-0074 §5, §6), joined by the names
+// its prod rows give, whichever of batch's containers it is drafted from: the
+// check does not need the choice. Left undrafted, batch-prod is granted in GCP
+// and has no bundle, and the smoke's --fail-on refuses that before anything
+// is lowered.
 test("the drafted smoke's plan checks clean against what it drafts, and refuses a draft without batch", async () => {
   const account = (name) => `serviceAccount:${name}@example-project.iam.gserviceaccount.com`;
   for (const container of ["main", "sidecar"]) {
-    const draft = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local", containers: new Map([["batch", container]]) });
-    const report = buildReport(importFacts(DRAFTED_PLAN()), await parseTomlToCluster(draft.toml), { env: "prod" });
+    const report = buildReport(importFacts(DRAFTED_PLAN()), await parseTomlToCluster(draftSmoke(container).toml), { env: "prod" });
     assert.deepEqual(report.findings.filter((f) => f.kind !== "evidenced"), [], `drafted from ${container}`);
     assert.deepEqual(report.unlisted, []);
     // Each declared edge is evidenced twice: by the address its source is
-    // started with, and by a grant to its source's own account.
+    // started with, and by a grant to its source's own account. Both are
+    // said in bundle names.
     assert.deepEqual(report.findings.filter((f) => f.connection).map((f) => [f.connection.from, f.connection.to]).sort(), [["batch", "server"], ["caller", "server"], ["probe", "server"]]);
     assert.deepEqual(report.findings.filter((f) => f.access).map((f) => [f.access.from, f.access.to, f.principal]).sort(), [["batch", "server", account("batch")], ["caller", "server", account("caller")], ["probe", "server", account("probe")]]);
   }
-  const without = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local" });
-  const report = buildReport(importFacts(DRAFTED_PLAN()), await parseTomlToCluster(without.toml), { env: "prod" });
-  assert.deepEqual(report.findings.filter((f) => FAIL_ON_KINDS.includes(f.kind)).map((f) => [f.kind, f.access?.from, f.access?.to, f.reason]), [["undeclared", "batch", "server", 'has no bundle named "batch"']]);
-  assert.deepEqual(report.unlisted.map((r) => r.name), ["batch"]);
+  const report = buildReport(importFacts(DRAFTED_PLAN()), await parseTomlToCluster(draftSmoke(null).toml), { env: "prod" });
+  assert.deepEqual(report.findings.filter((f) => FAIL_ON_KINDS.includes(f.kind)).map((f) => [f.kind, f.access?.from, f.access?.to, f.reason]), [["undeclared", "batch-prod", "server", 'has no bundle named "batch-prod"']]);
+  assert.deepEqual(report.unlisted.map((r) => r.name), ["batch-prod"]);
 });
 
 // What the smoke's observation of batch tells apart. Without a choice, batch is
-// not drafted. Drafted from the sidecar, it keeps the workload's connection to
-// the server, since what a workload dials is the workload's whichever of its
-// containers dials it (ADR-0074, amendments of 2026-11-26 and 2026-12-03), so
-// the server's policy admits batch either way. But the sidecar is not given the
-// server's address and runs a command that never exits, so its Job never
-// completes: the smoke's wait on job/batch passes only when batch runs main.
+// not drafted, and a name for its bundle is refused, never ignored. Drafted
+// from the sidecar, it keeps the workload's connection to the server, since
+// what a workload dials is the workload's whichever of its containers dials it
+// (ADR-0074, amendments of 2026-11-26 and 2026-12-03), so the server's policy
+// admits batch either way. But the sidecar is not given the server's address
+// and runs a command that never exits, so its Job never completes: the smoke's
+// wait on job/batch passes only when batch runs main.
 test("the drafted smoke's two-container job: undrafted without --container, and drafted from the sidecar its Job never completes", async () => {
-  const without = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local" });
+  const left = '"batch-prod" (Cloud Run jobs) is not drafted: it runs 2 containers ("sidecar", "main"), and these inputs do not say which is its main one. A bundle is one container: name it with --container batch-prod=<container>';
+  const without = draftSmoke(null);
   assert.equal(without.bundles, 4);
-  assert.ok(
-    without.notes.includes('"batch" (Cloud Run jobs) is not drafted: it runs 2 containers ("sidecar", "main"), and these inputs do not say which is its main one. A bundle is one container: name it with --container batch=<container>'),
-    without.notes.join("\n"),
-  );
+  assert.ok(without.notes.includes(left), without.notes.join("\n"));
+  assert.throws(() => draftSmoke(null, AS_BUNDLES), (error) => error instanceof DraftChoiceError && error.message === `--bundle batch-prod=batch: ${left}`);
 
-  const sidecar = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local", containers: new Map([["batch", "sidecar"]]) });
+  const sidecar = draftSmoke("sidecar");
   assert.equal(sidecar.bundles, 5);
   assert.equal(sidecar.connections, 3);
   await inDir(sidecar.toml, async (dir) => {
@@ -512,12 +535,20 @@ test("the drafted smoke's two-container job: undrafted without --container, and 
 
 // The committed plan is what `tofu show -json` gives for the committed
 // configuration, trimmed. If one is edited without the other, the fixture no
-// longer shows what a real tool renders.
-test("the drafted smoke's plan names the workloads its configuration declares", () => {
+// longer shows what a real tool renders. The names are the subject here, so
+// each workload's is compared too: plan.tf writes it as a literal on the first
+// line of the workload's block, and every workload the plan holds must be read
+// so, or the comparison would pass by matching nothing.
+test("the drafted smoke's plan names the workloads its configuration declares, by the names it gives them", () => {
   const tf = readFileSync(fileURLToPath(new URL("../../../test/e2e/drafted-kind/plan.tf", import.meta.url)), "utf8");
   const plan = JSON.parse(readFileSync(fileURLToPath(new URL("../../../test/e2e/drafted-kind/plan.show.json", import.meta.url)), "utf8"));
+  const resources = plan.planned_values.root_module.resources;
   const declared = [...tf.matchAll(/^resource "(\w+)" "(\w+)"/gm)].map((m) => `${m[1]}.${m[2]}`).sort();
-  assert.deepEqual(plan.planned_values.root_module.resources.map((r) => r.address).sort(), declared);
+  assert.deepEqual(resources.map((r) => r.address).sort(), declared);
+  const named = new Map([...tf.matchAll(/^resource "(\w+)" "(\w+)" \{\n {2}name += "([^"]+)"$/gm)].map((m) => [`${m[1]}.${m[2]}`, m[3]]));
+  const workloads = resources.filter((r) => ["google_cloud_run_v2_service", "google_cloud_run_v2_job"].includes(r.type));
+  assert.deepEqual([...named.keys()].sort(), workloads.map((r) => r.address).sort());
+  for (const r of workloads) assert.equal(r.values.name, named.get(r.address), r.address);
 });
 
 // ── expose per placement (ADR-0074 §7) ───────────────────────────────────────

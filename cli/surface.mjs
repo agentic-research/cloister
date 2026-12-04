@@ -453,7 +453,7 @@ export const COMMANDS = [
   {
     name: "inspect",
     standalone: true,
-    usage: "cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name>] [--json] [--fail-on <kinds>] | cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind <kind>]] [--container <workload>=<container>]... [--name <name>]",
+    usage: "cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name>] [--json] [--fail-on <kinds>] | cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind <kind>]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <name>]",
     summary: "Report what a rendered Terraform document and wrangler configs describe, beside cluster.toml",
     detail:
       "Reads the output of `terraform show -json` (or `tofu show -json`), state or " +
@@ -488,7 +488,9 @@ export const COMMANDS = [
       "environment, which `cluster lower` then writes manifests for. A bundle is one " +
       "container: a workload that runs several is drafted from the one the platform says " +
       "serves, and where the inputs do not say which (a Cloud Run job, a pod), only from " +
-      "the one --container names. The draft is printed, never written, and an " +
+      "the one --container names. A bundle is named after its workload, or as --bundle " +
+      "says, and then the workload's name is what the bundle is called in --env, " +
+      "written on that placement row. The draft is printed, never written, and an " +
       "existing cluster.toml is not read. Its header lists what the inputs did not show: " +
       "an env block marked sensitive, a port that was assumed, an edge whose target is " +
       "not a workload, a resource type no mapping reads. Committing the draft is what " +
@@ -508,6 +510,7 @@ export const COMMANDS = [
       { flag: "--local", value: "<env>", summary: "with --draft: also place every bundle in this environment, for `cluster lower`" },
       { flag: "--local-kind", value: "<kind>", summary: "with --local: kubernetes (default) or knative. A job is always placed kubernetes" },
       { flag: "--container", value: "<workload>=<container>", repeatable: true, summary: "with --draft: the container a workload is drafted from, where the inputs do not say which is its main one; once per workload. A container with no name is #1, #2 by its place. Refused when it names a workload not drafted, a container the workload does not run, or one other than the container that serves" },
+      { flag: "--bundle", value: "<workload>=<name>", repeatable: true, summary: "with --draft: the bundle a workload is drafted as, where the inputs call it something else; once per workload. The workload's name is written as `name` on its --env placement row. Refused when it names a workload not drafted, a name that is not a DNS label, or one another workload is drafted as" },
       { flag: "--name", value: "<name>", summary: "with --draft: the cluster name in [metadata] (default: drafted)" },
     ],
     seeAlso: "docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md",

@@ -8,6 +8,35 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a name is per environment, and the draft is told it (ADR-0074 §4)
+
+- `inspect --draft --bundle <workload>=<name>` drafts a workload as the
+  bundle it names. Everything the draft writes uses the bundle's name, and
+  the workload's own name is written as `name` on the bundle's `--env`
+  placement row, so the draft checks clean against the plan it came from.
+  It is refused, with every other refusal at once, when it names a workload
+  the inputs do not draft, a name that is not a DNS label, or a name another
+  workload is drafted as. A workload whose name is not a DNS label can now be
+  drafted under one the operator gives.
+- `inspect --env` no longer matches a resource to a bundle by the bundle's
+  own name where the bundle goes by another name in that environment. One
+  name meant two things there. The resource is reported with no bundle, and
+  the reason says the name the bundle goes by. A connection end that is not
+  found is named both ways.
+- A `--container` or `--bundle` for a workload not drafted because it runs
+  several containers is refused with that reason. It said the inputs have no
+  such workload.
+- `ContainerChoiceError` is `DraftChoiceError`: it covers both flags.
+- In `test/e2e/drafted-kind`, GCP calls server, caller, probe and batch
+  `<name>-prod`. `dev/lowered-kind.sh drafted` drafts each as its bundle
+  with `--bundle`, checks GCP clean by those names, and lowers manifests
+  named after the bundles for kind. `plan.show.json` is rendered again with
+  OpenTofu 1.10.7 and differs only in those names.
+- ADR-0074 §4 is amended: a join stays a declared name and a value is never a
+  key, and what a workload runs is the bundle's in every placement. Holding
+  each environment's image, arguments, env and ports to the bundle, and
+  saying which container is the bundle per placement, are the next slice.
+
 ### 2026-12 — the drafted kind smoke holds GCP to the same declaration (ADR-0074 §5, §6)
 
 - The plan in `test/e2e/drafted-kind` now says how GCP enforces its graph.
