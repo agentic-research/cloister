@@ -10,16 +10,24 @@ provider "google" {
   access_token = "placeholder"
 }
 
-# A plan for a system that can really be started: every image is the public
-# Kubernetes test image. `dev/lowered-kind.sh drafted` drafts a cluster.toml
-# from the rendered plan, lowers it, applies it to a kind cluster, and checks
-# that the graph the plan implies is the one the cluster enforces.
+# A system that lives in GCP and is also started on a kind cluster. Every
+# image is the public Kubernetes test image. Each workload runs as its own
+# service account, and the server grants the role that invokes it to caller,
+# batch and probe: that is how Cloud Run enforces the graph.
+# `dev/lowered-kind.sh drafted` drafts a cluster.toml from the rendered plan,
+# checks the plan against it, lowers it, applies it to a kind cluster, and
+# checks that the cluster enforces the same graph.
+#
+# The service accounts are named here, not made, as they are when another
+# module makes them. One made in this module has the same email in the
+# rendered plan: the provider knows it before apply.
 
 resource "google_cloud_run_v2_service" "server" {
   name     = "server"
   location = "us-central1"
   ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   template {
+    service_account = "server@example-project.iam.gserviceaccount.com"
     containers {
       image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
       command = ["/agnhost"]
@@ -37,6 +45,7 @@ resource "google_cloud_run_v2_service" "caller" {
   location = "us-central1"
   ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   template {
+    service_account = "caller@example-project.iam.gserviceaccount.com"
     containers {
       image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
       command = ["/agnhost"]
@@ -58,6 +67,7 @@ resource "google_cloud_run_v2_service" "stranger" {
   location = "us-central1"
   ingress  = "INGRESS_TRAFFIC_INTERNAL_ONLY"
   template {
+    service_account = "stranger@example-project.iam.gserviceaccount.com"
     containers {
       image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
       command = ["/agnhost"]
@@ -71,6 +81,7 @@ resource "google_cloud_run_v2_job" "probe" {
   location = "us-central1"
   template {
     template {
+      service_account = "probe@example-project.iam.gserviceaccount.com"
       containers {
         image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
         command = ["sh"]
@@ -94,6 +105,7 @@ resource "google_cloud_run_v2_job" "batch" {
   location = "us-central1"
   template {
     template {
+      service_account = "batch@example-project.iam.gserviceaccount.com"
       containers {
         name    = "sidecar"
         image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
@@ -112,4 +124,31 @@ resource "google_cloud_run_v2_job" "batch" {
       }
     }
   }
+}
+
+# Who may invoke the server: caller, batch and probe, each by its own service
+# account, and not stranger. Nothing here grants the role to everyone
+# (allUsers) or turns Cloud Run's invoker check off (invoker_iam_disabled),
+# and the check reads either as a contradiction. On kind, the NetworkPolicy
+# cluster.toml lowers to admits the same three.
+
+resource "google_cloud_run_v2_service_iam_member" "caller_calls_server" {
+  name     = google_cloud_run_v2_service.server.name
+  location = "us-central1"
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:caller@example-project.iam.gserviceaccount.com"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "batch_calls_server" {
+  name     = google_cloud_run_v2_service.server.name
+  location = "us-central1"
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:batch@example-project.iam.gserviceaccount.com"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "probe_calls_server" {
+  name     = google_cloud_run_v2_service.server.name
+  location = "us-central1"
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:probe@example-project.iam.gserviceaccount.com"
 }

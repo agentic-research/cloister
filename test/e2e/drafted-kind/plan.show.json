@@ -138,6 +138,45 @@
           },
           "name": "stranger",
           "type": "google_cloud_run_v2_service"
+        },
+        {
+          "address": "google_cloud_run_v2_service_iam_member.batch_calls_server",
+          "expressions": {
+            "name": {
+              "references": [
+                "google_cloud_run_v2_service.server.name",
+                "google_cloud_run_v2_service.server"
+              ]
+            }
+          },
+          "name": "batch_calls_server",
+          "type": "google_cloud_run_v2_service_iam_member"
+        },
+        {
+          "address": "google_cloud_run_v2_service_iam_member.caller_calls_server",
+          "expressions": {
+            "name": {
+              "references": [
+                "google_cloud_run_v2_service.server.name",
+                "google_cloud_run_v2_service.server"
+              ]
+            }
+          },
+          "name": "caller_calls_server",
+          "type": "google_cloud_run_v2_service_iam_member"
+        },
+        {
+          "address": "google_cloud_run_v2_service_iam_member.probe_calls_server",
+          "expressions": {
+            "name": {
+              "references": [
+                "google_cloud_run_v2_service.server.name",
+                "google_cloud_run_v2_service.server"
+              ]
+            }
+          },
+          "name": "probe_calls_server",
+          "type": "google_cloud_run_v2_service_iam_member"
         }
       ]
     }
@@ -225,7 +264,8 @@
                         "name": "main",
                         "ports": []
                       }
-                    ]
+                    ],
+                    "service_account": "batch@example-project.iam.gserviceaccount.com"
                   }
                 ]
               }
@@ -289,7 +329,8 @@
                         "name": null,
                         "ports": []
                       }
-                    ]
+                    ],
+                    "service_account": "probe@example-project.iam.gserviceaccount.com"
                   }
                 ]
               }
@@ -350,7 +391,8 @@
                     "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
                     "name": null
                   }
-                ]
+                ],
+                "service_account": "caller@example-project.iam.gserviceaccount.com"
               }
             ]
           }
@@ -408,7 +450,8 @@
                       }
                     ]
                   }
-                ]
+                ],
+                "service_account": "server@example-project.iam.gserviceaccount.com"
               }
             ]
           }
@@ -456,9 +499,52 @@
                     "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
                     "name": null
                   }
-                ]
+                ],
+                "service_account": "stranger@example-project.iam.gserviceaccount.com"
               }
             ]
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service_iam_member.batch_calls_server",
+          "mode": "managed",
+          "name": "batch_calls_server",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_cloud_run_v2_service_iam_member",
+          "values": {
+            "location": "us-central1",
+            "member": "serviceAccount:batch@example-project.iam.gserviceaccount.com",
+            "name": "server",
+            "role": "roles/run.invoker"
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service_iam_member.caller_calls_server",
+          "mode": "managed",
+          "name": "caller_calls_server",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_cloud_run_v2_service_iam_member",
+          "values": {
+            "location": "us-central1",
+            "member": "serviceAccount:caller@example-project.iam.gserviceaccount.com",
+            "name": "server",
+            "role": "roles/run.invoker"
+          }
+        },
+        {
+          "address": "google_cloud_run_v2_service_iam_member.probe_calls_server",
+          "mode": "managed",
+          "name": "probe_calls_server",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {},
+          "type": "google_cloud_run_v2_service_iam_member",
+          "values": {
+            "location": "us-central1",
+            "member": "serviceAccount:probe@example-project.iam.gserviceaccount.com",
+            "name": "server",
+            "role": "roles/run.invoker"
           }
         }
       ]
