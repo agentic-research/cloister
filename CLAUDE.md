@@ -151,6 +151,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:rust-exits` | cloister keeps no Rust: every Rust tree it still has is listed with its exit, the list only shrinks, and the Rust stays under ADR-0084's `rust-budget` | ADR-0084 |
 | `mermaid:lint` | every mermaid diagram in a tracked markdown file parses, by mermaid's own parser, and avoids the shapes GitHub draws wrongly | `cloister-ca2582` |
 | `lint:doc-invocations` | every `cloister …` and `task …` line in the docs' shell fences names a declared command, flags it declares, and tasks Task lists (mache's doc-vs-CLI gate) | `cloister-ca2582` |
+| `topology:docs:check` | `docs/reference/bundle-topology.md` is what `cluster.toml` renders: its bundles, where each runs, and each environment's connections as `cloister cluster graph` prints them. A page that restates a declaration is rendered from it or links to it | ADR-0087 |
 
 The shared lesson: **an invariant with no rail is a comment.** When adding a
 substrate rule, add the rail in the same change — and give it a test that runs

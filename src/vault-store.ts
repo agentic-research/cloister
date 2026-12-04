@@ -9,11 +9,15 @@
 //   - **multi-bundle blast radius** if compromised (every bundle's grants
 //     gone)
 //   - **singleton** per cluster — one vault, one master KEK, one set of
-//     `allowedSubs` per credential
+//     `allowedSubs` per credential (written before ADR-0021: the vault is now
+//     one instance per bundle, below; the KEK is still one unless
+//     VAULT_KEK_TENANT_SCOPED=1, see #resolveKekSource)
 //
-// Keying: SINGLETON per cluster, reached via
-// `env.VAULT_STORE.idFromName("cluster")`. Same convention as TrustStore
-// and BlobStore.
+// Keying: one instance per bundle, reached via
+// `env.VAULT_STORE.idFromName(bundleIdName)` in
+// src/routes/vault-do-credential-store.ts (ADR-0021). The name is a
+// `vaultProxy` route's `bundleIdName`. TrustStore and BlobStore are the
+// singletons, `idFromName("cluster")`.
 //
 // What this file wraps:
 //

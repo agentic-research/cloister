@@ -1,0 +1,143 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// gen/topology-docs.mjs renders docs/reference/bundle-topology.md from
+// cluster.toml (ADR-0087). The page was written by hand and drifted from the
+// cluster it described. These hold the committed page to the render, and the
+// render to what the declaration says.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { clusterGraph, renderGraph } from "../../cli/lib/cluster/graph.mjs";
+import { tomlSchema } from "../../cli/lib/cluster/toml-schema.mjs";
+import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { fenced, render, renderRepository } from "../topology-docs.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const PAGE = resolve(ROOT, "docs/reference/bundle-topology.md");
+
+test("the committed page is what cluster.toml renders", async () => {
+  assert.equal(
+    readFileSync(PAGE, "utf8"),
+    await renderRepository(),
+    "docs/reference/bundle-topology.md is stale; regenerate it with `task topology:docs`",
+  );
+});
+
+test("every bundle and every connection this repository's cluster.toml declares is on the page", async () => {
+  const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
+  const page = readFileSync(PAGE, "utf8");
+  assert.ok(cluster.bundles.length >= 5 && cluster.connections.length >= 5, "the repository's cluster is read");
+  for (const b of cluster.bundles) {
+    assert.ok(page.includes(`| \`${b.name}\` | ${b.tier} |`), `bundle "${b.name}" has a row, with its tier`);
+  }
+  for (const c of cluster.connections) {
+    assert.ok(page.includes(`connection "${c.name}"`), `connection "${c.name}" is on the page`);
+  }
+});
+
+// A parsed cluster's shape, written as the graph's own tests write it.
+function fixture() {
+  return {
+    bundles: [
+      {
+        name: "gateway",
+        tier: "hypervisor",
+        description: "The gateway",
+        hypervisorRationale: "Mediates every call.\nOne per cluster.",
+        workerdServiceName: "edge",
+        kind: { external: { executionMode: "process" } },
+        ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "edge", socket: "" }],
+        placements: [],
+      },
+      {
+        name: "tool",
+        tier: "cluster",
+        description: "A tool | with a pipe",
+        kind: { external: { executionMode: "microvm" } },
+        ports: [{ name: "http", port: 7000, appProtocol: "art.http", expose: "cluster", socket: "" }],
+        placements: [
+          { env: "dev", kind: "microvm" },
+          { env: "compose", kind: "compose", sharesNetworkOf: "gateway" },
+          {
+            env: "prod",
+            kind: "kubernetes",
+            manifest: "k8s/tool.yaml",
+            name: "tool-prod",
+            ports: [{ name: "http", port: 80, expose: "edge" }],
+          },
+        ],
+      },
+    ],
+    connections: [
+      { from: "gateway", name: "tool", appProtocol: "art.http", targets: [{ env: "compose", bundle: "tool", port: "http" }] },
+    ],
+  };
+}
+
+test("a bundle's row states its tier, its kind, its ports and its description, as declared", () => {
+  const page = render(fixture());
+  assert.ok(page.includes(
+    "| `gateway` | hypervisor | `external`, workerd service `edge` | `http`: TCP 8080, `art.http`, exposed `edge` | The gateway |",
+  ));
+  // GitHub splits a row on every `|`.
+  assert.ok(page.includes("| A tool \\| with a pipe |"));
+  assert.ok(page.includes("- **`gateway`**: Mediates every call.\n  One per cluster."), "a rationale's lines stay in its item");
+  assert.ok(!page.includes("- **`tool`**"), "a cluster-tier bundle states no hypervisor rationale");
+});
+
+test("a line break in a table cell is refused, naming the bundle", () => {
+  const cluster = fixture();
+  cluster.bundles[1].description = "two\nlines";
+  assert.throws(() => render(cluster), /the description of "tool" holds a line break/);
+});
+
+test("the kinds and the tier are worded as the schema declares them, not by a list here", () => {
+  const page = render(fixture());
+  const schema = tomlSchema();
+  assert.ok(page.includes(`- \`external\`: ${schema.$defs.ExternalBundle.description} Here: \`gateway\`, \`tool\`.`));
+  assert.ok(page.includes(`- \`workerd\`: ${schema.$defs.WorkerdBundle.description} No bundle here is one.`));
+  assert.ok(page.includes(`A bundle's tier: ${schema.$defs.Bundle.properties.tier.description}`));
+
+  // A kind the schema gains is on the page without a change here.
+  const grown = structuredClone(schema);
+  grown.$defs.Bundle.properties.kind.enum.push("probe");
+  grown.$defs.Bundle.properties.probe = { $ref: "#/$defs/ProbeBundle" };
+  grown.$defs.ProbeBundle = { description: "A kind only this test declares." };
+  assert.ok(render(fixture(), grown).includes("- `probe`: A kind only this test declares. No bundle here is one."));
+});
+
+test("each environment cluster.toml names is a column, and every placement row is stated in full", () => {
+  const page = render(fixture());
+  assert.ok(page.includes("| Bundle | `compose` | `dev` | `prod` |"));
+  assert.ok(page.includes(
+    "| `tool` | `compose`, in `gateway`'s network namespace | `microvm` " +
+    "| `kubernetes`, named `tool-prod` there, manifest `k8s/tool.yaml`, port `http` dialled on 80 and exposed `edge` |",
+  ));
+  assert.ok(
+    page.includes("| `gateway` | `compose` (no placement row) | `compose` (no placement row) | `compose` (no placement row) |"),
+    "a bundle with no row is placed as the graph reads it, and says it has no row",
+  );
+});
+
+test("each environment a connection targets shows what `cloister cluster graph` prints, and no other does", () => {
+  const cluster = fixture();
+  const page = render(cluster);
+  const printed = renderGraph(clusterGraph(cluster, "compose"));
+  assert.ok(page.includes("### Env `compose`\n\n```sh\ncloister cluster graph --env compose\n```\n\n```text\n" + printed + "\n```\n"));
+  assert.ok(!page.includes("### Env `dev`") && !page.includes("### Env `prod`"), "an environment no connection targets has no graph");
+});
+
+test("a cluster with no connection says so", () => {
+  const cluster = fixture();
+  cluster.connections = [];
+  assert.ok(render(cluster).includes("`cluster.toml` declares no connection with a target."));
+});
+
+test("a fence is longer than any run of backticks in what it holds", () => {
+  assert.deepEqual(fenced("text", "plain"), ["```text", "plain", "```"]);
+  assert.deepEqual(fenced("text", "a ```` b"), ["`````text", "a ```` b", "`````"]);
+});

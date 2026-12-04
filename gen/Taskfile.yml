@@ -505,6 +505,16 @@ tasks:
       - gen/cli-docs.mjs
       - docs/reference/cli.md
 
+  topology:docs:
+    desc: "Regenerate docs/reference/bundle-topology.md from cluster.toml: its bundles, where each runs, and each environment's connections as `cloister cluster graph` prints them (ADR-0087)."
+    cmds:
+      - node gen/topology-docs.mjs
+
+  topology:docs:check:
+    desc: "Drift gate for docs/reference/bundle-topology.md (ADR-0087). The page was written by hand, called itself the source of truth, and drifted from cluster.toml: a bundle missing, two transports wrong. It is rendered from cluster.toml now; this asserts the committed page still matches. It reads cluster.toml through the parser and the graph, so its inputs are most of cli/lib: it runs every time, in under a second, rather than trust a source list."
+    cmds:
+      - node gen/topology-docs.mjs --check
+
   bundle:
     desc: "Build the cloister CLI as ONE file that needs only Node 22: dist/cloister.mjs. It runs the commands cli/surface.mjs marks standalone (the plan checker, `cloister inspect`, first) and refuses the rest by name. Fails if the file would import anything at run time but Node's own modules. Guide: docs/plan-checker.md."
     cmds:
