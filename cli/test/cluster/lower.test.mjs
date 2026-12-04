@@ -409,30 +409,75 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
 // The input of the drafted smoke (`dev/lowered-kind.sh drafted`). Nobody wrote
 // its cluster.toml: it is drafted from this plan and lowered unedited, so a
 // change to drafting or lowering that the cluster would reject shows here.
+// Its job "batch" runs two containers, a sidecar and then main. Nothing in a
+// Cloud Run job says which is the job, so the smoke names one, as an operator
+// would: --container batch=main (ADR-0074, amendment of 2026-12-03).
+const DRAFTED_PLAN = () => JSON.parse(readFileSync(fileURLToPath(new URL("../../../test/e2e/drafted-kind/plan.show.json", import.meta.url)), "utf8"));
+const MAIN_RUN = [["sh"], ["-c", 'curl -fsS --max-time 20 "$SERVER_URL/hostname"']];
+
 test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edit, with the graph the smoke observes", async () => {
-  const plan = JSON.parse(readFileSync(fileURLToPath(new URL("../../../test/e2e/drafted-kind/plan.show.json", import.meta.url)), "utf8"));
-  const draft = draftCluster(importFacts(plan), { env: "prod", name: "drafted-kind", local: "local" });
-  assert.equal(draft.bundles, 4);
-  assert.equal(draft.connections, 2);
+  const draft = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local", containers: new Map([["batch", "main"]]) });
+  assert.equal(draft.bundles, 5);
+  assert.equal(draft.connections, 3);
   // Nothing was left out for a person to fill in: every note is about a
-  // default that was assumed or a path that may need appending.
-  for (const note of draft.notes) assert.match(note, /was assumed, not read|If the inputs append a path/, note);
+  // default that was assumed or a path that may need appending, except the
+  // one that says which of batch's containers it was drafted from.
+  const chosen = '"batch": drafted from its container "main", named by --container, not read. "sidecar" runs beside it and is not drafted: a bundle is one container';
+  assert.ok(draft.notes.includes(chosen), draft.notes.join("\n"));
+  for (const note of draft.notes.filter((n) => n !== chosen)) assert.match(note, /was assumed, not read|If the inputs append a path/, note);
   await inDir(draft.toml, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
-    assert.deepEqual([...written].sort(), ["caller.yaml", "probe.yaml", "server.yaml", "stranger.yaml"]);
+    assert.deepEqual([...written].sort(), ["batch.yaml", "caller.yaml", "probe.yaml", "server.yaml", "stranger.yaml"]);
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
-    // Both edges are env bindings the lowering wrote: nothing is typed by hand.
-    assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]).sort(), [["caller", "env SERVER_URL", "server"], ["probe", "env SERVER_URL", "server"]]);
+    // Every edge is an env binding the lowering wrote: nothing is typed by hand.
+    assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]).sort(), [["batch", "env SERVER_URL", "server"], ["caller", "env SERVER_URL", "server"], ["probe", "env SERVER_URL", "server"]]);
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
-    assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]).sort(), ["caller", "probe"]);
+    assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]).sort(), ["batch", "caller", "probe"]);
     assert.ok(!policy.includes("stranger"));
-    // The smoke reads the caller's address back from this field, and the Job
-    // dials the same one.
-    for (const file of ["caller.yaml", "probe.yaml"]) {
+    // The smoke reads the caller's address back from this field, and the Jobs
+    // dial the same one.
+    for (const file of ["batch.yaml", "caller.yaml", "probe.yaml"]) {
       assert.equal(containerOf(readFileSync(join(dir, file), "utf8")).env.find((e) => e.name === "SERVER_URL").value, "http://server.server.svc.cluster.local:8080");
     }
+    // batch's Job runs main, and only main: the sidecar is not in it.
+    const batch = objectsOf(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
+    assert.deepEqual(batch.spec.template.spec.containers.map((c) => [c.command, c.args]), [MAIN_RUN]);
     const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
     assert.ok(script.includes("test/e2e/drafted-kind/plan.show.json"));
+    // The smoke drafts with the same choice, and observes batch's Job.
+    assert.ok(script.includes("--container batch=main"));
+    assert.ok(script.includes("job/batch"));
+  });
+});
+
+// What the smoke's observation of batch tells apart. Without a choice, batch is
+// not drafted. Drafted from the sidecar, it keeps the workload's connection to
+// the server, since what a workload dials is the workload's whichever of its
+// containers dials it (ADR-0074, amendments of 2026-11-26 and 2026-12-03), so
+// the server's policy admits batch either way. But the sidecar is not given the
+// server's address and runs a command that never exits, so its Job never
+// completes: the smoke's wait on job/batch passes only when batch runs main.
+test("the drafted smoke's two-container job: undrafted without --container, and drafted from the sidecar its Job never completes", async () => {
+  const without = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local" });
+  assert.equal(without.bundles, 4);
+  assert.ok(
+    without.notes.includes('"batch" (Cloud Run jobs) is not drafted: it runs 2 containers ("sidecar", "main"), and these inputs do not say which is its main one. A bundle is one container: name it with --container batch=<container>'),
+    without.notes.join("\n"),
+  );
+
+  const sidecar = draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local", containers: new Map([["batch", "sidecar"]]) });
+  assert.equal(sidecar.bundles, 5);
+  assert.equal(sidecar.connections, 3);
+  await inDir(sidecar.toml, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
+    // The server's policy admits batch, and nothing in batch dials the server.
+    const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
+    assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]).sort(), ["batch", "caller", "probe"]);
+    assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]).sort(), [["caller", "env SERVER_URL", "server"], ["probe", "env SERVER_URL", "server"]]);
+    // Its Job runs the sidecar's command, which never exits, with no env.
+    const batch = objectsOf(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
+    assert.deepEqual(batch.spec.template.spec.containers.map((c) => [c.command, c.args, c.env ?? []]), [[["/agnhost"], ["pause"], []]]);
   });
 });
 

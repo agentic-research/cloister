@@ -83,3 +83,33 @@ resource "google_cloud_run_v2_job" "probe" {
     }
   }
 }
+
+# A job that runs two containers. Nothing in a Cloud Run job says which one is
+# the job, so it is drafted only from the one the operator names:
+# `--container batch=main` (ADR-0074, amendment of 2026-12-03). The sidecar
+# comes first and never exits. A bundle drafted from it would not be given the
+# server's address, and its Job would never complete.
+resource "google_cloud_run_v2_job" "batch" {
+  name     = "batch"
+  location = "us-central1"
+  template {
+    template {
+      containers {
+        name    = "sidecar"
+        image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        command = ["/agnhost"]
+        args    = ["pause"]
+      }
+      containers {
+        name    = "main"
+        image   = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+        command = ["sh"]
+        args    = ["-c", "curl -fsS --max-time 20 \"$SERVER_URL/hostname\""]
+        env {
+          name  = "SERVER_URL"
+          value = google_cloud_run_v2_service.server.uri
+        }
+      }
+    }
+  }
+}
