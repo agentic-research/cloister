@@ -9,7 +9,7 @@ provider "kubernetes" {
   token = "placeholder"
 }
 
-# The same small system as test/e2e/drafted-kind, declared as Kubernetes
+# The server, caller and probe of test/e2e/drafted-kind, declared as Kubernetes
 # resources in Terraform. Read by `cloister inspect` from the rendered plan.
 
 resource "kubernetes_namespace_v1" "shop" {

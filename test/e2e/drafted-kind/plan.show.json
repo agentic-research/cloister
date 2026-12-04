@@ -3,6 +3,39 @@
     "root_module": {
       "resources": [
         {
+          "address": "google_cloud_run_v2_job.batch",
+          "expressions": {
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {},
+                      {
+                        "env": [
+                          {
+                            "name": {
+                              "constant_value": "SERVER_URL"
+                            },
+                            "value": {
+                              "references": [
+                                "google_cloud_run_v2_service.server.uri",
+                                "google_cloud_run_v2_service.server"
+                              ]
+                            }
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "name": "batch",
+          "type": "google_cloud_run_v2_job"
+        },
+        {
           "address": "google_cloud_run_v2_job.probe",
           "expressions": {
             "template": [
@@ -113,6 +146,92 @@
   "planned_values": {
     "root_module": {
       "resources": [
+        {
+          "address": "google_cloud_run_v2_job.batch",
+          "mode": "managed",
+          "name": "batch",
+          "provider_name": "registry.opentofu.org/hashicorp/google",
+          "sensitive_values": {
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": [
+                          false
+                        ],
+                        "command": [
+                          false
+                        ],
+                        "env": [],
+                        "ports": []
+                      },
+                      {
+                        "args": [
+                          false,
+                          false
+                        ],
+                        "command": [
+                          false
+                        ],
+                        "env": [
+                          {}
+                        ],
+                        "ports": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "type": "google_cloud_run_v2_job",
+          "values": {
+            "location": "us-central1",
+            "name": "batch",
+            "project": "example-project",
+            "template": [
+              {
+                "template": [
+                  {
+                    "containers": [
+                      {
+                        "args": [
+                          "pause"
+                        ],
+                        "command": [
+                          "/agnhost"
+                        ],
+                        "env": [],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "sidecar",
+                        "ports": []
+                      },
+                      {
+                        "args": [
+                          "-c",
+                          "curl -fsS --max-time 20 \"$SERVER_URL/hostname\""
+                        ],
+                        "command": [
+                          "sh"
+                        ],
+                        "env": [
+                          {
+                            "name": "SERVER_URL"
+                          }
+                        ],
+                        "image": "registry.k8s.io/e2e-test-images/agnhost:2.53",
+                        "name": "main",
+                        "ports": []
+                      }
+                    ]
+                  }
+                ]
+              }
+            ]
+          }
+        },
         {
           "address": "google_cloud_run_v2_job.probe",
           "mode": "managed",

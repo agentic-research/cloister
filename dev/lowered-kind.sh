@@ -31,7 +31,10 @@
 #       Nobody wrote this cluster.toml. `inspect --draft` writes it from a
 #       rendered Terraform plan, and it is lowered as drafted, unedited. The
 #       same three observations as `kubernetes`, so the whole path from a plan
-#       to an enforcing cluster is run, not only the last step of it.
+#       to an enforcing cluster is run, not only the last step of it. And:
+#       - a job that runs two containers is drafted from the one
+#         `--container` names, and that is the one that runs: its Job
+#         completes, and what it printed is the server's answer
 #
 # The refusals are the ones that matter. Without them this would pass on a
 # cluster that enforces nothing, and "strength: policy" would be a word.
@@ -148,9 +151,11 @@ if [ "$SCENARIO" = "drafted" ]; then
   # prints secrets. This fixture is a trimmed plan of public test images with
   # none in it, so it is read from a copy outside the repository, which is
   # what the refusal tells an operator to do.
+  # `batch` runs two containers, and nothing in a Cloud Run job says which is
+  # the job, so the operator names it (ADR-0074, amendment of 2026-12-03).
   cp "$ROOT/$INPUT" "$WORK/plan.json"
   node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --draft --name drafted-kind \
-    --env prod --local "$ENV_NAME" > "$WORK/cluster.toml"
+    --env prod --local "$ENV_NAME" --container batch=main > "$WORK/cluster.toml"
   cat "$WORK/cluster.toml"
 else
   cp "$ROOT/$INPUT" "$WORK/cluster.toml"
@@ -214,6 +219,27 @@ if [ "$SCENARIO" != "knative" ]; then
   say "the declared Job runs to completion"
   k wait --for=condition=complete job/probe -n probe --timeout=180s || fail "the probe Job did not complete: it could not reach the server"
   echo "ok: probe → server, and the Job finished"
+
+  if [ "$SCENARIO" = "drafted" ]; then
+    say "a job that runs two containers runs the one --container named"
+    # In the plan, batch runs a sidecar first, which never exits, and then
+    # main, which asks the server for its name. Drafted from main, the Job
+    # completes and prints the server pod's name. Drafted from the sidecar, it
+    # would not be given the server's address and would never complete. The
+    # server's policy admits batch either way: what a workload dials is the
+    # workload's, whichever of its containers dials it (ADR-0074), so it is
+    # the Job that tells them apart. The log is read from the pod that
+    # succeeded, not one that was retried.
+    k wait --for=condition=complete job/batch -n batch --timeout=180s || fail "the batch Job did not complete: it was not drafted from main, or main could not reach the server"
+    pods="$(k get pods -n batch -l job-name=batch --field-selector=status.phase=Succeeded -o jsonpath='{.items[*].metadata.name}')"
+    pod="${pods%% *}"
+    [ -n "$pod" ] || fail "the batch Job completed, but no pod of it succeeded"
+    answer="$(k logs -n batch "pod/$pod")"
+    case "$answer" in
+      server-*) echo "ok: batch ran main, which reached the server: answered by $answer" ;;
+      *) fail "batch's pod printed \"$answer\", not the name of a server pod" ;;
+    esac
+  fi
 
   say "an undeclared pod is refused"
   must_be_refused "stranger ✗ server" stranger deployment/stranger "$hostport"
