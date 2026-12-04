@@ -126,10 +126,11 @@ resource "google_cloud_run_v2_job" "batch" {
   }
 }
 
-# Who may invoke the server. Cloud Run checks this role on every request to a
-# service that requires authentication, which is the default, and this plan
-# grants it to caller, batch and probe, not to stranger. On kind, the
-# NetworkPolicy cluster.toml lowers to admits the same three.
+# Who may invoke the server: caller, batch and probe, each by its own service
+# account, and not stranger. Nothing here grants the role to everyone
+# (allUsers) or turns Cloud Run's invoker check off (invoker_iam_disabled),
+# and the check reads either as a contradiction. On kind, the NetworkPolicy
+# cluster.toml lowers to admits the same three.
 
 resource "google_cloud_run_v2_service_iam_member" "caller_calls_server" {
   name     = google_cloud_run_v2_service.server.name

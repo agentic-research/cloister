@@ -166,10 +166,10 @@ if [ "$SCENARIO" = "drafted" ]; then
 
   say "check the plan against what was drafted: GCP holds the same graph"
   # The plan's own placement is only checked (ADR-0074 §6). Each workload runs
-  # as its own service account, and Cloud Run lets a caller invoke the server
-  # only with the invoker role, so every declared edge must be evidenced in
-  # the plan twice: by what its source is started with, and by a grant to its
-  # source's own account. A finding of any kind --fail-on takes stops the run
+  # as its own service account, and nothing in the plan opens the server to
+  # everyone, so Cloud Run lets a caller invoke it only with the invoker role.
+  # Every declared edge must then be evidenced in the plan twice: by what its
+  # source is started with, and by a grant to its source's own account. A finding of any kind --fail-on takes stops the run
   # before anything is lowered for kind: a grant cluster.toml does not
   # declare (as when batch is left undrafted), a public grant, or an edge
   # nothing in the plan shows.
