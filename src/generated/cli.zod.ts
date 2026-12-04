@@ -423,6 +423,8 @@ export const WorkloadSchema: z.ZodType<Workload> = z.lazy(() =>
     /** True when the document marks its bindings sensitive, so they were not read. */
     bindingsWithheld: z.boolean().default(false),
     bindings: z.array(WorkerBindingSchema).readonly().default([]),
+    /** True when the plan knows its bindings only after apply, so they were not read. */
+    bindingsKnownAfterApply: z.boolean().default(false),
   }).strict());
 
 export interface Workload {
@@ -431,6 +433,7 @@ export interface Workload {
   source: BindingSource;
   bindingsWithheld: boolean;
   bindings: readonly WorkerBinding[];
+  bindingsKnownAfterApply: boolean;
 }
 
 export const AttributeSchema: z.ZodType<Attribute> = z.lazy(() =>
@@ -453,6 +456,12 @@ export const AccessRowSchema: z.ZodType<AccessRow> = z.lazy(() =>
     public: z.boolean().default(false),
     /** True when the grant is made under a condition, which cloister does not evaluate: it holds only when the condition does. */
     conditional: z.boolean().default(false),
+    /** The attribute that was not read: the row's role or principal, or the resource's own setting. Empty when the row was read whole. */
+    unread: z.string().default(""),
+    /** Why it was not read: "marked sensitive" or "known only after apply". Empty when the row was read whole. */
+    unreadReason: z.string().default(""),
+    /** True when the row is the resource's own setting that turns its access check off, not a grant. */
+    setting: z.boolean().default(false),
   }).strict());
 
 export interface AccessRow {
@@ -460,6 +469,9 @@ export interface AccessRow {
   principal: string;
   public: boolean;
   conditional: boolean;
+  unread: string;
+  unreadReason: string;
+  setting: boolean;
 }
 
 /** A resource in a report section. */
@@ -476,6 +488,10 @@ export const ReportResourceSchema: z.ZodType<ReportResource> = z.lazy(() =>
     /** Attributes the document marks sensitive, which were not read. */
     withheld: z.array(z.string()).readonly().default([]),
     dials: z.array(DialRefSchema).readonly().default([]),
+    /** Attributes the plan knows only after apply, which were not read. */
+    knownAfterApply: z.array(z.string()).readonly().default([]),
+    /** Why who it runs as was not read: "marked sensitive" or "known only after apply". Empty when it was read, or the inputs do not say. */
+    identityWithheld: z.string().default(""),
   }).strict());
 
 export interface ReportResource {
@@ -486,6 +502,8 @@ export interface ReportResource {
   accessLabels: readonly string[];
   withheld: readonly string[];
   dials: readonly DialRef[];
+  knownAfterApply: readonly string[];
+  identityWithheld: string;
 }
 
 export const ReportSectionSchema: z.ZodType<ReportSection> = z.lazy(() =>

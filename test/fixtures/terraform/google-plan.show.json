@@ -5,6 +5,8 @@
         {
           "address": "google_cloud_run_v2_job.sweep",
           "expressions": {
+            "location": {},
+            "name": {},
             "template": [
               {
                 "template": [
@@ -23,9 +25,11 @@
                               ]
                             }
                           }
-                        ]
+                        ],
+                        "image": {}
                       }
-                    ]
+                    ],
+                    "service_account": {}
                   }
                 ]
               }
@@ -37,12 +41,17 @@
         {
           "address": "google_cloud_run_v2_service.reconciler",
           "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
             "template": [
               {
                 "containers": [
                   {
+                    "image": {},
                     "ports": [
                       {
+                        "container_port": {},
                         "name": {
                           "constant_value": "h2c"
                         }
@@ -59,10 +68,14 @@
         {
           "address": "google_cloud_run_v2_service.workqueue",
           "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
             "template": [
               {
                 "containers": [
                   {
+                    "args": {},
                     "env": [
                       {
                         "name": {
@@ -112,9 +125,11 @@
                           }
                         ]
                       }
-                    ]
+                    ],
+                    "image": {}
                   }
-                ]
+                ],
+                "service_account": {}
               }
             ]
           },
@@ -124,12 +139,15 @@
         {
           "address": "google_cloud_run_v2_service_iam_member.workqueue_calls_reconciler",
           "expressions": {
+            "location": {},
+            "member": {},
             "name": {
               "references": [
                 "google_cloud_run_v2_service.reconciler.name",
                 "google_cloud_run_v2_service.reconciler"
               ]
-            }
+            },
+            "role": {}
           },
           "name": "workqueue_calls_reconciler",
           "type": "google_cloud_run_v2_service_iam_member"
@@ -211,11 +229,13 @@
                   }
                 ]
               }
-            ]
+            ],
+            "urls": []
           },
           "type": "google_cloud_run_v2_service",
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
             "location": "us-central1",
             "name": "reconciler",
             "project": "example-project",
@@ -259,11 +279,13 @@
                   }
                 ]
               }
-            ]
+            ],
+            "urls": []
           },
           "type": "google_cloud_run_v2_service",
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
             "location": "us-central1",
             "name": "workqueue",
             "project": "example-project",
@@ -307,9 +329,12 @@
           "mode": "managed",
           "name": "workqueue_calls_reconciler",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "condition": []
+          },
           "type": "google_cloud_run_v2_service_iam_member",
           "values": {
+            "condition": [],
             "location": "us-central1",
             "member": "serviceAccount:workqueue@example-project.iam.gserviceaccount.com",
             "name": "reconciler",
@@ -318,5 +343,108 @@
         }
       ]
     }
-  }
+  },
+  "resource_changes": [
+    {
+      "address": "google_cloud_run_v2_job.sweep",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "env": [
+                        {
+                          "value": true
+                        }
+                      ],
+                      "ports": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "sweep",
+      "type": "google_cloud_run_v2_job"
+    },
+    {
+      "address": "google_cloud_run_v2_service.reconciler",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "env": [],
+                  "ports": [
+                    {}
+                  ]
+                }
+              ],
+              "service_account": true
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "reconciler",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.workqueue",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "args": [
+                    false,
+                    false
+                  ],
+                  "env": [
+                    {},
+                    {},
+                    {},
+                    {
+                      "value": true
+                    }
+                  ],
+                  "ports": true
+                }
+              ]
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "workqueue",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service_iam_member.workqueue_calls_reconciler",
+      "change": {
+        "after_unknown": {
+          "condition": [],
+          "project": true
+        }
+      },
+      "mode": "managed",
+      "name": "workqueue_calls_reconciler",
+      "type": "google_cloud_run_v2_service_iam_member"
+    }
+  ]
 }

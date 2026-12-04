@@ -143,12 +143,76 @@ export function pickPublic(values, sensitive, keys) {
   return out;
 }
 
-/** True when a `sensitive_values` marker says any part of the value is sensitive. */
-export function isMarkedSensitive(marker) {
+/**
+ * True when a marker says any part of the value is not read: the document
+ * marks it sensitive, or the plan knows it only after apply (UNKNOWN).
+ */
+export function isMarked(marker) {
   if (marker === undefined || marker === false) return false;
-  if (Array.isArray(marker)) return marker.some(isMarkedSensitive);
-  if (marker !== null && typeof marker === "object") return Object.values(marker).some(isMarkedSensitive);
-  // `true`, and anything a well-formed document would not put here ("true",
-  // 1, null): fail closed.
+  if (Array.isArray(marker)) return marker.some(isMarked);
+  if (marker !== null && typeof marker === "object") return Object.values(marker).some(isMarked);
+  // `true`, UNKNOWN, and anything a well-formed document would not put here
+  // ("true", 1, null): fail closed.
+  return true;
+}
+
+/**
+ * The leaf that marks a value the plan knows only after apply, among a
+ * resource's markers (ADR-0073, amendment of 2026-12-04). Every marker but
+ * `undefined` and `false` keeps its value from being read, so whatever
+ * withholds a sensitive value withholds this one too. This one says why.
+ */
+export const UNKNOWN = Symbol("known only after apply");
+
+/** Why a value is not read. */
+export const SENSITIVE = "marked sensitive";
+export const AFTER_APPLY = "known only after apply";
+
+/**
+ * Why `marker` keeps its value from being read: AFTER_APPLY when every part
+ * it marks is UNKNOWN, SENSITIVE when any part is anything else. Undefined
+ * when it marks nothing.
+ */
+export function whyMarked(marker) {
+  const leaves = [];
+  const walk = (m) => {
+    if (m === undefined || m === false) return;
+    if (Array.isArray(m)) m.forEach(walk);
+    else if (m !== null && typeof m === "object") Object.values(m).forEach(walk);
+    else leaves.push(m);
+  };
+  walk(marker);
+  if (leaves.length === 0) return undefined;
+  return leaves.every((leaf) => leaf === UNKNOWN) ? AFTER_APPLY : SENSITIVE;
+}
+
+const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+const ownAt = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
+
+/**
+ * One marker tree from a resource's sensitivity markers and a plan's
+ * `after_unknown` for it, which marks each value the plan knows only after
+ * apply `true` (ADR-0073, amendment of 2026-12-04). What either marks is
+ * marked: a value `after_unknown` marks becomes UNKNOWN, and one both mark is
+ * said to be sensitive. Both mirror the value, one entry per element of a
+ * list, so an element one of them has no entry for, or a shape the two do not
+ * share, is malformed and marks what it is on: fail closed.
+ */
+export function mergeMarkers(sensitive, unknown) {
+  if (unknown === undefined || unknown === false) return sensitive;
+  if (unknown === true) return isMarked(sensitive) ? true : UNKNOWN;
+  if (sensitive === true) return true;
+  const none = sensitive === undefined || sensitive === false;
+  if (Array.isArray(unknown)) {
+    if (none) return unknown.map((u) => mergeMarkers(undefined, u));
+    if (!Array.isArray(sensitive)) return true;
+    const length = Math.max(sensitive.length, unknown.length);
+    return Array.from({ length }, (_, i) => (i < sensitive.length && i < unknown.length ? mergeMarkers(sensitive[i], unknown[i]) : true));
+  }
+  if (isRecord(unknown)) {
+    if (!none && !isRecord(sensitive)) return true;
+    const keys = new Set([...(none ? [] : Object.keys(sensitive)), ...Object.keys(unknown)]);
+    return Object.fromEntries([...keys].map((key) => [key, mergeMarkers(none ? undefined : ownAt(sensitive, key), ownAt(unknown, key))]));
+  }
   return true;
 }

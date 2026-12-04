@@ -22,13 +22,14 @@ import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
+import { withChanges } from "../fixtures/plan-changes.mjs";
 
 const digest = (n) => `registry.example.com/app@sha256:${String(n).repeat(64).slice(0, 64)}`;
 const constant = (value) => ({ constant_value: value });
 
 /** A plan of one Cloud Run v2 service running `containers`, env read from its configuration. */
 function cloudRun(containers) {
-  return {
+  return withChanges({
     format_version: "1.2",
     planned_values: { root_module: { resources: [{
       address: "google_cloud_run_v2_service.api", mode: "managed", type: "google_cloud_run_v2_service", name: "api",
@@ -40,13 +41,13 @@ function cloudRun(containers) {
       address: "google_cloud_run_v2_service.api", mode: "managed", type: "google_cloud_run_v2_service", name: "api",
       expressions: { template: [{ containers: containers.map((c) => ({ env: (c.env ?? []).map((e) => ({ name: constant(e.name), value: constant(e.value) })) })) }] },
     }] } },
-  };
+  });
 }
 
 /** A plan of one object a kubernetes_manifest holds whole, running `containers`. */
 function manifest(apiVersion, kind, containers) {
   const object = { apiVersion, kind, metadata: { name: "api", namespace: "shop" }, spec: { template: { metadata: { labels: { app: "api" } }, spec: { containers } } } };
-  return {
+  return withChanges({
     format_version: "1.2",
     planned_values: { root_module: { resources: [{
       address: "kubernetes_manifest.api", mode: "managed", type: "kubernetes_manifest", name: "api",
@@ -55,12 +56,12 @@ function manifest(apiVersion, kind, containers) {
     }] } },
     // The object is one expression that takes from nothing: its values are the source's own text.
     configuration: { root_module: { resources: [{ address: "kubernetes_manifest.api", mode: "managed", type: "kubernetes_manifest", name: "api", expressions: { manifest: {} } }] } },
-  };
+  });
 }
 
 /** A plan of one Cloud Run v2 job running `containers` to completion, env read from its configuration. */
 function cloudRunJob(containers, name = "nightly") {
-  return {
+  return withChanges({
     format_version: "1.2",
     planned_values: { root_module: { resources: [{
       address: `google_cloud_run_v2_job.job`, mode: "managed", type: "google_cloud_run_v2_job", name: "job",
@@ -72,7 +73,7 @@ function cloudRunJob(containers, name = "nightly") {
       address: `google_cloud_run_v2_job.job`, mode: "managed", type: "google_cloud_run_v2_job", name: "job",
       expressions: { template: [{ template: [{ containers: containers.map((c) => ({ env: (c.env ?? []).map((e) => ({ name: constant(e.name), value: constant(e.value) })) })) }] }] },
     }] } },
-  };
+  });
 }
 
 /** Draft `doc` for env "prod". `containers` is what --container names: { workload: container }. */

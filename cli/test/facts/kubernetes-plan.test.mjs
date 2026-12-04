@@ -254,7 +254,7 @@ for (const type of WORKLOAD_TYPES) {
     const doc = plan();
     const from = isJob ? "kubernetes_job_v1.probe" : "kubernetes_deployment_v1.caller";
     const name = from.split(".")[1];
-    for (const list of [resourcesOf(doc), doc.configuration.root_module.resources]) {
+    for (const list of [resourcesOf(doc), doc.configuration.root_module.resources, doc.resource_changes]) {
       const resource = list.find((r) => r.address === from);
       resource.type = type;
       resource.address = `${type}.${name}`;
@@ -275,7 +275,7 @@ for (const type of WORKLOAD_TYPES) {
 for (const type of WORKLOAD_TYPES.filter((t) => KUBERNETES_MAPPING.types[t].report.bundle.runs !== "job")) {
   test(`a Service stands for a workload declared as ${type}`, () => {
     const doc = plan();
-    for (const list of [resourcesOf(doc), doc.configuration.root_module.resources]) {
+    for (const list of [resourcesOf(doc), doc.configuration.root_module.resources, doc.resource_changes]) {
       const resource = list.find((r) => r.address === "kubernetes_deployment_v1.server");
       resource.type = type;
       resource.address = `${type}.server`;
@@ -287,7 +287,7 @@ for (const type of WORKLOAD_TYPES.filter((t) => KUBERNETES_MAPPING.types[t].repo
 test("both names of the Service type, and of the Namespace type, read the same", () => {
   for (const [from, type] of [["kubernetes_service_v1.server", "kubernetes_service"], ["kubernetes_namespace_v1.shop", "kubernetes_namespace"]]) {
     const doc = plan();
-    for (const list of [resourcesOf(doc), doc.configuration.root_module.resources]) {
+    for (const list of [resourcesOf(doc), doc.configuration.root_module.resources, doc.resource_changes]) {
       const resource = list.find((r) => r.address === from);
       if (!resource) continue;
       resource.type = type;

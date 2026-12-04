@@ -5,13 +5,24 @@
         {
           "address": "google_cloud_run_v2_job.batch",
           "expressions": {
+            "location": {},
+            "name": {},
             "template": [
               {
                 "template": [
                   {
                     "containers": [
-                      {},
                       {
+                        "args": {},
+                        "command": {},
+                        "image": {},
+                        "name": {
+                          "constant_value": "sidecar"
+                        }
+                      },
+                      {
+                        "args": {},
+                        "command": {},
                         "env": [
                           {
                             "name": {
@@ -24,9 +35,14 @@
                               ]
                             }
                           }
-                        ]
+                        ],
+                        "image": {},
+                        "name": {
+                          "constant_value": "main"
+                        }
                       }
-                    ]
+                    ],
+                    "service_account": {}
                   }
                 ]
               }
@@ -38,12 +54,16 @@
         {
           "address": "google_cloud_run_v2_job.probe",
           "expressions": {
+            "location": {},
+            "name": {},
             "template": [
               {
                 "template": [
                   {
                     "containers": [
                       {
+                        "args": {},
+                        "command": {},
                         "env": [
                           {
                             "name": {
@@ -56,9 +76,11 @@
                               ]
                             }
                           }
-                        ]
+                        ],
+                        "image": {}
                       }
-                    ]
+                    ],
+                    "service_account": {}
                   }
                 ]
               }
@@ -70,10 +92,15 @@
         {
           "address": "google_cloud_run_v2_service.caller",
           "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
             "template": [
               {
                 "containers": [
                   {
+                    "args": {},
+                    "command": {},
                     "env": [
                       {
                         "name": {
@@ -94,9 +121,11 @@
                           "constant_value": "info"
                         }
                       }
-                    ]
+                    ],
+                    "image": {}
                   }
-                ]
+                ],
+                "service_account": {}
               }
             ]
           },
@@ -106,19 +135,27 @@
         {
           "address": "google_cloud_run_v2_service.server",
           "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
             "template": [
               {
                 "containers": [
                   {
+                    "args": {},
+                    "command": {},
+                    "image": {},
                     "ports": [
                       {
+                        "container_port": {},
                         "name": {
                           "constant_value": "http1"
                         }
                       }
                     ]
                   }
-                ]
+                ],
+                "service_account": {}
               }
             ]
           },
@@ -128,11 +165,19 @@
         {
           "address": "google_cloud_run_v2_service.stranger",
           "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
             "template": [
               {
                 "containers": [
-                  {}
-                ]
+                  {
+                    "args": {},
+                    "command": {},
+                    "image": {}
+                  }
+                ],
+                "service_account": {}
               }
             ]
           },
@@ -142,12 +187,15 @@
         {
           "address": "google_cloud_run_v2_service_iam_member.batch_calls_server",
           "expressions": {
+            "location": {},
+            "member": {},
             "name": {
               "references": [
                 "google_cloud_run_v2_service.server.name",
                 "google_cloud_run_v2_service.server"
               ]
-            }
+            },
+            "role": {}
           },
           "name": "batch_calls_server",
           "type": "google_cloud_run_v2_service_iam_member"
@@ -155,12 +203,15 @@
         {
           "address": "google_cloud_run_v2_service_iam_member.caller_calls_server",
           "expressions": {
+            "location": {},
+            "member": {},
             "name": {
               "references": [
                 "google_cloud_run_v2_service.server.name",
                 "google_cloud_run_v2_service.server"
               ]
-            }
+            },
+            "role": {}
           },
           "name": "caller_calls_server",
           "type": "google_cloud_run_v2_service_iam_member"
@@ -168,12 +219,15 @@
         {
           "address": "google_cloud_run_v2_service_iam_member.probe_calls_server",
           "expressions": {
+            "location": {},
+            "member": {},
             "name": {
               "references": [
                 "google_cloud_run_v2_service.server.name",
                 "google_cloud_run_v2_service.server"
               ]
-            }
+            },
+            "role": {}
           },
           "name": "probe_calls_server",
           "type": "google_cloud_run_v2_service_iam_member"
@@ -361,11 +415,13 @@
                   }
                 ]
               }
-            ]
+            ],
+            "urls": []
           },
           "type": "google_cloud_run_v2_service",
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
             "location": "us-central1",
             "name": "caller-prod",
             "project": "example-project",
@@ -421,11 +477,13 @@
                   }
                 ]
               }
-            ]
+            ],
+            "urls": []
           },
           "type": "google_cloud_run_v2_service",
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
             "location": "us-central1",
             "name": "server-prod",
             "project": "example-project",
@@ -477,11 +535,13 @@
                   }
                 ]
               }
-            ]
+            ],
+            "urls": []
           },
           "type": "google_cloud_run_v2_service",
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
             "location": "us-central1",
             "name": "stranger",
             "project": "example-project",
@@ -510,9 +570,12 @@
           "mode": "managed",
           "name": "batch_calls_server",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "condition": []
+          },
           "type": "google_cloud_run_v2_service_iam_member",
           "values": {
+            "condition": [],
             "location": "us-central1",
             "member": "serviceAccount:batch@example-project.iam.gserviceaccount.com",
             "name": "server-prod",
@@ -524,9 +587,12 @@
           "mode": "managed",
           "name": "caller_calls_server",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "condition": []
+          },
           "type": "google_cloud_run_v2_service_iam_member",
           "values": {
+            "condition": [],
             "location": "us-central1",
             "member": "serviceAccount:caller@example-project.iam.gserviceaccount.com",
             "name": "server-prod",
@@ -538,9 +604,12 @@
           "mode": "managed",
           "name": "probe_calls_server",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "condition": []
+          },
           "type": "google_cloud_run_v2_service_iam_member",
           "values": {
+            "condition": [],
             "location": "us-central1",
             "member": "serviceAccount:probe@example-project.iam.gserviceaccount.com",
             "name": "server-prod",
@@ -549,5 +618,220 @@
         }
       ]
     }
-  }
+  },
+  "resource_changes": [
+    {
+      "address": "google_cloud_run_v2_job.batch",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "args": [
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": [],
+                      "ports": []
+                    },
+                    {
+                      "args": [
+                        false,
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": [
+                        {
+                          "value": true
+                        }
+                      ],
+                      "ports": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "batch",
+      "type": "google_cloud_run_v2_job"
+    },
+    {
+      "address": "google_cloud_run_v2_job.probe",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "template": [
+                {
+                  "containers": [
+                    {
+                      "args": [
+                        false,
+                        false
+                      ],
+                      "command": [
+                        false
+                      ],
+                      "env": [
+                        {
+                          "value": true
+                        }
+                      ],
+                      "ports": []
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "probe",
+      "type": "google_cloud_run_v2_job"
+    },
+    {
+      "address": "google_cloud_run_v2_service.caller",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "args": [
+                    false
+                  ],
+                  "command": [
+                    false
+                  ],
+                  "env": [
+                    {},
+                    {
+                      "value": true
+                    }
+                  ],
+                  "ports": true
+                }
+              ]
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "caller",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.server",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "args": [
+                    false,
+                    false
+                  ],
+                  "command": [
+                    false
+                  ],
+                  "env": [],
+                  "ports": [
+                    {}
+                  ]
+                }
+              ]
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "server",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.stranger",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "args": [
+                    false
+                  ],
+                  "command": [
+                    false
+                  ],
+                  "env": [],
+                  "ports": true
+                }
+              ]
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "stranger",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service_iam_member.batch_calls_server",
+      "change": {
+        "after_unknown": {
+          "condition": [],
+          "project": true
+        }
+      },
+      "mode": "managed",
+      "name": "batch_calls_server",
+      "type": "google_cloud_run_v2_service_iam_member"
+    },
+    {
+      "address": "google_cloud_run_v2_service_iam_member.caller_calls_server",
+      "change": {
+        "after_unknown": {
+          "condition": [],
+          "project": true
+        }
+      },
+      "mode": "managed",
+      "name": "caller_calls_server",
+      "type": "google_cloud_run_v2_service_iam_member"
+    },
+    {
+      "address": "google_cloud_run_v2_service_iam_member.probe_calls_server",
+      "change": {
+        "after_unknown": {
+          "condition": [],
+          "project": true
+        }
+      },
+      "mode": "managed",
+      "name": "probe_calls_server",
+      "type": "google_cloud_run_v2_service_iam_member"
+    }
+  ]
 }

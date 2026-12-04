@@ -187,7 +187,9 @@ test("a binding grants its role to each of its members", async () => {
     delete row.values.member;
     Object.assign(row.values, { members, ...extra });
     const configured = doc.configuration.root_module.resources.find((r) => r.type === "google_cloud_run_v2_service_iam_member");
+    const change = doc.resource_changes.find((c) => c.address === configured.address);
     Object.assign(configured, { type: row.type, address: row.address });
+    Object.assign(change, { type: row.type, address: row.address });
     return doc;
   };
   const both = asBinding([WORKQUEUE, "serviceAccount:sweep@example-project.iam.gserviceaccount.com"]);
@@ -208,7 +210,7 @@ test("the JSON report says which grants are conditional", async () => {
   member(doc).values.condition = structuredClone(CONDITION);
   const json = declaredReport(buildReport(importFacts(doc), await drafted(), { env: "prod" }));
   const rows = json.sections.flatMap((s) => s.resources).flatMap((r) => r.access);
-  assert.deepEqual(rows.find((a) => a.principal === WORKQUEUE), { label: "invoker", principal: WORKQUEUE, public: false, conditional: true });
+  assert.deepEqual(rows.find((a) => a.principal === WORKQUEUE), { label: "invoker", principal: WORKQUEUE, public: false, conditional: true, unread: "", unreadReason: "", setting: false });
 });
 
 test("an access rule names one principal or a list of them, and its condition is a block it reads", () => {

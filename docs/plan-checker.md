@@ -86,6 +86,13 @@ configuration, and the checker refuses a plan git tracks. Read the draft
 before you rely on it. Where the plan does not say something, the draft says
 so instead of guessing.
 
+A plan does not know everything yet. An address, an image or an account made
+by the same apply is known only after it, and the plan leaves it out as if it
+were not set. The report and the draft say which values those are, and read
+none of them as absent. The plan's changes (`resource_changes`) say which
+they are, so give the checker the whole output of `terraform show -json`: a
+plan without them is refused.
+
 What it reads today: Google (Cloud Run and the like), Cloudflare and
 Kubernetes resources (the provider's typed resources, and Deployments,
 StatefulSets, DaemonSets, Jobs, Services, Namespaces and Knative Services

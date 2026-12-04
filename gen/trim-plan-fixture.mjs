@@ -7,11 +7,27 @@
 //   - format_version;
 //   - planned_values resources of MAPPED types, with only their mapped
 //     attributes and the matching sensitive_values entries;
+//   - resource_changes for those addresses, with only `change.after_unknown`,
+//     reduced to the same attributes: it says which of them the plan knows
+//     only after apply, and the importer refuses a plan without it (ADR-0073,
+//     amendment of 2026-12-04). A deposed object's change is not read, and is
+//     not kept;
 //   - configuration.root_module.resources for those addresses, with
-//     expressions reduced to { references } for the type's referenceAttrs.
+//     expressions reduced to { references } for the type's referenceAttrs,
+//     the constants of the fields it reads from the configuration, and, for
+//     each path it reads from the planned values, the blocks on the way to it
+//     and whether the attribute is written there (as `{}`, or
+//     `{ references }`): a value the plan knows only after apply is read as
+//     not set only where the configuration does not write it.
 // Everything else is dropped. Output has sorted keys, so it is deterministic.
 //
-//   node gen/trim-plan-fixture.mjs <plan.show.json> <out.json>
+// `--whole` keeps planned_values and the root module's configuration whole,
+// for a mapping whose plans this trimmer's path walk does not follow
+// (Kubernetes: a single nested block is a list of one there). It drops the
+// provider configuration and everything outside these, and keeps of each
+// change only `after_unknown`, as the trim does.
+//
+//   node gen/trim-plan-fixture.mjs [--whole] <plan.show.json> <out.json>
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
@@ -21,7 +37,7 @@ import { expandMapping } from "../cli/lib/facts/mapping.mjs";
 const FACTS = new URL("../cli/lib/facts/mappings/", import.meta.url);
 // The Kubernetes mapping is not here: its plans render single nested blocks as
 // lists of one, which this trimmer's path walk does not follow. Its fixture
-// is the rendered plan with the provider configuration removed.
+// is kept whole (`--whole`).
 const MAPPINGS = ["cloudflare.json", "google.json"].map((f) => expandMapping(JSON.parse(readFileSync(new URL(f, FACTS), "utf8"))));
 const own = (table, key) => (Object.hasOwn(table, key) ? table[key] : undefined);
 const entryOf = (type) => MAPPINGS.map((m) => own(m.types, type)).find(Boolean);
@@ -82,6 +98,12 @@ function reduce(source, entry) {
   for (const path of [entry.name, ...(entry.read ?? []), ...(entry.ids ?? [])].filter(Boolean)) {
     const v = getPath(source, path);
     if (v !== undefined && (typeof v !== "object" || v === null)) setPath(out, path, v, source);
+  }
+  // A list of strings, a map, and an attribute read only for whether it is
+  // there are each read whole, so each is kept whole.
+  for (const path of [...(entry.strings ?? []), ...(entry.maps ?? []), ...(entry.present ?? [])]) {
+    const v = getPath(source, path);
+    if (v !== undefined) setPath(out, path, v, source);
   }
   return out;
 }
@@ -150,6 +172,81 @@ function keepConfigured(source, target, list) {
   walk(source?.[top], target[top], rest);
 }
 
+/**
+ * What the configuration says about one path the importer reads: the blocks
+ * on the way to it, element for element, and whether the attribute is written
+ * there. No value is kept: an attribute written is `{}`, or `{ references }`
+ * when it names something. A path through anything but a block stops there.
+ */
+function written(node, segments) {
+  if (segments.length === 0) return writtenLeaf(node);
+  if (Array.isArray(node)) return node.map((item) => written(item, segments));
+  if (!node || typeof node !== "object") return undefined;
+  const [head, ...rest] = segments;
+  return Object.hasOwn(node, head) ? { [head]: written(node[head], rest) } : {};
+}
+const writtenLeaf = (expression) => {
+  if (Array.isArray(expression)) return expression.map(writtenLeaf);
+  if (expression && typeof expression === "object" && Array.isArray(expression.references)) return { references: expression.references };
+  return {};
+};
+
+/** Two reductions of one configuration, as one: lists item for item, objects key for key. */
+function merge(a, b) {
+  if (a === undefined) return b;
+  if (b === undefined) return a;
+  if (Array.isArray(a) && Array.isArray(b)) return Array.from({ length: Math.max(a.length, b.length) }, (_, i) => merge(a[i], b[i]));
+  const isObject = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (isObject(a) && isObject(b)) {
+    const out = { ...a };
+    for (const [key, value] of Object.entries(b)) out[key] = merge(a[key], value);
+    return out;
+  }
+  return b;
+}
+
+/** Every path the importer reads from the planned values of a resource of `entry`'s type, and from its configuration's lists. */
+function readPaths(entry) {
+  const paths = [entry.name, ...(entry.read ?? []), ...(entry.ids ?? []), ...(entry.strings ?? []), ...(entry.maps ?? [])].filter(Boolean);
+  for (const list of [...(entry.lists ?? []), ...(entry.configLists ?? [])]) {
+    paths.push(list.path);
+    for (const field of [...(list.read ?? []), ...(list.strings ?? []), ...(list.fields ?? [])]) paths.push(`${list.path}.${field}`);
+  }
+  return paths;
+}
+
+/**
+ * Each managed resource change for an address in `kept`, with only what the
+ * importer reads of it: its address, and `after_unknown`, which `reduceUnknown`
+ * reduces when it is an object (`true` marks the whole value unknown). A
+ * deposed object's change is not read, and is not kept.
+ */
+function changesOf(plan, kept, reduceUnknown) {
+  return (plan.resource_changes ?? [])
+    .filter((c) => c?.mode === "managed" && kept.has(c.address) && !Object.hasOwn(c, "deposed"))
+    .map((c) => {
+      const unknown = c.change?.after_unknown;
+      const isObject = unknown !== null && typeof unknown === "object" && !Array.isArray(unknown);
+      return { address: c.address, mode: c.mode, type: c.type, name: c.name, change: { after_unknown: isObject ? reduceUnknown(unknown, c.type) : unknown } };
+    });
+}
+
+/** The plan with its planned values and root module's configuration whole (`--whole`). */
+export function wholePlan(plan) {
+  const kept = new Set();
+  const walk = (module) => {
+    for (const r of module.resources ?? []) if (r?.mode === "managed") kept.add(r.address);
+    for (const child of module.child_modules ?? []) walk(child);
+  };
+  walk(plan.planned_values?.root_module ?? {});
+  return sortKeys({
+    format_version: plan.format_version,
+    planned_values: plan.planned_values,
+    resource_changes: changesOf(plan, kept, (unknown) => unknown),
+    configuration: { root_module: plan.configuration?.root_module ?? {} },
+  });
+}
+
 export function trimPlan(plan) {
   const kept = new Set();
   const planned = [];
@@ -167,14 +264,16 @@ export function trimPlan(plan) {
     for (const child of module.child_modules ?? []) walk(child);
   };
   walk(plan.planned_values?.root_module ?? {});
+  const changes = changesOf(plan, kept, (unknown, type) => reduce(unknown, entryOf(type)));
   const configuration = (plan.configuration?.root_module?.resources ?? [])
     .filter((r) => kept.has(r.address))
     .map((r) => {
       const entry = entryOf(r.type);
-      const expressions = {};
+      let expressions = {};
+      for (const path of readPaths(entry)) expressions = merge(expressions, written(r.expressions ?? {}, path.split(".")));
       for (const attr of entry.referenceAttrs ?? []) {
         const trimmed = trimExpression(r.expressions?.[attr]);
-        if (trimmed !== undefined && (Array.isArray(trimmed) ? trimmed.length : Object.keys(trimmed).length)) expressions[attr] = trimmed;
+        if (trimmed !== undefined && (Array.isArray(trimmed) ? trimmed.length : Object.keys(trimmed).length)) expressions[attr] = merge(expressions[attr], trimmed);
       }
       // The fields the mapping reads from the configuration keep their constants.
       for (const list of entry.configLists ?? []) keepConfigured(r.expressions, expressions, list);
@@ -183,16 +282,20 @@ export function trimPlan(plan) {
   return sortKeys({
     format_version: plan.format_version,
     planned_values: { root_module: { resources: planned } },
+    resource_changes: changes,
     configuration: { root_module: { resources: configuration } },
   });
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const [input, output] = process.argv.slice(2);
-  if (!input || !output) {
-    console.error("usage: trim-plan-fixture.mjs <plan.show.json> <out.json>");
+  const args = process.argv.slice(2);
+  const whole = args[0] === "--whole";
+  const [input, output, extra] = whole ? args.slice(1) : args;
+  if (!input || !output || extra !== undefined) {
+    console.error("usage: trim-plan-fixture.mjs [--whole] <plan.show.json> <out.json>");
     process.exit(2);
   }
-  writeFileSync(output, `${JSON.stringify(trimPlan(JSON.parse(readFileSync(input, "utf8"))), null, 2)}\n`);
+  const plan = JSON.parse(readFileSync(input, "utf8"));
+  writeFileSync(output, `${JSON.stringify(whole ? wholePlan(plan) : trimPlan(plan), null, 2)}\n`);
   console.log(`wrote ${output}`);
 }

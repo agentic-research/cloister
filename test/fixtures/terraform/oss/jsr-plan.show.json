@@ -4,79 +4,204 @@
       "resources": [
         {
           "address": "cloudflare_dns_record.a",
-          "expressions": {},
+          "expressions": {
+            "name": {},
+            "proxied": {},
+            "type": {},
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
+              ]
+            }
+          },
           "name": "a",
           "type": "cloudflare_dns_record"
         },
         {
           "address": "cloudflare_dns_record.aaaa",
-          "expressions": {},
+          "expressions": {
+            "name": {},
+            "proxied": {},
+            "type": {},
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
+              ]
+            }
+          },
           "name": "aaaa",
           "type": "cloudflare_dns_record"
         },
         {
           "address": "cloudflare_dns_record.api_a",
-          "expressions": {},
+          "expressions": {
+            "name": {},
+            "proxied": {},
+            "type": {},
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
+              ]
+            }
+          },
           "name": "api_a",
           "type": "cloudflare_dns_record"
         },
         {
           "address": "cloudflare_dns_record.api_aaaa",
-          "expressions": {},
+          "expressions": {
+            "name": {},
+            "proxied": {},
+            "type": {},
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
+              ]
+            }
+          },
           "name": "api_aaaa",
           "type": "cloudflare_dns_record"
         },
         {
           "address": "cloudflare_dns_record.npm_a",
-          "expressions": {},
+          "expressions": {
+            "name": {},
+            "proxied": {},
+            "type": {},
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
+              ]
+            }
+          },
           "name": "npm_a",
           "type": "cloudflare_dns_record"
         },
         {
           "address": "cloudflare_dns_record.npm_aaaa",
-          "expressions": {},
+          "expressions": {
+            "name": {},
+            "proxied": {},
+            "type": {},
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
+              ]
+            }
+          },
           "name": "npm_aaaa",
           "type": "cloudflare_dns_record"
         },
         {
           "address": "cloudflare_r2_bucket.docs",
-          "expressions": {},
+          "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
+            "name": {
+              "references": [
+                "var.gcp_project"
+              ]
+            }
+          },
           "name": "docs",
           "type": "cloudflare_r2_bucket"
         },
         {
           "address": "cloudflare_r2_bucket.modules",
-          "expressions": {},
+          "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
+            "name": {
+              "references": [
+                "var.gcp_project"
+              ]
+            }
+          },
           "name": "modules",
           "type": "cloudflare_r2_bucket"
         },
         {
           "address": "cloudflare_r2_bucket.npm",
-          "expressions": {},
+          "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
+            "name": {
+              "references": [
+                "var.gcp_project"
+              ]
+            }
+          },
           "name": "npm",
           "type": "cloudflare_r2_bucket"
         },
         {
           "address": "cloudflare_r2_bucket.publishing",
-          "expressions": {},
+          "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
+            "name": {
+              "references": [
+                "var.gcp_project"
+              ]
+            }
+          },
           "name": "publishing",
           "type": "cloudflare_r2_bucket"
         },
         {
           "address": "cloudflare_r2_bucket.ticket_attachments",
-          "expressions": {},
+          "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
+            "name": {
+              "references": [
+                "var.gcp_project"
+              ]
+            }
+          },
           "name": "ticket_attachments",
           "type": "cloudflare_r2_bucket"
         },
         {
           "address": "cloudflare_worker.jsr_frontend",
-          "expressions": {},
+          "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
+            "name": {
+              "references": [
+                "var.gcp_project"
+              ]
+            }
+          },
           "name": "jsr_frontend",
           "type": "cloudflare_worker"
         },
         {
           "address": "cloudflare_worker_version.jsr_frontend",
           "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
             "bindings": {
               "references": [
                 "var.gcp_project",
@@ -108,10 +233,20 @@
         {
           "address": "cloudflare_workers_route.jsr_api",
           "expressions": {
+            "pattern": {
+              "references": [
+                "local.api_domain"
+              ]
+            },
             "script": {
               "references": [
                 "cloudflare_workers_script.jsr_lb.script_name",
                 "cloudflare_workers_script.jsr_lb"
+              ]
+            },
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
               ]
             }
           },
@@ -121,10 +256,20 @@
         {
           "address": "cloudflare_workers_route.jsr_npm",
           "expressions": {
+            "pattern": {
+              "references": [
+                "local.npm_domain"
+              ]
+            },
             "script": {
               "references": [
                 "cloudflare_workers_script.jsr_lb.script_name",
                 "cloudflare_workers_script.jsr_lb"
+              ]
+            },
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
               ]
             }
           },
@@ -134,10 +279,20 @@
         {
           "address": "cloudflare_workers_route.jsr_root",
           "expressions": {
+            "pattern": {
+              "references": [
+                "var.domain_name"
+              ]
+            },
             "script": {
               "references": [
                 "cloudflare_workers_script.jsr_lb.script_name",
                 "cloudflare_workers_script.jsr_lb"
+              ]
+            },
+            "zone_id": {
+              "references": [
+                "var.cloudflare_zone_id"
               ]
             }
           },
@@ -147,6 +302,11 @@
         {
           "address": "cloudflare_workers_script.jsr_lb",
           "expressions": {
+            "account_id": {
+              "references": [
+                "var.cloudflare_account_id"
+              ]
+            },
             "bindings": {
               "references": [
                 "local.worker_download_analytics_dataset",
@@ -161,6 +321,12 @@
                 "google_cloud_run_v2_service.registry_api",
                 "var.gcp_project"
               ]
+            },
+            "main_module": {},
+            "script_name": {
+              "references": [
+                "var.gcp_project"
+              ]
             }
           },
           "name": "jsr_lb",
@@ -169,6 +335,20 @@
         {
           "address": "google_cloud_run_service_iam_member.api_public_policy",
           "expressions": {
+            "location": {
+              "references": [
+                "google_cloud_run_v2_service.registry_api.location",
+                "google_cloud_run_v2_service.registry_api"
+              ]
+            },
+            "member": {},
+            "project": {
+              "references": [
+                "google_cloud_run_v2_service.registry_api.project",
+                "google_cloud_run_v2_service.registry_api"
+              ]
+            },
+            "role": {},
             "service": {
               "references": [
                 "google_cloud_run_v2_service.registry_api.name",
@@ -182,6 +362,25 @@
         {
           "address": "google_cloud_run_service_iam_member.task_dispatcher",
           "expressions": {
+            "location": {
+              "references": [
+                "google_cloud_run_v2_service.registry_api_tasks.location",
+                "google_cloud_run_v2_service.registry_api_tasks"
+              ]
+            },
+            "member": {
+              "references": [
+                "google_service_account.task_dispatcher.email",
+                "google_service_account.task_dispatcher"
+              ]
+            },
+            "project": {
+              "references": [
+                "google_cloud_run_v2_service.registry_api_tasks.project",
+                "google_cloud_run_v2_service.registry_api_tasks"
+              ]
+            },
+            "role": {},
             "service": {
               "references": [
                 "google_cloud_run_v2_service.registry_api_tasks.name",
@@ -194,37 +393,438 @@
         },
         {
           "address": "google_cloud_run_v2_service.registry_api",
-          "expressions": {},
+          "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": {},
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "GITHUB_CLIENT_SECRET"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.github_client_secret.id",
+                                    "google_secret_manager_secret.github_client_secret"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "GITLAB_CLIENT_SECRET"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.gitlab_client_secret.id",
+                                    "google_secret_manager_secret.gitlab_client_secret"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "TURNSTILE_SECRET_KEY"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.turnstile_secret_key.id",
+                                    "google_secret_manager_secret.turnstile_secret_key"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "POSTMARK_TOKEN"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.postmark_token.id",
+                                    "google_secret_manager_secret.postmark_token"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "POSTMARK_WEBHOOK_PASSWORD"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.postmark_webhook_password.id",
+                                    "google_secret_manager_secret.postmark_webhook_password"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "ALGOLIA_WRITE_API_KEY"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.algolia_write_api_key.id",
+                                    "google_secret_manager_secret.algolia_write_api_key"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "CLOUDFLARE_API_TOKEN"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.cloudflare_api_token.id",
+                                    "google_secret_manager_secret.cloudflare_api_token"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "image": {
+                      "references": [
+                        "var.api_image_id"
+                      ]
+                    },
+                    "resources": [
+                      {}
+                    ]
+                  }
+                ],
+                "scaling": [
+                  {
+                    "min_instance_count": {
+                      "references": [
+                        "var.production"
+                      ]
+                    }
+                  }
+                ],
+                "service_account": {
+                  "references": [
+                    "google_service_account.registry_api.email",
+                    "google_service_account.registry_api"
+                  ]
+                },
+                "vpc_access": [
+                  {
+                    "connector": {
+                      "references": [
+                        "google_vpc_access_connector.default.id",
+                        "google_vpc_access_connector.default"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
           "name": "registry_api",
           "type": "google_cloud_run_v2_service"
         },
         {
           "address": "google_cloud_run_v2_service.registry_api_tasks",
-          "expressions": {},
+          "expressions": {
+            "ingress": {},
+            "location": {},
+            "name": {},
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": {},
+                    "env": [
+                      {
+                        "name": {
+                          "constant_value": "GITHUB_CLIENT_SECRET"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.github_client_secret.id",
+                                    "google_secret_manager_secret.github_client_secret"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "GITLAB_CLIENT_SECRET"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.gitlab_client_secret.id",
+                                    "google_secret_manager_secret.gitlab_client_secret"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "POSTMARK_TOKEN"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.postmark_token.id",
+                                    "google_secret_manager_secret.postmark_token"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "TURNSTILE_SECRET_KEY"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.turnstile_secret_key.id",
+                                    "google_secret_manager_secret.turnstile_secret_key"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "ALGOLIA_WRITE_API_KEY"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.algolia_write_api_key.id",
+                                    "google_secret_manager_secret.algolia_write_api_key"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      },
+                      {
+                        "name": {
+                          "constant_value": "CLOUDFLARE_API_TOKEN"
+                        },
+                        "value_source": [
+                          {
+                            "secret_key_ref": [
+                              {
+                                "secret": {
+                                  "references": [
+                                    "google_secret_manager_secret.cloudflare_api_token.id",
+                                    "google_secret_manager_secret.cloudflare_api_token"
+                                  ]
+                                },
+                                "version": {
+                                  "constant_value": "latest"
+                                }
+                              }
+                            ]
+                          }
+                        ]
+                      }
+                    ],
+                    "image": {
+                      "references": [
+                        "var.api_image_id"
+                      ]
+                    },
+                    "resources": [
+                      {}
+                    ]
+                  }
+                ],
+                "scaling": [
+                  {}
+                ],
+                "service_account": {
+                  "references": [
+                    "google_service_account.registry_api.email",
+                    "google_service_account.registry_api"
+                  ]
+                },
+                "vpc_access": [
+                  {
+                    "connector": {
+                      "references": [
+                        "google_vpc_access_connector.default.id",
+                        "google_vpc_access_connector.default"
+                      ]
+                    }
+                  }
+                ]
+              }
+            ]
+          },
           "name": "registry_api_tasks",
           "type": "google_cloud_run_v2_service"
         },
         {
           "address": "google_cloud_tasks_queue.email_delivery",
-          "expressions": {},
+          "expressions": {
+            "location": {},
+            "name": {
+              "references": [
+                "local.email_delivery_queue_name"
+              ]
+            }
+          },
           "name": "email_delivery",
           "type": "google_cloud_tasks_queue"
         },
         {
           "address": "google_cloud_tasks_queue.npm_tarball_build_tasks",
-          "expressions": {},
+          "expressions": {
+            "location": {},
+            "name": {
+              "references": [
+                "local.npm_tarball_build_tasks_queue_name"
+              ]
+            }
+          },
           "name": "npm_tarball_build_tasks",
           "type": "google_cloud_tasks_queue"
         },
         {
           "address": "google_cloud_tasks_queue.publishing_tasks",
-          "expressions": {},
+          "expressions": {
+            "location": {},
+            "name": {
+              "references": [
+                "local.publishing_tasks_queue_name"
+              ]
+            }
+          },
           "name": "publishing_tasks",
           "type": "google_cloud_tasks_queue"
         },
         {
           "address": "google_sql_database_instance.main_pg15",
-          "expressions": {},
+          "expressions": {
+            "database_version": {},
+            "name": {},
+            "region": {}
+          },
           "name": "main_pg15",
           "type": "google_sql_database_instance"
         }
@@ -816,9 +1416,13 @@
           "mode": "managed",
           "name": "api_public_policy",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "condition": []
+          },
           "type": "google_cloud_run_service_iam_member",
           "values": {
+            "condition": [],
+            "location": "us-central1",
             "member": "allUsers",
             "project": "deno-registry3-staging",
             "role": "roles/run.invoker",
@@ -830,9 +1434,13 @@
           "mode": "managed",
           "name": "task_dispatcher",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "condition": []
+          },
           "type": "google_cloud_run_service_iam_member",
           "values": {
+            "condition": [],
+            "location": "us-central1",
             "member": "serviceAccount:task-dispatcher@deno-registry3-staging.iam.gserviceaccount.com",
             "project": "deno-registry3-staging",
             "role": "roles/run.invoker",
@@ -844,13 +1452,209 @@
           "mode": "managed",
           "name": "registry_api",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      false,
+                      false,
+                      false
+                    ],
+                    "env": true,
+                    "ports": []
+                  }
+                ]
+              }
+            ],
+            "urls": []
+          },
           "type": "google_cloud_run_v2_service",
           "values": {
             "ingress": "INGRESS_TRAFFIC_ALL",
+            "invoker_iam_disabled": null,
             "location": "us-central1",
             "name": "registry-api",
-            "project": "deno-registry3-staging"
+            "project": "deno-registry3-staging",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      "--api",
+                      "--tasks=false",
+                      "--database_pool_size=4"
+                    ],
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "ALGOLIA_APP_ID",
+                        "value": "placeholder"
+                      },
+                      {
+                        "name": "ALGOLIA_PACKAGES_INDEX",
+                        "value": "staging_packages"
+                      },
+                      {
+                        "name": "ALGOLIA_SYMBOLS_INDEX",
+                        "value": "staging_symbols"
+                      },
+                      {
+                        "name": "ALGOLIA_WRITE_API_KEY",
+                        "value": ""
+                      },
+                      {
+                        "name": "CLOUDFLARE_ACCOUNT_ID",
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea"
+                      },
+                      {
+                        "name": "CLOUDFLARE_ANALYTICS_DATASET",
+                        "value": "deno-registry3-staging-downloads"
+                      },
+                      {
+                        "name": "CLOUDFLARE_API_TOKEN",
+                        "value": ""
+                      },
+                      {
+                        "name": "CLOUDFLARE_ZONE_ID",
+                        "value": "3a983f475e285e051aaf229773569ef8"
+                      },
+                      {
+                        "name": "DATABASE_URL"
+                      },
+                      {
+                        "name": "DB_CLIENT_CERT"
+                      },
+                      {
+                        "name": "DB_CLIENT_KEY"
+                      },
+                      {
+                        "name": "DEPLOYMENT_ENVIRONMENT",
+                        "value": "staging"
+                      },
+                      {
+                        "name": "DOCS_BUCKET",
+                        "value": "deno-registry3-staging-docs"
+                      },
+                      {
+                        "name": "EMAIL_FROM",
+                        "value": "help@deno-registry-staging.net"
+                      },
+                      {
+                        "name": "EMAIL_FROM_NAME",
+                        "value": "Deno Registry Staging"
+                      },
+                      {
+                        "name": "EMAIL_QUEUE_ID",
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/email-delivery"
+                      },
+                      {
+                        "name": "GCP_PROJECT_ID",
+                        "value": "deno-registry3-staging"
+                      },
+                      {
+                        "name": "GITHUB_CLIENT_ID",
+                        "value": "Iv1.b30125ad4e70d4c1"
+                      },
+                      {
+                        "name": "GITHUB_CLIENT_SECRET",
+                        "value": ""
+                      },
+                      {
+                        "name": "GITLAB_CLIENT_ID",
+                        "value": "197c794fd89e3af665a8c146fca0d9a62f33c1c56e48895b578f5a74b11edb4c"
+                      },
+                      {
+                        "name": "GITLAB_CLIENT_SECRET",
+                        "value": ""
+                      },
+                      {
+                        "name": "INBOUND_TRUSTED_AUTHSERV_ID",
+                        "value": "mx.google.com"
+                      },
+                      {
+                        "name": "LOGS_BIGQUERY_TABLE_ID",
+                        "value": "logs._Default"
+                      },
+                      {
+                        "name": "METADATA_STRATEGY",
+                        "value": "instance_metadata"
+                      },
+                      {
+                        "name": "MODULES_BUCKET",
+                        "value": "deno-registry3-staging-modules"
+                      },
+                      {
+                        "name": "NO_COLOR",
+                        "value": "true"
+                      },
+                      {
+                        "name": "NPM_BUCKET",
+                        "value": "deno-registry3-staging-npm"
+                      },
+                      {
+                        "name": "NPM_TARBALL_BUILD_QUEUE_ID",
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/npm-tarball-build-tasks2"
+                      },
+                      {
+                        "name": "NPM_URL",
+                        "value": "https://npm.deno-registry-staging.net"
+                      },
+                      {
+                        "name": "OTLP_ENDPOINT",
+                        "value": "https://otlp-gateway-prod-us-east-3.grafana.net/otlp"
+                      },
+                      {
+                        "name": "POSTMARK_TOKEN",
+                        "value": ""
+                      },
+                      {
+                        "name": "POSTMARK_WEBHOOK_PASSWORD",
+                        "value": ""
+                      },
+                      {
+                        "name": "PUBLISHING_BUCKET",
+                        "value": "deno-registry3-staging-publishing"
+                      },
+                      {
+                        "name": "PUBLISH_QUEUE_ID",
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/publishing-tasks"
+                      },
+                      {
+                        "name": "REGISTRY_URL",
+                        "value": "https://deno-registry-staging.net"
+                      },
+                      {
+                        "name": "S3_ACCESS_KEY"
+                      },
+                      {
+                        "name": "S3_ENDPOINT",
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea.r2.cloudflarestorage.com"
+                      },
+                      {
+                        "name": "S3_REGION",
+                        "value": "auto"
+                      },
+                      {
+                        "name": "S3_SECRET_KEY"
+                      },
+                      {
+                        "name": "TICKET_ATTACHMENTS_BUCKET",
+                        "value": "deno-registry3-staging-ticket-attachments"
+                      },
+                      {
+                        "name": "TURNSTILE_SECRET_KEY",
+                        "value": ""
+                      }
+                    ],
+                    "image": "placeholder",
+                    "name": null
+                  }
+                ],
+                "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com"
+              }
+            ]
           }
         },
         {
@@ -858,13 +1662,205 @@
           "mode": "managed",
           "name": "registry_api_tasks",
           "provider_name": "registry.opentofu.org/hashicorp/google",
-          "sensitive_values": {},
+          "sensitive_values": {
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      false,
+                      false,
+                      false
+                    ],
+                    "env": true,
+                    "ports": []
+                  }
+                ]
+              }
+            ],
+            "urls": []
+          },
           "type": "google_cloud_run_v2_service",
           "values": {
             "ingress": "INGRESS_TRAFFIC_INTERNAL_ONLY",
+            "invoker_iam_disabled": null,
             "location": "us-central1",
             "name": "registry-api-tasks",
-            "project": "deno-registry3-staging"
+            "project": "deno-registry3-staging",
+            "template": [
+              {
+                "containers": [
+                  {
+                    "args": [
+                      "--tasks",
+                      "--api=false",
+                      "--database_pool_size=1"
+                    ],
+                    "command": null,
+                    "env": [
+                      {
+                        "name": "ALGOLIA_APP_ID",
+                        "value": "placeholder"
+                      },
+                      {
+                        "name": "ALGOLIA_PACKAGES_INDEX",
+                        "value": "staging_packages"
+                      },
+                      {
+                        "name": "ALGOLIA_SYMBOLS_INDEX",
+                        "value": "staging_symbols"
+                      },
+                      {
+                        "name": "ALGOLIA_WRITE_API_KEY",
+                        "value": ""
+                      },
+                      {
+                        "name": "CLOUDFLARE_ACCOUNT_ID",
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea"
+                      },
+                      {
+                        "name": "CLOUDFLARE_ANALYTICS_DATASET",
+                        "value": "deno-registry3-staging-downloads"
+                      },
+                      {
+                        "name": "CLOUDFLARE_API_TOKEN",
+                        "value": ""
+                      },
+                      {
+                        "name": "CLOUDFLARE_ZONE_ID",
+                        "value": "3a983f475e285e051aaf229773569ef8"
+                      },
+                      {
+                        "name": "DATABASE_URL"
+                      },
+                      {
+                        "name": "DB_CLIENT_CERT"
+                      },
+                      {
+                        "name": "DB_CLIENT_KEY"
+                      },
+                      {
+                        "name": "DEPLOYMENT_ENVIRONMENT",
+                        "value": "staging"
+                      },
+                      {
+                        "name": "DOCS_BUCKET",
+                        "value": "deno-registry3-staging-docs"
+                      },
+                      {
+                        "name": "EMAIL_FROM",
+                        "value": "help@deno-registry-staging.net"
+                      },
+                      {
+                        "name": "EMAIL_FROM_NAME",
+                        "value": "Deno Registry Staging"
+                      },
+                      {
+                        "name": "EMAIL_QUEUE_ID",
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/email-delivery"
+                      },
+                      {
+                        "name": "GCP_PROJECT_ID",
+                        "value": "deno-registry3-staging"
+                      },
+                      {
+                        "name": "GITHUB_CLIENT_ID",
+                        "value": "Iv1.b30125ad4e70d4c1"
+                      },
+                      {
+                        "name": "GITHUB_CLIENT_SECRET",
+                        "value": ""
+                      },
+                      {
+                        "name": "GITLAB_CLIENT_ID",
+                        "value": "197c794fd89e3af665a8c146fca0d9a62f33c1c56e48895b578f5a74b11edb4c"
+                      },
+                      {
+                        "name": "GITLAB_CLIENT_SECRET",
+                        "value": ""
+                      },
+                      {
+                        "name": "INBOUND_TRUSTED_AUTHSERV_ID",
+                        "value": "mx.google.com"
+                      },
+                      {
+                        "name": "LOGS_BIGQUERY_TABLE_ID",
+                        "value": "logs._Default"
+                      },
+                      {
+                        "name": "METADATA_STRATEGY",
+                        "value": "instance_metadata"
+                      },
+                      {
+                        "name": "MODULES_BUCKET",
+                        "value": "deno-registry3-staging-modules"
+                      },
+                      {
+                        "name": "NO_COLOR",
+                        "value": "true"
+                      },
+                      {
+                        "name": "NPM_BUCKET",
+                        "value": "deno-registry3-staging-npm"
+                      },
+                      {
+                        "name": "NPM_TARBALL_BUILD_QUEUE_ID",
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/npm-tarball-build-tasks2"
+                      },
+                      {
+                        "name": "NPM_URL",
+                        "value": "https://npm.deno-registry-staging.net"
+                      },
+                      {
+                        "name": "OTLP_ENDPOINT",
+                        "value": "https://otlp-gateway-prod-us-east-3.grafana.net/otlp"
+                      },
+                      {
+                        "name": "POSTMARK_TOKEN",
+                        "value": ""
+                      },
+                      {
+                        "name": "PUBLISHING_BUCKET",
+                        "value": "deno-registry3-staging-publishing"
+                      },
+                      {
+                        "name": "PUBLISH_QUEUE_ID",
+                        "value": "projects/deno-registry3-staging/locations/us-central1/queues/publishing-tasks"
+                      },
+                      {
+                        "name": "REGISTRY_URL",
+                        "value": "https://deno-registry-staging.net"
+                      },
+                      {
+                        "name": "S3_ACCESS_KEY"
+                      },
+                      {
+                        "name": "S3_ENDPOINT",
+                        "value": "c3f1be9953433bc0c6fcf7df942a5fea.r2.cloudflarestorage.com"
+                      },
+                      {
+                        "name": "S3_REGION",
+                        "value": "auto"
+                      },
+                      {
+                        "name": "S3_SECRET_KEY"
+                      },
+                      {
+                        "name": "TICKET_ATTACHMENTS_BUCKET",
+                        "value": "deno-registry3-staging-ticket-attachments"
+                      },
+                      {
+                        "name": "TURNSTILE_SECRET_KEY",
+                        "value": ""
+                      }
+                    ],
+                    "image": "placeholder",
+                    "name": null
+                  }
+                ],
+                "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com"
+              }
+            ]
           }
         },
         {
@@ -922,5 +1918,439 @@
         }
       ]
     }
-  }
+  },
+  "resource_changes": [
+    {
+      "address": "cloudflare_dns_record.a",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "a",
+      "type": "cloudflare_dns_record"
+    },
+    {
+      "address": "cloudflare_dns_record.aaaa",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "aaaa",
+      "type": "cloudflare_dns_record"
+    },
+    {
+      "address": "cloudflare_dns_record.api_a",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "api_a",
+      "type": "cloudflare_dns_record"
+    },
+    {
+      "address": "cloudflare_dns_record.api_aaaa",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "api_aaaa",
+      "type": "cloudflare_dns_record"
+    },
+    {
+      "address": "cloudflare_dns_record.npm_a",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "npm_a",
+      "type": "cloudflare_dns_record"
+    },
+    {
+      "address": "cloudflare_dns_record.npm_aaaa",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "npm_aaaa",
+      "type": "cloudflare_dns_record"
+    },
+    {
+      "address": "cloudflare_r2_bucket.docs",
+      "change": {
+        "after_unknown": {
+          "id": true
+        }
+      },
+      "mode": "managed",
+      "name": "docs",
+      "type": "cloudflare_r2_bucket"
+    },
+    {
+      "address": "cloudflare_r2_bucket.modules",
+      "change": {
+        "after_unknown": {
+          "id": true
+        }
+      },
+      "mode": "managed",
+      "name": "modules",
+      "type": "cloudflare_r2_bucket"
+    },
+    {
+      "address": "cloudflare_r2_bucket.npm",
+      "change": {
+        "after_unknown": {
+          "id": true
+        }
+      },
+      "mode": "managed",
+      "name": "npm",
+      "type": "cloudflare_r2_bucket"
+    },
+    {
+      "address": "cloudflare_r2_bucket.publishing",
+      "change": {
+        "after_unknown": {
+          "id": true
+        }
+      },
+      "mode": "managed",
+      "name": "publishing",
+      "type": "cloudflare_r2_bucket"
+    },
+    {
+      "address": "cloudflare_r2_bucket.ticket_attachments",
+      "change": {
+        "after_unknown": {
+          "id": true
+        }
+      },
+      "mode": "managed",
+      "name": "ticket_attachments",
+      "type": "cloudflare_r2_bucket"
+    },
+    {
+      "address": "cloudflare_worker.jsr_frontend",
+      "change": {
+        "after_unknown": {
+          "id": true
+        }
+      },
+      "mode": "managed",
+      "name": "jsr_frontend",
+      "type": "cloudflare_worker"
+    },
+    {
+      "address": "cloudflare_worker_version.jsr_frontend",
+      "change": {
+        "after_unknown": {
+          "bindings": [
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            },
+            {
+              "environment": true
+            }
+          ],
+          "worker_id": true
+        }
+      },
+      "mode": "managed",
+      "name": "jsr_frontend",
+      "type": "cloudflare_worker_version"
+    },
+    {
+      "address": "cloudflare_workers_route.jsr_api",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "jsr_api",
+      "type": "cloudflare_workers_route"
+    },
+    {
+      "address": "cloudflare_workers_route.jsr_npm",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "jsr_npm",
+      "type": "cloudflare_workers_route"
+    },
+    {
+      "address": "cloudflare_workers_route.jsr_root",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "jsr_root",
+      "type": "cloudflare_workers_route"
+    },
+    {
+      "address": "cloudflare_workers_script.jsr_lb",
+      "change": {
+        "after_unknown": {
+          "bindings": [
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {},
+            {}
+          ]
+        }
+      },
+      "mode": "managed",
+      "name": "jsr_lb",
+      "type": "cloudflare_workers_script"
+    },
+    {
+      "address": "google_cloud_run_service_iam_member.api_public_policy",
+      "change": {
+        "after_unknown": {
+          "condition": []
+        }
+      },
+      "mode": "managed",
+      "name": "api_public_policy",
+      "type": "google_cloud_run_service_iam_member"
+    },
+    {
+      "address": "google_cloud_run_service_iam_member.task_dispatcher",
+      "change": {
+        "after_unknown": {
+          "condition": []
+        }
+      },
+      "mode": "managed",
+      "name": "task_dispatcher",
+      "type": "google_cloud_run_service_iam_member"
+    },
+    {
+      "address": "google_cloud_run_v2_service.registry_api",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "args": [
+                    false,
+                    false,
+                    false
+                  ],
+                  "env": [
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {
+                      "value": true
+                    },
+                    {
+                      "value": true
+                    },
+                    {
+                      "value": true
+                    },
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {
+                      "value": true
+                    },
+                    {},
+                    {},
+                    {
+                      "value": true
+                    },
+                    {},
+                    {}
+                  ],
+                  "ports": true
+                }
+              ]
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "registry_api",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_run_v2_service.registry_api_tasks",
+      "change": {
+        "after_unknown": {
+          "id": true,
+          "template": [
+            {
+              "containers": [
+                {
+                  "args": [
+                    false,
+                    false,
+                    false
+                  ],
+                  "env": [
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {
+                      "value": true
+                    },
+                    {
+                      "value": true
+                    },
+                    {
+                      "value": true
+                    },
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {},
+                    {
+                      "value": true
+                    },
+                    {},
+                    {},
+                    {
+                      "value": true
+                    },
+                    {},
+                    {}
+                  ],
+                  "ports": true
+                }
+              ]
+            }
+          ],
+          "uri": true,
+          "urls": true
+        }
+      },
+      "mode": "managed",
+      "name": "registry_api_tasks",
+      "type": "google_cloud_run_v2_service"
+    },
+    {
+      "address": "google_cloud_tasks_queue.email_delivery",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "email_delivery",
+      "type": "google_cloud_tasks_queue"
+    },
+    {
+      "address": "google_cloud_tasks_queue.npm_tarball_build_tasks",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "npm_tarball_build_tasks",
+      "type": "google_cloud_tasks_queue"
+    },
+    {
+      "address": "google_cloud_tasks_queue.publishing_tasks",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "publishing_tasks",
+      "type": "google_cloud_tasks_queue"
+    },
+    {
+      "address": "google_sql_database_instance.main_pg15",
+      "change": {
+        "after_unknown": {}
+      },
+      "mode": "managed",
+      "name": "main_pg15",
+      "type": "google_sql_database_instance"
+    }
+  ]
 }

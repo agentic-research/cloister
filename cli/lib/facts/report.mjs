@@ -20,8 +20,8 @@
 
 import { FORWARDED_KINDS, checkableBundle, environmentsOf, placementName, portsFor, secretBorne } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
-import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, resolveBinding, resolveRelations } from "./cloudflare.mjs";
-import { entryOf, rowAt, within } from "./facts.mjs";
+import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
+import { AFTER_APPLY, SENSITIVE, entryOf, rowAt, within } from "./facts.mjs";
 
 const SCRIPT = "cloudflare_workers_script";
 const WRANGLER = "wrangler_worker";
@@ -156,10 +156,12 @@ function principalOf(fact, rule) {
  * be that one. A name that matches no container, or more than one, or
  * contradicts the inputs is `refused`, with why, and no container is chosen.
  */
-function containerOf(fact, rule, named) {
+function containerOf(fact, rule, named, unread) {
   const rows = fact.attrs[rule.list] ?? [];
   const names = rows.map((row, i) => (typeof row.name === "string" && row.name !== "" ? row.name : `#${i + 1}`));
-  const read = readContainer(fact, rule, rows);
+  // With a container the document does not give, the ones read are not all
+  // it runs, so none of them is the only one, or the one that serves.
+  const read = unread ? null : readContainer(fact, rule, rows);
   if (named === undefined) return { chosen: read, names };
   const matching = rows.filter((_, i) => names[i] === named);
   if (matching.length !== 1) {
@@ -182,32 +184,55 @@ function readContainer(fact, rule, rows) {
   return serving.length === 1 ? serving[0] : null;
 }
 
+/** The fields of a list row that were not read, each with why (cloudflare.mjs WITHHELD_FIELDS). */
+const hiddenIn = (row) => (row && Object.hasOwn(row, WITHHELD_FIELDS) ? row[WITHHELD_FIELDS] : {});
+const hiddenField = (row, field) => {
+  const hidden = hiddenIn(row);
+  return Object.hasOwn(hidden, field) ? hidden[field] : undefined;
+};
+
 /**
  * The bundle a workload would be drafted as: its placement kind, image and
  * ports, as the mapping says to read them. A port carries the app_protocol
  * label its wire maps to. A workload that declares no port is given the
  * provider's default when the mapping states one, and that is recorded, so a
  * draft can say the port was assumed and not read.
+ *
+ * What the document has and does not give is said, with why (marked
+ * sensitive, or known only after apply), and never read as absent: a default
+ * does not stand in for it, and an image, an argument or a port that is there
+ * unread is not one that is not there (ADR-0073, amendment of 2026-12-04).
  */
 function bundleOf(fact, rule, facts, withRun, addressed, named) {
-  const container = rule.container ? containerOf(fact, rule.container, named) : { chosen: null, names: [] };
+  // A container the document does not give is one these inputs cannot choose, or draft.
+  const containersWithheld = rule.container ? reasonOf(withheldSpots(fact, rule.container.list).map(({ why }) => why)) : undefined;
+  const container = rule.container ? containerOf(fact, rule.container, named, containersWithheld !== undefined) : { chosen: null, names: [] };
   // What is read about a process is read from its container only.
   const mine = (rows) => (container.chosen ? rows.filter((row) => within(rowAt(row), rowAt(container.chosen))) : rows);
+  const place = container.chosen ? rowAt(container.chosen) : undefined;
   const image = rule.image && container.chosen && typeof container.chosen[rule.image.value] === "string" ? container.chosen[rule.image.value] : "";
+  const imageWithheld = rule.image && container.chosen ? hiddenField(container.chosen, rule.image.value) : undefined;
   const ports = [];
   // A default stands in for what is absent, never for what the document
   // withholds: a port that is there, unread, is not a port that is not there.
-  let portsWithheld = false;
+  // The one exception is a list of ports the plan knows only after apply as a
+  // whole: what is not set there, the provider sets, and the mapping states
+  // what it sets. A `dynamic` block a plan's configuration does not show
+  // looks the same, so the default is assumed, and said to be.
+  let portsWithheld;
+  let portsAfterApply = false;
   if (rule.ports) {
-    portsWithheld = fact.attrs[`${rule.ports.list}Withheld`] === true;
+    const spots = withheldSpots(fact, rule.ports.list, place);
+    if (spots.length && spots.every(({ why, whole }) => why === AFTER_APPLY && whole)) portsAfterApply = true;
+    else portsWithheld = reasonOf(spots.map(({ why }) => why));
     for (const row of mine(fact.attrs[rule.ports.list] ?? [])) {
-      const hidden = row[WITHHELD_FIELDS] ?? [];
-      if (hidden.includes(rule.ports.port)) { portsWithheld = true; continue; }
+      const portWithheld = hiddenField(row, rule.ports.port);
+      if (portWithheld) { portsWithheld = reasonOf([portsWithheld, portWithheld]); continue; }
       const port = row[rule.ports.port];
       if (!Number.isInteger(port)) continue;
       // An unnamed port is served the provider's default way. One whose name
       // is withheld is served a way these inputs do not show.
-      const nameWithheld = hidden.includes(rule.ports.name);
+      const nameWithheld = hiddenField(row, rule.ports.name);
       const stated = typeof row[rule.ports.name] === "string" && row[rule.ports.name] !== "";
       const wire = stated ? row[rule.ports.name] : nameWithheld ? "" : rule.ports.default?.name ?? "";
       const appProtocol = Object.hasOwn(rule.wires ?? {}, wire) ? rule.wires[wire] : "";
@@ -215,15 +240,20 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
       // convention, and the draft says it was not declared.
       ports.push({
         name: wire, port, appProtocol, assumed: false, byConvention: rule.ports.byConvention === true && appProtocol !== "",
-        ...(nameWithheld ? { nameWithheld: true } : {}),
+        ...(nameWithheld ? { nameWithheld } : {}),
       });
     }
-    if (ports.length === 0 && !portsWithheld && rule.ports.default) {
+    if (ports.length === 0 && portsWithheld === undefined && rule.ports.default) {
       const { name, port } = rule.ports.default;
-      ports.push({ name, port, appProtocol: rule.wires[name], assumed: true });
+      ports.push({ name, port, appProtocol: rule.wires[name], assumed: true, ...(portsAfterApply ? { knownAfterApply: true } : {}) });
+    } else if (portsAfterApply) {
+      // Ports were read beside them, or there is no default to assume: the
+      // ones known only after apply are not read, as any withheld one is.
+      portsWithheld = reasonOf([portsWithheld, AFTER_APPLY]);
     }
   }
   const strings = (ref) => (ref && container.chosen ? container.chosen[ref.strings] ?? [] : []);
+  const unreadStrings = (ref) => (ref && container.chosen ? hiddenField(container.chosen, ref.strings) : undefined);
   const bundle = {
     placement: rule.placement, runs: rule.runs ?? "service", image, ports, exposure: exposureOf(fact, rule.exposure),
     // Every container the workload runs, and the one this bundle is (null
@@ -233,13 +263,20 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     container: container.chosen ? container.names[(fact.attrs[rule.container.list] ?? []).indexOf(container.chosen)] : null,
     ...(container.named ? { containerNamed: true } : {}),
     ...(container.refused ? { containerRefused: container.refused } : {}),
-    ...(portsWithheld ? { portsWithheld: true } : {}),
+    ...(containersWithheld ? { containersWithheld } : {}),
+    ...(imageWithheld ? { imageWithheld } : {}),
+    ...(portsWithheld ? { portsWithheld } : {}),
   };
   // What it is started with is read only when a caller is going to write a
   // manifest from it. The report never carries it: an argument or an env value
   // may hold an address or worse, and the report is printed.
   if (withRun) {
     bundle.run = { args: strings(rule.args), command: strings(rule.command), env: envOf(fact, rule.env, facts, addressed, mine) };
+    // Arguments that are there unread are not no arguments.
+    const argsWithheld = unreadStrings(rule.args);
+    const commandWithheld = unreadStrings(rule.command);
+    if (argsWithheld) bundle.run.argsWithheld = argsWithheld;
+    if (commandWithheld) bundle.run.commandWithheld = commandWithheld;
     // Read from the values, a list the document withholds is missing here.
     if (rule.env?.list !== undefined) bundle.run.envFromValues = true;
   }
@@ -262,7 +299,9 @@ function exposureOf(fact, rule) {
   const expose = rule.cluster.includes(setting) ? "cluster" : rule.edge.includes(setting) ? "edge" : "";
   // A value the mapping leaves unsorted on purpose says why.
   const why = Object.hasOwn(rule.unsorted ?? {}, setting) ? rule.unsorted[setting] : "";
-  return { attr: rule.key === undefined ? rule.attr : `${rule.attr}["${rule.key}"]`, setting, expose, ...(why ? { why } : {}) };
+  // A setting the document has and does not give is not one it does not state.
+  const withheld = setting === "" ? pathWithheld(fact, rule.attr) : undefined;
+  return { attr: rule.key === undefined ? rule.attr : `${rule.attr}["${rule.key}"]`, setting, expose, ...(why ? { why } : {}), ...(withheld ? { withheld } : {}) };
 }
 
 /**
@@ -378,9 +417,35 @@ function valueEnvOf(fact, rule, facts, addressed, mine) {
       out.push({ name, kind: "unknown", from, inObject: true });
       continue;
     }
-    out.push({ name, kind: "unknown", from: [] });
+    // A value the document does not give is no value, and not a reason to guess one.
+    const withheld = hiddenField(row, rule.value);
+    out.push({ name, kind: "unknown", from: [], ...(withheld ? { withheld } : {}) });
   }
   return out;
+}
+
+/** The keys of the lists `entry` reads that `fact` withholds for `why`, in whole or in part. */
+function listsWithheld(fact, entry, why) {
+  return (entry.lists ?? []).map((list) => list.path.split(".").pop()).filter((key) =>
+    withheldSpots(fact, key).some((spot) => spot.why === why) ||
+    (fact.attrs[key] ?? []).some((row) => Object.values(hiddenIn(row)).includes(why)));
+}
+
+/**
+ * The keys of the lists an edge is read from (the entry's dials) that `fact`
+ * withholds for `why` where a dial reads: the list, or the field of a row the
+ * dial takes its value from. An image or a port that is not read holds no
+ * edge, so it is not why one was not found.
+ */
+function dialsWithheld(fact, entry, why) {
+  const keys = [];
+  for (const dial of entry.report.dials ?? []) {
+    const field = dial.value ?? dial.strings;
+    const unread = withheldSpots(fact, dial.list).some((spot) => spot.why === why) ||
+      (fact.attrs[dial.list] ?? []).some((row) => hiddenField(row, field) === why);
+    if (unread && !keys.includes(dial.list)) keys.push(dial.list);
+  }
+  return keys;
 }
 
 /** The report's declared sections. Exported for the draft, which reads the same resources. */
@@ -424,15 +489,29 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
         for (const row of readBy(accessEntry)) {
           const role = row.attrs[rule.role];
           // A member row names one principal; a binding names a list of them.
+          const who = rule.principals ?? rule.principal;
           const principals = rule.principals !== undefined ? row.attrs[rule.principals] ?? [] : [row.attrs[rule.principal]];
+          // A role or a principal the document has and does not give is not
+          // one it does not grant: the row is said, unread, and with why
+          // (ADR-0073, amendment of 2026-12-04). A role not read may be any.
+          const roleUnread = pathWithheld(row, rule.role);
+          const whoUnread = pathWithheld(row, who);
           // Own property only: the role comes from the document.
-          if (typeof role !== "string" || !Object.hasOwn(rule.roles, role)) continue;
+          if (!roleUnread && (typeof role !== "string" || !Object.hasOwn(rule.roles, role))) continue;
           if (!resolveRelations(row, facts, kind).some((r) => r.to?.address === fact.address)) continue;
-          const label = rule.roles[role];
+          const label = roleUnread ? "" : rule.roles[role];
           // A grant made under a condition holds only when the condition does,
           // and cloister does not evaluate one. It is never evidence that the
           // grant holds, and it is said to be conditional.
           const conditional = rule.condition !== undefined && row.attrs.present?.[rule.condition] === true;
+          const notRead = roleUnread ? { unread: rule.role, unreadReason: roleUnread } : whoUnread ? { unread: who, unreadReason: whoUnread } : null;
+          if (notRead) {
+            const named = whoUnread ? [] : principals.filter((p) => typeof p === "string" && p !== "");
+            for (const principal of named.length ? named : [""]) {
+              access.push({ label, principal, public: false, ...(conditional ? { conditional: true } : {}), ...notRead });
+            }
+            continue;
+          }
           for (const principal of principals) {
             if (typeof principal !== "string" || principal === "") continue;
             if (access.some((a) => a.label === label && a.principal === principal && (a.conditional === true) === conditional)) continue;
@@ -445,7 +524,10 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
       // public member row would be (Cloud Run's invoker_iam_disabled).
       const unchecked = entry.report.unchecked;
       if (unchecked && fact.attrs[unchecked.attr] === true) {
-        access.push({ label: unchecked.label, principal: `anyone, since ${unchecked.attr} is true`, public: true });
+        access.push({ label: unchecked.label, principal: `anyone, since ${unchecked.attr} is true`, public: true, setting: true });
+      } else if (unchecked && pathWithheld(fact, unchecked.attr)) {
+        // Whether the check is off is not known, so neither is who may call it.
+        access.push({ label: unchecked.label, principal: "", public: false, unread: unchecked.attr, unreadReason: pathWithheld(fact, unchecked.attr), setting: true });
       }
       return {
         name: fact.name,
@@ -458,13 +540,19 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
         // Who it runs as, in the form an access row names a principal, when
         // the mapping says where that is and the document states it.
         identity: principalOf(fact, entry.report.bundle?.identity),
+        // Why it is not stated, when the document has it and does not give it.
+        identityWithheld: entry.report.bundle?.identity ? pathWithheld(fact, entry.report.bundle.identity.attr) ?? "" : "",
         // What a bundle drafted from this resource would hold (ADR-0074 §3),
         // for a type whose mapping says it is a workload.
         bundle: entry.report.bundle ? bundleOf(fact, entry.report.bundle, facts, withRun, addressed, containers.get(fact.name)) : null,
-        // A list the document marks sensitive is not read. Say so: "no edge
-        // found" would otherwise read as "no edge".
-        withheld: (entry.lists ?? []).map((list) => list.path.split(".").pop())
-          .filter((key) => fact.attrs[`${key}Withheld`] === true || (fact.attrs[key] ?? []).some((row) => (row[WITHHELD_FIELDS] ?? []).length > 0)),
+        // A list the document marks sensitive, or the plan knows only after
+        // apply, is not read, in whole or in part. Say so: "no edge found"
+        // would otherwise read as "no edge".
+        withheld: listsWithheld(fact, entry, SENSITIVE),
+        knownAfterApply: listsWithheld(fact, entry, AFTER_APPLY),
+        // Of those, the ones an edge is read from, where it would be: what
+        // explains an edge not found, by why.
+        dialsUnread: { [SENSITIVE]: dialsWithheld(fact, entry, SENSITIVE), [AFTER_APPLY]: dialsWithheld(fact, entry, AFTER_APPLY) },
       };
     });
     if (resources.length === 0) continue;
@@ -618,7 +706,7 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
     if (dial) {
       findings.push({ kind: "evidenced", connection, dial: { section: dial.section, by: dial.by, where: dial.where } });
     } else {
-      const withheld = source.withheld.length ? `; its ${source.withheld.join(" and ")} ${source.withheld.length === 1 ? "is" : "are"} marked sensitive and ${source.withheld.length === 1 ? "was" : "were"} not read` : "";
+      const withheld = notReadClause(source.dialsUnread[SENSITIVE], SENSITIVE) + notReadClause(source.dialsUnread[AFTER_APPLY], AFTER_APPLY);
       const declaredIn = inSecret.get(`${connection.from}\u0000${connection.name}`);
       if (declaredIn) {
         // Still unknown: nothing was observed. But the operator has said
@@ -655,6 +743,9 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
       const rows = (target.access ?? []).filter((a) => a.label === label);
       const callers = declared.filter((c) => c.to === target.bundleName);
       const open = rows.filter((a) => a.public);
+      // A row the document has and does not give, in part, may grant the
+      // label to anyone: a role not read is any role.
+      const unread = (target.access ?? []).filter((a) => a.unread && (a.label === label || a.label === ""));
       for (const connection of callers) {
         const access = { from: connection.from, to: connection.to, name: connection.name, env: connection.env, label };
         const sources = named(connection.from);
@@ -662,18 +753,21 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
         const granted = (a) => `${a.principal}${a.conditional ? " (under a condition)" : ""}`;
         if (open.length) {
           findings.push({ kind: "contradicted", access, reason: `${label} is granted to ${open.map(granted).join(", ")}, so it is not only "${connection.from}" that may call it` });
+        } else if (unread.length) {
+          findings.push({ kind: "unknown", access, reason: `${unread.map(unreadRow).join("; ")}, so who may call it is not known from these inputs` });
         } else if (identity !== "" && rows.some((a) => a.principal === identity && !a.conditional)) {
           findings.push({ kind: "evidenced", access, principal: identity });
         } else if (identity !== "" && rows.some((a) => a.principal === identity)) {
           findings.push({ kind: "unknown", access, reason: `${label} is granted to ${identity} only under a condition, which cloister does not evaluate` });
         } else if (identity === "") {
-          findings.push({ kind: "unknown", access, reason: `these inputs do not state who "${connection.from}" runs as` });
+          const why = sources.length === 1 ? sources[0].identityWithheld : "";
+          findings.push({ kind: "unknown", access, reason: why ? `who "${connection.from}" runs as is ${why}, so it was not read` : `these inputs do not state who "${connection.from}" runs as` });
         } else {
           findings.push({ kind: "unknown", access, reason: `no ${label} row in these inputs names ${identity}; a row made elsewhere is not visible here` });
         }
       }
       // A row for a workload that declares no connection to this target.
-      for (const row of rows.filter((a) => !a.public)) {
+      for (const row of rows.filter((a) => !a.public && !a.unread)) {
         const holder = resources.filter((r) => r.identity === row.principal);
         if (holder.length !== 1 || holder[0].bundleName === target.bundleName) continue;
         if (callers.some((c) => c.from === holder[0].bundleName)) continue;
@@ -693,8 +787,9 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
     for (const port of ports.filter((p) => p.expose === "cluster" || p.expose === "edge")) {
       const exposure = { bundle: b.name, port: port.name, expose: port.expose, section: same[0].section };
       if (expose === "") {
-        const { why } = same[0].bundle.exposure;
-        findings.push({ kind: "unknown", exposure, reason: setting === "" ? `these inputs do not state its ${attr}` : why ? `its ${attr} is ${setting}: ${why}` : `its ${attr} is ${setting}, which the mapping does not sort` });
+        const { why, withheld } = same[0].bundle.exposure;
+        const unstated = withheld ? `its ${attr} is ${withheld}, so it was not read` : `these inputs do not state its ${attr}`;
+        findings.push({ kind: "unknown", exposure, reason: setting === "" ? unstated : why ? `its ${attr} is ${setting}: ${why}` : `its ${attr} is ${setting}, which the mapping does not sort` });
       } else if (expose === port.expose) {
         findings.push({ kind: "evidenced", exposure, setting: `${attr} ${setting}` });
       } else {
@@ -710,6 +805,22 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
   }
   const unlisted = cluster ? resources.filter((r) => r.dialer && r.bundleName === null).map((r) => ({ name: r.name, section: r.section })) : [];
   return { declared, findings, unlisted };
+}
+
+/** "; its env is marked sensitive and was not read", or "" for no keys. */
+function notReadClause(keys, why) {
+  if (keys.length === 0) return "";
+  const one = keys.length === 1;
+  return `; its ${keys.join(" and ")} ${one ? "is" : "are"} ${why} and ${one ? "was" : "were"} not read`;
+}
+
+/** An access row read in part, in words: what of it was not read, and why. */
+function unreadRow(a) {
+  // A setting that turns the check off is the resource's own attribute.
+  if (a.setting) return `its ${a.unread} is ${a.unreadReason}`;
+  // A row whose role was not read may grant any.
+  const row = a.label === "" ? "a row" : `a row granting ${a.label}`;
+  return `in ${row}, the ${a.unread} is ${a.unreadReason}${a.principal ? ` (the row names ${a.principal})` : ""}`;
 }
 
 /** The bundle cluster.toml declares by this name, or undefined. */
@@ -775,11 +886,12 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
   const versionsOf = (worker) =>
     byType(VERSION).filter((v) => resolveRelations(v, facts, kind)[0]?.to?.address === worker.address);
   for (const fact of [...byType(SCRIPT), ...byType(WORKER), ...byType(WRANGLER)]) {
-    const w = workerMap.get(fact.name) ?? { name: fact.name, terraform: false, wrangler: false, bindings: [], seen: new Set(), withheld: false, references: new Set() };
+    const w = workerMap.get(fact.name) ?? { name: fact.name, terraform: false, wrangler: false, bindings: [], seen: new Set(), withheld: undefined, references: new Set() };
     const isTf = fact.type !== WRANGLER;
     w[isTf ? "terraform" : "wrangler"] = true;
     for (const part of fact.type === WORKER ? [fact, ...versionsOf(fact)] : [fact]) {
-      if (isTf && part.attrs.bindingsWithheld) w.withheld = true;
+      // Bindings the document has and does not give, and why.
+      if (isTf) w.withheld = reasonOf([w.withheld, ...withheldSpots(part, "bindings").map(({ why }) => why)]);
       for (const address of part.attrs.references?.bindings ?? []) w.references.add(address);
       for (const b of part.attrs.bindings ?? []) {
         if (w.seen.has(b.name)) continue;
@@ -789,7 +901,8 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     }
     workerMap.set(fact.name, w);
   }
-  const workers = [...workerMap.values()].map(({ seen: _seen, ...w }) => ({ ...w, withheld: w.withheld && !w.wrangler }));
+  // A wrangler config gives the bindings a Terraform document withholds.
+  const workers = [...workerMap.values()].map(({ seen: _seen, ...w }) => ({ ...w, withheld: w.wrangler ? undefined : w.withheld }));
 
   // Observation only: what the configuration wires into a Worker's bindings
   // beyond the targets its bindings already resolve to. It is not a finding.
@@ -816,7 +929,8 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     name: worker.name,
     bundle: bundleOfScript(worker.name)?.name ?? "",
     source: worker.terraform && worker.wrangler ? "both" : worker.wrangler ? "wrangler" : "terraform",
-    bindingsWithheld: worker.withheld,
+    bindingsWithheld: worker.withheld === SENSITIVE,
+    bindingsKnownAfterApply: worker.withheld === AFTER_APPLY,
     bindings: worker.bindings.map((b) => ({
       name: b.name,
       type: b.type,
@@ -834,7 +948,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     const script = scriptOfBundle(ref.from);
     if (!script) continue;
     if (script.withheld) {
-      findings.push({ kind: "unknown", wire: ref, reason: `"${script.name}"'s bindings are marked sensitive and were not read` });
+      findings.push({ kind: "unknown", wire: ref, reason: `"${script.name}"'s bindings are ${script.withheld} and were not read` });
       continue;
     }
     const binding = script.bindings.find((b) => b.name === ref.binding);
@@ -962,6 +1076,7 @@ export function renderReport(report) {
     const where = w.source === "both" ? "  (in both)" : w.source === "wrangler" ? "  (wrangler)" : "";
     lines.push(`  ${w.name}  Worker${where}${w.bundle ? `  → bundle "${w.bundle}"` : "  (not in cluster.toml)"}`);
     if (w.bindingsWithheld) lines.push("    bindings: marked sensitive, not read");
+    if (w.bindingsKnownAfterApply) lines.push("    bindings: known only after apply, not read");
     for (const b of w.bindings) lines.push(`    ${b.name}  ${b.type}${b.target ? `  → ${b.target}` : ""}`);
   }
   const list = (title, rows) => { if (rows.length) { section(title); for (const r of rows) lines.push(`  ${r}`); } };
@@ -983,11 +1098,17 @@ export function renderReport(report) {
     section(`${declared.title}:`);
     for (const r of declared.resources) {
       lines.push(`  ${[r.name, ...Object.values(r.attrs)].filter((v) => v !== "").join("  ")}`);
-      for (const a of r.access) lines.push(`    ${a.label}: ${a.principal}${a.conditional ? "  (under a condition)" : ""}${a.public ? "  (public)" : ""}`);
+      for (const a of r.access) {
+        // A row read in part says what of it was not, and why.
+        if (a.unread) lines.push(`    ${a.label || "(any role)"}: ${a.principal || "(not read)"}${a.conditional ? "  (under a condition)" : ""}  (its ${a.unread} is ${a.unreadReason}, so it was not read)`);
+        else lines.push(`    ${a.label}: ${a.principal}${a.conditional ? "  (under a condition)" : ""}${a.public ? "  (public)" : ""}`);
+      }
       for (const key of r.withheld) lines.push(`    ${key}: withheld (the document marks it sensitive, so it was not read)`);
+      for (const key of r.knownAfterApply) lines.push(`    ${key}: withheld (the plan knows it only after apply, so it was not read)`);
       for (const d of r.dials) lines.push(`    dials: ${d.to}  (${[d.section, dialHow(d)].filter(Boolean).join("; ")})`);
       for (const label of r.accessLabels) {
-        if (!r.access.some((a) => a.label === label)) lines.push(`    ${label}: unknown (no access row in this document; access rows are non-authoritative)`);
+        // A row whose role was not read may grant any of them.
+        if (!r.access.some((a) => a.label === label || (a.unread && a.label === ""))) lines.push(`    ${label}: unknown (no access row in this document; access rows are non-authoritative)`);
       }
     }
   }
