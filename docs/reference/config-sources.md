@@ -14,7 +14,7 @@ ADR-0010 (vault slices as the eventual binding substrate). Enforcement:
 | Source | Committed? | Read by | Holds |
 |---|---|---|---|
 | `wrangler.toml [vars]` | yes | Cloudflare (prod) **and** `wrangler dev` | the prod var surface; `= ""` defaults for secrets |
-| `config.capnp` bindings | yes | `workerd serve` (`task serve:local`) | the workerd-local launch surface (URLs, `VAULT_KEK_SOURCE`) |
+| `config.capnp` bindings | yes | `workerd serve` (`task serve:local`) | the workerd launch surface: every binding declared, with no address or URL in it (the placement gives each address at launch, ADR-0075 §14) |
 | `.env.local` | no (gitignored) | `task dev` sources it into the **process env** | dev `VAULT_KEK_SOURCE` + `DEV_VAULT_KEK`, optional `INTERLACE_ROOT_PUBKEY` |
 | `.dev.vars` | no (gitignored) | `wrangler dev` auto-reads it | ADR-0042 dev-mode seams (`CLOISTER_MODE=dev`, `DEV_CA_MASTER`, `DEV_VAULT_SEED`, …) |
 | prod secrets | no | `wrangler secret put` / CF dashboard | real prod values for the `= ""` keys |
@@ -51,8 +51,11 @@ still flagged regardless of mode.
 
 ### `workerd serve` (`task serve:local`)
 
-Reads `config.capnp` directly; `.dev.vars` is not involved. Secrets are injected
-at launch (e.g. `cluster-dev.mjs` passes `--var INTERLACE_ROOT_PUBKEY:…`).
+Reads `dist/config.capnp`, which `task build:local` emits from `config.capnp`
+and `cluster.toml`; `.dev.vars` is not involved. Each external service's
+address is given at launch, on workerd's command line (`dev/serve-local.mjs`,
+ADR-0075 §14). Secrets are injected at launch (e.g. `cluster-dev.mjs` passes
+`--var INTERLACE_ROOT_PUBKEY:…`).
 
 ### Cloudflare (prod)
 

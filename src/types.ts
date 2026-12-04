@@ -100,8 +100,9 @@ export interface Env extends CoreEnv {
   /// NOT the `NOTME` binding (CoreEnv) — that is the `/identity/*` fetch path.
   ///
   /// Optional because it is declared on the wrangler path only. `task
-  /// serve:local` (raw workerd) cannot have it — config.capnp declares
-  /// notme-bot as a network service and an RPC entrypoint cannot bind to one.
+  /// serve:local` (raw workerd) cannot have it — there notme runs outside the
+  /// gateway's workerd, reached as an external service over HTTP (ADR-0075
+  /// §14), and an RPC entrypoint binds only to a Worker in the same process.
   /// `task dev` CAN: wrangler's dev registry wires named entrypoints between
   /// separately-running `wrangler dev` sessions, so with notme's worker up the
   /// binding resolves locally (verified: `env.NOTME_JWT (notme-bot#JwtSigner)
@@ -139,20 +140,25 @@ export interface Env extends CoreEnv {
     >;
   };
 
-  // Vars (local dev: process addresses for non-workerd backends)
+  // URL vars: the Cloudflare path's address for each peer (wrangler.toml's
+  // [vars], host addresses under `task dev`). Declared empty under workerd,
+  // where a binding below reaches the peer (ADR-0075 §14, Inv 16 (e)).
   ROSARY_MCP_URL: string;  // rosary MCP HTTP endpoint
   SIGNET_URL:     string;  // signet key exchange (empty until deployed)
   LLO_MCP_URL:    string;  // ley-line-open MCP HTTP endpoint (`leyline daemon --mcp-port`)
   CANONICAL_HOURS_MCP_URL: string;  // canonical-hours MCP HTTP endpoint (`eve dev`, canonical-hours-f17ca7)
-  /// mache MCP HTTP endpoint (`mache serve --http :7532`). Used by the
-  /// `mache_*` backend with dynamicTools=true (ADR-0006). Empty disables it.
+  /// mache MCP HTTP endpoint (`mache serve --http :7532` under `task dev`).
+  /// Used by the `mache_*` backend with dynamicTools=true (ADR-0006) when
+  /// MACHE_MCP is not bound. Empty, with no binding, disables it.
   MACHE_MCP_URL?: string;
-  /// cloister-companion endpoint (ADR-0005). Empty disables LeylineNet
-  /// backends; `task companion:stub` provides a local-dev listener.
+  /// cloister-companion endpoint (ADR-0005), used when COMPANION is not
+  /// bound. Empty, with no binding, disables LeylineNet backends;
+  /// `task companion:stub` provides a local-dev listener.
   COMPANION_URL?: string;
   /// The gateway's connections, each by the one name cluster.toml's env row
   /// on cloister-router gives it (ADR-0075 §13). Service bindings under
-  /// workerd (config.capnp); absent on the Cloudflare path, which reaches the
+  /// workerd, generated from cluster.toml into the config the image ships
+  /// (ADR-0075 §14); absent on the Cloudflare path, which reaches the
   /// same peers through the URL vars above. See DECLARED_ASYMMETRY in
   /// lint/binding-parity.mjs.
   ///

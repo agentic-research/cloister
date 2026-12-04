@@ -63,6 +63,17 @@
 //
 // Per cloister-0854b7, hardened per cloister-7b1af5, see ADR-0017.
 //
+// Connection bindings (ADR-0075 §14):
+//   config.capnp declares no binding to a connection. Its markers
+//   (`# @cloister:connection-services`, `# @cloister:connection-bindings
+//   <worker>`) are replaced with one service binding per env row bound to a
+//   connection on the bundle that is that Worker in cluster.toml
+//   (CLUSTER_TOML, default ./cluster.toml), and one external service for each
+//   such row whose target runs outside the workerd. Each external service's
+//   address is the unwired one; the placement gives the real one with
+//   `--external-addr`. cli/lib/cluster/workerd-bindings.mjs does it, and the
+//   rails read config.capnp through the same module.
+//
 // Path-resolution extension (cloister-addcdd, ADR-0023):
 //   The `do-storage` service's `path` field is the second substitution
 //   this script performs. The template uses `/data/do` as the
@@ -75,10 +86,14 @@
 import fs from "node:fs";
 import path from "node:path";
 
+import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { emitConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
+
 const ROOT = process.cwd();
 const DIST = path.join(ROOT, "dist");
 const SOURCE = path.join(ROOT, "config.capnp");
 const TARGET = path.join(DIST, "config.capnp");
+const CLUSTER_TOML = process.env.CLUSTER_TOML ?? path.join(ROOT, "cluster.toml");
 
 // Default matches apko.yaml:50 + the existing template default. Override
 // via CLOISTER_DO_PATH for hosts where /data isn't writable (macOS SIP,
@@ -133,7 +148,16 @@ if (wasmFiles.length === 0) {
   );
 }
 
-const config = fs.readFileSync(SOURCE, "utf8");
+if (!fs.existsSync(CLUSTER_TOML)) {
+  die(`${CLUSTER_TOML} not found; the gateway's connection bindings are written from it (ADR-0075 §14)`);
+}
+let config;
+try {
+  const cluster = await parseTomlToCluster(fs.readFileSync(CLUSTER_TOML, "utf8"));
+  config = emitConnectionBindings(fs.readFileSync(SOURCE, "utf8"), cluster);
+} catch (e) {
+  die(e.message);
+}
 
 // Locate the `modules = ` array in the template using a bracket-
 // balanced parser. The template has multiple `[ ... ]` arrays

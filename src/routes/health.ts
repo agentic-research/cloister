@@ -19,7 +19,12 @@ export class HealthRoute implements EdgeRoute {
       service: "cloister",
       backends: {
         notme:  "service-binding",
-        rosary: env.ROSARY_MCP_URL || "not configured",
+        // The gateway's connection to rosary, ROSARY_BUNDLE, wins over the
+        // URL var when it is bound (ADR-0075 §13, §14), as in the
+        // orchestrator and mcpProxy.
+        rosary: typeof env.ROSARY_BUNDLE?.fetch === "function"
+          ? "service-binding"
+          : env.ROSARY_MCP_URL || "not configured",
         signet: env.SIGNET_URL     || "not configured",
       },
     });

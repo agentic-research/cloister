@@ -113,8 +113,17 @@ task dev             # → http://localhost:8787
 
 ```sh
 task build:local     # bundles src/ → dist/index.js + dist/config.capnp
-task serve:local     # workerd serve dist/config.capnp --experimental
+task serve:local     # workerd serve dist/config.capnp, given each peer's address
 ```
+
+**Where Path B reaches each peer:** the config the image ships writes no
+address. `task serve:local` gives each external service the address its peer
+listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
+`127.0.0.1:7532`, rosary `8383`, notme `8788`, the companion `8385`, the LLO
+daemon `8384` and the key helper `8786`. A peer that is not running fails only
+the calls that reach it. To move one for a run, append its flag:
+`task serve:local -- --external-addr=MACHE_MCP=127.0.0.1:9000`
+([ADR-0075 §14](docs/adr/0075-one-graph.md)).
 
 **Where DO SQLite lands:** Path B writes to `/data/do` by default
 (matches the apko image's mount point per `apko.yaml:50`). On Linux
@@ -479,16 +488,17 @@ curl -s -X POST http://localhost:8787/mcp \
 You should see ~31 tools: 6 `bead_*`, 5 `lsp_*`, 3 lifecycle (`reparse`,
 `enrich`, `status`), plus the mache tool family (dynamic — count varies
 with the mache build, typically 17 `mache_*` tools). Mache requires
-its sibling binary to be reachable at `MACHE_MCP_URL` (default
-`http://localhost:7532/mcp`); without it the `mache_*` family is
-absent from the list and other tools still work.
+its sibling binary to be reachable at the URL `MACHE_MCP_URL` names in
+`wrangler.toml` (Path A), or at the address `dev/serve-local.mjs` gives
+`MACHE_MCP` (Path B). Both are port `7532`. Without it the `mache_*`
+family is absent from the list and other tools still work.
 
 ## 6. Wire upstreams (only what you need)
 
 ### a) `ley-line-open` — for `lsp_*` and `reparse` / `enrich` / `status`
 
-Start the daemon on whatever port matches `LLO_MCP_URL` in
-`wrangler.toml` / `config.capnp` (default `8384`):
+Start the daemon on the port `LLO_MCP_URL` names in `wrangler.toml` (Path A),
+or the one `dev/serve-local.mjs` gives `LSP_MCP` (Path B). Both are `8384`:
 
 ```sh
 leyline daemon --mcp-port 8384
@@ -745,9 +755,9 @@ security add-generic-password \
 #    workerd is a sandboxed V8 isolate with no `child_process`).
 task helper:start    # binds 127.0.0.1:8786 by default
 
-# 3. Tell cloister to use it. Wire KEK_HELPER as a service binding
-#    in config.capnp / wrangler.toml pointed at the helper port,
-#    and set:
+# 3. Tell cloister to use it. config.capnp binds KEK_HELPER, and
+#    `task serve:local` gives it the helper's address (127.0.0.1:8786);
+#    wrangler.toml binds none. Set:
 export VAULT_KEK_SOURCE="keychain://com.cloister/kek"
 
 # 4. Launch.

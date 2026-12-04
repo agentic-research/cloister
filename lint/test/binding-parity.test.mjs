@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import {
   bindingsReadInSrc,
   bindingsInConfigCapnp,
+  bindingsGenerated,
+  bindingsOnWorkerd,
   bindingsInWrangler,
   findViolations,
   DECLARED_ASYMMETRY,
@@ -26,9 +28,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 // ── The rail holds against the real tree ──────────────────────────────────
 
-test("the shipped tree has binding parity", () => {
+test("the shipped tree has binding parity", async () => {
   assert.deepEqual(
-    findViolations(ROOT).map((v) => `${v.name} missing from ${v.missingFrom}`),
+    (await findViolations(ROOT)).map((v) => `${v.name} missing from ${v.missingFrom}`),
     [],
   );
 });
@@ -52,8 +54,18 @@ test("config.capnp extraction finds bindings, not service names", () => {
   assert.ok(cfg.has("INTERLACE_ROOT_PUBKEY"), "the binding this rail added");
   // Service/socket names are lower-kebab and must NOT be read as bindings —
   // the case discrimination the extractor depends on.
-  assert.ok(!cfg.has("mache-mcp"));
+  assert.ok(!cfg.has("do-storage"));
+  assert.ok(!cfg.has("internet"));
   assert.ok(!cfg.has("cloister"));
+});
+
+test("the gateway's connections count on the workerd path, from cluster.toml", async () => {
+  // config.capnp declares none of them (ADR-0075 §14): read by hand alone, the
+  // workerd path would miss NOTME, which src/ reads and wrangler.toml binds.
+  const generated = await bindingsGenerated(ROOT);
+  assert.ok(generated.has("NOTME") && generated.has("MACHE_MCP"), [...generated].join(", "));
+  assert.ok(!bindingsInConfigCapnp(ROOT).has("NOTME"), "a connection's binding is not declared by hand");
+  assert.ok((await bindingsOnWorkerd(ROOT)).has("NOTME"));
 });
 
 test("wrangler.toml extraction reads INLINE durable-object tables", () => {
@@ -69,7 +81,7 @@ test("wrangler.toml extraction reads INLINE durable-object tables", () => {
 
 // ── The rail would catch real drift ───────────────────────────────────────
 
-test("a binding read in src/ but present on only one path is a violation", () => {
+test("a binding read in src/ but present on only one path is a violation", async () => {
   // Synthetic tree: src reads GHOST_BINDING; wrangler declares it; capnp
   // does not. That is exactly the shape of the drift this rail was written
   // for (six trust-surface vars, CF-only).
@@ -81,22 +93,23 @@ test("a binding read in src/ but present on only one path is a violation", () =>
     // capnp needs enough real-looking bindings to clear the non-vacuity floor.
     const filler = Array.from({ length: 16 }, (_, i) => `( name = "FILLER_${i}", text = "" ),`).join("\n");
     writeFileSync(resolve(dir, "config.capnp"), `bindings = [\n${filler}\n]\n`);
+    writeFileSync(resolve(dir, "cluster.toml"), '[metadata]\nname = "t"\nversion = "0.1.0"\n\n[storage]\ndoStoragePath = "/data/do"\n');
 
-    const violations = findViolations(dir);
-    assert.deepEqual(violations, [{ name: "GHOST_BINDING", missingFrom: "config.capnp" }]);
+    const violations = await findViolations(dir);
+    assert.deepEqual(violations, [{ name: "GHOST_BINDING", missingFrom: "config.capnp (declared or generated)" }]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("a declared asymmetry is skipped, and every entry states a reason", () => {
+test("a declared asymmetry is skipped, and every entry states a reason", async () => {
   for (const [name, reason] of Object.entries(DECLARED_ASYMMETRY)) {
     assert.equal(typeof reason, "string");
     assert.ok(reason.length > 20, `${name} needs a real reason, got ${JSON.stringify(reason)}`);
   }
   // And they are genuinely one-sided in the tree — an entry that is actually
   // present on both paths is stale and should be deleted, not carried.
-  const cfg = bindingsInConfigCapnp(ROOT);
+  const cfg = await bindingsOnWorkerd(ROOT);
   const wr = bindingsInWrangler(ROOT);
   for (const name of Object.keys(DECLARED_ASYMMETRY)) {
     assert.ok(

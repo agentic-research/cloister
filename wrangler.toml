@@ -79,8 +79,9 @@ service = "notme-bot"
 # Reachable from `task dev` as well as production: wrangler's dev registry
 # wires named entrypoints between separately-running `wrangler dev` sessions,
 # so `wrangler dev` in ../notme/worker/ is all local delegated signing needs.
-# Only `task serve:local` (raw workerd) lacks it, because config.capnp declares
-# notme-bot as a network service.
+# Only `task serve:local` (raw workerd) lacks it: there NOTME is the gateway's
+# connection to notme, an external service reached over HTTP (ADR-0075 §14),
+# and an RPC entrypoint binds only to a Worker in the same process.
 #
 # notme replaced `POST /internal/sign-jwt` with a 404 whose body names this
 # binding shape, for the reason it had already given when it declined

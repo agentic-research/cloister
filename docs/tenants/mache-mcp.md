@@ -97,11 +97,16 @@ operator/log/disclosure-endpoint-facing); it doesn't affect routing.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `MACHE_MCP` | `service = "mache-mcp"` | [`config.capnp`](../../config.capnp) | workerd Service binding; preferred locally (`external = (address = ...)`) — bypasses the `internet` ACL |
-| `MACHE_MCP_URL` | `text = "http://localhost:7532/mcp"` | [`config.capnp`](../../config.capnp) | CF-prod fallback (Cloudflare Workers can't declare `external` services) |
+| `MACHE_MCP` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `mache-bundle`, into the config the image ships: a binding to an external service of that name, whose address the placement gives ([ADR-0075 §14](../adr/0075-one-graph.md)). It bypasses the `internet` ACL | The workerd path |
+| `MACHE_MCP_URL` | `[vars]` URL (`http://localhost:7532/mcp` for `task dev`) | [`wrangler.toml`](../../wrangler.toml); declared empty in [`config.capnp`](../../config.capnp) | The Cloudflare path (Cloudflare Workers can't declare `external` services) |
 
-Per [CLAUDE.md](../../CLAUDE.md): "config.capnp wins locally
-(workerd-native shape); wrangler.toml's URL vars win on CF prod."
+When a backend has both, the binding wins over the URL var
+([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
+workerd the binding is generated from `cluster.toml` and `config.capnp`
+declares the URL var empty, since an address in the image is refused
+(Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
+there is no `external` service to bind, and the URL var in
+`wrangler.toml` is the path.
 
 No vault slice today. ADR-0010 reframes URL bindings as vault slices;
 when that lands, `MACHE_MCP_URL` becomes a `vaultSlice` declaration on

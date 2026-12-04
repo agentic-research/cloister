@@ -9,9 +9,12 @@
 #   curl ──▶ cloister ──UDS via notme-proxy with mTLS bridge cert──▶ leyline
 #
 # Dev mode skips notme-proxy because (a) it requires a real bridge cert pair
-# and (b) workerd's HTTP client doesn't speak UDS without that proxy. The
-# behavior under attestation is identical from cloister's perspective — the
-# transport just changes; this script verifies the dispatch layer end-to-end.
+# and (b) this script runs cloister under `wrangler dev`, which reaches each
+# peer at a URL (LLO_MCP_URL, MACHE_MCP_URL) over TCP. (workerd itself dials a
+# unix socket through an external service whose address is `unix:<path>`;
+# ADR-0075 §14.) The behavior under attestation is identical from cloister's
+# perspective — the transport just changes; this script verifies the dispatch
+# layer end-to-end.
 #
 # Exit codes:
 #   0  all assertions passed

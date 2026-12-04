@@ -19,8 +19,10 @@ It fills two roles, both stated in the bundle's `hypervisorRationale` in
    `ROSARY_SOCKET`) says so, and is what mounts rosary's socket directory
    into this bundle's container (ADR-0075 §5, §11). Nothing in this
    repository's manifest sends it such a request yet: the gateway reaches
-   rosary through `ROSARY_BUNDLE`, an external service at a TCP address
-   (ADR-0075 §13).
+   rosary through `ROSARY_BUNDLE`, a binding to an external service at the
+   socket the connection targets, `unix:/run/cloister-uds/rosary/rosary.sock`
+   under compose. workerd dials a socket itself; this bundle is for the one a
+   request names (ADR-0075 §14).
 2. **mTLS forward proxy holding the bridge cert.** It holds the bridge
    certificate and its private key in process memory and presents them on
    outbound TLS, so **no Worker ever holds a credential** — the two-plane

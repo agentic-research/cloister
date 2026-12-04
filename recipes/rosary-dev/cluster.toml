@@ -12,6 +12,7 @@ tier = "hypervisor"
 workerdServiceName = "cloister"
 
 [bundles.external]
+args = [ "serve", "--experimental", "/usr/share/cloister/dist/config.capnp" ]
 httpPort = 8787
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/router.sock"

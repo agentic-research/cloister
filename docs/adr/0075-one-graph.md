@@ -106,6 +106,8 @@ needs its own decision:
    workerd placement is meant to deliver. `strengthOf("workerd")` is still
    `none`, because no emitter lowers a connection to a binding and checks it.
    Until one does, the rule in §3 keeps it `none`.
+   *Since §14 the emitter lowers a Worker's connections to bindings and Inv
+   16 checks them. What crediting still needs is in §14's "Not done".*
 
 ### 5. Amendment (2026-11-19): a socket directory is the grant
 
@@ -140,7 +142,8 @@ gateway is workerd and cannot open a Unix socket: the companion opens it on
 the gateway's behalf (ADR-0005, ADR-0051). The companion is therefore a
 caller of every socket the gateway uses, and that is an edge. *§13 corrects
 the premise: workerd dials a unix socket through an external service whose
-address is `unix:<path>`. The companion opens whichever socket a request
+address is `unix:<path>`, and since §14 the gateway dials the sockets its
+connections name that way. The companion opens whichever socket a request
 names, and that is still an edge.* It is now
 declared as one in this repository's `cluster.toml` (`notme-proxy → rosary`),
 which is what puts the directory in the companion's container. An edge the
@@ -327,9 +330,12 @@ now one the operator wrote.
 in `config.capnp` and requires every compose bundle whose `httpPort` is one
 of them to join the gateway's namespace. Without it, giving such a bundle a
 network of its own is emitted without complaint, and the gateway dials
-loopback and finds nothing.
+loopback and finds nothing. *Retired by §14: the image writes no address,
+and compose gives `127.0.0.1` only for a target whose edge is `namespace`.*
 
-**Not settled: how the gateway finds its other backends under compose.** The
+**Not settled: how the gateway finds its other backends under compose.**
+*Settled by §14: compose gives each connection's address on workerd's
+command line.* The
 image reaches its backends three ways, and they do not all work the same
 under compose:
 
@@ -706,6 +712,189 @@ about the JavaScript API, which this run did not test.)
 recipe's names: `multi-tenant-smoke`'s `T_ALICE` and `T_BOB`, which its
 `tenantDispatch` rows read, are bound to connections and to no binding.
 
+### 14. Amendment (2026-12-04): the gateway's connections are lowered, names and addresses together
+
+§13 made the names agree and left the addresses as `config.capnp` wrote
+them, by hand, for one placement. Under compose that placement was the
+wrong one for three of the four connections, and the variables compose
+wrote for them were read by nothing. This lowers each connection the way
+[ADR-0070](0070-placements-and-channel-strength.md) §4 says a workerd
+placement lowers an edge: to a service binding, whose name comes from the
+graph and whose address comes from the placement.
+
+**Names come from the graph.** For a bundle that is a Worker in
+`config.capnp` (its `workerdServiceName`), each env row bound to a
+connection becomes a service binding of the row's name. Its target is where
+ADR-0070 §4 puts it. A connection to a bundle that is itself a Worker in the
+same workerd binds that Worker, and has no address at all. Any other
+connection binds an external service of the row's name. A connection whose
+targets are a Worker in one env and another bundle in another is refused: the
+image's config is one for every env, so its binding has one target.
+`gen/emit-workerd-config.mjs` writes the bindings and services into the
+emitted config (`dist/config.capnp`, the one the image ships), from
+`cluster.toml`. `config.capnp` declares none of them; it marks where they go.
+So the gateway built from a cluster binds that cluster's connections:
+`multi-tenant-smoke`'s `T_ALICE` and `T_BOB` are bound in a gateway built
+from it, which is what §13 found missing.
+
+What a binding cannot carry is refused by name. A connection is carried by
+workerd's `http = ()` only when it speaks HTTP/1.1 (`art.http`,
+`art.mcp-jsonrpc`); any other protocol, a `path` on the row, or an address
+kept in a secret has nowhere to go. An env row of a Worker's bundle bound to
+no connection is refused as well. A Worker reads only the bindings its config
+declares, and the gateway's config binds no environment variable, so the row
+would be read by nothing. One name read twice on a Worker is refused, as §13
+refuses it.
+
+The rule is one module, `cli/lib/cluster/worker-connections.mjs`, which reads
+only the declaration. `cli/lib/cluster/workerd-bindings.mjs`, the workerd
+driver's, writes it into a config two ways: as text at the markers, for the
+emitter, and into the evaluated config, for the rails. A test runs the
+emitter on this repository's `config.capnp`, with this repository's cluster
+and with `multi-tenant-smoke`'s, and requires the emitted file to evaluate to
+the bindings and services the rails read. So the text the image ships and
+the model Inv 16 checks cannot disagree, and the emitter keeps no check of
+its own over the text.
+
+**Addresses come from the placement**, with workerd's own mechanism: an
+external service's address may be left to the command line, as
+`--external-addr=<service>=<address>` (workerd's `ExternalServer.address`
+documents it as optional for that reason). Compose appends one flag per
+connection to the bundle's command, from the edge §7 and §11 already
+compute: a socket port is `unix:<path>`, a target inside the gateway's
+network namespace is `127.0.0.1:<port>`, a target on a network of its own is
+`<bundle>:<port>`, a name compose's DNS answers. A connection bound to a
+Worker in the same workerd gets no flag. The variables are no longer
+written. Compose's `command:` replaces the image's command, so such a bundle
+declares its command in `args`, and the emitter refuses one that does not.
+`cloister-router`'s is its image's
+(`serve --experimental /usr/share/cloister/dist/config.capnp`), and a test
+holds every gateway this repository ships to it.
+
+**The image dials no address a placement did not give it.** Every external
+service in the gateway's config has the address `127.0.0.1:0`. Nothing can
+listen on port 0, so a connection no placement wired fails at the dial, and
+nothing that shares the gateway's loopback can answer it. That holds the two
+peers that are not bundles as well (the LLO daemon as `LSP_MCP`, the key
+helper as `KEK_HELPER`), which had loopback TCP addresses; under compose
+mache shares that loopback. `task serve:local` is a placement too:
+`dev/serve-local.mjs` gives every external service the address its peer
+listens at when run on the host by its documented command, and a test holds
+its names to the emitted config's, both ways. An image run with no flags
+(`task image:run`, `docker run`) starts with every connection unwired, which
+is what it had in effect before: nothing answered at the loopback addresses
+inside its container.
+
+The Worker's text bindings name no peer either. `config.capnp` declared the
+Cloudflare path's URL vars (`MACHE_MCP_URL`, `ROSARY_MCP_URL`,
+`LLO_MCP_URL`, `COMPANION_URL`) with host URLs, so the image carried them
+too. A backend uses its URL var only when its binding is absent, and the
+Worker's own `fetch()` goes through `internet`, which refuses a private
+address. So the URLs were dead in the image, and are now declared empty.
+On Cloudflare there is no `external` service, and `wrangler.toml`'s URL
+vars are the path.
+
+**NOTME is a connection like the others.** It was bound to `notme-bot`, a
+`network` service allowed public addresses. Under workerd a `fetch()` of
+`https://notme-bot/...` through it failed (`this HttpClient doesn't support
+HTTPS`, HTTP 500), so no identity route reached notme outside Cloudflare.
+Bound to an external `http` service, the same request reaches
+notme-identity's port over plain HTTP, with its Host header
+(`notme-bot`) kept. Cloudflare keeps its own binding to the `notme-bot`
+Worker (`wrangler.toml`); an RPC entrypoint (`NOTME_JWT`, `NOTME_RECEIPTS`)
+still needs a Worker in the same process, so those stay on that path.
+
+**What workerd refuses, by name.** An address flag naming a service the
+config does not declare stops workerd before it serves: `Config did not
+define any external service named "T_ALICE" to match the override provided
+on the command line.` A recipe's compose file run against a gateway built
+from another cluster fails that way, which is the truth about that pairing.
+Of two flags for one name, the later one wins silently. The emitter writes
+one per connection, and a test holds that; `task serve:local -- --external-addr=…`
+uses it to move one peer for a run.
+
+**What a run showed.** `dev/test/serve-local.test.mjs` runs the pinned
+workerd (1.20260511.1) on a config the emitter writes from a fixture
+cluster, against peers the test serves. The binding given `unix:<path>`
+reaches the peer on that socket. The binding given an unused socket and
+then a loopback port reaches the loopback peer, so the later flag won. The
+binding given no flag fails at its dial. A flag naming no service stops
+workerd with the message above. By hand, the gateway built by `task
+build:local` from this repository, its storage in a scratch directory
+(`CLOISTER_DO_PATH`), was run by `dev/serve-local.mjs`, changed only to run
+in dev mode, with three flags after `--`: rosary's stand-in on a unix socket,
+notme's on another loopback port, and the listener moved off `8787`.
+`tools/list` listed
+`rsry_bead_search`, and the rosary stand-in received `initialize`,
+`notifications/initialized` and `tools/list` over the socket.
+`GET /identity/.well-known/jwks.json` answered 200 from notme's stand-in,
+which saw the Host header `notme-bot`. mache was not running, and its tools
+were absent while the rest answered. A `SIGTERM` to the launcher left no
+workerd running.
+
+**The socket seam (§13).** The gateway dials a socket port itself, through
+an external service at `unix:<path>`. The companion stays what reaches a
+socket a request names (`udsForward` sends `X-Cloister-Socket-Path`) and
+what holds the bridge cert. The passages §13 listed say otherwise and carry
+a dated correction or are rewritten: §5, ADR-0005, ADR-0033, ADR-0051,
+ADR-0076, `docs/reference/backend-kinds.md`,
+`src/manifest/backends/README.md`, the `udsForward` backend's header and
+`dev/e2e-smoke.sh`.
+
+**The rails.** Inv 16 now reads the config the image ships, `config.capnp`
+with the generated bindings added by the same module:
+
+- (a) a binding generated for a connection is declared nowhere by hand: a
+  binding or service of its name in `config.capnp` is a second declaration;
+- (b), (c), (d) as in §13, over the generated bindings too;
+- (e) every external service's address is `127.0.0.1:0`, and no text
+  binding of a Worker is an http(s) URL.
+
+The rails, the emitter's test and the launcher's test evaluate a config
+through one helper (`lint/lib/workerd-config.mjs`), against the schema of the
+workerd this repository depends on, found by Node's resolution. The rail
+used to take the first `workerd@*` in pnpm's store, which held an older
+workerd beside ours. `lint:binding-parity` counts the generated bindings on
+the workerd path. The `compose reach` test (§8) is retired: it held a bundle
+the gateway dialled at a fixed loopback port to the gateway's namespace, and
+the gateway dials no fixed address now. A target is reached at `127.0.0.1`
+only when its edge is `namespace`, which is the bundle joining the gateway's
+namespace (§8).
+
+**Not done.**
+
+- No CI job runs the gateway's image under compose. The real workerd is run
+  on a generated config by a test, with the flags `task serve:local` gives,
+  for a socket and a loopback target. A target on a compose network needs
+  compose's DNS, which that test does not have.
+- `task cluster:dev` runs the gateway through `wrangler dev`, whose bindings
+  come from `wrangler.toml`, not from this config. The variables it sets for
+  the gateway's connections are read by nothing, and rosary, which it starts
+  on a socket, is not reached. Running the gateway there on the emitted
+  config, with each connection's address as a flag, is the change that ends
+  it.
+- mache's arguments bind `127.0.0.1`, so it is reachable only from inside
+  the namespace it joins. Nothing declares a bundle's listen address, so
+  nothing checks that its edge can reach it.
+- The LLO daemon has no connection: it is a host process, and under compose
+  `LSP_MCP` is unwired.
+- Every gateway image is tagged `cloister:0.1.0`, whatever cluster it was
+  built from. ADR-0083 pins by digest; the tag still says nothing of the
+  cluster.
+- `wrangler.toml`'s URL vars are not generated. On Cloudflare they are the
+  deployment's addresses, which this repository does not declare. The
+  committed ones are `task dev`'s host addresses, which
+  `dev/serve-local.mjs` states again for `task serve:local`, and nothing
+  ties the two. Both are a host run's addresses, and `cluster.toml` declares
+  no host env: its targets are for `compose`, where rosary and the
+  companion listen on sockets.
+- Crediting workerd (§4.3) is still not done. A connection between two
+  Workers in one workerd is now bound in the process, with no address.
+  Crediting it `capability` also needs a check that nothing else reaches the
+  target Worker: no socket serves it, and no binding outside a declared
+  connection targets it. Neither check is built, and no committed cluster
+  has such a connection.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -717,6 +906,11 @@ recipe's names: `multi-tenant-smoke`'s `T_ALICE` and `T_BOB`, which its
 - No schema field is added. Until §5 nothing an operator runs changed. §5
   changes which containers mount which socket directory, and renames the
   volume.
+- Since §14 a gateway's connections are declared once, in `cluster.toml`.
+  Its config names them, its placement addresses them, and its image dials
+  nothing else. A cluster whose gateway reads a connection now declares the
+  gateway's command in `args`, because compose's command replaces the
+  image's.
 
 ## Status
 
@@ -726,15 +920,15 @@ recipe's names: `multi-tenant-smoke`'s `T_ALICE` and `T_BOB`, which its
 | Strength and reason for a wire under compose | implemented, read from every committed compose file by a test |
 | Holding a wire to a socket under compose | implemented (§5), checked against running containers in CI |
 | Holding a wire to an HTTP target under compose | implemented (§6), checked against running containers in CI |
-| Holding this repository's own two HTTP wires | not done: mache joins the gateway's namespace because the gateway's image dials it at loopback (§8) |
-| Joining a network namespace, declared | implemented (§8), with a rail against `config.capnp` |
-| How the gateway finds its other backends under compose | not settled: needs a run of the real images (§8). The names agree since §13; the addresses do not |
+| Holding this repository's own two HTTP wires | not done: mache binds `127.0.0.1`, so it is reachable only inside the gateway's namespace, which it joins (§8, §14) |
+| Joining a network namespace, declared | implemented (§8); the rail against `config.capnp` is retired, since compose gives `127.0.0.1` only for a `namespace` edge (§14) |
+| How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Not run under compose in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
-| The gateway's bindings lowered from its connections | not done: `config.capnp` is written by hand, and its addresses for rosary, the companion and notme are not their connections' targets (§13) |
+| The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the config the image ships, with no address in the image; Inv 16 reads that config. `task cluster:dev` does not use it yet |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |
 | A connection to a per-tenant bundle names its tenant | implemented for a socket port under compose (§12), checked against running containers in CI; over HTTP a per-tenant target is unaddressed |
 | Every edge shown as a wire, a peer or upward, from its two ends' tiers | implemented (§9, §10) |
 | A port served on a unix socket | implemented under compose (§11), checked against running containers in CI; refused for every other placement |
-| A strength for workerd | not decided (§4.3) |
+| A strength for workerd | not decided (§4.3); §14 builds the bindings it would rest on, not the check that would credit them |

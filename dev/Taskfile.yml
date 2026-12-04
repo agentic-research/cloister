@@ -79,8 +79,16 @@ tasks:
       # any wrangler.toml binding misconfig at build time.
       - pnpm exec wrangler deploy --dry-run --outdir dist
       - node gen/emit-workerd-config.mjs
+    # The emitted config is config.capnp with the gateway's connections from
+    # cluster.toml written in (ADR-0075 §14), so both are inputs, as are the
+    # emitter and the modules that write the connections.
     sources:
       - src/**/*.ts
+      - config.capnp
+      - cluster.toml
+      - gen/emit-workerd-config.mjs
+      - cli/lib/cluster/worker-connections.mjs
+      - cli/lib/cluster/workerd-bindings.mjs
     generates:
       - dist/index.js
       - dist/config.capnp
@@ -363,7 +371,7 @@ tasks:
         exit 1
 
   image:run:
-    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with /data/do as a named volume + 8787 forwarded. Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, etc.)."
+    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with /data/do as a named volume + 8787 forwarded. Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14). `task cluster:up` runs it with its bundles, each connection's address given."
     deps: [image:load]
     vars:
       TAG: '{{.TAG | default "0.1.0"}}'

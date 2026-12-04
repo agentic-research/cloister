@@ -212,6 +212,10 @@ through `notme-proxy`'s UDS forwarder. The MCP traffic from
 cloister-Worker → rsry uses workerd's HTTP fetch over the UDS
 service binding; rsry's internal MySQL traffic to bd's dolt
 sql-server is invisible to cloister.
+*Corrected 2026-12-04 ([ADR-0075 §14](0075-one-graph.md)): the gateway's connection to rosary is the service binding
+`ROSARY_BUNDLE`, to an external service at rosary's socket
+(`unix:<path>`, which the placement gives). It does not pass through
+`notme-proxy`.*
 
 **Why not a separate bd bundle**: bd is a CLI + sql-server, not an
 MCP server. Wrapping it standalone would require either (a) a

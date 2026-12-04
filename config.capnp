@@ -36,42 +36,42 @@ const config :Workerd.Config = (
     ),
 
     # ── External upstreams (workerd-native, ExternalServer) ────────────────
-    # Each entry routes a Service binding (below, on cloisterWorker) to a
-    # specific back-end on the shared loopback network. workerd dispatches
-    # `env[BINDING].fetch(req)` directly to `address`, ignoring `internet`
-    # egress entirely — so the `internet` ACL can stay tight (`["public"]`)
-    # without breaking in-cluster MCP traffic. Per ADR-0013 (the
-    # service-binding-as-syscall enforcement model) and cloister-b65a20
-    # (the refactor that adopted this shape).
+    # A service binding to an external service is how the Worker reaches a
+    # back-end: workerd dispatches `env[BINDING].fetch(req)` to the service's
+    # address, not through `internet`, so the `internet` ACL stays tight
+    # (`["public"]`). Per ADR-0013 (service-binding-as-syscall) and
+    # cloister-b65a20. `http = ()` is unencrypted HTTP/1.1; see
+    # node_modules/workerd's `workerd.capnp` ExternalServer struct.
     #
-    # Addresses match cluster.compose.yaml's `network_mode:
-    # service:cloister-router` topology — every cluster-tier bundle binds
-    # to `localhost` on its declared port. To repoint at a different
-    # transport (a private CIDR, a UDS path), change only the `address`
-    # field on the relevant entry; the Worker-side binding stays
-    # unchanged. The `http = ()` form selects unencrypted HTTP/1.1; use
-    # `https = (...)` for TLS upstreams. See node_modules/workerd's
-    # `workerd.capnp` ExternalServer struct.
-    ( name = "mache-mcp",
-      external = ( address = "127.0.0.1:7532", http = () ),
-    ),
-    ( name = "llo-mcp",
-      external = ( address = "127.0.0.1:8384", http = () ),
-    ),
-    ( name = "rosary-mcp",
-      external = ( address = "127.0.0.1:8383", http = () ),
-    ),
-    ( name = "companion-mcp",
-      external = ( address = "127.0.0.1:8385", http = () ),
+    # No address here is a placement's (ADR-0075 §14). Each is 127.0.0.1:0,
+    # where nothing can listen, so a service no placement wired fails at the
+    # dial. The placement that runs this config gives the real address on
+    # workerd's command line, `--external-addr=<service>=<address>`: compose
+    # writes one per connection (cluster.compose.yaml), and `task serve:local`
+    # gives the host addresses (dev/serve-local.mjs). Inv 16 (e) holds every
+    # external service here to it.
+    #
+    # Each connection cloister-router declares in cluster.toml, to a bundle
+    # that does not run in this workerd, is an external service named as its
+    # env row. gen/emit-workerd-config.mjs writes them at the marker below
+    # into dist/config.capnp, the config the image ships. A connection to a
+    # bundle that is a Worker here binds that Worker, and has no service of
+    # its own. Do not declare one here: Inv 16 (a) refuses it.
+    # @cloister:connection-services
+
+    # The LLO daemon (ADR-0002), a host process and not a bundle: the llo
+    # input's serviceBinding. `task serve:local` gives it 127.0.0.1:8384.
+    ( name = "LSP_MCP",
+      external = ( address = "127.0.0.1:0", http = () ),
     ),
     # leyline-sign-helper (ADR-0019) — the vault DO calls it via env.KEK_HELPER
     # to resolve keystore-backed KEK schemes (keychain://, op://, secret-tool://).
-    # LOCAL-ONLY, like do-storage: the helper is a host binary (127.0.0.1:8786,
-    # `task helper:start`); CF prod has no host access + resolves the KEK
-    # differently, so this stays out of wrangler.toml. Closes threat-model §13.9.3
-    # (ADR-0039 Phase 1) — keystore KEK schemes now reach the helper on serve:local.
-    ( name = "kek-helper",
-      external = ( address = "127.0.0.1:8786", http = () ),
+    # LOCAL-ONLY, like do-storage: the helper is a host binary (`task
+    # helper:start`, 127.0.0.1:8786, which `task serve:local` gives it); CF
+    # prod has no host access + resolves the KEK differently, so this stays
+    # out of wrangler.toml. Closes threat-model §13.9.3 (ADR-0039 Phase 1).
+    ( name = "KEK_HELPER",
+      external = ( address = "127.0.0.1:0", http = () ),
     ),
 
     # Local disk for DO SQLite storage (one DB file per BeadStore instance)
@@ -79,20 +79,6 @@ const config :Workerd.Config = (
       disk = (
         path = "/data/do",
         writable = true,
-      ),
-    ),
-
-    # notme identity authority — service binding for /identity/* proxy.
-    # Start notme separately: wrangler dev in ../notme/worker --port 8788.
-    # Remove this service entry if running cloister standalone (identity/
-    # will 503).
-    # Note: workerd's `network.allow` takes CIDR or the magic tokens
-    # `public` / `private` — not host:port. The actual reachable
-    # endpoint is configured via the NOTME service binding's URL
-    # (env binding NOTME_URL, or wrangler.toml [[services]] entry).
-    ( name = "notme-bot",
-      network = (
-        allow = ["public"],
       ),
     ),
   ],
@@ -217,35 +203,23 @@ const cloisterWorker :Workerd.Worker = (
       text = "",
     ),
 
-    # notme-bot service binding — /identity/* proxy
-    ( name = "NOTME",
-      service = "notme-bot",
-    ),
-
-    # ── MCP upstream Service bindings (workerd-native) ─────────────────────
-    # Each of these targets an ExternalServer declared above. The
-    # HttpForwardBackend runtime prefers these over the matching `*_URL`
-    # text var when both are set — config.capnp wins locally
-    # (workerd-native shape), wrangler.toml's URL vars win on CF prod
-    # (which can't declare external services). Per cloister-b65a20.
+    # ── Service bindings (workerd-native) ──────────────────────────────────
+    # Each targets an external service declared above. The HttpForwardBackend
+    # runtime prefers these over the matching `*_URL` text var when both are
+    # set — config.capnp wins locally (workerd-native shape), wrangler.toml's
+    # URL vars win on CF prod (which can't declare external services). Per
+    # cloister-b65a20.
     #
-    # One name per connection (ADR-0075 §13): a binding to a bundle has the
-    # name of cloister-router's env row bound to that connection in
-    # cluster.toml, which is the name the Worker reads. A binding to a peer
-    # that is not a bundle (the LLO daemon) has the name its input's
-    # `serviceBinding` declares. Inv 16 (lint/bundle-isolation.mjs) holds
-    # both, and holds every binding here to one service.
-    ( name = "MACHE_MCP",
-      service = "mache-mcp",
-    ),
+    # A binding to a connection is not declared here (ADR-0075 §14). Each env
+    # row of cloister-router bound to a connection in cluster.toml is written
+    # at the marker below by gen/emit-workerd-config.mjs, as a binding of the
+    # row's name: to the external service of that name, or to the target's
+    # Worker when the target runs in this workerd. A binding to a peer that is
+    # not a bundle has the name its input's `serviceBinding` declares (the LLO
+    # daemon: LSP_MCP). Inv 16 (lint/bundle-isolation.mjs) holds both.
+    # @cloister:connection-bindings cloister
     ( name = "LSP_MCP",
-      service = "llo-mcp",
-    ),
-    ( name = "ROSARY_BUNDLE",
-      service = "rosary-mcp",
-    ),
-    ( name = "COMPANION",
-      service = "companion-mcp",
+      service = "LSP_MCP",
     ),
     # Vault DO → leyline-sign-helper for keystore-backed KEK resolution
     # (ADR-0019 / threat-model §13.9.3, ADR-0039 Phase 1). Local-only;
@@ -254,38 +228,35 @@ const cloisterWorker :Workerd.Worker = (
     # vault's key-encryption key, so cluster.toml lists it in
     # cloister-router's holdsCredential (Inv 2, Inv 16).
     ( name = "KEK_HELPER",
-      service = "kek-helper",
+      service = "KEK_HELPER",
     ),
 
-    # Non-workerd backends — HTTP URL vars. These remain populated as the
-    # CF-prod fallback: on Cloudflare Workers, `external` services do not
-    # exist, so the manifest's `urlBinding` path takes over (see
-    # `wrangler.toml` for the prod story). Local workerd uses the Service
-    # bindings above and ignores these for `mcpProxy` backends; they're
-    # also still read by `httpProxy` outer-layer routes (which haven't
-    # been migrated to the Service-binding shape yet).
-    # TODO(b65a20-phase2): unify prod + dev under one binding shape.
+    # The Cloudflare path's URL vars (wrangler.toml's [vars]), declared here
+    # empty so each binding read in src/ is declared on both paths
+    # (lint:binding-parity). Cloudflare has no external services, so a
+    # backend there reaches its peer through the URL its `urlBinding` names.
+    # Under workerd it reaches the peer through its binding above, which wins
+    # when present, at the address the placement gives. A URL here would be
+    # the image's own address for the peer, and the Worker's own fetch() of
+    # it goes through `internet`, which refuses a private address. Inv 16 (e)
+    # refuses an http(s) URL in a text binding here (ADR-0075 §14).
     ( name = "ROSARY_MCP_URL",
-      text = "http://localhost:8383/mcp",
+      text = "",
     ),
-    # ley-line-open daemon HTTP MCP port — see ADR-0002. In prod this points
-    # at notme-proxy which forwards over UDS to the daemon; in dev it's the
-    # daemon directly. Empty disables LspToolBackend + LeylineLifecycleBackend.
+    # ley-line-open daemon HTTP MCP (ADR-0002), reached here through LSP_MCP.
     ( name = "LLO_MCP_URL",
-      text = "http://localhost:8384/mcp",
+      text = "",
     ),
     ( name = "SIGNET_URL",
       text = "",
     ),
-    # cloister-companion endpoint (ADR-0005). Empty disables LeylineNet
-    # backends; for local dev `task companion:stub` listens on :8385.
+    # cloister-companion (ADR-0005), reached here through COMPANION.
     ( name = "COMPANION_URL",
-      text = "http://localhost:8385/mcp",
+      text = "",
     ),
-    # mache MCP HTTP endpoint (`mache serve --http :7532`). Used by the
-    # mache_* backend with dynamicTools=true (ADR-0006). Empty disables it.
+    # mache MCP (ADR-0006), reached here through MACHE_MCP.
     ( name = "MACHE_MCP_URL",
-      text = "http://localhost:7532/mcp",
+      text = "",
     ),
   ],
 

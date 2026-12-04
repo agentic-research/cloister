@@ -244,6 +244,9 @@ specific Linux deployment target."
   overhead** (parse + dispatch each request twice). Acceptable on the
   same host; matters for absolute latency. UDS-loopback would be cheaper
   but workerd doesn't dial UDS. Future workerd improvement could shrink this.
+  *Corrected 2026-12-04 ([ADR-0075 §14](0075-one-graph.md)): workerd dials a unix socket through an external service
+  whose address is `unix:<path>`. Under compose the gateway reaches the
+  companion at its socket that way.*
 - **Schema-evolution discipline gets harder.** Three capnp files now
   (manifest, runtime, wire); each has its own ordinal-stability rules.
   Document them in their respective files.
@@ -449,6 +452,11 @@ Why this matches ADR-0005's design and not a workaround:
 1. **The Worker still doesn't dial UDS.** workerd has no `AF_UNIX`
    capability, and we deliberately don't add one. The companion sidecar
    is the IPC seam exactly as this ADR promised.
+   *Corrected 2026-12-04 ([ADR-0075 §14](0075-one-graph.md)): workerd dials a unix socket through an external service
+   whose address is `unix:<path>`, and a service binding to it reaches that
+   one socket. What this item says holds of a Worker's JavaScript API only.
+   `udsForward` stays the way to reach the socket a request names, which the
+   companion opens.*
 2. **Same wire format.** capnp ToolCall/ToolResult on the wire; no new
    schema, no new codec. The transport indicator is a pair of HTTP
    headers — companion reads them, picks the dial path.

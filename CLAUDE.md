@@ -41,7 +41,11 @@ top-level docs describe *what*.
 - **`config.capnp` + `wrangler.toml`** — must stay in sync, now ENFORCED by
   `lint:binding-parity` rather than asserted (`cloister-9aeb3f`). Same
   bindings (`BEAD_STORE`, `NOTME`, `LLO_MCP_URL`, etc.) declared on
-  both paths because workerd-local and CF-prod each parse their own.
+  both paths because workerd-local and CF-prod each parse their own. On the
+  workerd path a connection's binding (`NOTME`, `MACHE_MCP`, …) is not
+  written in `config.capnp`: `gen/emit-workerd-config.mjs` generates it from
+  `cluster.toml` into `dist/config.capnp`, and the placement gives its
+  address on workerd's command line (ADR-0075 §14).
 - **`docs/adr/`** — every architectural decision lives here. Add a new
   numbered ADR before changing the substrate. **Per-ADR design status is
   GENERATED — see [`docs/adr/INDEX.md`](docs/adr/INDEX.md)**, derived from
@@ -85,7 +89,7 @@ task test            # workerd integration (real DOs, real SQLite)
 task verify          # strict CI gate: lint + capnp CLI roundtrip + companion stub
 task manifest        # capnp → src/generated/manifest.ts (run after cloister.capnp edits)
 task dev             # wrangler dev hot-reload on :8787
-task serve:local     # workerd serve directly (no CF account needed)
+task serve:local     # workerd serve directly, each peer at its host port (no CF account needed)
 task smoke           # end-to-end with leyline + cloister on private ports
 ```
 
@@ -112,13 +116,13 @@ The `lint` is the inner-loop gate. Run it before every commit.
 | 13 | Every external bundle declares an `executionMode` the host runtime implements (`microvm` \| `process`), and `process` — a bundle not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
 | 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
-| 16 | One name per connection, bound: an env row bound to a connection is a service binding of that name on its bundle's Worker; every binding to an `external` or `network` service is named in cluster.toml (a connected env row, an input's `serviceBinding`, or `holdsCredential`); an external service is bound under one name; every input's `serviceBinding` is bound | ADR-0075 §13 |
+| 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, written from cluster.toml into the config the image ships and declared by hand nowhere; every binding to an `external` or `network` service is named in cluster.toml (a connected env row, an input's `serviceBinding`, or `holdsCredential`); an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the image is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14 |
 
 Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 
 ### Trust-surface rails
 
-Ten further rails run per `task lint`. Each exists because an invariant was
+Further rails run per `task lint`. Each exists because an invariant was
 stated somewhere (an ADR, a schema comment, a code comment) but nothing
 enforced it, and it drifted. Each has a companion test asserting *the shipped
 tree satisfies it*, so the rail cannot pass vacuously.
@@ -145,7 +149,6 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:conflict-markers` | no merge/rebase conflict marker line (`<<<<<<<`, `=======`, `>>>>>>>`, or a diff3 base marker) survives in a tracked text file | `cloister-991e65` |
 | `lint:layers` | every tracked source file has a layer (core, driver or feature), by the map in `lint/layers.mjs`, and every map entry names a tracked file; imports point inward, except the ones its `OUTWARD` list names, and that list only shrinks; core stays under ADR-0081's coarse `core-budget` ceiling | ADR-0081 |
 | `lint:rust-exits` | cloister keeps no Rust: every Rust tree it still has is listed with its exit, the list only shrinks, and the Rust stays under ADR-0084's `rust-budget` | ADR-0084 |
-| compose reach | a compose bundle the gateway's image dials at loopback (`config.capnp`) declares that it joins the gateway's network namespace | ADR-0075 §8 |
 | `mermaid:lint` | every mermaid diagram in a tracked markdown file parses, by mermaid's own parser, and avoids the shapes GitHub draws wrongly | `cloister-ca2582` |
 | `lint:doc-invocations` | every `cloister …` and `task …` line in the docs' shell fences names a declared command, flags it declares, and tasks Task lists (mache's doc-vs-CLI gate) | `cloister-ca2582` |
 

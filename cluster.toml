@@ -12,6 +12,7 @@ tier = "hypervisor"
 workerdServiceName = "cloister"
 
 [bundles.external]
+args = [ "serve", "--experimental", "/usr/share/cloister/dist/config.capnp" ]
 executionMode = "process"
 executionModeRationale = "workerd keeps Workers in V8 isolates and starts no microVMs, so it can run inside one, keeping its isolates (ADR-0080). It needs, to run as a guest: the broker joining its connections between two placements and carrying its outbound fetches and its key helper on the host (ley-line-open-e2c5ce); Durable Object storage that survives a run (ley-line-open#600); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb)."
 httpPort = 8787

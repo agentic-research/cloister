@@ -99,10 +99,11 @@ a canonical-hours-specific carve-out.
 |---|---|---|---|
 | `CANONICAL_HOURS_MCP_URL` | `text = "http://localhost:2000/mcp"` | [`wrangler.toml`](../../wrangler.toml) | The only reachability path — canonical-hours is `external`/non-workerd per its own `server.json` tenancy, so there is no Service-binding alternative to add later the way mache/rosary have one |
 
-Per [CLAUDE.md](../../CLAUDE.md): "config.capnp wins locally
-(workerd-native shape); wrangler.toml's URL vars win on CF prod." —
-canonical-hours has no `config.capnp` entry (external-only), so
-`wrangler.toml`'s var is the sole source in every environment today.
+canonical-hours has no binding under workerd, and `config.capnp`
+declares its URL var empty, since an address in the image is refused
+(Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). So the
+workerd path does not reach it, and `wrangler.toml`'s var is its only
+path today.
 
 No vault slice today. canonical-hours' two mutating tools are gated
 independently by its own `MCP_ACTION_TOKEN` default-deny check

@@ -444,7 +444,14 @@ is an operator decision outside the plan (the host runtime's existing rule).
 
 - The constructed `microvm` lowering of one edge works at the runtime layer:
   `cloister-bb0142` carries a §6 grant as the exact LLO-compiled document.
-- The `workerd` lowering is the existing binding model.
+- The `workerd` row of §4 is built for the connections of a bundle that is a
+  Worker in the gateway's config (it names a `workerdServiceName`), by
+  [ADR-0075 §14](0075-one-graph.md). `gen/emit-workerd-config.mjs` writes each
+  into the config the image ships, as a service binding named by the bundle's
+  env row. The binding targets the target's Worker when the target runs in
+  the same workerd. Otherwise it targets an external service, whose address
+  the placement gives on workerd's command line: compose writes it from the
+  edge, and `task serve:local` gives where each peer listens on the host.
 - The emitter lowering from `cluster.toml` for the `microvm` row of §4 is
   built (`cloister-991e65`). `cluster.toml` declares `[[bundles.ports]]` and
   `[[connections]]` with per-env `[[connections.targets]]` rows (bundle
