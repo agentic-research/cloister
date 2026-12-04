@@ -85,9 +85,9 @@ struct Graph $Traits.doc("The output of `cloister cluster graph --json`.") {
 # provider's document unchosen: a field the provider adds does not appear
 # here until it is declared.
 
-enum FindingKind $Traits.doc("What the inputs say about a declared edge, or one cluster.toml does not declare.") {
+enum FindingKind $Traits.doc("What the inputs say about something declared (an edge, or a field of what a workload runs), or something cluster.toml does not declare.") {
   evidenced    @0 $Traits.doc("Declared, and the inputs show it.");
-  unknown      @1 $Traits.doc("Declared, and these inputs show nothing either way. Absence of evidence, never of the edge.");
+  unknown      @1 $Traits.doc("Declared, and these inputs do not show it either way. Absence of evidence, never of what is declared.");
   undeclared   @2 $Traits.doc("The inputs make it, and cluster.toml does not say it may.");
   contradicted @3 $Traits.doc("The inputs show something the declaration rules out.");
 }
@@ -160,9 +160,31 @@ struct PlacementRef $Traits.doc("A bundle placed in the environment checked (--e
   name   @2 :Text $Traits.doc("Its placement row's name for that environment, or the bundle's own name when the row gives none.");
 }
 
+# ADR-0074 §4, decisions 3 and 4: what a workload runs is held to its bundle,
+# field by field, with --env. Append-only ordinals per ADR-0004.
+enum ValueField $Traits.doc("A field of what a workload runs, held to its bundle.") {
+  workload  @0 $Traits.doc("Which resource in the inputs runs the bundle, where more than one is named for it.");
+  placement @1 $Traits.doc("The kind of workload: its placement row's kind beside what the inputs describe.");
+  runs      @2 $Traits.doc("Whether it runs as a service, until stopped, or as a job, to completion.");
+  container @3 $Traits.doc("Which of the workload's containers is the bundle: the one its placement row names, or the one the inputs say serves.");
+  image     @4 $Traits.doc("The image, by digest where both sides give one.");
+  command   @5 $Traits.doc("The command and arguments it is started with, as one: a command of two words is the same start as a command of one and an argument.");
+  env       @6 $Traits.doc("One environment variable: its text, the connection and path it is bound to, or its secret and key.");
+  port      @7 $Traits.doc("One port it is reached on: its number, and its protocol where the inputs declare one.");
+}
+
+struct ValueRef $Traits.doc("One field of what a workload runs, beside what its bundle declares (ADR-0074 §4). It names the field, never the value.") {
+  bundle   @0 :Text;
+  workload @1 :Text       $Traits.doc("The resource in the inputs, by the name the bundle goes by in the environment checked.");
+  env      @2 :Text       $Traits.doc("The environment checked (--env).");
+  field    @3 :ValueField;
+  name     @4 :Text       $Traits.doc("The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container. Empty for the others.");
+  section  @5 :Text       $Traits.doc("The report section of the resource read; empty for workload.");
+}
+
 # Union variants carry no $Traits.doc: schema-bridge v0.30.0 maps no
 # annotation on a union variant. Their meanings are in the struct's doc.
-struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for).") {
+struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for), value (one field of what a workload runs, beside its bundle).") {
   union {
     unchecked  @0 :Void;
     wire       @1 :WireRef;
@@ -173,6 +195,7 @@ struct FindingSubject $Traits.doc("What a finding is about; exactly one of: unch
     binding    @6 :BindingRef;
     dial       @7 :DialRef;
     placement  @8 :PlacementRef;
+    value      @9 :ValueRef;
   }
 }
 
@@ -186,7 +209,7 @@ struct SecretRef $Traits.doc("Where cluster.toml says an address is kept. A secr
   variable @1 :Text $Traits.doc("The environment variable it is read into.");
 }
 
-struct FindingBasis $Traits.doc("What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the Worker binding that evidences a name read through a connection), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret).") {
+struct FindingBasis $Traits.doc("What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the Worker binding that evidences a name read through a connection), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret), matched (how the inputs show a field as its bundle declares it).") {
   union {
     reason    @0 :Text;
     dial      @1 :Dial;
@@ -194,6 +217,7 @@ struct FindingBasis $Traits.doc("What the finding rests on; exactly one of: reas
     principal @3 :Text;
     setting   @4 :Text;
     secret    @5 :SecretRef;
+    matched   @6 :Text;
   }
 }
 

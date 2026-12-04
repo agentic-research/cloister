@@ -383,6 +383,8 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
     name: z.string().default(""),
     /** The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own. */
     sharesNetworkOf: z.string().default(""),
+    /** Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only. */
+    container: z.string().default(""),
   }).strict());
 
 export interface PlacementSpec {
@@ -392,6 +394,7 @@ export interface PlacementSpec {
   ports: readonly PlacementPort[];
   name: string;
   sharesNetworkOf: string;
+  container: string;
 }
 
 /** Filesystem paths the bundle may use. */
@@ -474,7 +477,7 @@ export const EnvVarSchema: z.ZodType<EnvVar> = z.lazy(() =>
     path: z.string().default(""),
     /** The name of a secret the value is read from. The value itself is never stored here. */
     secret: z.string().default(""),
-    /** The key or version inside the secret. Only with secret. */
+    /** The key or version inside the secret. Only with secret. Empty reads 'latest'. */
     secretKey: z.string().default(""),
   }).strict());
 

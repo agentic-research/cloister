@@ -719,7 +719,7 @@ jobs:
           test "$UNDECLARED" = failure
           # And it failed for the reason it should, not because it could not run.
           # Each step has its own summary file; the action keeps its stderr here.
-          grep -q '1 undeclared (--fail-on undeclared,contradicted)' "$RUNNER_TEMP/cloister-plan-report.txt.err"
+          grep -q '2 undeclared (--fail-on undeclared,contradicted)' "$RUNNER_TEMP/cloister-plan-report.txt.err"
 
   llo-checked:
     name: llo-checked (vendored LLO files and spec citations, against LLO at the pinned tag)

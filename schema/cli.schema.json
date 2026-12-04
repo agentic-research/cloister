@@ -6,8 +6,9 @@
     "Strength": { "type": "string", "description": "What stops a bundle that is not the declared caller from reaching the target (ADR-0070 §3).", "enum": ["none", "policy", "capability"] },
     "EdgeDeclaration": { "type": "string", "description": "How cluster.toml declares the edge.", "enum": ["connection", "wire"] },
     "EdgeRole": { "type": "string", "description": "What the edge is, from the tiers of its two ends (ADR-0075 §9, §10).", "enum": ["wire", "peer", "upward"] },
-    "FindingKind": { "type": "string", "description": "What the inputs say about a declared edge, or one cluster.toml does not declare.", "enum": ["evidenced", "unknown", "undeclared", "contradicted"] },
+    "FindingKind": { "type": "string", "description": "What the inputs say about something declared (an edge, or a field of what a workload runs), or something cluster.toml does not declare.", "enum": ["evidenced", "unknown", "undeclared", "contradicted"] },
     "DialBasis": { "type": "string", "description": "How an address was found.", "enum": ["address", "configuration"] },
+    "ValueField": { "type": "string", "description": "A field of what a workload runs, held to its bundle.", "enum": ["workload", "placement", "runs", "container", "image", "command", "env", "port"] },
     "BindingSource": { "type": "string", "description": "Where a Worker's bindings were read.", "enum": ["terraform", "wrangler", "both"] },
     "StorageKind": { "type": "string", "enum": ["kv", "d1", "r2"] },
     "GraphEdge": {
@@ -169,6 +170,20 @@
       "required": ["bundle", "env", "name"],
       "additionalProperties": false
     },
+    "ValueRef": {
+      "type": "object",
+      "description": "One field of what a workload runs, beside what its bundle declares (ADR-0074 §4). It names the field, never the value.",
+      "properties": {
+        "bundle": { "type": "string" },
+        "workload": { "type": "string", "description": "The resource in the inputs, by the name the bundle goes by in the environment checked." },
+        "env": { "type": "string", "description": "The environment checked (--env)." },
+        "field": { "$ref": "#/$defs/ValueField" },
+        "name": { "type": "string", "description": "The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container. Empty for the others." },
+        "section": { "type": "string", "description": "The report section of the resource read; empty for workload." }
+      },
+      "required": ["bundle", "workload", "env", "field", "name", "section"],
+      "additionalProperties": false
+    },
     "FindingSubject": {
       "oneOf": [
         { "type": "object", "properties": { "unchecked": { "type": "null" } }, "required": ["unchecked"], "additionalProperties": false },
@@ -179,7 +194,8 @@
         { "type": "object", "properties": { "exposure": { "$ref": "#/$defs/ExposureRef" } }, "required": ["exposure"], "additionalProperties": false },
         { "type": "object", "properties": { "binding": { "$ref": "#/$defs/BindingRef" } }, "required": ["binding"], "additionalProperties": false },
         { "type": "object", "properties": { "dial": { "$ref": "#/$defs/DialRef" } }, "required": ["dial"], "additionalProperties": false },
-        { "type": "object", "properties": { "placement": { "$ref": "#/$defs/PlacementRef" } }, "required": ["placement"], "additionalProperties": false }
+        { "type": "object", "properties": { "placement": { "$ref": "#/$defs/PlacementRef" } }, "required": ["placement"], "additionalProperties": false },
+        { "type": "object", "properties": { "value": { "$ref": "#/$defs/ValueRef" } }, "required": ["value"], "additionalProperties": false }
       ]
     },
     "BoundAs": {
@@ -209,7 +225,8 @@
         { "type": "object", "properties": { "boundAs": { "$ref": "#/$defs/BoundAs" } }, "required": ["boundAs"], "additionalProperties": false },
         { "type": "object", "properties": { "principal": { "type": "string" } }, "required": ["principal"], "additionalProperties": false },
         { "type": "object", "properties": { "setting": { "type": "string" } }, "required": ["setting"], "additionalProperties": false },
-        { "type": "object", "properties": { "secret": { "$ref": "#/$defs/SecretRef" } }, "required": ["secret"], "additionalProperties": false }
+        { "type": "object", "properties": { "secret": { "$ref": "#/$defs/SecretRef" } }, "required": ["secret"], "additionalProperties": false },
+        { "type": "object", "properties": { "matched": { "type": "string" } }, "required": ["matched"], "additionalProperties": false }
       ]
     },
     "Finding": {

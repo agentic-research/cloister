@@ -25,7 +25,7 @@
 
 import { stringify as stringifyYaml } from "yaml";
 
-import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, portsFor } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, portsFor, secretKeyOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 
@@ -35,8 +35,6 @@ const isSecretName = (name) => name.length <= 253 && /^[a-z0-9]([-a-z0-9.]*[a-z0
 const isSecretKey = (key) => /^[-._a-zA-Z0-9]+$/.test(key);
 
 const LABEL = "app.kubernetes.io/name";
-/** The key used when a secret row names none. */
-const DEFAULT_SECRET_KEY = "latest";
 
 /** The placement kinds this module writes a workload for. */
 export const LOWERED_KINDS = Object.freeze(["kubernetes", "knative"]);
@@ -92,7 +90,7 @@ function podEnv(bundle, { byName, connections, env, kind }) {
       rows.push({ name: row.name, value: `${clusterAddress(c, env, byName, kind, `${where} env "${row.name}"`)}${row.path ?? ""}` });
       bound.push(`env ${row.name}: the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}`);
     } else if (source === "secret") {
-      const key = row.secretKey || DEFAULT_SECRET_KEY;
+      const key = secretKeyOf(row);
       if (!isSecretName(row.secret) || !isSecretKey(key)) {
         throw new Error(`${where} env "${row.name}": secret "${row.secret}" key "${key}" cannot name a Kubernetes Secret and key`);
       }

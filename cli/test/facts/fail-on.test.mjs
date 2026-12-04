@@ -61,7 +61,19 @@ test("an undeclared call exits 3 and names the count, and the report is still pr
   assert.equal(r.status, EXIT_FINDINGS);
   assert.equal(EXIT_FINDINGS, 3);
   assert.match(r.stdout, /undeclared {2}probe dials server/);
-  assert.match(r.stderr, /1 undeclared \(--fail-on undeclared\)/);
+  // Its variable that holds server's address is one the bundle no longer declares.
+  assert.match(r.stdout, /undeclared {2}probe env "SERVER_URL" in env prod: the workload sets it, and the bundle declares no such variable/);
+  assert.match(r.stderr, /2 undeclared \(--fail-on undeclared\)/);
+});
+
+test("the findings docs/plan-checker.md shows for the sample are what the check prints", async () => {
+  // The page's steps: draft, take probe's connection and its env row out, check again.
+  const doc = readFileSync(new URL("../../../docs/plan-checker.md", import.meta.url), "utf8");
+  const [, shown] = doc.match(/## Try it on the sample[\s\S]*?```\n(Findings:\n[\s\S]*?)```/) ?? [];
+  assert.ok(shown, "docs/plan-checker.md shows findings under \"Try it on the sample\"");
+  const r = await inspect(["--terraform", PLAN, "--env", "prod", "--dir", await clusterDir("doc", withoutProbe)]);
+  const printed = r.stdout.slice(r.stdout.indexOf("Findings:"));
+  assert.equal(shown, printed.slice(0, printed.indexOf("\n\n") + 1));
 });
 
 test("a kind not named is reported and does not fail", async () => {

@@ -85,6 +85,8 @@ test("it flags a call the plan makes and the file does not declare", () => {
   const r = plan(["--terraform", "plan.json", "--env", "prod", "--dir", "missing"]);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^ {2}undeclared {2}probe dials server .*cluster\.toml declares no such connection$/m);
+  // The plan still sets the variable that carries the call, which the bundle no longer declares.
+  assert.match(r.stdout, /^ {2}undeclared {2}probe env "SERVER_URL" in env prod: the workload sets it, and the bundle declares no such variable$/m);
   assert.match(r.stdout, /^ {2}evidenced {3}caller → server/m);
 });
 
@@ -167,10 +169,10 @@ for (const file of wranglers) {
 }
 
 test("--fail-on exits the same way from the bundle", () => {
-  // The `missing` directory from above declares no connection for probe.
+  // The `missing` directory from above declares no connection for probe, nor its variable.
   const r = plan(["--terraform", "plan.json", "--env", "prod", "--dir", "missing", "--fail-on", "undeclared"]);
   assert.equal(r.status, 3, r.stderr);
-  assert.match(r.stderr, /1 undeclared/);
+  assert.match(r.stderr, /2 undeclared/);
 });
 
 // ── Every standalone command, and every other one ───────────────────────────

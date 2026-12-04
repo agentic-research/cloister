@@ -347,6 +347,18 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # A connection that touches the host is not held: the bundle named here can
   # reach what the host can. Append-only ordinal per ADR-0004.
   sharesNetworkOf @5 :Text $Traits.doc("The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own.");
+  # Which of the workload's containers IS the bundle in this environment,
+  # when what describes the placement runs more than one (ADR-0074 §4,
+  # amendment of 2026-12-04). A bundle is one container. Where the plan or
+  # manifest does not say which container serves (a Cloud Run job, a
+  # Kubernetes pod of several), the operator says it here, as
+  # `inspect --draft --container` does, and `inspect --env` compares what
+  # that container runs with the bundle. Where the plan does say, this must
+  # name that one, or the check reports the contradiction. A container with
+  # no name is named by its place: `#1`, `#2`. Forwarded kinds only: a
+  # constructed placement runs the bundle as its only container.
+  # Append-only ordinal per ADR-0004.
+  container @6 :Text $Traits.doc("Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.");
 }
 
 struct PlacementPort $Traits.doc("What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or both.") {
@@ -539,7 +551,7 @@ struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the
   # Appended to the address as written, e.g. "/sweep". Only with `connection`.
   path @3 :Text $Traits.doc("Text appended to the connection's address, for example '/api'. Only with connection.");
   secret @4 :Text $Traits.doc("The name of a secret the value is read from. The value itself is never stored here.");
-  secretKey @5 :Text $Traits.doc("The key or version inside the secret. Only with secret.");
+  secretKey @5 :Text $Traits.doc("The key or version inside the secret. Only with secret. Empty reads 'latest'.");
 }
 
 # ── Confinement: cloister/confinement/v1 §1 ConfinementManifest ────────────

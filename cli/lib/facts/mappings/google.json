@@ -31,8 +31,8 @@
           "image": { "list": "containers", "value": "image" },
           "args": { "list": "containers", "strings": "args" },
           "command": { "list": "containers", "strings": "command" },
-          "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version" },
-          "ports": { "list": "ports", "name": "name", "port": "container_port", "default": { "name": "http1", "port": 8080 } },
+          "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version", "only": true, "platform": ["PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION"] },
+          "ports": { "list": "ports", "name": "name", "port": "container_port", "default": { "name": "http1", "port": 8080 }, "only": true },
           "wires": { "http1": "art.http", "h2c": "art.http2" },
           "exposure": {
             "attr": "ingress",
@@ -94,8 +94,8 @@
           "image": { "list": "containers", "value": "image" },
           "args": { "list": "containers", "strings": "args" },
           "command": { "list": "containers", "strings": "command" },
-          "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_from.secret_key_ref.name", "secretVersion": "value_from.secret_key_ref.key" },
-          "ports": { "list": "ports", "name": "name", "port": "container_port", "default": { "name": "http1", "port": 8080 } },
+          "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_from.secret_key_ref.name", "secretVersion": "value_from.secret_key_ref.key", "only": true, "platform": ["PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION"] },
+          "ports": { "list": "ports", "name": "name", "port": "container_port", "default": { "name": "http1", "port": 8080 }, "only": true },
           "wires": { "http1": "art.http", "h2c": "art.http2" },
           "exposure": {
             "attr": "metadata.annotations",
@@ -186,7 +186,7 @@
           "image": { "list": "containers", "value": "image" },
           "args": { "list": "containers", "strings": "args" },
           "command": { "list": "containers", "strings": "command" },
-          "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version" }
+          "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version", "only": true, "platform": ["CLOUD_RUN_JOB", "CLOUD_RUN_EXECUTION", "CLOUD_RUN_TASK_INDEX", "CLOUD_RUN_TASK_ATTEMPT", "CLOUD_RUN_TASK_COUNT"] }
         }
       }
     },

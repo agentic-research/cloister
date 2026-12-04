@@ -344,12 +344,25 @@ async function renamedCluster({ bundle = "server", as = "api", env = "prod", row
   toml = toml.slice(0, row) + (rowName === null ? "" : `name = ${JSON.stringify(rowName)}\n`) + toml.slice(row);
   return parseTomlToCluster(toml);
 }
-const kindsOf = (cluster, options) => buildReport(importFacts(plan()), cluster, options).findings.map((f) => [f.kind, f.connection ? `${f.connection.from}→${f.connection.to}` : f.reason ?? ""]);
+/** Every finding but what each workload runs (the value check's, below). */
+const kindsOf = (cluster, options) => buildReport(importFacts(plan()), cluster, options).findings.filter((f) => !f.value).map((f) => [f.kind, f.connection ? `${f.connection.from}→${f.connection.to}` : f.reason ?? ""]);
+const valuesOf = (cluster, options) => buildReport(importFacts(plan()), cluster, options).findings.filter((f) => f.value);
 
 test("a bundle named differently from its resource is matched by its placement's name", async () => {
   // The bundle is `api`; in prod the plan calls it `server`.
-  const findings = kindsOf(await renamedCluster(), { env: "prod" });
+  const cluster = await renamedCluster();
+  const findings = kindsOf(cluster, { env: "prod" });
   assert.deepEqual(findings, [["evidenced", "caller→api"], ["evidenced", "probe→api"]]);
+  // What it runs is held to the workload it goes by there, field by field.
+  const values = valuesOf(cluster, { env: "prod" });
+  assert.deepEqual(values.filter((f) => f.value.bundle === "api").map((f) => [f.kind, f.value.workload, f.value.field, f.value.name]), [
+    ["evidenced", "server", "placement", ""], ["evidenced", "server", "runs", ""], ["evidenced", "server", "image", ""],
+    ["evidenced", "server", "command", ""], ["evidenced", "server", "port", "http"],
+  ]);
+  // A variable that holds its address names it by both names.
+  assert.equal(values.find((f) => f.value.bundle === "caller" && f.value.name === "SERVER_URL").matched,
+    'the address of "server" (what "api" is called in "prod"), the target of connection "server", with the same path');
+  assert.deepEqual(values.filter((f) => f.kind !== "evidenced"), []);
 });
 
 test("without the name, the same cluster is not matched: nothing is guessed from likeness", async () => {
@@ -357,6 +370,15 @@ test("without the name, the same cluster is not matched: nothing is guessed from
   const findings = kindsOf(cluster, { env: "prod" });
   assert.deepEqual(findings.map(([kind]) => kind).sort(), ["undeclared", "undeclared", "unknown", "unknown", "unknown"]);
   assert.ok(findings.some(([kind, text]) => kind === "unknown" && /caller→api/.test(text)));
+  // Nothing of api's is compared with a workload it was not named for, and a
+  // variable that holds the address of "server" is not said to miss api: no
+  // workload here is api's, so there is no address of its to compare with.
+  const values = valuesOf(cluster, { env: "prod" });
+  assert.ok(!values.some((f) => f.value.bundle === "api"));
+  assert.deepEqual(values.filter((f) => f.kind !== "evidenced").map((f) => [f.kind, f.value.bundle, f.value.name, f.reason]), [
+    ["unknown", "caller", "SERVER_URL", 'it is the address of "server", which is no bundle\'s name in "prod", and no workload in these inputs is named "api", which connection "server" reaches there'],
+    ["unknown", "probe", "SERVER_URL", 'it is the address of "server", which is no bundle\'s name in "prod", and no workload in these inputs is named "api", which connection "server" reaches there'],
+  ]);
   // And the report says which bundle it looked for, and by what name (#389).
   const placed = buildReport(importFacts(plan()), cluster, { env: "prod" }).findings.filter((f) => f.placement);
   assert.deepEqual(placed.map((f) => f.placement), [{ bundle: "api", env: "prod", name: "api" }]);

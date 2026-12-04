@@ -9,12 +9,15 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { parse as parseToml } from "smol-toml";
+
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { checkoutRows, readWithCheckout } from "../lib/facts/checkout.mjs";
 import { DraftChoiceError, draftCluster } from "../lib/facts/draft.mjs";
 import { importFacts } from "../lib/facts/import.mjs";
 import { buildReport, renderReport } from "../lib/facts/report.mjs";
 import { importWrangler } from "../lib/facts/wrangler.mjs";
+import { lockedImages } from "../lib/oci-artifact.mjs";
 
 export class InspectUsageError extends Error {}
 
@@ -209,10 +212,15 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       return 0;
     }
     let cluster;
+    // The images a placement runs, by the digests the lock pins (ADR-0083):
+    // a bundle's image is compared as it runs.
+    let images = new Map();
     const dir = resolve(opts.dir ?? ".");
     const clusterPath = join(dir, "cluster.toml");
     if (existsSync(clusterPath)) {
       cluster = await parseTomlToCluster(readFileSync(clusterPath, "utf8"));
+      const lockPath = join(dir, "cluster.lock.toml");
+      if (existsSync(lockPath)) images = lockedImages(parseToml(readFileSync(lockPath, "utf8")));
     } else if (opts.dir) {
       errLog(`cloister inspect: no cluster.toml in ${opts.dir}`);
       return 2;
@@ -235,7 +243,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       ? importFacts(document, registry)
       : { kind: null, formatVersion: null, facts: [], skipped: {}, registry };
     for (const wranglerFile of wranglerFiles) imported.facts.push(importWrangler(wranglerFile));
-    const report = buildReport(imported, cluster, { env: opts.env, checkout });
+    const report = buildReport(imported, cluster, { env: opts.env, checkout, images });
     if (opts.json) {
       // The declared projection, checked against its schema (ADR-0077).
       const { declaredOutput } = await import("../lib/output-format.mjs");

@@ -1,0 +1,656 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// What each workload runs is held to its bundle, field by field (ADR-0074 §4,
+// decisions 3 and 4, amendment of 2026-12-04).
+//
+// A bundle's name differs by environment; what it runs does not. So with
+// --env, the workload a bundle joins is compared with it: the kind it is
+// placed as, `runs`, which container it is, the image (by digest where both
+// give one), the command and arguments, each env row, and each port. A
+// difference is contradicted, a value the bundle does not hold is undeclared,
+// and what the inputs do not show exactly is unknown. A finding names the
+// field, never the value.
+//
+// The plan is the drafted smoke's: a real, trimmed `tofu show -json` of a
+// system that also runs on kind. It is drafted as the smoke drafts it, and
+// each test changes the plan or the draft in one place.
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+
+import { main as inspectMain } from "../../commands/inspect.mjs";
+import { buildLockfile } from "../../lib/cluster/resolve-inputs.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { draftCluster } from "../../lib/facts/draft.mjs";
+import { importFacts } from "../../lib/facts/import.mjs";
+import { GOOGLE_MAPPING, GOOGLE_SPEC } from "../../lib/facts/cloudflare.mjs";
+import { validateMapping } from "../../lib/facts/validate.mjs";
+import { buildReport, renderReport } from "../../lib/facts/report.mjs";
+import { declaredReport } from "../../lib/facts/report-json.mjs";
+import { declaredOutput } from "../../lib/output-format.mjs";
+
+const TWIN = fileURLToPath(new URL("../../../test/e2e/drafted-kind/plan.show.json", import.meta.url));
+const KUBERNETES = fileURLToPath(new URL("../../../test/fixtures/terraform/kubernetes-plan.show.json", import.meta.url));
+const plan = (file = TWIN) => JSON.parse(readFileSync(file, "utf8"));
+
+const BUNDLES = new Map([["server-prod", "server"], ["caller-prod", "caller"], ["probe-prod", "probe"], ["batch-prod", "batch"]]);
+const draftOf = (doc, container = "main") => draftCluster(importFacts(doc), { env: "prod", name: "values", containers: new Map([["batch-prod", container]]), bundles: BUNDLES });
+/**
+ * cluster.toml text, changed by `edit` as an operator changes the file, then
+ * read as cloister reads it. A test changes the file, never the cluster read
+ * from it, so it holds only a cluster cloister would.
+ */
+async function edited(toml, edit = () => {}) {
+  const file = parseToml(toml);
+  edit(file);
+  return parseTomlToCluster(stringifyToml(file));
+}
+/** The twin's draft, changed by `edit`, and read. */
+const clusterOf = (doc = plan(), edit = undefined) => edited(draftOf(doc).toml, edit);
+const check = (doc, cluster, options = {}) => buildReport(importFacts(doc), cluster, { env: "prod", ...options });
+
+/** The value findings about one field of a bundle (a variable or port by its name). */
+const about = (report, bundle, field, name = "") => report.findings.filter((f) => f.value && f.value.bundle === bundle && f.value.field === field && f.value.name === name);
+/** The one finding about that field, as [kind, what matched or why]. */
+function one(report, bundle, field, name = "") {
+  const found = about(report, bundle, field, name);
+  assert.equal(found.length, 1, `${bundle} ${field} ${name}: ${JSON.stringify(found)}`);
+  return [found[0].kind, found[0].matched ?? found[0].reason];
+}
+/** Every value finding of a bundle, as [kind, field, name]. */
+const fieldsOf = (report, bundle) => report.findings.filter((f) => f.value?.bundle === bundle).map((f) => [f.kind, f.value.field, f.value.name]);
+
+// What cloister read:
+const external = (cluster, name) => cluster.bundles.find((b) => b.name === name).kind.external;
+const prodRow = (cluster, name) => cluster.bundles.find((b) => b.name === name).placements.find((p) => p.env === "prod");
+const envRow = (cluster, bundle, name) => external(cluster, bundle).env.find((e) => e.name === name);
+// The file a test changes:
+const bundleIn = (file, name) => file.bundles.find((b) => b.name === name);
+const prodRowIn = (file, name) => bundleIn(file, name).placements.find((p) => p.env === "prod");
+const envIn = (file, bundle, name) => bundleIn(file, bundle).external.env.find((e) => e.name === name);
+function addEnv(file, bundle, ...rows) {
+  const ext = bundleIn(file, bundle).external;
+  ext.env = [...(ext.env ?? []), ...rows];
+}
+/** Writes a bundle's variable as `row`, or removes it. */
+function setEnv(file, bundle, name, row) {
+  const ext = bundleIn(file, bundle).external;
+  ext.env = ext.env.flatMap((e) => (e.name !== name ? [e] : row ? [{ name, ...row }] : []));
+}
+/** The twin's draft with caller's image written as `image`, or none. */
+const callerImage = (image) => clusterOf(plan(), (file) => {
+  const ext = bundleIn(file, "caller").external;
+  if (image === null) delete ext.image;
+  else ext.image = image;
+});
+/** The twin's draft with caller started by `entryPoint` (or the image's, given null) and `args`. */
+const callerStart = (entryPoint, args) => clusterOf(plan(), (file) => {
+  const ext = bundleIn(file, "caller").external;
+  if (entryPoint === null) delete ext.entryPoint;
+  else ext.entryPoint = entryPoint;
+  ext.args = args;
+});
+
+const CALLER = "google_cloud_run_v2_service.caller";
+const SERVER = "google_cloud_run_v2_service.server";
+const STRANGER = "google_cloud_run_v2_service.stranger";
+const BATCH = "google_cloud_run_v2_job.batch";
+const planned = (doc, address) => doc.planned_values.root_module.resources.find((r) => r.address === address);
+const changed = (doc, address) => doc.resource_changes.find((r) => r.address === address).change;
+const written = (doc, address) => doc.configuration.root_module.resources.find((r) => r.address === address).expressions;
+/** A service's one container, as the plan gives it, marks it, and writes it. */
+const container = (doc, address) => ({
+  planned: planned(doc, address).values.template[0].containers[0],
+  sensitive: planned(doc, address).sensitive_values.template[0].containers[0],
+  unknown: changed(doc, address).after_unknown.template[0].containers[0],
+  written: written(doc, address).template[0].containers[0],
+});
+const IMAGE = "registry.k8s.io/e2e-test-images/agnhost:2.53";
+const DIGEST = `sha256:${"a".repeat(64)}`;
+
+/** The server's URL, as a plan shows it once the service exists. */
+const URL_OF = (name) => `https://${name}-1111111111-uc.a.run.app`;
+function knowUrl(doc, address, name) {
+  planned(doc, address).values.uri = URL_OF(name);
+  changed(doc, address).after_unknown.uri = false;
+}
+/** caller's SERVER_URL, set to `value` and known when the plan is made. */
+function callerServerUrl(doc, value) {
+  const c = container(doc, CALLER);
+  const at = c.planned.env.findIndex((e) => e.name === "SERVER_URL");
+  c.planned.env[at].value = value;
+  c.unknown.env[at] = {};
+}
+
+// ── the plan the smoke drafts from checks clean, field by field ─────────────
+
+test("what each workload runs is what its bundle declares, and the plan leaves unknown only what it knows after apply", async () => {
+  const report = check(plan(), await clusterOf());
+  assert.deepEqual(fieldsOf(report, "server"), [
+    ["evidenced", "placement", ""], ["evidenced", "runs", ""], ["evidenced", "image", ""], ["evidenced", "command", ""], ["evidenced", "port", "http1"],
+  ]);
+  assert.deepEqual(fieldsOf(report, "caller"), [
+    ["evidenced", "placement", ""], ["evidenced", "runs", ""], ["evidenced", "image", ""], ["evidenced", "command", ""],
+    ["unknown", "env", "SERVER_URL"], ["evidenced", "env", "LOG_LEVEL"], ["evidenced", "port", "http1"],
+  ]);
+  assert.deepEqual(fieldsOf(report, "batch"), [
+    ["evidenced", "placement", ""], ["evidenced", "runs", ""], ["evidenced", "container", "main"], ["evidenced", "image", ""],
+    ["evidenced", "command", ""], ["unknown", "env", "SERVER_URL"],
+  ]);
+  assert.deepEqual(one(report, "caller", "env", "SERVER_URL"), ["unknown", "its value is taken from google_cloud_run_v2_service.server, and is known only after apply"]);
+  // Each finding says which workload, in which environment, and its section.
+  assert.deepEqual(about(report, "caller", "env", "LOG_LEVEL")[0].value, { bundle: "caller", workload: "caller-prod", env: "prod", field: "env", name: "LOG_LEVEL", section: "Cloud Run services" });
+});
+
+test("without --env nothing is compared: a bundle's workload is joined in one environment", async () => {
+  const report = buildReport(importFacts(plan()), await clusterOf(), {});
+  assert.deepEqual(report.findings.filter((f) => f.value), []);
+});
+
+// ── placement and runs ──────────────────────────────────────────────────────
+
+test("a placement row of another kind, or a bundle that runs otherwise, is contradicted", async () => {
+  const cluster = await clusterOf(plan(), (file) => {
+    Object.assign(prodRowIn(file, "caller"), { kind: "kubernetes", manifest: "caller.yaml" });
+    // A job serves no port (the file refuses one that does), so the bundle
+    // that runs otherwise is one the plan runs as a job.
+    delete bundleIn(file, "probe").external.runs;
+  });
+  const report = check(plan(), cluster);
+  assert.deepEqual(one(report, "caller", "placement"), ["contradicted", `its "prod" placement row says kubernetes, and the inputs describe a cloudRun workload (Cloud Run services)`]);
+  assert.deepEqual(one(report, "probe", "runs"), ["contradicted", "the bundle runs as a service, until stopped, and the workload as a job, to completion"]);
+});
+
+test("a workload two resources are named for is not compared with either", async () => {
+  const doc = plan();
+  const twin = structuredClone(planned(doc, CALLER));
+  Object.assign(twin, { address: "google_cloud_run_v2_service.caller_again", name: "caller_again" });
+  doc.planned_values.root_module.resources.push(twin);
+  doc.resource_changes.push({ ...structuredClone(doc.resource_changes.find((r) => r.address === CALLER)), address: twin.address, name: twin.name });
+  const report = check(doc, await clusterOf());
+  assert.deepEqual(fieldsOf(report, "caller"), [["unknown", "workload", ""]]);
+  assert.match(about(report, "caller", "workload")[0].reason, /^more than one workload in these inputs is named "caller-prod" \(what "caller" is called in "prod"\) \(Cloud Run services, Cloud Run services\), so which one runs it is not known$/);
+});
+
+// ── which container is the bundle (decision 4) ──────────────────────────────
+
+test("a workload that runs several containers is held to the one its placement row names, and to nothing without one", async () => {
+  const cluster = await clusterOf();
+  assert.equal(prodRow(cluster, "batch").container, "main");
+  // A single container needs no name: the draft writes none.
+  assert.equal(prodRow(cluster, "caller").container, "");
+
+  let report = check(plan(), await clusterOf(plan(), (file) => { delete prodRowIn(file, "batch").container; }));
+  assert.deepEqual(fieldsOf(report, "batch"), [["evidenced", "placement", ""], ["evidenced", "runs", ""], ["unknown", "container", ""]]);
+  assert.equal(about(report, "batch", "container")[0].reason, `it runs 2 containers ("sidecar", "main") and nothing says which is the bundle: its "prod" placement row names it, container = "<name>"`);
+
+  report = check(plan(), await clusterOf(plan(), (file) => { prodRowIn(file, "batch").container = "nope"; }));
+  assert.deepEqual(one(report, "batch", "container", "nope"), ["contradicted", `its "prod" placement row names it, and "batch-prod" runs no container "nope"; it runs "sidecar", "main"`]);
+  assert.deepEqual(fieldsOf(report, "batch").map(([, field]) => field), ["placement", "runs", "container"]);
+});
+
+test("the container the row names decides what is compared: main's start is not the sidecar's", async () => {
+  const report = check(plan(), await clusterOf(plan(), (file) => { prodRowIn(file, "batch").container = "sidecar"; }));
+  assert.deepEqual(one(report, "batch", "container", "sidecar"), ["evidenced", "it runs a container by that name"]);
+  assert.deepEqual(one(report, "batch", "command"), ["contradicted", "its command and arguments differ"]);
+  // The sidecar sets no SERVER_URL, and a Cloud Run job's env list is the only place one is set.
+  assert.deepEqual(one(report, "batch", "env", "SERVER_URL"), ["contradicted", "the bundle sets it, and the workload does not"]);
+});
+
+test("containers the plan withholds leave which one is the bundle unknown", async () => {
+  const doc = plan();
+  planned(doc, BATCH).sensitive_values.template[0].template[0].containers = true;
+  const report = check(doc, await clusterOf());
+  assert.deepEqual(one(report, "batch", "container", "main"), ["unknown", "its containers are marked sensitive, in whole or in part, and were not read, so which one is the bundle is not known"]);
+});
+
+test("a service's bundle is the container that serves: a row that names another is contradicted, and nothing else is compared", async () => {
+  // Cloud Run adds PORT to that container only (its container contract), so
+  // the mapping's list of what the platform sets is exact for the bundle.
+  const doc = plan();
+  const lists = [
+    planned(doc, SERVER).values.template[0].containers,
+    planned(doc, SERVER).sensitive_values.template[0].containers,
+    changed(doc, SERVER).after_unknown.template[0].containers,
+    written(doc, SERVER).template[0].containers,
+  ];
+  for (const list of lists) list.push({ ...structuredClone(list[0]), ports: [] });
+  lists[0][1].name = "sidecar";
+  lists[3][1].name = { constant_value: "sidecar" };
+  delete lists[3][1].ports;
+  const report = check(doc, await clusterOf(doc, (file) => { prodRowIn(file, "server").container = "sidecar"; }));
+  assert.deepEqual(fieldsOf(report, "server"), [["evidenced", "placement", ""], ["evidenced", "runs", ""], ["contradicted", "container", "sidecar"]]);
+  assert.equal(about(report, "server", "container", "sidecar")[0].reason, `its "prod" placement row names it, and the container of "server-prod" that serves is "#1", not "sidecar"`);
+});
+
+// ── image: by digest, or the same reference ─────────────────────────────────
+
+test("an image is the same by digest, wherever each side's registry is, and another digest is another image", async () => {
+  const doc = plan();
+  container(doc, CALLER).planned.image = `europe-docker.pkg.dev/example/app@${DIGEST}`;
+  let report = check(doc, await callerImage(`registry.example.com/app@${DIGEST}`));
+  assert.deepEqual(one(report, "caller", "image"), ["evidenced", "the same digest"]);
+  assert.equal(about(report, "caller", "image")[0].label, "image (by digest)");
+
+  report = check(doc, await callerImage(`registry.example.com/app@sha256:${"b".repeat(64)}`));
+  assert.deepEqual(one(report, "caller", "image"), ["contradicted", "it runs another digest"]);
+});
+
+test("the lock's pin is the bundle's digest", async () => {
+  const doc = plan();
+  container(doc, CALLER).planned.image = `${IMAGE}@${DIGEST}`;
+  const cluster = await callerImage(IMAGE);
+  assert.deepEqual(one(check(doc, cluster), "caller", "image")[0], "unknown");
+  assert.deepEqual(one(check(doc, cluster, { images: new Map([[IMAGE, DIGEST]]) }), "caller", "image"), ["evidenced", "the same digest"]);
+});
+
+test("inspect reads the lock beside cluster.toml, as `cluster resolve` writes it", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-values-"));
+  const doc = plan();
+  container(doc, CALLER).planned.image = `${IMAGE}@${DIGEST}`;
+  writeFileSync(join(dir, "plan.json"), JSON.stringify(doc));
+  writeFileSync(join(dir, "cluster.toml"), draftOf(plan()).toml);
+  const image = async () => {
+    const out = [];
+    const err = [];
+    const deps = { log: (line) => out.push(line), errLog: (line) => err.push(line), isGitTracked: () => false };
+    const status = await inspectMain(["--terraform", join(dir, "plan.json"), "--env", "prod", "--dir", dir, "--json"], deps);
+    assert.equal(status, 0, err.join("\n"));
+    return JSON.parse(out.join("\n")).findings.find((f) => f.subject.value?.bundle === "caller" && f.subject.value.field === "image");
+  };
+  assert.equal((await image()).kind, "unknown");
+  writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml(buildLockfile({ name: "values", version: "0.0.0" }, [], [{ ref: IMAGE, digest: DIGEST }])));
+  const pinned = await image();
+  assert.deepEqual([pinned.kind, pinned.basis], ["evidenced", { matched: "the same digest" }]);
+});
+
+test("without a digest on both sides, only the same reference is evidence", async () => {
+  let report = check(plan(), await clusterOf());
+  assert.deepEqual(one(report, "caller", "image"), ["evidenced", "the same reference; neither side pins it by digest"]);
+  assert.equal(about(report, "caller", "image")[0].label, "image (by reference: no digest)");
+
+  report = check(plan(), await callerImage("registry.example.com/agnhost:2.53"));
+  assert.deepEqual(one(report, "caller", "image"), ["unknown", "the bundle's image is not pinned by digest (`cloister cluster resolve` pins one that names a registry), and a reference is not compared across placements: a registry path is per environment"]);
+
+  report = check(plan(), await callerImage(`registry.example.com/agnhost@${DIGEST}`));
+  assert.deepEqual(one(report, "caller", "image"), ["unknown", "the workload's image gives no digest, and a reference is not compared across placements: a registry path is per environment"]);
+
+  report = check(plan(), await callerImage(null));
+  assert.deepEqual(one(report, "caller", "image"), ["unknown", "cluster.toml writes no image for the bundle; one derived from an input is not read here"]);
+});
+
+test("an image the plan withholds is unknown, never another image", async () => {
+  const doc = plan();
+  container(doc, CALLER).sensitive.image = true;
+  assert.deepEqual(one(check(doc, await clusterOf()), "caller", "image"), ["unknown", "its image is marked sensitive and was not read"]);
+});
+
+// ── command and arguments, compared as one start ────────────────────────────
+
+test("a start is compared as both would start from the same image: the same or different only where the image's entrypoint and arguments cannot change that", async () => {
+  // [bundle entryPoint, bundle args, workload command, workload args, finding]
+  // The plan's caller runs command ["/agnhost"] and args ["pause"].
+  const cases = [
+    // A command and arguments on both sides: the whole start is written out.
+    ["/agnhost", ["pause"], ["/agnhost"], ["pause"], ["evidenced", "the same command and arguments"]],
+    ["/agnhost", ["pause", "--x"], ["/agnhost", "pause"], ["--x"], ["evidenced", "the same command and arguments"]],
+    ["/agnhost", ["pause", "--again"], ["/agnhost"], ["pause"], ["contradicted", "its command and arguments differ"]],
+    // A command alone may be followed by the image's own arguments.
+    ["/agnhost", [], ["/agnhost"], null, ["evidenced", "the same command and arguments"]],
+    ["/other", [], ["/agnhost"], null, ["contradicted", "its command differs, and neither passes arguments"]],
+    ["/agnhost", ["pause"], ["/agnhost", "pause"], null, ["unknown", "the workload sets its command and no arguments, and these inputs do not show whether the image's own arguments follow it"]],
+    ["/agnhost", [], ["/agnhost"], ["pause"], ["unknown", "the bundle sets its command and no arguments, and these inputs do not show whether the image's own arguments follow it"]],
+    ["/other", [], ["/agnhost"], ["pause"], ["contradicted", "the bundle sets its command and no arguments, and the workload's start does not begin with that command"]],
+    // A command beside the image's entrypoint: the same only if that
+    // entrypoint is what the command's start has before the arguments.
+    ["/agnhost", ["pause"], null, ["pause"], ["unknown", "the bundle sets its command, and the workload runs the image's entrypoint, which these inputs do not show"]],
+    ["/agnhost", ["pause"], null, ["netexec"], ["contradicted", "the bundle sets its command, and the workload runs the image's entrypoint with arguments the bundle's start does not end with, so no entrypoint makes them the same"]],
+    [null, ["/agnhost", "pause"], ["/agnhost"], ["pause"], ["unknown", "the workload sets its command, and the bundle runs the image's entrypoint, which these inputs do not show"]],
+    [null, ["netexec"], ["/agnhost"], ["pause"], ["contradicted", "the workload sets its command, and the bundle runs the image's entrypoint with arguments the workload's start does not end with, so no entrypoint makes them the same"]],
+    [null, [], ["/agnhost"], ["pause"], ["unknown", "the workload sets its command, and the bundle runs the image's entrypoint, which these inputs do not show"]],
+    ["/agnhost", [], null, ["pause"], ["unknown", "the bundle sets its command, and the workload runs the image's entrypoint, which these inputs do not show"]],
+    // Both run the image's entrypoint.
+    [null, ["pause"], null, ["pause"], ["evidenced", "both run the image's entrypoint, with the same arguments"]],
+    [null, [], null, null, ["evidenced", "both run the image's entrypoint, with the image's own arguments"]],
+    [null, ["pause"], null, ["netexec"], ["contradicted", "its arguments differ"]],
+    [null, [], null, ["pause"], ["unknown", "the workload passes arguments to the image's entrypoint, and the bundle runs it with the image's own, which these inputs do not show"]],
+    [null, ["pause"], null, null, ["unknown", "the bundle passes arguments to the image's entrypoint, and the workload runs it with the image's own, which these inputs do not show"]],
+  ];
+  for (const [entryPoint, args, command, theirArgs, expected] of cases) {
+    const doc = plan();
+    // A plan writes an attribute the configuration does not set as null.
+    Object.assign(container(doc, CALLER).planned, { command, args: theirArgs });
+    assert.deepEqual(one(check(doc, await callerStart(entryPoint, args)), "caller", "command"), expected, JSON.stringify([entryPoint, args, command, theirArgs]));
+  }
+});
+
+test("a command of two words and no arguments is drafted as a command and its argument, and the draft says it is not known to be the same", async () => {
+  const doc = plan();
+  Object.assign(container(doc, CALLER).planned, { command: ["/agnhost", "pause"], args: null });
+  const draft = draftOf(doc);
+  const cluster = await edited(draft.toml);
+  assert.deepEqual([external(cluster, "caller").entryPoint, external(cluster, "caller").args], ["/agnhost", ["pause"]]);
+  assert.ok(draft.notes.includes(`"caller": its command is more than one word and it passes no arguments; it is drafted as entryPoint and args, which the image's own arguments do not follow, and these inputs do not show whether they follow its command`), draft.notes.join("\n"));
+  assert.deepEqual(one(check(doc, cluster), "caller", "command"), ["unknown", "the workload sets its command and no arguments, and these inputs do not show whether the image's own arguments follow it"]);
+  // A command of one word and no arguments is written as it is.
+  Object.assign(container(doc, CALLER).planned, { command: ["/agnhost"], args: null });
+  assert.ok(!draftOf(doc).notes.some((n) => n.includes("more than one word")));
+  assert.deepEqual(one(check(doc, await edited(draftOf(doc).toml)), "caller", "command"), ["evidenced", "the same command and arguments"]);
+});
+
+test("arguments the plan withholds leave the start unknown", async () => {
+  const doc = plan();
+  container(doc, CALLER).sensitive.args = true;
+  assert.deepEqual(one(check(doc, await clusterOf()), "caller", "command"), ["unknown", "its arguments are marked sensitive, so what it is started with is not known"]);
+});
+
+// ── env, row by row ─────────────────────────────────────────────────────────
+
+test("a literal is compared as text, and a variable the bundle does not declare is undeclared", async () => {
+  const logLevel = (row) => clusterOf(plan(), (file) => setEnv(file, "caller", "LOG_LEVEL", row));
+  assert.deepEqual(one(check(plan(), await logLevel({ value: "debug" })), "caller", "env", "LOG_LEVEL"), ["contradicted", "its text differs"]);
+  assert.deepEqual(one(check(plan(), await logLevel({ secret: "log-level" })), "caller", "env", "LOG_LEVEL"), ["contradicted", "the bundle reads it from a secret, and the workload sets it as text"]);
+  assert.deepEqual(one(check(plan(), await logLevel(null)), "caller", "env", "LOG_LEVEL"), ["undeclared", "the workload sets it, and the bundle declares no such variable"]);
+});
+
+test("a variable the bundle sets is contradicted only where the workload's whole env is read and is the only place one is set", async () => {
+  const cluster = await clusterOf(plan(), (file) => {
+    addEnv(file, "caller", { name: "EXTRA", value: "1" }, { name: "PORT", value: "8080" }, { name: "K_SERVICE", value: "caller" });
+    addEnv(file, "batch", { name: "CLOUD_RUN_TASK_INDEX", value: "0" });
+  });
+  let report = check(plan(), cluster);
+  assert.deepEqual(one(report, "caller", "env", "EXTRA"), ["contradicted", "the bundle sets it, and the workload does not"]);
+  // The platform sets these in the container itself, so no plan lists them (the mapping names them).
+  for (const [bundle, name] of [["caller", "PORT"], ["caller", "K_SERVICE"], ["batch", "CLOUD_RUN_TASK_INDEX"]]) {
+    assert.deepEqual(one(report, bundle, "env", name), ["unknown", "the platform sets it itself, so these inputs do not show it"], name);
+  }
+  // An env list not read in whole may hold it.
+  const doc = plan();
+  container(doc, CALLER).sensitive.env = true;
+  report = check(doc, cluster);
+  assert.deepEqual(one(report, "caller", "env", "EXTRA"), ["unknown", "its env list is marked sensitive, in whole or in part, and was not read"]);
+});
+
+test("where a container's spec may set a variable outside its env list, one the list does not set is unknown", async () => {
+  const doc = plan(KUBERNETES);
+  const cluster = await edited(draftCluster(importFacts(doc), { env: "prod" }).toml, (file) => addEnv(file, "caller", { name: "EXTRA", value: "1" }));
+  assert.deepEqual(one(check(doc, cluster), "caller", "env", "EXTRA"), ["unknown", "the workload's env list does not set it, and its spec may set it elsewhere (from a ConfigMap or a Secret as a whole), which these inputs do not read"]);
+});
+
+test("a variable set twice in its container is unknown, and is not drafted", async () => {
+  const doc = plan();
+  const c = container(doc, CALLER);
+  c.planned.env.push({ name: "LOG_LEVEL", value: "debug" });
+  c.sensitive.env.push({});
+  c.unknown.env.push({});
+  c.written.env.push({ name: { constant_value: "LOG_LEVEL" }, value: { constant_value: "debug" } });
+  assert.deepEqual(one(check(doc, await clusterOf()), "caller", "env", "LOG_LEVEL"), ["unknown", "it is set more than once in its container"]);
+  assert.ok(draftOf(doc).notes.includes('"caller": env LOG_LEVEL is not drafted: it is set more than once in its container'));
+});
+
+test("a secret is compared by its name and key, never its value", async () => {
+  const doc = plan();
+  const c = container(doc, CALLER);
+  c.planned.env.push({ name: "DB_PASSWORD", value: "", value_source: [{ secret_key_ref: [{ secret: "db-password", version: "3" }] }] });
+  c.sensitive.env.push({});
+  c.unknown.env.push({});
+  c.written.env.push({ name: { constant_value: "DB_PASSWORD" }, value_source: [{ secret_key_ref: [{ secret: { constant_value: "db-password" }, version: { constant_value: "3" } }] }] });
+  const cluster = await clusterOf(doc);
+  assert.deepEqual(envRow(cluster, "caller", "DB_PASSWORD"), { name: "DB_PASSWORD", value: "", secret: "db-password", secretKey: "3", connection: "", path: "" });
+  assert.deepEqual(one(check(doc, cluster), "caller", "env", "DB_PASSWORD"), ["evidenced", "the same secret, at the same key or version"]);
+
+  for (const [row, expected] of [
+    [{ secret: "other", secretKey: "3" }, ["contradicted", "it reads another secret"]],
+    // A row that names no key reads "latest", as every placement lowers it.
+    [{ secret: "db-password" }, ["contradicted", "it reads another key or version of its secret"]],
+    [{ secret: "db-password", secretKey: "4" }, ["contradicted", "it reads another key or version of its secret"]],
+    [{ value: "text" }, ["contradicted", "the bundle sets it as text, and the workload reads it from a secret"]],
+  ]) {
+    const declared = await clusterOf(doc, (file) => setEnv(file, "caller", "DB_PASSWORD", row));
+    assert.deepEqual(one(check(doc, declared), "caller", "env", "DB_PASSWORD"), expected, JSON.stringify(row));
+  }
+  // The configuration says which secret and version a workload reads.
+  const ref = (side) => side.env.at(-1).value_source[0].secret_key_ref[0];
+  const unkeyed = await clusterOf(doc, (file) => setEnv(file, "caller", "DB_PASSWORD", { secret: "db-password" }));
+  ref(c.planned).version = "latest";
+  ref(c.written).version = { constant_value: "latest" };
+  assert.deepEqual(one(check(doc, unkeyed), "caller", "env", "DB_PASSWORD"), ["evidenced", "the same secret, at the key or version a row that names none reads"]);
+
+  // A workload that names no key (its configuration writes none, and the plan
+  // an unset one as null) reads the one its platform reads, which Cloud Run's
+  // reference does not state.
+  ref(c.planned).version = null;
+  delete ref(c.written).version;
+  for (const declared of [unkeyed, cluster]) {
+    assert.deepEqual(one(check(doc, declared), "caller", "env", "DB_PASSWORD"), ["unknown", "the workload names no key or version of its secret, and these inputs do not show which one it reads"]);
+  }
+  // The draft writes it without one, and says what that reads.
+  const draft = draftOf(doc);
+  assert.deepEqual(envRow(await edited(draft.toml), "caller", "DB_PASSWORD"), { name: "DB_PASSWORD", value: "", secret: "db-password", secretKey: "", connection: "", path: "" });
+  assert.ok(draft.notes.includes('"caller": env DB_PASSWORD names no key or version of its secret, and is drafted without one, which cloister reads as "latest"; these inputs do not show which one the workload reads'), draft.notes.join("\n"));
+});
+
+test("a secret whose name the configuration takes from elsewhere is unknown, and is not drafted", async () => {
+  const doc = plan();
+  const c = container(doc, CALLER);
+  // The plan shows the name it resolved to here; another environment may resolve another.
+  c.planned.env.push({ name: "DB_PASSWORD", value: "", value_source: [{ secret_key_ref: [{ secret: "db-password", version: null }] }] });
+  c.sensitive.env.push({});
+  c.unknown.env.push({});
+  c.written.env.push({ name: { constant_value: "DB_PASSWORD" }, value_source: [{ secret_key_ref: [{ secret: { references: ["var.secret_name"] } }] }] });
+  const why = "it reads a secret whose name is taken from var.secret_name";
+  assert.ok(draftOf(doc).notes.includes(`"caller": env DB_PASSWORD is not drafted: ${why}`));
+  const cluster = await clusterOf(plan(), (file) => addEnv(file, "caller", { name: "DB_PASSWORD", secret: "db-password" }));
+  assert.deepEqual(one(check(doc, cluster), "caller", "env", "DB_PASSWORD"), ["unknown", why]);
+});
+
+test("a variable bound to a connection holds the whole address of the workload its target is there, with the same path", async () => {
+  const doc = plan();
+  knowUrl(doc, SERVER, "server-prod");
+  knowUrl(doc, STRANGER, "stranger");
+  callerServerUrl(doc, URL_OF("server-prod"));
+  const cluster = await clusterOf(doc);
+  // Drafted from an address the plan knows, the path is known: none.
+  assert.deepEqual(envRow(cluster, "caller", "SERVER_URL"), { name: "SERVER_URL", value: "", secret: "", secretKey: "", connection: "server", path: "" });
+  const matched = (report) => one(report, "caller", "env", "SERVER_URL");
+  assert.deepEqual(matched(check(doc, cluster)), ["evidenced", `the address of "server-prod" (what "server" is called in "prod"), the target of connection "server", with the same path`]);
+
+  callerServerUrl(doc, `${URL_OF("server-prod")}/v1`);
+  assert.deepEqual(matched(check(doc, cluster)), ["contradicted", "the path after the address differs"]);
+
+  callerServerUrl(doc, URL_OF("stranger"));
+  assert.deepEqual(matched(check(doc, cluster)), ["contradicted", `it is the address of "stranger" (the bundle "stranger"), and the bundle binds it to connection "server", which reaches "server" in "prod"`]);
+
+  callerServerUrl(doc, "see the server");
+  assert.deepEqual(matched(check(doc, cluster)), ["unknown", `its text is not the whole address of one workload in these inputs, so whether it reaches "server" is not shown`]);
+
+  // The connection reaches server in staging only: in prod it has no target.
+  const elsewhere = await edited(draftOf(plan()).toml, (file) => {
+    bundleIn(file, "caller").placements.push({ env: "staging", kind: "cloudRun", name: "caller-staging" });
+    bundleIn(file, "server").placements.push({ env: "staging", kind: "cloudRun", name: "server-staging" });
+    file.connections.find((c) => c.from === "caller").targets = [{ env: "staging", bundle: "server", port: "http1" }];
+  });
+  callerServerUrl(doc, URL_OF("server-prod"));
+  assert.deepEqual(matched(check(doc, elsewhere)), ["unknown", `connection "server" has no target in "prod", so the bundle holds no address for it there`]);
+});
+
+// ── ports, by number ────────────────────────────────────────────────────────
+
+test("a port is compared by its number, and by its protocol where the inputs declare one", async () => {
+  const cluster = await clusterOf();
+  let report = check(plan(), cluster);
+  assert.deepEqual(one(report, "server", "port", "http1"), ["evidenced", "the same number and protocol"]);
+  // caller declares none, so Cloud Run serves its default, and that is said.
+  assert.deepEqual(one(report, "caller", "port", "http1"), ["evidenced", "8080 is this provider's default, assumed because the workload declares none, with its protocol"]);
+  assert.equal(about(report, "caller", "port", "http1")[0].label, `port "http1" (the provider's default)`);
+
+  // The port's protocol, and with it every connection's to it (the file holds them equal).
+  report = check(plan(), await clusterOf(plan(), (file) => {
+    bundleIn(file, "server").ports[0].appProtocol = "art.http2";
+    for (const c of file.connections) c.appProtocol = "art.http2";
+  }));
+  assert.deepEqual(one(report, "server", "port", "http1"), ["contradicted", `it is served as "http1", which is not art.http2`]);
+});
+
+test("a port only one side has is contradicted or undeclared, by its number", async () => {
+  // Cloud Run serves a container on the one port it declares (the mapping's `ports.only`).
+  const report = check(plan(), await clusterOf(plan(), (file) => { bundleIn(file, "server").ports[0].port = 9090; }));
+  assert.deepEqual(one(report, "server", "port", "http1"), ["contradicted", "the bundle listens on 9090, and the workload declares no such port"]);
+  assert.deepEqual(one(report, "server", "port", "8080"), ["undeclared", "the workload declares port 8080, and the bundle declares no port it can be reached on with that number"]);
+});
+
+test("where a container may serve a port it does not declare, a port the bundle listens on and the workload does not declare is unknown", async () => {
+  // A Kubernetes container's ports are informational: one it does not list
+  // may still be served.
+  const doc = plan(KUBERNETES);
+  const cluster = await edited(draftCluster(importFacts(doc), { env: "prod" }).toml, (file) => { bundleIn(file, "server").ports[0].port = 9090; });
+  const report = check(doc, cluster);
+  // The draft names the port as the container does.
+  assert.deepEqual(one(report, "server", "port", "http"), ["unknown", "the workload declares no port 9090, and a port a container does not declare may still be served"]);
+  assert.deepEqual(one(report, "server", "port", "8080"), ["undeclared", "the workload declares port 8080, and the bundle declares no port it can be reached on with that number"]);
+});
+
+// ── a configuration that cannot be paired with its containers ───────────────
+
+test("a configuration that writes a different number of containers than the plan gives says nothing about which env row is whose", async () => {
+  // As a `dynamic` block does: the configuration does not show it. Here it
+  // writes only main, at the place the plan gives the sidecar.
+  const doc = plan();
+  const job = written(doc, BATCH).template[0].template[0];
+  job.containers = job.containers.filter((c) => c.name?.constant_value !== "sidecar");
+  assert.equal(job.containers.length, 1);
+  // Drafted from the sidecar, main's SERVER_URL is not taken for the sidecar's.
+  const sidecar = draftOf(doc, "sidecar");
+  const cluster = await parseTomlToCluster(sidecar.toml);
+  assert.deepEqual(external(cluster, "batch").env, []);
+  assert.ok(sidecar.notes.some((n) => n.startsWith(`"batch": its env is read as the plan gives it, without the configuration:`)), sidecar.notes.join("\n"));
+  // Drafted from main, its rows are what the plan gives: SERVER_URL is known only after apply.
+  const main = draftOf(doc, "main");
+  assert.ok(main.notes.includes('"batch": env SERVER_URL is not drafted: its value is known only after apply and was not read'), main.notes.join("\n"));
+  const mainCluster = await edited(main.toml, (file) => addEnv(file, "batch", { name: "SERVER_URL", connection: "server" }));
+  assert.deepEqual(one(check(doc, mainCluster), "batch", "env", "SERVER_URL"), ["unknown", "its value is known only after apply and was not read"]);
+});
+
+// ── a state: values, and no configuration ───────────────────────────────────
+
+test("from a state, a value is shown and not how it is written: not drafted, and undeclared until it is", async () => {
+  const state = {
+    format_version: "1.0",
+    values: { root_module: { resources: [{
+      address: "google_cloud_run_v2_service.app", mode: "managed", type: "google_cloud_run_v2_service", name: "app", provider_name: "registry.opentofu.org/hashicorp/google",
+      values: {
+        name: "app", location: "us-central1", project: "example-project", ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY", uri: URL_OF("app"),
+        template: [{ containers: [{ name: "app", image: IMAGE, env: [{ name: "LOG_LEVEL", value: "info" }], ports: [{ name: "http1", container_port: 8080 }] }] }],
+      },
+      sensitive_values: {},
+    }] } },
+  };
+  const draft = draftCluster(importFacts(state), { env: "prod" });
+  assert.ok(draft.notes.includes('"app": env LOG_LEVEL is not drafted: these inputs show its value and not how it is written, so whether it is the same in every environment is not known'), draft.notes.join("\n"));
+  assert.deepEqual(one(check(state, await edited(draft.toml)), "app", "env", "LOG_LEVEL")[0], "undeclared");
+  // Declared by hand, as the note asks, it is held to the value.
+  const declared = await edited(draft.toml, (file) => addEnv(file, "app", { name: "LOG_LEVEL", value: "info" }));
+  assert.deepEqual(one(check(state, declared), "app", "env", "LOG_LEVEL"), ["evidenced", "the same text"]);
+});
+
+// ── what is printed ─────────────────────────────────────────────────────────
+
+test("a finding names the field and never the value: the text and the JSON hold none", async () => {
+  const doc = plan();
+  const c = container(doc, CALLER);
+  const values = ["VALUE-NOT-PRINTED-1", "VALUE-NOT-PRINTED-2", "ARG-NOT-PRINTED-3", "SECRET-NOT-PRINTED-4"];
+  c.planned.env.find((e) => e.name === "LOG_LEVEL").value = values[0];
+  c.written.env.find((e) => e.name?.constant_value === "LOG_LEVEL").value = { constant_value: values[0] };
+  c.planned.args = [values[2]];
+  c.planned.env.push({ name: "DB_PASSWORD", value: "" });
+  c.sensitive.env.push({});
+  c.unknown.env.push({});
+  c.written.env.push({ name: { constant_value: "DB_PASSWORD" }, value_source: [{ secret_key_ref: [{ secret: { constant_value: values[3] } }] }] });
+  const cluster = await clusterOf(plan(), (file) => {
+    envIn(file, "caller", "LOG_LEVEL").value = values[1];
+    addEnv(file, "caller", { name: "DB_PASSWORD", secret: "another" });
+  });
+  const report = check(doc, cluster);
+  assert.deepEqual(["env LOG_LEVEL", "command", "env DB_PASSWORD"].map((f) => {
+    const [field, name = ""] = f.split(" ");
+    return one(report, "caller", field, name)[0];
+  }), ["contradicted", "contradicted", "contradicted"]);
+  const text = renderReport(report);
+  const json = JSON.stringify(await declaredOutput("InspectReport", declaredReport(report)));
+  for (const value of values) {
+    assert.ok(!text.includes(value), `the text prints ${value}`);
+    assert.ok(!json.includes(value), `the JSON prints ${value}`);
+  }
+  assert.ok(!text.includes(IMAGE) && !json.includes(IMAGE), "an image reference is printed");
+});
+
+test("the text says each bundle's evidenced fields on one line, and every other finding on its own", async () => {
+  const cluster = await clusterOf(plan(), (file) => { envIn(file, "caller", "LOG_LEVEL").value = "debug"; });
+  const lines = renderReport(check(plan(), cluster)).split("\n");
+  assert.ok(lines.includes(`  evidenced   caller in env prod (as "caller-prod"), as declared: placement, runs, image (by reference: no digest), command, port "http1" (the provider's default)`), lines.join("\n"));
+  assert.ok(lines.includes(`  contradicted caller env "LOG_LEVEL" in env prod (as "caller-prod"): its text differs`), lines.join("\n"));
+  assert.ok(lines.includes(`  unknown     caller env "SERVER_URL" in env prod (as "caller-prod"): its value is taken from google_cloud_run_v2_service.server, and is known only after apply`), lines.join("\n"));
+});
+
+test("the JSON carries each value finding as manifest/cli.capnp declares it", async () => {
+  const cluster = await clusterOf(plan(), (file) => { envIn(file, "caller", "LOG_LEVEL").value = "debug"; });
+  const out = await declaredOutput("InspectReport", declaredReport(check(plan(), cluster)));
+  const values = out.findings.filter((f) => f.subject.value);
+  assert.ok(values.length > 0);
+  assert.deepEqual(values.find((f) => f.subject.value.bundle === "caller" && f.subject.value.name === "LOG_LEVEL"), {
+    kind: "contradicted",
+    subject: { value: { bundle: "caller", workload: "caller-prod", env: "prod", field: "env", name: "LOG_LEVEL", section: "Cloud Run services" } },
+    basis: { reason: "its text differs" },
+  });
+  assert.deepEqual(values.find((f) => f.subject.value.bundle === "server" && f.subject.value.field === "image").basis, { matched: "the same reference; neither side pins it by digest" });
+});
+
+// ── what declares it ────────────────────────────────────────────────────────
+
+test("only a placement something else builds names a container, as one printable name", async () => {
+  const draft = parseToml(draftOf(plan()).toml);
+  const batchProd = () => draft.bundles.find((b) => b.name === "batch").placements.find((p) => p.env === "prod");
+  // cloister builds a workerd placement, and the bundle is its only container.
+  const server = draft.bundles.find((b) => b.name === "server");
+  server.placements = [{ env: "prod", kind: "workerd", container: "app" }];
+  await assert.rejects(parseTomlToCluster(stringifyToml(draft)), /kind "workerd" is constructed by cloister and runs the bundle as its only container; it takes no `container`/);
+  server.placements = [{ env: "prod", kind: "cloudRun", name: "server-prod" }];
+  batchProd().container = "ma\u0007in";
+  await assert.rejects(parseTomlToCluster(stringifyToml(draft)), /container holds a control character/);
+  batchProd().container = "main";
+  await parseTomlToCluster(stringifyToml(draft));
+});
+
+test("a mapping says which variables the platform sets, and that the env list is the only place one is set, or nothing", () => {
+  assert.doesNotThrow(() => validateMapping(GOOGLE_MAPPING, GOOGLE_SPEC));
+  for (const [change, refusal] of [
+    [(e) => { e.only = false; }, /env "only" must be true, or left out/],
+    [(e) => { e.platform = "PORT"; }, /env "platform" must be a list of variable names/],
+    [(e) => { e.platform = []; }, /env "platform" must be a list of variable names/],
+    [(e) => { e.platform = ["PORT", "PORT"]; }, /env "platform" lists a variable twice/],
+    [(e) => { e.sometimes = true; }, /env has unknown key "sometimes"/],
+  ]) {
+    const mapping = structuredClone(GOOGLE_MAPPING);
+    change(mapping.types.google_cloud_run_v2_service.report.bundle.env);
+    assert.throws(() => validateMapping(mapping, GOOGLE_SPEC), refusal);
+  }
+});
+
+test("a mapping says that a container is served only on the ports it declares, or nothing", () => {
+  // Cloud Run: "Only a single port can be specified" (the v2 and v1 Container references).
+  for (const type of ["google_cloud_run_v2_service", "google_cloud_run_service"]) {
+    assert.equal(GOOGLE_MAPPING.types[type].report.bundle.ports.only, true, type);
+  }
+  // A job serves no port, and Kubernetes' ports are informational, so neither says it.
+  assert.equal(GOOGLE_MAPPING.types.google_cloud_run_v2_job.report.bundle.ports?.only, undefined);
+  for (const value of [false, "yes"]) {
+    const mapping = structuredClone(GOOGLE_MAPPING);
+    mapping.types.google_cloud_run_v2_service.report.bundle.ports.only = value;
+    assert.throws(() => validateMapping(mapping, GOOGLE_SPEC), /ports "only" must be true, or left out/, String(value));
+  }
+});

@@ -18,10 +18,11 @@
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
-import { FORWARDED_KINDS, checkableBundle, environmentsOf, placementName, portsFor, secretBorne } from "../cluster/connections.mjs";
+import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretKeyOf } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
+import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
-import { AFTER_APPLY, SENSITIVE, entryOf, rowAt, within } from "./facts.mjs";
+import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
 
 const SCRIPT = "cloudflare_workers_script";
 const WRANGLER = "wrangler_worker";
@@ -268,17 +269,36 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     ...(portsWithheld ? { portsWithheld } : {}),
   };
   // What it is started with is read only when a caller is going to write a
-  // manifest from it. The report never carries it: an argument or an env value
-  // may hold an address or worse, and the report is printed.
+  // manifest from it, or hold it to a bundle. The report never carries it: an
+  // argument or an env value may hold an address or worse, and the report is
+  // printed.
   if (withRun) {
-    bundle.run = { args: strings(rule.args), command: strings(rule.command), env: envOf(fact, rule.env, facts, addressed, mine) };
+    // The configuration's env rows are this container's only where the plan
+    // pairs the container with the configuration that wrote it. A `dynamic`
+    // block the configuration does not show puts another container in that
+    // place, and its rows are not this one's.
+    const unpaired = container.chosen !== null && !pairedRow(container.chosen);
+    const configured = rule.env?.configured !== undefined && fact.attrs.configured?.[rule.env.configured] !== undefined;
+    // Each variable, read once: as the value check holds it, and as the draft carries it.
+    const env = container.chosen ? readEnv(fact, rule.env, container.chosen, unpaired, facts, addressed) : null;
+    bundle.run = {
+      args: strings(rule.args), command: strings(rule.command), env: env ? env.drafted : null,
+      // What the mapping reads at all: what it does not read is not shown.
+      reads: { image: Boolean(rule.image), command: Boolean(rule.command), args: Boolean(rule.args), ports: Boolean(rule.ports) },
+      // Whether the platform serves only the ports a container declares.
+      portsOnly: rule.ports?.only === true,
+      shown: env,
+    };
+    if (unpaired && configured) bundle.run.envUnplaced = true;
     // Arguments that are there unread are not no arguments.
     const argsWithheld = unreadStrings(rule.args);
     const commandWithheld = unreadStrings(rule.command);
     if (argsWithheld) bundle.run.argsWithheld = argsWithheld;
     if (commandWithheld) bundle.run.commandWithheld = commandWithheld;
-    // Read from the values, a list the document withholds is missing here.
-    if (rule.env?.list !== undefined) bundle.run.envFromValues = true;
+    // Read from the values and no configuration (a state, an object held
+    // whole, or a configuration not paired with it): a list the document
+    // withholds is missing here.
+    if (!configured || unpaired || rule.env?.list !== undefined) bundle.run.envFromValues = true;
   }
   return bundle;
 }
@@ -305,21 +325,6 @@ function exposureOf(fact, rule) {
 }
 
 /**
- * Each environment variable the configuration declares, sorted into what can
- * be carried to another placement and what cannot (ADR-0074 §5.3):
- *
- *   constant   a literal in the configuration. Carried as written.
- *   workload   taken from another workload: an address, which is different in
- *              every placement and is what lowering rewrites.
- *   secret     a reference to a named secret. The reference is carried; the
- *              value is never in the document.
- *   unknown    taken from something this document does not resolve (a
- *              variable, a resource that is not a workload). Named, not guessed.
- *
- * Null when the mapping does not say where env is configured, or the document
- * is not a plan: there is then nothing to sort.
- */
-/**
  * The workload a literal value is the address of, and what follows the
  * address, when the WHOLE value is one URL whose host is the address of
  * exactly one workload. Anything else is not an address this can carry.
@@ -336,92 +341,194 @@ function addressedBy(value, fact, facts, addressed) {
   return { target, path };
 }
 
-function envOf(fact, rule, facts, addressed = new Map(), mine = (rows) => rows) {
-  if (rule?.list !== undefined) return valueEnvOf(fact, rule, facts, addressed, mine);
-  const configured = rule ? fact.attrs.configured?.[rule.configured] : undefined;
-  if (!configured) return null;
-  const rows = mine(configured);
-  const out = [];
-  for (const row of rows) {
-    const name = row[rule.name]?.constant;
-    if (typeof name !== "string" || name === "") continue;
-    const secret = rule.secret ? row[rule.secret]?.constant : undefined;
-    const value = row[rule.value];
-    if (typeof secret === "string" && secret !== "") {
-      const version = rule.secretVersion ? row[rule.secretVersion]?.constant : undefined;
-      out.push({ name, kind: "secret", secret, version: typeof version === "string" ? version : "" });
-    } else if (value && Object.hasOwn(value, "constant")) {
-      // Where an address is known when the plan is made (a cluster DNS name),
-      // it is written as a literal. It is still an address: different in
-      // every placement, so it is carried as a binding and not as text.
-      const dialled = addressedBy(String(value.constant), fact, facts, addressed);
-      if (dialled) out.push({ name, kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path });
-      else out.push({ name, kind: "constant", value: String(value.constant) });
-    } else if (value) {
-      const targets = value.references.map((address) => facts.find((f) => f.address === address)).map((f) => (f ? standsFor(f, facts) : f));
-      const workloads = targets.filter((f) => f && entryOf(f)?.report?.bundle);
-      if (workloads.length === 1 && targets.length === 1 && value.unresolved.length === 0) {
-        out.push({ name, kind: "workload", to: workloads[0].name, section: entryOf(workloads[0]).report.section });
-      } else {
-        out.push({ name, kind: "unknown", from: [...value.references, ...value.unresolved] });
-      }
-    } else {
-      out.push({ name, kind: "unknown", from: [] });
-    }
-  }
-  return out;
-}
+/** What a configured expression is taken from, in words. */
+const takenFrom = (expression) => {
+  const named = [...(expression.references ?? []), ...(expression.unresolved ?? [])];
+  return named.length ? named.join(", ") : "something the configuration does not name";
+};
 
 /**
- * Env rows read from the values, where the configuration has no rows to read:
- * an object held whole is one expression (ADR-0073, amendment of 2026-11-23).
+ * Each variable a workload's container is started with, read once for the
+ * value check and for the draft (ADR-0074 §4, decision 3; §5.3). Reading both
+ * from one place keeps them in step: a draft checks clean against the
+ * document it came from, but for the variables it says it did not carry.
  *
- * A value here is what the document says will be applied. The configuration
- * says what the object's expression takes from, but not which value took
- * what. So a value is drafted as a constant only when the expression takes
- * from nothing: every value in the object is then the source's own text.
- * Otherwise, or when the document has no configuration for it (a state, a
- * child module), the value is unknown, named with everything the expression
- * takes from. A secret reference names a Secret, and a value that is one
- * workload's whole address is that address: each is what it is, wherever
- * the value came from.
+ * `rows` is what each variable is, by name, as exactly as the inputs show it.
+ * The value check reads it:
+ *
+ *   { text, address }  the text it is set to: a literal the source writes, or
+ *                      a value the document knows. `address` is `{ to, path }`
+ *                      when the whole text is one workload's address
+ *                      (`addressedBy`), and null otherwise.
+ *   { secret, key }    read from the named secret, at the key or version
+ *                      written: "" when none is.
+ *   { unknown }        why its value is not shown exactly.
+ *
+ * `drafted` is what of each can be carried to another placement, in the order
+ * the rows are given. The draft reads it:
+ *
+ *   constant   a literal the source writes: the same wherever it is applied.
+ *   workload   another workload's address, which differs in every placement
+ *              and is what lowering writes: one whole address and what follows
+ *              it, or a value taken from exactly one workload that the
+ *              document does not show (what follows it is then not known).
+ *   secret     a reference to a named secret. The reference is carried; the
+ *              value is never in the document.
+ *   unknown    anything else, named with why: a value taken from something
+ *              that may differ by environment (a variable), or one not shown.
+ *
+ * The names are read from the rows as the document gives them, which hold a
+ * row a `dynamic` block writes too; the configuration says what a row is
+ * where the plan pairs this container with it. `unread` is why a name not
+ * listed may still be set (a row not read, or not read with its name), or
+ * undefined when every row of the container's env list was read. `only` and
+ * `platform` are the mapping's: whether that list is the only part of the
+ * spec that sets a variable, and the variables the platform sets itself.
  */
-function valueEnvOf(fact, rule, facts, addressed, mine) {
-  const rows = fact.attrs[rule.list] && mine(fact.attrs[rule.list]);
-  if (!Array.isArray(rows)) return null;
-  const takenFrom = fact.attrs.takenFrom;
-  const asWritten = takenFrom !== undefined && takenFrom.references.length === 0 && takenFrom.unresolved.length === 0;
-  const from = takenFrom ? [...takenFrom.references, ...takenFrom.unresolved] : [];
-  const out = [];
-  for (const row of rows) {
-    const name = row[rule.name];
-    if (typeof name !== "string" || name === "") continue;
-    const secret = rule.secret ? row[rule.secret] : undefined;
-    const value = row[rule.value];
-    if (typeof secret === "string" && secret !== "") {
-      const version = rule.secretVersion ? row[rule.secretVersion] : undefined;
-      out.push({ name, kind: "secret", secret, version: typeof version === "string" ? version : "" });
-      continue;
+function readEnv(fact, rule, chosen, unpaired, facts, addressed) {
+  const rows = new Map();
+  const drafted = [];
+  if (!rule) return { rows, drafted, unread: "the mapping reads no env for this kind of workload", only: false, platform: [] };
+  const place = rowAt(chosen);
+  const inContainer = (list) => (Array.isArray(list) ? list.filter((row) => within(rowAt(row), place)) : []);
+  const unread = [];
+  // The rows the document gives: every one, with its value where it is known.
+  const key = rule.list ?? rule.configured;
+  const readsRows = (entryOf(fact)?.lists ?? []).some((list) => list.path.split(".").pop() === key);
+  const given = new Map();
+  if (!readsRows) unread.push("the mapping reads its env only from the configuration, which does not show a row a `dynamic` block writes");
+  else {
+    const why = reasonOf(withheldSpots(fact, key, place).map(({ why: reason }) => reason));
+    if (why) unread.push(`its env list is ${why}, in whole or in part, and was not read`);
+    for (const row of inContainer(fact.attrs[key])) {
+      const name = row[rule.name];
+      const nameWhy = hiddenField(row, rule.name);
+      if (typeof name === "string" && name !== "") given.set(name, [...(given.get(name) ?? []), row]);
+      else if (nameWhy) unread.push(`the name of a row of its env list is ${nameWhy} and was not read`);
     }
-    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-      const dialled = addressedBy(String(value), fact, facts, addressed);
-      if (dialled) {
-        out.push({ name, kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path });
-        continue;
-      }
-      if (asWritten) {
-        out.push({ name, kind: "constant", value: String(value) });
-        continue;
-      }
-      // There is a value, and where it came from is not written down.
-      out.push({ name, kind: "unknown", from, inObject: true });
-      continue;
-    }
-    // A value the document does not give is no value, and not a reason to guess one.
-    const withheld = hiddenField(row, rule.value);
-    out.push({ name, kind: "unknown", from: [], ...(withheld ? { withheld } : {}) });
   }
-  return out;
+  // The configuration's rows: a literal or a secret as the source wrote it,
+  // and what a value is taken from.
+  const written = new Map();
+  if (rule.configured !== undefined && !unpaired) {
+    for (const row of inContainer(fact.attrs.configured?.[rule.configured])) {
+      const name = row[rule.name]?.constant;
+      if (typeof name === "string" && name !== "") written.set(name, [...(written.get(name) ?? []), row]);
+      // A row named by an expression is in the rows given, by its name, where they are read.
+      else if (!readsRows) unread.push("a row of its env list is named by an expression, and the rows as the plan gives them are not read");
+    }
+  }
+  // In the order the source writes them, then any only the document gives (a
+  // `dynamic` block's): a provider may give a set of rows in an order of its own.
+  for (const name of new Set([...written.keys(), ...given.keys()])) {
+    const valueRows = given.get(name) ?? [];
+    const sourceRows = written.get(name) ?? [];
+    const variable = valueRows.length > 1 || sourceRows.length > 1
+      ? notShown("it is set more than once in its container")
+      : oneVariable(valueRows[0], sourceRows[0], rule, fact, facts, addressed);
+    rows.set(name, variable.shown);
+    drafted.push({ name, ...variable.drafted });
+  }
+  return {
+    rows,
+    drafted,
+    unread: unread.length ? [...new Set(unread)].join("; ") : undefined,
+    only: rule.only === true,
+    platform: rule.platform ?? [],
+  };
+}
+
+/** A variable whose value is not shown exactly, so it is not carried: why, in both views. */
+const notShown = (why, drafted = { kind: "unknown", from: [], why }) => ({ shown: { unknown: why }, drafted });
+
+/**
+ * One variable, from the row the document gives (`given`) and the row the
+ * configuration writes (`source`), either of which may be missing: what it is
+ * (`shown`) and what of it can be carried (`drafted`).
+ */
+function oneVariable(given, source, rule, fact, facts, addressed) {
+  // Text, exactly. An address is carried as one wherever it came from; other
+  // text is carried only as the literal the source writes (`written`).
+  const exactly = (text, written, otherwise) => {
+    const dialled = addressedBy(text, fact, facts, addressed);
+    if (dialled) {
+      return {
+        shown: { text, address: { to: dialled.target.name, path: dialled.path } },
+        drafted: { kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path },
+      };
+    }
+    return { shown: { text, address: null }, drafted: written ? { kind: "constant", value: text } : otherwise };
+  };
+  const secretRef = (secret, key) => ({ shown: { secret, key }, drafted: { kind: "secret", secret, version: key } });
+  const knownValue = () => {
+    if (!given) return {};
+    const why = hiddenField(given, rule.value);
+    if (why) return { withheld: why };
+    return typeof given[rule.value] === "string" ? { value: given[rule.value] } : {};
+  };
+  const withheld = (why) => notShown(`its value is ${why} and was not read`, { kind: "unknown", from: [], withheld: why });
+  if (rule.list !== undefined) {
+    // An object held whole is one expression (ADR-0073, amendment of
+    // 2026-11-23): the configuration says what it takes from, and not which
+    // value took what. So a value is a literal only where the object takes
+    // from nothing. With no configuration for it (a state, a child module),
+    // where a value came from is not known.
+    const secretWhy = rule.secret ? hiddenField(given, rule.secret) : undefined;
+    if (secretWhy) return notShown(`the secret it may read is ${secretWhy} and was not read`);
+    const secret = rule.secret ? given[rule.secret] : undefined;
+    if (typeof secret === "string" && secret !== "") {
+      const keyWhy = rule.secretVersion ? hiddenField(given, rule.secretVersion) : undefined;
+      if (keyWhy) return notShown(`the key of the secret it reads is ${keyWhy} and was not read`);
+      const secretKey = rule.secretVersion ? given[rule.secretVersion] : undefined;
+      return secretRef(secret, typeof secretKey === "string" ? secretKey : "");
+    }
+    const known = knownValue();
+    if (known.withheld) return withheld(known.withheld);
+    if (known.value !== undefined) {
+      const object = fact.attrs.takenFrom;
+      const from = object ? [...object.references, ...object.unresolved] : [];
+      return exactly(known.value, object !== undefined && from.length === 0, { kind: "unknown", from, inObject: true });
+    }
+    return notShown("these inputs do not show its value: it may be taken from something other than a secret, such as a ConfigMap or a field of the pod");
+  }
+  if (source) {
+    const secret = rule.secret ? source[rule.secret] : undefined;
+    if (secret !== undefined) {
+      if (!Object.hasOwn(secret, "constant")) return notShown(`it reads a secret whose name is taken from ${takenFrom(secret)}`);
+      if (typeof secret.constant !== "string" || secret.constant === "") return notShown("it reads a secret, and the configuration writes no name for it");
+      const version = rule.secretVersion ? source[rule.secretVersion] : undefined;
+      if (version !== undefined && !Object.hasOwn(version, "constant")) return notShown(`it reads a secret at a key or version taken from ${takenFrom(version)}`);
+      return secretRef(secret.constant, version === undefined ? "" : String(version.constant));
+    }
+    const value = source[rule.value];
+    if (value !== undefined && Object.hasOwn(value, "constant")) return exactly(String(value.constant), true);
+    if (value !== undefined) {
+      // Taken from elsewhere: the value is what the document says it is,
+      // where it knows it, and is carried only as an address. Where it does
+      // not, a value taken from exactly one workload is drafted as that
+      // workload's address, and what may follow it is not known.
+      const from = [...value.references, ...value.unresolved];
+      const known = knownValue();
+      if (known.value !== undefined) return exactly(known.value, false, { kind: "unknown", from, why: `it is taken from ${takenFrom(value)}, which may differ by environment` });
+      const targets = value.references.map((address) => facts.find((f) => f.address === address)).map((f) => (f ? standsFor(f, facts) : f));
+      const workloads = targets.filter((f) => f && entryOf(f)?.report?.bundle);
+      const one = workloads.length === 1 && targets.length === 1 && value.unresolved.length === 0;
+      return notShown(
+        `its value is taken from ${takenFrom(value)}${known.withheld ? `, and is ${known.withheld}` : ", and these inputs do not show it"}`,
+        one ? { kind: "workload", to: workloads[0].name, section: entryOf(workloads[0]).report.section } : { kind: "unknown", from },
+      );
+    }
+  }
+  // No configuration says what it is: a state, or a row a `dynamic` block
+  // writes. Its value is shown, and not whether it is the same in every
+  // environment. A provider gives "" for a value it does not hold as text
+  // (one read from a secret), so only text is a value here.
+  const known = knownValue();
+  if (known.withheld) return withheld(known.withheld);
+  if (known.value !== undefined && known.value !== "") {
+    return exactly(known.value, false, { kind: "unknown", from: [], why: "these inputs show its value and not how it is written, so whether it is the same in every environment is not known" });
+  }
+  return notShown(source ? "the configuration writes no value or secret for it, and the plan shows none" : "these inputs do not show its value, or where it comes from");
 }
 
 /** The keys of the lists `entry` reads that `fact` withholds for `why`, in whole or in part. */
@@ -597,13 +704,15 @@ function routeHost(pattern) {
  * target through a binding and is started with nothing that names one.
  * `workerBundles` names those sources.
  */
-function compareConnections(sections, cluster, env, workerBundles = new Set()) {
-  // A resource is matched to a bundle by name (ADR-0074 §4). With --env, the
-  // name is the one the bundle goes by in that environment: its placement
-  // row's `name`, when it has one. Everything below then speaks in bundle
-  // names, so a resource called `orders-api-prod` is the bundle `orders`.
-  // And a resource called `orders` there is not: that bundle goes by
-  // another name in that environment, and a name means one thing in one.
+/**
+ * Resources joined to bundles by name (ADR-0074 §4). With --env, the name is
+ * the one the bundle goes by in that environment: its placement row's
+ * `name`, when it has one. Everything that reads the join then speaks in
+ * bundle names, so a resource called `orders-api-prod` is the bundle
+ * `orders`. And a resource called `orders` there is not: that bundle goes by
+ * another name in that environment, and a name means one thing in one.
+ */
+function joinByName(sections, cluster, env) {
   const bundles = new Set((cluster?.bundles ?? []).map((b) => b.name));
   const called = new Map();
   const goesBy = new Map();
@@ -629,13 +738,22 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
     dials: (r.dials ?? []).map((d) => ({ ...d, bundleName: bundleCalled(d.to) })),
     section: s.title,
   })));
-  const named = (bundleName) => resources.filter((r) => r.bundleName === bundleName);
-  // A bundle by the name it is looked for by here, and why a name in the
-  // inputs is no bundle: none has it, or the bundle that does goes by another.
-  const lookedFor = (bundleName) => (goesBy.has(bundleName) ? `"${goesBy.get(bundleName)}" (what "${bundleName}" is called in "${env}")` : `"${bundleName}"`);
-  const noBundle = (name) => (goesBy.has(name)
-    ? `has no bundle called "${name}" in "${env}": the bundle "${name}" goes by "${goesBy.get(name)}" there`
-    : `has no bundle named "${name}"`);
+  return {
+    resources,
+    renamed,
+    bundleCalled,
+    named: (bundleName) => resources.filter((r) => r.bundleName === bundleName),
+    // A bundle by the name it is looked for by here, and why a name in the
+    // inputs is no bundle: none has it, or the bundle that does goes by another.
+    lookedFor: (bundleName) => (goesBy.has(bundleName) ? `"${goesBy.get(bundleName)}" (what "${bundleName}" is called in "${env}")` : `"${bundleName}"`),
+    noBundle: (name) => (goesBy.has(name)
+      ? `has no bundle called "${name}" in "${env}": the bundle "${name}" goes by "${goesBy.get(name)}" there`
+      : `has no bundle named "${name}"`),
+  };
+}
+
+function compareConnections(join, cluster, env, workerBundles = new Set()) {
+  const { resources, renamed, named, lookedFor, noBundle } = join;
   const declared = [];
   for (const c of cluster?.connections ?? []) {
     for (const t of c.targets ?? []) {
@@ -807,6 +925,308 @@ function compareConnections(sections, cluster, env, workerBundles = new Set()) {
   return { declared, findings, unlisted };
 }
 
+/** How a bundle or a workload runs, in words. */
+const RUNS_AS = Object.freeze({ service: "a service, until stopped", job: "a job, to completion" });
+
+/** Two lists of strings, equal item for item. */
+const sameList = (a, b) => a.length === b.length && a.every((item, i) => item === b[i]);
+const startsWith = (list, prefix) => prefix.length <= list.length && prefix.every((item, i) => item === list[i]);
+const endsWith = (list, suffix) => suffix.length <= list.length && suffix.every((item, i) => item === list[list.length - suffix.length + i]);
+
+/**
+ * What each workload runs, beside what its bundle declares (ADR-0074 §4,
+ * decisions 3 and 4). With --env only. A bundle is held to the one workload
+ * the join names in that environment, where its placement row there is a
+ * kind the inputs describe, and to the container its row names or the
+ * inputs say serves.
+ *
+ * Each field is compared exactly: the kind it is placed as, `runs`, which
+ * container it is, the image (by digest where both give one), the command
+ * and arguments it is started with, each env row, and each port it is
+ * reached on. A difference is `contradicted`, a value the bundle does not
+ * hold is `undeclared`, and what the inputs do not show exactly is
+ * `unknown`. A finding names the field, never the value: an argument or an
+ * env value may hold an address or worse, and the report is printed.
+ *
+ * `images` is the lock's pins (`lockedImages`): a bundle's image is the one
+ * a placement runs, by the digest the declaration writes or the lock pins
+ * (ADR-0083).
+ */
+function compareRuns(join, cluster, env, images) {
+  const findings = [];
+  for (const b of cluster?.bundles ?? []) {
+    const external = b.kind?.external;
+    if (!external) continue;
+    const checkable = checkableBundle(b);
+    const row = checkable.placements.find((p) => p.env === env);
+    // A constructed placement is built by cloister, so no input describes it.
+    if (!row || !FORWARDED_KINDS.includes(row.kind)) continue;
+    // No workload of its name is the placement finding compareConnections makes.
+    const workloads = join.named(b.name).filter((r) => r.bundle);
+    if (workloads.length === 0) continue;
+    const name = placementName(checkable, env);
+    if (workloads.length > 1) {
+      findings.push({
+        kind: "unknown",
+        value: { bundle: b.name, workload: name, env, field: "workload", name: "", section: "" },
+        reason: `more than one workload in these inputs is named ${join.lookedFor(b.name)} (${workloads.map((w) => w.section).join(", ")}), so which one runs it is not known`,
+      });
+      continue;
+    }
+    const [w] = workloads;
+    const { run } = w.bundle;
+    const at = (field, fieldName = "") => ({ bundle: b.name, workload: w.name, env, field, name: fieldName, section: w.section });
+    const say = (field, fieldName, kind, basis) => findings.push({ kind, value: at(field, fieldName), ...basis });
+
+    // What the placement row says, beside what the inputs describe.
+    if (w.bundle.placement === row.kind) say("placement", "", "evidenced", { matched: `the inputs describe a ${row.kind} workload` });
+    else say("placement", "", "contradicted", { reason: `its "${env}" placement row says ${row.kind}, and the inputs describe a ${w.bundle.placement} workload (${w.section})` });
+    const runs = external.runs === "job" ? "job" : "service";
+    if (w.bundle.runs === runs) say("runs", "", "evidenced", { matched: `both run as ${RUNS_AS[runs]}` });
+    else say("runs", "", "contradicted", { reason: `the bundle runs as ${RUNS_AS[runs]}, and the workload as ${RUNS_AS[w.bundle.runs] ?? w.bundle.runs}` });
+
+    // Which container is the bundle. Everything below is read from it alone.
+    const named = row.container ?? "";
+    if (w.bundle.containersWithheld) {
+      say("container", named, "unknown", { reason: `its containers are ${w.bundle.containersWithheld}, in whole or in part, and were not read, so which one is the bundle is not known` });
+      continue;
+    }
+    if (w.bundle.containerRefused) {
+      say("container", named, "contradicted", { reason: `its "${env}" placement row names it, and ${w.bundle.containerRefused}` });
+      continue;
+    }
+    if (w.bundle.container === null) {
+      const { containers } = w.bundle;
+      const reason = containers.length === 0
+        ? "these inputs show none of its containers"
+        : `it runs ${containers.length} containers (${containers.map((c) => `"${c}"`).join(", ")}) and nothing says which is the bundle: its "${env}" placement row names it, container = "<name>"`;
+      say("container", "", "unknown", { reason });
+      continue;
+    }
+    if (named !== "") {
+      const matched = w.bundle.containers.length === 1
+        ? "it runs one container, by that name"
+        : w.bundle.containerNamed ? "it runs a container by that name" : "it runs a container by that name, and it is the one that serves";
+      say("container", named, "evidenced", { matched });
+    }
+
+    compareImage(external.image, images, w.bundle, run, (kind, basis) => say("image", "", kind, basis));
+    compareCommand(external, run, (kind, basis) => say("command", "", kind, basis));
+    compareEnv(b, external, run.shown, join, cluster, env, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
+    comparePorts(portsFor(checkable, env).filter(isExposed), w.bundle, run, (fieldName, kind, basis) => say("port", fieldName, kind, basis));
+  }
+  return findings;
+}
+
+/**
+ * The image: by digest where both sides give one, since a registry path is
+ * per environment and a digest is not. Otherwise only the same reference is
+ * evidence, and a different one is not known to be a different image.
+ */
+function compareImage(declared, images, bundle, run, say) {
+  if (!run.reads.image) return say("unknown", { reason: "the mapping does not read its image" });
+  if (bundle.imageWithheld) return say("unknown", { reason: `its image is ${bundle.imageWithheld} and was not read` });
+  if (bundle.image === "") return say("unknown", { reason: "these inputs do not show its image" });
+  if (!declared) return say("unknown", { reason: "cluster.toml writes no image for the bundle; one derived from an input is not read here" });
+  const ours = pinnedImage(declared, images) ?? declared;
+  const ourDigest = parseImageRef(ours).digest;
+  const theirDigest = parseImageRef(bundle.image).digest;
+  if (ourDigest && theirDigest) {
+    return ourDigest === theirDigest
+      ? say("evidenced", { matched: "the same digest", label: "image (by digest)" })
+      : say("contradicted", { reason: "it runs another digest" });
+  }
+  if (ours === bundle.image) return say("evidenced", { matched: "the same reference; neither side pins it by digest", label: "image (by reference: no digest)" });
+  return say("unknown", {
+    reason: ourDigest
+      ? "the workload's image gives no digest, and a reference is not compared across placements: a registry path is per environment"
+      : "the bundle's image is not pinned by digest (`cloister cluster resolve` pins one that names a registry), and a reference is not compared across placements: a registry path is per environment",
+  });
+}
+
+/**
+ * The command and arguments it is started with, compared as the two would
+ * start on the workload's platform, from the same image. A start takes one of
+ * four shapes, and only the first is written out in whole:
+ *
+ *   command and arguments   the command, then the arguments, and nothing of
+ *                           the image's
+ *   a command alone         the command, then what the platform passes a
+ *                           command given no arguments: nothing, or the
+ *                           image's own (Cloud Run's reference says the
+ *                           image's CMD "is used if this is not provided" of
+ *                           `args`, and does not say what a `command` without
+ *                           them runs; Kubernetes leaves it to the runtime)
+ *   arguments alone         the image's entrypoint, then the arguments
+ *   neither                 the image's entrypoint, then its own arguments
+ *
+ * The image's entrypoint and arguments are in the image, not in these inputs.
+ * Two starts are evidenced only where they are the same for any image and
+ * either reading of a command alone, contradicted only where they differ for
+ * every one, and unknown otherwise. So a command of two words and no
+ * arguments is not known to be a command of one and an argument: the first
+ * may be followed by the image's arguments, and the second is not.
+ */
+function compareCommand(external, run, say) {
+  if (!run.reads.command || !run.reads.args) return say("unknown", { reason: "the mapping does not read its command and arguments" });
+  const unread = [["command", run.commandWithheld], ["arguments", run.argsWithheld]].filter(([, why]) => why);
+  if (unread.length) return say("unknown", { reason: `${unreadPhrase(unread)}, so what it is started with is not known` });
+  const SHAPES = ["whole", "command", "args", "image"];
+  const start = (who, command, args) => ({ who, command, args, argv: [...command, ...args], shape: SHAPES[(command.length ? 0 : 2) + (args.length ? 0 : 1)] });
+  const bundle = start("bundle", external.entryPoint ? [external.entryPoint] : [], external.args ?? []);
+  const workload = start("workload", run.command, run.args);
+  if (sameList(bundle.command, workload.command) && sameList(bundle.args, workload.args)) {
+    if (bundle.command.length) return say("evidenced", { matched: "the same command and arguments" });
+    return say("evidenced", { matched: bundle.args.length ? "both run the image's entrypoint, with the same arguments" : "both run the image's entrypoint, with the image's own arguments" });
+  }
+  // The two in the order of SHAPES, so each pair below is named once.
+  const [x, y] = [bundle, workload].sort((a, b) => SHAPES.indexOf(a.shape) - SHAPES.indexOf(b.shape));
+  const notShown = (what) => say("unknown", { reason: `${what}, which these inputs do not show` });
+  switch (`${x.shape}/${y.shape}`) {
+    case "whole/whole":
+      return sameList(x.argv, y.argv)
+        ? say("evidenced", { matched: "the same command and arguments" })
+        : say("contradicted", { reason: "its command and arguments differ" });
+    case "whole/command":
+      // y's command, then nothing or the image's arguments, is x's start only
+      // if x's start begins with it.
+      if (!startsWith(x.argv, y.command)) return say("contradicted", { reason: `the ${y.who} sets its command and no arguments, and the ${x.who}'s start does not begin with that command` });
+      return say("unknown", { reason: `the ${y.who} sets its command and no arguments, and these inputs do not show whether the image's own arguments follow it` });
+    case "whole/args":
+      // The image's entrypoint, then y's arguments, is x's start only if x's
+      // start ends with them.
+      if (!endsWith(x.argv, y.args)) return say("contradicted", { reason: `the ${x.who} sets its command, and the ${y.who} runs the image's entrypoint with arguments the ${x.who}'s start does not end with, so no entrypoint makes them the same` });
+      return notShown(`the ${x.who} sets its command, and the ${y.who} runs the image's entrypoint`);
+    case "whole/image":
+    case "command/args":
+    case "command/image":
+      return notShown(`the ${x.who} sets its command, and the ${y.who} runs the image's entrypoint`);
+    case "command/command":
+      return say("contradicted", { reason: "its command differs, and neither passes arguments" });
+    case "args/args":
+      return say("contradicted", { reason: "its arguments differ" });
+    case "args/image":
+      return notShown(`the ${x.who} passes arguments to the image's entrypoint, and the ${y.who} runs it with the image's own`);
+  }
+  throw new Error(`inspect: no comparison of a start shaped ${x.shape} with one shaped ${y.shape}`);
+}
+
+/** "its command is marked sensitive", joined for each part not read. */
+function unreadPhrase(parts) {
+  return parts.map(([part, why]) => `its ${part} ${part.endsWith("s") ? "are" : "is"} ${why}`).join(", and ");
+}
+
+/**
+ * Each env row the bundle declares, beside the variable of that name in the
+ * workload's container, and each variable the container sets that the
+ * bundle does not. A row bound to a connection holds the address of its
+ * target in this environment: the workload's text must be the whole address
+ * of the workload the join names for that target, with the same path after
+ * it. Its scheme and port are the placement's, so they are not compared.
+ */
+function compareEnv(b, external, shown, join, cluster, env, say) {
+  if (shown === null) return;
+  const declared = new Set();
+  for (const row of external.env ?? []) {
+    declared.add(row.name);
+    const one = (kind, basis) => say(row.name, kind, basis);
+    const variable = shown.rows.get(row.name);
+    if (variable === undefined) {
+      // A variable not shown is not set only where every row was read, and
+      // the env list is the only part of the spec that sets one.
+      if (shown.unread) one("unknown", { reason: shown.unread });
+      else if (shown.platform.includes(row.name)) one("unknown", { reason: "the platform sets it itself, so these inputs do not show it" });
+      else if (!shown.only) one("unknown", { reason: "the workload's env list does not set it, and its spec may set it elsewhere (from a ConfigMap or a Secret as a whole), which these inputs do not read" });
+      else one("contradicted", { reason: "the bundle sets it, and the workload does not" });
+      continue;
+    }
+    if (variable.unknown) { one("unknown", { reason: variable.unknown }); continue; }
+    const source = envSource(row);
+    if (source === "secret") {
+      if (variable.secret === undefined) { one("contradicted", { reason: "the bundle reads it from a secret, and the workload sets it as text" }); continue; }
+      if (variable.secret !== row.secret) { one("contradicted", { reason: "it reads another secret" }); continue; }
+      // A row that names no key reads the one every placement reads for it
+      // (secretKeyOf). A workload that names none reads its platform's,
+      // which Cloud Run's reference does not state.
+      if (variable.key === "") one("unknown", { reason: "the workload names no key or version of its secret, and these inputs do not show which one it reads" });
+      else if (variable.key === secretKeyOf(row)) one("evidenced", { matched: (row.secretKey ?? "") === "" ? "the same secret, at the key or version a row that names none reads" : "the same secret, at the same key or version" });
+      else one("contradicted", { reason: "it reads another key or version of its secret" });
+      continue;
+    }
+    if (variable.secret !== undefined) {
+      one("contradicted", { reason: source === "connection" ? `the bundle binds it to connection "${row.connection}", and the workload reads it from a secret` : "the bundle sets it as text, and the workload reads it from a secret" });
+      continue;
+    }
+    if (source === "value") {
+      if (variable.text === row.value) one("evidenced", { matched: "the same text" });
+      else one("contradicted", { reason: "its text differs" });
+      continue;
+    }
+    // Bound to a connection: the address of its target here.
+    const connection = (cluster.connections ?? []).find((c) => c.from === b.name && c.name === row.connection);
+    const target = connection?.targets?.find((t) => t.env === env);
+    if (!target) { one("unknown", { reason: `connection "${row.connection}" has no target in "${env}", so the bundle holds no address for it there` }); continue; }
+    if (variable.address === null) { one("unknown", { reason: `its text is not the whole address of one workload in these inputs, so whether it reaches "${target.bundle}" is not shown` }); continue; }
+    const reaches = join.bundleCalled(variable.address.to);
+    // A target no workload here is named for has no address in these inputs
+    // to be compared with, as its connection finding says.
+    if (reaches === null && !join.named(target.bundle).some((r) => r.bundle)) {
+      one("unknown", { reason: `it is the address of "${variable.address.to}", which is no bundle's name in "${env}", and no workload in these inputs is named ${join.lookedFor(target.bundle)}, which connection "${row.connection}" reaches there` });
+      continue;
+    }
+    if (reaches !== target.bundle) {
+      one("contradicted", { reason: `it is the address of "${variable.address.to}"${reaches === null ? "" : ` (the bundle "${reaches}")`}, and the bundle binds it to connection "${row.connection}", which reaches "${target.bundle}" in "${env}"` });
+      continue;
+    }
+    if (variable.address.path !== (row.path ?? "")) { one("contradicted", { reason: "the path after the address differs" }); continue; }
+    one("evidenced", { matched: `the address of ${join.lookedFor(target.bundle)}, the target of connection "${row.connection}", with the same path` });
+  }
+  for (const name of shown.rows.keys()) {
+    if (!declared.has(name)) say(name, "undeclared", { reason: "the workload sets it, and the bundle declares no such variable" });
+  }
+}
+
+/**
+ * Each port the bundle can be reached on in this placement, beside the port
+ * its container declares with that number, and each port the container
+ * declares that the bundle does not. A protocol is compared where the
+ * inputs declare it (a Cloud Run or Knative port's name is its protocol);
+ * where a port's name is free text (Kubernetes) it says nothing exact, and
+ * only the number is compared.
+ */
+function comparePorts(declared, bundle, run, say) {
+  const listens = new Set();
+  for (const p of declared) {
+    listens.add(p.listen);
+    const one = (kind, basis) => say(p.name, kind, basis);
+    if (isSocketPort(p)) { one("unknown", { reason: "it is a unix socket, which these inputs do not describe" }); continue; }
+    if (!run.reads.ports) { one("unknown", { reason: "the mapping does not read ports for this kind of workload" }); continue; }
+    const same = bundle.ports.filter((q) => q.port === p.listen);
+    if (same.length > 1) { one("unknown", { reason: "the workload declares that number more than once" }); continue; }
+    if (same.length === 0) {
+      // A port not declared is not served only where the platform serves
+      // only the ports a container declares (the mapping's `ports.only`).
+      if (bundle.portsWithheld) one("unknown", { reason: `a port the workload declares is ${bundle.portsWithheld} and was not read` });
+      else if (!run.portsOnly) one("unknown", { reason: `the workload declares no port ${p.listen}, and a port a container does not declare may still be served` });
+      else one("contradicted", { reason: `the bundle listens on ${p.listen}, and the workload declares no such port` });
+      continue;
+    }
+    const [q] = same;
+    if (q.nameWithheld) { one("unknown", { reason: `it declares that number; its name, which says how it is served, is ${q.nameWithheld} and was not read` }); continue; }
+    const assumed = q.assumed ? `${q.port} is this provider's default, assumed because the workload declares none` : "";
+    if (q.byConvention) {
+      one("evidenced", { matched: `${assumed || "the same number"}; a port's name is free text here, so its protocol is not compared`, label: `port "${p.name}" (by number)` });
+      continue;
+    }
+    if (q.appProtocol === "") { one("unknown", { reason: `it declares that number, served as "${q.name}", which the mapping does not sort into a protocol` }); continue; }
+    if (q.appProtocol === p.appProtocol) one("evidenced", { matched: assumed ? `${assumed}, with its protocol` : "the same number and protocol", ...(assumed ? { label: `port "${p.name}" (the provider's default)` } : {}) });
+    else one("contradicted", { reason: `it is served as "${q.name}", which is not ${p.appProtocol}` });
+  }
+  for (const q of bundle.ports) {
+    if (!listens.has(q.port)) say(String(q.port), "undeclared", { reason: q.assumed ? `the workload is reached on ${q.port}, this provider's default, and the bundle declares no port it can be reached on with that number` : `the workload declares port ${q.port}, and the bundle declares no port it can be reached on with that number` });
+  }
+}
+
 /** "; its env is marked sensitive and was not read", or "" for no keys. */
 function notReadClause(keys, why) {
   if (keys.length === 0) return "";
@@ -871,12 +1291,18 @@ function undeclaredBindingReason(cluster, bundleName, binding, env) {
 /** How a dialled edge was found, in words. */
 const dialHow = (dial) => (dial.by === "address" ? dial.where : `referenced by configuration in ${dial.where}`);
 
+/** A value finding's field, in words: `image`, `env "LOG_LEVEL"`, `port "http"`. */
+const valueField = (value) => (value.name ? `${value.field} "${value.name}"` : value.field);
+
 /**
  * `checkout` is what the checkout supplied, from readWithCheckout
  * (checkout.mjs): its files, and each kind it added or changed. The report
  * says what checked each kind, so a reviewer sees the check grow.
+ *
+ * `images` is the lock's image pins (`lockedImages` over cluster.lock.toml),
+ * so a bundle's image is compared as a placement runs it (ADR-0083).
  */
-export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null } = {}) {
+export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null, images = new Map() } = {}) {
   const byType = (type) => facts.filter((f) => f.type === type);
 
   // Workers: Terraform scripts, Terraform Workers with their versions, and
@@ -973,8 +1399,21 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     }
   }
 
-  const sections = declaredSections(facts, kind, { registry });
-  const connections = compareConnections(sections, cluster, env, workerBundles);
+  // With --env, what each workload runs is held to its bundle, in the
+  // container its placement row there names (ADR-0074 §4, decision 4). The
+  // row is keyed by the name the bundle goes by there, as a resource is.
+  const checkValues = env !== undefined && cluster !== undefined && cluster !== null;
+  const containers = new Map();
+  if (checkValues) {
+    for (const b of bundles) {
+      const row = (b.placements ?? []).find((p) => p.env === env);
+      if ((row?.container ?? "") !== "") containers.set(placementName(checkableBundle(b), env), row.container);
+    }
+  }
+  const sections = declaredSections(facts, kind, { registry, withRun: checkValues, containers });
+  const join = joinByName(sections, cluster, env);
+  const connections = compareConnections(join, cluster, env, workerBundles);
+  const values = checkValues ? compareRuns(join, cluster, env, images) : [];
 
   const workerNames = new Set(workers.map((w) => w.name));
   const routes = byType("cloudflare_workers_route").map((f) => {
@@ -1018,15 +1457,25 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
       ...byType("cloudflare_d1_database").map((f) => ({ kind: "d1", name: f.name })),
       ...byType("cloudflare_r2_bucket").map((f) => ({ kind: "r2", name: f.name })),
     ],
-    sections,
+    // What a workload is started with was read to be compared, and is never
+    // carried: an argument or an env value may hold an address or worse.
+    sections: sections.map((s) => ({
+      ...s,
+      resources: s.resources.map((r) => (r.bundle?.run ? { ...r, bundle: withoutRun(r.bundle) } : r)),
+    })),
     dns: byType("cloudflare_dns_record").map((f) => ({ name: f.name, type: f.attrs.type ?? "", proxied: f.attrs.proxied === true })),
     declared: refs,
     declaredConnections: connections.declared,
     unlisted: connections.unlisted,
-    findings: [...findings, ...connections.findings],
+    findings: [...findings, ...connections.findings, ...values],
     skipped,
     checkout,
   };
+}
+
+/** A drafted bundle without what it is started with. */
+function withoutRun({ run: _run, ...bundle }) {
+  return bundle;
 }
 
 /** A binding's target by NAME where the mapping's relations resolve one; never a raw id. */
@@ -1129,8 +1578,26 @@ export function renderReport(report) {
 
   section("Findings:");
   if (report.findings.length === 0) lines.push("  (none)");
+  // What a bundle's workload runs: the fields that match, on one line per
+  // bundle, and every other field on a line of its own.
+  const matching = new Map();
   for (const f of report.findings) {
-    if (f.access) {
+    if (f.value && f.kind === "evidenced") matching.set(f.value.bundle, [...(matching.get(f.value.bundle) ?? []), f]);
+  }
+  const listed = new Set();
+  for (const f of report.findings) {
+    if (f.value) {
+      const { bundle, workload, env } = f.value;
+      const as = workload !== bundle ? ` (as "${workload}")` : "";
+      if (f.kind === "evidenced") {
+        if (listed.has(bundle)) continue;
+        listed.add(bundle);
+        lines.push(`  evidenced   ${bundle} in env ${env}${as}, as declared: ${matching.get(bundle).map((m) => m.label ?? valueField(m.value)).join(", ")}`);
+      } else {
+        const what = f.value.field === "workload" ? `${bundle} in env ${env}` : `${bundle} ${valueField(f.value)} in env ${env}${as}`;
+        lines.push(`  ${f.kind.padEnd(11)} ${what}: ${f.reason}`);
+      }
+    } else if (f.access) {
       const edge = `${f.access.from} → ${f.access.to} (${f.access.label})`;
       if (f.kind === "evidenced") lines.push(`  evidenced   ${edge}: granted to ${f.principal}`);
       else if (f.kind === "undeclared") lines.push(`  undeclared  ${edge}: the inputs grant it, and cluster.toml ${f.reason}`);

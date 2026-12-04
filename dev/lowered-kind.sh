@@ -31,9 +31,11 @@
 #       A system that lives in GCP, started here as well. Nobody wrote this
 #       cluster.toml. `inspect --draft` writes it from the rendered Terraform
 #       plan, and it is lowered as drafted, unedited. Before that, the plan
-#       is checked against it with every kind `--fail-on` takes: each
-#       declared edge is evidenced in GCP by what its source is started with
-#       and by the invoker grant to its source's own service account. Then
+#       is checked against it and must hold nothing undeclared or
+#       contradicted: each declared edge is evidenced in GCP by what its
+#       source is started with and by the invoker grant to its source's own
+#       service account, and what each workload runs is what its bundle
+#       declares, field by field. Then
 #       the same three observations as `kubernetes`. So one declaration is
 #       held to both places, GCP by the check and the kind cluster by
 #       observation, and the whole path from a plan to an enforcing cluster
@@ -178,11 +180,15 @@ if [ "$SCENARIO" = "drafted" ]; then
   # everyone, so Cloud Run lets a caller invoke it only with the invoker role.
   # Every declared edge must then be evidenced in the plan twice: by what its
   # source is started with, and by a grant to its source's own account. Each
-  # resource joins its bundle by the name the bundle's prod row gives. A
-  # finding of any kind --fail-on takes stops the run before anything is
-  # lowered for kind: a grant cluster.toml does not declare (as when batch is
-  # left undrafted), a public grant, or an edge nothing in the plan shows.
-  node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on undeclared,contradicted,unknown \
+  # resource joins its bundle by the name the bundle's prod row gives, and
+  # what it runs is held to that bundle field by field. An undeclared or
+  # contradicted finding stops the run before anything is lowered for kind: a
+  # grant cluster.toml does not declare (as when batch is left undrafted), a
+  # public grant, or a value the bundle does not hold. The plan knows each
+  # SERVER_URL only after apply, so those are unknown, and are all it may
+  # leave unknown: cli/test/cluster/lower.test.mjs pins every finding that is
+  # not evidenced, in `task lint`.
+  node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on undeclared,contradicted \
     || fail "the plan does not check clean against the drafted cluster.toml: the report above says why"
 else
   cp "$ROOT/$INPUT" "$WORK/cluster.toml"

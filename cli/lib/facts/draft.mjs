@@ -11,14 +11,16 @@
 // cluster.toml is the one description every placement is lowered from, so the
 // draft carries everything a workload is started with that the inputs hold:
 // its image, arguments, run mode, and environment. An env value is drafted as
-// what it IS, not as text:
+// what it IS, not as text, read once with the value check (report.mjs
+// readEnv), so a draft checks clean against what it was drafted from:
 //
 //   a constant in the configuration   → a literal `value`
-//   taken from another workload       → a `connection` binding. The address
+//   another workload's address        → a `connection` binding. The address
 //                                       differs in every placement, so each
 //                                       emitter writes it.
 //   a secret reference                → a `secret` reference. Never a value.
-//   anything else (a variable)        → not drafted, and named at the top.
+//   anything else (a variable, or a   → not drafted, and named at the top.
+//   value no configuration writes)
 //
 // What the inputs did not show is said, at the top of the draft. A draft that
 // stayed quiet about an unresolved variable or an unread resource type would
@@ -30,7 +32,7 @@
 
 import { stringify as stringifyToml } from "smol-toml";
 
-import { dnsLabelProblem } from "../cluster/connections.mjs";
+import { DEFAULT_SECRET_KEY, dnsLabelProblem } from "../cluster/connections.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
 import { sectionsOf } from "./report.mjs";
 
@@ -191,6 +193,13 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       if (run.command.length) external.entryPoint = run.command[0];
       const args = [...run.command.slice(1), ...run.args];
       if (args.length) external.args = args;
+      // entryPoint is one word, so a longer command with no arguments is
+      // written as a command and arguments, which the image's own arguments
+      // do not follow. Whether they follow the workload's is not shown
+      // (ADR-0074 §4), so the check says unknown, and so does this.
+      if (run.command.length > 1 && run.args.length === 0) {
+        notes.push(`"${bundleName}": its command is more than one word and it passes no arguments; it is drafted as entryPoint and args, which the image's own arguments do not follow, and these inputs do not show whether they follow its command`);
+      }
     }
     if (w.bundle.runs === "job") external.runs = "job";
     bundle.external = external;
@@ -237,8 +246,14 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       }
     }
     // Where it is called something else, the placement row says so, and the
-    // join is by that name there (ADR-0074 §4).
-    bundle.placements = [{ env, kind: w.bundle.placement, ...(bundleName !== w.name ? { name: w.name } : {}) }];
+    // join is by that name there (ADR-0074 §4). Where it runs more than one
+    // container, the row says which is the bundle, so the check holds that
+    // one to it (decision 4).
+    bundle.placements = [{
+      env, kind: w.bundle.placement,
+      ...(bundleName !== w.name ? { name: w.name } : {}),
+      ...(w.bundle.containers.length > 1 ? { container: w.bundle.container } : {}),
+    }];
     if (local) {
       // A job is not a Knative Service: it is a Kubernetes Job wherever it runs.
       const kind = w.bundle.runs === "job" ? "kubernetes" : localKind;
@@ -258,10 +273,20 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       bundle.placements.push(row);
       if (kind !== localKind) notes.push(`"${bundleName}": runs to completion, so it is placed "kubernetes" for "${local}", not "${localKind}"`);
     }
+    // A configuration that cannot be paired with this container says
+    // nothing about it: its rows may be another container's.
+    if (run.envUnplaced) {
+      notes.push(
+        `"${bundleName}": its env is read as the plan gives it, without the configuration: that writes its containers in a way that cannot be paired with them ` +
+          "(a different number of them, as a `dynamic` block does, or in an order the plan does not keep), so which configured env rows are this container's is not known",
+      );
+    }
+    // A variable it may be started with that no row read shows.
+    if (run.shown?.unread) notes.push(`"${bundleName}": a variable it is started with may be missing below: ${run.shown.unread}`);
     // Env rows are read from the configuration when there is one (a plan). A
     // state document has none, and its planned env may be withheld. Rows read
     // from the values (an object held whole) miss whatever is withheld.
-    if (run.env === null || run.envFromValues) {
+    if (run.envFromValues) {
       for (const why of [SENSITIVE, AFTER_APPLY]) {
         const keys = w.dialsUnread[why];
         if (keys.length === 0) continue;
@@ -318,6 +343,11 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         }
       } else if (entry.kind === "secret") {
         rows.push({ name: entry.name, secret: entry.secret, ...(entry.version ? { secretKey: entry.version } : {}) });
+        // A row that names no key reads DEFAULT_SECRET_KEY, and a workload
+        // that names none reads its platform's, which is not shown (ADR-0074 §4).
+        if (!entry.version) notes.push(`"${bundleName}": env ${entry.name} names no key or version of its secret, and is drafted without one, which cloister reads as "${DEFAULT_SECRET_KEY}"; these inputs do not show which one the workload reads`);
+      } else if (entry.why) {
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: ${entry.why}`);
       } else if (entry.withheld) {
         notes.push(`"${bundleName}": env ${entry.name} is not drafted: its value is ${entry.withheld} and was not read`);
       } else if (entry.inObject) {
