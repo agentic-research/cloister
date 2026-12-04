@@ -589,6 +589,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §7 A bundle carries what a workload is started with: env as literal, connection binding or secret reference; `runs` | built |
 | §7 Draft fills it from a plan (`inspect --draft`, `--local`) | built |
 | §5.3, §7 Lower a bundle to a Kubernetes manifest (`cluster lower`) | built; applied to a kind cluster in CI (`task smoke:lowered-kind`) |
+| §5, §6 One system in GCP and on Kubernetes, held to one `cluster.toml` | run in CI (`task smoke:lowered-drafted`): drafted from a Cloud Run plan, the plan checked against the draft with every `--fail-on` kind (each edge evidenced by its address and by an invoker grant to its source's own account), then lowered and applied to kind, where the same graph is observed |
 | §7 A port's dialled number and `expose` per placement (`[[bundles.placements.ports]]`) | built |
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`. Not run on a live microVM in CI |

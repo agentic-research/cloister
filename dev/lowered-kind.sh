@@ -28,10 +28,16 @@
 #       - an undeclared pod is REFUSED by that kubernetes Service
 #
 #   drafted                test/e2e/drafted-kind/plan.show.json
-#       Nobody wrote this cluster.toml. `inspect --draft` writes it from a
-#       rendered Terraform plan, and it is lowered as drafted, unedited. The
-#       same three observations as `kubernetes`, so the whole path from a plan
-#       to an enforcing cluster is run, not only the last step of it. And:
+#       A system that lives in GCP, started here as well. Nobody wrote this
+#       cluster.toml. `inspect --draft` writes it from the rendered Terraform
+#       plan, and it is lowered as drafted, unedited. Before that, the plan
+#       is checked against it with every kind `--fail-on` takes: each
+#       declared edge is evidenced in GCP by what its source is started with
+#       and by the invoker grant to its source's own service account. Then
+#       the same three observations as `kubernetes`. So one declaration is
+#       held to both places, GCP by the check and the kind cluster by
+#       observation, and the whole path from a plan to an enforcing cluster
+#       is run, not only the last step of it. And:
 #       - a job that runs two containers is drafted from the one
 #         `--container` names, and that is the one that runs: its Job
 #         completes, and what it printed is the server's answer
@@ -157,6 +163,18 @@ if [ "$SCENARIO" = "drafted" ]; then
   node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --draft --name drafted-kind \
     --env prod --local "$ENV_NAME" --container batch=main > "$WORK/cluster.toml"
   cat "$WORK/cluster.toml"
+
+  say "check the plan against what was drafted: GCP holds the same graph"
+  # The plan's own placement is only checked (ADR-0074 §6). Each workload runs
+  # as its own service account, and Cloud Run lets a caller invoke the server
+  # only with the invoker role, so every declared edge must be evidenced in
+  # the plan twice: by what its source is started with, and by a grant to its
+  # source's own account. A finding of any kind --fail-on takes stops the run
+  # before anything is lowered for kind: a grant cluster.toml does not
+  # declare (as when batch is left undrafted), a public grant, or an edge
+  # nothing in the plan shows.
+  node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on undeclared,contradicted,unknown \
+    || fail "the plan does not check clean against the drafted cluster.toml: the report above says why"
 else
   cp "$ROOT/$INPUT" "$WORK/cluster.toml"
 fi

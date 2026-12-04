@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — the drafted kind smoke holds GCP to the same declaration (ADR-0074 §5, §6)
+
+- The plan in `test/e2e/drafted-kind` now says how GCP enforces its graph.
+  Each workload runs as its own service account, and the server grants
+  `roles/run.invoker` to caller, batch and probe, not to stranger.
+- `dev/lowered-kind.sh drafted` checks the plan against the `cluster.toml`
+  it drafted, with every kind `--fail-on` takes, before lowering it for
+  kind. Each declared edge must be evidenced in GCP twice: by the address
+  its source is started with, and by a grant to its source's own account.
+  One declaration is then held to both places: GCP by the check, the kind
+  cluster by observation.
+- Left undrafted (no `--container`), batch is still granted in GCP, and the
+  check fails with `undeclared batch → server (invoker)`. A test holds the
+  draft to a clean check whichever container batch is drafted from, and to
+  that refusal without one.
+- `plan.show.json` is rendered again with OpenTofu 1.10.7 and
+  hashicorp/google 6.50.0. It keeps the key paths this repository's two GCP
+  plan fixtures keep, and the workloads differ from before only by
+  `service_account`.
+
 ### 2026-12 — the drafted kind smoke runs a two-container job, drafted with `--container` (ADR-0074, #390)
 
 - The plan in `test/e2e/drafted-kind` has a Cloud Run job, `batch`, that

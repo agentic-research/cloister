@@ -291,7 +291,7 @@ tasks:
       - node dev/compose-up-images.mjs
 
   smoke:lowered-drafted:
-    desc: "The whole path, from a plan to an enforcing cluster: `inspect --draft` writes cluster.toml from the rendered Terraform plan in test/e2e/drafted-kind, it is lowered unedited, applied to a kind cluster, and the graph the plan implies is observed (declared caller connects, declared Job completes, undeclared pod is refused), and a job that runs two containers runs the one `--container` names. Needs kind, kubectl, docker. Runs in the lowered-kind CI job."
+    desc: "One system in GCP and on kind, held to one declaration: `inspect --draft` writes cluster.toml from the rendered Terraform plan in test/e2e/drafted-kind, the plan is checked against it with every `--fail-on` kind (each edge evidenced by an address and an invoker grant), it is lowered unedited and applied to a kind cluster, and the same graph is observed there (declared caller connects, declared Job completes, undeclared pod is refused), and a job that runs two containers runs the one `--container` names. Needs kind, kubectl, docker. Runs in the lowered-kind CI job."
     cmds:
       - bash dev/lowered-kind.sh drafted
 
