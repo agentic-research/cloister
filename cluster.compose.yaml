@@ -33,7 +33,7 @@ services:
       - uds-run-cloister-uds-rosary:/run/cloister-uds/rosary
       - cloister-do:/data/do
     environment:
-      - "MACHE_BUNDLE=http://127.0.0.1:7532"
+      - "MACHE_MCP=http://127.0.0.1:7532"
       - "ROSARY_BUNDLE=/run/cloister-uds/rosary/rosary.sock"
       - "NOTME=http://notme-identity:8788"
       - "COMPANION=/run/cloister-uds/companion.sock"

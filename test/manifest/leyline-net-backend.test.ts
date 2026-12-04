@@ -50,13 +50,44 @@ function captureFetch(
 // ── Configuration / wiring ────────────────────────────────────────────────
 
 describe("LeylineNetToolBackend — configuration", () => {
-  it("throws -32603 when companionUrlBinding is unset", async () => {
+  it("throws -32603 naming both ways to reach the companion when neither is configured", async () => {
     const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_");
     await expect(b.invoke("rsry_status", {}, {} as Env)).rejects.toMatchObject({
       name: "JsonRpcInvocationError",
       code: -32603,
-      message: expect.stringContaining("COMPANION_URL"),
+      message: expect.stringContaining("neither the COMPANION binding nor COMPANION_URL is configured"),
     });
+  });
+
+  it("names the spec's companionUrlBinding, not COMPANION_URL, when the spec declares another", async () => {
+    const b = new LeylineNetToolBackend({ ...BASE_SPEC, companionUrlBinding: "EDGE_COMPANION_URL" }, "rsry_");
+    await expect(b.invoke("rsry_status", {}, {} as Env)).rejects.toMatchObject({
+      code: -32603,
+      message: expect.stringContaining("neither the COMPANION binding nor EDGE_COMPANION_URL is configured"),
+    });
+  });
+
+  // Under workerd the gateway's Worker reaches the companion through its
+  // COMPANION service binding: a fetch() of the URL from inside the Worker
+  // goes out through its `internet` service, which refuses loopback
+  // (ADR-0075 §13). The binding wins even when the URL is also set.
+  it("POSTs through the COMPANION service binding when the Worker has one, not the URL", async () => {
+    const okResult = encodeToolResult({ content: [{ kind: "text", text: '{"phase":"ready"}' }], isError: false });
+    const seen: Request[] = [];
+    const env = {
+      COMPANION: { fetch: async (req: Request) => { seen.push(req); return new Response(bin(okResult), { status: 200 }); } },
+      COMPANION_URL: "http://127.0.0.1:8385/mcp",
+    } as unknown as Env;
+    const unused: typeof fetch = async () => { throw new Error("fetched COMPANION_URL although the COMPANION binding is set"); };
+    const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", unused);
+    expect(await b.invoke("rsry_status", {}, env)).toEqual({ phase: "ready" });
+
+    expect(seen).toHaveLength(1);
+    expect(seen[0].method).toBe("POST");
+    expect(seen[0].headers.get("Content-Type")).toMatch(/application\/x-capnp/);
+    const tc = decodeToolCall(new Uint8Array(await seen[0].arrayBuffer()));
+    expect(tc.upstreamId).toBe("rosary");
+    expect(tc.toolName).toBe("rsry_status");
   });
 
   it("POSTs a capnp ToolCall to the configured companion URL", async () => {

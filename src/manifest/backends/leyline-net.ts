@@ -14,7 +14,9 @@
  *   1. Build a ToolCall {upstreamId, toolName, argumentsJson} where
  *      argumentsJson is the canonical JSON encoding of the MCP tool args.
  *   2. Capnp-encode it via `src/wire/tool-call.ts`.
- *   3. POST the bytes to `env[companionUrlBinding]`. Content-type
+ *   3. POST the bytes to the companion: the `COMPANION` binding under
+ *      workerd, `env[companionUrlBinding]` on Cloudflare (`companion.ts`,
+ *      ADR-0075 §13). Content-type
  *      `application/x-capnp; type=ToolCall`.
  *   4. Read response bytes; decode as capnp ToolResult via
  *      `src/wire/tool-result.ts`.
@@ -34,6 +36,7 @@ import { toolsFromSpecs } from "../spec.js";
 import { canonical, type CanonicalValue } from "../../storage/canonical.js";
 import { encodeToolCall } from "../../wire/tool-call.js";
 import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.js";
+import { companionSender, companionUnconfigured } from "./companion.js";
 
 type FetchFn = typeof fetch;
 
@@ -66,11 +69,11 @@ export class LeylineNetToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<unknown> {
-    const url = (env as unknown as Record<string, string>)[this.spec.companionUrlBinding];
-    if (!url) {
+    const send = companionSender(env, this.spec.companionUrlBinding, this.fetchImpl);
+    if (!send) {
       throw new JsonRpcInvocationError(
         -32603,
-        `manifest: ${this.spec.companionUrlBinding} not configured — cannot route ${this.handlesPrefix || toolName}* calls`,
+        `manifest: ${companionUnconfigured(this.spec.companionUrlBinding)} — cannot route ${this.handlesPrefix || toolName}* calls`,
       );
     }
 
@@ -85,7 +88,7 @@ export class LeylineNetToolBackend implements ToolBackend {
 
     let res: Response;
     try {
-      res = await this.fetchImpl(url, {
+      res = await send({
         method:  "POST",
         headers: { "Content-Type": "application/x-capnp; type=ToolCall" },
         body:    requestBytes,

@@ -35,7 +35,7 @@ services:
       - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data/do
     environment:
-      - "MACHE_BUNDLE=http://127.0.0.1:7532"
+      - "MACHE_MCP=http://127.0.0.1:7532"
       - "NOTME=http://notme-identity:8788"
       - "COMPANION=http://companion:9091"
 

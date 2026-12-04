@@ -25,6 +25,7 @@ export const cluster: Cluster = {
       "description": "Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)",
       "tier": "hypervisor",
       "holdsCredential": [
+        "KEK_HELPER",
         "VAULT_KEK_SOURCE",
         "VAULT_STORE"
       ],
@@ -62,7 +63,7 @@ export const cluster: Cluster = {
           "args": [],
           "env": [
             {
-              "name": "MACHE_BUNDLE",
+              "name": "MACHE_MCP",
               "value": "",
               "connection": "mache-bundle",
               "path": "",

@@ -14,7 +14,8 @@
  *   1. Encode the call as a capnp `ToolCall`. `upstreamId` is the backend's
  *      tool-name prefix (or the explicit tool name when the prefix is
  *      empty) — companion uses it as an opaque routing tag for logs.
- *   2. POST the bytes to `env.COMPANION_URL` with content-type
+ *   2. POST the bytes to the companion — the `COMPANION` binding under
+ *      workerd, `env.COMPANION_URL` on Cloudflare (`companion.ts`) — with content-type
  *      `application/x-capnp; type=ToolCall`. Two extra headers tell
  *      companion this is a UDS transport rather than the default
  *      network-bound leyline-net path:
@@ -48,14 +49,16 @@ import { toolsFromSpecs } from "../spec.js";
 import { canonical, type CanonicalValue } from "../../storage/canonical.js";
 import { encodeToolCall } from "../../wire/tool-call.js";
 import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.js";
+import { companionSender, companionUnconfigured } from "./companion.js";
 
 type FetchFn = typeof fetch;
 
 const TEXT_DECODER = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
 
 /**
- * Well-known env binding for the companion endpoint. Singleton per
- * cluster — see file-header rationale.
+ * Well-known URL var for the companion endpoint, the Cloudflare path's way
+ * to it. Singleton per cluster — see file-header rationale. Under workerd the
+ * `COMPANION` binding is used first (`companion.ts`, ADR-0075 §13).
  */
 const COMPANION_URL_BINDING = "COMPANION_URL";
 
@@ -90,11 +93,11 @@ export class UdsForwardToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<unknown> {
-    const url = (env as unknown as Record<string, string>)[COMPANION_URL_BINDING];
-    if (!url) {
+    const send = companionSender(env, COMPANION_URL_BINDING, this.fetchImpl);
+    if (!send) {
       throw new JsonRpcInvocationError(
         -32603,
-        `manifest: ${COMPANION_URL_BINDING} not configured — cannot route ${this.handlesPrefix || toolName}* calls to UDS socket "${this.spec.socketPath}"`,
+        `manifest: ${companionUnconfigured(COMPANION_URL_BINDING)} — cannot route ${this.handlesPrefix || toolName}* calls to UDS socket "${this.spec.socketPath}"`,
       );
     }
 
@@ -112,7 +115,7 @@ export class UdsForwardToolBackend implements ToolBackend {
 
     let res: Response;
     try {
-      res = await this.fetchImpl(url, {
+      res = await send({
         method:  "POST",
         headers: {
           "Content-Type":            "application/x-capnp; type=ToolCall",

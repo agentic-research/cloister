@@ -541,9 +541,9 @@ export async function createBeadViaRsry(
   // The mcpProxy wire (per ADR-0033 D1): ROSARY_BUNDLE service binding
   // preferred, ROSARY_MCP_URL var fallback (dev). Mirrors mcp-proxy.ts's
   // resolution shape but inlined to avoid the orchestrator depending on
-  // the backend's transport machinery.
-  const envAny = env as unknown as Record<string, unknown>;
-  const binding = envAny["ROSARY_BUNDLE"];
+  // the backend's transport machinery. ROSARY_BUNDLE is the gateway's one
+  // name for its connection to rosary (ADR-0075 §13).
+  const binding = env.ROSARY_BUNDLE;
   const url     = typeof env.ROSARY_MCP_URL === "string" ? env.ROSARY_MCP_URL : "";
 
   const innerReq = {
@@ -560,9 +560,9 @@ export async function createBeadViaRsry(
 
   let res: Response;
   try {
-    if (binding && typeof (binding as Fetcher).fetch === "function") {
+    if (binding && typeof binding.fetch === "function") {
       // Production / workerd-native: ROSARY_BUNDLE service binding.
-      res = await (binding as Fetcher).fetch(
+      res = await binding.fetch(
         new Request("https://internal/mcp", { method: "POST", body, headers }),
       );
     } else if (url.length > 0) {

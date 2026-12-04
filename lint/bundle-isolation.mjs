@@ -73,6 +73,12 @@
 // mediating trust. Inv 5 binds them — every hypervisor-to-hypervisor
 // edge must be in the declared graph.
 //
+// Inv 16 (one name per connection, bound; ADR-0075 §13) binds every
+// Worker, hypervisor-tier included: each env row bound to a connection is
+// a service binding of that name, each binding to an `external` or
+// `network` service is named in cluster.toml, and no external service is
+// bound under two names. Inv 6-16 are described where they are checked.
+//
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
 // Per math-friend ADR-0018 review gap 6: this lint inspects binding
@@ -225,10 +231,14 @@ function evalConfig() {
       "capnp",
       ["eval", "--no-standard-import", "-I", workerdRoot,
        resolve(REPO, "config.capnp"), "config", "-o", "json"],
-      { encoding: "utf8" },
+      // The JSON carries every embedded module's bytes. After a build,
+      // dist/index.js is the real bundle (over 1 MB), and execFileSync's
+      // default 1 MB buffer ended the eval with ENOBUFS and no stderr.
+      { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 },
     );
   } catch (e) {
-    const err = e.stderr?.toString?.() ?? String(e);
+    const stderr = e.stderr?.toString?.() ?? "";
+    const err = stderr !== "" ? stderr : `${e.code ?? ""} ${e.message ?? String(e)}`.trim();
     throw new Error(`capnp eval config.capnp failed:\n${err}`);
   }
   return JSON.parse(raw);
@@ -907,6 +917,160 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
   }
 }
 
+// Inv 16 — one name per connection, bound (ADR-0075 §13).
+//
+// A source reads each of its connections under one name: the env row
+// cluster.toml binds to that connection. Under workerd that name is a service
+// binding on the source's Worker. Until this invariant the env row, the
+// binding and the name the gateway's code reads could each say something
+// else, and nothing compared them. The gateway's connection to rosary was read
+// as ROSARY_BUNDLE and bound as ROSARY_MCP, so under workerd the rosary
+// backend fell back to a loopback URL that the Worker's `internet` service
+// refuses, and rosary's tools never listed.
+//
+// Per Worker mapped to a bundle (workerdServiceName), and for an unmapped
+// Worker with nothing of a bundle's to account for its bindings:
+//   (a) every env row of the bundle bound to a connection is a service
+//       binding of that name on the Worker, to a service config.capnp
+//       declares;
+//   (b) every service binding on the Worker to a service that is not a
+//       Worker (an `external` or `network` service) is named in cluster.toml:
+//       by an env row of the bundle bound to a connection (a peer that is a
+//       bundle), by an input's `serviceBinding` (a peer that is not), or by
+//       the bundle's `holdsCredential` (a binding that reaches credential
+//       material). config.capnp no longer authorizes a binding by itself:
+//       Inv 4's external carve-out let ROSARY_MCP and COMPANION_MCP sit bound
+//       and read by nothing;
+//   (c) no two service bindings on the Worker reach one `external` service.
+//       An external service is one address, so two names for it are two
+//       names for one connection. A `network` service is an egress policy,
+//       not one peer, so (c) does not apply to it.
+// Per cluster:
+//   (d) every input's `serviceBinding` is a service binding to an `external`
+//       service on a Worker in config.capnp, which is what cluster.capnp says
+//       the field names.
+//
+// Names, not addresses: whether a binding's address is the connection
+// target's is not checked here (ADR-0075 §13 says what is).
+
+function serviceNameOf(binding) {
+  return typeof binding.service === "string" ? binding.service : binding.service?.name;
+}
+
+/** What kind of binding a non-service binding is, for a message. */
+function bindingKindOf(binding) {
+  const kinds = ["text", "json", "durableObjectNamespace", "kvNamespace", "wasmModule", "data", "fromEnvironment", "cryptoKey"];
+  return kinds.find((k) => k in binding) ?? "non-service";
+}
+
+function checkInvariant16(workerSvc, bundleName, cluster, services, bindings, violations) {
+  const serviceByName = new Map(services.map((s) => [s.name, s]));
+  const bundle = bundleName ? (cluster.bundles ?? []).find((b) => b.name === bundleName) : null;
+  const connected = bundleName ? connectionBindingNames(bindings, bundleName) : new Set();
+  const inputBindings = new Set((cluster.inputs ?? []).map((i) => i.serviceBinding).filter(Boolean));
+  const credentials = new Set(bundle?.holdsCredential ?? []);
+  const workerBindings = bindingsOf(workerSvc);
+  const where = bundleName
+    ? `Worker "${workerSvc.name}" (bundle "${bundleName}")`
+    : `Worker "${workerSvc.name}"`;
+
+  // (a) every env row bound to a connection is bound, as a service binding.
+  for (const name of [...connected].sort()) {
+    const connection = bindings.find((x) => x.from === bundleName && x.binding === name)?.connection;
+    const b = workerBindings.find((x) => x.name === name);
+    const reads = `"${bundleName}" reads connection "${connection}" as "${name}" (its env row)`;
+    if (!b) {
+      violations.push(
+        `lint-bundle-isolation: ${reads}, and ${where} has no binding of that name, so ` +
+        `under workerd the read finds nothing (Inv 16, ADR-0075 §13). Bind "${name}" in ` +
+        `config.capnp as a service binding to the connection target's address, or, if ` +
+        `the Worker reads the connection under another name, rename the env row to it.`,
+      );
+      continue;
+    }
+    if (!b.service) {
+      violations.push(
+        `lint-bundle-isolation: ${reads}, and ${where} binds "${name}" as a ` +
+        `${bindingKindOf(b)} binding, not a service binding (Inv 16, ADR-0075 §13). ` +
+        `A connection is reached through a service binding to its target's address.`,
+      );
+      continue;
+    }
+    const target = serviceNameOf(b);
+    if (!serviceByName.has(target)) {
+      violations.push(
+        `lint-bundle-isolation: ${reads}, and ${where} binds it to service "${target}", ` +
+        `which config.capnp does not declare (Inv 16, ADR-0075 §13).`,
+      );
+    }
+  }
+
+  // (b) every binding to a service that is not a Worker is named in cluster.toml.
+  for (const b of workerBindings) {
+    if (!b.service) continue;
+    const target = serviceNameOf(b);
+    const svc = serviceByName.get(target);
+    if (!svc || !(svc.external || svc.network)) continue;
+    if (connected.has(b.name) || inputBindings.has(b.name) || credentials.has(b.name)) continue;
+    const owner = bundleName ? `"${bundleName}"` : "a bundle (this Worker is mapped to none)";
+    violations.push(
+      `lint-bundle-isolation: ${where} has service binding "${b.name}" (→ ${svc.external ? "external" : "network"} ` +
+      `service "${target}"), and cluster.toml names it nowhere: no env row of ${owner} bound to a ` +
+      `connection, no input's serviceBinding, no holdsCredential entry (Inv 16, ADR-0075 §13). ` +
+      `Declare the peer: a connection with an env row named "${b.name}" if it is a bundle, an ` +
+      `input with serviceBinding = "${b.name}" if it is not, or list "${b.name}" in holdsCredential ` +
+      `if it reaches credential material. Or remove the binding.`,
+    );
+  }
+
+  // (c) one name per external service.
+  const namesByService = new Map();
+  for (const b of workerBindings) {
+    if (!b.service) continue;
+    const target = serviceNameOf(b);
+    if (!serviceByName.get(target)?.external) continue;
+    namesByService.set(target, [...(namesByService.get(target) ?? []), b.name]);
+  }
+  for (const [target, names] of namesByService) {
+    if (names.length < 2) continue;
+    violations.push(
+      `lint-bundle-isolation: ${where} binds external service "${target}" under ${names.length} ` +
+      `names (${names.join(", ")}). It is one address, so these are names for one connection ` +
+      `(Inv 16, ADR-0075 §13). Keep the name its reader uses and remove the others.`,
+    );
+  }
+}
+
+function checkInvariant16Inputs(cluster, config, violations) {
+  const serviceByName = new Map((config.services ?? []).map((s) => [s.name, s]));
+  for (const input of cluster.inputs ?? []) {
+    const name = input.serviceBinding;
+    if (!name) continue;
+    const bound = workersIn(config).flatMap((w) =>
+      bindingsOf(w).filter((b) => b.name === name).map((b) => ({ worker: w.name, binding: b })),
+    );
+    if (bound.length === 0) {
+      violations.push(
+        `lint-bundle-isolation: input "${input.name}" declares serviceBinding "${name}", and no ` +
+        `Worker in config.capnp binds that name, so under workerd its backend falls back to its ` +
+        `urlBinding through the Worker's own fetch() (Inv 16, ADR-0075 §13). Bind "${name}" as a ` +
+        `service binding to an external service at the input's address.`,
+      );
+      continue;
+    }
+    for (const { worker, binding } of bound) {
+      const target = binding.service ? serviceNameOf(binding) : null;
+      if (target && serviceByName.get(target)?.external) continue;
+      violations.push(
+        `lint-bundle-isolation: input "${input.name}" declares serviceBinding "${name}", and ` +
+        `Worker "${worker}" binds it ${target ? `to service "${target}", which is not an external service` : `as a ${bindingKindOf(binding)} binding`}. ` +
+        `cluster.capnp says the field names a binding to an external server entry ` +
+        `(Inv 16, ADR-0075 §13).`,
+      );
+    }
+  }
+}
+
 // ── Run ──────────────────────────────────────────────────────────────────
 
 let cluster, config;
@@ -1482,7 +1646,9 @@ for (const wsvc of workersIn(config)) {
   checkInvariant4(wsvc, tier, bundleName, cluster, services, bindings, violations);
   checkInvariant5(wsvc, tier, bundleName, cluster, services, serviceToBundle, bindings, violations);
   checkInvariant12(wsvc, bundleName, config, violations);
+  checkInvariant16(wsvc, bundleName, cluster, services, bindings, violations);
 }
+checkInvariant16Inputs(cluster, config, violations);
 
 if (warnings.length) {
   for (const w of warnings) console.error(`  ⚠ ${w}`);
@@ -1521,4 +1687,8 @@ const doBindingCount = workersIn(config).reduce(
   0,
 );
 console.log(`  ${doBindingCount} durableObjectNamespace binding(s) checked for Inv 12 (cloister-f9d473)`);
-console.log(`  invariants 1–13 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + ADR-0038 image derivation + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared)`);
+const workerBundles = new Set(workersIn(config).map((w) => serviceToBundle[w.name]).filter(Boolean));
+const workerConnectionCount = bindings.filter((x) => workerBundles.has(x.from)).length;
+const inputServiceBindingCount = (cluster.inputs ?? []).filter((i) => i.serviceBinding).length;
+console.log(`  ${workerConnectionCount} connection name(s) on a Worker and ${inputServiceBindingCount} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13)`);
+console.log(`  violation-level invariants 1–9, 11–13, 15 and 16 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, bound)`);

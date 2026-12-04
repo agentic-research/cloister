@@ -52,7 +52,7 @@ const CLUSTER = {
       name: "cloister-router",
       workerdServiceName: "cloister",
       kind: { external: { env: [
-        { name: "MACHE_BUNDLE", connection: "mache-bundle" },
+        { name: "MACHE_MCP", connection: "mache-bundle" },
         { name: "ROSARY_BUNDLE", connection: "rosary-bundle" },
       ] } },
     },
@@ -138,7 +138,7 @@ test("the three finding kinds: evidenced, unknown, undeclared", () => {
   const report = buildReport(importFacts(fixture()), CLUSTER);
   const kinds = report.findings.map((f) => f.kind);
   assert.deepEqual(kinds, ["evidenced", "unknown", "undeclared"]);
-  assert.equal(report.findings[0].wire.binding, "MACHE_BUNDLE");
+  assert.equal(report.findings[0].wire.binding, "MACHE_MCP");
   assert.match(report.findings[1].reason, /no binding named ROSARY_BUNDLE/);
   assert.deepEqual(report.findings[2], {
     kind: "undeclared", from: "cloister-router", binding: { name: "BILLING", type: "service", target: "billing" },
@@ -154,7 +154,7 @@ test("a report never changes the declared graph, and an undeclared binding adds 
   assert.deepEqual(cluster, CLUSTER);
   // One per env row bound to a connection, per target: what CLUSTER declares.
   assert.deepEqual(report.declared, [
-    { from: "cloister-router", to: "mache", binding: "MACHE_BUNDLE" },
+    { from: "cloister-router", to: "mache", binding: "MACHE_MCP" },
     { from: "cloister-router", to: "rosary", binding: "ROSARY_BUNDLE" },
   ]);
   assert.ok(!report.declared.some((d) => d.binding === "BILLING"));
@@ -341,7 +341,7 @@ test("a wrangler.toml's bindings are read, and its vars never reach a fact or th
   assert.equal(fact.source, "wrangler");
   assert.equal(fact.name, "cloister");
   assert.deepEqual(fact.attrs.bindings.map((b) => [b.name, b.type]), [
-    ["MACHE_BUNDLE", "service"], ["BILLING", "service"], ["SESSIONS", "kv_namespace"], ["LEDGER", "d1"],
+    ["MACHE_MCP", "service"], ["BILLING", "service"], ["SESSIONS", "kv_namespace"], ["LEDGER", "d1"],
   ]);
   const report = buildReport({ facts: [fact], skipped: {} }, CLUSTER);
   const seen = [...strings(fact), ...strings(report), renderReport(report)].join("\n");
@@ -474,7 +474,7 @@ test("report: a binding whose env row is bound to a connection with no target in
   assert.deepEqual(report.declared, []);
   assert.deepEqual(report.findings.filter((f) => f.kind === "undeclared"), [
     {
-      kind: "undeclared", from: "cloister-router", binding: { name: "MACHE_BUNDLE", type: "service", target: "mache" },
+      kind: "undeclared", from: "cloister-router", binding: { name: "MACHE_MCP", type: "service", target: "mache" },
       reason: 'binds it to connection "mache-bundle", which has no target in env "staging"',
     },
     {
@@ -484,7 +484,7 @@ test("report: a binding whose env row is bound to a connection with no target in
   ]);
   assert.match(
     renderReport(report),
-    / {2}undeclared {2}cloister-router binds MACHE_BUNDLE \(service → mache\), and cluster\.toml binds it to connection "mache-bundle", which has no target in env "staging"\n/,
+    / {2}undeclared {2}cloister-router binds MACHE_MCP \(service → mache\), and cluster\.toml binds it to connection "mache-bundle", which has no target in env "staging"\n/,
   );
 });
 

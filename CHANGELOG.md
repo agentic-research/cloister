@@ -8,6 +8,28 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — the gateway reads each connection by one name, and it is bound (ADR-0075 §13)
+
+- Under workerd, rosary's tools were never listed. `cluster.toml` and the
+  Worker read the rosary connection as `ROSARY_BUNDLE`, `config.capnp` bound
+  it as `ROSARY_MCP`, and the backend's fallback, a `fetch()` of
+  `ROSARY_MCP_URL`, is refused by the Worker's `internet` service. The
+  binding is now `ROSARY_BUNDLE`.
+- The mache env row is `MACHE_MCP`, the name the Worker reads, in
+  `cluster.toml`, three recipes and their compose files. The companion's
+  binding is `COMPANION`, which `udsForward` and `leylineNet` now dial when
+  the Worker has it, before the URL. `ROSARY_MCP` and `COMPANION_MCP` are
+  gone, and `KEK_HELPER` is listed in `cloister-router`'s `holdsCredential`.
+- Inv 16 (`lint:bundle-isolation`): an env row bound to a connection is a
+  service binding of that name on its bundle's Worker; every binding to an
+  external or network service is named in `cluster.toml`; an external
+  service is bound under one name; an input's `serviceBinding` is bound to
+  an external service. It holds the hypervisor tier too, and narrows Inv 4's
+  external carve-out.
+- The rail's `capnp eval` of `config.capnp` reads up to 64 MiB. With a built
+  `dist/index.js` the evaluated config passed the 1 MiB default, and the
+  rail failed with an empty message.
+
 ### 2026-12 — every `[[wires]]` row is written as a connection (ADR-0075 §12)
 
 - The parser refuses `[[wires]]` and prints what to write in its place: an env
