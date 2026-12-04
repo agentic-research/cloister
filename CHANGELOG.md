@@ -8,6 +8,57 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — the gateway's connections are generated from `cluster.toml`, and the placement gives each address (ADR-0075 §14, ADR-0070 §4)
+
+- `config.capnp` declares no binding to a connection. It marks where they go,
+  and `gen/emit-workerd-config.mjs` writes them into `dist/config.capnp`, the
+  config the image ships. Each env row of a Worker's bundle bound to a
+  connection becomes a service binding of the row's name. It targets the
+  target's Worker when that runs in the same workerd, and otherwise an
+  external service of the row's name. A gateway built from a cluster binds
+  that cluster's connections, so `multi-tenant-smoke`'s `T_ALICE` and `T_BOB`
+  are bound in a gateway built from it.
+- A row a binding cannot carry is refused by name: one bound to no
+  connection, one with a `path` or a `secret`, a connection that speaks
+  something other than HTTP/1.1, a name that is not an identifier or is read
+  twice on one Worker, and a connection that targets a Worker and another
+  bundle.
+- The image writes no address of its own. Every external service in its
+  config is at `127.0.0.1:0`, where nothing can listen, and the placement
+  gives the address on workerd's command line,
+  `--external-addr=<name>=<address>`. compose writes one flag per connection
+  from the edge: `unix:<path>` for a socket port, `127.0.0.1:<port>` for a
+  target in the gateway's network namespace, `<bundle>:<port>` otherwise.
+  Before, the image dialed fixed loopback ports wherever it ran, and the
+  variables compose set for the gateway's connections were read by nothing.
+  A bundle whose connections compose gives this way declares its image's
+  command in `args`, since compose's `command:` replaces it.
+- `task serve:local` runs `dev/serve-local.mjs`, which gives each external
+  service the address its peer listens at on this host.
+  `task serve:local -- --external-addr=NAME=ADDR` moves one for a run. A test
+  holds its names to the emitted config's, both ways. Two more run the pinned
+  workerd on an emitted config: one against peers on a unix socket and on a
+  loopback port, and one with a flag naming no service, which stops it.
+- Under workerd, `NOTME` is an external service reached over HTTP. It was
+  bound to a `network` service, through which an identity route's fetch
+  failed with HTTP 500.
+- `config.capnp` declares the Cloudflare path's URL vars (`MACHE_MCP_URL`,
+  `ROSARY_MCP_URL`, `LLO_MCP_URL`, `COMPANION_URL`) empty. They held host
+  URLs, which the image carried. A backend used one only when its binding
+  was absent, through `internet`, which refuses a private address.
+  `/health` reports rosary as `service-binding` when `ROSARY_BUNDLE` is
+  bound.
+- Inv 16 reads `config.capnp` with the generated bindings written in. (a)
+  refuses a connection's name declared by hand, and (e) holds every external
+  service's address to `127.0.0.1:0` and refuses an http(s) URL in a text
+  binding. The rails and tests evaluate a workerd
+  config through one helper, `lint/lib/workerd-config.mjs`, against the schema
+  of the workerd this repository depends on. The rail used to take the first
+  `workerd@*` in pnpm's store, which can be an older one.
+- `lint:binding-parity` counts the generated bindings on the workerd path.
+  The compose reach test is retired: compose gives a loopback address only to
+  a target that joins the gateway's network namespace.
+
 ### 2026-12 — the gateway reads each connection by one name, and it is bound (ADR-0075 §13)
 
 - Under workerd, rosary's tools were never listed. `cluster.toml` and the

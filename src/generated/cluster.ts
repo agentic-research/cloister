@@ -60,7 +60,11 @@ export const cluster: Cluster = {
           "image": "cloister:0.1.0",
           "ipcSocket": "/run/cloister-uds/router.sock",
           "httpPort": 8787,
-          "args": [],
+          "args": [
+            "serve",
+            "--experimental",
+            "/usr/share/cloister/dist/config.capnp"
+          ],
           "env": [
             {
               "name": "MACHE_MCP",

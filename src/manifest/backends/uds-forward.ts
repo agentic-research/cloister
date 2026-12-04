@@ -1,12 +1,16 @@
 /**
  * UDS-forwarding ToolBackend.
  *
- * Workerd Workers cannot dial Unix-domain sockets directly — the runtime
- * exposes HTTP fetch, service bindings, DO RPC, and outbound TCP via
- * `connect()`, but not `AF_UNIX`. Per ADR-0005 (and its 2026-04-30
- * amendment), the **cloister-companion** sidecar is the IPC seam: cloister
- * POSTs a capnp ToolCall over loopback HTTP to companion, and companion —
- * a Rust process with full kernel access — opens the actual UDS,
+ * Reaches the Unix-domain socket a request names. A Worker's JavaScript
+ * cannot dial one directly — the runtime exposes HTTP fetch, service
+ * bindings, DO RPC, and outbound TCP via `connect()`, but not `AF_UNIX`.
+ * workerd itself dials a socket its config fixes, through an external
+ * service whose address is `unix:<path>`; that is how the gateway reaches
+ * the sockets its connections name (ADR-0075 §14), and such a binding
+ * reaches that one socket. For a path chosen per request, per ADR-0005 (and
+ * its 2026-04-30 amendment), the **cloister-companion** sidecar is the IPC
+ * seam: cloister POSTs a capnp ToolCall over HTTP to companion, and
+ * companion — a process with full kernel access — opens the actual UDS,
  * proxies the bytes, and returns the capnp ToolResult.
  *
  * Wire pattern mirrors `LeylineNetToolBackend` exactly:

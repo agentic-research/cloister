@@ -25,7 +25,10 @@ cloister supports Unix Domain Sockets at the **backend** layer but not at
 the **input** layer. The asymmetry is concrete:
 
 - `udsForward` is a backend kind (`src/manifest/types.ts:297`). workerd/V8
-  cannot dial `AF_UNIX`, so cloister POSTs a capnp `ToolCall` over loopback
+  cannot dial `AF_UNIX` (*Corrected 2026-12-04 ([ADR-0075 §14](0075-one-graph.md)): workerd dials a unix socket through an
+  external service whose address is `unix:<path>`, which is how the gateway
+  reaches a socket its connections name. `udsForward` reaches the socket a
+  request names.*), so cloister POSTs a capnp `ToolCall` over loopback
   HTTP to **cloister-companion** with `X-Cloister-Transport: uds` +
   `X-Cloister-Socket-Path`, and companion — a Rust process with kernel
   access — performs the `connect(AF_UNIX, socketPath)`

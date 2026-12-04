@@ -202,9 +202,10 @@ describe("the generated cluster.ts (consumer manifest)", () => {
   // The companion dials rosary's unix socket. That dial is an edge, so it is a
   // connection, and the connection is what mounts rosary's socket directory
   // into the companion's container (ADR-0075 §5, §11). Every other edge
-  // originates at the gateway. (workerd can dial a unix socket as well,
-  // through an external service whose address is `unix:<path>`; ADR-0075 §13
-  // records it.)
+  // originates at the gateway. (workerd dials a unix socket as well, through
+  // an external service whose address is `unix:<path>`: the gateway reaches
+  // rosary and the companion that way, at the addresses compose gives it,
+  // ADR-0075 §14.)
   it("every connection originates at cloister-router, except the companion's dial of rosary", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.js");
     const edges = edgesOf(real).map(e => `${e.from} → ${e.to} as ${e.as}`).sort();

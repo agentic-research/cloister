@@ -48,11 +48,16 @@ stateless per request; no `Mcp-Session-Id` lifecycle.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `ROSARY_BUNDLE` | service binding | [`config.capnp`](../../config.capnp) binds it to the external service `rosary-mcp` (`127.0.0.1:8383`). [`cluster.toml`](../../cluster.toml) names it: the gateway's env row, bound to connection `rosary-bundle` | The workerd path. Under compose rosary serves `/run/cloister-uds/rosary/rosary.sock`, not that address, and the binding is not yet lowered from the connection ([ADR-0075 §13](../adr/0075-one-graph.md)) |
+| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the image ships: a binding to an external service of that name. The placement gives its address: compose `unix:/run/cloister-uds/rosary/rosary.sock`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14](../adr/0075-one-graph.md)) | The workerd path |
 | `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Local-dev fallback for `wrangler dev` (no compose, no UDS forwarder) |
 
-Per [CLAUDE.md](../../CLAUDE.md): "config.capnp wins locally
-(workerd-native shape); wrangler.toml's URL vars win on CF prod."
+When a backend has both, the binding wins over the URL var
+([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
+workerd the binding is generated from `cluster.toml` and `config.capnp`
+declares the URL var empty, since an address in the image is refused
+(Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
+there is no `external` service to bind, and the URL var in
+`wrangler.toml` is the path.
 
 No vault slice today. Phase 1 of ADR-0033 ships unauthenticated on
 the wire — rosary's UDS is filesystem-ACL'd inside the cluster, same

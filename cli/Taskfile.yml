@@ -205,6 +205,10 @@ tasks:
       - cluster.lock.toml
       - cloister.capnp
       - manifest/**/*.capnp
+      # The gateway's workerd config, which the emitter and serve:local tests
+      # build from, and the image's command, which every gateway's args restate.
+      - config.capnp
+      - apko.yaml
 
   init:
     desc: "Scaffold a starter cluster from a recipe (cloister-ca1dab). Usage: task init -- --recipe <name> --out <dir> [--port N]. Without args, prints --help."

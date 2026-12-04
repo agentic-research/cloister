@@ -43,6 +43,7 @@ import { ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs"
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
 import { STRENGTHS, envSource, tenantInstances } from "./connections.mjs";
+import { workerConnections } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
@@ -436,9 +437,27 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
     lines.push(`      - "cloister.dispatch-match=${tenant.matchValue}"`);
   }
 
+  // A bundle that is a Worker reads its connections as service bindings, not
+  // variables (ADR-0075 §14). Compose gives the address of each one outside
+  // the workerd on workerd's command line, after the bundle's command; one to
+  // a Worker in the same workerd needs none.
+  const bound = workerConnections(cluster).filter((r) => r.bundle === b.name);
+  const flags = [];
+  for (const r of bound.filter((x) => x.external)) {
+    const edge = connectionEdgeOf(b.name, r.connection, netPlan);
+    if (!edge) throw new Error(`emit-compose: bundle "${b.name}" reads connection "${r.connection}" as "${r.name}", which has no target for env "${netPlan.env}"`);
+    flags.push(`--external-addr=${r.name}=${edge.kind === "socket" ? `unix:${edge.path}` : edge.hostPort}`);
+  }
+  if (flags.length > 0 && ext.args.length === 0) {
+    throw new Error(
+      `emit-compose: bundle "${b.name}" is the Worker "${b.workerdServiceName}", and compose gives its connections' addresses ` +
+        `on workerd's command line. compose's command replaces the image's, so declare the image's command in its args ` +
+        `(for the gateway's image: serve --experimental /usr/share/cloister/dist/config.capnp) (ADR-0075 §14)`,
+    );
+  }
   if (ext.args.length > 0) {
     lines.push(`    command:`);
-    for (const a of ext.args) lines.push(`      - ${JSON.stringify(a)}`);
+    for (const a of [...ext.args, ...flags]) lines.push(`      - ${JSON.stringify(a)}`);
   }
 
   // A container is on the networks of its own connections and no others.
@@ -522,7 +541,10 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
     const ownSocket = bindPath(serviceName, udsPlan);
     if (ownSocket) envVars.push(`TENANT_SOCKET=${ownSocket}`);
   }
+  const boundNames = new Set(bound.map((r) => r.name));
   for (const e of ext.env) {
+    // Bound on the Worker, with its address on the command line above.
+    if (boundNames.has(e.name)) continue;
     const source = envSource(e);
     const where = `emit-compose: bundle "${b.name}" env "${e.name}"`;
     if (source === "secret") {

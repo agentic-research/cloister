@@ -69,11 +69,13 @@
 //
 // LOCAL DEV REACHES THIS. `task dev` + `wrangler dev` in ../notme/worker/ is
 // enough — the dev registry wires `notme-bot#JwtSigner`. Only `task
-// serve:local` (raw workerd) cannot, since config.capnp declares notme-bot as
-// a network service. Two further things gate a working local token, and both
-// are config rather than code: `actor.fingerprint` must be non-empty (an empty
-// one disables the whole identity bridge, so all five paths 404 before signing
-// is reached), and notme's `DELEGATED_JWT_ISSUERS` must list cloister's issuer.
+// serve:local` (raw workerd) cannot: there notme is an external service the
+// gateway reaches over HTTP (ADR-0075 §14), and an RPC entrypoint binds only
+// to a Worker in the same process. Two further things gate a working local
+// token, and both are config rather than code: `actor.fingerprint` must be
+// non-empty (an empty one disables the whole identity bridge, so all five
+// paths 404 before signing is reached), and notme's `DELEGATED_JWT_ISSUERS`
+// must list cloister's issuer.
 //
 // WHICH KEY JWKS PUBLISHES. With `NOTME_JWT` bound, /.well-known/jwks.json
 // asks notme for the delegated key (`JwtSigner.issuerPublicKey(issuer)`) and
@@ -521,8 +523,9 @@ export async function fetchJwtSignature(
   params: { issuer: string; headerB64: string; payloadB64: string },
 ): Promise<string | null> {
   const signer = env.NOTME_JWT;
-  // Absent binding is the `task serve:local` case, not an error: notme-bot is a
-  // NETWORK service under raw workerd and an RPC entrypoint cannot bind to one.
+  // Absent binding is the `task serve:local` case, not an error: under raw
+  // workerd notme is an external service, outside the gateway's process, and
+  // an RPC entrypoint binds only to a Worker in the same process.
   // Returning null yields the same 503 the caller already produced.
   if (!signer || typeof signer.signJwt !== "function") {
     logEvent("warn", {

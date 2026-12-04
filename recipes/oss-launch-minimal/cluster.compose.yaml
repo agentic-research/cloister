@@ -24,6 +24,11 @@ services:
       - "cloister.bundle=cloister-router"
       - "cloister.tier=hypervisor"
       - "cloister.description=cloister:0.1.0 — Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
+    command:
+      - "serve"
+      - "--experimental"
+      - "/usr/share/cloister/dist/config.capnp"
+      - "--external-addr=MACHE_MCP=127.0.0.1:7532"
     networks:
       - solo-cloister-router
     ports:
@@ -31,8 +36,6 @@ services:
     volumes:
       - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data/do
-    environment:
-      - "MACHE_MCP=http://127.0.0.1:7532"
 
   mache:
     image: mache:0.8.0

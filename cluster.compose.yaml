@@ -24,6 +24,14 @@ services:
       - "cloister.tier=hypervisor"
       - "cloister.description=cloister:0.1.0 — Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
       - "cloister.colocated-inputs=llo,notme,canonical-hours"
+    command:
+      - "serve"
+      - "--experimental"
+      - "/usr/share/cloister/dist/config.capnp"
+      - "--external-addr=MACHE_MCP=127.0.0.1:7532"
+      - "--external-addr=ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock"
+      - "--external-addr=NOTME=notme-identity:8788"
+      - "--external-addr=COMPANION=unix:/run/cloister-uds/companion.sock"
     networks:
       - edge-cloister-router-notme-identity
     ports:
@@ -32,11 +40,6 @@ services:
       - uds-run-cloister-uds:/run/cloister-uds
       - uds-run-cloister-uds-rosary:/run/cloister-uds/rosary
       - cloister-do:/data/do
-    environment:
-      - "MACHE_MCP=http://127.0.0.1:7532"
-      - "ROSARY_BUNDLE=/run/cloister-uds/rosary/rosary.sock"
-      - "NOTME=http://notme-identity:8788"
-      - "COMPANION=/run/cloister-uds/companion.sock"
 
   notme-identity:
     image: ghcr.io/agentic-research/notme@sha256:56fd69dd51e5f4269f11cd541245e061ca54acd3f6f8ea52b12155b7f421b95b

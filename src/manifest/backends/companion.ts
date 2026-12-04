@@ -4,8 +4,9 @@
  *
  * One name per connection (ADR-0075 §13). The gateway reads its connection to
  * the companion as `COMPANION`, the env row cluster.toml binds to that
- * connection on cloister-router, and config.capnp binds the same name as a
- * service binding. workerd dials a service binding's address itself, so the
+ * connection on cloister-router, and the config the image ships binds the
+ * same name as a service binding, generated from that connection (ADR-0075
+ * §14). workerd dials a service binding's address itself, so the
  * request is not subject to the Worker's `globalOutbound`. The Worker's own
  * `fetch()` is: config.capnp gives it `internet`, which allows public
  * addresses only, so a loopback URL is refused there
@@ -25,9 +26,9 @@ export const COMPANION_BINDING = "COMPANION";
 
 /**
  * The URL a request through the binding is dressed in. workerd routes it by
- * the binding, not the host; the path is the one every declared companion URL
- * ends in (`COMPANION_URL` in config.capnp and wrangler.toml), so the companion
- * sees the same request line on both paths.
+ * the binding, not the host; the path is the one a declared companion URL
+ * ends in (`COMPANION_URL` in wrangler.toml), so the companion sees the same
+ * request line on both paths.
  */
 const BINDING_REQUEST_URL = "http://companion/mcp";
 

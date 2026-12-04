@@ -8,14 +8,18 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { resolveTenancy, emitCompose } from "../../lib/cluster/emit-compose.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 // ── Test fixtures ────────────────────────────────────────────────────────
+
+/** The gateway image's command (apko.yaml's `cmd`), which a gateway declares in `args`. */
+const GATEWAY_ARGS = ["serve", "--experimental", "/usr/share/cloister/dist/config.capnp"];
 
 /**
  * Minimal cluster shape — one external bundle, no inputs. Lets each
@@ -254,6 +258,7 @@ function socketCluster(sockets, edges) {
   c.bundles = Object.entries(sockets).map(([name, ipcSocket]) => ({
     ...router,
     name,
+    workerdServiceName: "",
     ports: [],
     kind: { external: { ...router.kind.external, ipcSocket, httpPort: 0, env: [] } },
   }));
@@ -477,7 +482,7 @@ function perTenantCluster(tenants) {
         perTenant: false,
         kind: {
           external: {
-            image: "cloister:0.1", ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: [],
+            image: "cloister:0.1", ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: GATEWAY_ARGS,
             env: bindings.map((binding) => ({ name: binding, value: "", connection: connectionOf(binding), path: "", secret: "", secretKey: "" })),
           },
         },
@@ -603,13 +608,13 @@ test("emitCompose: a binding several tenants share names no one tenant, and its 
 
 // ── cedcf3 Phase 3: per-tenant socket fanout + connection env rewriting ──
 
-test("emitCompose: per-tenant binding shape → router env rewritten with per-tenant socket", () => {
+test("emitCompose: per-tenant binding shape → the gateway's address flag names the tenant's socket", () => {
   // Operator declares one connection + one dispatch row per tenant, using
   // distinct bindings (T_APP_ALICE, T_APP_BOB). The one env row bound to
   // each connection is the binding of exactly one dispatch row, so the
-  // source-side env emit derives a per-tenant socket:
+  // gateway's address for it is a per-tenant socket:
   // /run/cloister-uds/tenant.sock → /run/cloister-uds/alice/tenant.sock
-  // (and bob/tenant.sock).
+  // (and bob/tenant.sock), given on workerd's command line (ADR-0075 §14).
   const cluster = perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
     { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP_BOB" },
@@ -618,10 +623,11 @@ test("emitCompose: per-tenant binding shape → router env rewritten with per-te
   const routerIdx = yaml.indexOf("cloister-router:");
   const firstTenantIdx = yaml.indexOf("\n  tenant-app-", routerIdx);
   const routerBlock = yaml.slice(routerIdx, firstTenantIdx);
-  assert.ok(routerBlock.includes('"T_APP_ALICE=/run/cloister-uds/alice/tenant.sock"'),
+  assert.ok(routerBlock.includes('"--external-addr=T_APP_ALICE=unix:/run/cloister-uds/alice/tenant.sock"'),
     `T_APP_ALICE should resolve to alice's socket:\n${routerBlock}`);
-  assert.ok(routerBlock.includes('"T_APP_BOB=/run/cloister-uds/bob/tenant.sock"'),
+  assert.ok(routerBlock.includes('"--external-addr=T_APP_BOB=unix:/run/cloister-uds/bob/tenant.sock"'),
     `T_APP_BOB should resolve to bob's socket:\n${routerBlock}`);
+  assert.doesNotMatch(routerBlock, /    environment:/, "the gateway's connections are bindings, not variables");
 });
 
 test("emitCompose: per-tenant container gets TENANT_SOCKET env matching the derived path", () => {
@@ -683,8 +689,8 @@ test("emitCompose: a tenant's socket keeps the bundle's file name, whatever that
   app.kind.external.ipcSocket = "/run/cloister-uds/bare";
   app.ports[0].socket = "/run/cloister-uds/bare";
   const yaml = emitCompose(cluster);
-  assert.ok(yaml.includes('"T_APP_ALICE=/run/cloister-uds/alice/bare"'), yaml);
-  assert.ok(yaml.includes('"TENANT_SOCKET=/run/cloister-uds/alice/bare"'), "TENANT_SOCKET is the path the router is handed");
+  assert.ok(yaml.includes('"--external-addr=T_APP_ALICE=unix:/run/cloister-uds/alice/bare"'), yaml);
+  assert.ok(yaml.includes('"TENANT_SOCKET=/run/cloister-uds/alice/bare"'), "TENANT_SOCKET is the path the gateway's flag names");
 });
 
 test("emitCompose: each tenant's instance mounts its own socket directory and no other tenant's", () => {
@@ -840,6 +846,7 @@ function httpCluster(bundles, edges) {
   c.bundles = Object.entries(bundles).map(([name, httpPort]) => ({
     ...router,
     name,
+    workerdServiceName: "",
     kind: { external: { ...router.kind.external, ipcSocket: "", httpPort, env: [] } },
   }));
   const byName = new Map(c.bundles.map((b) => [b.name, b]));
@@ -923,6 +930,71 @@ test("emitCompose: the bundle in the gateway's namespace has no networks of its 
   assert.doesNotMatch(serviceBlock(yaml, "mache"), /    networks:|    ports:/);
   assert.match(serviceBlock(yaml, "cloister-router"), /"MACHE_URL=http:\/\/127\.0\.0\.1:7532"/);
   assert.deepEqual(networksOf(yaml, "cloister-router"), ["solo-cloister-router"]);
+});
+
+// ── emitCompose: the gateway's connections are workerd's flags (ADR-0075 §14) ──
+
+/** `cluster` with bundle `name` made the gateway: the Worker "cloister", running the image's command. */
+const asGateway = (cluster, name, args = GATEWAY_ARGS) => {
+  const b = cluster.bundles.find((x) => x.name === name);
+  b.workerdServiceName = "cloister";
+  b.kind.external.args = args;
+  return cluster;
+};
+const commandOf = (yaml, service) => [...(/^    command:\n((?:      - .*\n)*)/m.exec(serviceBlock(yaml, service))?.[1] ?? "").matchAll(/^      - (.*)$/gm)].map((m) => JSON.parse(m[1]));
+
+test("emitCompose: the gateway's connection to a network peer is an address flag after its command, not a variable", () => {
+  const yaml = emitCompose(asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw"));
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080"]);
+  assert.doesNotMatch(serviceBlock(yaml, "gw"), /WEB_URL=http|    environment:/);
+  assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-web"], "the flag names the peer on the network the connection is");
+});
+
+test("emitCompose: the gateway's connection to a socket is a unix: address", () => {
+  const yaml = emitCompose(asGateway(socketCluster({ gw: "/run/s/gw/gw.sock", target: "/run/s/target/t.sock" }, [["gw", "target"]]), "gw"));
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=TARGET_SOCK=unix:/run/s/target/t.sock"]);
+  assert.deepEqual(mountsOf(yaml, "gw"), ["uds-run-s-gw:/run/s/gw", "uds-run-s-target:/run/s/target"]);
+});
+
+test("emitCompose: a peer inside the gateway's namespace is given at loopback", () => {
+  const yaml = emitCompose(asGateway(httpCluster({ "cloister-router": 8787, mache: 7532 }, [["cloister-router", "mache"]]), "cloister-router"));
+  assert.deepEqual(commandOf(yaml, "cloister-router"), [...GATEWAY_ARGS, "--external-addr=MACHE_URL=127.0.0.1:7532"]);
+});
+
+test("emitCompose: a peer that runs inside the gateway's workerd needs no address", () => {
+  const cluster = asGateway(httpCluster({ gw: 8787, web: 8080, inner: 9000 }, [["gw", "web"], ["gw", "inner"]]), "gw");
+  cluster.bundles.find((b) => b.name === "inner").workerdServiceName = "inner";
+  const yaml = emitCompose(cluster);
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080"]);
+  assert.doesNotMatch(serviceBlock(yaml, "gw"), /INNER_URL/);
+});
+
+test("emitCompose: a gateway with connections and no command is refused: compose's command replaces the image's", () => {
+  assert.throws(
+    () => emitCompose(asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw", [])),
+    /emit-compose: bundle "gw" is the Worker "cloister", and compose gives its connections' addresses on workerd's command line\. compose's command replaces the image's, so declare the image's command in its args/,
+  );
+  // With no connection there is nothing to give, and the image's own command runs.
+  assert.deepEqual(commandOf(emitCompose(asGateway(httpCluster({ gw: 8787 }, []), "gw", [])), "gw"), []);
+});
+
+test("emitCompose: each gateway declares its image's command, in every cluster this repository ships", async () => {
+  // compose writes the gateway's command, so the command a cluster declares
+  // is the one its gateway runs. It must be the image's own (apko.yaml), or
+  // the address flags follow a command the image does not run.
+  const { parse } = await import("yaml");
+  const cmd = parse(readFileSync(resolve(ROOT, "apko.yaml"), "utf8")).cmd;
+  assert.equal(typeof cmd, "string");
+  const files = ["cluster.toml", ...readdirSync(resolve(ROOT, "recipes")).map((r) => `recipes/${r}/cluster.toml`).filter((f) => existsSync(resolve(ROOT, f)))];
+  let gateways = 0;
+  for (const file of files) {
+    const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, file), "utf8"));
+    for (const b of cluster.bundles.filter((x) => x.workerdServiceName)) {
+      gateways++;
+      assert.equal(b.kind.external.args.join(" "), cmd, `${file}: bundle "${b.name}" runs "${b.kind.external.args.join(" ")}", and the image's command is "${cmd}"`);
+    }
+  }
+  assert.ok(gateways >= 5, `found ${gateways} gateways across ${files.join(", ")}`);
 });
 
 // ── emitCompose: compose is a placement (ADR-0070 §2 amendment) ──────────

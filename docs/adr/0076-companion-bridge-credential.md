@@ -25,6 +25,12 @@ start with a cloister directory.
 
 ## Context
 
+*Corrected 2026-12-04 ([ADR-0075 §14](0075-one-graph.md)): workerd dials a unix socket through an external service whose
+address is `unix:<path>`, and the gateway now reaches each socket its
+connections name that way, without the companion. The companion still reaches
+the socket a request names, and holds the bridge certificate. The paragraph
+below is as decided.*
+
 The gateway is workerd, and workerd cannot open a Unix socket. Every backend
 the gateway reaches over a socket is reached through the **companion**: the
 `notme-proxy` bundle, which takes a plain HTTP request carrying
@@ -113,6 +119,11 @@ The two jobs are separable, and only one of them needs a credential.
    started with `--listen 127.0.0.1:8385`. The compose-reach rail
    (`lint/test/compose-reach.test.mjs`) is extended to bundles reached at a
    loopback address by argument, not only by `httpPort`, so this cannot drift.
+   *Corrected 2026-12-04 ([ADR-0075 §14](0075-one-graph.md)): that rail is
+   retired. The gateway's image writes no address, and compose gives
+   `127.0.0.1` only for a target that joins the gateway's network namespace.
+   The gateway's `companion` connection targets the companion's socket port
+   (`/run/cloister-uds/companion.sock`), and compose gives that address.*
 
 That makes every socket backend reachable under compose with no credential in
 the cluster at all, which is also the simplest onboarding.

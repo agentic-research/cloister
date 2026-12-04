@@ -7,6 +7,12 @@
 // tmpdir, runs the script with various CLOISTER_DO_PATH values,
 // asserts the emitted dist/config.capnp carries the expected path.
 //
+// And the connection bindings (ADR-0075 §14): the script writes each of the
+// gateway's connections, from cluster.toml, at config.capnp's markers. Run
+// on this repository's own config.capnp, the emitted config evaluates to the
+// config the rails read (withConnectionBindings), so the text the image ships
+// and the model Inv 16 checks cannot disagree.
+//
 // Lives in a node:test directory for the same reason as
 // lint-bundle-isolation.test.mjs — vitest pool-workers can't spawn
 // the script (no node:child_process), so we use the plain node test
@@ -15,13 +21,18 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 
+import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { withConnectionBindings } from "../../cli/lib/cluster/workerd-bindings.mjs";
+import { evalWorkerdConfig } from "../../lint/lib/workerd-config.mjs";
+
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SCRIPT = join(HERE, "..", "emit-workerd-config.mjs");
+const REPO = join(HERE, "..", "..");
 
 // Minimal config.capnp template carrying every shape the script
 // touches: a modules array (one entry, just to satisfy the locator
@@ -33,7 +44,9 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "worker",
       esModule = embed "dist/index.js" ),
   ],
-  bindings = [],
+  bindings = [
+    # @cloister:connection-bindings cloister-worker
+  ],
 );
 
 const config :Workerd.Config = (
@@ -41,6 +54,7 @@ const config :Workerd.Config = (
     ( name = "cloister-worker",
       worker = cloisterWorker,
     ),
+    # @cloister:connection-services
     ( name = "do-storage",
       disk = (
         path = "/data/do",
@@ -51,9 +65,60 @@ const config :Workerd.Config = (
 );
 `;
 
+// The gateway (Worker "cloister-worker") reads one connection, as PEER.
+const STUB_CLUSTER = `[metadata]
+name = "emit-workerd-config-test"
+version = "0.1.0"
+
+[[bundles]]
+description = "gateway"
+hypervisorRationale = "test gateway"
+kind = "external"
+name = "gateway"
+tier = "hypervisor"
+workerdServiceName = "cloister-worker"
+
+[bundles.external]
+args = [ "serve" ]
+image = "cloister:test"
+
+[[bundles.external.env]]
+name = "PEER"
+connection = "peer"
+
+[[bundles]]
+description = "peer"
+kind = "external"
+name = "peer"
+tier = "cluster"
+
+[bundles.external]
+image = "peer:test"
+
+[[bundles.ports]]
+name = "http"
+port = 9000
+appProtocol = "art.http"
+expose = "cluster"
+
+[[connections]]
+from = "gateway"
+name = "peer"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "compose"
+bundle = "peer"
+port = "http"
+
+[storage]
+doStoragePath = "/data/do"
+`;
+
 function setupSandbox() {
   const dir = mkdtempSync(join(tmpdir(), "emit-workerd-config-test-"));
   writeFileSync(join(dir, "config.capnp"), STUB_TEMPLATE);
+  writeFileSync(join(dir, "cluster.toml"), STUB_CLUSTER);
   const distDir = join(dir, "dist");
   mkdirSync(distDir, { recursive: true });
   // Bare-minimum bundle artifacts the script expects to find. The
@@ -197,3 +262,95 @@ test("path locator ignores `path` tokens outside do-storage's disk block", () =>
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+// ── Connection bindings (ADR-0075 §14) ──────────────────────────────────────
+
+test("each connection is written at the markers: an unwired external service and a binding", () => {
+  const { dir } = setupSandbox();
+  try {
+    runScript(dir);
+    const emitted = readFileSync(join(dir, "dist", "config.capnp"), "utf8");
+    assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): bundle "gateway", connection "peer"\.\n\s*\( name = "PEER", external = \( address = "127\.0\.0\.1:0", http = \(\) \) \),/);
+    assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): connection "peer"\.\n\s*\( name = "PEER", service = "PEER" \),/);
+    assert.doesNotMatch(emitted, /@cloister:connection-/, "a marker survived into the emitted config");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("no cluster.toml: the script stops, naming what it reads it for", () => {
+  const { dir } = setupSandbox();
+  rmSync(join(dir, "cluster.toml"));
+  try {
+    assert.throws(
+      () => runScript(dir),
+      (err) => {
+        assert.match(String(err.stderr ?? ""), /cluster\.toml not found; the gateway's connection bindings are written from it \(ADR-0075 §14\)/);
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a refused connection stops the script with the rule's message", () => {
+  const { dir } = setupSandbox();
+  // The port and the connection agree, so the parser accepts it; a Worker's
+  // binding does not carry it.
+  writeFileSync(join(dir, "cluster.toml"), STUB_CLUSTER.replaceAll('appProtocol = "art.http"', 'appProtocol = "art.grpc"'));
+  try {
+    assert.throws(
+      () => runScript(dir),
+      (err) => {
+        assert.match(String(err.stderr ?? ""), /reads connection "peer" as "PEER", which speaks "art\.grpc"/);
+        return true;
+      },
+    );
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/** `capnp eval` of `file`'s `config`, as the rails read it. */
+const evalConfig = (file) => evalWorkerdConfig(file, REPO);
+
+/** Services by name, each Worker's bindings by name, modules left out: what a binding check reads. */
+function bindingView(config) {
+  const out = {};
+  for (const s of [...config.services].sort((a, b) => a.name.localeCompare(b.name))) {
+    if (!s.worker) {
+      out[s.name] = s;
+      continue;
+    }
+    const { modules: _modules, bindings = [], ...rest } = s.worker;
+    const byName = [...bindings].sort((a, b) => a.name.localeCompare(b.name)).map((b) => [b.name, b]);
+    out[s.name] = { ...s, worker: { ...rest, bindings: Object.fromEntries(byName) } };
+  }
+  return out;
+}
+
+for (const [label, clusterToml] of [
+  ["this repository's cluster.toml", "cluster.toml"],
+  ["multi-tenant-smoke's, whose connections are sockets", "recipes/multi-tenant-smoke/cluster.toml"],
+]) {
+  test(`the emitted config is the config the rails read, on ${label}`, async () => {
+    const { dir } = setupSandbox();
+    try {
+      copyFileSync(join(REPO, "config.capnp"), join(dir, "config.capnp"));
+      copyFileSync(join(REPO, clusterToml), join(dir, "cluster.toml"));
+      runScript(dir);
+      const cluster = await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8"));
+      const emitted = evalConfig(join(dir, "dist", "config.capnp"));
+      const model = withConnectionBindings(evalConfig(join(dir, "config.capnp")), cluster);
+      // Every name the cluster binds is there, so the comparison is not empty.
+      const worker = emitted.services.find((x) => x.name === "cloister");
+      for (const row of cluster.bundles.find((b) => b.workerdServiceName === "cloister").kind.external.env) {
+        assert.ok(worker.worker.bindings.some((b) => b.name === row.name), `no binding ${row.name} in the emitted config`);
+      }
+      assert.deepEqual(bindingView(emitted), bindingView(model));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

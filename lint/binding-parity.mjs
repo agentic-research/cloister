@@ -18,11 +18,14 @@
 //
 // ── What this checks ──────────────────────────────────────────────────────
 //
-// For every binding NAME read as `env.X` in src/: it must appear in both
-// config.capnp and wrangler.toml, or carry a declared asymmetry with a
-// reason. Reading src/ rather than diffing the two files is deliberate — an
-// unread binding in one file is housekeeping, but an unread-nowhere binding
-// difference is noise, and a READ binding missing on a path is a real hole.
+// For every binding NAME read as `env.X` in src/: it must appear on both
+// paths, or carry a declared asymmetry with a reason. On the workerd path a
+// binding is declared in config.capnp or generated from the gateway's
+// connections in cluster.toml (ADR-0075 §14), so both count; on the
+// Cloudflare path, wrangler.toml declares it. Reading src/ rather than
+// diffing the files is deliberate — an unread binding in one file is
+// housekeeping, but an unread-nowhere binding difference is noise, and a READ
+// binding missing on a path is a real hole.
 //
 // Exit 0 clean, 1 on violations.
 
@@ -31,6 +34,9 @@ import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
+
+import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { workerConnections } from "../cli/lib/cluster/worker-connections.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -45,14 +51,14 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * the `lint-allow-*` convention used elsewhere in this tree.
  */
 export const DECLARED_ASYMMETRY = {
-  MACHE_MCP:     "workerd service binding; the CF path reaches mache via MACHE_MCP_URL over HTTP",
+  MACHE_MCP:     "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches mache via MACHE_MCP_URL over HTTP",
   LSP_MCP:       "workerd service binding; the CF path reaches LLO's LSP via LLO_MCP_URL over HTTP",
-  ROSARY_BUNDLE: "workerd service binding; the CF path reaches rosary via ROSARY_MCP_URL over HTTP",
-  COMPANION:     "workerd service binding; the CF path reaches the companion via COMPANION_URL (or a leylineNet backend's companionUrlBinding) over HTTP",
+  ROSARY_BUNDLE: "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches rosary via ROSARY_MCP_URL over HTTP",
+  COMPANION:     "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches the companion via COMPANION_URL (or a leylineNet backend's companionUrlBinding) over HTTP",
   KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
   // Inverse direction from the five above: CF-only, not workerd-only.
   NOTME_RECEIPTS: "wrangler-path-only: an RPC entrypoint binding (notme's ReceiptSigner, ADR-014). Same mechanism as NOTME_JWT below. `task dev` reaches it; `task serve:local` (raw workerd) falls back to RECEIPT_SIGNING_KEY, the Phase-1 env path",
-  NOTME_JWT:     "wrangler-path-only: an RPC entrypoint binding (notme's JwtSigner, ADR-015). config.capnp declares notme-bot as a NETWORK service (allow = [\"public\"]) and an RPC entrypoint cannot bind to one, so `task serve:local` has no delegated signing. `task dev` DOES — wrangler's dev registry wires named entrypoints between separately-running `wrangler dev` sessions. VERIFIED, after this comment first claimed CF-only and was wrong: with notme's worker running, cloister's dev session prints `env.NOTME_JWT (notme-bot#JwtSigner) Worker local [connected]`",
+  NOTME_JWT:     "wrangler-path-only: an RPC entrypoint binding (notme's JwtSigner, ADR-015). Under workerd, NOTME is a binding to an external service, the gateway's connection to notme over HTTP (ADR-0075 §14), and an RPC entrypoint binds only to a Worker in the same process, so `task serve:local` has no delegated signing. `task dev` DOES — wrangler's dev registry wires named entrypoints between separately-running `wrangler dev` sessions. VERIFIED, after this comment first claimed CF-only and was wrong: with notme's worker running, cloister's dev session prints `env.NOTME_JWT (notme-bot#JwtSigner) Worker local [connected]`",
 };
 
 const SKIP_DIR = new Set(["node_modules", "generated", ".git"]);
@@ -81,15 +87,17 @@ export function bindingsReadInSrc(root = ROOT) {
 }
 
 /**
- * Binding names declared in config.capnp (the workerd path).
+ * Binding names declared in config.capnp by hand (the workerd path; the
+ * gateway's connections are generated, `bindingsGenerated`).
  *
  * Still pattern-matched, because config.capnp is capnp text and parsing it
  * properly needs `capnp eval` — a toolchain dependency this rail should not
  * carry. The assumption is therefore stated rather than implied: in a workerd
  * config, `name = "..."` appears on BINDINGS (SCREAMING_SNAKE) and on
- * services/sockets (lower-kebab: "cloister", "mache-mcp", "do-storage"), so
- * the case discriminates them. Verified against the tree: 33 `name =`
- * declarations, 22 bindings, 11 lower-kebab service/socket names.
+ * services/sockets. A service is lower-kebab ("cloister", "internet",
+ * "do-storage"), except an external service a binding of the same name
+ * reaches ("LSP_MCP", ADR-0075 §14), which is that binding's name again, so
+ * the set of names is the same either way.
  *
  * MIN_EXPECTED_BINDINGS guards the direction that matters. A pattern that
  * silently under-matches reports CLEAN — worse than false positives, because
@@ -111,6 +119,27 @@ export function bindingsInConfigCapnp(root = ROOT) {
     );
   }
   return names;
+}
+
+/**
+ * Binding names gen/emit-workerd-config.mjs writes into the config the image
+ * ships: one per connection the gateway reads (ADR-0075 §14), by the same
+ * rule. Throws when cluster.toml is missing, as the generator does: without
+ * it the workerd path's bindings are not known, and parity would be checked
+ * against a guess.
+ */
+export async function bindingsGenerated(root = ROOT) {
+  const file = resolve(root, "cluster.toml");
+  if (!existsSync(file)) {
+    throw new Error(`lint-binding-parity: ${file} not found; the workerd path's connection bindings are generated from it (ADR-0075 §14)`);
+  }
+  const cluster = await parseTomlToCluster(readFileSync(file, "utf8"));
+  return new Set(workerConnections(cluster).map((r) => r.name));
+}
+
+/** Every binding on the workerd path: declared in config.capnp, or generated. */
+export async function bindingsOnWorkerd(root = ROOT) {
+  return new Set([...bindingsInConfigCapnp(root), ...(await bindingsGenerated(root))]);
 }
 
 /**
@@ -148,9 +177,9 @@ export function bindingsInWrangler(root = ROOT) {
   return names;
 }
 
-export function findViolations(root = ROOT) {
+export async function findViolations(root = ROOT) {
   const read = bindingsReadInSrc(root);
-  const cfg = bindingsInConfigCapnp(root);
+  const cfg = await bindingsOnWorkerd(root);
   const wr = bindingsInWrangler(root);
   const out = [];
   for (const name of [...read].sort()) {
@@ -159,13 +188,13 @@ export function findViolations(root = ROOT) {
     const inWr = wr.has(name);
     if (inCfg && inWr) continue;
     if (!inCfg && !inWr) continue; // declared nowhere — a different problem
-    out.push({ name, missingFrom: inCfg ? "wrangler.toml" : "config.capnp" });
+    out.push({ name, missingFrom: inCfg ? "wrangler.toml" : "config.capnp (declared or generated)" });
   }
   return out;
 }
 
-function main() {
-  const violations = findViolations();
+async function main() {
+  const violations = await findViolations();
   if (violations.length === 0) {
     const n = bindingsReadInSrc().size;
     console.log("lint-binding-parity: clean ✓");
@@ -187,5 +216,5 @@ function main() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  process.exit(main());
+  process.exit(await main());
 }

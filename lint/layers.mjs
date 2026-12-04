@@ -62,6 +62,8 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/cluster-to-toml.mjs": "core/declaration",
   "cli/lib/cluster/capability-matchmaker.mjs": "core/declaration",
   "cli/lib/cluster/connections.mjs": "core/declaration",
+  // Which env rows of a Worker's bundle are its service bindings (ADR-0075 §14).
+  "cli/lib/cluster/worker-connections.mjs": "core/declaration",
   "cli/lib/cluster/workspace.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
   // Pinning is core; its fetchers (GitHub, HTTPS, registries) are
@@ -145,6 +147,8 @@ export const LAYERS = Object.freeze({
   // The vault's CredentialStore, implemented over its Durable Object: core's
   // port (vault-proxy-credential-store.ts), as this driver provides it.
   "src/routes/vault-do-credential-store.ts": "driver/workerd",
+  // A Worker's connections, written into its workerd config (ADR-0075 §14).
+  "cli/lib/cluster/workerd-bindings.mjs": "driver/workerd",
   "cli/lib/cluster/emit-compose.mjs": "driver/compose",
   "cli/lib/cluster/compose-placement.mjs": "driver/compose",
   "cli/lib/cluster/compose-up.mjs": "driver/compose",
