@@ -235,9 +235,10 @@
         "manifest": { "type": "string", "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'workerd'." },
         "ports": { "type": "array", "items": { "$ref": "#/$defs/PlacementPort" }, "description": "Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only." },
         "name": { "type": "string", "description": "What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only." },
-        "sharesNetworkOf": { "type": "string", "description": "The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own." }
+        "sharesNetworkOf": { "type": "string", "description": "The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own." },
+        "container": { "type": "string", "description": "Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only." }
       },
-      "required": ["env", "kind", "manifest", "ports", "name", "sharesNetworkOf"],
+      "required": ["env", "kind", "manifest", "ports", "name", "sharesNetworkOf", "container"],
       "additionalProperties": false
     },
     "ConfinementFs": {
@@ -298,7 +299,7 @@
         "connection": { "type": "string", "description": "The name of one of this bundle's connections. Alone: the variable is set to that connection's address in the placement being lowered. With secret: the secret holds that address, and nothing is written." },
         "path": { "type": "string", "description": "Text appended to the connection's address, for example '/api'. Only with connection." },
         "secret": { "type": "string", "description": "The name of a secret the value is read from. The value itself is never stored here." },
-        "secretKey": { "type": "string", "description": "The key or version inside the secret. Only with secret." }
+        "secretKey": { "type": "string", "description": "The key or version inside the secret. Only with secret. Empty reads 'latest'." }
       },
       "required": ["name", "value", "connection", "path", "secret", "secretKey"],
       "additionalProperties": false

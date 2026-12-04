@@ -216,34 +216,123 @@ is the bundle, declared once. Four decisions follow.
      suffix, as Kustomize's `namePrefix`) is the convenience this section
      declines. It is not decided here, and waits for a case that a name per
      workload does not serve.
-3. **What a workload runs is the bundle's, in every placement.** *Next; not
-   built.* `inspect --env` compares edges, who may call, exposure and
-   placement. It does not yet compare what a workload runs with what its
-   bundle declares. The next slice does, by field and exactly: `runs`, the
-   image (by digest where both sides give one, since a registry path is per
-   environment and a digest is not), the command and arguments, each env row
-   (its literal text, the connection and path it is bound to, or its secret
-   name and key), and the ports. A difference is `contradicted`, a value the
-   bundle does not hold is `undeclared`, and anything the inputs do not show
-   exactly is `unknown`. A finding names the field, never the value: an
-   argument or an env value may hold an address or worse, and the report is
-   printed.
-4. **Which container is the bundle is per placement.** *Next; not built.* A
-   value check compares a bundle with one container, so it needs to know
-   which one in each environment. The draft knows it from `--container`, and
-   the placement row will say it. This will amend the line in §7 (amendment
-   of 2026-12-03) that the check does not need the choice: it does not for
-   edges, and it will for values.
+3. **What a workload runs is the bundle's, in every placement.** *Built.*
+   With `--env`, the workload a bundle joins there is compared with it by
+   field, exactly. Each finding names the bundle, the workload, the
+   environment and the field:
+   - **`placement` and `runs`**: the kind the placement row names, against
+     the kind the inputs describe, and whether each runs as a service or a
+     job.
+   - **`image`**: by digest where both sides give one, wherever each side's
+     registry is, since a registry path is per environment and a digest is
+     not. A digest the lock pins (ADR-0083) is the bundle's. Without a
+     digest on both sides, the same reference is evidence and a different one
+     is `unknown`, never `contradicted`.
+   - **`command`**: the command and arguments, as the two would start on the
+     workload's platform from the same image. A start that sets both is the
+     whole argv: `command = ["/app", "serve"]` with `args = ["--x"]` is
+     `command = ["/app"]` with `args = ["serve", "--x"]`. The rest take
+     something from the image: arguments alone follow the image's
+     entrypoint, neither runs its entrypoint and arguments, and a command
+     alone is followed by nothing or by the image's own arguments, by the
+     platform. Cloud Run's reference says the image's CMD "is used if this is
+     not provided" of `args`, and does not say what a `command` without them
+     runs ([v2](https://docs.cloud.google.com/run/docs/reference/rest/v2/Container)).
+     The image's entrypoint and arguments are not in these inputs, so two
+     starts are `evidenced` only where they are the same for any image and
+     either reading, `contradicted` only where they differ for every one, and
+     `unknown` otherwise. A command of two words and no arguments is then not
+     known to be a command of one and an argument; a bundle's `entryPoint` is
+     one word, so the draft writes it that way and says so.
+   - **`env`**, row by row, by name: the same text; the same secret, by name
+     and by the key or version it reads; or, for a row bound to a
+     connection, the whole address of the workload that connection's target
+     is in that environment, with the same path. A row that names no key or
+     version of its secret reads `latest`, as every placement lowers it; a
+     workload that names none reads its platform's, which Cloud Run's
+     reference does not state, so that is `unknown`, and the draft says so
+     where it writes such a row. A variable the workload sets and the bundle
+     does not is `undeclared`. One the bundle sets and the workload does not
+     is `contradicted` only where the mapping says a container's env list is
+     the only place a variable is set (`env.only`). Cloud Run's reference
+     says so: its v2 Container has no field but `env` that sets one, and its
+     v1 Container's `envFrom` is "Not supported by Cloud Run"
+     ([v2](https://docs.cloud.google.com/run/docs/reference/rest/v2/Container),
+     [v1](https://docs.cloud.google.com/run/docs/reference/rest/v1/Container)).
+     A Kubernetes container may set one from a ConfigMap or a Secret as a
+     whole, so there it is `unknown`. So is one the platform sets itself,
+     which no plan lists: the mapping names those (`env.platform`) from
+     [Cloud Run's container contract](https://docs.cloud.google.com/run/docs/container-contract),
+     `PORT`, `K_SERVICE`, `K_REVISION` and `K_CONFIGURATION` for a service,
+     and `CLOUD_RUN_JOB`, `CLOUD_RUN_EXECUTION`, `CLOUD_RUN_TASK_INDEX`,
+     `CLOUD_RUN_TASK_ATTEMPT` and `CLOUD_RUN_TASK_COUNT` for a job. The
+     contract adds `PORT` to a service's ingress container only, and a
+     service's bundle is that container (decision 4). A variable set twice in
+     one container is `unknown`.
+   - **`port`**, by number, and by protocol where the inputs declare one. A
+     provider's default port, where the workload declares none, is said to
+     be assumed. A port the bundle listens on and the workload does not
+     declare is `contradicted` only where the mapping says the platform
+     serves a container on the ports it declares and no other (`ports.only`).
+     Cloud Run's reference says of a container's ports, "Only a single port
+     can be specified" (v2 and v1). Elsewhere a container may serve a port it
+     does not declare, so it is `unknown`.
+
+   A difference is `contradicted`, a value the bundle does not hold is
+   `undeclared`, and anything the inputs do not show exactly is `unknown`: a
+   value known only after apply (ADR-0073), one marked sensitive, a secret
+   whose name or key is taken from elsewhere, or a row bound to a connection
+   that has no target there, or whose target has no workload in these inputs.
+   A finding names the field, never the value: an argument or an env value
+   may hold an address or worse, and the report is printed. Tests hold that
+   no value reaches the text or the JSON.
+
+   **The draft and the check read env once.** One function reads a
+   workload's env for both, so a draft checks clean against the plan it came
+   from, except for what its notes name. The draft writes a constant the
+   configuration writes as `value`; the whole address of one workload,
+   wherever it came from, as a connection (and `path`); a secret reference as
+   `secret`; and a reference to exactly one workload whose value the plan
+   does not show as a binding to it, without a path. It writes nothing else.
+   A value taken from a variable may differ by environment, so it is left
+   out, with the reason, and the check reports it `undeclared` until the
+   operator declares it.
+
+   **A configuration that cannot be paired with its containers is not read
+   for env.** The plan gives each container's values, and the configuration
+   how each was written. They are paired only where every list on the way
+   holds as many rows in both, in an order both keep. A `dynamic` block,
+   which a plan's configuration does not show, breaks that, and a configured
+   row in the same place may then be another container's. So env is read from
+   the plan's values alone, and the draft says so.
+4. **Which container is the bundle is per placement.** *Built.* A value check
+   compares a bundle with one container, so its placement row says which:
+   `container = "main"`. The draft writes it when the operator names one
+   (`--container`), and nothing for a workload of one container, which needs
+   no name. Where the platform says which container serves, the row may name
+   only that one. A workload of several containers and a row that names
+   none leaves the container `unknown`, and nothing else is compared; a name
+   the workload runs no container of, or not the one that serves, is
+   `contradicted`. Containers the plan withholds leave it `unknown`. Only a
+   placement something else builds takes the field: a placement cloister
+   constructs runs the bundle as its only container, and refuses a
+   `container`. This amends the line in §7 (amendment of 2026-12-03) that
+   the check does not need the choice: edges do not, and values do.
 
 Not decided here, because the bundle does not hold them yet: a secret named
-differently in each environment, CPU and memory limits, and variables a
-platform sets itself (`PORT` and `K_SERVICE` on Cloud Run). Each is a field a
-bundle would need before it can be held equal across environments.
+differently in each environment, and CPU and memory limits. Each is a field
+a bundle would need before it can be held equal across environments. A
+variable the platform sets is the platform's, not the bundle's, so it is
+reported `unknown` (decision 3) and not compared.
 
-The drafted kind smoke runs decisions 1 and 2 (`task smoke:lowered-drafted`).
-GCP calls four of its workloads `<name>-prod`, and the fifth what kind calls
-it. The draft names each, the check joins by GCP's names with every
-`--fail-on` kind, and everything lowered for kind is named after the bundle.
+The drafted kind smoke runs all four (`task smoke:lowered-drafted`). GCP
+calls four of its workloads `<name>-prod`, and the fifth what kind calls it.
+The draft names each and names batch's container, and the check joins by
+GCP's names and fails on any `undeclared` or `contradicted` finding. Every
+edge and every field it compares is evidenced, except the server's URL in
+each of its three callers, which the plan knows only after apply. The test
+that runs in `task lint` (`cli/test/cluster/lower.test.mjs`) pins exactly
+those three unknowns. Everything lowered for kind is named after the bundle.
 
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
@@ -561,7 +650,9 @@ choose. For a draft, the operator does:
 
 The check does not need the choice. What a workload dials is the workload's,
 whichever of its containers dials it (above), so nothing the check compares
-depends on which container the bundle is.
+depends on which container the bundle is. *Amended 2026-12-04 (§4, decision
+4): that holds for edges. What a workload runs is compared with one
+container, and the placement row names it.*
 
 #### An address kept in a secret (amendment 2026-11-19)
 
@@ -661,14 +752,14 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §7 A bundle carries what a workload is started with: env as literal, connection binding or secret reference; `runs` | built |
 | §7 Draft fills it from a plan (`inspect --draft`, `--local`) | built |
 | §5.3, §7 Lower a bundle to a Kubernetes manifest (`cluster lower`) | built; applied to a kind cluster in CI (`task smoke:lowered-kind`) |
-| §5, §6 One system in GCP and on Kubernetes, held to one `cluster.toml` | run in CI (`task smoke:lowered-drafted`): drafted from a Cloud Run plan, the plan checked against the draft with every `--fail-on` kind (each edge evidenced by its address and by an invoker grant to its source's own account), then lowered and applied to kind, where the same graph is observed |
+| §5, §6 One system in GCP and on Kubernetes, held to one `cluster.toml` | run in CI (`task smoke:lowered-drafted`): drafted from a Cloud Run plan, the plan checked against the draft and failing on any `undeclared` or `contradicted` finding (each edge evidenced by its address and by an invoker grant to its source's own account, and each workload running what its bundle declares; the server's URL, known only after apply, is the one `unknown`, pinned in `task lint`), then lowered and applied to kind, where the same graph is observed |
 | §7 A port's dialled number and `expose` per placement (`[[bundles.placements.ports]]`) | built |
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
 | §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`. Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
-| §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | not built: the next slice |
+| §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |

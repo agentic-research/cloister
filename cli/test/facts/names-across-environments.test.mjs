@@ -289,9 +289,14 @@ test("a resource called what a bundle is called elsewhere is not that bundle: in
   const connection = report.findings.find((f) => f.connection);
   assert.equal(connection.kind, "evidenced");
   const undeclared = report.findings.filter((f) => f.kind === "undeclared");
-  assert.deepEqual(undeclared.map((f) => [f.from, f.dial.to, f.reason]), [
+  assert.deepEqual(undeclared.filter((f) => f.dial).map((f) => [f.from, f.dial.to, f.reason]), [
     ["payments", "orders", `has no bundle called "orders" in "prod": the bundle "orders" goes by "orders-prod" there`],
   ]);
+  // And the variable that holds that address is one the bundle does not declare.
+  assert.deepEqual(undeclared.filter((f) => f.value).map((f) => [f.value.bundle, f.value.workload, f.value.field, f.value.name]), [
+    ["payments", "payments-prod", "env", "PEER_URL"],
+  ]);
+  assert.equal(undeclared.length, 2);
   // Each bundle's exposure is checked against its one resource.
   assert.deepEqual(report.findings.filter((f) => f.exposure).map((f) => [f.kind, f.exposure.bundle]).sort(), [["evidenced", "orders"], ["evidenced", "payments"]]);
 });

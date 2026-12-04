@@ -460,7 +460,22 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       if (bundle.env !== undefined) {
         const { env } = bundle;
         if (!isTable(env)) throw new Error(`mapping: ${where} env must be a table`);
-        onlyKeys(env, ["configured", "list", "name", "value", "secret", "secretVersion"], `${where} env`);
+        onlyKeys(env, ["configured", "list", "name", "value", "secret", "secretVersion", "only", "platform"], `${where} env`);
+        // `only`: the env list is the only part of a container's spec that
+        // sets a variable (ADR-0074 §4, amendment of 2026-12-04). A variable
+        // a bundle sets that the list does not is then a difference. Without
+        // it, the spec may set it elsewhere (a Kubernetes container's
+        // envFrom), and that is not known. `platform`: variables the platform
+        // sets in the container itself, so the plan never lists them.
+        if (env.only !== undefined && env.only !== true) {
+          throw new Error(`mapping: ${where} env "only" must be true, or left out`);
+        }
+        if (env.platform !== undefined) {
+          if (!Array.isArray(env.platform) || env.platform.length === 0 || !env.platform.every(isText)) {
+            throw new Error(`mapping: ${where} env "platform" must be a list of variable names`);
+          }
+          if (new Set(env.platform).size !== env.platform.length) throw new Error(`mapping: ${where} env "platform" lists a variable twice`);
+        }
         if ((env.configured === undefined) === (env.list === undefined)) {
           throw new Error(`mapping: ${where} env needs exactly one of "configured" (a configList) or "list" (a list the entry reads)`);
         }
@@ -503,11 +518,18 @@ function checkReport(type, entry, types = {}, attributes = {}) {
         if (problem) throw new Error(`mapping: ${where} wires "${wire}": appProtocol ${problem}`);
       }
       if (bundle.ports !== undefined) {
-        onlyKeys(bundle.ports, ["list", "name", "port", "default", "byConvention"], `${where} ports`);
+        onlyKeys(bundle.ports, ["list", "name", "port", "default", "byConvention", "only"], `${where} ports`);
         // `byConvention`: on this provider a port's name is free text, and
         // reading a protocol from it is a convention. The draft then says so.
         if (bundle.ports.byConvention !== undefined && typeof bundle.ports.byConvention !== "boolean") {
           throw new Error(`mapping: ${where} ports "byConvention" must be true or false`);
+        }
+        // `only`: the platform serves only the ports a container declares, so
+        // a port a bundle listens on that the container does not declare is a
+        // difference (ADR-0074 §4). Without it (a Kubernetes container's ports
+        // are informational), that is not known.
+        if (bundle.ports.only !== undefined && bundle.ports.only !== true) {
+          throw new Error(`mapping: ${where} ports "only" must be true, or left out`);
         }
         readFrom(bundle.ports, ["name", "port"], "ports");
         const fallback = bundle.ports.default;

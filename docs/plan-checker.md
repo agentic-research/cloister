@@ -14,7 +14,8 @@ From the JSON of a rendered plan (`terraform show -json`), the checker:
   the like;
 - **checks** the plan against a `cluster.toml`, and reports each call as
   `evidenced` (declared, and the plan shows it), `undeclared` (the plan makes
-  it, the file does not say it may), `contradicted` or `unknown`.
+  it, the file does not say it may), `contradicted` or `unknown`, and, with
+  `--env`, whether each workload runs what its bundle declares.
 
 It reads the plan and writes nothing but what you redirect. It never reads a
 secret's value: where an address is kept in a secret, it reports where, not
@@ -69,9 +70,15 @@ block with `from = "probe"`, and the `[[bundles.external.env]]` row in
 Findings:
   evidenced   caller → server (connection "server", env prod): env SERVER_URL
   undeclared  probe dials server (Kubernetes deployments; env SERVER_URL), and cluster.toml declares no such connection
+  evidenced   caller in env prod, as declared: placement, runs, image (by reference: no digest), command, env "SERVER_URL", env "LOG_LEVEL", env "DB_PASSWORD"
+  evidenced   server in env prod, as declared: placement, runs, image (by reference: no digest), command, port "http" (by number)
+  evidenced   probe in env prod, as declared: placement, runs, image (by reference: no digest), command
+  undeclared  probe env "SERVER_URL" in env prod: the workload sets it, and the bundle declares no such variable
 ```
 
-That second line is the point: the plan makes a call nobody declared.
+The second line is the point: the plan makes a call nobody declared. The
+last says the same of the variable that carries it. The lines between hold
+each workload to its bundle, [below](#what-each-workload-runs).
 
 ## On your own plan
 
@@ -161,9 +168,50 @@ one that differs. A `--bundle` that names a workload the plan does not draft,
 a name that is not a DNS label, or a name another workload is drafted as is
 refused, and nothing is printed.
 
+## What each workload runs
+
 The names differ; what each workload runs does not. That is the bundle,
-declared once and lowered for each placement. Holding the plan's image,
-arguments and env to it is next (ADR-0074 §4, amendment of 2026-12-04).
+declared once and lowered for each placement, and with `--env` the workload
+that is the bundle there is held to it, field by field:
+
+- the kind its placement row names, and whether it runs as a service or a job;
+- which container is the bundle, when the workload runs several. Its
+  placement row names it (`container = "main"`, as `--container` drafts it),
+  and nothing else decides;
+- the image, by digest where both sides give one, wherever each side's
+  registry is. A digest the lock pins (`cloister cluster resolve`) is the
+  bundle's. Without a digest on both sides the same reference is evidence,
+  and a different one is `unknown`, not contradicted: a registry path is
+  often per environment;
+- the command and arguments, as the two would start from the same image:
+  `command = ["/app", "serve"]` with `args = ["--x"]` is the same start as
+  `command = ["/app"]` with `args = ["serve", "--x"]`. What the image adds is
+  not in the plan: its entrypoint, its own arguments, and on Cloud Run
+  perhaps those arguments after a command given none. A start that depends
+  on them is `unknown`, unless no image could make the two the same;
+- each variable: the same text; the same secret, by name and by the key or
+  version it reads (a row that names none reads `latest`); or, for one bound
+  to a connection, the whole address of the workload that connection reaches
+  there, with the same path;
+- each port, by number, and by protocol where the plan declares one. A port
+  the bundle listens on and the workload does not declare is `contradicted`
+  on Cloud Run, which serves a container on the one port it declares, and
+  `unknown` on Kubernetes, where a container may serve a port it does not
+  list.
+
+A field that differs is `contradicted`, one the bundle does not declare is
+`undeclared`, and one the plan does not show exactly is `unknown`: a value
+known only after apply, a variable the platform sets itself (`PORT` on Cloud
+Run), a secret whose name is taken from a variable, or one the workload reads
+at no key or version. A finding names the field, never the value. Each
+bundle's evidenced fields are one line.
+
+The draft reads the plan the same way, so it checks clean against the plan it
+was drafted from, except for what its notes name. A value taken from a
+variable, which may differ by environment, is not written, and the check
+reports it `undeclared` until you declare it. A secret read at no key or
+version, and a command of more than one word with no arguments, are written,
+and the notes say why the check reports them `unknown`.
 
 ## Kinds cloister does not ship
 

@@ -8,6 +8,54 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — what each workload runs is held to its bundle (ADR-0074 §4, decisions 3 and 4)
+
+- With `--env`, `inspect` compares the workload a bundle joins there with
+  the bundle, field by field: the placement kind, `runs`, which container is
+  the bundle, the image, the command and arguments, each env row and each
+  port. Each is `evidenced`, `contradicted`, `undeclared` or `unknown`, and a
+  finding names the field, never the value. Each bundle's evidenced fields
+  print as one line.
+- An image is compared by digest where both sides give one, wherever each
+  side's registry is, and a digest the lock pins is the bundle's. Without a
+  digest on both sides, a different reference is `unknown`, not
+  contradicted.
+- The command and arguments are compared as the two would start from the same
+  image: `evidenced` or `contradicted` only where the image's entrypoint and
+  arguments, and what the platform passes a command given no arguments,
+  could not change that, and `unknown` otherwise. A command and arguments
+  together are one argv.
+- An env row is compared by its text, its secret's name and key or version,
+  or, for a row bound to a connection, the whole address of the workload the
+  connection reaches there, with its path. A secret row that names no key
+  reads `latest` (one definition, `secretKeyOf`, for every placement and the
+  check); a workload that names none is `unknown`. A variable the bundle sets
+  and the workload does not is `contradicted` only where the mapping says the
+  env list is the only place one is set (`env.only`, Cloud Run). One the
+  platform sets itself (`env.platform`: `PORT`, `K_SERVICE` and the like,
+  from Cloud Run's container contract) is `unknown`.
+- A port the bundle listens on and the workload does not declare is
+  `contradicted` only where the mapping says the platform serves a container
+  on the ports it declares and no other (`ports.only`, Cloud Run services),
+  and `unknown` elsewhere.
+- `[[bundles.placements]] container` names which container is the bundle
+  where a workload runs several. The draft writes it from `--container`. A
+  placement cloister constructs refuses it, as it does a name holding a
+  control character. Where the inputs say which container serves, a row
+  naming another is `contradicted`.
+- The draft reads env with the check's own reader, so a draft checks clean
+  against its plan, except for what its notes name: a value taken from a
+  variable, which may differ by environment, is left out, and a secret read
+  at no key, or a command of more than one word with no arguments, is written
+  with a note that the check reports it `unknown`. A configuration
+  whose containers cannot be paired with the plan's (a `dynamic` block) is
+  not read for env, and the draft says so.
+- `--json` is InspectReport 1.5: a `value` subject (bundle, workload, env,
+  field, name, section) and a `matched` basis.
+- `task smoke:lowered-drafted` fails on `undeclared` or `contradicted`. The
+  server's URL, known only after apply, is `unknown` in its three callers,
+  and `cli/test/cluster/lower.test.mjs` pins exactly those in `task lint`.
+
 ### 2026-12 — a value a plan knows only after apply is withheld, never read as absent (ADR-0073)
 
 - `inspect` reads each plan resource's `resource_changes` entry beside its

@@ -427,6 +427,13 @@ const WITHOUT_BATCH = new Map([...AS_BUNDLES].filter(([workload]) => workload !=
 /** The smoke's draft: batch-prod drafted from `container`, or not drafted when null. */
 const draftSmoke = (container, bundles = container === null ? WITHOUT_BATCH : AS_BUNDLES) =>
   draftCluster(importFacts(DRAFTED_PLAN()), { env: "prod", name: "drafted-kind", local: "local", containers: container === null ? new Map() : new Map([["batch-prod", container]]), bundles });
+// The smoke fails its check of the plan on undeclared and contradicted
+// findings. What the plan may leave unknown is pinned below, exactly: each
+// SERVER_URL is taken from the server's URL, which the plan knows only after
+// apply, so nothing shows it is the server's address. Anything else that is
+// not evidenced fails that test, in `task lint`.
+const SMOKE_FAIL_ON = ["undeclared", "contradicted"];
+const AFTER_APPLY_URL = (bundle) => ["unknown", bundle, "env", "SERVER_URL", "its value is taken from google_cloud_run_v2_service.server, and is known only after apply"];
 
 test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edit, with the graph the smoke observes", async () => {
   const draft = draftSmoke("main");
@@ -469,10 +476,11 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
     const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
     assert.ok(script.includes("test/e2e/drafted-kind/plan.show.json"));
     // The smoke drafts with the same choices, checks the plan against the
-    // draft with every kind --fail-on takes, and observes batch's Job.
+    // draft, failing on what the next test says it must, and observes
+    // batch's Job.
     assert.ok(script.includes("--container batch-prod=main"));
     for (const [workload, bundle] of AS_BUNDLES) assert.ok(script.includes(`--bundle ${workload}=${bundle}`), `dev/lowered-kind.sh does not draft ${workload} as ${bundle}`);
-    assert.ok(script.includes(`inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on ${FAIL_ON_KINDS.join(",")}`));
+    assert.ok(script.includes(`inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on ${SMOKE_FAIL_ON.join(",")}`));
     assert.ok(script.includes("job/batch"));
   });
 });
@@ -481,16 +489,28 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
 // service account, and the server grants the invoker role to exactly the
 // declared callers. So the cluster.toml the kind run lowers checks clean
 // against the plan it was drafted from (ADR-0074 §5, §6), joined by the names
-// its prod rows give, whichever of batch's containers it is drafted from: the
-// check does not need the choice. Left undrafted, batch-prod is granted in GCP
-// and has no bundle, and the smoke's --fail-on refuses that before anything
-// is lowered.
+// its prod rows give, and what each workload runs is what its bundle declares
+// (§4, decision 3). Whichever of batch's containers it is drafted from, its
+// prod row names that one, and batch is held to it (decision 4). Left
+// undrafted, batch-prod is granted in GCP and has no bundle, and the smoke's
+// --fail-on refuses that before anything is lowered. What the plan may leave
+// unknown is pinned exactly (SMOKE_FAIL_ON, above).
 test("the drafted smoke's plan checks clean against what it drafts, and refuses a draft without batch", async () => {
+  assert.ok(SMOKE_FAIL_ON.every((kind) => FAIL_ON_KINDS.includes(kind)));
   const account = (name) => `serviceAccount:${name}@example-project.iam.gserviceaccount.com`;
-  for (const container of ["main", "sidecar"]) {
+  for (const [container, unknown] of [["main", ["caller", "batch", "probe"]], ["sidecar", ["caller", "probe"]]]) {
     const report = buildReport(importFacts(DRAFTED_PLAN()), await parseTomlToCluster(draftSmoke(container).toml), { env: "prod" });
-    assert.deepEqual(report.findings.filter((f) => f.kind !== "evidenced"), [], `drafted from ${container}`);
+    assert.deepEqual(
+      report.findings.filter((f) => f.kind !== "evidenced").map((f) => [f.kind, f.value?.bundle, f.value?.field, f.value?.name, f.reason]),
+      unknown.map(AFTER_APPLY_URL),
+      `drafted from ${container}`,
+    );
     assert.deepEqual(report.unlisted, []);
+    // batch is held to the container its prod row names, and runs what it declares.
+    assert.deepEqual(report.findings.filter((f) => f.value?.bundle === "batch").map((f) => [f.kind, f.value.field, f.value.name]), [
+      ["evidenced", "placement", ""], ["evidenced", "runs", ""], ["evidenced", "container", container], ["evidenced", "image", ""], ["evidenced", "command", ""],
+      ...(container === "main" ? [["unknown", "env", "SERVER_URL"]] : []),
+    ]);
     // Each declared edge is evidenced twice: by the address its source is
     // started with, and by a grant to its source's own account. Both are
     // said in bundle names.
@@ -498,7 +518,7 @@ test("the drafted smoke's plan checks clean against what it drafts, and refuses 
     assert.deepEqual(report.findings.filter((f) => f.access).map((f) => [f.access.from, f.access.to, f.principal]).sort(), [["batch", "server", account("batch")], ["caller", "server", account("caller")], ["probe", "server", account("probe")]]);
   }
   const report = buildReport(importFacts(DRAFTED_PLAN()), await parseTomlToCluster(draftSmoke(null).toml), { env: "prod" });
-  assert.deepEqual(report.findings.filter((f) => FAIL_ON_KINDS.includes(f.kind)).map((f) => [f.kind, f.access?.from, f.access?.to, f.reason]), [["undeclared", "batch-prod", "server", 'has no bundle named "batch-prod"']]);
+  assert.deepEqual(report.findings.filter((f) => SMOKE_FAIL_ON.includes(f.kind)).map((f) => [f.kind, f.access?.from, f.access?.to, f.reason]), [["undeclared", "batch-prod", "server", 'has no bundle named "batch-prod"']]);
   assert.deepEqual(report.unlisted.map((r) => r.name), ["batch-prod"]);
 });
 

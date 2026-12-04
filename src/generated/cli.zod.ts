@@ -19,13 +19,17 @@ export type EdgeDeclaration = "connection" | "wire";
 export const EdgeRoleSchema = z.enum(["wire", "peer", "upward"]);
 export type EdgeRole = "wire" | "peer" | "upward";
 
-/** What the inputs say about a declared edge, or one cluster.toml does not declare. */
+/** What the inputs say about something declared (an edge, or a field of what a workload runs), or something cluster.toml does not declare. */
 export const FindingKindSchema = z.enum(["evidenced", "unknown", "undeclared", "contradicted"]);
 export type FindingKind = "evidenced" | "unknown" | "undeclared" | "contradicted";
 
 /** How an address was found. */
 export const DialBasisSchema = z.enum(["address", "configuration"]);
 export type DialBasis = "address" | "configuration";
+
+/** A field of what a workload runs, held to its bundle. */
+export const ValueFieldSchema = z.enum(["workload", "placement", "runs", "container", "image", "command", "env", "port"]);
+export type ValueField = "workload" | "placement" | "runs" | "container" | "image" | "command" | "env" | "port";
 
 /** Where a Worker's bindings were read. */
 export const BindingSourceSchema = z.enum(["terraform", "wrangler", "both"]);
@@ -283,7 +287,31 @@ export interface PlacementRef {
   name: string;
 }
 
-/** What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for). */
+/** One field of what a workload runs, beside what its bundle declares (ADR-0074 §4). It names the field, never the value. */
+export const ValueRefSchema: z.ZodType<ValueRef> = z.lazy(() =>
+  z.object({
+    bundle: z.string().default(""),
+    /** The resource in the inputs, by the name the bundle goes by in the environment checked. */
+    workload: z.string().default(""),
+    /** The environment checked (--env). */
+    env: z.string().default(""),
+    field: ValueFieldSchema.default("workload"),
+    /** The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container. Empty for the others. */
+    name: z.string().default(""),
+    /** The report section of the resource read; empty for workload. */
+    section: z.string().default(""),
+  }).strict());
+
+export interface ValueRef {
+  bundle: string;
+  workload: string;
+  env: string;
+  field: ValueField;
+  name: string;
+  section: string;
+}
+
+/** What a finding is about; exactly one of: unchecked (no one edge, the inputs could not be checked as asked), wire (a name a bundle reads through a connection), connection, access (a declared connection beside its access rows), accessRow (a row admitting a workload with no declared connection), exposure, binding (a binding to another workload that no env row bound to a connection declares), dial (a dial no connection declares), placement (a bundle placed in the environment checked that no resource in the inputs is named for), value (one field of what a workload runs, beside its bundle). */
 export const FindingSubjectSchema: z.ZodType<FindingSubject> = z.lazy(() =>
   z.union([
     z.object({
@@ -313,9 +341,12 @@ export const FindingSubjectSchema: z.ZodType<FindingSubject> = z.lazy(() =>
     z.object({
       placement: PlacementRefSchema,
     }).strict(),
+    z.object({
+      value: ValueRefSchema,
+    }).strict(),
   ]));
 
-export type FindingSubject = { unchecked: null } | { wire: WireRef } | { connection: ConnectionRef } | { access: AccessRef } | { accessRow: AccessRowRef } | { exposure: ExposureRef } | { binding: BindingRef } | { dial: DialRef } | { placement: PlacementRef };
+export type FindingSubject = { unchecked: null } | { wire: WireRef } | { connection: ConnectionRef } | { access: AccessRef } | { accessRow: AccessRowRef } | { exposure: ExposureRef } | { binding: BindingRef } | { dial: DialRef } | { placement: PlacementRef } | { value: ValueRef };
 
 /** The Worker binding that evidences a name its bundle reads through a connection. */
 export const BoundAsSchema: z.ZodType<BoundAs> = z.lazy(() =>
@@ -343,7 +374,7 @@ export interface SecretRef {
   variable: string;
 }
 
-/** What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the Worker binding that evidences a name read through a connection), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret). */
+/** What the finding rests on; exactly one of: reason (why there is no evidence, or what contradicts the declaration, in a sentence), dial (the dial that evidences a connection), boundAs (the Worker binding that evidences a name read through a connection), principal (the principal an access row admits, which the caller runs as), setting (the setting that evidences an exposure), secret (nothing observed, because cluster.toml says the address is in a secret), matched (how the inputs show a field as its bundle declares it). */
 export const FindingBasisSchema: z.ZodType<FindingBasis> = z.lazy(() =>
   z.union([
     z.object({
@@ -364,9 +395,12 @@ export const FindingBasisSchema: z.ZodType<FindingBasis> = z.lazy(() =>
     z.object({
       secret: SecretRefSchema,
     }).strict(),
+    z.object({
+      matched: z.string(),
+    }).strict(),
   ]));
 
-export type FindingBasis = { reason: string } | { dial: Dial } | { boundAs: BoundAs } | { principal: string } | { setting: string } | { secret: SecretRef };
+export type FindingBasis = { reason: string } | { dial: Dial } | { boundAs: BoundAs } | { principal: string } | { setting: string } | { secret: SecretRef } | { matched: string };
 
 /** One finding. */
 export const FindingSchema: z.ZodType<Finding> = z.lazy(() =>

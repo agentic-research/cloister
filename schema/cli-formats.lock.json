@@ -64,7 +64,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.4",
+      "formatVersion": "1.5",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -218,7 +218,8 @@
             "boundAs": "BoundAs",
             "principal": "string",
             "setting": "string",
-            "secret": "SecretRef"
+            "secret": "SecretRef",
+            "matched": "string"
           }
         },
         "FindingKind": {
@@ -239,7 +240,8 @@
             "exposure": "ExposureRef",
             "binding": "BindingRef",
             "dial": "DialRef",
-            "placement": "PlacementRef"
+            "placement": "PlacementRef",
+            "value": "ValueRef"
           }
         },
         "IngressRule": {
@@ -353,6 +355,28 @@
         },
         "UnlistedResource": {
           "fields": {
+            "name": "string",
+            "section": "string"
+          }
+        },
+        "ValueField": {
+          "enum": [
+            "command",
+            "container",
+            "env",
+            "image",
+            "placement",
+            "port",
+            "runs",
+            "workload"
+          ]
+        },
+        "ValueRef": {
+          "fields": {
+            "bundle": "string",
+            "workload": "string",
+            "env": "string",
+            "field": "ValueField",
             "name": "string",
             "section": "string"
           }

@@ -308,6 +308,17 @@ function assertPlacements(b) {
     if (/[\u0000-\u001f\u007f]/.test(p.name ?? "")) {
       throw new Error(`${where}: name holds a control character`);
     }
+    // Which container is the bundle is a question only where something other
+    // than cloister builds the workload (ADR-0074 §4).
+    if (CONSTRUCTED_KINDS.includes(p.kind) && (p.container ?? "") !== "") {
+      throw new Error(
+        `${where}: kind "${p.kind}" is constructed by cloister and runs the bundle as its only container; it takes no \`container\` ` +
+          `(container is for forwarded kinds: ${FORWARDED_KINDS.join(", ")})`,
+      );
+    }
+    if (/[\u0000-\u001f\u007f]/.test(p.container ?? "")) {
+      throw new Error(`${where}: container holds a control character`);
+    }
     // Joining another bundle's network namespace is something compose does
     // (`network_mode: service:<host>`). Which bundle it names is checked
     // against the whole cluster by `assertNamespaces`.
@@ -814,6 +825,19 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
     }
   }
 }
+
+/**
+ * The key or version a secret row reads when it names none: `latest`, the
+ * word Cloud Run and Secret Manager use for a secret's newest version.
+ */
+export const DEFAULT_SECRET_KEY = "latest";
+
+/**
+ * The key or version a secret row reads. Every placement that lowers a secret
+ * row reads it here, and so does `inspect`, which holds a workload's secret
+ * to it (ADR-0074 §4), so an empty `secretKey` means one thing everywhere.
+ */
+export const secretKeyOf = (row) => (text(row?.secretKey) !== "" ? row.secretKey : DEFAULT_SECRET_KEY);
 
 /** Where an env row's value comes from: "value", "connection" or "secret". */
 export function envSource(row) {

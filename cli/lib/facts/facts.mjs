@@ -52,8 +52,22 @@ export const entryOf = (fact) => (fact && typeof fact === "object" ? fact[ENTRY]
  */
 const AT = Symbol("where this row is in the document");
 export const rowAt = (row) => (row && typeof row === "object" ? row[AT] : undefined);
-export function atRow(row, at) {
+
+/**
+ * Whether a row of the planned values is paired with the configuration that
+ * wrote it: the configuration's row in the same place is this one. A plan's
+ * configuration does not show a `dynamic` block, so its lists can be shorter
+ * than the plan's, and a row in the same place is then another row. They are
+ * paired only where every list on the way holds as many rows in both, in an
+ * order both keep (cloudflare.mjs rowsAt). A configured row is read as part
+ * of a planned row only where this holds.
+ */
+const PAIRED = Symbol("the configuration in this row's place wrote it");
+export const pairedRow = (row) => (row && typeof row === "object" ? row[PAIRED] === true : false);
+
+export function atRow(row, at, paired = false) {
   Object.defineProperty(row, AT, { value: at, enumerable: false });
+  if (paired) Object.defineProperty(row, PAIRED, { value: true, enumerable: false });
   return row;
 }
 /** True when `inner` (a row's place) is within the row at `outer`. */
@@ -100,7 +114,7 @@ function printable(value) {
   if (value && typeof value === "object") {
     const out = Object.fromEntries(Object.entries(value).map(([k, v]) => [printable(k), printable(v)]));
     // A row's place is not a field, and is carried over as one is not.
-    if (rowAt(value) !== undefined) atRow(out, rowAt(value));
+    if (rowAt(value) !== undefined) atRow(out, rowAt(value), pairedRow(value));
     return out;
   }
   return value;

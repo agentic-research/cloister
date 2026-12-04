@@ -245,7 +245,8 @@ export const cluster: Cluster = {
           "manifest": "",
           "ports": [],
           "name": "",
-          "sharesNetworkOf": ""
+          "sharesNetworkOf": "",
+          "container": ""
         },
         {
           "env": "compose",
@@ -253,7 +254,8 @@ export const cluster: Cluster = {
           "manifest": "",
           "ports": [],
           "name": "",
-          "sharesNetworkOf": "cloister-router"
+          "sharesNetworkOf": "cloister-router",
+          "container": ""
         }
       ],
       "kind": {

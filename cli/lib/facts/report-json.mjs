@@ -52,6 +52,10 @@ export function declaredFinding(f) {
     const { name, type, target } = f.binding;
     return { kind, subject: { binding: { from: f.from, name, type, target: target ?? "" } }, basis: { reason: f.reason } };
   }
+  if (f.value) {
+    const { bundle, workload, env, field, name, section } = f.value;
+    return { kind, subject: { value: { bundle, workload, env, field, name, section } }, basis: f.matched !== undefined ? { matched: f.matched } : { reason: f.reason } };
+  }
   // Every finding report.mjs builds has a place above. One that does not is a
   // new kind of finding, and needs a variant in manifest/cli.capnp first.
   throw new Error(`report-json: a finding with no declared form: ${JSON.stringify(Object.keys(f))}`);

@@ -461,7 +461,9 @@ export function importResource(resource, entry, references, expressions) {
       // A row whose every field is withheld is still a row: a port that is
       // there, unread, is not a port that is not there.
       if (Object.keys(hidden).length > 0) picked[WITHHELD_FIELDS] = hidden;
-      if (Object.keys(picked).length > 0) attrs[key].push(atRow(picked, at));
+      // Whether the configuration in this row's place wrote it: rowsAt pairs
+      // the two only where it can (facts.mjs pairedRow).
+      if (Object.keys(picked).length > 0) attrs[key].push(atRow(picked, at, rowWritten !== undefined));
     }
   }
   // A map of strings read whole (a selector, a pod template's labels). Label

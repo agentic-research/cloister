@@ -377,6 +377,8 @@ type PlacementSpec struct {
 	Name string `json:"name"`
 	// The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own.
 	SharesNetworkOf string `json:"sharesNetworkOf"`
+	// Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.
+	Container string `json:"container"`
 }
 
 // Filesystem paths the bundle may use.
@@ -429,7 +431,7 @@ type EnvVar struct {
 	Path string `json:"path"`
 	// The name of a secret the value is read from. The value itself is never stored here.
 	Secret string `json:"secret"`
-	// The key or version inside the secret. Only with secret.
+	// The key or version inside the secret. Only with secret. Empty reads 'latest'.
 	SecretKey string `json:"secretKey"`
 }
 

@@ -459,6 +459,13 @@ export interface PlacementSpec {
    * Empty: a container with a network of its own.
    */
   sharesNetworkOf: string;
+  /**
+   * Which of the workload's containers is the bundle in this environment,
+   * when it runs more than one (ADR-0074 §4). `inspect` compares what that
+   * container runs with the bundle. A container with no name is `#1`, `#2`,
+   * by its place. Forwarded kinds only.
+   */
+  container: string;
 }
 
 /** The number one of the bundle's ports is dialled on in one placement. */
@@ -557,6 +564,7 @@ export interface EnvVar {
   connection: string;
   path: string;
   secret: string;
+  /** The key or version inside the secret. Empty reads "latest" (`secretKeyOf`). */
   secretKey: string;
 }
 
