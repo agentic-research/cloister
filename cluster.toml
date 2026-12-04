@@ -3,7 +3,7 @@ name = "art-default"
 version = "0.1.0"
 
 [[bundles]]
-description = "Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
+description = "Gateway: the MCP edge, and the Durable Objects that hold its state"
 holdsCredential = [ "KEK_HELPER", "VAULT_KEK_SOURCE", "VAULT_STORE" ]
 hypervisorRationale = "Mediates trust (lease verification, attestation rows, cross-DO handoff per ADR-0012). Compromise blast radius is multi-bundle (holds VAULT_STORE + every DO namespace). Singleton: the only TCP listener for external traffic (/mcp, /interlace/peers/{fp}). Three-criterion test per ADR-0011."
 kind = "external"

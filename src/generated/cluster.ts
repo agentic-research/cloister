@@ -22,7 +22,7 @@ export const cluster: Cluster = {
   "bundles": [
     {
       "name": "cloister-router",
-      "description": "Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)",
+      "description": "Gateway: the MCP edge, and the Durable Objects that hold its state",
       "tier": "hypervisor",
       "holdsCredential": [
         "KEK_HELPER",

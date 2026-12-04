@@ -173,13 +173,21 @@ graph TB
 
 The code is identical. Storage differs: local disk vs Cloudflare-managed
 Durable Object SQLite. Both use the same DO SQL API (`ctx.storage.sql`).
-Tier classification per ADR-0011's three-criterion test: **BeadStore** is
-bundle-tier (per-repo, idFromName(repo)); **TrustStore** and **BlobStore**
-are hypervisor-tier singletons (idFromName("cluster")). **CredentialVault**
-is keyed by bundle (idFromName(bundleIdName), ADR-0021), so one bundle's
-credentials are a different object from another's.
-The full hypervisor-tier DO map + the per-bundle topology live in
-[`docs/reference/bundle-topology.md`](reference/bundle-topology.md).
+
+Each class's tier is ADR-0011's three-criterion test applied to it:
+
+| DO | Keyed by | Tier | Holds |
+|---|---|---|---|
+| **`TrustStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Lease counters, the nonce ledger, receipts and the actor CA bundle archive ([ADR-0012](adr/0012-truststore-vs-beadstore.md)) |
+| **`BlobStore`** | `idFromName("cluster")`: one per cluster | hypervisor | Content-addressed bytes, one row per `content_hash` |
+| **`CredentialVault`** | `idFromName(bundleIdName)`: one per bundle ([ADR-0021](adr/0021-per-bundle-vault-instances.md)), named by a `vaultProxy` route's `bundleIdName` | hypervisor | KEK-sealed credentials. One bundle's credentials are a different object from another's. Every instance uses the same KEK unless `VAULT_KEK_TENANT_SCOPED=1`, which derives one per instance |
+| **`BeadStore`** | `idFromName(repo)`: one per repo | cluster | Bead state, partitioned by repo. ADR-0012 moved it out of the hypervisor tier |
+
+`BeadStore` is the negative example: keying by repo is what makes it
+cluster-tier. A hypervisor-tier *bundle* (a unit of deployment, listed in
+[`docs/reference/bundle-topology.md`](reference/bundle-topology.md), which is
+generated from `cluster.toml`) and a hypervisor-tier *DO* (a class inside the
+gateway) are different things, and the ADR-0011 test is applied to each.
 
 ## From cluster.toml to a running gateway
 

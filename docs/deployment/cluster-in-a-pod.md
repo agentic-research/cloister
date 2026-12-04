@@ -11,9 +11,10 @@ k8s pod) — same source of truth.**
 A single `cluster.toml` describes a deployable cloister cluster
 ([ADR-0025](../adr/0025-bidi-toml-pipeline.md)); its schema is
 [`manifest/cluster.capnp`](../../manifest/cluster.capnp).
-The four default bundles and their tier classification live in
-[`docs/reference/bundle-topology.md`](../reference/bundle-topology.md);
-this doc focuses on the deployment commands that launch them.
+The default cluster's bundles, their tiers and their connections are in
+[`docs/reference/bundle-topology.md`](../reference/bundle-topology.md),
+which is generated from `cluster.toml`; this doc focuses on the deployment
+commands that launch them.
 
 `task cluster:emit` generates `cluster.compose.yaml` from
 `cluster.toml` (OCI compose spec, no docker-specific directives). `task cluster:up` invokes whatever compose-capable
@@ -224,33 +225,15 @@ version = "0.1.0"
 doStoragePath = "/data/do"
 ```
 
-### Bundle kinds
+### Bundle kinds and tiers
 
-Two `Bundle.kind` variants:
-
-| Kind | Use for | Phase 1 shipping? |
-|---|---|---|
-| `workerd` | TS/JS bundles that live INSIDE cloister-router's workerd as v8 isolates | Schema-reserved; no users yet |
-| `external` | Subprocess containers — Go/Rust binaries, or their own workerd | All four default bundles |
-
-cloister-router itself is `external` even though it IS a workerd — it
-runs in its OWN container, not inside another workerd. The `workerd`
-kind is reserved for *additional* TS bundles that should share
-cloister-router's request loop.
-
-### Tier classification
-
-Per [ADR-0011](../adr/0011-hypervisor-bundle-boundary.md)'s
-three-criterion test:
-
-- `hypervisor` — mediates between bundles + the outside; multi-bundle
-  blast radius; singleton per cluster. Default config: `cloister-router`
-  and `notme-identity`.
-- `cluster` — user-deployable; removing one disables a feature but
-  leaves the cluster otherwise functional. Default config: `mache`,
-  `rosary`.
-
-The tier is documentation + audit, not a runtime gate.
+Each bundle's kind and tier, what each kind is, and why each
+hypervisor-tier bundle is one are in
+[`docs/reference/bundle-topology.md`](../reference/bundle-topology.md),
+generated from `cluster.toml` and the schema
+([ADR-0087](../adr/0087-a-page-that-restates-a-declaration-is-rendered-from-it.md)).
+A tier is [ADR-0011](../adr/0011-hypervisor-bundle-boundary.md)'s
+three-criterion test, and is documentation and audit, not a runtime gate.
 
 ### Connections
 
@@ -284,10 +267,18 @@ its two ends run. Inside the pod it is plain, with no AEAD, per the
 [ADR-0005](../adr/0005-internal-wire-leyline-net.md) amendment of
 2026-04-30.
 
-**How a workerd bundle (cloister-router) actually reaches a UDS sibling:**
-workerd can't dial `AF_UNIX` from JS. cloister-router's
-`UdsForwardToolBackend` POSTs the capnp ToolCall to **cloister-companion**
-(a Rust sidecar; ADR-0005) with two transport-indicator headers:
+**How cloister-router reaches a unix socket.** A Worker's JavaScript
+cannot dial `AF_UNIX`, and for a socket `cluster.toml` fixes it does not
+need to. The connection's binding (`ROSARY_BUNDLE`, for `rosary-bundle`)
+is generated into the config the image ships as an external service, and
+compose gives its address on workerd's command line,
+`--external-addr=ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock`.
+workerd dials the socket itself
+([ADR-0075 §14](../adr/0075-one-graph.md)).
+
+A socket a request names is reached through **cloister-companion**
+(`notme-proxy`; ADR-0005). `UdsForwardToolBackend` POSTs the capnp
+ToolCall to it with two transport-indicator headers:
 
 ```
 X-Cloister-Transport: uds
@@ -307,14 +298,16 @@ connection `rosary-socket`, read under its env row `ROSARY_SOCKET`.
 
 When a fresh container comes up:
 
-1. **cloister-router** starts first. The volume mount at
-   `/var/lib/cloister/do` is empty if this is the first boot.
+1. **cloister-router** starts first. Its Durable Object volume (see
+   [Persistence](#persistence)) is empty if this is the first boot.
 2. **notme-identity** mints a fresh `SigningAuthority` master if its
    DO storage is empty; otherwise reuses the persisted master.
-3. **cloister-router** fetches the CA bundle from `env.NOTME` (UDS
-   if intra-pod, HTTP if cross-pod) and caches it for 4 min.
-4. **mache** + **rosary** open their UDS sockets and wait for capnp
-   ToolCall traffic from cloister-router.
+3. **cloister-router** fetches the CA bundle from notme-identity through
+   `env.NOTME`, the binding of its connection `notme`, and caches it for
+   4 min.
+4. **mache** and **rosary** open the ports their connections reach (see
+   the [topology](../reference/bundle-topology.md)) and serve MCP to
+   cloister-router.
 5. cloister-router opens HTTP on its `httpPort` (default 8787) for
    external clients.
 
