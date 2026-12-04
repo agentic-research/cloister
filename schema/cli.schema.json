@@ -252,9 +252,10 @@
         "bundle": { "type": "string", "description": "The cluster.toml bundle it is; empty when none." },
         "source": { "$ref": "#/$defs/BindingSource" },
         "bindingsWithheld": { "type": "boolean", "description": "True when the document marks its bindings sensitive, so they were not read." },
-        "bindings": { "type": "array", "items": { "$ref": "#/$defs/WorkerBinding" } }
+        "bindings": { "type": "array", "items": { "$ref": "#/$defs/WorkerBinding" } },
+        "bindingsKnownAfterApply": { "type": "boolean", "description": "True when the plan knows its bindings only after apply, so they were not read." }
       },
-      "required": ["name", "bundle", "source", "bindingsWithheld", "bindings"],
+      "required": ["name", "bundle", "source", "bindingsWithheld", "bindings", "bindingsKnownAfterApply"],
       "additionalProperties": false
     },
     "Attribute": {
@@ -272,9 +273,12 @@
         "label": { "type": "string" },
         "principal": { "type": "string" },
         "public": { "type": "boolean", "description": "True when the row admits anyone." },
-        "conditional": { "type": "boolean", "description": "True when the grant is made under a condition, which cloister does not evaluate: it holds only when the condition does." }
+        "conditional": { "type": "boolean", "description": "True when the grant is made under a condition, which cloister does not evaluate: it holds only when the condition does." },
+        "unread": { "type": "string", "description": "The attribute that was not read: the row's role or principal, or the resource's own setting. Empty when the row was read whole." },
+        "unreadReason": { "type": "string", "description": "Why it was not read: \"marked sensitive\" or \"known only after apply\". Empty when the row was read whole." },
+        "setting": { "type": "boolean", "description": "True when the row is the resource's own setting that turns its access check off, not a grant." }
       },
-      "required": ["label", "principal", "public", "conditional"],
+      "required": ["label", "principal", "public", "conditional", "unread", "unreadReason", "setting"],
       "additionalProperties": false
     },
     "ReportResource": {
@@ -287,9 +291,11 @@
         "access": { "type": "array", "items": { "$ref": "#/$defs/AccessRow" } },
         "accessLabels": { "type": "array", "items": { "type": "string" }, "description": "The kinds of access row this resource can have. One with no row is unknown, not refused." },
         "withheld": { "type": "array", "items": { "type": "string" }, "description": "Attributes the document marks sensitive, which were not read." },
-        "dials": { "type": "array", "items": { "$ref": "#/$defs/DialRef" } }
+        "dials": { "type": "array", "items": { "$ref": "#/$defs/DialRef" } },
+        "knownAfterApply": { "type": "array", "items": { "type": "string" }, "description": "Attributes the plan knows only after apply, which were not read." },
+        "identityWithheld": { "type": "string", "description": "Why who it runs as was not read: \"marked sensitive\" or \"known only after apply\". Empty when it was read, or the inputs do not say." }
       },
-      "required": ["name", "attributes", "identity", "access", "accessLabels", "withheld", "dials"],
+      "required": ["name", "attributes", "identity", "access", "accessLabels", "withheld", "dials", "knownAfterApply", "identityWithheld"],
       "additionalProperties": false
     },
     "ReportSection": {

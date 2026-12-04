@@ -21,6 +21,7 @@ import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport, sectionsOf } from "../../lib/facts/report.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
+import { withChanges } from "../fixtures/plan-changes.mjs";
 
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 
@@ -143,7 +144,10 @@ function asManifests(doc, addresses = resourcesOf(doc).filter((r) => KINDS[r.typ
       expressions: { manifest: takes.length ? { references: takes } : {} },
     };
   }
-  return doc;
+  // The typed fixture knows every value these read before apply, and so does
+  // each manifest written from it: the changes of the typed resources go, and
+  // each manifest is given one that knows every value.
+  return withChanges(doc);
 }
 
 const manifestOf = (doc, address) => resourcesOf(doc).find((r) => r.address === address);
@@ -266,13 +270,20 @@ test("a manifest's configuration references are not read as edges: where in the 
   // SERVER_URL's value is unknown until apply, so only the configuration
   // could say the caller uses the Service. For a typed resource it does, by
   // the block the reference is written in. For a manifest it cannot.
+  // A plan leaves such a value out, and its change marks it (ADR-0073,
+  // amendment of 2026-12-04).
   const typed = plan();
-  const typedRow = resourcesOf(typed).find((r) => r.address === "kubernetes_deployment_v1.caller").values.spec[0].template[0].spec[0].container[0].env[0];
-  typedRow.value = null;
+  delete resourcesOf(typed).find((r) => r.address === "kubernetes_deployment_v1.caller").values.spec[0].template[0].spec[0].container[0].env[0].value;
+  typed.resource_changes.find((c) => c.address === "kubernetes_deployment_v1.caller").change.after_unknown.spec[0].template[0].spec[0].container[0].env[0].value = true;
   assert.deepEqual(workload(typed, "caller", "Kubernetes deployments").dials.map((d) => [d.to, d.by]), [["server", "configuration"]]);
 
   const doc = asManifests(plan());
-  delete manifestOf(doc, "kubernetes_manifest.deployment_caller").values.manifest.spec.template.spec.containers[0].env[0].value;
+  const containers = manifestOf(doc, "kubernetes_manifest.deployment_caller").values.manifest.spec.template.spec.containers;
+  delete containers[0].env[0].value;
+  // A list in an object held whole has a marker per element, as any list does.
+  doc.resource_changes.find((c) => c.address === "kubernetes_manifest.deployment_caller").change.after_unknown = {
+    manifest: { spec: { template: { spec: { containers: containers.map((c, i) => (i === 0 ? { env: c.env.map((_, j) => (j === 0 ? { value: true } : {})) } : {})) } } } },
+  };
   assert.ok(manifestConfigOf(doc, "kubernetes_manifest.deployment_caller").expressions.manifest.references.includes("kubernetes_manifest.service_server"));
   assert.deepEqual(workload(doc, "caller", "Kubernetes deployments").dials, []);
   // A declared connection is then unknown, with the reason, never evidenced by a guess.
@@ -280,13 +291,21 @@ test("a manifest's configuration references are not read as edges: where in the 
   const cluster = await parseTomlToCluster(draftCluster(importFacts(plan()), { env: "prod" }).toml);
   const caller = buildReport(importFacts(doc), cluster, { env: "prod" }).findings.find((f) => f.connection?.from === "caller");
   assert.equal(caller.kind, "unknown");
+  // And it says why nothing was found: the value is not in the plan yet.
+  assert.equal(caller.reason, 'nothing "caller" is started with names "server" in these inputs; its env is known only after apply and was not read');
+  const { notes } = draftCluster(importFacts(doc), { env: "prod" });
+  assert.ok(notes.includes('"caller": env SERVER_URL is not drafted: its value is known only after apply and was not read'), notes.join("\n"));
+  assert.ok(notes.includes('"caller": its env is known only after apply and was not read; an edge that is only in it is missing below'), notes.join("\n"));
 });
 
 test("a kind no entry reads is named on the Not read line, and an object whose kind cannot be read is counted as such", () => {
   const doc = plan();
-  const add = (name, manifest, sensitive = {}) => resourcesOf(doc).push({
-    address: `kubernetes_manifest.${name}`, mode: "managed", type: "kubernetes_manifest", name, values: manifest === undefined ? {} : { manifest }, sensitive_values: sensitive,
-  });
+  const add = (name, manifest, sensitive = {}) => {
+    resourcesOf(doc).push({
+      address: `kubernetes_manifest.${name}`, mode: "managed", type: "kubernetes_manifest", name, values: manifest === undefined ? {} : { manifest }, sensitive_values: sensitive,
+    });
+    withChanges(doc);
+  };
   add("ingress", { apiVersion: "networking.k8s.io/v1", kind: "Ingress", metadata: { name: "web", namespace: "shop" } });
   add("ingress_two", { apiVersion: "networking.k8s.io/v1", kind: "Ingress", metadata: { name: "api", namespace: "shop" } });
   add("no_kind", { apiVersion: "v1", metadata: { name: "x" } });
@@ -512,7 +531,7 @@ function withKnativeServer(change = () => {}) {
   };
   doc.planned_values.root_module.resources = resourcesOf(doc).filter((r) => r.address !== "kubernetes_service_v1.server");
   doc.configuration.root_module.resources = configOf(doc).filter((r) => !["kubernetes_service_v1.server", "kubernetes_deployment_v1.server"].includes(r.address));
-  return doc;
+  return withChanges(doc);
 }
 
 test("a Knative Service is read as a workload placed knative, and answers at its own cluster name", () => {

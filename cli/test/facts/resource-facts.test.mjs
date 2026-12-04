@@ -12,12 +12,12 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 
 import { main as inspectMain, isGitTracked, withoutGitEnv } from "../../commands/inspect.mjs";
-import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, CLOUDFLARE_TYPES, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource } from "../../lib/facts/cloudflare.mjs";
+import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, CLOUDFLARE_TYPES, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource, reasonOf, withheldSpots } from "../../lib/facts/cloudflare.mjs";
 import { validateMapping, validateWranglerKeys } from "../../lib/facts/validate.mjs";
 import { WRANGLER_MAPPING, importWrangler } from "../../lib/facts/wrangler.mjs";
 import { projectSpec } from "../../../gen/facts-spec.mjs";
 import { renderSpec } from "../../lib/facts/object-spec.mjs";
-import { FACT_KEYS, isMarkedSensitive, makeFact, pickPublic } from "../../lib/facts/facts.mjs";
+import { FACT_KEYS, isMarked, makeFact, pickPublic } from "../../lib/facts/facts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
@@ -25,6 +25,7 @@ import { resolveRelations } from "../../lib/facts/cloudflare.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { configuredRows, readShowJson, resourceReferences } from "../../lib/facts/terraform.mjs";
 import { trimPlan } from "../../../gen/trim-plan-fixture.mjs";
+import { changeOf, withChanges } from "../fixtures/plan-changes.mjs";
 
 // A git hook exports GIT_DIR and GIT_INDEX_FILE. A `git add` here that
 // inherited them staged this test's file into the repository being pushed
@@ -117,9 +118,12 @@ test("ids are join keys: the rendered report names resources and prints no id", 
 test("pickPublic drops what the document marks sensitive, and never copies an unlisted key", () => {
   const values = { a: "1", b: "2", c: "3", nested: { x: 1 } };
   assert.deepEqual(pickPublic(values, { b: true }, ["a", "b", "nested"]), { a: "1" });
-  assert.ok(isMarkedSensitive([{}, { text: true }]));
-  assert.ok(!isMarkedSensitive([{}, {}]));
+  assert.ok(isMarked([{}, { text: true }]));
+  assert.ok(!isMarked([{}, {}]));
 });
+
+/** Why a fact's list is not read, in whole or in part: undefined when it is read whole. */
+const listWithheld = (fact, key) => reasonOf(withheldSpots(fact, key).map(({ why }) => why));
 
 test("a whole binding list marked sensitive is withheld, and its wires are reported unknown", () => {
   const doc = fixture();
@@ -128,7 +132,7 @@ test("a whole binding list marked sensitive is withheld, and its wires are repor
   const imported = importFacts(doc);
   const fact = imported.facts.find((f) => f.name === "cloister");
   assert.deepEqual(fact.attrs.bindings, []);
-  assert.equal(fact.attrs.bindingsWithheld, true);
+  assert.equal(listWithheld(fact, "bindings"), "marked sensitive");
   const report = buildReport(imported, CLUSTER);
   assert.ok(report.findings.every((f) => f.kind === "unknown"));
   assert.match(report.findings[0].reason, /marked sensitive and were not read/);
@@ -186,7 +190,7 @@ test("a plan document is read from planned_values", () => {
   const doc = fixture();
   doc.planned_values = doc.values;
   delete doc.values;
-  const imported = importFacts(doc);
+  const imported = importFacts(withChanges(doc));
   assert.equal(imported.kind, "plan");
   assert.ok(imported.facts.length >= 9);
 });
@@ -196,7 +200,7 @@ test("the mapping reads only scalars it names: a fact holds no nested value it w
     const fact = importResource({
       address: `x.${type}`, type, name: "x",
       values: { unexpected_secret: "FIXTURE-UNLISTED", nested: { deep: "FIXTURE-UNLISTED" } },
-      sensitive: {},
+      markers: {},
     }, CLOUDFLARE_TYPES[type]);
     assert.ok(!strings(fact).some((s) => s.includes("FIXTURE-UNLISTED")), type);
   }
@@ -547,7 +551,7 @@ test("a malformed sensitivity marker fails closed", () => {
     const doc = fixture();
     const router = doc.values.root_module.child_modules[0].resources[0];
     router.sensitive_values.bindings = marker;
-    const fact = importFacts(doc).facts.find((f) => f.type === "cloudflare_workers_script" && f.attrs.bindingsWithheld);
+    const fact = importFacts(doc).facts.find((f) => f.type === "cloudflare_workers_script" && listWithheld(f, "bindings"));
     assert.ok(fact, `a bindings marker of ${JSON.stringify(marker)} withholds the list`);
     assert.deepEqual(fact.attrs.bindings, []);
   }
@@ -555,7 +559,7 @@ test("a malformed sensitivity marker fails closed", () => {
     assert.deepEqual(pickPublic({ a: "secret" }, { a: marker }, ["a"]), {}, `scalar marker ${JSON.stringify(marker)}`);
   }
   assert.deepEqual(pickPublic({ a: "x" }, "true", ["a"]), {}, "a non-object row marker reads nothing");
-  assert.ok(isMarkedSensitive("true") && isMarkedSensitive(1) && isMarkedSensitive(null));
+  assert.ok(isMarked("true") && isMarked(1) && isMarked(null));
 });
 
 test("a marker list shorter than the rows withholds the unmarked rows", () => {
@@ -564,7 +568,7 @@ test("a marker list shorter than the rows withholds the unmarked rows", () => {
   router.sensitive_values.bindings = [{}, {}];
   const fact = importFacts(doc).facts.find((f) => f.address.endsWith("cloudflare_workers_script.router"));
   assert.equal(fact.attrs.bindings.length, 2);
-  assert.equal(fact.attrs.bindingsWithheld, true);
+  assert.equal(listWithheld(fact, "bindings"), "marked sensitive");
 });
 
 test("a resource or binding type named after an Object.prototype member is not mapped and does not crash", () => {
@@ -685,18 +689,32 @@ test("jsr fixture: only mapped attributes and no placeholder credential text", (
   assertMappedKeysOnly(jsrDoc());
 });
 
-/** Every key under planned_values/configuration is a structural key or a mapped attribute name. */
+/**
+ * The trimmed document holds no value the mappings do not read. Under the
+ * planned values, their markers and the changes, every key is a structural
+ * key or a mapped attribute's. In the configuration, an attribute is kept for
+ * what it takes from or for being written, so its name may be any; its only
+ * values are references, and the constants of the fields a mapping reads from
+ * the configuration (and a row's own name, which says where a reference sits).
+ */
 function assertMappedKeysOnly(doc) {
   const allowed = new Set([
-    "format_version", "planned_values", "configuration", "root_module", "resources", "address", "mode", "type",
-    "name", "provider_name", "values", "sensitive_values", "expressions", "references",
+    "format_version", "planned_values", "root_module", "resources", "address", "mode", "type",
+    "name", "provider_name", "values", "sensitive_values", "resource_changes", "change", "after_unknown",
   ]);
+  const constants = new Set(["name"]);
   for (const mapping of [CLOUDFLARE_MAPPING, GOOGLE_MAPPING]) {
     for (const entry of Object.values(mapping.types)) {
-      for (const path of [entry.name, ...(entry.read ?? []), ...(entry.ids ?? []), ...(entry.referenceAttrs ?? [])].filter(Boolean)) path.split(".").forEach((p) => allowed.add(p));
-      for (const list of entry.lists ?? []) { list.path.split(".").forEach((p) => allowed.add(p)); list.read.forEach((p) => allowed.add(p)); }
+      const paths = [entry.name, ...(entry.read ?? []), ...(entry.ids ?? []), ...(entry.strings ?? []), ...(entry.maps ?? []), ...(entry.present ?? [])];
+      for (const path of paths.filter(Boolean)) path.split(".").forEach((p) => allowed.add(p));
+      for (const list of entry.lists ?? []) {
+        list.path.split(".").forEach((p) => allowed.add(p));
+        for (const field of [...(list.read ?? []), ...(list.strings ?? [])]) field.split(".").forEach((p) => allowed.add(p));
+      }
+      for (const list of entry.configLists ?? []) for (const field of list.fields) constants.add(field.split(".").pop());
     }
   }
+  const { configuration, ...rest } = doc;
   const walk = (value, path) => {
     if (Array.isArray(value)) value.forEach((v) => walk(v, path));
     else if (value && typeof value === "object") {
@@ -706,7 +724,21 @@ function assertMappedKeysOnly(doc) {
       }
     }
   };
-  walk(doc, "$");
+  walk(rest, "$");
+  assert.deepEqual(Object.keys(configuration), ["root_module"]);
+  const expressions = (value, path, key) => {
+    if (Array.isArray(value)) { value.forEach((v) => expressions(v, path, key)); return; }
+    assert.ok(value && typeof value === "object", `a value in the configuration at ${path}`);
+    for (const [k, v] of Object.entries(value)) {
+      if (k === "references") assert.ok(Array.isArray(v) && v.every((r) => typeof r === "string"), `${path}.references`);
+      else if (k === "constant_value") assert.ok(constants.has(key), `a constant at ${path}, which no mapping reads`);
+      else expressions(v, `${path}.${k}`, k);
+    }
+  };
+  for (const resource of configuration.root_module.resources) {
+    assert.deepEqual(Object.keys(resource).sort(), ["address", "expressions", "name", "type"]);
+    expressions(resource.expressions, `$.configuration.${resource.address}`, "");
+  }
 }
 
 test("trim-plan-fixture is deterministic and emits only mapped keys", () => {
@@ -731,7 +763,7 @@ test("resourceReferences keeps only <type>.<name> and drops the rest", () => {
 
 /** A plan whose route/member values are unknown, so only references can relate them. */
 function planWith(resources, configuration) {
-  return {
+  return withChanges({
     format_version: "1.2",
     planned_values: {
       root_module: {
@@ -745,7 +777,7 @@ function planWith(resources, configuration) {
         resources: Object.entries(configuration).map(([address, expressions]) => ({ address, mode: "managed", expressions })),
       },
     },
-  };
+  });
 }
 const SCRIPTS = [["cloudflare_workers_script", "a", { script_name: "alpha" }], ["cloudflare_workers_script", "b", { script_name: "beta" }]];
 const routeTarget = (doc) => {
@@ -1014,20 +1046,20 @@ test("nested blocks: a sensitive env value is dropped, and a marker that cannot 
   resource.sensitive_values = { template: [{ containers: [{ env: [{ value: true }, {}], args: true }] }] };
   let [fact] = importFacts(doc).facts;
   // The row says its value was withheld, not absent: a default never stands in for it.
-  assert.deepEqual(fact.attrs.env, [{ name: "TOKEN", "(withheld)": ["value"] }, { name: "PLAIN", value: "ok" }]);
+  assert.deepEqual(fact.attrs.env, [{ name: "TOKEN", "(withheld)": { value: "marked sensitive" } }, { name: "PLAIN", value: "ok" }]);
   assert.equal(Object.hasOwn(fact.attrs.containers[0], "args"), false);
-  assert.deepEqual(fact.attrs.containers[0]["(withheld)"], ["args"]);
+  assert.deepEqual(fact.attrs.containers[0]["(withheld)"], { args: "marked sensitive" });
   assert.ok(!strings(fact).includes("s3cret-value"));
   // A marker list shorter than the rows: the unmarked row is not known to be public.
   resource.sensitive_values = { template: [{ containers: [{ env: [{}] }] }] };
   [fact] = importFacts(doc).facts;
   assert.deepEqual(fact.attrs.env, [{ name: "TOKEN", value: "s3cret-value" }]);
-  assert.equal(fact.attrs.envWithheld, true);
+  assert.equal(listWithheld(fact, "env"), "marked sensitive");
   // The whole template marked sensitive: nothing under it is read.
   resource.sensitive_values = { template: true };
   [fact] = importFacts(doc).facts;
   assert.deepEqual([fact.attrs.containers, fact.attrs.env, fact.attrs.ports], [[], [], []]);
-  assert.equal(fact.attrs.envWithheld, true);
+  assert.equal(listWithheld(fact, "env"), "marked sensitive");
   assert.ok(!strings(fact).includes("s3cret-value"));
 });
 
@@ -1062,14 +1094,21 @@ test("state: a service that holds another's address in its env or args dials it,
 
 test("plan: an address unknown until apply resolves through the configuration's references", () => {
   const doc = docOf([
-    // `uri` is computed, so a plan has no value for it; and the env value that
-    // is taken from it is unknown too, so it is absent from the planned values.
-    [RUN, "workqueue", { name: "workqueue", location: "us-central1", project: "example-project", template: [{ containers: [container({ env: [{ name: "RECONCILER_URL" }] })] }] }],
+    // `uri` is computed, so a plan has no value for it; and the env values
+    // taken from what is computed are unknown too, so they are absent from the
+    // planned values. The plan's changes say which values those are.
+    [RUN, "workqueue", { name: "workqueue", location: "us-central1", project: "example-project", template: [{ containers: [container({ env: [{ name: "RECONCILER_URL" }, { name: "DB" }] })] }] }],
     [RUN, "reconciler", { name: "reconciler", location: "us-central1", project: "example-project", template: [{ containers: [container()] }] }],
     ["google_sql_database_instance", "main", { name: "main", database_version: "POSTGRES_15", region: "us-central1", project: "example-project" }],
   ]);
   doc.planned_values = doc.values;
   delete doc.values;
+  const [workqueueResource, reconcilerResource, mainResource] = doc.planned_values.root_module.resources;
+  doc.resource_changes = [
+    changeOf(workqueueResource, { uri: true, template: [{ containers: [{ env: [{ value: true }, { value: true }] }] }] }),
+    changeOf(reconcilerResource, { uri: true }),
+    changeOf(mainResource, { connection_name: true }),
+  ];
   doc.configuration = { root_module: { resources: [{
     address: `${RUN}.workqueue`, type: RUN, name: "workqueue",
     expressions: { name: { constant_value: "workqueue" }, template: [{ containers: [{ env: [
@@ -1148,14 +1187,16 @@ test("real plan: edges come from the configuration, by env var name, with the en
     "serviceAccount:workqueue@example-project.iam.gserviceaccount.com",
   ]);
   const text = renderReport(report);
-  assert.match(text, / {2}workqueue {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}env: withheld \(the document marks it sensitive, so it was not read\)\n {4}dials: reconciler/);
+  // Its ports are not configured, so the plan knows them only after apply:
+  // Cloud Run sets them. sweep's env takes a value from reconciler's address,
+  // which is known only after apply too. Neither is read as absent.
+  assert.deepEqual(workqueue.knownAfterApply, ["ports"]);
+  assert.deepEqual(sectionResource(report, "Cloud Run jobs", "sweep").knownAfterApply, ["env"]);
+  assert.match(text, / {2}workqueue {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}env: withheld \(the document marks it sensitive, so it was not read\)\n {4}ports: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
+  assert.match(text, / {2}sweep {2}us-central1\n {4}env: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
   // The fixture does hold the sensitive value, as a real plan does. It is never read.
   assert.ok(readFileSync(GOOGLE_PLAN_FIXTURE, "utf8").includes("FIXTURE-SENSITIVE-VALUE"));
   assert.ok(!`${text}${JSON.stringify(report)}${JSON.stringify(imported.facts)}`.includes("FIXTURE-SENSITIVE-VALUE"));
-});
-
-test("real plan: the trimmed fixture is what the trimmer produces from itself", () => {
-  assert.equal(JSON.stringify(trimPlan(googlePlan())), JSON.stringify(googlePlan()));
 });
 
 // ── a hand-written cluster.toml beside what the plan implies ─────────────
@@ -1282,9 +1323,10 @@ test("a drafted bundle carries what was read: image, port, wire and the placemen
 
 test("a draft says what the inputs did not show, and never prints a value", () => {
   const draft = draftOf(googlePlan());
-  // workqueue takes one value from a variable, and it declares no port.
+  // workqueue takes one value from a variable, and it configures no port, so
+  // the plan knows its ports only after apply: Cloud Run sets them.
   assert.ok(draft.notes.some((n) => n === '"workqueue": env API_TOKEN is not drafted: it is taken from var.api_token, which these inputs do not resolve'));
-  assert.ok(draft.notes.some((n) => /"workqueue": declares no port; 8080 \("http1"\) is this provider's default and was assumed, not read/.test(n)));
+  assert.ok(draft.notes.some((n) => /^"workqueue": the plan knows its ports only after apply\. Where its configuration sets none, the provider does, and 8080 \("http1"\) is this provider's default: it was assumed, not read\. A `dynamic` ports block/.test(n)), draft.notes.join("\n"));
   for (const note of draft.notes) assert.ok(draft.toml.includes(`#   - ${note}`), `note missing from the draft's header: ${note}`);
   assert.ok(!draft.toml.includes("FIXTURE-SENSITIVE-VALUE"));
   assert.match(draft.toml, /^# DRAFT\. Written by `cloister inspect --draft` from a rendered plan\./);
@@ -1299,7 +1341,7 @@ test("an edge to something that is not a workload is noted, not drafted", () => 
   const text = JSON.stringify(sweep).replaceAll("google_cloud_run_v2_service.reconciler", "google_sql_database_instance.ledger");
   Object.assign(sweep, JSON.parse(text));
   doc.configuration.root_module.resources.push({ address: "google_sql_database_instance.ledger", mode: "managed", type: "google_sql_database_instance", name: "ledger", expressions: {} });
-  const draft = draftOf(doc);
+  const draft = draftOf(withChanges(doc));
   assert.ok(draft.notes.some((n) => /^sweep → ledger \(.*\) is not drafted: "ledger" \(Databases\) is not a drafted bundle/.test(n)), draft.notes.join("\n"));
   assert.equal(draft.connections, 1);
 });

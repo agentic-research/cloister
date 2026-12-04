@@ -525,6 +525,86 @@ found two places where the plan's own setting was not taken for what it says:
   a value unsorted and say why (`exposure.unsorted`), and the report and the
   draft give that reason.
 
+**Amendment (2026-12-04): a value a plan knows only after apply is withheld,
+never read as absent.** A plan's `planned_values` leave such a value out of an
+object, and render it `null` in a list, exactly as they render a value that
+is not set ([JSON output format](https://developer.hashicorp.com/terraform/internals/json-format):
+"with any as-yet-unknown values omitted"). The reader took both for absent, so
+a plan said things it does not say. In the Google fixture, workqueue
+configures no ports, and the plan knows the ones Cloud Run sets only after
+apply; the draft said it "declares no port". An image built in the same apply
+was "not read", an account created in it was "not stated", and an env value
+in a manifest, taken from an address made in it, was "taken from something
+the configuration does not name". Each is a value the plan has not computed
+yet. Comparing a plan's values with a bundle's (ADR-0074 §4) would have turned
+each into a false finding.
+
+The plan says which values those are: each `resource_changes` entry has
+`change.after_unknown`, which mirrors the planned value with `true` at each
+one known only after apply, and `false` or `{}` for each known element of a
+list. Terraform's own rendering of it is "(known after apply)".
+
+- **One marker tree.** A resource's `after_unknown` is merged with its
+  `sensitive_values`, and what either marks is not read. A value both mark is
+  said to be sensitive. The two mirror the same value, so an element one has
+  and the other lacks, or a shape they do not share, is malformed and marks
+  what it is on: fail closed.
+- **Every value not read says why**: the document marks it sensitive, or the
+  plan knows it only after apply. The report prints
+  `ports: withheld (the plan knows it only after apply, so it was not read)`,
+  and the draft says it of an image, a command or arguments, an env value, a
+  port, the container a workload runs, and who it runs as. `--json` carries the
+  reason (InspectReport 1.4: `knownAfterApply`, `identityWithheld`,
+  `bindingsKnownAfterApply`, and `unread`, `unreadReason` and `setting` on an
+  access row).
+- **A plan without its changes is refused.** Terraform and OpenTofu render
+  `planned_values` from the same changes as `resource_changes`, so a whole
+  plan has a change for every planned resource. A document missing one, with
+  two for one object, or with an `after_unknown` that is not an object cannot
+  say what is unknown, and is refused rather than read as if nothing were. A
+  deposed object's change (`deposed`) is the old object a replacement
+  destroys, and is not read.
+- **What the configuration does not write is the provider's.** The one value
+  known only after apply that is read as unstated is one the configuration
+  does not write: the provider sets it, and a state document before apply
+  would not have it either. This holds only where the configuration shows
+  each block on the way to the attribute as one block, and that block does
+  not write it. A block a `dynamic` block writes is not in a plan's
+  configuration, so a block that is not shown concludes nothing, and a list of
+  blocks stays withheld. Without the configuration (a state document has
+  none), nothing is concluded. reconciler writes no `service_account`, so it
+  runs as the account Cloud Run gives it, and the report says who it runs as
+  is not stated, as before.
+- **A row of the configuration is paired with a planned row** only when, at
+  every level on the way, both have as many rows and the level keeps the
+  order the configuration wrote (a list, not a set), or has one row. A set
+  keeps an order of its own, and a count that differs is a `dynamic` block.
+- **One default stands in for a value known only after apply**: a whole list
+  of ports, on a container whose configuration sets none. The provider sets
+  it, and the mapping states what it sets (Cloud Run's 8080, `http1`). A
+  `dynamic` ports block renders the same, so the draft says the port was
+  assumed and why that may be wrong. Ports read in part assume nothing, and a
+  sidecar's ports the plan knows only after apply say nothing of the serving
+  container's.
+- **What is read in part is not drafted in part.** A command or arguments
+  with any element unknown draft neither `entryPoint` nor `args`. A container
+  the document does not give leaves which one runs unknown, so the workload is
+  drafted only from one `--container` names. An access row whose role or
+  member is not read is said, and decides nothing: a connection to its target
+  is unknown. A role not read may be any role. Whether `invoker_iam_disabled`
+  is set, not read, leaves who may call the service unknown.
+- **"An edge that is only in it is missing" names only what an edge is read
+  from**: the lists and fields a mapping's `dials` read. An image or a port
+  that is not read holds no edge.
+- **Fixtures keep what is read.** `gen/trim-plan-fixture.mjs` keeps each kept
+  resource's `after_unknown`, reduced to the attributes the mappings read, and,
+  for each attribute read, whether the configuration writes it, since the
+  rule above depends on that. `--whole` keeps a plan's planned values and root
+  module whole, for the Kubernetes fixture, whose single nested blocks the
+  trim does not follow. Every committed plan fixture is regenerated from a
+  fresh OpenTofu 1.10.7 render, and a test holds a trimmed plan to read as the
+  plan it came from.
+
 ## What exists today
 
 | Part | State |
@@ -545,6 +625,7 @@ found two places where the plan's own setting was not taken for what it says:
 | Every vendored projection rebuilt from the release it records, in CI (second amendment of 2026-11-24) | built |
 | Other built-in kinds held whole (an Ingress) | not built; each is an entry and a projection cloister ships, since a built-in kind has no CRD a checkout could supply |
 | CRDs and entries a checkout supplies, for kinds cloister does not ship (third amendment of 2026-11-24) | built |
+| A value a plan knows only after apply, read from its changes, withheld and said (amendment of 2026-12-04) | built |
 | Other providers | not built |
 | Target resolution from facts; emitting a policy fragment | not built; each needs its own decision |
 

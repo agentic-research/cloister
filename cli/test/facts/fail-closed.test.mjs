@@ -27,8 +27,9 @@ import { objectKind } from "../../lib/facts/mapping.mjs";
 import { sectionsOf } from "../../lib/facts/report.mjs";
 import { expressionSources } from "../../lib/facts/terraform.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
+import { withChanges } from "../fixtures/plan-changes.mjs";
 
-const plan = (resources) => ({ format_version: "1.2", planned_values: { root_module: { resources } }, configuration: { root_module: { resources: [] } } });
+const plan = (resources) => withChanges({ format_version: "1.2", planned_values: { root_module: { resources } }, configuration: { root_module: { resources: [] } } });
 const manifest = (name, object, marker) => ({
   address: `kubernetes_manifest.${name}`, mode: "managed", type: "kubernetes_manifest", name,
   values: { manifest: object }, sensitive_values: marker === undefined ? { manifest: {} } : { manifest: marker },
@@ -149,13 +150,13 @@ test("a port the document withholds takes no default, and the draft says so", ()
     const doc = knative([{ name: "h2c", containerPort: 9000 }], marker);
     const [app] = workloads(doc);
     assert.deepEqual(app.bundle.ports, [], JSON.stringify(marker));
-    assert.equal(app.bundle.portsWithheld, true);
+    assert.equal(app.bundle.portsWithheld, "marked sensitive");
     assert.ok(draftCluster(importFacts(doc), { env: "prod" }).notes.includes(`"app": a port it declares is marked sensitive and was not read; no port is assumed in its place`));
   }
   // A port's name withheld: its protocol is not known, so it is not taken as the default.
   const named = knative([{ name: "h2c", containerPort: 9000 }], [{ name: true }]);
   const [app] = workloads(named);
-  assert.deepEqual(app.bundle.ports, [{ name: "", port: 9000, appProtocol: "", assumed: false, byConvention: false, nameWithheld: true }]);
+  assert.deepEqual(app.bundle.ports, [{ name: "", port: 9000, appProtocol: "", assumed: false, byConvention: false, nameWithheld: "marked sensitive" }]);
   const { notes, toml } = draftCluster(importFacts(named), { env: "prod" });
   assert.ok(notes.includes(`"app": port 9000's name, which says how it is served, is marked sensitive and was not read; it is not drafted`));
   assert.ok(!/port = 9000/.test(toml));
@@ -261,9 +262,9 @@ const LISTS_SPEC = {
   resources: {
     x_thing: {
       attributes: {
-        name: text, env: text,
+        name: text, env: text, tags: { sensitive: false, type: ["list", "string"] },
         a: rowOf({ env: rowOf({ name: text }) }),
-        b: rowOf({ env: rowOf({ name: text }), maps: rowOf({ name: text }), envWithheld: rowOf({ name: text }) }),
+        b: rowOf({ env: rowOf({ name: text }), maps: rowOf({ name: text }), withheld: rowOf({ name: text }), tags: rowOf({ name: text }) }),
       },
     },
   },
@@ -273,8 +274,9 @@ const withLists = (lists, read = []) => ({ provider: "test/x", types: { x_thing:
 for (const [what, mapping, message] of [
   ["two lists kept under one name", withLists([{ path: "a.env", read: ["name"] }, { path: "b.env", read: ["name"] }]), /lists "a\.env" and "b\.env" would both be kept as "env"/],
   ["a list kept under a name a fact already uses", withLists([{ path: "b.maps", read: ["name"] }]), /list "b\.maps" would be kept as "maps", which a fact already uses/],
-  ["a list kept where another list's withheld flag goes", withLists([{ path: "b.envWithheld", read: ["name"] }]), /would be kept as "envWithheld", which a fact already uses/],
+  ["a list kept where what a fact does not read is said", withLists([{ path: "b.withheld", read: ["name"] }]), /would be kept as "withheld", which a fact already uses/],
   ["a list kept under a name its read list also writes", withLists([{ path: "a.env", read: ["name"] }], ["env"]), /list "a\.env" would be kept as "env", which its "read" list also writes/],
+  ["a list kept under a name its strings list also writes", { provider: "test/x", types: { x_thing: { name: "name", strings: ["tags"], lists: [{ path: "b.tags", read: ["name"] }] } } }, /list "b\.tags" would be kept as "tags", which its "strings" list also writes/],
 ]) {
   test(`the mapping validator refuses ${what}`, () => {
     assert.doesNotThrow(() => validateMapping(withLists([{ path: "a.env", read: ["name"] }]), LISTS_SPEC));

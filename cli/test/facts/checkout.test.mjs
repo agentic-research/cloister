@@ -13,6 +13,7 @@ import { checkoutRows, readWithCheckout } from "../../lib/facts/checkout.mjs";
 import { entryOf } from "../../lib/facts/facts.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport, sectionsOf } from "../../lib/facts/report.mjs";
+import { withChanges } from "../fixtures/plan-changes.mjs";
 
 // ── A CRD, written as a cluster would export it ─────────────────────────────
 
@@ -82,7 +83,7 @@ function checkout(files, { crds = [], mappings = [], env, cluster = CLUSTER } = 
 /** Environments come from placement and connection rows. */
 const CLUSTER = { bundles: [{ name: "orders", placements: [{ env: "prod" }, { env: "staging" }] }], connections: [] };
 
-const plan = (resources) => ({ format_version: "1.2", planned_values: { root_module: { resources } }, configuration: { root_module: { resources: [] } } });
+const plan = (resources) => withChanges({ format_version: "1.2", planned_values: { root_module: { resources } }, configuration: { root_module: { resources: [] } } });
 const manifest = (name, object) => ({
   address: `kubernetes_manifest.${name}`, mode: "managed", type: "kubernetes_manifest", name,
   values: { manifest: object }, sensitive_values: { manifest: {} },

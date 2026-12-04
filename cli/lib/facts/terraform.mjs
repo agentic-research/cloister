@@ -6,18 +6,22 @@
 //
 // The raw `.tfstate` file is a different, undocumented format and is refused.
 
-import { atRow } from "./facts.mjs";
+import { atRow, mergeMarkers } from "./facts.mjs";
 
 /** The only document major version this reader understands. */
 export const SUPPORTED_FORMAT_MAJOR = 1;
 
 /**
  * Validate the document and return its managed resources, flattened across
- * modules, each as `{address, type, name, provider, values, sensitive}`.
+ * modules, each as `{address, type, name, provider, values, markers}`.
  *
  * A plan document is read from `planned_values`; a state document from
  * `values`. Data sources are skipped: they describe lookups, not resources
  * this configuration owns.
+ *
+ * `markers` say which values are not read: those the document marks
+ * sensitive, and in a plan those it knows only after apply (UNKNOWN), which
+ * its `resource_changes` mark (ADR-0073, amendment of 2026-12-04).
  */
 export function readShowJson(document) {
   if (!document || typeof document !== "object" || Array.isArray(document)) {
@@ -43,6 +47,7 @@ export function readShowJson(document) {
   const kind = document.planned_values ? "plan" : "state";
   const resources = [];
   if (root) collect(root, resources);
+  if (kind === "plan") applyChanges(document.resource_changes, resources);
   return {
     kind,
     formatVersion: document.format_version,
@@ -229,6 +234,49 @@ function markersOf(markers) {
   return markers !== null && typeof markers === "object" && !Array.isArray(markers) ? markers : true;
 }
 
+const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+
+/**
+ * Mark, in each planned resource, what the plan knows only after apply.
+ *
+ * `planned_values` leave such a value out, or render it null, as they do a
+ * value that is not set, so the two cannot be told apart there. The plan's
+ * change for the resource can: its `after_unknown` mirrors the planned value
+ * with `true` at each value known only after apply. Terraform and OpenTofu
+ * render `planned_values` from the same changes as `resource_changes`, so a
+ * plan of either has a change for every planned resource. A document without
+ * one cannot say what is unknown, and is refused rather than read as if
+ * nothing were. A deposed object is one a replacement left behind, which the
+ * plan destroys: its change is not the current object's.
+ */
+function applyChanges(changes, resources) {
+  if (changes !== undefined && !Array.isArray(changes)) throw new Error("the plan's resource_changes is not a list");
+  const byAddress = new Map();
+  for (const entry of changes ?? []) {
+    if (entry?.mode !== "managed" || typeof entry.address !== "string" || Object.hasOwn(entry, "deposed")) continue;
+    if (byAddress.has(entry.address)) {
+      throw new Error(`the plan describes two changes for ${entry.address} (resource_changes), and a resource's current object has one`);
+    }
+    byAddress.set(entry.address, entry.change);
+  }
+  for (const resource of resources) {
+    if (!byAddress.has(resource.address)) {
+      throw new Error(
+        `the plan describes no change for ${resource.address} (resource_changes). A plan leaves out a value it knows only ` +
+          `after apply, or renders it null, and its changes say which values those are; without them, nothing absent from ` +
+          `${resource.address} can be told from unknown. Render the plan whole with \`terraform show -json\`, or keep ` +
+          "resource_changes when trimming one",
+      );
+    }
+    const unknown = byAddress.get(resource.address)?.after_unknown;
+    // `true` marks the whole value unknown; an object marks its parts.
+    if (unknown !== true && !isRecord(unknown)) {
+      throw new Error(`the plan's change for ${resource.address} has no after_unknown object, which says what the plan knows only after apply`);
+    }
+    resource.markers = mergeMarkers(resource.markers, unknown);
+  }
+}
+
 /** The key under which a resource's reference table carries where each reference is written. */
 export const SITES = Symbol("reference sites");
 
@@ -244,7 +292,7 @@ function collect(module, out) {
       values: resource.values && typeof resource.values === "object" ? resource.values : {},
       // No markers means nothing is marked. Markers that are not an object
       // are malformed, and mark the whole resource: nothing of it is read.
-      sensitive: markersOf(resource.sensitive_values),
+      markers: markersOf(resource.sensitive_values),
     });
   }
   for (const child of module.child_modules ?? []) collect(child, out);

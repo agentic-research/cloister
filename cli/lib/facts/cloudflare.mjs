@@ -34,9 +34,9 @@ import kubernetesObjectMeta from "./spec/kubernetes-object-meta.schema.json" wit
 import knativeServingSpec from "./spec/knative-serving.schema.json" with { type: "json" };
 import kubernetesSpec from "./spec/kubernetes.schema.json" with { type: "json" };
 
-import { atRow, deepFreeze, entryOf, isMarkedSensitive, makeFact, pickPublic } from "./facts.mjs";
+import { AFTER_APPLY, SENSITIVE, UNKNOWN, atRow, deepFreeze, entryOf, isMarked, makeFact, pickPublic, whyMarked } from "./facts.mjs";
 import { expandMapping, heldObject, objectKind, objectType } from "./mapping.mjs";
-import { validateMapping } from "./validate.mjs";
+import { nestingOf, validateMapping } from "./validate.mjs";
 import { SITES, configuredRows, expressionSources } from "./terraform.mjs";
 
 /**
@@ -137,7 +137,7 @@ function entryIn(mappings, mappedTypeIn, resource) {
     if (!object) continue;
     const value = own(resource.values, object.attr);
     // A resource marked whole (malformed markers are read as that) marks its object whole.
-    const marker = resource.sensitive === true ? true : own(resource.sensitive ?? {}, object.attr);
+    const marker = isRecord(resource.markers) ? own(resource.markers, object.attr) : resource.markers;
     const unread = { skipped: `${resource.type} (kind not stated)` };
     if (!value || typeof value !== "object" || Array.isArray(value)) return unread;
     // The whole object marked sensitive, or a marker of any other shape: nothing in it is read.
@@ -145,7 +145,7 @@ function entryIn(mappings, mappedTypeIn, resource) {
     const values = [];
     for (const field of object.by) {
       const at = own(value, field);
-      if (typeof at !== "string" || !/^\S+$/.test(at) || isMarkedSensitive(marker?.[field])) return unread;
+      if (typeof at !== "string" || !/^\S+$/.test(at) || isMarked(marker?.[field])) return unread;
       values.push(at);
     }
     const type = objectType(resource.type, values);
@@ -153,7 +153,7 @@ function entryIn(mappings, mappedTypeIn, resource) {
     if (!entry) return { skipped: type };
     return {
       entry,
-      resource: { ...resource, type, values: value, sensitive: marker && typeof marker === "object" ? marker : {}, heldIn: object.attr },
+      resource: { ...resource, type, values: value, markers: isRecord(marker) ? marker : {}, heldIn: object.attr },
     };
   }
   // A document's type is a Terraform identifier. One with a space would be
@@ -179,127 +179,245 @@ const getPath = (obj, path) => path.split(".").reduce((o, k) => {
 }, obj);
 
 /**
- * The sensitivity marker for the value at `path`, walked beside the value.
+ * The marker for the value at `path`, walked beside the value.
  *
- * A container the document marks whole (`true`) marks everything under it,
- * so the walk stops there and returns `true`. Walking on, as `getPath` does
- * for a value, would find no marker under a `true` and read the value as
- * public. A single nested block's marker is a list of one, like its value; a
- * marker list of any other length, or a marker of any other shape, is
- * malformed and also returns `true`: fail closed.
+ * A container marked whole (`true`, or UNKNOWN when the plan knows it only
+ * after apply) marks everything under it, so the walk stops there and returns
+ * that marker. Walking on, as `getPath` does for a value, would find no marker
+ * under it and read the value as public. A single nested block's marker is a
+ * list of one, like its value; a marker list of any other length, or a marker
+ * of any other shape, is malformed and returns `true`: fail closed.
  */
-function markerAt(sensitive, path) {
-  let marker = sensitive;
+function markerAt(markers, path) {
+  let marker = markers;
   for (const segment of path.split(".")) {
     marker = unwrapMarker(marker);
     if (marker === undefined) return undefined;
-    if (marker === true) return true;
+    if (isLeaf(marker)) return marker;
     marker = marker[segment];
   }
   return marker;
 }
 
-/** A marker with a list of one unwrapped: an object, `undefined` (nothing marked), or `true`. */
+/** A marker with a list of one unwrapped: an object, `undefined` (nothing marked), or a leaf. */
 function unwrapMarker(marker) {
   if (marker === undefined || marker === false) return undefined;
   if (Array.isArray(marker)) {
     if (marker.length !== 1) return true;
     return unwrapMarker(marker[0]);
   }
-  return marker !== null && typeof marker === "object" ? marker : true;
+  return isRecord(marker) ? marker : leafOf(marker);
 }
 
-function pickPath(values, sensitive, path) {
+const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+/** A marker that marks its whole value: UNKNOWN says why, and any other is read as `true`. */
+const leafOf = (marker) => (marker === UNKNOWN ? UNKNOWN : true);
+const isLeaf = (marker) => marker === true || marker === UNKNOWN;
+/** Why a marker on a list or map keeps it from being read, or undefined when it marks nothing. */
+const listReason = (marker) => (isMarked(marker) ? whyMarked(marker) : undefined);
+/**
+ * Why a marker on a scalar keeps it from being read, or undefined. A scalar
+ * is read only with no marker, or `false`; any other marker on one is
+ * malformed and keeps it from being read too, as sensitive.
+ */
+const scalarReason = (marker) => (marker === undefined || marker === false ? undefined : whyMarked(marker) ?? SENSITIVE);
+
+/**
+ * True when the configuration `written` (a block's expressions, as a plan's
+ * `configuration` renders them) writes each block on `path` once, as a list
+ * of one, and that block does not set the attribute `path` ends in.
+ *
+ * A block the configuration writes is a list of block objects there, and an
+ * attribute is one expression object; so a list is only ever a block. A block
+ * it does not write may be written by a `dynamic` block, which a plan's
+ * configuration does not show, and a single nested block is one object, like
+ * an attribute's expression: in either case nothing is concluded, and this is
+ * false.
+ */
+function unset(written, path) {
   const parts = path.split(".");
   const key = parts.pop();
-  const v = parts.length ? single(getPath(values, parts.join("."))) : values;
-  const s = parts.length ? unwrapMarker(markerAt(sensitive, parts.join("."))) : sensitive;
-  return pickPublic(v, s, [key])[key];
+  let block = written;
+  for (const part of parts) {
+    const inner = isRecord(block) && Object.hasOwn(block, part) ? block[part] : undefined;
+    if (!Array.isArray(inner) || inner.length !== 1) return false;
+    block = inner[0];
+  }
+  return isRecord(block) && !Object.hasOwn(block, key);
 }
 
 /**
- * The rows of a list at `segments`, each with its own sensitivity marker.
+ * The value at `path`: `{ value }`, `{ withheld }` (why its marker keeps it
+ * from being read), or `{}` when it is not there.
+ *
+ * A value the plan knows only after apply is withheld, with one exception: a
+ * value the configuration does not set. `written` is the configuration of the
+ * block the path starts in, where the reader has it (a plan's root module).
+ * Where it shows the block the attribute is in, and that block does not set
+ * the attribute, the provider sets it, and it is read as not stated, as a
+ * state document would have it before apply (ADR-0073, amendment of
+ * 2026-12-04). A provider's default then applies to it where a mapping states
+ * one.
+ */
+function readPath(values, markers, path, written) {
+  const parts = path.split(".");
+  const key = parts.pop();
+  const v = parts.length ? single(getPath(values, parts.join("."))) : values;
+  const m = parts.length ? unwrapMarker(markerAt(markers, parts.join("."))) : markers;
+  const value = pickPublic(v, m, [key])[key];
+  if (value !== undefined) return { value };
+  const why = scalarReason(isRecord(m) ? (Object.hasOwn(m, key) ? m[key] : undefined) : m);
+  if (why === undefined || (why === AFTER_APPLY && unset(written, path))) return {};
+  return { withheld: why };
+}
+
+/**
+ * The rows of a list at `segments`, each with its own marker, its place, and
+ * the configuration that wrote it where the reader can pair the two.
  *
  * A path may pass THROUGH lists on the way: a Cloud Run service's
  * `template.containers.env` is a list (`template`) of lists (`containers`) of
- * rows (`env`), and every container's rows are wanted. The values and the
- * document's `sensitive_values` are walked side by side, because a marker
- * means something only at the same position as its value.
+ * rows (`env`), and every container's rows are wanted. The values and their
+ * markers are walked side by side, because a marker means something only at
+ * the same position as its value.
  *
  * A well-formed document gives a list either no marker, or an array with one
- * marker per element. `true` means the whole list is sensitive. Any other
- * shape is malformed and is treated the same way. An element with no marker
- * of its own (a marker array shorter than the list) is not known to be public.
- * An element, or a nested object, marked whole (`true`) is withheld too, at
- * every level, the last included: a row is never handed over with a `true`
- * marker, which a reader indexing into it would see as "nothing marked". In
- * each of those cases the rows are withheld and the caller is told.
+ * marker per element. A leaf marks the whole list: `true` sensitive, UNKNOWN
+ * known only after apply, in which case its value is not in the document at
+ * all. Any other shape is malformed and is read as `true`. An element with no
+ * marker of its own (a marker array shorter than the list) is not known to be
+ * public. An element, or a nested object, marked whole is withheld too, at
+ * every level, the last included: a row is never handed over with a leaf for
+ * a marker, which a reader indexing into it would see as "nothing marked".
+ *
+ * Each place a list is withheld is returned, as the place of the row it is
+ * under ("" for the resource itself), why, and whether all of the list there
+ * is withheld or one of its rows: a sidecar's ports that the plan knows only
+ * after apply say nothing of the serving container's.
+ *
+ * `expressions` is the resource's configuration, where the reader has it, and
+ * `modes` the nesting mode of each level (validate.mjs). A row of the
+ * configuration is paired with the row in the same place in the plan only
+ * when, at every level on the way, both have as many rows and the level keeps
+ * the order the configuration wrote ("list"), or has one row. A set keeps an
+ * order of its own, and a count that differs is a `dynamic` block the
+ * configuration does not show.
  *
  * Every row returned carries a marker that is an object, or undefined.
  */
-function rowsAt(values, sensitive, segments) {
+function rowsAt(values, markers, segments, modes = [], expressions = undefined) {
   // `at` is the row's place: the index of every list item on the way to it.
-  let level = [{ value: values, marker: rowMarker(sensitive), at: [] }];
-  let withheld = false;
-  for (const segment of segments) {
+  let level = [{ value: values, marker: rowMarker(markers), at: [], under: [], written: expressions }];
+  const withheld = [];
+  // `whole`: the list under the row at `place` is not read at all; otherwise
+  // one of its rows is not.
+  const hold = (place, marker, whole) => withheld.push({ at: place.join("."), why: whyMarked(marker) ?? SENSITIVE, whole });
+  for (const [depth, segment] of segments.entries()) {
     const next = [];
-    for (const { value, marker, at } of level) {
-      if (marker === WITHHELD) { withheld = true; continue; }
+    for (const { value, marker, at, under, written } of level) {
+      // A row marked whole: the list under it is not read at all.
+      if (isLeaf(marker)) { hold(at, marker, true); continue; }
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const inner = value[segment];
       const innerMarker = marker?.[segment];
-      if (!Array.isArray(inner)) {
-        if (inner !== undefined && inner !== null) next.push({ value: inner, marker: rowMarker(innerMarker), at });
+      // A list marked whole. One the plan knows only after apply has no value here at all.
+      if (innerMarker !== undefined && innerMarker !== false && !Array.isArray(innerMarker) && !isRecord(innerMarker)) {
+        hold(at, leafOf(innerMarker), true);
         continue;
       }
-      if (innerMarker !== undefined && innerMarker !== false && !Array.isArray(innerMarker)) { withheld = true; continue; }
+      if (!Array.isArray(inner)) {
+        // A nested object (an object held whole is JSON) is part of the row it is in.
+        if (inner !== undefined && inner !== null) next.push({ value: inner, marker: rowMarker(innerMarker), at, under: at, written: undefined });
+        continue;
+      }
+      if (isRecord(innerMarker)) { hold(at, true, true); continue; }
+      const writtenInner = isRecord(written) && Object.hasOwn(written, segment) ? written[segment] : undefined;
+      const paired = Array.isArray(writtenInner) && writtenInner.length === inner.length && (inner.length <= 1 || modes[depth] === "list");
       inner.forEach((item, index) => {
-        if (Array.isArray(innerMarker) && index >= innerMarker.length) { withheld = true; return; }
-        next.push({ value: item, marker: Array.isArray(innerMarker) ? rowMarker(innerMarker[index]) : undefined, at: [...at, index] });
+        if (Array.isArray(innerMarker) && index >= innerMarker.length) { hold(at, true, false); return; }
+        next.push({
+          value: item,
+          marker: Array.isArray(innerMarker) ? rowMarker(innerMarker[index]) : undefined,
+          at: [...at, index],
+          under: at,
+          written: paired ? writtenInner[index] : undefined,
+        });
       });
     }
     level = next;
   }
   const rows = [];
-  for (const { value, marker, at } of level) {
-    if (marker === WITHHELD) { withheld = true; continue; }
-    rows.push({ row: value, marker, at: at.join(".") });
+  for (const { value, marker, at, under, written } of level) {
+    if (isLeaf(marker)) { hold(under, marker, false); continue; }
+    rows.push({ row: value, marker, at: at.join("."), written });
   }
   return { rows, withheld };
 }
 
-/** A marker rowsAt cannot index into: the value is marked whole, or the marker is malformed. */
-const WITHHELD = Symbol("withheld");
-
-/** A row's marker as rowsAt carries it: an object, undefined (nothing marked), or WITHHELD. */
+/** A row's marker as rowsAt carries it: an object, undefined (nothing marked), or a leaf. */
 function rowMarker(marker) {
   if (marker === undefined || marker === false) return undefined;
-  if (marker !== null && typeof marker === "object" && !Array.isArray(marker)) return marker;
-  return WITHHELD;
+  if (isRecord(marker)) return marker;
+  return leafOf(marker);
 }
 
 /**
- * The key, on a list row, naming the fields the document marks sensitive.
+ * The key, on a list row, under which the fields the document does not give
+ * are kept, each with why: marked sensitive, or known only after apply.
  * Withheld is not absent: a field that is not there may take a default (a
  * port's protocol, Knative's 8080), and one that is withheld never does. It
  * cannot be a field's own name: a mapping path holds no parenthesis.
  */
 export const WITHHELD_FIELDS = "(withheld)";
 
+/**
+ * Where a fact's list `key` is withheld under the row at `place` (a
+ * container's, say): at that row, or at one it is within; with no place,
+ * anywhere. Each is `{ at, why, whole }` (see rowsAt).
+ */
+export function withheldSpots(fact, key, place) {
+  return (fact.attrs.withheld?.lists?.[key] ?? []).filter(({ at }) => place === undefined || at === "" || at === place || place.startsWith(`${at}.`));
+}
+
+/** One reason for several: SENSITIVE when any is, AFTER_APPLY when all are, undefined for none. */
+export const reasonOf = (reasons) => {
+  const all = [...reasons].filter((why) => why !== undefined);
+  if (all.length === 0) return undefined;
+  return all.every((why) => why === AFTER_APPLY) ? AFTER_APPLY : SENSITIVE;
+};
+
+/** Why a fact's attribute at `path` (a read, strings or maps path, or its name) was not read, or undefined. */
+export const pathWithheld = (fact, path) => {
+  const paths = fact.attrs.withheld?.paths;
+  return paths && Object.hasOwn(paths, path) ? paths[path] : undefined;
+};
+
 /** The ONE generic importer: a resource of a mapped type in, a fact out. */
 export function importResource(resource, entry, references, expressions) {
-  const { values, sensitive } = resource;
+  const { values, markers } = resource;
+  // The configuration a value is paired with. An object held whole is one
+  // expression there, so none of its values has a block of its own.
+  const written = resource.heldIn === undefined ? expressions : undefined;
   const attrs = {};
+  // What the document has and does not give, and why (ADR-0073, amendment of 2026-12-04).
+  const withheldPaths = {};
+  const withheldLists = {};
   for (const path of entry.read ?? []) {
-    const value = pickPath(values, sensitive, path);
-    if (value !== undefined) attrs[path] = value;
+    const found = readPath(values, markers, path, written);
+    if (found.value !== undefined) attrs[path] = found.value;
+    else if (found.withheld) withheldPaths[path] = found.withheld;
   }
   // A top-level list of strings, read whole or not at all: any marker on it
-  // other than "nothing here is sensitive" withholds it.
+  // other than "nothing here is marked" withholds it. The marker is asked
+  // first, since a list the plan knows only after apply is not there at all.
   for (const path of entry.strings ?? []) {
+    const why = listReason(markerAt(markers, path));
+    if (why !== undefined) {
+      if (!(why === AFTER_APPLY && unset(written, path))) withheldPaths[path] = why;
+      continue;
+    }
     const list = getPath(values, path);
     if (!Array.isArray(list)) continue;
-    if (isMarkedSensitive(markerAt(sensitive, path))) { attrs[`${path}Withheld`] = true; continue; }
     attrs[path] = list.filter((item) => typeof item === "string");
   }
   // Whether a block is there. A marker that withholds it does not say it is
@@ -307,49 +425,56 @@ export function importResource(resource, entry, references, expressions) {
   for (const path of entry.present ?? []) {
     const block = getPath(values, path);
     const there = Array.isArray(block) ? block.length > 0 : block !== undefined && block !== null;
-    (attrs.present ??= {})[path] = there || isMarkedSensitive(markerAt(sensitive, path));
+    (attrs.present ??= {})[path] = there || isMarked(markerAt(markers, path));
   }
   attrs.ids = {};
   for (const path of entry.ids ?? []) {
-    const value = pickPath(values, sensitive, path);
+    const { value } = readPath(values, markers, path, written);
     if (value !== undefined) attrs.ids[path] = value;
   }
   for (const list of entry.lists ?? []) {
     const key = list.path.split(".").pop();
-    const { rows, withheld } = rowsAt(values, sensitive, list.path.split("."));
+    const { rows, withheld } = rowsAt(values, markers, list.path.split("."), nestingOf(entry, list.path), written);
     attrs[key] = [];
-    if (withheld) attrs[`${key}Withheld`] = true;
-    for (const { row, marker, at } of rows) {
+    if (withheld.length) withheldLists[key] = withheld;
+    for (const { row, marker, at, written: rowWritten } of rows) {
       if (!row || typeof row !== "object") continue;
       // A field may be a path through nested objects (`valueFrom.secretKeyRef.name`).
       const picked = {};
-      const withheldFields = [];
+      const hidden = {};
       for (const path of list.read ?? []) {
-        const value = pickPath(row, marker, path);
-        if (value !== undefined) picked[path] = value;
-        else if (isMarkedSensitive(markerAt(marker, path))) withheldFields.push(path);
+        const found = readPath(row, marker, path, rowWritten);
+        if (found.value !== undefined) picked[path] = found.value;
+        else if (found.withheld) hidden[path] = found.withheld;
       }
       for (const name of list.strings ?? []) {
-        // A list of strings is read whole or not at all: any marker on it
-        // other than "nothing here is sensitive" withholds it.
+        // A list of strings is read whole or not at all, as a top-level one is.
+        const why = listReason(markerAt(marker, name));
+        if (why !== undefined) {
+          if (!(why === AFTER_APPLY && unset(rowWritten, name))) hidden[name] = why;
+          continue;
+        }
         if (!Array.isArray(row[name])) continue;
-        if (isMarkedSensitive(markerAt(marker, name))) { withheldFields.push(name); continue; }
         const strings = row[name].filter((item) => typeof item === "string");
         if (strings.length > 0) picked[name] = strings;
       }
       // A row whose every field is withheld is still a row: a port that is
       // there, unread, is not a port that is not there.
-      if (withheldFields.length > 0) picked[WITHHELD_FIELDS] = withheldFields;
+      if (Object.keys(hidden).length > 0) picked[WITHHELD_FIELDS] = hidden;
       if (Object.keys(picked).length > 0) attrs[key].push(atRow(picked, at));
     }
   }
   // A map of strings read whole (a selector, a pod template's labels). Label
   // keys and values are not secrets, but the document's own marker is still
-  // obeyed: any sensitivity on the map withholds all of it.
+  // obeyed: any marker on the map withholds all of it.
   for (const path of entry.maps ?? []) {
+    const why = listReason(markerAt(markers, path));
+    if (why !== undefined) {
+      if (!(why === AFTER_APPLY && unset(written, path))) withheldPaths[path] = why;
+      continue;
+    }
     const map = getPath(values, path);
     if (!map || typeof map !== "object" || Array.isArray(map)) continue;
-    if (isMarkedSensitive(markerAt(sensitive, path))) continue;
     const pairs = Object.entries(map).filter(([, v]) => typeof v === "string");
     if (pairs.length) (attrs.maps ??= {})[path] = Object.fromEntries(pairs);
   }
@@ -389,7 +514,13 @@ export function importResource(resource, entry, references, expressions) {
   // An entry that says where the name is gets that name, or none. Falling
   // back to the Terraform label would name the resource after something the
   // document never said it is called, and its address would be built from it.
-  const named = entry.name === undefined ? resource.name : pickPath(values, sensitive, entry.name);
+  let named = resource.name;
+  if (entry.name !== undefined) {
+    const found = readPath(values, markers, entry.name, written);
+    named = found.value;
+    if (found.withheld) withheldPaths[entry.name] = found.withheld;
+  }
+  if (Object.keys(withheldPaths).length || Object.keys(withheldLists).length) attrs.withheld = { paths: withheldPaths, lists: withheldLists };
   // Every entry is one of a mapping loaded and validated above, which names
   // its provider. Any other entry has no provider to state, and none is assumed.
   const source = SOURCE_OF.get(entry);

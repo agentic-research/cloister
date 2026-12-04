@@ -31,7 +31,21 @@
 import { stringify as stringifyToml } from "smol-toml";
 
 import { dnsLabelProblem } from "../cluster/connections.mjs";
+import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
 import { sectionsOf } from "./report.mjs";
+
+/**
+ * "its command is known only after apply", "its command and args are marked
+ * sensitive", or each with its own reason, from `[[what, why], ...]`.
+ */
+function unreadPhrase(items) {
+  const whys = new Set(items.map(([, why]) => why));
+  if (whys.size === 1) {
+    const one = items.length === 1;
+    return `its ${items.map(([what]) => what).join(" and ")} ${one ? "is" : "are"} ${items[0][1]} and ${one ? "was" : "were"} not read`;
+  }
+  return `${items.map(([what, why]) => `its ${what} is ${why}`).join(" and ")}, and neither was read`;
+}
 
 /**
  * The operator named something the draft cannot use: a container
@@ -90,15 +104,20 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // A bundle is one container (ADR-0074, amendment of 2026-11-26). Several,
     // with nothing in the inputs to say which is the workload, are not one
     // bundle unless the operator names one, and two are never merged into one.
-    const { containers, container, containerRefused } = same[0].bundle;
+    const { containers, container, containerRefused, containersWithheld } = same[0].bundle;
     if (containerRefused) {
       refusedContainer.set(workloadName, containerRefused);
       continue;
     }
-    if (container === null && containers.length > 1) {
+    // A container the inputs do not give may be the one: which runs is not
+    // known, so neither is which is the workload.
+    if (container === null && (containers.length > 1 || containersWithheld)) {
+      const runs = containersWithheld
+        ? `a container it runs is ${containersWithheld} and was not read`
+        : `it runs ${containers.length} containers (${containers.map((c) => `"${c}"`).join(", ")})`;
       left.set(
         workloadName,
-        `"${workloadName}" (${same[0].section}) is not drafted: it runs ${containers.length} containers (${containers.map((c) => `"${c}"`).join(", ")}), ` +
+        `"${workloadName}" (${same[0].section}) is not drafted: ${runs}, ` +
           `and these inputs do not say which is its main one. A bundle is one container: name it with --container ${workloadName}=<container>`,
       );
       notes.push(left.get(workloadName));
@@ -156,11 +175,23 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     }
     const external = {};
     if (w.bundle.image) external.image = w.bundle.image;
+    else if (w.bundle.imageWithheld) notes.push(`"${bundleName}": its image is ${w.bundle.imageWithheld} and was not read; add [bundles.external] image by hand`);
     else notes.push(`"${bundleName}": no image was read; add [bundles.external] image by hand`);
-    // The first word of a command is the binary; the rest are its arguments.
-    if (run.command.length) external.entryPoint = run.command[0];
-    const args = [...run.command.slice(1), ...run.args];
-    if (args.length) external.args = args;
+    if (w.bundle.containersWithheld && w.bundle.container !== null) {
+      notes.push(`"${bundleName}": a container it runs is ${w.bundle.containersWithheld} and was not read; it is drafted from "${w.bundle.container}", named by --container`);
+    }
+    // What it is started with, read in part, is not drafted at all: a command
+    // or arguments that are there unread are not none (ADR-0073, amendment
+    // of 2026-12-04).
+    const unreadRun = [["command", run.commandWithheld], ["args", run.argsWithheld]].filter(([, why]) => why);
+    if (unreadRun.length) {
+      notes.push(`"${bundleName}": ${unreadPhrase(unreadRun)}, so neither entryPoint nor args is drafted; add them by hand`);
+    } else {
+      // The first word of a command is the binary; the rest are its arguments.
+      if (run.command.length) external.entryPoint = run.command[0];
+      const args = [...run.command.slice(1), ...run.args];
+      if (args.length) external.args = args;
+    }
     if (w.bundle.runs === "job") external.runs = "job";
     bundle.external = external;
 
@@ -168,11 +199,11 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // What the inputs say about reaching it from outside decides `expose`.
     const exposed = w.bundle.exposure?.expose ?? "";
     if (w.bundle.portsWithheld) {
-      notes.push(`"${bundleName}": a port it declares is marked sensitive and was not read; no port is assumed in its place`);
+      notes.push(`"${bundleName}": a port it declares is ${w.bundle.portsWithheld} and was not read; no port is assumed in its place`);
     }
     for (const p of w.bundle.ports) {
       if (p.nameWithheld) {
-        notes.push(`"${bundleName}": port ${p.port}'s name, which says how it is served, is marked sensitive and was not read; it is not drafted`);
+        notes.push(`"${bundleName}": port ${p.port}'s name, which says how it is served, is ${p.nameWithheld} and was not read; it is not drafted`);
         continue;
       }
       if (p.appProtocol === "") {
@@ -184,7 +215,14 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         continue;
       }
       if (p.byConvention) notes.push(`"${bundleName}": port ${p.port} is named "${p.name}", and its protocol (${p.appProtocol}) is taken from that name. A port name is free text here, so check it`);
-      if (p.assumed) notes.push(`"${bundleName}": declares no port; ${p.port} ("${p.name}") is this provider's default and was assumed, not read`);
+      if (p.assumed && p.knownAfterApply) {
+        notes.push(
+          `"${bundleName}": the plan knows its ports only after apply. Where its configuration sets none, the provider does, and ${p.port} ("${p.name}") is this provider's default: it was assumed, not read. ` +
+            "A `dynamic` ports block, which a plan's configuration does not show, leaves them unknown too: if it has one, set its ports by hand",
+        );
+      } else if (p.assumed) {
+        notes.push(`"${bundleName}": declares no port; ${p.port} ("${p.name}") is this provider's default and was assumed, not read`);
+      }
       ports.push({ name: p.name, port: p.port, appProtocol: p.appProtocol, expose: exposed === "edge" ? "edge" : "cluster" });
     }
     if (ports.length) bundle.ports = ports;
@@ -193,7 +231,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       if (exposed === "edge") {
         notes.push(`"${bundleName}": its ${attr} is ${setting}, so it can be reached from outside and is drafted expose = "edge". If that is not intended, fix the deployment${local ? `. For "${local}" it is drafted expose = "cluster": internal there` : ""}`);
       } else if (exposed === "") {
-        const said = setting === "" ? `these inputs do not state its ${attr}` : why ? `its ${attr} is ${setting}: ${why}` : `its ${attr} is ${setting}, which the mapping does not sort`;
+        const unstated = w.bundle.exposure.withheld ? `its ${attr} is ${w.bundle.exposure.withheld} and was not read` : `these inputs do not state its ${attr}`;
+        const said = setting === "" ? unstated : why ? `its ${attr} is ${setting}: ${why}` : `its ${attr} is ${setting}, which the mapping does not sort`;
         notes.push(`"${bundleName}": ${said}, so whether it can be reached from outside is unknown. It is drafted expose = "cluster": check it`);
       }
     }
@@ -222,9 +261,13 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // Env rows are read from the configuration when there is one (a plan). A
     // state document has none, and its planned env may be withheld. Rows read
     // from the values (an object held whole) miss whatever is withheld.
-    if ((run.env === null || run.envFromValues) && w.withheld.length) {
-      const one = w.withheld.length === 1;
-      notes.push(`"${bundleName}": its ${w.withheld.join(" and ")} ${one ? "is" : "are"} marked sensitive and ${one ? "was" : "were"} not read; an edge that is only in ${one ? "it" : "them"} is missing below`);
+    if (run.env === null || run.envFromValues) {
+      for (const why of [SENSITIVE, AFTER_APPLY]) {
+        const keys = w.dialsUnread[why];
+        if (keys.length === 0) continue;
+        const one = keys.length === 1;
+        notes.push(`"${bundleName}": its ${keys.join(" and ")} ${one ? "is" : "are"} ${why} and ${one ? "was" : "were"} not read; an edge that is only in ${one ? "it" : "them"} is missing below`);
+      }
     }
     bundles.push(bundle);
   }
@@ -275,6 +318,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
         }
       } else if (entry.kind === "secret") {
         rows.push({ name: entry.name, secret: entry.secret, ...(entry.version ? { secretKey: entry.version } : {}) });
+      } else if (entry.withheld) {
+        notes.push(`"${bundleName}": env ${entry.name} is not drafted: its value is ${entry.withheld} and was not read`);
       } else if (entry.inObject) {
         notes.push(`"${bundleName}": env ${entry.name} is not drafted: its value is written in an object that takes values from ${entry.from.length ? entry.from.join(", ") : "something these inputs do not show"}, and the configuration does not say which of them, if any, it came from`);
       } else {

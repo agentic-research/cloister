@@ -8,6 +8,36 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a value a plan knows only after apply is withheld, never read as absent (ADR-0073)
+
+- `inspect` reads each plan resource's `resource_changes` entry beside its
+  planned values. `after_unknown` marks what the plan knows only after apply,
+  which `planned_values` leave out as if it were not set. Such a value is not
+  read, and the report and the draft say why, as they do for a sensitive one:
+  `ports: withheld (the plan knows it only after apply, so it was not read)`.
+- A plan with no change for a planned resource, two for one object, or an
+  `after_unknown` that is not an object is refused. A deposed object's change
+  is not read.
+- A value the configuration does not write is the provider's, and is read as
+  unstated, but only where the configuration shows each block on the way as
+  one block. A list of ports known only after apply, on a container that
+  configures none, takes the provider's default, and the draft says it was
+  assumed and that a `dynamic` block would look the same.
+- The draft leaves out what it read only in part: an image, a command or
+  arguments, an env value, a port, a container, who a workload runs as. An
+  access row whose role or member is not read, or an `invoker_iam_disabled`
+  not read, leaves who may call a service unknown.
+- "An edge that is only in it is missing below" and the matching clause of an
+  `unknown` connection name only the lists an edge is read from. An image or a
+  port not read is no longer named there.
+- `--json` is InspectReport 1.4: `knownAfterApply` and `identityWithheld` on a
+  resource, `bindingsKnownAfterApply` on a Worker, and `unread`,
+  `unreadReason` and `setting` on an access row.
+- `gen/trim-plan-fixture.mjs` keeps `after_unknown`, and whether the
+  configuration writes each attribute read. `--whole` keeps a plan's planned
+  values and root module whole. Every committed plan fixture is regenerated
+  from a fresh OpenTofu 1.10.7 render, and the JSR fixture's README says how.
+
 ### 2026-12 — a name is per environment, and the draft is told it (ADR-0074 §4)
 
 - `inspect --draft --bundle <workload>=<name>` drafts a workload as the

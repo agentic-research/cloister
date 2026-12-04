@@ -227,6 +227,7 @@ struct Workload $Traits.doc("A Worker the inputs describe.") {
   source           @2 :BindingSource;
   bindingsWithheld @3 :Bool $Traits.doc("True when the document marks its bindings sensitive, so they were not read.");
   bindings         @4 :List(WorkerBinding);
+  bindingsKnownAfterApply @5 :Bool $Traits.doc("True when the plan knows its bindings only after apply, so they were not read.");
 }
 
 struct Attribute {
@@ -239,6 +240,9 @@ struct AccessRow {
   principal   @1 :Text;
   public      @2 :Bool $Traits.doc("True when the row admits anyone.");
   conditional @3 :Bool $Traits.doc("True when the grant is made under a condition, which cloister does not evaluate: it holds only when the condition does.");
+  unread       @4 :Text $Traits.doc("The attribute that was not read: the row's role or principal, or the resource's own setting. Empty when the row was read whole.");
+  unreadReason @5 :Text $Traits.doc("Why it was not read: \"marked sensitive\" or \"known only after apply\". Empty when the row was read whole.");
+  setting      @6 :Bool $Traits.doc("True when the row is the resource's own setting that turns its access check off, not a grant.");
 }
 
 struct ReportResource $Traits.doc("A resource in a report section.") {
@@ -249,6 +253,8 @@ struct ReportResource $Traits.doc("A resource in a report section.") {
   accessLabels @4 :List(Text)       $Traits.doc("The kinds of access row this resource can have. One with no row is unknown, not refused.");
   withheld     @5 :List(Text)       $Traits.doc("Attributes the document marks sensitive, which were not read.");
   dials        @6 :List(DialRef);
+  knownAfterApply  @7 :List(Text)   $Traits.doc("Attributes the plan knows only after apply, which were not read.");
+  identityWithheld @8 :Text         $Traits.doc("Why who it runs as was not read: \"marked sensitive\" or \"known only after apply\". Empty when it was read, or the inputs do not say.");
 }
 
 struct ReportSection {

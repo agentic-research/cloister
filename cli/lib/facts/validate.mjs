@@ -10,6 +10,30 @@ import { objectKind } from "./mapping.mjs";
 
 const SCALARS = new Set(["string", "number", "bool"]);
 
+/**
+ * The nesting mode of each level of every list an entry reads, as the spec it
+ * was validated against states it: "list" keeps the order the configuration
+ * wrote, "set" keeps one of its own. Recorded here, where the spec is at hand,
+ * and read by the importer, which pairs a row of the configuration with a row
+ * of the plan only where the order is the same in both (ADR-0073, amendment
+ * of 2026-12-04).
+ */
+const NESTING = new WeakMap();
+function recordNesting(entry, path, attributes) {
+  const modes = [];
+  let level = attributes;
+  for (const segment of path.split(".")) {
+    const at = level?.[segment];
+    modes.push(typeof at?.nesting_mode === "string" ? at.nesting_mode : "");
+    level = at?.attributes;
+  }
+  if (!NESTING.has(entry)) NESTING.set(entry, new Map());
+  NESTING.get(entry).set(path, Object.freeze(modes));
+}
+
+/** The nesting mode of each level of the list `path` an entry reads, or [] when it was not recorded. */
+export const nestingOf = (entry, path) => NESTING.get(entry)?.get(path) ?? [];
+
 /** Walk a dotted attribute path through a spec attribute map; returns the leaf entry. */
 function lookup(attributes, path, label) {
   let level = attributes;
@@ -122,6 +146,7 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
     for (const list of entry.lists ?? []) {
       const nested = lookup(attributes, list.path, here);
       if (!nested.attributes) throw new Error(`mapping: list "${here}${list.path}" is not a nested attribute`);
+      recordNesting(entry, list.path, attributes);
       for (const path of list.read ?? []) scalar(nested.attributes, path, `${here}${list.path}.`);
       // `strings` names attributes of a row that are themselves lists of
       // strings (a container's `args`), read whole.
@@ -196,13 +221,13 @@ const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const ENTRY_KEYS = ["name", "read", "ids", "strings", "present", "referenceAttrs", "maps", "lists", "configLists", "relations", "report", "access"];
 
 /** Keys a fact's attrs already hold, which a list read under its own name would overwrite. */
-const RESERVED_ATTRS = new Set(["ids", "maps", "present", "references", "referenceSites", "configured", "takenFrom"]);
+const RESERVED_ATTRS = new Set(["ids", "maps", "present", "references", "referenceSites", "configured", "takenFrom", "withheld"]);
 
 /**
- * A list is kept in a fact's attrs under the last segment of its path, with
- * `<key>Withheld` beside it. Two lists under one key, a key the attrs already
- * use, or a key a read path also writes would overwrite each other: one
- * list's rows with the other's flag. Each is refused by name.
+ * A list is kept in a fact's attrs under the last segment of its path, and
+ * what of it was withheld under that key in `withheld.lists`. Two lists under
+ * one key, a key the attrs already use, or a key a read or strings path also
+ * writes would overwrite each other. Each is refused by name.
  */
 function checkListKeys(type, entry) {
   const keys = new Map();
@@ -211,8 +236,10 @@ function checkListKeys(type, entry) {
     onlyKeys(list, ["path", "read", "strings"], `${type} lists`);
     const key = list.path.split(".").pop();
     if (keys.has(key)) throw new Error(`mapping: ${type} lists "${keys.get(key)}" and "${list.path}" would both be kept as "${key}"`);
-    if (RESERVED_ATTRS.has(key) || key.endsWith("Withheld")) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which a fact already uses`);
-    if ((entry.read ?? []).includes(key)) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which its "read" list also writes`);
+    if (RESERVED_ATTRS.has(key)) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which a fact already uses`);
+    for (const paths of ["read", "strings"]) {
+      if ((entry[paths] ?? []).includes(key)) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which its "${paths}" list also writes`);
+    }
     keys.set(key, list.path);
   }
 }

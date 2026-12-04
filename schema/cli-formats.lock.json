@@ -64,7 +64,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.3",
+      "formatVersion": "1.4",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -95,7 +95,10 @@
             "label": "string",
             "principal": "string",
             "public": "boolean",
-            "conditional": "boolean"
+            "conditional": "boolean",
+            "unread": "string",
+            "unreadReason": "string",
+            "setting": "boolean"
           }
         },
         "AccessRowRef": {
@@ -298,7 +301,9 @@
             "access": "AccessRow[]",
             "accessLabels": "string[]",
             "withheld": "string[]",
-            "dials": "DialRef[]"
+            "dials": "DialRef[]",
+            "knownAfterApply": "string[]",
+            "identityWithheld": "string"
           }
         },
         "ReportSection": {
@@ -380,7 +385,8 @@
             "bundle": "string",
             "source": "BindingSource",
             "bindingsWithheld": "boolean",
-            "bindings": "WorkerBinding[]"
+            "bindings": "WorkerBinding[]",
+            "bindingsKnownAfterApply": "boolean"
           }
         }
       }

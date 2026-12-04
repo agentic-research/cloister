@@ -11,6 +11,7 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport, sectionsOf } from "../../lib/facts/report.mjs";
+import { withChanges } from "../fixtures/plan-changes.mjs";
 
 const constant = (value) => ({ constant_value: value });
 const IMAGE = `registry.example.com/orders@sha256:${"1".repeat(64)}`;
@@ -30,7 +31,7 @@ function v1Service({ name = "orders", annotations = {}, containers, account = "o
     configured: { template: [{ spec: [{ containers: running.map((c) => ({ env: (c.env ?? []).map((e) => ({ name: constant(e.name), value: constant(e.value) })) })) }] }] },
   };
 }
-const planOf = (...resources) => ({
+const planOf = (...resources) => withChanges({
   format_version: "1.2",
   planned_values: { root_module: { resources: resources.map(({ configured, ...r }) => r) } },
   configuration: { root_module: { resources: resources.map((r) => ({ address: r.address, mode: "managed", type: r.type, name: r.name, expressions: r.configured ?? {} })) } },
