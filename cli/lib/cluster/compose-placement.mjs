@@ -17,6 +17,7 @@
 // a service the file does not contain.
 
 import { COMPOSE_ENV, checkableBundle, placementFor } from "./connections.mjs";
+import { placedConnections } from "./hosts.mjs";
 
 const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "object" && "external" in bundle.kind);
 
@@ -30,9 +31,12 @@ const isExternal = (bundle) => Boolean(bundle?.kind && typeof bundle.kind === "o
  *   skipped: Array<{name: string, kind: string|null, reason: string}>,
  * }}
  *   `cluster` is the input with the external bundles compose does not run
- *   removed (bundles that run inside the gateway stay: they have no service
- *   either way). `skipped` names each removed bundle and why. `legacy` is
- *   true when no bundle declares a placement row.
+ *   removed (a Worker inside another bundle's workerd stays: it has no
+ *   service either way), and with the connections that stay inside one host
+ *   removed: those are bindings in the host's workerd config, and compose
+ *   carries nothing for them (ADR-0089 §4). Which those are is read from the
+ *   cluster as declared, where every host is. `skipped` names each removed
+ *   bundle and why. `legacy` is true when no bundle declares a placement row.
  */
 export function composeView(cluster, env = COMPOSE_ENV) {
   const bundles = cluster.bundles ?? [];
@@ -51,7 +55,7 @@ export function composeView(cluster, env = COMPOSE_ENV) {
     });
     return false;
   });
-  return { env, legacy, cluster: { ...cluster, bundles: kept }, skipped };
+  return { env, legacy, cluster: { ...cluster, bundles: kept, connections: placedConnections(cluster) }, skipped };
 }
 
 /**

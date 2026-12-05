@@ -6,7 +6,7 @@ tags: [architecture, core, drivers, features, layering, tcb, budget]
 tracking-bead: cloister-ca2582
 # A coarse ceiling on core's size in lines, read by lint/layers.mjs (§4). A
 # tripwire, not a target: raising it is a change here that says why.
-core-budget: 22000
+core-budget: 23000
 relates_to:
   - 0002-edge-router-protocol-agnostic-backends.md
   - 0011-hypervisor-bundle-boundary.md
@@ -201,6 +201,20 @@ a target. Lines are a proxy for what core does, so the ceiling sits above
 core's size with headroom: it catches something large landing in core, such
 as a whole feature, and stays quiet otherwise. It is not lowered when core
 shrinks. Raising it is a change here that says why.
+
+**Raised from 22,000 to 23,000 on 2026-12-05.** With
+[ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)'s host link
+core is 22,014 lines, fourteen over the ceiling. Since the Snapshot below,
+the declaration grew from 7,316 lines to 8,679 and the rest of core shrank by
+712. What the declaration gained is read by every placement: a port served
+on a unix socket and the gateway's connections
+([ADR-0075](0075-one-graph.md) §11 to §14), what a bundle is called and
+started with in each environment
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4),
+limits
+([ADR-0088](0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md))
+and the host link. No driver or feature moved in. The first ceiling sat 802
+lines above core, and this one sits 986 above it.
 
 What core must do is checked another way: by tests of its guarantees (§2),
 and by the import rule (§3), which keeps any one driver or feature out of

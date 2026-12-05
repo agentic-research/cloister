@@ -394,17 +394,30 @@ test("cluster:toml refuses an outbound connection from a process bundle", async 
   await assert.rejects(parseTomlToCluster(toml), /bundle "orders" is the from of connection "orders-db" but is placed "compose" for env "local"/);
 });
 
+// A bundle whose image runs workerd, and a Worker inside it (ADR-0089 §2, §3).
+// The hosted Worker is declared last, so a test can append its ports.
 const WORKERD_DIALLER = `
+[[bundles]]
+name = "edge"
+kind = "external"
+tier = "cluster"
+workerdServiceName = "edge"
+
+[bundles.external]
+entryPoint = "/usr/local/bin/workerd"
+executionMode = "microvm"
+
 [[bundles]]
 name = "edge-worker"
 kind = "workerd"
 tier = "cluster"
+workerdServiceName = "edge-worker"
 
 [bundles.workerd]
-entryPoint = "src/bundles/edge/index.ts"
+host = "edge"
 `;
 
-test("ADR-0069 §3: a workerd bundle with an art.mysql connection is refused at cluster:toml", async () => {
+test("ADR-0069 §3: a Worker's art.mysql connection is refused at cluster:toml", async () => {
   const toml = fixtureToml({
     connections: `${WORKERD_DIALLER}
 [[connections]]
@@ -420,16 +433,15 @@ port = "mysql"
   });
   await assert.rejects(
     parseTomlToCluster(toml),
-    /bundle "edge-worker" is the from of connection "db" but is a workerd bundle; .*ADR-0069 §3 forbids a SQL-wire connection/,
+    /connection "db" \(from "edge-worker"\) env "local": "edge-worker" is a Worker inside "edge"'s workerd, and a Worker dials through a service binding, which carries art\.http and art\.mcp-jsonrpc, not "art\.mysql" \(ADR-0075 §14, and ADR-0069 §3 for a SQL wire\)/,
   );
 });
 
-test("N1: a port with expose = \"none\" stays allowed on any bundle, workerd included", async () => {
+test("N1: a port with expose = \"none\" stays allowed on any bundle, a hosted Worker included", async () => {
   const toml = fixtureToml({
     connections: `${WORKERD_DIALLER}
 [[bundles.ports]]
 name = "metrics"
-port = 9090
 appProtocol = "art.http"
 expose = "none"
 `,

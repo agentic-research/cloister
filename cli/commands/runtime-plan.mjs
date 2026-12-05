@@ -28,6 +28,7 @@ import {
 import { lazyRootfsInCas } from "../lib/runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../lib/runtime/guest-platform.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
+import { placedEnvRows } from "../lib/cluster/hosts.mjs";
 import {
   DEFAULT_CHANNEL_DIR,
   checkableBundle,
@@ -209,7 +210,9 @@ export function buildLaunchPlan(cluster, lock, options) {
     ? { ...baseConfinement, unixSocket: { allow: grants } }
     : baseConfinement;
 
-  const environment = lowerEnvironment(bundle.name, external.env, dials);
+  // A row bound to a connection inside this bundle's workerd is a binding in
+  // the image's config: no grant presents it, and no variable holds it.
+  const environment = lowerEnvironment(bundle.name, placedEnvRows(bundle, cluster), dials);
   const limits = planLimits(bundle);
 
   return {

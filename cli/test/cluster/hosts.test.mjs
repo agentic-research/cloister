@@ -1,0 +1,785 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The host link (ADR-0089 §1 to §4): workerd is a program a placed process
+// runs, a bundle of kind `workerd` is a Worker inside another bundle's
+// workerd, and every reader finds "inside" through one function, `hostOf`.
+//
+// Three things are held here:
+//   - the link itself, on both shapes a bundle is read in;
+//   - every refusal the parser gives, by name, for a file that writes the
+//     link wrongly or asks of a hosted Worker what only a process has;
+//   - that nothing of an edge inside a host is a placement's: each emitter
+//     writes for a cluster with a hosted Worker what it writes without one.
+//     (compose is held to the same in emit-compose.test.mjs.)
+//
+// Run with:
+//   node --import tsx --test cli/test/cluster/hosts.test.mjs
+
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import { parseAllDocuments } from "yaml";
+
+import { emitK8sDir, lowerDir } from "../../commands/cluster.mjs";
+import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { INSIDE_HOST_STRENGTH, PLACEMENT_KINDS, checkableBundle, placementFor } from "../../lib/cluster/connections.mjs";
+import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
+import {
+  BINDING_PROTOCOLS,
+  envRowsOf,
+  hostNameIn,
+  hostNameOf,
+  hostOf,
+  insideHost,
+  isHosted,
+  placedConnections,
+  placedEnvRows,
+} from "../../lib/cluster/hosts.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { startOrder } from "../../lib/cluster/up.mjs";
+import { workerConnections } from "../../lib/cluster/worker-connections.mjs";
+import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
+
+// ── The fixture ──────────────────────────────────────────────────────────
+//
+// `edge` is a bundle whose image runs workerd, with its own Worker, `edge`.
+// `tool` is a Worker inside it. `api` is another process. Each test states
+// only what it varies.
+
+const HEAD = `
+[metadata]
+name = "hosts-fixture"
+version = "0.0.1"
+
+[storage]
+doStoragePath = "/data/do"
+`;
+
+/** `[[bundles.placements]]` rows, one per `[env, kind, manifest?]`. */
+const placements = (rows) => rows.map(([env, kind, manifest]) => `
+[[bundles.placements]]
+env = "${env}"
+kind = "${kind}"${manifest ? `\nmanifest = "${manifest}"` : ""}
+`).join("");
+
+/**
+ * `[[bundles.<table>.env]]` rows. A row is `[name, connection]`, bound to a
+ * connection, or `[name, fields]` with the row's other keys as TOML.
+ */
+const envRows = (table, rows) => rows.map(([name, row]) => `
+[[bundles.${table}.env]]
+name = "${name}"
+${row.includes("=") ? row : `connection = "${row}"`}
+`).join("");
+
+/**
+ * The host: an external bundle that names its own Worker.
+ *
+ * @param {object} [o]
+ * @param {string} [o.name]
+ * @param {string} [o.worker] its own Worker's name; "" for a bundle that runs no workerd
+ * @param {Array<[string, string]>} [o.env] env rows bound to connections
+ * @param {Array<[string, string, string?]>} [o.placed] placement rows
+ * @param {string} [o.mode] executionMode
+ * @param {string} [o.extra] more TOML, in the bundle's table
+ */
+function host({ name = "edge", worker = name, env = [], placed = [], mode = "", extra = "" } = {}) {
+  return `
+[[bundles]]
+name = "${name}"
+kind = "external"
+tier = "cluster"${worker === "" ? "" : `\nworkerdServiceName = "${worker}"`}
+${extra}
+[bundles.external]
+image = "example.com/${name}:1"
+entryPoint = "/usr/local/bin/workerd"
+args = ["serve", "/etc/workerd/config.capnp"]${mode === "" ? "" : `\nexecutionMode = "${mode}"`}
+${envRows("external", env)}
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
+${placements(placed)}`;
+}
+
+/**
+ * A Worker inside `inside`'s workerd.
+ *
+ * @param {object} [o]
+ * @param {string} [o.name]
+ * @param {string | null} [o.worker] null writes no workerdServiceName
+ * @param {string | null} [o.inside] null writes no host
+ * @param {Array<[string, string]>} [o.env]
+ * @param {string} [o.port] the `[[bundles.ports]]` text; "" for none
+ * @param {string} [o.table] more keys under `[bundles.workerd]`
+ * @param {string} [o.extra] more TOML, in the bundle's table
+ * @param {string} [o.after] more TOML, after the bundle's ports
+ */
+const FETCH_PORT = `
+[[bundles.ports]]
+name = "fetch"
+appProtocol = "art.http"
+expose = "cluster"
+`;
+function hosted({ name = "tool", worker = name, inside = "edge", env = [], port = FETCH_PORT, table = "", extra = "", after = "" } = {}) {
+  return `
+[[bundles]]
+name = "${name}"
+kind = "workerd"
+tier = "cluster"${worker === null ? "" : `\nworkerdServiceName = "${worker}"`}
+${extra}
+[bundles.workerd]${inside === null ? "" : `\nhost = "${inside}"`}
+${table}${envRows("workerd", env)}${port}${after}`;
+}
+
+/** An ordinary process, serving HTTP on 9000 and a SQL wire on 3306. */
+function api({ name = "api", placed = [], mode = "" } = {}) {
+  return `
+[[bundles]]
+name = "${name}"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "example.com/${name}:1"
+entryPoint = "/bin/${name}"${mode === "" ? "" : `\nexecutionMode = "${mode}"`}
+
+[[bundles.ports]]
+name = "http"
+port = 9000
+appProtocol = "art.http"
+expose = "cluster"
+
+[[bundles.ports]]
+name = "sql"
+port = 3306
+appProtocol = "art.mysql"
+expose = "cluster"
+${placements(placed)}`;
+}
+
+/** One `[[connections]]` row with one target per `[env, bundle, port]`. */
+function connection(from, name, targets, { appProtocol = "art.http", minStrength = "" } = {}) {
+  return `
+[[connections]]
+from = "${from}"
+name = "${name}"
+appProtocol = "${appProtocol}"${minStrength === "" ? "" : `\nminStrength = "${minStrength}"`}
+${targets.map(([env, bundle, port]) => `
+[[connections.targets]]
+env = "${env}"
+bundle = "${bundle}"
+port = "${port}"
+`).join("")}`;
+}
+
+const parse = (...parts) => parseTomlToCluster([HEAD, ...parts].join(""));
+
+/** `text` as the literal a refusal is matched by: every character means itself. */
+const literal = (text) => new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+
+/** The edge both ways inside `edge`'s workerd, in `env`. */
+const BOTH_WAYS = (env) => connection("edge", "tool", [[env, "tool", "fetch"]]) + connection("tool", "edge", [[env, "edge", "http"]]);
+
+// ── The link, on both shapes ─────────────────────────────────────────────
+
+test("hostOf: a bundle runs in its own process, and a hosted Worker in the bundle it names", async () => {
+  const cluster = await parse(host(), hosted(), api());
+  for (const shape of [cluster.bundles, cluster.bundles.map(checkableBundle)]) {
+    const byName = new Map(shape.map((b) => [b.name, b]));
+    const [edge, tool, other] = shape;
+    assert.deepEqual([isHosted(edge), isHosted(tool), isHosted(other)], [false, true, false]);
+    assert.deepEqual([hostNameOf(edge), hostNameOf(tool), hostNameOf(other)], ["", "edge", ""]);
+    assert.equal(hostOf(edge, byName), edge);
+    assert.equal(hostOf(tool, byName), edge);
+    assert.equal(hostOf(other, byName), other);
+    assert.deepEqual(shape.map((b) => hostNameIn(b, byName)), ["edge", "edge", "api"]);
+    assert.equal(hostOf(undefined, byName), null);
+  }
+});
+
+test("hostOf is exact: a Worker whose host is not declared has none, and nothing stands in for it", () => {
+  // Handed to a reader without the parser's refusal in front of it.
+  const stray = { name: "tool", workerdServiceName: "tool", kind: { workerd: { entryPoint: "", host: "nowhere", env: [] } } };
+  const unnamed = { name: "bare", workerdServiceName: "bare", kind: { workerd: {} } };
+  // A bundle that happens to carry the Worker's own name is not its host.
+  const namesake = { name: "tool-host", workerdServiceName: "tool", kind: { external: { env: [] } } };
+  const byName = new Map([stray, unnamed, namesake].map((b) => [b.name, b]));
+  assert.equal(hostOf(stray, byName), null);
+  assert.equal(hostOf(unnamed, byName), null);
+  assert.throws(() => hostNameIn(stray, byName), literal('bundle "tool" names host "nowhere", which is not a declared bundle (ADR-0089 §3)'));
+  assert.throws(() => hostNameIn(unnamed, byName), literal('bundle "bare" names host "", which is not a declared bundle (ADR-0089 §3)'));
+  // With no host, no edge of it is inside one, so nothing drops it unseen.
+  const c = { from: "tool", name: "x", targets: [{ env: "local", bundle: "tool-host", port: "http" }] };
+  assert.equal(insideHost(c, byName), false);
+  assert.deepEqual(placedConnections({ bundles: [stray, unnamed, namesake], connections: [c] }), [c]);
+});
+
+test("envRowsOf reads a bundle's rows where its kind keeps them", async () => {
+  const cluster = await parse(host({ env: [["TOOL", "tool"]] }), hosted({ env: [["EDGE", "edge"]] }), BOTH_WAYS("compose"));
+  const [edge, tool] = cluster.bundles;
+  assert.deepEqual(envRowsOf(edge).map((r) => [r.name, r.connection]), [["TOOL", "tool"]]);
+  assert.deepEqual(envRowsOf(tool).map((r) => [r.name, r.connection]), [["EDGE", "edge"]]);
+  assert.deepEqual(envRowsOf(undefined), []);
+});
+
+test("insideHost, placedConnections, placedEnvRows: an edge inside a host is no placement's", async () => {
+  const cluster = await parse(
+    host({ env: [["TOOL", "tool"], ["API", "api"]] }),
+    hosted({ env: [["EDGE", "edge"]] }),
+    api(),
+    BOTH_WAYS("compose"),
+    connection("edge", "api", [["compose", "api", "http"]]),
+  );
+  const byName = new Map(cluster.bundles.map((b) => [b.name, b]));
+  assert.deepEqual(cluster.connections.map((c) => [c.from, c.name, insideHost(c, byName)]), [
+    ["edge", "tool", true],
+    ["tool", "edge", true],
+    ["edge", "api", false],
+  ]);
+  for (const bundles of [cluster.bundles, cluster.bundles.map(checkableBundle)]) {
+    assert.deepEqual(placedConnections({ bundles, connections: cluster.connections }).map((c) => c.name), ["api"]);
+  }
+  const [edge, tool, other] = cluster.bundles;
+  assert.deepEqual(placedEnvRows(edge, cluster).map((r) => r.name), ["API"]);
+  assert.deepEqual(placedEnvRows(tool, cluster), []);
+  assert.deepEqual(placedEnvRows(other, cluster), []);
+  // A cluster with no hosted Worker loses nothing.
+  const plain = await parse(host({ env: [["API", "api"]] }), api(), connection("edge", "api", [["compose", "api", "http"]]));
+  assert.deepEqual(placedConnections(plain), plain.connections);
+  assert.deepEqual(placedEnvRows(plain.bundles[0], plain), envRowsOf(plain.bundles[0]));
+});
+
+test("two bundles that each name a Worker are two workerds: only a shared host is inside", async () => {
+  // The reading ADR-0089 retires took any bundle that named a Worker to be
+  // inside the gateway's workerd.
+  const cluster = await parse(
+    host({ env: [["OTHER", "other"]] }),
+    host({ name: "other" }),
+    connection("edge", "other", [["compose", "other", "http"]]),
+  );
+  const byName = new Map(cluster.bundles.map((b) => [b.name, b]));
+  assert.equal(insideHost(cluster.connections[0], byName), false);
+  assert.deepEqual(placedConnections(cluster), cluster.connections);
+});
+
+// ── §1: workerd is not a placement ───────────────────────────────────────
+
+test("a placement row of kind workerd is refused, and says what to place (ADR-0089 §1)", async () => {
+  assert.ok(!PLACEMENT_KINDS.includes("workerd"));
+  await assert.rejects(
+    parse(host({ placed: [["prod", "workerd"]] })),
+    literal(
+      'bundle "edge" placement env "prod": "workerd" is not a placement. workerd is a program that a placed process runs, ' +
+        "so place the bundle whose image runs it (microvm, compose, kubernetes, knative or cloudRun), and name its Worker in workerdServiceName. " +
+        'A Worker inside another bundle\'s workerd is a bundle of kind "workerd" that names its host, and has no placement row (ADR-0089 §1)',
+    ),
+  );
+});
+
+// ── §2, §3: the link is written once, and refused by name when it is wrong ──
+
+test("a host and a Worker inside it parse, and the Worker runs where its host is placed", async () => {
+  const cluster = await parse(host({ mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]] }), hosted());
+  const [edge, tool] = cluster.bundles.map(checkableBundle);
+  assert.deepEqual(cluster.bundles[1].kind, { workerd: { entryPoint: "", host: "edge", env: [] } });
+  assert.deepEqual(cluster.bundles[1].ports, [{ name: "fetch", port: 0, socket: "", appProtocol: "art.http", expose: "cluster" }]);
+  // The Worker has no placement of its own in any environment.
+  assert.deepEqual(["prod", "local", "elsewhere"].map((env) => placementFor(tool, env)), [null, null, null]);
+  assert.deepEqual(["prod", "local", "elsewhere"].map((env) => placementFor(edge, env)), ["kubernetes", "microvm", null]);
+});
+
+const LINK_REFUSALS = [
+  [
+    "entryPoint, which is retired",
+    () => parse(host(), hosted({ table: 'entryPoint = "src/tool.ts"\n' })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and sets entryPoint, which is retired: nothing read it. ' +
+      "A Worker's code is declared where workerd reads it, in its host's workerd config. Remove entryPoint (ADR-0089 §3)",
+  ],
+  [
+    "no host",
+    () => parse(host(), hosted({ inside: null })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and names no host. ' +
+      'Name the bundle whose workerd it runs in: [bundles.workerd] host = "<bundle>" (ADR-0089 §3)',
+  ],
+  [
+    "no Worker",
+    () => parse(host(), hosted({ worker: null })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and names no Worker. ' +
+      'Set workerdServiceName to its service\'s name in the workerd config of "edge" (ADR-0089 §3)',
+  ],
+  [
+    "itself as its host",
+    () => parse(host(), hosted({ inside: "tool" })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and its host "tool" is the bundle itself (ADR-0089 §3)',
+  ],
+  [
+    "a host that is not declared",
+    () => parse(host(), hosted({ inside: "edg" })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and its host "edg" is not a declared bundle (declared: edge, tool) (ADR-0089 §3)',
+  ],
+  [
+    "a host that is itself a Worker",
+    () => parse(host(), hosted(), hosted({ name: "inner", inside: "tool" })),
+    'bundle "inner" has kind "workerd", a Worker inside another bundle\'s workerd, and its host "tool" is itself a Worker, inside "edge". ' +
+      "Name the bundle that runs the workerd (ADR-0089 §3)",
+  ],
+  [
+    "a host that runs no workerd",
+    () => parse(host({ worker: "" }), hosted()),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and its host "edge" names no Worker of its own, ' +
+      'so nothing says its image runs workerd. Set workerdServiceName on "edge" (ADR-0089 §3)',
+  ],
+  [
+    "a placement row",
+    () => parse(host(), hosted({ after: placements([["prod", "compose"]]) })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and declares a placement row. ' +
+      'It runs wherever its host is placed, and "edge" is the process: declare it there (ADR-0089 §3)',
+  ],
+  [
+    "perTenant",
+    () => parse(host(), hosted({ extra: "perTenant = true\n" })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and declares perTenant. ' +
+      'Its host is what runs once per tenant, and "edge" is the process: declare it there (ADR-0089 §3)',
+  ],
+  [
+    "a confinement facet",
+    () => parse(host(), hosted({ after: '\n[bundles.confinement.network]\nallowHosts = ["example.com"]\n' })),
+    'bundle "tool" has kind "workerd", a Worker inside another bundle\'s workerd, and declares confinement.network. ' +
+      'A confinement facet confines a process, and "edge" is the process: declare it there (ADR-0089 §3)',
+  ],
+  [
+    "a Worker name another bundle of the same host has",
+    () => parse(host(), hosted(), hosted({ name: "tool-two", worker: "tool" })),
+    'bundles "tool" and "tool-two" both name the Worker "tool" in the workerd of "edge". ' +
+      "A workerd config has one service of a name: give each bundle its own (ADR-0089 §2)",
+  ],
+  [
+    "its host's own Worker name",
+    () => parse(host(), hosted({ worker: "edge" })),
+    'bundles "edge" and "tool" both name the Worker "edge" in the workerd of "edge". ' +
+      "A workerd config has one service of a name: give each bundle its own (ADR-0089 §2)",
+  ],
+];
+
+for (const [what, run, message] of LINK_REFUSALS) {
+  test(`a hosted Worker that declares ${what} is refused by name (ADR-0089 §2, §3)`, async () => {
+    await assert.rejects(run(), literal(message));
+  });
+}
+
+test("a Worker's name is private to its host: two hosts may each have one of a name", async () => {
+  const cluster = await parse(
+    host(),
+    hosted(),
+    host({ name: "edge-b", worker: "edge" }),
+    hosted({ name: "tool-b", worker: "tool", inside: "edge-b" }),
+  );
+  assert.deepEqual(cluster.bundles.map((b) => [b.name, b.workerdServiceName]), [["edge", "edge"], ["tool", "tool"], ["edge-b", "edge"], ["tool-b", "tool"]]);
+});
+
+test("a hosted Worker declares no limits: they are its host's, and the schema has nowhere to write them", async () => {
+  // Limits live under [bundles.external.limits]. A kind-workerd bundle has
+  // no such table, and the strict schema refuses any key it does not define:
+  // a process's limits, image and execution mode among them.
+  const unrecognized = (where, key) => literal(`cluster schema validation failed:\n  - ${where}: Unrecognized key: "${key}"`);
+  await assert.rejects(parse(host(), hosted({ after: '\n[bundles.workerd.limits]\ncpu = "1"\n' })), unrecognized("bundles.1.kind.workerd", "limits"));
+  await assert.rejects(parse(host(), hosted({ after: '\n[bundles.external.limits]\ncpu = "1"\n' })), unrecognized("bundles.1", "external"));
+  await assert.rejects(parse(host(), hosted({ table: 'image = "example.com/tool:1"\n' })), unrecognized("bundles.1.kind.workerd", "image"));
+  await assert.rejects(parse(host(), hosted({ table: 'executionMode = "microvm"\n' })), unrecognized("bundles.1.kind.workerd", "executionMode"));
+});
+
+// ── §3: a hosted Worker's env rows are bindings ─────────────────────────
+
+const ROW_REFUSALS = [
+  [
+    "a literal",
+    ["LEVEL", 'value = "debug"'],
+    'bundle "tool" (the Worker "tool" in "edge"\'s workerd) declares env row "LEVEL" bound to no connection. A Worker has no environment: ' +
+      "it reads the bindings its workerd config declares, and the one a row writes there is a service binding to a connection, " +
+      "so nothing would read this row. Bind it to a connection, or remove it (ADR-0075 §14)",
+  ],
+  [
+    "a secret",
+    ["KEY", 'secret = "tool-key"'],
+    'bundle "tool" (the Worker "tool" in "edge"\'s workerd) declares env row "KEY" bound to no connection.',
+  ],
+  [
+    "an address kept in a secret",
+    ["EDGE", 'connection = "edge"\nsecret = "edge-url"'],
+    'bundle "tool" (the Worker "tool" in "edge"\'s workerd) reads connection "edge" as "EDGE", with its address kept in secret "edge-url". ' +
+      "A Worker's binding takes its address from the placement that runs it, and cloister never reads a secret, so no placement can give it.",
+  ],
+  [
+    "a path",
+    ["EDGE", 'connection = "edge"\npath = "/v1"'],
+    'bundle "tool" (the Worker "tool" in "edge"\'s workerd) reads connection "edge" as "EDGE" with path "/v1" appended. ' +
+      "A binding reaches a Worker, or an address that is a host and port or a socket, with nowhere for a path",
+  ],
+  [
+    "a name that is no identifier",
+    ["EDGE-URL", "edge"],
+    'bundle "tool" (the Worker "tool" in "edge"\'s workerd) reads connection "edge" as "EDGE-URL": a binding is read as env.<name>, ' +
+      'and character "-" at 4 is not a letter, digit or underscore (ADR-0075 §14)',
+  ],
+];
+
+for (const [what, row, message] of ROW_REFUSALS) {
+  test(`a hosted Worker's env row that is ${what} is refused when the file is read (ADR-0089 §3)`, async () => {
+    // It is no process, so a row of it that is not a binding is read by
+    // nothing in any placement. Before, only the commands that write a
+    // workerd config said so, and a cluster placed elsewhere kept the row.
+    await assert.rejects(parse(host(), hosted({ env: [row] }), connection("tool", "edge", [["compose", "edge", "http"]])), literal(message));
+  });
+}
+
+test("a host's own rows are held where its config is written, not when the file is read", async () => {
+  // What a host's process reads from its environment is its image's to say,
+  // so the parser keeps a literal on it. The commands that write a workerd
+  // config refuse it there (ADR-0075 §14).
+  const cluster = await parse(host({ env: [["LEVEL", 'value = "debug"']] }), hosted());
+  assert.deepEqual(envRowsOf(cluster.bundles[0]).map((r) => [r.name, r.value]), [["LEVEL", "debug"]]);
+  assert.throws(() => workerConnections(cluster), literal('bundle "edge" (the Worker "edge" in "edge"\'s workerd) declares env row "LEVEL" bound to no connection.'));
+  // The parser's reading of a hosted Worker's rows is the same function, over hosted Workers alone.
+  assert.deepEqual(workerConnections(cluster, (b) => b.name === "tool"), []);
+});
+
+// ── §3: a hosted Worker's port is its default entrypoint ────────────────
+
+const PORT_REFUSALS = [
+  [
+    "a number",
+    '\n[[bundles.ports]]\nname = "fetch"\nport = 8787\nappProtocol = "art.http"\nexpose = "cluster"\n',
+    'bundle "tool" port "fetch": "tool" is a Worker inside "edge"\'s workerd and has no listener, so its port takes no number and no socket: ' +
+      "it is the Worker's default entrypoint, reached through a service binding (ADR-0089 §3)",
+  ],
+  [
+    "a socket",
+    '\n[[bundles.ports]]\nname = "fetch"\nsocket = "/run/tool/tool.sock"\nappProtocol = "art.http"\nexpose = "cluster"\n',
+    'bundle "tool" port "fetch": "tool" is a Worker inside "edge"\'s workerd and has no listener, so its port takes no number and no socket',
+  ],
+  [
+    "two ports",
+    `${FETCH_PORT}\n[[bundles.ports]]\nname = "admin"\nappProtocol = "art.http"\nexpose = "cluster"\n`,
+    'bundle "tool" port "fetch": "tool" is a Worker inside "edge"\'s workerd and has no listener. ' +
+      "It has one default entrypoint, so it declares one port, and it declares 2 (ADR-0089 §3)",
+  ],
+  [
+    "a port exposed at the edge",
+    '\n[[bundles.ports]]\nname = "fetch"\nappProtocol = "art.http"\nexpose = "edge"\n',
+    'bundle "tool" port "fetch": "tool" is a Worker inside "edge"\'s workerd and has no listener, so nothing publishes its port on the host\'s loopback. ' +
+      'Expose it "cluster", and reach it from a Worker of the same host (ADR-0089 §3)',
+  ],
+  [
+    "a port a binding does not carry",
+    '\n[[bundles.ports]]\nname = "fetch"\nappProtocol = "art.grpc"\nexpose = "cluster"\n',
+    'bundle "tool" port "fetch": "tool" is a Worker inside "edge"\'s workerd and has no listener, so its port is reached through a service binding, ' +
+      'which carries art.http and art.mcp-jsonrpc, not "art.grpc" (ADR-0089 §3)',
+  ],
+];
+
+for (const [what, port, message] of PORT_REFUSALS) {
+  test(`a hosted Worker that declares ${what} is refused by name (ADR-0089 §3)`, async () => {
+    await assert.rejects(parse(host(), hosted({ port })), literal(message));
+  });
+}
+
+test("a hosted Worker's port speaks what a binding carries, and may be declared and not exposed", async () => {
+  assert.deepEqual([...BINDING_PROTOCOLS], ["art.http", "art.mcp-jsonrpc"]);
+  for (const appProtocol of BINDING_PROTOCOLS) {
+    const cluster = await parse(host(), hosted({ port: `\n[[bundles.ports]]\nname = "fetch"\nappProtocol = "${appProtocol}"\nexpose = "cluster"\n` }));
+    assert.equal(cluster.bundles[1].ports[0].appProtocol, appProtocol);
+  }
+  const none = await parse(host(), hosted({ port: "" }));
+  assert.deepEqual(none.bundles[1].ports, []);
+});
+
+// ── §3, §4: a hosted Worker as a connection end ──────────────────────────
+
+test("an edge inside a host is declared as any connection, both ways, and bound to an env row", async () => {
+  const cluster = await parse(host({ env: [["TOOL", "tool"]] }), hosted({ env: [["EDGE", "edge"]] }), BOTH_WAYS("compose"));
+  assert.deepEqual(cluster.connections.map((c) => [c.from, c.targets[0].bundle, c.targets[0].port]), [["edge", "tool", "fetch"], ["tool", "edge", "http"]]);
+  // Between two Workers the host runs for other bundles, too.
+  const peers = await parse(host(), hosted({ env: [["SIGNER", "signer"]] }), hosted({ name: "signer" }), connection("tool", "signer", [["compose", "signer", "fetch"]]));
+  assert.equal(insideHost(peers.connections[0], new Map(peers.bundles.map((b) => [b.name, b]))), true);
+});
+
+test("the strength of an edge inside a host is none until a rail holds it, so a minimum above none is refused", async () => {
+  assert.equal(INSIDE_HOST_STRENGTH, "none");
+  const withMinimum = (minStrength) => parse(host(), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength }));
+  for (const minStrength of ["policy", "capability"]) {
+    await assert.rejects(
+      withMinimum(minStrength),
+      literal(
+        `connection "tool" (from "edge") env "compose": minStrength "${minStrength}" is not met — "edge" and "tool" run in one workerd, ` +
+          '"edge"\'s, and an edge inside a host is "none" until a rail holds the host\'s config to it (ADR-0089 §4)',
+      ),
+    );
+  }
+  // Wherever the host is placed: a microVM's capability is about the process's edges.
+  await assert.rejects(
+    parse(host({ mode: "microvm" }), hosted(), connection("edge", "tool", [["local", "tool", "fetch"]], { minStrength: "capability" })),
+    /an edge inside a host is "none" until a rail holds the host's config to it/,
+  );
+  assert.equal((await withMinimum("none")).connections[0].minStrength, "none");
+});
+
+test("an edge inside a host targets one bundle: the binding is in a config that is one for every environment", async () => {
+  await assert.rejects(
+    parse(host(), hosted(), api(), connection("edge", "tool", [["compose", "tool", "fetch"], ["prod", "api", "http"]])),
+    literal(
+      'connection "tool" (from "edge") targets "tool", which runs in the same workerd as "edge" (host "edge"), and also "api". ' +
+        "The binding is in the image's config, which is one for every environment, so a connection inside a host targets one bundle (ADR-0089 §4)",
+    ),
+  );
+  // The same bundle in two environments is one target.
+  const cluster = await parse(
+    host({ mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]] }),
+    hosted(),
+    connection("edge", "tool", [["prod", "tool", "fetch"], ["local", "tool", "fetch"]]),
+  );
+  assert.deepEqual(cluster.connections[0].targets.map((t) => t.env), ["prod", "local"]);
+});
+
+test("an edge inside a host exists where the host is placed, and is refused for an environment it is not in", async () => {
+  await assert.rejects(
+    parse(host({ placed: [["prod", "kubernetes", "edge.yaml"]] }), hosted(), connection("edge", "tool", [["staging", "tool", "fetch"]])),
+    literal('connection "tool" (from "edge") env "staging": "edge" and "tool" run inside "edge", which has no placement for env "staging", so the edge does not exist there'),
+  );
+});
+
+test("an edge inside a host, and any edge from a Worker, speaks what a service binding carries", async () => {
+  // Inside: the target's port has to speak it first, so the port is refused.
+  // The connection's own refusal is reached from a host with a SQL port.
+  await assert.rejects(
+    parse(
+      host() + '\n[[bundles.ports]]\nname = "sql"\nport = 3306\nappProtocol = "art.mysql"\nexpose = "cluster"\n',
+      hosted(),
+      connection("tool", "db", [["compose", "edge", "sql"]], { appProtocol: "art.mysql" }),
+    ),
+    literal(
+      'connection "db" (from "tool") env "compose": "tool" and "edge" run in one workerd, "edge"\'s, so the edge is a service binding, ' +
+        'which carries art.http and art.mcp-jsonrpc, not "art.mysql" (ADR-0075 §14, and ADR-0069 §3 for a SQL wire)',
+    ),
+  );
+  // Out of the host: the Worker's side of the rule (ADR-0069 §3).
+  await assert.rejects(
+    parse(host(), hosted(), api(), connection("tool", "db", [["compose", "api", "sql"]], { appProtocol: "art.mysql" })),
+    literal(
+      'connection "db" (from "tool") env "compose": "tool" is a Worker inside "edge"\'s workerd, and a Worker dials through a service binding, ' +
+        'which carries art.http and art.mcp-jsonrpc, not "art.mysql" (ADR-0075 §14, and ADR-0069 §3 for a SQL wire)',
+    ),
+  );
+});
+
+test("a hosted Worker is reached only from inside its host: a caller outside is told to target the host", async () => {
+  await assert.rejects(
+    parse(host(), hosted(), api(), connection("api", "tool", [["compose", "tool", "fetch"]])),
+    literal(
+      'connection "tool" (from "api") env "compose": "tool" is a Worker inside "edge"\'s workerd, and "api" runs outside it. ' +
+        'A hosted Worker has no listener, so it is reached only from inside its host: target "edge", whose ports are what a caller outside dials (ADR-0089 §4)',
+    ),
+  );
+  // A Worker of another host is outside too, and is told whose it is inside.
+  await assert.rejects(
+    parse(host(), hosted(), host({ name: "edge-b" }), hosted({ name: "tool-b", inside: "edge-b" }), connection("tool-b", "tool", [["compose", "tool", "fetch"]])),
+    literal(
+      'connection "tool" (from "tool-b") env "compose": "tool" is a Worker inside "edge"\'s workerd, and "tool-b" runs inside "edge-b"\'s. ' +
+        'A hosted Worker has no listener, so it is reached only from inside its host: target "edge"',
+    ),
+  );
+});
+
+test("a hosted Worker's connection out of its host is refused by name: no placement gives its binding an address yet", async () => {
+  await assert.rejects(
+    parse(host(), hosted(), api(), connection("tool", "api", [["compose", "api", "http"]])),
+    literal(
+      'connection "api" (from "tool") env "compose": "tool" is a Worker inside "edge"\'s workerd, and "api" runs outside it. ' +
+        "The host's process would dial that address, and no placement gives a hosted Worker's binding one yet " +
+        '(ADR-0089, "Built": a hosted Worker\'s connection out of its host)',
+    ),
+  );
+  // To another host's process as well: it is another workerd.
+  await assert.rejects(
+    parse(host(), hosted(), host({ name: "edge-b" }), connection("tool", "edge-b", [["compose", "edge-b", "http"]])),
+    /"tool" is a Worker inside "edge"'s workerd, and "edge-b" runs outside it\. The host's process would dial that address/,
+  );
+});
+
+// ── §4: the graph reads the edge through the host ────────────────────────
+
+test("cluster graph: an edge inside a host is a service binding, where the host is placed, and none", async () => {
+  const cluster = await parse(
+    host({ mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]], env: [["TOOL", "tool"]] }),
+    hosted({ env: [["EDGE", "edge"]] }),
+    connection("edge", "tool", [["prod", "tool", "fetch"], ["local", "tool", "fetch"]]),
+    connection("tool", "edge", [["prod", "edge", "http"]]),
+  );
+  const why = (target) => `the binding is in the config "edge"'s image ships, and no rail yet shows that config gives "${target}" no other way in (ADR-0089 §4)`;
+  const prod = clusterGraph(cluster, "prod");
+  assert.deepEqual(prod.edges.map((e) => [e.from, e.to, e.carrier, e.strength, e.meetsMinimum, e.why]), [
+    ["edge", "tool", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "tool"', "none", true, why("tool")],
+    ["tool", "edge", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "edge"', "none", true, why("edge")],
+  ]);
+  assert.deepEqual(prod.counts, { none: 2, policy: 0, capability: 0 });
+  // The same binding under another placement of the host: its kind is named, and credits nothing.
+  const local = clusterGraph(cluster, "local");
+  assert.deepEqual(local.edges.map((e) => [e.carrier, e.strength]), [['inside "edge"\'s workerd (microvm), a service binding to the Worker "tool"', "none"]]);
+  assert.deepEqual(local.elsewhere, [{ from: "tool", name: "edge", envs: ["prod"] }]);
+  const text = renderGraph(prod);
+  assert.ok(text.includes('inside "edge"\'s workerd (kubernetes), a service binding to the Worker "tool"'), text);
+});
+
+test("cluster graph: handed an edge inside a host that is not placed, it credits nothing and says why", () => {
+  // The parser refuses this file; the graph does not lean on that.
+  const edge = { name: "edge", tier: "cluster", workerdServiceName: "edge", kind: { external: { env: [], executionMode: "" } }, ports: [], placements: [{ env: "prod", kind: "kubernetes", manifest: "edge.yaml" }] };
+  const tool = { name: "tool", tier: "cluster", workerdServiceName: "tool", kind: { workerd: { entryPoint: "", host: "edge", env: [] } }, ports: [{ name: "fetch", port: 0, socket: "", appProtocol: "art.http", expose: "cluster" }] };
+  const cluster = { bundles: [edge, tool], connections: [{ from: "edge", name: "tool", appProtocol: "art.http", minStrength: "", targets: [{ env: "staging", bundle: "tool", port: "fetch" }] }] };
+  assert.deepEqual(clusterGraph(cluster, "staging").edges.map((e) => [e.carrier, e.strength, e.why]), [[
+    'inside "edge"\'s workerd (unplaced), a service binding to the Worker "tool"',
+    "none",
+    '"edge" has no placement in this environment, so the workerd the edge is inside does not run here',
+  ]]);
+});
+
+// ── §4: nothing of an edge inside a host is a placement's ────────────────
+//
+// For each placement: the cluster with a Worker inside `edge` and the edge
+// both ways, and the cluster without them. What the placement writes for the
+// processes is the same.
+
+/** The two clusters, with `edge` and `api` placed by `placed`. */
+function pair({ edgePlaced, apiPlaced, env, edgeMode = "", apiMode = "" }) {
+  const out = connection("edge", "api", [[env, "api", "http"]]);
+  return {
+    with: [
+      HEAD,
+      host({ placed: edgePlaced, mode: edgeMode, env: [["TOOL", "tool"], ["API", "api"]] }),
+      hosted({ env: [["EDGE", "edge"]] }),
+      api({ placed: apiPlaced, mode: apiMode }),
+      BOTH_WAYS(env),
+      out,
+    ].join(""),
+    without: [HEAD, host({ placed: edgePlaced, mode: edgeMode, env: [["API", "api"]] }), api({ placed: apiPlaced, mode: apiMode }), out].join(""),
+  };
+}
+
+function inDir(toml, run) {
+  const dir = mkdtempSync(join(tmpdir(), "cluster-hosts-"));
+  writeFileSync(join(dir, "cluster.toml"), toml);
+  return Promise.resolve(run(dir)).finally(() => rmSync(dir, { recursive: true, force: true }));
+}
+
+const objectsOf = (yaml) => parseAllDocuments(yaml).map((d) => d.toJS());
+/** A lowered file's comment header. */
+const headerOf = (yaml) => yaml.split("\n").filter((line) => line.startsWith("#")).join("\n");
+/** What the host's lowered file says of its row bound to the edge inside it: the one thing the Worker adds. */
+const INSIDE_SECTION = '# Nothing written here:\n#   - binding TOOL: connection "tool" stays inside this bundle\'s workerd, so it is a service binding in the image\'s config\n';
+
+for (const kind of ["kubernetes", "knative"]) {
+  test(`cluster lower (${kind}): the host's workload is the one written without the Worker, and the header names the binding`, async () => {
+    const both = pair({ env: "prod", edgePlaced: [["prod", kind, "edge.yaml"]], apiPlaced: [["prod", "kubernetes", "api.yaml"]] });
+    const lowered = {};
+    for (const [which, toml] of Object.entries(both)) {
+      await inDir(toml, async (dir) => {
+        const { written } = await lowerDir({ root: dir, env: "prod" });
+        // The hosted Worker is no workload: nothing is written for it.
+        assert.deepEqual(written, ["edge.yaml", "api.yaml"], which);
+        lowered[which] = Object.fromEntries(written.map((file) => [file, readFileSync(join(dir, file), "utf8")]));
+      });
+    }
+    for (const file of ["edge.yaml", "api.yaml"]) {
+      assert.deepEqual(objectsOf(lowered.with[file]), objectsOf(lowered.without[file]), file);
+    }
+    // api's file is the same to the byte: the Worker is not among its callers.
+    assert.equal(lowered.with["api.yaml"], lowered.without["api.yaml"]);
+    // The host's differs by one section of its header, which says where the row went.
+    assert.ok(lowered.with["edge.yaml"].includes(INSIDE_SECTION), headerOf(lowered.with["edge.yaml"]));
+    assert.equal(lowered.with["edge.yaml"].replace(INSIDE_SECTION, ""), lowered.without["edge.yaml"]);
+    assert.doesNotMatch(lowered.with["edge.yaml"], /name: TOOL|name: EDGE/);
+  });
+}
+
+test("cluster k8s: no policy admits a Worker inside the pod, and what it writes is what it writes without one", async () => {
+  const both = pair({ env: "prod", edgePlaced: [["prod", "kubernetes", "edge.yaml"]], apiPlaced: [["prod", "kubernetes", "api.yaml"]] });
+  const emitted = {};
+  for (const [which, toml] of Object.entries(both)) {
+    await inDir(toml, async (dir) => {
+      await lowerDir({ root: dir, env: "prod" });
+      const out = join(dir, "k8s");
+      const written = await emitK8sDir({ root: dir, env: "prod", out });
+      emitted[which] = {
+        files: Object.fromEntries(written.files.map((f) => [f, readFileSync(join(out, f), "utf8")])),
+        references: written.references,
+        unreferenced: written.unreferenced,
+      };
+    });
+  }
+  // A namespace, the lowered workload and a policy for each process, and nothing for the Worker.
+  const FILES = ["edge/00-namespace.yaml", "edge/10-edge.yaml", "edge/20-networkpolicy.yaml", "api/00-namespace.yaml", "api/10-api.yaml", "api/20-networkpolicy.yaml"];
+  assert.deepEqual(Object.keys(emitted.with.files), FILES);
+  assert.deepEqual(Object.keys(emitted.without.files), FILES);
+  // The host's workload is carried as `cluster lower` wrote it, header included.
+  const HOST_FILE = "edge/10-edge.yaml";
+  assert.ok(emitted.with.files[HOST_FILE].includes(INSIDE_SECTION));
+  assert.deepEqual({ ...emitted.with.files, [HOST_FILE]: emitted.with.files[HOST_FILE].replace(INSIDE_SECTION, "") }, emitted.without.files);
+  // The host's policy admits no one: the Worker that calls it is in its pod.
+  assert.deepEqual(objectsOf(emitted.with.files["edge/20-networkpolicy.yaml"]).map((o) => [o.metadata.name, o.spec.policyTypes, o.spec.ingress]), [
+    ["cloister-default-deny-ingress", ["Ingress"], undefined],
+  ]);
+  // The one address the host's container holds is its connection to `api`.
+  assert.deepEqual(emitted.with.references.map((r) => [r.bundle, r.where, r.to, r.connections]), [["edge", "env API", "api", ["api"]]]);
+  assert.deepEqual(emitted.with.references, emitted.without.references);
+  assert.deepEqual([emitted.with.unreferenced, emitted.without.unreferenced], [[], []]);
+  // Nothing else names the Worker, as a caller or as a target.
+  for (const [file, text] of Object.entries(emitted.with.files)) if (file !== HOST_FILE) assert.doesNotMatch(text, /\btool\b/, file);
+});
+
+const ADMITS = tableAdmits({
+  "linux/arm64": { admitted: ["linux/arm64", "linux/arm64/v8"], overlapping: ["linux/arm64", "linux/arm64/v8"] },
+});
+const lock = {
+  inputs: Object.fromEntries(["edge", "api"].map((name) => [
+    name,
+    { oci: { identifier: `ghcr.io/example/${name}`, digest: `sha256:${"a".repeat(64)}`, rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"b".repeat(64)}`, image: `sha256:${"a".repeat(64)}` }] } },
+  ])),
+};
+const plan = (toml, bundle) => planFromToml(toml, lock, {
+  rootfsInCas: () => ({ present: true, casRoot: "/cas" }),
+  guestPlatform: () => "linux/arm64",
+  platformAdmits: ADMITS,
+  bundle,
+  workspace: "/workspace",
+  controlSocket: `/tmp/${bundle}.sock`,
+  env: "local",
+  channelDir: "/tmp/cloister-host-runtime/ch",
+});
+
+test("runtime plan (microvm): the host's plan is the one written without the Worker, and a Worker has no plan", async () => {
+  const both = pair({ env: "local", edgePlaced: [], apiPlaced: [], edgeMode: "microvm", apiMode: "microvm" });
+  for (const bundle of ["edge", "api"]) {
+    assert.deepEqual(await plan(both.with, bundle), await plan(both.without, bundle), bundle);
+  }
+  // No grant presents a binding, and no variable holds one.
+  const edge = await plan(both.with, "edge");
+  assert.deepEqual(edge.environment.map((row) => row.name), ["API"]);
+  assert.equal(JSON.stringify(edge).includes("tool"), false);
+  await assert.rejects(plan(both.with, "tool"), literal('bundle "tool" is not an external bundle'));
+});
+
+test("cluster up: a Worker is not started, starts no ordering, and is listed with the bundle it runs in", async () => {
+  const both = pair({ env: "local", edgePlaced: [], apiPlaced: [], edgeMode: "microvm", apiMode: "microvm" });
+  const withWorker = startOrder(await parseTomlToCluster(both.with), "local");
+  const without = startOrder(await parseTomlToCluster(both.without), "local");
+  assert.deepEqual(withWorker.order, ["api", "edge"]);
+  assert.deepEqual(withWorker.order, without.order);
+  assert.deepEqual(without.skipped, []);
+  assert.deepEqual(withWorker.skipped, [{ name: "tool", reason: 'a Worker inside "edge"\'s workerd; it runs where "edge" does' }]);
+  // The edge both ways inside the host would be a cycle between two processes.
+  // It is none: neither end of it is started on its own.
+  const cycle = await parse(host({ mode: "microvm" }), hosted(), BOTH_WAYS("local"));
+  assert.deepEqual(startOrder(cycle, "local").order, ["edge"]);
+});

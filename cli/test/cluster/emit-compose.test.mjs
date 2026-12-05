@@ -961,12 +961,46 @@ test("emitCompose: a peer inside the gateway's namespace is given at loopback", 
   assert.deepEqual(commandOf(yaml, "cloister-router"), [...GATEWAY_ARGS, "--external-addr=MACHE_URL=127.0.0.1:7532"]);
 });
 
-test("emitCompose: a peer that runs inside the gateway's workerd needs no address", () => {
+/** `cluster` with bundle `name` made a Worker inside `host`'s workerd (ADR-0089 §3): no image, and one port with no number. */
+const asHosted = (cluster, name, host) => {
+  const b = cluster.bundles.find((x) => x.name === name);
+  b.workerdServiceName = name;
+  b.kind = { workerd: { entryPoint: "", host, env: [] } };
+  b.ports = [{ name: "http", port: 0, socket: "", appProtocol: "art.http", expose: "cluster" }];
+  return cluster;
+};
+
+test("emitCompose: a Worker inside the gateway's workerd has no service, and the connection to it no address and no network", () => {
+  const edges = [["gw", "web"], ["gw", "inner"]];
+  const cluster = asHosted(asGateway(httpCluster({ gw: 8787, web: 8080, inner: 9000 }, edges), "gw"), "inner", "gw");
+  const yaml = emitCompose(cluster);
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080"]);
+  assert.doesNotMatch(yaml, /INNER_URL|^  inner:/m);
+  assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-web"]);
+  // The file is the one compose writes for the cluster without the Worker
+  // and its connection: nothing of an edge inside a host is a placement's.
+  const without = asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw");
+  assert.equal(yaml.replace(/^# .*\n/gm, ""), emitCompose(without).replace(/^# .*\n/gm, ""));
+});
+
+// The reading ADR-0089 retires: a bundle with an image of its own was taken
+// to be inside the gateway's workerd because it named a Worker, so it was
+// given no address and no network while compose still ran its container.
+test("emitCompose: a peer that names a Worker and runs its own image is another workerd, reached at an address", () => {
   const cluster = asGateway(httpCluster({ gw: 8787, web: 8080, inner: 9000 }, [["gw", "web"], ["gw", "inner"]]), "gw");
   cluster.bundles.find((b) => b.name === "inner").workerdServiceName = "inner";
   const yaml = emitCompose(cluster);
-  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080"]);
-  assert.doesNotMatch(serviceBlock(yaml, "gw"), /INNER_URL/);
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080", "--external-addr=INNER_URL=inner:9000"]);
+  assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-inner", "edge-gw-web"]);
+});
+
+test("emitCompose: an edge inside a host is compose's to say nothing about when the host is placed elsewhere", () => {
+  // The host runs as a microVM in the compose env, with the Worker inside it.
+  const cluster = asHosted(asGateway(httpCluster({ gw: 8787, web: 8080, inner: 9000 }, [["gw", "inner"]]), "gw"), "inner", "gw");
+  for (const b of cluster.bundles) b.placements = b.name === "gw" ? [{ env: "compose", kind: "microvm" }] : b.name === "web" ? [{ env: "compose", kind: "compose" }] : [];
+  const yaml = emitCompose(cluster);
+  assert.doesNotMatch(yaml, /^  gw:|^  inner:|INNER_URL/m);
+  assert.match(yaml, /^  web:/m);
 });
 
 test("emitCompose: a gateway with connections and no command is refused: compose's command replaces the image's", () => {

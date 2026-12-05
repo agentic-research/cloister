@@ -80,7 +80,7 @@ const DOLT_IMAGE = "dolthub/dolt-sql-server:1.86.1@sha256:d492a79d22bc4bca51aa05
 test("strengthOf: microvm = capability, kubernetes = policy, everything else = none", () => {
   assert.equal(strengthOf("microvm"), "capability");
   assert.equal(strengthOf("kubernetes"), "policy");
-  for (const k of ["workerd", "cloudRun", "", "anything"]) assert.equal(strengthOf(k), "none");
+  for (const k of ["compose", "knative", "cloudRun", "", "anything"]) assert.equal(strengthOf(k), "none");
 });
 
 test("meetStrength is the weaker of the two ends", () => {
@@ -142,7 +142,7 @@ const placementRefusals = [
     /bundle "dolt" declares a placement for env "local" more than once/],
   ["unknown kind",
     (t) => placeAs(t, "dolt.yaml", `[[bundles.placements]]\nenv = "local"\nkind = "nomad"\n`),
-    /kind "nomad" is not one of microvm, workerd, compose, kubernetes, knative, cloudRun/],
+    /kind "nomad" is not one of microvm, compose, kubernetes, knative, cloudRun/],
   ["microvm without executionMode microvm",
     (t) => placeAs(t, "dolt.yaml", MICROVM()),
     /kind "microvm" requires executionMode = "microvm" \(the bundle declares ""\) — the two must agree/],
@@ -311,11 +311,13 @@ test("an exposed port on a bundle placed only cloudRun is accepted", async () =>
   await parseTomlToCluster(t);
 });
 
-test("an exposed port on a bundle with no placement that lowers or checks it fails the build", () => {
+// Every placement kind lowers or checks an exposed port, so the one row that
+// used to hold none is refused as a row: workerd is not a placement.
+test("a placement row of kind workerd fails the build (ADR-0089 §1)", () => {
   const bundles = [{ name: "dolt", kind: "external", executionMode: "", ports: [{ name: "mysql", port: 3306, appProtocol: "art.mysql", expose: "cluster" }], placements: [{ env: "local", kind: "workerd", manifest: "" }] }];
   assert.throws(
     () => assertPortsAndConnections(bundles, []),
-    /bundle "dolt" exposes port "mysql" but has no placement of kind microvm, compose, kubernetes, knative or cloudRun \(declared: workerd\)/,
+    /bundle "dolt" placement env "local": "workerd" is not a placement\. workerd is a program that a placed process runs, so place the bundle whose image runs it \(microvm, compose, kubernetes, knative or cloudRun\), and name its Worker in workerdServiceName\. A Worker inside another bundle's workerd is a bundle of kind "workerd" that names its host, and has no placement row \(ADR-0089 §1\)/,
   );
 });
 

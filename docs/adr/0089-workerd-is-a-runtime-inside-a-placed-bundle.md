@@ -174,7 +174,8 @@ The parser holds the link, and refuses each of these by name:
   Worker, or is a bundle that does not name a Worker of its own;
 - two bundles of one host with the same Worker name;
 - what only a process has, declared on a hosted Worker: a placement row, a
-  port with a number or a socket, `perTenant`, a confinement facet.
+  port with a number or a socket, `perTenant`, a confinement facet, an env
+  row that is not bound to a connection.
 
 A hosted Worker holds connections the way its host's Worker does
 (ADR-0075 §14). Each row under `[[bundles.workerd.env]]` bound to a
@@ -321,10 +322,29 @@ Not decided here:
 
 | Part | State |
 |---|---|
-| §1 `workerd` refused as a placement kind | not built |
-| §2, §3 `host`, `hostOf`, the parser's refusals, `entryPoint` retired | not built |
-| §3 a hosted Worker as a connection end | not built |
-| §4 placement, boundary and limits read through the host | not built |
-| §4 strength through the host, and the rail for an edge inside one | not built |
+| §1 `workerd` refused as a placement kind | built: the parser refuses the row and says what to place |
+| §2, §3 `host`, `hostOf`, the parser's refusals, `entryPoint` retired | built: `cli/lib/cluster/hosts.mjs`. `cli/test/cluster/hosts.test.mjs` holds each refusal by name |
+| §3 a hosted Worker as a connection end | built for an edge inside its host: the workerd driver writes it into the host's config as a service binding, and the parser refuses a row of a hosted Worker that is not a binding to a connection (a literal, a secret, a path). Not built: a hosted Worker's connection out of its host. The parser refuses it by name, because no placement gives that binding an address yet |
+| §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that |
+| Rails: a Worker in a config joined to a bundle by host and name | built: `lint:bundle-isolation` holds the host link by the parser's rule, joins by host and name, and refuses a config whose Workers two hosts claim. Inv 18 holds each bundle of the config's host that names a Worker to a Worker service the config declares |
+| §4 strength through the host, and the rail for an edge inside one | not built: an edge inside a host reads `none`, and a `minStrength` above it is refused |
+| Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | not built |
 | §5 `tenancy.host`, `tenancy.sharesHostWith` | not built |
 | §6 the notes in ADR-0070, ADR-0075, ADR-0081, ADR-0030 and `CLAUDE.md` | written with this ADR |
+
+What the built parts do not reach yet:
+
+- `cloister inspect` reads no workerd config. An edge inside a host is
+  checked where the inputs hold the source's Worker, by that Worker's
+  bindings. Anywhere else it is reported `unknown`, as the service binding
+  it is. A Worker in the inputs is joined to a bundle only when exactly one
+  bundle matches it, and a hosted Worker is never matched to a workload of
+  its name.
+- A host's own Worker reaches a bundle outside its host through an external
+  service whose address the placement gives on workerd's command line
+  (ADR-0075 §14). Only compose and `task serve:local` write that flag. The
+  Kubernetes and Knative lowering and the microVM plan write the row as an
+  environment variable, which a Worker does not read, so the dial fails at
+  the address no placement wired.
+- The rails read one config, this repository's gateway's. A Worker in
+  another bundle's workerd is reported as not read.

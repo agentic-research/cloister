@@ -415,8 +415,8 @@ test("two bundles cannot go by one name in the same environment", async () => {
 
 test("a constructed placement takes no name: cloister names it after the bundle", async () => {
   const { parseTomlToCluster } = await import("../../lib/cluster/toml-to-cluster.mjs");
-  const toml = draftCluster(importFacts(plan()), { env: "prod" }).toml.replace('env = "prod"\nkind = "kubernetes"\n', 'env = "prod"\nkind = "workerd"\nname = "other"\n');
-  await assert.rejects(parseTomlToCluster(toml), /kind "workerd" is constructed by cloister and named after the bundle; it takes no `name`/);
+  const toml = draftCluster(importFacts(plan()), { env: "prod" }).toml.replace('env = "prod"\nkind = "kubernetes"\n', 'env = "prod"\nkind = "compose"\nname = "other"\n');
+  await assert.rejects(parseTomlToCluster(toml), /kind "compose" is constructed by cloister and named after the bundle; it takes no `name`/);
 });
 
 test("a placement's name survives the round trip through cluster.toml", async () => {

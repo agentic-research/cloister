@@ -466,14 +466,18 @@ ADR's §4.*
 
 - The constructed `microvm` lowering of one edge works at the runtime layer:
   `cloister-bb0142` carries a §6 grant as the exact LLO-compiled document.
-- The `workerd` row of §4 is built for the connections of a bundle that is a
-  Worker in the gateway's config (it names a `workerdServiceName`), by
-  [ADR-0075 §14](0075-one-graph.md). `gen/emit-workerd-config.mjs` writes each
-  into the config the image ships, as a service binding named by the bundle's
-  env row. The binding targets the target's Worker when the target runs in
-  the same workerd. Otherwise it targets an external service, whose address
-  the placement gives on workerd's command line: compose writes it from the
-  edge, and `task serve:local` gives where each peer listens on the host.
+- The `workerd` row of §4 is built for the connections of a bundle that
+  names a Worker (`workerdServiceName`): a host's own Worker, or a Worker
+  inside it ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)
+  §2, §3), by [ADR-0075 §14](0075-one-graph.md). `gen/emit-workerd-config.mjs`
+  writes each into the config the image ships, as a service binding named by
+  the bundle's env row. The binding targets the target's Worker when the two
+  bundles have the same host (`hostOf`, `cli/lib/cluster/hosts.mjs`), and no
+  placement writes anything for that edge. Otherwise it targets an external
+  service, whose address the placement gives on workerd's command line:
+  compose writes it from the edge, and `task serve:local` gives where each
+  peer listens on the host. No other placement writes that address yet, and
+  a hosted Worker's connection out of its host is refused by name.
 - The emitter lowering from `cluster.toml` for the `microvm` row of §4 is
   built (`cloister-991e65`). `cluster.toml` declares `[[bundles.ports]]` and
   `[[connections]]` with per-env `[[connections.targets]]` rows (bundle
@@ -519,9 +523,11 @@ ADR's §4.*
   `tools/dolt-grpc-demo/k8s/`.
 - Edges across placements (microvm ↔ kubernetes) are legal in the graph and
   refused by both emitters, which name LLO's broker (`ley-line-open-e2c5ce`).
-  `workerd` and `cloudRun` rows parse, and every emitter refuses them as not
-  lowered yet. A `knative` placement is checked by `cluster k8s` and never
-  lowered (§2 amendment).
+  A `workerd` row is refused by the parser
+  ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §1). A
+  `cloudRun` row parses, and every emitter refuses it as not lowered yet. A
+  `knative` placement is checked by `cluster k8s` and never lowered (§2
+  amendment).
 - No env lowering. A connection's address does not reach the workload: the
   operator's manifest carries it by hand (the demo's `orders.yaml` passes
   `-db dolt.dolt.svc.cluster.local:3306`), and a launch plan carries no

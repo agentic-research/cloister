@@ -143,9 +143,12 @@ A new workerd bundle `agent-runtime` (NOT a separate workerd process — that's 
   transport = "uds"
   ```
 
-  *Since this draft, `[[wires]]` is retired and the parser refuses it. A
-  `workerd` bundle holds no connection end: workerd bundles reach peers
-  through service bindings (ADR-0075 §12).*
+  *Since this draft, `[[wires]]` is retired and the parser refuses it, and
+  so is `entryPoint` on a `workerd` bundle. The bundle names the bundle whose
+  workerd it runs in, `[bundles.workerd] host = "cloister-router"`, and the
+  router reaches it through a `[[connections]]` row, which is a service
+  binding inside that workerd (ADR-0075 §12,
+  [ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §3).*
 
 - **New DO namespace**: `AgentProcess` — one instance per session. Holds:
   - ACP session state (initialize handshake result, MCP server set, current prompt context)

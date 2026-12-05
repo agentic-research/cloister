@@ -20,9 +20,14 @@
 // writes today. Where nothing enforces an edge the answer is "none", with the
 // reason, so the gap is stated by the tool and not found by a reader.
 //
+// An edge between two bundles of one host does not leave the process: it is
+// a service binding in the host's workerd config, and no placement carries
+// it (ADR-0089 §4). It is listed with the rest, as what it is.
+//
 // It reads cluster.toml only. It writes nothing and starts nothing.
 
 import {
+  INSIDE_HOST_STRENGTH,
   MANIFEST_KINDS,
   STRENGTHS,
   checkableBundle,
@@ -34,6 +39,7 @@ import {
 } from "./connections.mjs";
 import { connectionEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
+import { hostOf } from "./hosts.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(" and ");
@@ -147,6 +153,23 @@ function connectionWhy(ends, fromKind, toKind, strength, unwritten) {
 }
 
 /**
+ * An edge inside one host (ADR-0089 §4): how it is carried, and what holds
+ * it. The binding is in the image's config, so it is the same wherever the
+ * host is placed, and it exists where the host does.
+ */
+function insideHostEdge(host, hostKind, target) {
+  const carrier = `inside "${host.name}"'s workerd (${hostKind ?? "unplaced"}), a service binding to the Worker "${target.workerdServiceName ?? ""}"`;
+  if (hostKind === null) {
+    return { carrier, strength: "none", why: `"${host.name}" has no placement in this environment, so the workerd the edge is inside does not run here` };
+  }
+  return {
+    carrier,
+    strength: INSIDE_HOST_STRENGTH,
+    why: `the binding is in the config "${host.name}"'s image ships, and no rail yet shows that config gives "${target.name}" no other way in (ADR-0089 §4)`,
+  };
+}
+
+/**
  * Every edge cluster.toml declares, for one environment.
  *
  * @param {object} cluster a parsed cluster (the zod shape)
@@ -170,6 +193,24 @@ export function clusterGraph(cluster, env) {
     const target = c.targets.find((t) => t.env === env);
     if (!target) {
       elsewhere.push({ from: c.from, name: c.name, envs: c.targets.map((t) => t.env) });
+      continue;
+    }
+    // Two bundles of one host: a binding inside that host's workerd.
+    const host = hostOf(declared.get(c.from), declared);
+    if (host !== null && host.name === hostOf(declared.get(target.bundle), declared)?.name) {
+      const inside = insideHostEdge(host, placementFor(bundles.get(host.name), env), declared.get(target.bundle));
+      edges.push({
+        from: c.from,
+        to: target.bundle,
+        declaredAs: "connection",
+        name: c.name,
+        carrier: inside.carrier,
+        strength: inside.strength,
+        minStrength: c.minStrength || "none",
+        meetsMinimum: STRENGTHS.indexOf(inside.strength) >= STRENGTHS.indexOf(c.minStrength || "none"),
+        why: inside.why,
+        role: edgeRole(c.from, target.bundle, declared),
+      });
       continue;
     }
     const fromKind = placementFor(bundles.get(c.from), env);

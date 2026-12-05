@@ -81,12 +81,44 @@ function fixture() {
 test("a bundle's row states its tier, its kind, its ports and its description, as declared", () => {
   const page = render(fixture());
   assert.ok(page.includes(
-    "| `gateway` | hypervisor | `external`, workerd service `edge` | `http`: TCP 8080, `art.http`, exposed `edge` | The gateway |",
+    "| `gateway` | hypervisor | `external`, runs workerd; its own Worker is `edge` | `http`: TCP 8080, `art.http`, exposed `edge` | The gateway |",
   ));
   // GitHub splits a row on every `|`.
   assert.ok(page.includes("| A tool \\| with a pipe |"));
   assert.ok(page.includes("- **`gateway`**: Mediates every call.\n  One per cluster."), "a rationale's lines stay in its item");
   assert.ok(!page.includes("- **`tool`**"), "a cluster-tier bundle states no hypervisor rationale");
+});
+
+test("a Worker inside another bundle's workerd says whose, and runs where that bundle does (ADR-0089)", () => {
+  const cluster = fixture();
+  cluster.bundles.push({
+    name: "probe",
+    tier: "cluster",
+    description: "A Worker the gateway hosts",
+    workerdServiceName: "probe-worker",
+    kind: { workerd: { entryPoint: "", host: "gateway", env: [] } },
+    ports: [{ name: "fetch", port: 0, appProtocol: "art.http", expose: "cluster", socket: "" }],
+    placements: [],
+  });
+  cluster.connections.push(
+    { from: "gateway", name: "probe", appProtocol: "art.http", targets: [{ env: "compose", bundle: "probe", port: "fetch" }] },
+  );
+  const page = render(cluster);
+  assert.ok(page.includes(
+    "| `probe` | cluster | `workerd`, the Worker `probe-worker` inside `gateway` " +
+    "| `fetch`: the Worker's default entrypoint, reached through a service binding, `art.http`, exposed `cluster` " +
+    "| A Worker the gateway hosts |",
+  ));
+  assert.ok(page.includes(`- \`workerd\`: ${tomlSchema().$defs.WorkerdBundle.description} Here: \`probe\`.`));
+  // It has no placement row of its own: each cell is its host's, and says so.
+  const hostCell = "`compose` (no placement row)";
+  assert.ok(page.includes(`| \`gateway\` | ${hostCell} | ${hostCell} | ${hostCell} |`));
+  const inside = `inside \`gateway\`'s workerd: ${hostCell}`;
+  assert.ok(page.includes(`| \`probe\` | ${inside} | ${inside} | ${inside} |`));
+  // The edge between them is the graph's, as for any other.
+  const printed = renderGraph(clusterGraph(cluster, "compose"));
+  assert.match(printed, /probe/);
+  assert.ok(page.includes("```text\n" + printed + "\n```\n"));
 });
 
 test("a line break in a table cell is refused, naming the bundle", () => {

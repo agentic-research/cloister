@@ -5,16 +5,24 @@
 // two agree on this repository's own config is held by
 // gen/test/emit-workerd-config.test.mjs, which evaluates both.
 //
+// One config carries the Workers of one host (ADR-0089): the rows written
+// are that host's, and a config two hosts claim is refused.
+//
 // Run with:
 //   node --test cli/test/cluster/workerd-bindings.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { BINDINGS_MARKER, SERVICES_MARKER, UNWIRED_ADDRESS, emitConnectionBindings, withConnectionBindings } from "../../lib/cluster/workerd-bindings.mjs";
+import { BINDINGS_MARKER, SERVICES_MARKER, UNWIRED_ADDRESS, configHost, emitConnectionBindings, withConnectionBindings } from "../../lib/cluster/workerd-bindings.mjs";
 
 function bundle(name, { worker = "", env = [] } = {}) {
   return { name, workerdServiceName: worker, kind: { external: { image: `${name}:test`, args: [], env } } };
+}
+
+/** A Worker inside `host`'s workerd (ADR-0089 §3). */
+function hosted(name, host, { worker = name, env = [] } = {}) {
+  return { name, workerdServiceName: worker, kind: { workerd: { entryPoint: "", host, env } } };
 }
 
 function connection(from, name, to) {
@@ -25,10 +33,13 @@ const CLUSTER = {
   bundles: [
     bundle("cloister-router", { worker: "cloister", env: [{ name: "MACHE_MCP", connection: "mache-bundle" }, { name: "NOTME", connection: "notme" }] }),
     bundle("mache"),
-    bundle("notme-identity", { worker: "notme" }),
+    hosted("notme-identity", "cloister-router", { worker: "notme" }),
   ],
   connections: [connection("cloister-router", "mache-bundle", "mache"), connection("cloister-router", "notme", "notme-identity")],
 };
+
+/** CLUSTER with more bundles and connections. */
+const withMore = (bundles, connections = []) => ({ bundles: [...CLUSTER.bundles, ...bundles], connections: [...CLUSTER.connections, ...connections] });
 
 const TEMPLATE = [
   "const config :Workerd.Config = (",
@@ -107,6 +118,61 @@ test("the evaluated config gains the same entries, and the input is left as it w
     ["LSP_MCP", UNWIRED_ADDRESS],
     ["MACHE_MCP", UNWIRED_ADDRESS],
   ]);
+});
+
+test("a hosted Worker's rows are written at its own marker, and bound to a Worker of its host", () => {
+  const cluster = withMore(
+    [hosted("tool", "cloister-router", { env: [{ name: "SIGNER", connection: "signer" }] })],
+    [connection("tool", "signer", "notme-identity")],
+  );
+  const template = [TEMPLATE, "const toolWorker :Workerd.Worker = (", "  bindings = [", `    ${BINDINGS_MARKER} tool`, "  ],", ");"].join("\n");
+  const out = emitConnectionBindings(template, cluster).split("\n");
+  assert.deepEqual(out.slice(-6), [
+    "const toolWorker :Workerd.Worker = (",
+    "  bindings = [",
+    '    # Generated from cluster.toml (ADR-0075 §14): connection "signer".',
+    '    ( name = "SIGNER", service = "notme" ),',
+    "  ],",
+    ");",
+  ]);
+  // No external service: the edge does not leave the process.
+  assert.equal(out.filter((line) => line.includes("external =")).length, 1);
+  assert.throws(() => emitConnectionBindings(TEMPLATE, cluster), /bundle "tool" reads connection "signer" as "SIGNER" on Worker "tool", and config\.capnp has no "# @cloister:connection-bindings tool" line/);
+
+  const evaluated = { services: [...EVALUATED.services, { name: "tool", worker: { bindings: [] } }] };
+  const tool = withConnectionBindings(evaluated, cluster).services.find((s) => s.name === "tool");
+  assert.deepEqual(tool.worker.bindings.map((b) => [b.name, b.service.name]), [["SIGNER", "notme"]]);
+  assert.throws(() => withConnectionBindings(EVALUATED, cluster), /bundle "tool" names workerdServiceName "tool", and config\.capnp declares no Worker service of that name/);
+});
+
+// Another bundle whose image runs workerd is another process, with a config
+// of its own. Its rows are not this config's.
+test("the rows of another host are not written into this config", () => {
+  const cluster = withMore(
+    [bundle("edge", { worker: "edge", env: [{ name: "MACHE", connection: "mache" }] })],
+    [connection("edge", "mache", "mache")],
+  );
+  assert.equal(configHost(cluster, ["cloister", "notme"]), "cloister-router");
+  assert.equal(emitConnectionBindings(TEMPLATE, cluster), emitConnectionBindings(TEMPLATE, CLUSTER));
+  assert.deepEqual(withConnectionBindings(EVALUATED, cluster), withConnectionBindings(EVALUATED, CLUSTER));
+});
+
+test("a config no bundle claims a Worker of holds every row, and refuses each by name", () => {
+  assert.equal(configHost(CLUSTER, ["other"]), null);
+  assert.equal(configHost(CLUSTER, []), null);
+  const other = { services: [{ name: "other", worker: { bindings: [] } }] };
+  assert.throws(() => withConnectionBindings(other, CLUSTER), /bundle "cloister-router" names workerdServiceName "cloister", and config\.capnp declares no Worker service of that name/);
+});
+
+// A Worker's name is private to its host (ADR-0089 §2), so two hosts may
+// each name one "cloister". Which host this config is for is then declared
+// nowhere, and it is refused: no host is picked.
+test("a config whose Workers two hosts claim is refused, naming each claim", () => {
+  const cluster = withMore([bundle("edge", { worker: "cloister" })]);
+  const refusal = /config\.capnp's Workers are claimed in 2 hosts: "cloister-router" claims "cloister" \(bundle "cloister-router"\), "notme" \(bundle "notme-identity"\); "edge" claims "cloister" \(bundle "edge"\)\. One config is one process.*\(ADR-0089, "Not decided here"\)/;
+  assert.throws(() => configHost(cluster, ["cloister", "notme"]), refusal);
+  assert.throws(() => withConnectionBindings(EVALUATED, cluster), refusal);
+  assert.throws(() => emitConnectionBindings(TEMPLATE, cluster), /config\.capnp's Workers are claimed in 2 hosts: "cloister-router" claims "cloister" \(bundle "cloister-router"\); "edge" claims "cloister" \(bundle "edge"\)/);
 });
 
 test("a Worker the config does not declare is refused, at either end", () => {

@@ -21,6 +21,10 @@
 // the workload listens on: a Knative Service is dialled on 80 whatever its
 // container binds.
 //
+// An env row bound to a connection that stays inside the bundle's workerd is
+// not an address: it is a service binding in the image's config, and the
+// header says so (ADR-0089 §4).
+//
 // The output is a file for the operator to read and apply. Nothing is applied.
 
 import { stringify as stringifyYaml } from "yaml";
@@ -29,6 +33,7 @@ import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, p
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
+import { envRowsOf, placedConnections, placedEnvRows } from "./hosts.mjs";
 
 
 /** A Kubernetes Secret name is a DNS subdomain; a key is a short identifier. */
@@ -84,7 +89,11 @@ function podEnv(bundle, { byName, connections, env, kind }) {
   const literal = [];
   const bound = [];
   const secrets = [];
-  for (const row of bundle.kind.external.env ?? []) {
+  // What a placement gives no value to: a binding inside the bundle's workerd.
+  const placed = placedEnvRows(bundle, { bundles: [...byName.values()], connections });
+  const inside = envRowsOf(bundle).filter((row) => !placed.includes(row))
+    .map((row) => `binding ${row.name}: connection "${row.connection}" stays inside this bundle's workerd, so it is a service binding in the image's config`);
+  for (const row of placed) {
     const source = envSource(row);
     if (source === "connection") {
       const c = connections.find((x) => x.from === name && x.name === row.connection);
@@ -109,11 +118,11 @@ function podEnv(bundle, { byName, connections, env, kind }) {
       literal.push(`env ${row.name}`);
     }
   }
-  return { rows, literal, bound, secrets };
+  return { rows, literal, bound, secrets, inside };
 }
 
 /** The header every lowered manifest starts with: where each part came from. */
-function headerOf({ name, env, what, external, literal, bound, secrets, tail, pinnedBy, resources = {} }) {
+function headerOf({ name, env, what, external, literal, bound, secrets, inside, tail, pinnedBy, resources = {} }) {
   const section = (title, items) => (items.length ? [`# ${title}`, ...items.map((i) => `#   - ${i}`)] : []);
   return [
     `# LOWERED. Written by \`cloister cluster lower\` from cluster.toml, for env "${env}".`,
@@ -131,6 +140,7 @@ function headerOf({ name, env, what, external, literal, bound, secrets, tail, pi
       ...Object.keys(resources.limits ?? {}).map((field) => `its ${field} limit, which its request defaults to`),
     ]),
     ...section("Written for this placement:", bound),
+    ...section("Nothing written here:", inside),
     ...section("For you to provide:", secrets),
     "#",
     ...tail.map((line) => `# ${line}`),
@@ -190,7 +200,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
   const byName = new Map(bundles.map((b) => [b.name, b]));
   const ports = portsFor(byName.get(name), env).filter(isExposed);
   const job = external.runs === "job";
-  const { rows, literal, bound, secrets } = podEnv(bundle, { byName, connections, env, kind: "kubernetes" });
+  const { rows, literal, bound, secrets, inside } = podEnv(bundle, { byName, connections, env, kind: "kubernetes" });
   const resources = resourcesOf(bundle);
 
   const container = {
@@ -229,9 +239,10 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
     });
   }
 
-  const callers = connections.filter((c) => c.targets.some((t) => t.env === env && t.bundle === name)).map((c) => c.from);
+  // A Worker inside this bundle's workerd is in its pod: no policy admits it.
+  const callers = placedConnections({ bundles, connections }).filter((c) => c.targets.some((t) => t.env === env && t.bundle === name)).map((c) => c.from);
   const header = headerOf({
-    name, env, external, literal, bound, secrets, pinnedBy, resources,
+    name, env, external, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${ports.length ? " and a Service" : ""}`,
     tail: [`\`cloister cluster k8s\` admits only its declared callers: ${callers.length ? callers.join(", ") : "none"}.`],
   });
@@ -264,7 +275,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, images = ne
   if (wires.length === 0) {
     throw new Error(`${where} port "${port.name}" speaks "${port.appProtocol}", which Knative has no wire for; a Knative Service serves HTTP only`);
   }
-  const { rows, literal, bound, secrets } = podEnv(bundle, { byName, connections, env, kind: "knative" });
+  const { rows, literal, bound, secrets, inside } = podEnv(bundle, { byName, connections, env, kind: "knative" });
   const resources = resourcesOf(bundle);
   const container = {
     name,
@@ -283,7 +294,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, images = ne
     spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { containers: [container] } } },
   };
   const header = headerOf({
-    name, env, external, literal, bound, secrets, pinnedBy, resources,
+    name, env, external, literal, bound, secrets, inside, pinnedBy, resources,
     what: "a Knative Service",
     tail: [
       `Peers dial it on port ${port.port}; its container listens on ${port.listen}.`,

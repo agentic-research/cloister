@@ -89,7 +89,7 @@ const shapeMistakes = [
   ["an unknown key on a bundle", (t) => t.replace('tier = "cluster"', 'tier = "cluster"\ntire = "cluster"')],
   ["an unknown key in [bundles.external]", (t) => t.replace("image =", "imgae =")],
   ["a bundle kind that is no variant", (t) => t.replace('kind = "external"', 'kind = "container"')],
-  ["a table for a variant the bundle is not", (t) => t.replace("[bundles.confinement.fs]", '[bundles.workerd]\nentryPoint = "src/x.ts"\n\n[bundles.confinement.fs]')],
+  ["a table for a variant the bundle is not", (t) => t.replace("[bundles.confinement.fs]", '[bundles.workerd]\nhost = "cloister-router"\n\n[bundles.confinement.fs]')],
   ["a bundle with no kind", (t) => t.replace('kind = "external"\n', "")],
   ["a port number written as a string", (t) => t.replace("port = 7532", 'port = "7532"')],
   ["a tier that is no tier", (t) => t.replace('tier = "cluster"', 'tier = "edge"')],
@@ -193,7 +193,7 @@ test("a typo'd key inside a bundle is named, not lost in a oneOf", () => {
   const errors = errorsFor(BASE.replace('tier = "cluster"', 'tier = "cluster"\ntire = "cluster"'));
   assert.deepEqual(errors, ['$.bundles[0]: unexpected property "tire"']);
   // The wrong variant's table is refused, at the bundle.
-  const wrong = errorsFor(BASE.replace("[bundles.confinement.fs]", '[bundles.workerd]\nentryPoint = "src/x.ts"\n\n[bundles.confinement.fs]'));
+  const wrong = errorsFor(BASE.replace("[bundles.confinement.fs]", '[bundles.workerd]\nhost = "cloister-router"\n\n[bundles.confinement.fs]'));
   assert.ok(wrong.length >= 1 && wrong.every((e) => e.startsWith("$.bundles[0]")), wrong.join("; "));
 });
 

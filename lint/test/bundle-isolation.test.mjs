@@ -77,7 +77,7 @@ function makeScenario({ clusterTs, configCapnp, omitClusterTs = false }) {
   };
 }
 
-function runLint(workDir, clusterTsPath, lockfilePath) {
+function runLint(workDir, clusterTsPath, lockfilePath, { twoHosts = false } = {}) {
   // Invoke Node with an absolute tsx loader path so tmpdir cwd scenarios
   // do not depend on package discovery or the tsx CLI's IPC server.
   //
@@ -91,11 +91,24 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
   // Inv 10 reads the repo lockfile (fine: existing fixtures set bundle
   // images, so Inv 10 stays silent on them regardless).
   if (lockfilePath !== undefined) env.CLOISTER_LOCKFILE = lockfilePath;
-  return spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
     cwd: workDir,
     env,
     encoding: "utf8",
   });
+  // One config is one host's (ADR-0089). The rail refuses a config whose
+  // Workers two hosts claim before it reads any invariant, so a fixture that
+  // trips that refusal by accident would pass or fail on it, and not on the
+  // invariant its test is about. Only the tests of the refusal itself pass
+  // `twoHosts`.
+  if (!twoHosts) {
+    assert.doesNotMatch(
+      r.stderr,
+      /claimed in \d+ hosts/,
+      "this fixture's Workers are claimed in two hosts: make the second bundle a Worker of the first (`host`)",
+    );
+  }
+  return r;
 }
 
 // ── Fixture builders ──────────────────────────────────────────────────────
@@ -109,6 +122,11 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
 //                         (lint Inv 3 enforces). Defaults to "test hypervisor
 //                         rationale" for hypervisor tier, "" for cluster tier
 //                         — tests can override either.
+//   host                — optional. Set, the bundle is a Worker inside that
+//                         bundle's workerd (kind `workerd`, ADR-0089 §3):
+//                         it has no image, mode or socket, and a port it is
+//                         reached on takes no number. Unset, the bundle is
+//                         `external`, a process of its own.
 //
 // Returns a TS module string exporting `cluster`. Same shape as the
 // real src/generated/cluster.ts that toml-to-cluster.mjs emits.
@@ -122,6 +140,10 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
 //     to that port for env "compose";
 //   - on `from`, an env row named `binding` bound to that connection.
 const connectionName = (binding) => binding.toLowerCase().replaceAll("_", "-");
+// The env rows of bundle `name`: one per connection it dials, named for the binding.
+const envRows = (connections, name) => connections
+  .filter((c) => c.from === name)
+  .map((c) => ({ name: c.binding, connection: connectionName(c.binding) }));
 function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
   const cluster = {
     metadata: { name: "test", version: "0.0.1" },
@@ -154,6 +176,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       // start failing on a field none of them is about. Defaulted for the same
       // reason executionMode is. Tests exercising the rule pass "" explicitly.
       executionModeRationale = "test exemption rationale (cloister-000000)",
+      host,
     }) => ({
       name,
       description: `${name} test bundle`,
@@ -169,22 +192,23 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       // cloister-a34edc: Inv 11 confinement facet — tests pass a malformed
       // confinement to exercise the §2-4 validity checks.
       ...(confinement ? { confinement } : {}),
+      // A hosted Worker has no listener: its port is its default entrypoint.
       ports: connections.some((c) => c.to === name)
-        ? [{ name: "rpc", port: 0, socket: `/run/cloister-uds/${name}.sock`, appProtocol: "art.http", expose: "cluster" }]
+        ? [{ name: "rpc", port: 0, socket: host === undefined ? `/run/cloister-uds/${name}.sock` : "", appProtocol: "art.http", expose: "cluster" }]
         : [],
-      kind: {
-        external: {
-          image,
-          executionMode,
-          executionModeRationale,
-          ipcSocket: `/run/cloister-uds/${name}.sock`,
-          httpPort: 0,
-          args: [],
-          env: connections
-            .filter((c) => c.from === name)
-            .map((c) => ({ name: c.binding, connection: connectionName(c.binding) })),
-        },
-      },
+      kind: host === undefined
+        ? {
+          external: {
+            image,
+            executionMode,
+            executionModeRationale,
+            ipcSocket: `/run/cloister-uds/${name}.sock`,
+            httpPort: 0,
+            args: [],
+            env: envRows(connections, name),
+          },
+        }
+        : { workerd: { entryPoint: "", host, env: envRows(connections, name) } },
     })),
     wires: [],
     connections: connections.map(({ from, to, binding, appProtocol = "art.http" }) => ({
@@ -541,7 +565,7 @@ test("Inv 1 — a cluster-tier globalOutbound to a Worker is refused: no binding
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
-        { name: "tool-x", tier: "cluster", workerdServiceName: "tool-x" },
+        { name: "tool-x", tier: "cluster", workerdServiceName: "tool-x", host: "router" },
         { name: "router", tier: "hypervisor", workerdServiceName: "router" },
       ],
     }),
@@ -984,9 +1008,10 @@ test("Inv 4 — cluster-tier worker whose service binding is an env row bound to
   // to the target's Worker (ADR-0075 §14), and config.capnp declares none.
   const scenarioFor = (connections, bindings) => makeScenario({
     clusterTs: clusterTs({
+      // One workerd, tool-z's, runs both Workers (ADR-0089 §3).
       bundles: [
         { name: "tool-z", tier: "cluster", workerdServiceName: "tool-z" },
-        { name: "other",  tier: "cluster", workerdServiceName: "other" },
+        { name: "other",  tier: "cluster", workerdServiceName: "other", host: "tool-z" },
       ],
       connections,
     }),
@@ -1065,6 +1090,7 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor service binding without a conne
           name: "router-b",
           tier: "hypervisor",
           workerdServiceName: "router-b",
+          host: "router-a",
         },
       ],
       connections: [], // router-a → router-b binding declared in config, and no connection
@@ -1104,6 +1130,7 @@ test("Inv 5 (gap 5) — hypervisor-to-hypervisor with a matching connection pass
           name: "router-b",
           tier: "hypervisor",
           workerdServiceName: "router-b",
+          host: "router-a",
         },
       ],
       connections: [{ from: "router-a", to: "router-b", binding: "PEER_HYPER" }],
@@ -2480,7 +2507,7 @@ test("Inv 12 — cross-worker serviceName designator resolves against the NAMED 
     clusterTs: clusterTs({
       bundles: [
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
-        { name: "other-worker", tier: "hypervisor", workerdServiceName: "other-worker" },
+        { name: "other-worker", tier: "hypervisor", workerdServiceName: "other-worker", host: "cloister-router" },
       ],
     }),
     configCapnp: configCapnp({
@@ -2845,10 +2872,11 @@ test("Inv 16 (a) — a connection's binding is generated, and one declared by ha
 
 test("Inv 16 — a connection to a bundle inside the workerd is bound to its Worker, with no address", () => {
   // ADR-0070 §4: under workerd an edge is a service binding. To a bundle that
-  // runs inside the same workerd (its own workerdServiceName), the binding is
-  // to that Worker; no external service is written for it.
+  // runs inside the same workerd (it names the dialler's bundle as its host,
+  // ADR-0089 §3), the binding is to that Worker; no external service is
+  // written for it.
   const cluster = {
-    bundles: [GATEWAY, { name: "notme-identity", tier: "hypervisor", workerdServiceName: "notme" }],
+    bundles: [GATEWAY, { name: "notme-identity", tier: "hypervisor", workerdServiceName: "notme", host: "cloister-router" }],
     connections: [{ from: "cloister-router", to: "notme-identity", binding: "NOTME" }],
   };
   const inside = lintScenario({ cluster, config: {
@@ -2872,7 +2900,7 @@ test("Inv 16 — a row a binding cannot carry is refused, by the rule the genera
     config: { workers: [{ name: "cloister", bindings: [] }] },
   });
   assert.equal(r.status, 1, r.stderr);
-  assert.match(r.stderr, /Inv 16: bundle "cloister-router" \(the Worker "cloister" in config\.capnp\) reads connection "relay" as "RELAY", which speaks "art\.grpc"/);
+  assert.match(r.stderr, /Inv 16: bundle "cloister-router" \(the Worker "cloister" in "cloister-router"'s workerd\) reads connection "relay" as "RELAY", which speaks "art\.grpc"/);
 });
 
 test("Inv 16 (b) — a hypervisor Worker's binding to an external service is named in cluster.toml", () => {
@@ -3067,4 +3095,145 @@ test("Inv 16 holds on the SHIPPED tree, and looked at the gateway's names and ad
   assert.ok(Number(m[1]) > 0 && Number(m[2]) > 0, `Inv 16 checked nothing on the shipped tree:\n${r.stdout}`);
   const e = r.stdout.match(/(\d+) external service\(s\) in the image, each unwired until its placement gives the address, and (\d+) text binding\(s\), none a URL/);
   assert.ok(e && Number(e[1]) > 0 && Number(e[2]) > 0, `Inv 16 (e) checked no address on the shipped tree:\n${r.stdout}`);
+});
+
+// ── The host join and Inv 18 (ADR-0089) ───────────────────────────────────
+
+// A Worker inside the gateway's workerd, as cluster.toml declares one.
+const HOSTED_TOOL = { name: "tool", tier: "cluster", workerdServiceName: "tool", host: "cloister-router" };
+const TOOL_WORKER = { name: "tool", bindings: [], globalOutbound: NO_NETWORK.name };
+
+test("Inv 18 — a Worker a bundle names in this workerd is one config.capnp declares", () => {
+  const cluster = { bundles: [GATEWAY, HOSTED_TOOL] };
+
+  // Both declared: each is held, and counted.
+  const held = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }, TOOL_WORKER], services: [NO_NETWORK] } });
+  assert.equal(held.status, 0, held.stderr);
+  assert.match(held.stdout, /2 bundle\(s\) name a Worker in "cloister-router"'s workerd, each one config\.capnp declares, for Inv 18/);
+
+  // A hosted Worker the config lacks: the bundle would run nowhere.
+  const hosted = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }] } });
+  assert.equal(hosted.status, 1, hosted.stderr);
+  assert.match(hosted.stderr, /bundle "tool" names "tool" as a Worker inside "cloister-router"'s workerd, and config\.capnp declares no Worker service of that name \(Inv 18, ADR-0089 §3\)/);
+  assert.equal(hosted.stderr.match(VIOLATIONS)?.[1], "1", hosted.stderr);
+
+  // The host's own Worker, when the config declares only a Worker it hosts.
+  const own = lintScenario({ cluster, config: { workers: [TOOL_WORKER], services: [NO_NETWORK] } });
+  assert.equal(own.status, 1, own.stderr);
+  assert.match(own.stderr, /bundle "cloister-router" names "cloister" as its own Worker, and config\.capnp declares no Worker service of that name \(Inv 18, ADR-0089 §3\)/);
+  assert.equal(own.stderr.match(VIOLATIONS)?.[1], "1", own.stderr);
+});
+
+test("Inv 18 holds on the SHIPPED tree, and held the gateway's Worker", () => {
+  // Non-vacuity: a join that lost the gateway's bundle would hold nothing.
+  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(r.status, 0, `the shipped tree must satisfy Inv 18:\n${r.stdout}${r.stderr}`);
+  const m = r.stdout.match(/(\d+) bundle\(s\) name a Worker in "cloister-router"'s workerd, each one config\.capnp declares, for Inv 18/);
+  assert.ok(m && Number(m[1]) > 0, `Inv 18 held no Worker on the shipped tree:\n${r.stdout}`);
+});
+
+test("a hosted Worker takes its tier from its own bundle, joined through its host", () => {
+  // The Worker "tool" is the cluster-tier bundle's, though the config's host
+  // is hypervisor-tier: it is held to the no-network Worker, and the host's
+  // own Worker is exempt.
+  const cluster = { bundles: [GATEWAY, HOSTED_TOOL] };
+  const open = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }, { name: "tool", bindings: [], globalOutbound: "internet" }],
+    services: [{ name: "internet", network: { allow: ["public"] } }],
+  } });
+  assert.equal(open.status, 1, open.stderr);
+  assert.match(open.stderr, /Worker "tool" \(tier=cluster\) wires globalOutbound to network service "internet"/);
+  assert.doesNotMatch(open.stderr, /Worker "cloister" \(tier=/, "the hypervisor Worker is exempt");
+});
+
+test("a config whose Workers two hosts claim is refused, each claim named (ADR-0089)", () => {
+  const refused = (bundles, workers, claims) => {
+    const scenario = makeScenario({ clusterTs: clusterTs({ bundles }), configCapnp: configCapnp({ workers }) });
+    try {
+      const r = runLint(scenario.workDir, scenario.clusterTsPath, undefined, { twoHosts: true });
+      assert.equal(r.status, 1, r.stderr);
+      assert.ok(r.stderr.includes(`config.capnp's Workers are claimed in 2 hosts: ${claims}.`), r.stderr);
+      assert.match(r.stderr, /Give each host's Workers names the other does not use \(ADR-0089, "Not decided here"\)/);
+    } finally {
+      scenario.cleanup();
+    }
+  };
+  // Two bundles that each run workerd, and one config that declares both Workers.
+  refused(
+    [GATEWAY, { name: "edge", tier: "hypervisor", workerdServiceName: "edge" }],
+    [{ name: "cloister", bindings: [] }, { name: "edge", bindings: [] }],
+    `"cloister-router" claims "cloister" (bundle "cloister-router"); "edge" claims "edge" (bundle "edge")`,
+  );
+  // A Worker's name is private to its host, so another host may host a Worker
+  // called "cloister" too. Nothing then says whose config this is.
+  refused(
+    [GATEWAY, { name: "edge", tier: "hypervisor", workerdServiceName: "edge" }, { name: "edge-tool", tier: "cluster", workerdServiceName: "cloister", host: "edge" }],
+    [{ name: "cloister", bindings: [] }],
+    `"cloister-router" claims "cloister" (bundle "cloister-router"); "edge" claims "cloister" (bundle "edge-tool")`,
+  );
+});
+
+test("a Worker in another bundle's workerd is not joined to this config, and is reported", () => {
+  // "edge" runs a workerd of its own, with its own Worker and one it hosts.
+  // Neither is a Worker of config.capnp: the rail takes no tier from them and
+  // writes no binding for the connection between them, which is in a config
+  // it does not read. It says so.
+  const r = lintScenario({
+    cluster: {
+      bundles: [
+        GATEWAY,
+        { name: "edge", tier: "cluster", workerdServiceName: "edge-main" },
+        { name: "edge-tool", tier: "cluster", workerdServiceName: "tool", host: "edge" },
+      ],
+      connections: [{ from: "edge", to: "edge-tool", binding: "TOOL" }],
+    },
+    config: { workers: [{ name: "cloister", bindings: [] }] },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /1 bundle\(s\) name a Worker in "cloister-router"'s workerd, each one config\.capnp declares, for Inv 18/);
+  assert.match(r.stdout, /2 bundle\(s\) name a Worker in another bundle's workerd, whose config this rail does not read: edge, edge-tool/);
+  assert.match(r.stdout, /0 connection binding\(s\) generated onto a Worker/);
+});
+
+test("the rail holds the host link by the parser's rule before it reads a config (ADR-0089 §3)", () => {
+  const worker = { workers: [{ name: "cloister", bindings: [] }] };
+  // A hosted Worker whose host is not declared, whether or not this config names its Worker.
+  const undeclared = lintScenario({
+    cluster: { bundles: [GATEWAY, { name: "tool", tier: "cluster", workerdServiceName: "tool", host: "nowhere" }] },
+    config: worker,
+  });
+  assert.equal(undeclared.status, 1, undeclared.stderr);
+  assert.match(undeclared.stderr, /bundle "tool" has kind "workerd", a Worker inside another bundle's workerd, and its host "nowhere" is not a declared bundle \(declared: cloister-router, tool\) \(ADR-0089 §3\)/);
+
+  // Two bundles naming one Worker of one workerd: no one tier is that Worker's.
+  const twice = lintScenario({
+    cluster: { bundles: [GATEWAY, { name: "also", tier: "cluster", workerdServiceName: "cloister", host: "cloister-router" }] },
+    config: worker,
+  });
+  assert.equal(twice.status, 1, twice.stderr);
+  assert.match(twice.stderr, /bundles "cloister-router" and "also" both name the Worker "cloister" in the workerd of "cloister-router"/);
+});
+
+test("the remedy for an orphan binding names the table the bundle's kind keeps its env rows in", () => {
+  // A hosted Worker's rows are under [bundles.workerd]; a host's, under [bundles.external].
+  const hosted = lintScenario({
+    cluster: { bundles: [GATEWAY, HOSTED_TOOL] },
+    config: {
+      workers: [{ name: "cloister", bindings: [] }, { ...TOOL_WORKER, bindings: [{ name: "PEER", service: "cloister" }] }],
+      services: [NO_NETWORK],
+    },
+  });
+  assert.equal(hosted.status, 1, hosted.stderr);
+  assert.match(hosted.stderr, /Inv 4/);
+  assert.match(hosted.stderr, /declare a \[\[connections\]\] row from "tool" and, under its \[bundles\.workerd\], an env row name = "PEER" bound to it/);
+
+  const host = lintScenario({
+    cluster: { bundles: [{ ...GATEWAY, tier: "cluster" }, { ...HOSTED_TOOL }] },
+    config: {
+      workers: [{ name: "cloister", bindings: [{ name: "PEER", service: "tool" }], globalOutbound: NO_NETWORK.name }, TOOL_WORKER],
+      services: [NO_NETWORK],
+    },
+  });
+  assert.equal(host.status, 1, host.stderr);
+  assert.match(host.stderr, /declare a \[\[connections\]\] row from "cloister-router" and, under its \[bundles\.external\], an env row name = "PEER" bound to it/);
 });

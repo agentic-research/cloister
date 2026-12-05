@@ -102,7 +102,12 @@
 // by hand, each binding to an `external` or `network` service is named in
 // cluster.toml, no external service is bound under two names, and the image
 // carries no address of its own, as an external service's or as a URL. Inv
-// 6-17 are described where they are checked.
+// 6-18 are described where they are checked.
+//
+// A Worker is joined to a bundle by host and name (ADR-0089 §2): the config
+// is one bundle's workerd, and holds that bundle's own Worker and the Workers
+// it hosts. Inv 18 holds each of those bundles to a Worker the config
+// declares.
 //
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
@@ -165,8 +170,8 @@ import { isDeepStrictEqual } from "node:util";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { resolveTenancy } from "../cli/lib/cluster/emit-compose.mjs";
 import { ociPins } from "../cli/lib/oci-artifact.mjs";
-import { workerConnections } from "../cli/lib/cluster/worker-connections.mjs";
-import { UNWIRED_ADDRESS, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
+import { assertHosts, envRowsOf, hostNameIn, isHosted } from "../cli/lib/cluster/hosts.mjs";
+import { UNWIRED_ADDRESS, configConnections, configHost, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
@@ -263,29 +268,64 @@ function buildCredentialAllowList(cluster) {
   return allow;
 }
 
-// Build the workerd-service → bundle index FROM bundles[].workerdServiceName.
-// Per math-friend gap 3: the prior alias map { cloister: "cloister-router" }
-// was hand-edited and one rename away from silent mis-classification.
-function buildServiceToBundleIndex(cluster) {
+// Build the Worker → bundle index FROM bundles[].workerdServiceName, for the
+// config's host. Per math-friend gap 3: the prior alias map
+// { cloister: "cloister-router" } was hand-edited and one rename away from
+// silent mis-classification.
+//
+// A Worker's name is private to its host (ADR-0089 §2): two bundles that
+// each run workerd may each have a Worker of one name, each in its own
+// config. One config is one process, so the Workers a cluster claims in it
+// belong to one host, and `configHost` refuses a config whose Workers two
+// hosts claim. The index holds that host's own Worker and the Workers it
+// hosts. A Worker in another bundle's workerd is in a config this rail does
+// not read, and is not joined to this one by its name.
+//
+// The rail reads the cluster as given, so it holds the host link first, by
+// the parser's own rule (`assertHosts`): every hosted Worker names a declared
+// host, and a Worker's name is one bundle's within its host. Two bundles
+// claiming one Worker of one workerd would have no one tier, and that rule
+// refuses them rather than this index picking one.
+//
+// `names` is the Worker services config.capnp declares.
+function buildServiceToBundleIndex(cluster, names) {
+  assertHosts(cluster.bundles ?? []);
+  const byName = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
+  const host = configHost(cluster, names);
   const idx = Object.create(null);
   for (const b of cluster.bundles ?? []) {
     const svc = b.workerdServiceName;
-    if (svc && svc.length > 0) {
-      if (idx[svc]) {
-        // Duplicate workerdServiceName is itself a config error — two
-        // bundles claiming the same workerd service have ambiguous tier
-        // resolution. Lint flags this loudly rather than silently
-        // picking one.
-        throw new Error(
-          `duplicate workerdServiceName "${svc}" claimed by bundles ` +
-          `"${idx[svc]}" and "${b.name}" — each workerd service must ` +
-          `map to at most one cluster bundle`,
-        );
-      }
-      idx[svc] = b.name;
-    }
+    if (!svc || host === null || hostNameIn(b, byName) !== host) continue;
+    idx[svc] = b.name;
   }
-  return idx;
+  return { host, idx };
+}
+
+// Inv 18 — a Worker cluster.toml puts in this workerd is one config.capnp
+// declares (ADR-0089 §2, §3). A bundle names its Worker in
+// `workerdServiceName`: its own, when its image runs workerd, or one inside
+// the workerd of the bundle it names as host. The config declares each
+// Worker by hand, and the bundle claims it. A claim the config does not
+// answer is a bundle that runs nowhere: `cloister cluster graph` would draw
+// its edges, and nothing would serve them. Returns how many bundles it held.
+function checkInvariant18(cluster, host, declared, violations) {
+  if (host === null) return 0;
+  const byName = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
+  const workers = new Set(workersIn(declared).map((s) => s.name));
+  let held = 0;
+  for (const b of cluster.bundles ?? []) {
+    const worker = b.workerdServiceName ?? "";
+    if (worker === "" || hostNameIn(b, byName) !== host) continue;
+    held += 1;
+    if (workers.has(worker)) continue;
+    violations.push(
+      `lint-bundle-isolation: bundle "${b.name}" names "${worker}" as ` +
+      (isHosted(b) ? `a Worker inside "${host}"'s workerd` : "its own Worker") +
+      `, and config.capnp declares no Worker service of that name (Inv 18, ADR-0089 §3). ` +
+      `Declare the Worker in config.capnp, or correct workerdServiceName.`,
+    );
+  }
+  return held;
 }
 
 // ── Walk: per-Worker analysis ────────────────────────────────────────────
@@ -296,7 +336,8 @@ function workersIn(config) {
 
 function tierForWorker(workerName, cluster, serviceToBundle, warnings) {
   // The workerdServiceName field in cluster.capnp is the canonical join
-  // key. A workerd service that isn't claimed by any bundle is treated
+  // key, within the config's host (buildServiceToBundleIndex). A workerd
+  // service that isn't claimed by any bundle of that host is treated
   // as cluster-tier (the strictest default — orphans don't get
   // hypervisor privileges), but a WARNING surfaces because that's the
   // alias-miss case math-friend gap 3 highlighted: silent default is
@@ -305,12 +346,13 @@ function tierForWorker(workerName, cluster, serviceToBundle, warnings) {
   if (!bundleName) {
     warnings.push(
       `lint-bundle-isolation: workerd service "${workerName}" has no ` +
-      `matching bundle in cluster.toml (no bundle declares ` +
-      `workerdServiceName = "${workerName}"). Treating as cluster-tier ` +
-      `(strict default). If this Worker IS a cluster bundle, add ` +
-      `workerdServiceName = "${workerName}" to its entry. If it's an ` +
-      `auxiliary service with no bundle counterpart, this warning is ` +
-      `informational.`,
+      `matching bundle in cluster.toml (no bundle in this config's workerd ` +
+      `names it in workerdServiceName). Treating as cluster-tier ` +
+      `(strict default). If this Worker is a bundle's, write ` +
+      `workerdServiceName = "${workerName}" on the bundle whose image runs ` +
+      `this config, or on a \`workerd\` bundle that names that bundle as its ` +
+      `host (ADR-0089 §2, §3). If it's an auxiliary service with no bundle ` +
+      `counterpart, this warning is informational.`,
     );
     return { tier: "cluster", bundleName: null };
   }
@@ -753,8 +795,8 @@ function connectionBindings(cluster, violations) {
   const connections = cluster.connections ?? [];
   const out = [];
   for (const b of cluster.bundles ?? []) {
-    const ext = b.kind && "external" in b.kind ? b.kind.external : null;
-    for (const row of ext?.env ?? []) {
+    // A Worker inside another bundle's workerd declares its rows too.
+    for (const row of envRowsOf(b)) {
       if (!row.connection) continue;
       const c = connections.find((x) => x.from === b.name && x.name === row.connection);
       if (!c) {
@@ -778,12 +820,10 @@ function connectionBindingNames(bindings, bundleName) {
 /** What to declare for a service binding no connection grants. */
 function bindingRemedy(cluster, bundleName, binding, target) {
   const bundle = (cluster.bundles ?? []).find((b) => b.name === bundleName);
-  if (bundle?.kind && "workerd" in bundle.kind) {
-    return `"${bundleName}" runs in workerd, which holds no connection end (ADR-0069 §3), so ` +
-      `declare an external service named "${target}" in config.capnp, or remove the binding.`;
-  }
+  // Where the bundle's kind keeps its env rows (ADR-0089 §3).
+  const table = isHosted(bundle) ? "[bundles.workerd]" : "[bundles.external]";
   return `Either declare a [[connections]] row from "${bundleName}" and, under its ` +
-    `[bundles.external], an env row name = "${binding}" bound to it (ADR-0075 §9), ` +
+    `${table}, an env row name = "${binding}" bound to it (ADR-0075 §9), ` +
     `declare an external service named "${target}" in config.capnp, or remove the binding.`;
 }
 
@@ -1137,7 +1177,7 @@ function checkInvariant16Declared(cluster, declared, violations) {
   let rows = [];
   let config = declared;
   try {
-    rows = workerConnections(cluster);
+    rows = configConnections(cluster, workersIn(declared).map((s) => s.name));
     config = withConnectionBindings(declared, cluster);
   } catch (e) {
     violations.push(`lint-bundle-isolation: Inv 16: ${e.message}`);
@@ -1734,9 +1774,10 @@ const warnings = [];
 
 let credentialAllowList;
 let serviceToBundle;
+let configHostName;
 try {
   credentialAllowList = buildCredentialAllowList(cluster);
-  serviceToBundle = buildServiceToBundleIndex(cluster);
+  ({ host: configHostName, idx: serviceToBundle } = buildServiceToBundleIndex(cluster, workersIn(declaredConfig).map((s) => s.name)));
 } catch (e) {
   console.error(`lint-bundle-isolation: ${e.message}`);
   process.exit(1);
@@ -1878,6 +1919,7 @@ for (const wsvc of bundleWorkers) {
   clusterBindingsRead += checkInvariant17(wsvc, tier, violations);
 }
 checkInvariant16Inputs(cluster, config, violations);
+const claimedWorkers = checkInvariant18(cluster, configHostName, declaredConfig, violations);
 
 if (warnings.length) {
   for (const w of warnings) console.error(`  ⚠ ${w}`);
@@ -1918,10 +1960,24 @@ const doBindingCount = workersIn(config).reduce(
   0,
 );
 console.log(`  ${doBindingCount} durableObjectNamespace binding(s) checked for Inv 12 (cloister-f9d473)`);
-const generatedCount = workerConnections(cluster).length;
+// Counted from the config the image runs: a generated binding is one the
+// written config lacks.
+const bindingCount = (c) => workersIn(c).reduce((n, w) => n + bindingsOf(w).length, 0);
+const generatedCount = bindingCount(config) - bindingCount(declaredConfig);
+// Workers this rail does not see: each is in the config of another bundle's
+// workerd, which it does not read (ADR-0089, "Not decided here").
+const elsewhere = (cluster.bundles ?? []).filter((b) => (b.workerdServiceName ?? "") !== "" && serviceToBundle[b.workerdServiceName] !== b.name);
 const inputServiceBindingCount = (cluster.inputs ?? []).filter((i) => i.serviceBinding).length;
 const externalCount = (config.services ?? []).filter((s) => s.external).length;
 const textCount = workersIn(declaredConfig).reduce((n, w) => n + bindingsOf(w).filter((b) => typeof b.text === "string").length, 0);
 console.log(`  ${generatedCount} connection binding(s) generated onto a Worker, none declared by hand, and ${inputServiceBindingCount} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14)`);
 console.log(`  ${externalCount} external service(s) in the image, each unwired until its placement gives the address, and ${textCount} text binding(s), none a URL, for Inv 16 (e)`);
-console.log(`  violation-level invariants 1–9, 11–13 and 15–17 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read)`);
+console.log(
+  configHostName === null
+    ? "  0 bundles name a Worker of config.capnp, so none is held to it for Inv 18 (ADR-0089)"
+    : `  ${claimedWorkers} bundle(s) name a Worker in "${configHostName}"'s workerd, each one config.capnp declares, for Inv 18 (ADR-0089)`,
+);
+if (elsewhere.length > 0) {
+  console.log(`  ${elsewhere.length} bundle(s) name a Worker in another bundle's workerd, whose config this rail does not read: ${elsewhere.map((b) => b.name).join(", ")}`);
+}
+console.log(`  violation-level invariants 1–9, 11–13 and 15–18 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared)`);

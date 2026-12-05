@@ -69,6 +69,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isSocketPort, normalizeConnections, portsFor } from "../cli/lib/cluster/connections.mjs";
+import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 
 const REPO  = process.cwd();
@@ -162,6 +163,8 @@ class Launch {
 const launches = [];
 let nextInspectorOffset = 0;
 for (const b of cluster.bundles) {
+  // A process per external bundle. A Worker inside another bundle's workerd
+  // runs in that bundle's process, so it has no launch of its own (ADR-0089 §3).
   if (!("external" in b.kind)) continue;
   const ext = b.kind.external;
 
@@ -198,9 +201,11 @@ for (const b of cluster.bundles) {
   });
 
   // Build env: an env row bound to a connection holds its target's address
-  // here (a relocated socket, or loopback), and any other row its value.
+  // here (a relocated socket, or loopback), and any other row its value. A
+  // row bound to an edge inside this bundle's workerd is a service binding in
+  // its config, with no address for a launcher to give (ADR-0089 §4).
   const env = {};
-  for (const e of ext.env) {
+  for (const e of placedEnvRows(b, cluster)) {
     try {
       env[e.name] = e.connection ? devAddress(b, e) : e.value;
     } catch (error) {

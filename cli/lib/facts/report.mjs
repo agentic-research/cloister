@@ -15,10 +15,16 @@
 // connection's source reads (ADR-0075 §9). A Worker in the inputs is checked
 // by its bindings; any other source, by what it is started with.
 //
+// A bundle of kind `workerd` is a Worker inside another bundle's workerd
+// (ADR-0089 §3). It is no workload of its own, so no resource is joined to
+// it by name, and an edge between two bundles of one workerd is a service
+// binding in the config that host's image ships, which no input here is.
+//
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
 import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretIn, startOf } from "../cluster/connections.mjs";
+import { envRowsOf, hostNameOf, hostOf, isHosted } from "../cluster/hosts.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
@@ -42,7 +48,7 @@ const VERSION = "cloudflare_worker_version";
  * with no row for a label says "unknown", never "none".
  */
 /** The host a resource's address attribute names, or null. */
-function hostOf(value) {
+function addressHost(value) {
   if (typeof value !== "string") return null;
   return addressesIn(value).find((a) => a.hostPosition)?.host ?? null;
 }
@@ -612,7 +618,7 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
       // One address attribute, or several; a list of strings is every URL it answers on.
       for (const attr of [].concat(entry.report.address ?? [])) {
         const value = fact.attrs[attr];
-        for (const one of Array.isArray(value) ? value : [value]) hosts.push(hostOf(one));
+        for (const one of Array.isArray(value) ? value : [value]) hosts.push(addressHost(one));
       }
       // Names a resource answers to that are built, not stored: a cluster
       // DNS name is made of a Service's name and namespace.
@@ -737,7 +743,11 @@ function routeHost(pattern) {
  * A connection whose source is a Worker in these inputs is checked by the
  * Worker's bindings instead (`connectionRefs`), since a Worker reaches a
  * target through a binding and is started with nothing that names one.
- * `workerBundles` names those sources.
+ * `workerBundles` names those sources, and `unjoined` the bundles a Worker
+ * here matches without being known to be theirs (`joinWorkers`).
+ *
+ * A connection between two bundles of one workerd is `unknown` too, by what
+ * it is: a service binding in that host's workerd config (ADR-0089 §4).
  */
 /**
  * Resources joined to bundles by name (ADR-0074 §4). With --env, the name is
@@ -746,9 +756,15 @@ function routeHost(pattern) {
  * bundle names, so a resource called `orders-api-prod` is the bundle
  * `orders`. And a resource called `orders` there is not: that bundle goes by
  * another name in that environment, and a name means one thing in one.
+ *
+ * A Worker inside another bundle's workerd is no workload: it runs in its
+ * host's process (ADR-0089 §3). So no resource is that bundle, whatever the
+ * resource is called, and a workload by its name is one cluster.toml does
+ * not list.
  */
 function joinByName(sections, cluster, env) {
-  const bundles = new Set((cluster?.bundles ?? []).map((b) => b.name));
+  const hostedIn = new Map((cluster?.bundles ?? []).filter(isHosted).map((b) => [b.name, hostNameOf(b)]));
+  const bundles = new Set((cluster?.bundles ?? []).filter((b) => !isHosted(b)).map((b) => b.name));
   const called = new Map();
   const goesBy = new Map();
   const renamed = [];
@@ -783,11 +799,13 @@ function joinByName(sections, cluster, env) {
     lookedFor: (bundleName) => (goesBy.has(bundleName) ? `"${goesBy.get(bundleName)}" (what "${bundleName}" is called in "${env}")` : `"${bundleName}"`),
     noBundle: (name) => (goesBy.has(name)
       ? `has no bundle called "${name}" in "${env}": the bundle "${name}" goes by "${goesBy.get(name)}" there`
-      : `has no bundle named "${name}"`),
+      : hostedIn.has(name)
+        ? `has no workload named "${name}": the bundle "${name}" is a Worker inside "${hostedIn.get(name)}"'s workerd, and runs in that bundle's process`
+        : `has no bundle named "${name}"`),
   };
 }
 
-function compareConnections(join, cluster, env, workerBundles = new Set()) {
+function compareConnections(join, cluster, env, workerBundles = new Set(), unjoined = new Map()) {
   const { resources, renamed, named, lookedFor, noBundle } = join;
   const declared = [];
   for (const c of cluster?.connections ?? []) {
@@ -833,10 +851,29 @@ function compareConnections(join, cluster, env, workerBundles = new Set()) {
   for (const connection of declared) {
     if (workerBundles.has(connection.from)) {
       // Checked through the Worker's bindings, by the env rows bound to it.
-      const bound = (bundleExternal(cluster, connection.from)?.env ?? []).filter((row) => row.connection === connection.name);
+      const bound = envRowsOf(declaredBundle(cluster, connection.from)).filter((row) => row.connection === connection.name);
       if (bound.length === 0) {
         findings.push({ kind: "unknown", connection, reason: `"${connection.from}" is a Worker in these inputs, and no env row is bound to connection "${connection.name}", so there is no binding name to look for` });
       }
+      continue;
+    }
+    if (unjoined.has(connection.from)) {
+      // A Worker here may be it, and which is not known: neither "no Worker
+      // of its name" nor a binding of one is a thing these inputs show.
+      findings.push({ kind: "unknown", connection, reason: `"${connection.from}" is joined to no Worker: ${unjoined.get(connection.from)}, so no Worker's bindings were read for it` });
+      continue;
+    }
+    const shared = sharedHost(cluster, connection.from, connection.to);
+    if (shared !== null) {
+      // No workload dials this edge: it does not leave the process. The
+      // source always names a Worker, and is not one in these inputs.
+      const worker = declaredBundle(cluster, connection.from)?.workerdServiceName ?? "";
+      findings.push({
+        kind: "unknown",
+        connection,
+        reason: `"${connection.from}" and "${connection.to}" run in one workerd, "${shared}"'s, so this edge is a service binding in the workerd config that bundle's image ships, and no input here is a workerd config` +
+          (worker === "" ? "" : `. A Worker "${worker}" in the inputs is checked by its bindings (pass --wrangler <file>)`),
+      });
       continue;
     }
     const sources = named(connection.from).filter((r) => r.dialer);
@@ -1358,10 +1395,66 @@ function declaredBundle(cluster, name) {
   return (cluster?.bundles ?? []).find((b) => b.name === name);
 }
 
-/** A bundle's external table, or null for a bundle that runs in workerd. */
-function bundleExternal(cluster, name) {
-  const bundle = declaredBundle(cluster, name);
-  return bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null;
+/**
+ * The bundle whose workerd both ends of an edge run in, when they are two
+ * bundles of one host (ADR-0089 §4), or null.
+ */
+function sharedHost(cluster, from, to) {
+  const byName = new Map((cluster?.bundles ?? []).map((b) => [b.name, b]));
+  const a = hostOf(byName.get(from), byName)?.name;
+  const b = hostOf(byName.get(to), byName)?.name;
+  return from !== to && a !== undefined && a === b ? a : null;
+}
+
+/**
+ * The Workers in the inputs, joined to the bundles that are them, exactly. A
+ * Worker is the bundle that names it in `workerdServiceName`, or the bundle
+ * of its own name.
+ *
+ * A Worker's name is private to its host (ADR-0089 §2), so two bundles may
+ * name one Worker, and nothing in these inputs says whose workerd a Worker is
+ * in. A Worker that more than one bundle matches, or a bundle that more than
+ * one Worker matches, is joined to none: `ambiguous` says each, `unjoined`
+ * says why of each bundle left out, and nothing here picks the first.
+ *
+ * @returns {{bundleOf: Map<string, object>, workerOf: Map<string, object>, ambiguous: string[], unjoined: Map<string, string>}}
+ *   `bundleOf` by Worker name; `workerOf` and `unjoined` by bundle name
+ */
+function joinWorkers(workers, bundles) {
+  const matches = (worker, bundle) => bundle.workerdServiceName === worker.name || bundle.name === worker.name;
+  const how = (worker, bundle) => (bundle.workerdServiceName === worker.name ? `"${bundle.name}" names it in workerdServiceName` : `"${bundle.name}" is named as it`);
+  const bundlesOf = new Map(workers.map((w) => [w.name, bundles.filter((b) => matches(w, b))]));
+  const workersOf = new Map(bundles.map((b) => [b.name, workers.filter((w) => matches(w, b))]));
+  const ambiguous = [];
+  const unjoined = new Map();
+  for (const worker of workers) {
+    const claimed = bundlesOf.get(worker.name);
+    if (claimed.length < 2) continue;
+    ambiguous.push(
+      `the Worker "${worker.name}" in these inputs is matched by ${claimed.length} bundles: ${claimed.map((b) => how(worker, b)).join(", and ")}. ` +
+        "A Worker's name is its own only within its host, and these inputs do not say whose workerd it is in, so it is joined to none of them and their bindings are not checked",
+    );
+    for (const b of claimed) unjoined.set(b.name, `the Worker "${worker.name}" in these inputs is matched by ${claimed.length} bundles`);
+  }
+  for (const bundle of bundles) {
+    // A Worker has one name here, so a bundle matches at most the one it
+    // names and the one named as it.
+    if (workersOf.get(bundle.name).length < 2) continue;
+    ambiguous.push(
+      `the bundle "${bundle.name}" matches 2 Workers in these inputs: "${bundle.workerdServiceName}", which it names in workerdServiceName, and "${bundle.name}", by its own name. ` +
+        "Which one it runs as is not known from these inputs, so it is joined to neither and its bindings are not checked",
+    );
+    if (!unjoined.has(bundle.name)) unjoined.set(bundle.name, `it matches 2 Workers in these inputs, "${bundle.workerdServiceName}" and "${bundle.name}"`);
+  }
+  const bundleOf = new Map();
+  const workerOf = new Map();
+  for (const worker of workers) {
+    const [bundle] = bundlesOf.get(worker.name);
+    if (!bundle || unjoined.has(bundle.name)) continue;
+    bundleOf.set(worker.name, bundle);
+    workerOf.set(bundle.name, worker);
+  }
+  return { bundleOf, workerOf, ambiguous, unjoined };
 }
 
 /**
@@ -1374,7 +1467,8 @@ function connectionRefs(cluster, env) {
   const refs = [];
   const seen = new Set();
   for (const b of cluster?.bundles ?? []) {
-    for (const row of bundleExternal(cluster, b.name)?.env ?? []) {
+    // A hosted Worker declares its rows too, where its kind keeps them.
+    for (const row of envRowsOf(b)) {
       if (!row.connection) continue;
       const c = (cluster.connections ?? []).find((x) => x.from === b.name && x.name === row.connection);
       for (const t of c?.targets ?? []) {
@@ -1391,7 +1485,7 @@ function connectionRefs(cluster, env) {
 
 /** Why a Worker's binding is not among the declared ones, exactly. */
 function undeclaredBindingReason(cluster, bundleName, binding, env) {
-  const row = (bundleExternal(cluster, bundleName)?.env ?? []).find((r) => r.name === binding);
+  const row = envRowsOf(declaredBundle(cluster, bundleName)).find((r) => r.name === binding);
   if (row?.connection) {
     return `binds it to connection "${row.connection}", which has no target${env === undefined ? "" : ` in env "${env}"`}`;
   }
@@ -1453,13 +1547,9 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
 
   const bundles = cluster?.bundles ?? [];
   const refs = connectionRefs(cluster, env);
-  const bundleOfScript = (scriptName) =>
-    bundles.find((b) => b.workerdServiceName === scriptName || b.name === scriptName);
-  const scriptOfBundle = (bundleName) => {
-    const bundle = bundles.find((b) => b.name === bundleName);
-    if (!bundle) return undefined;
-    return workers.find((s) => s.name === bundle.workerdServiceName || s.name === bundle.name);
-  };
+  const workerJoin = joinWorkers(workers, bundles);
+  const bundleOfScript = (scriptName) => workerJoin.bundleOf.get(scriptName);
+  const scriptOfBundle = (bundleName) => workerJoin.workerOf.get(bundleName);
 
   const workloads = workers.map((worker) => ({
     name: worker.name,
@@ -1478,7 +1568,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
   // A declared binding whose source is a Worker in these inputs is held to the
   // Worker's bindings. Any other source is a workload, and compareConnections
   // reads what it is started with.
-  const findings = [];
+  const findings = workerJoin.ambiguous.map((reason) => ({ kind: "unknown", unchecked: true, reason }));
   const workerBundles = new Set(bundles.filter((b) => scriptOfBundle(b.name)).map((b) => b.name));
   for (const ref of refs) {
     const script = scriptOfBundle(ref.from);
@@ -1522,7 +1612,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
   }
   const sections = declaredSections(facts, kind, { registry, withRun: checkValues, containers });
   const join = joinByName(sections, cluster, env);
-  const connections = compareConnections(join, cluster, env, workerBundles);
+  const connections = compareConnections(join, cluster, env, workerBundles, workerJoin.unjoined);
   const values = checkValues ? compareRuns(join, cluster, env, images) : [];
 
   const workerNames = new Set(workers.map((w) => w.name));

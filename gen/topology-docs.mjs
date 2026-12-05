@@ -24,6 +24,7 @@ import { fileURLToPath } from "node:url";
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
 import { checkableBundle, environmentsOf, placementFor, STRENGTHS } from "../cli/lib/cluster/connections.mjs";
 import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
+import { hostNameIn, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { resolve as resolveRef, tomlSchema } from "../cli/lib/cluster/toml-schema.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
@@ -49,9 +50,14 @@ function kindOf(bundle) {
   return checkableBundle(bundle).kind;
 }
 
-/** One port, as the bundle declares it. */
-function portText(port) {
-  const where = port.socket ? `socket ${code(port.socket)}` : `TCP ${port.port}`;
+/**
+ * One port, as the bundle declares it. A Worker inside another bundle's
+ * workerd has no listener: its port is its default entrypoint (ADR-0089 §3).
+ */
+function portText(port, bundle) {
+  const where = isHosted(bundle)
+    ? "the Worker's default entrypoint, reached through a service binding"
+    : port.socket ? `socket ${code(port.socket)}` : `TCP ${port.port}`;
   const facts = [where];
   if (port.appProtocol) facts.push(code(port.appProtocol));
   facts.push(`exposed ${code(port.expose || "none")}`);
@@ -73,8 +79,16 @@ function placementText(row) {
   return facts.join(", ");
 }
 
-/** Where a bundle runs in one environment: its row, or what the graph reads without one. */
-function placementCell(bundle, env) {
+/**
+ * Where a bundle runs in one environment: its row, or what the graph reads
+ * without one. A Worker inside another bundle's workerd runs where that
+ * bundle does (ADR-0089 §4).
+ */
+function placementCell(bundle, env, byName) {
+  if (isHosted(bundle)) {
+    const host = hostNameIn(bundle, byName);
+    return `inside ${code(host)}'s workerd: ${placementCell(byName.get(host), env, byName)}`;
+  }
   const rows = bundle.placements ?? [];
   if (rows.length === 0) {
     const kind = placementFor(checkableBundle(bundle), env);
@@ -99,6 +113,7 @@ export function fenced(info, body) {
  */
 export function render(cluster, schema = tomlSchema()) {
   const bundles = cluster.bundles ?? [];
+  const byName = new Map(bundles.map((b) => [b.name, b]));
   const bundleDef = schema.$defs.Bundle;
   const out = [];
 
@@ -131,10 +146,13 @@ export function render(cluster, schema = tomlSchema()) {
   out.push("| Bundle | Tier | Kind | Ports | What it is |");
   out.push("|---|---|---|---|---|");
   for (const b of bundles) {
-    const kind = b.workerdServiceName
-      ? `${code(kindOf(b))}, workerd service ${code(b.workerdServiceName)}`
-      : code(kindOf(b));
-    const ports = (b.ports ?? []).length ? b.ports.map(portText).join("<br>") : "none";
+    // A bundle that names a Worker runs workerd, or runs inside one.
+    const kind = isHosted(b)
+      ? `${code(kindOf(b))}, the Worker ${code(b.workerdServiceName)} inside ${code(hostNameIn(b, byName))}`
+      : b.workerdServiceName
+        ? `${code(kindOf(b))}, runs workerd; its own Worker is ${code(b.workerdServiceName)}`
+        : code(kindOf(b));
+    const ports = (b.ports ?? []).length ? b.ports.map((p) => portText(p, b)).join("<br>") : "none";
     out.push(
       `| ${cell(code(b.name), `bundle "${b.name}"`)} | ${cell(b.tier, `the tier of "${b.name}"`)} ` +
       `| ${cell(kind, `the kind of "${b.name}"`)} | ${cell(ports, `the ports of "${b.name}"`)} ` +
@@ -154,8 +172,11 @@ export function render(cluster, schema = tomlSchema()) {
   }
   out.push("");
   out.push(
-    "A bundle that runs a workerd of its own, as the gateway does, is `external`: " +
-    "it runs its own image. `workerd` is for a bundle that runs inside the router's workerd.",
+    "A bundle whose image runs workerd, as the gateway's does, is `external`, and names its own " +
+    "Worker in `workerdServiceName`. A `workerd` bundle is a Worker inside such a bundle's " +
+    "workerd, and names that bundle as its host. workerd is a program a placed process runs, " +
+    "not a place to run one " +
+    "([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).",
   );
   out.push("");
   out.push(
@@ -194,7 +215,7 @@ export function render(cluster, schema = tomlSchema()) {
     out.push(`| Bundle | ${envs.map(code).join(" | ")} |`);
     out.push(`|---|${envs.map(() => "---").join("|")}|`);
     for (const b of bundles) {
-      out.push(`| ${code(b.name)} | ${envs.map((env) => cell(placementCell(b, env), `the "${env}" placement of "${b.name}"`)).join(" | ")} |`);
+      out.push(`| ${code(b.name)} | ${envs.map((env) => cell(placementCell(b, env, byName), `the "${env}" placement of "${b.name}"`)).join(" | ")} |`);
     }
   }
   out.push("");

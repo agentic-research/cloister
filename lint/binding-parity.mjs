@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
-import { workerConnections } from "../cli/lib/cluster/worker-connections.mjs";
+import { configConnections, templateWorkers } from "../cli/lib/cluster/workerd-bindings.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -123,10 +123,12 @@ export function bindingsInConfigCapnp(root = ROOT) {
 
 /**
  * Binding names gen/emit-workerd-config.mjs writes into the config the image
- * ships: one per connection the gateway reads (ADR-0075 §14), by the same
- * rule. Throws when cluster.toml is missing, as the generator does: without
- * it the workerd path's bindings are not known, and parity would be checked
- * against a guess.
+ * ships: one per connection a Worker of this config reads (ADR-0075 §14), by
+ * the same rule, for the Workers config.capnp marks. A Worker in another
+ * bundle's workerd is in that bundle's config, and its names are not this
+ * path's (ADR-0089). Throws when cluster.toml is missing, as the generator
+ * does: without it the workerd path's bindings are not known, and parity
+ * would be checked against a guess.
  */
 export async function bindingsGenerated(root = ROOT) {
   const file = resolve(root, "cluster.toml");
@@ -134,7 +136,8 @@ export async function bindingsGenerated(root = ROOT) {
     throw new Error(`lint-binding-parity: ${file} not found; the workerd path's connection bindings are generated from it (ADR-0075 §14)`);
   }
   const cluster = await parseTomlToCluster(readFileSync(file, "utf8"));
-  return new Set(workerConnections(cluster).map((r) => r.name));
+  const workers = templateWorkers(readFileSync(resolve(root, "config.capnp"), "utf8"));
+  return new Set(configConnections(cluster, workers).map((r) => r.name));
 }
 
 /** Every binding on the workerd path: declared in config.capnp, or generated. */

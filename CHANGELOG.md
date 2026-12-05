@@ -8,6 +8,56 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — workerd is a program a placed bundle runs, and a Worker names its host (ADR-0089 §1 to §4)
+
+- A placement row of `kind = "workerd"` is refused, and the refusal says
+  what to place: the bundle whose image runs workerd. It parsed before, and
+  every emitter refused it.
+- A bundle of kind `workerd` is a Worker inside another bundle's workerd,
+  and names that bundle: `[bundles.workerd] host = "<bundle>"`. A host is an
+  external bundle that names its own Worker in `workerdServiceName`. One
+  function reads the link, `hostOf` (`cli/lib/cluster/hosts.mjs`). Two
+  bundles are in one workerd when they have the same host. Before, a bundle
+  was taken to be inside the gateway's workerd because it named a Worker, so
+  one with an image of its own was given no address while compose still ran
+  its container.
+- The parser refuses by name: a Worker with no host or no Worker name; a host
+  that is not declared, is the bundle itself, is another Worker, or names no
+  Worker of its own; two bundles of one host with one Worker name; and what
+  only a process has, on a Worker (a placement row, a port with a number or
+  a socket, `perTenant`, a confinement facet, and an env row that is not a
+  service binding to a connection). `[bundles.workerd] entryPoint` is
+  retired: nothing read it, and a value is refused.
+- A connection between two bundles of one host is a service binding in that
+  workerd, written into the host's config from the declaration. It has one
+  target, exists where the host is placed, speaks what a binding carries
+  (`art.http`, `art.mcp-jsonrpc`), and reads `none` until a rail holds the
+  host's config to it, so a `minStrength` above that is refused. A hosted
+  Worker is reached only from inside its host, and its connection out of its
+  host is refused by name: no placement gives that binding an address yet.
+- No placement writes anything for a hosted Worker or for an edge inside a
+  host: compose, `cluster lower`, `cluster k8s`, `runtime plan` and
+  `cluster up` each write what they write for the cluster without them, and
+  a test holds each to that. `cluster lower` says in the file's header that
+  such a row is a binding in the image's config. `cluster graph` draws the
+  edge as a service binding inside the host's workerd, under the host's
+  placement.
+- `lint:bundle-isolation` joins a Worker in `config.capnp` to a bundle by
+  host and name, holds the host link by the parser's rule first, and refuses
+  a config whose Workers two hosts claim. Inv 18 is new: every bundle of the
+  config's host that names a Worker is a Worker service the config declares.
+- `cloister inspect` reads a hosted Worker's rows where its kind keeps them,
+  matches no workload to a hosted Worker by name, and reports an edge inside
+  a host as `unknown` unless the inputs hold the source's Worker. A Worker
+  in the inputs that two bundles match is joined to neither, and each is
+  told why.
+- The published `cluster.toml` schema changes: a placement's `kind` no
+  longer lists `workerd`, and `[bundles.workerd]` gains `host` and `env`.
+- Not built, and named in ADR-0089's table: strength through the host and
+  the rail for an edge inside one; a hosted Worker's connection out of its
+  host; `tenancy.host`. A host's own Worker is given a peer's address on
+  workerd's command line by compose and `task serve:local` only.
+
 ### 2026-12 — a cluster-tier Worker has no way out but the bindings a rail reads (ADR-0013 amendment)
 
 - ADR-0013 said a tool bundle's Worker has no network exit because its

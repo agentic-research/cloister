@@ -39,7 +39,7 @@ type Bundle struct {
 	Tier Tier `json:"tier"`
 	// The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty.
 	HoldsCredential []string `json:"holdsCredential"`
-	// The workerd service this bundle corresponds to, when its name there differs. Empty for a bundle that does not run inside the router's workerd.
+	// The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker.
 	WorkerdServiceName string `json:"workerdServiceName"`
 	// Why this bundle is hypervisor tier. Required when tier is 'hypervisor'.
 	HypervisorRationale string `json:"hypervisorRationale"`
@@ -307,13 +307,17 @@ type Cluster struct {
 	Inspect Inspect `json:"inspect"`
 }
 
-// A bundle that runs as a v8 isolate inside the router's workerd.
+// A bundle that runs as a Worker inside another bundle's workerd.
 type WorkerdBundle struct {
-	// Path to the bundle's entry point, relative to the cloister source tree.
+	// Retired: a value is refused. The host's workerd config declares the Worker's code.
 	EntryPoint string `json:"entryPoint"`
+	// The bundle whose workerd this Worker runs in. Required. It names an external bundle that sets workerdServiceName.
+	Host string `json:"host"`
+	// The connections this Worker reads, one row each: the row's name is the service binding, and 'connection' names the connection it is bound to.
+	Env []EnvVar `json:"env"`
 }
 
-// A bundle that runs its own image, outside the router's workerd.
+// A bundle that runs its own image, as a process placed in each environment.
 type ExternalBundle struct {
 	// The OCI image reference.
 	Image string `json:"image"`
@@ -369,9 +373,9 @@ type PortSpec struct {
 type PlacementSpec struct {
 	// The environment this row applies to, for example 'local'. Unique per bundle.
 	Env string `json:"env"`
-	// How it runs. 'microvm', 'workerd' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.
+	// Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.
 	Kind string `json:"kind"`
-	// Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'workerd'.
+	// Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.
 	Manifest string `json:"manifest"`
 	// Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only.
 	Ports []PlacementPort `json:"ports"`
