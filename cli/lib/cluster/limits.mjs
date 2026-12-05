@@ -45,8 +45,8 @@ export function readQuantity(text) {
   const match = typeof text === "string" ? QUANTITY.exec(text) : null;
   if (!match) {
     return {
-      refused: "is not a Kubernetes quantity: a number with an optional suffix, as \"500m\", \"2\", \"1.5\", \"512Mi\" or \"1G\", " +
-        "and an exponent, if any, a whole number",
+      refused: "is not a quantity in the grammar Kubernetes publishes, with a whole exponent if any: a number with an " +
+        "optional suffix, as \"500m\", \"2\", \"1.5\", \"512Mi\" or \"1G\"",
     };
   }
   const [, sign, whole = "", fraction = "", bare = "", suffix = ""] = match;

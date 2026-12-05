@@ -86,14 +86,15 @@ test("a limit is read in the unit every placement applies it in", () => {
 
 test("a value that is not one exact limit is refused, and why is said", () => {
   const refused = [
-    ["cpu", "", /is not a Kubernetes quantity/],
-    ["cpu", "1.5.5", /is not a Kubernetes quantity/],
-    ["cpu", " 1", /is not a Kubernetes quantity/],
-    ["memory", "512MB", /is not a Kubernetes quantity/],
-    ["memory", "1mi", /is not a Kubernetes quantity/],
-    ["cpu", "1u", /is not a Kubernetes quantity/],
-    ["cpu", "1n", /is not a Kubernetes quantity/],
-    ["memory", "1e1.5", /an exponent, if any, a whole number/],
+    ["cpu", "", /is not a quantity in the grammar Kubernetes publishes/],
+    ["cpu", "1.5.5", /is not a quantity in the grammar Kubernetes publishes/],
+    ["cpu", " 1", /is not a quantity in the grammar Kubernetes publishes/],
+    ["memory", "512MB", /is not a quantity in the grammar Kubernetes publishes/],
+    ["memory", "1mi", /is not a quantity in the grammar Kubernetes publishes/],
+    // Not in the grammar Kubernetes' API document publishes for a Quantity.
+    ["cpu", "1u", /is not a quantity in the grammar Kubernetes publishes/],
+    ["cpu", "1n", /is not a quantity in the grammar Kubernetes publishes/],
+    ["memory", "1e1.5", /with a whole exponent if any/],
     ["cpu", "0", /is not more than zero/],
     ["cpu", "-1", /is not more than zero/],
     ["memory", "-0", /is not more than zero/],
