@@ -152,6 +152,8 @@ export const LAYERS = Object.freeze({
   "src/routes/vault-do-credential-store.ts": "driver/workerd",
   // A Worker's connections, written into its workerd config (ADR-0075 §14).
   "cli/lib/cluster/workerd-bindings.mjs": "driver/workerd",
+  // The global outbound of a Worker that is given no network (ADR-0013).
+  "cli/lib/cluster/workerd-no-network.mjs": "driver/workerd",
   "cli/lib/cluster/emit-compose.mjs": "driver/compose",
   "cli/lib/cluster/compose-placement.mjs": "driver/compose",
   "cli/lib/cluster/compose-up.mjs": "driver/compose",

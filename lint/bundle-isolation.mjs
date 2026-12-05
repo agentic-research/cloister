@@ -16,15 +16,36 @@
 //
 // ── Invariants checked ────────────────────────────────────────────────────
 //
-//   Inv 1 — NO globalOutbound to a network-bearing service OR to an
-//           `external` upstream unless tier=hypervisor. A cluster-tier
-//           Worker that wires globalOutbound to a `network` service
-//           (or doesn't override the default "internet") gets
-//           unrestricted egress, breaking the ADR-0013 sandbox.
-//           Extended per math-friend ADR-0018 review gap 4: external-
-//           server-backed globalOutbound is ALSO forbidden — otherwise
-//           a cluster-tier bundle could `globalOutbound = "mache-mcp"`
-//           and reach an in-cluster upstream the lint never blessed.
+//   Inv 1 — What a cluster-tier Worker requests without a binding reaches
+//           no network. workerd sends a Worker's global fetch() and
+//           connect() to the service its `globalOutbound` names, and the
+//           schema names "internet" for a Worker that sets none: a
+//           service workerd defines itself, with access to public
+//           addresses, when the config does not. So no Worker is without
+//           a global outbound, and the config is read with that default
+//           written in (lint/lib/workerd-config.mjs). One target carries
+//           no network: the no-network Worker, the service entry that
+//           cli/lib/cluster/workerd-no-network.mjs writes, which answers
+//           every request itself. The rail evaluates that entry and
+//           requires the target to equal it. Any other target is refused
+//           by what it is: a `network` service, whatever it allows,
+//           because workerd looks a hostname up before it applies the
+//           allow list; an `external` server (math-friend ADR-0018
+//           review gap 4: `globalOutbound = "mache-mcp"` would reach an
+//           upstream the lint never blessed); another Worker or a disk,
+//           which every unbound fetch() would then reach with no binding
+//           of the bundle's naming it; a service the config does not
+//           declare.
+//           A Worker has other fields that send something of its somewhere
+//           without a binding, store it on the host, or make the Worker a
+//           copy of another (`cacheApiOutbound`, `tails`, `moduleFallback`,
+//           `inherit` and the Durable Object declarations among them;
+//           ADR-0013's 2026-12-05 amendment has the ones the schema had
+//           that day). The rail does not list them. A cluster-tier Worker
+//           sets the fields CLUSTER_WORKER_FIELDS names, and any other
+//           must be as capnp prints it for a Worker that sets nothing, so
+//           a field a later workerd adds is refused when set.
+//           tier=hypervisor is exempt.
 //
 //   Inv 2 — Vault / credential bindings only on declared tenants.
 //           The allow-list is read from `cluster.toml` bundles[].
@@ -68,8 +89,8 @@
 // the env rows bound to them. Those were `[[wires]]` rows until ADR-0075
 // §9 wrote every wire as a connection: a wire's `binding` is the env row.
 //
-// Hypervisor-tier bundles get a pass on Inv 1, 2, 4 because they are
-// the bundles ADR-0011's three-criterion test puts in charge of
+// Hypervisor-tier bundles get a pass on Inv 1, 2, 4 and 17 because they
+// are the bundles ADR-0011's three-criterion test puts in charge of
 // mediating trust. Inv 5 binds them — every hypervisor-to-hypervisor
 // edge must be in the declared graph.
 //
@@ -81,7 +102,7 @@
 // by hand, each binding to an `external` or `network` service is named in
 // cluster.toml, no external service is bound under two names, and the image
 // carries no address of its own, as an external service's or as a URL. Inv
-// 6-16 are described where they are checked.
+// 6-17 are described where they are checked.
 //
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
@@ -115,6 +136,9 @@
 // `env.X = Y` assignment at request time, or a wasm-component-model
 // FFI that exposes binding mutation), THIS LINT MUST BE RE-VERIFIED.
 // The structural perimeter only works against config-time bindings.
+// workerd has one such path: a `workerLoader` binding runs code with the
+// bindings it is given at runtime. Inv 17 refuses it on a cluster-tier
+// Worker, and no shipped Worker has one.
 //
 // ── Cluster source (post-ADR-0025) ────────────────────────────────────────
 //
@@ -137,14 +161,24 @@ import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { isDeepStrictEqual } from "node:util";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { resolveTenancy } from "../cli/lib/cluster/emit-compose.mjs";
 import { ociPins } from "../cli/lib/oci-artifact.mjs";
 import { workerConnections } from "../cli/lib/cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
+import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
-import { evalWorkerdConfig } from "./lib/workerd-config.mjs";
+import {
+  IMPLICIT_SERVICE,
+  defaultGlobalOutbound,
+  evalWorkerdConfig,
+  evalWorkerdValue,
+  networkAllow,
+  unsetWorker,
+  workerFieldsSetOutside,
+} from "./lib/workerd-config.mjs";
 
 const REPO = process.cwd();
 // The repository this rail ships in. A file a rationale cites is resolved
@@ -152,21 +186,10 @@ const REPO = process.cwd();
 // a scratch tree (Inv 15).
 const SOURCE_REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// Network services in config.capnp that grant unrestricted egress — used
-// by Inv 1 to detect when a cluster-tier Worker's globalOutbound is
-// wired to one of them.
-function isNetworkEgressService(serviceEntry) {
-  if (!serviceEntry?.network) return false;
-  const allow = serviceEntry.network.allow ?? [];
-  return allow.includes("public") || allow.includes("private");
-}
-
-// Per math-friend gap 4: an external-server-backed service is also a
-// network-reachable target — wiring globalOutbound to one bypasses the
-// (a)/(b) discipline of Inv 4. Cluster-tier bundles must NOT name an
-// external service as their globalOutbound.
-function isExternalServerService(serviceEntry) {
-  return Boolean(serviceEntry?.external);
+// What a service of the evaluated config is: the member of workerd's Service
+// union it sets ("worker", "network", "external", "disk"), or "unspecified".
+function serviceKind(serviceEntry) {
+  return Object.keys(serviceEntry ?? {}).find((key) => key !== "name") ?? "unspecified";
 }
 
 // Load the cluster object from `src/generated/cluster.ts` via dynamic
@@ -299,34 +322,128 @@ function bindingsOf(workerSvc) {
   return workerSvc.worker?.bindings ?? [];
 }
 
+// The service a Worker's global fetch() goes to. evalWorkerdConfig writes the
+// schema's default in, so every Worker of a config it read has one.
 function globalOutboundOf(workerSvc) {
   return workerSvc.worker?.globalOutbound ?? null;
 }
 
 // ── Invariants ───────────────────────────────────────────────────────────
 
-function checkInvariant1(workerSvc, tier, services, violations) {
+// Where the one global outbound that carries no network is written.
+const NO_NETWORK_SOURCE = "cli/lib/cluster/workerd-no-network.mjs";
+const NO_NETWORK_REMEDY = `set globalOutbound = "${NO_NETWORK_SERVICE}", and declare that service as ${NO_NETWORK_SOURCE} writes it`;
+
+// The fields in which `actual` is not `expected`, as paths: a service's
+// members, and a Worker's fields under "worker.".
+function differingFields(actual, expected) {
+  const differing = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])]
+    .filter((key) => !isDeepStrictEqual(a?.[key], b?.[key]))
+    .sort();
+  return differing(actual, expected).flatMap((key) =>
+    key === "worker" && actual?.worker && expected?.worker
+      ? differing(actual.worker, expected.worker).map((field) => `worker.${field}`)
+      : [key]);
+}
+
+// The fields of workerd's Worker a cluster-tier Worker may set: what it runs
+// (its code, its compatibility date and flags), what it is bound to (Inv 2, 4,
+// 16 and 17 read its bindings), and where what it requests without a binding
+// goes (held below). The flags are not read: a flag changes what the Worker's
+// APIs do, and the services they reach are wired by the fields held here.
+//
+// The Durable Object fields are not among them. ADR-0013's Decision gives a
+// tool bundle's Worker no storage ("No SQLite. No DO."), and nothing held
+// that until this list did.
+const CLUSTER_WORKER_FIELDS = [
+  "modules",
+  "serviceWorkerScript",
+  "compatibilityDate",
+  "compatibilityFlags",
+  "bindings",
+  "globalOutbound",
+];
+const CLUSTER_WORKER_FIELDS_SAID = "its code, its compatibility date and flags, its bindings and its globalOutbound";
+
+/**
+ * @param {{name: string, worker: object}} noNetwork the no-network Worker's
+ *   service entry, evaluated: the one global outbound that carries no network
+ * @param {string} defaultOutbound the service workerd's schema names for a
+ *   Worker that sets no globalOutbound (`defaultGlobalOutbound`)
+ * @param {object} unset a Worker that sets nothing, evaluated (`unsetWorker`)
+ */
+function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, unset, violations) {
   if (tier === "hypervisor") return;
-  const gob = globalOutboundOf(workerSvc);
-  if (!gob) return; // no global outbound = no egress; fine
-  // gob has shape {name: "...", props: ...} for a ServiceDesignator
-  const target = typeof gob === "string" ? gob : gob.name;
-  const svc = services.find((s) => s.name === target);
-  if (!svc) {
+  const who = `lint-bundle-isolation: Worker "${workerSvc.name}" (tier=${tier})`;
+  const rule = `What a cluster-tier Worker requests without a binding must reach no network (Inv 1, ADR-0013)`;
+
+  // Every way out that is not a binding or the global outbound. The fields
+  // are not listed: what the rail does not read must be unset.
+  for (const field of workerFieldsSetOutside(workerSvc.worker ?? {}, unset, CLUSTER_WORKER_FIELDS)) {
     violations.push(
-      `lint-bundle-isolation: Worker "${workerSvc.name}" (tier=${tier}) ` +
-      `globalOutbound references undeclared service "${target}" ` +
-      `(Inv 1 — orphan global outbound)`,
+      `${who} sets ${field} (${JSON.stringify(workerSvc.worker[field])}), a field of workerd's Worker this rail does not read. ` +
+      `ADR-0013 gives a cluster-tier Worker no storage and no way out but its bindings: it sets ` +
+      `${CLUSTER_WORKER_FIELDS_SAID}, and leaves every other field as workerd's schema has it unset (Inv 1). ` +
+      `Leave ${field} unset.`,
+    );
+  }
+
+  const gob = globalOutboundOf(workerSvc);
+  // gob has shape {name: "...", props: ...} for a ServiceDesignator
+  const target = typeof gob === "string" ? gob : gob?.name;
+  if (typeof target !== "string" || target === "") {
+    // Not a config evalWorkerdConfig read, or a designator with no name. What
+    // workerd would do is not this rail's to guess.
+    violations.push(
+      `${who} names no service as its globalOutbound, so this rail cannot say what its global fetch() reaches. ` +
+      `${rule}: ${NO_NETWORK_REMEDY}.`,
     );
     return;
   }
-  if (isNetworkEgressService(svc)) {
+  const svc = services.find((s) => s.name === target);
+  if (target === noNetwork.name) {
+    if (!svc) {
+      violations.push(
+        `${who} names "${target}" as its globalOutbound, and the config declares no service of that name. ` +
+        `${rule}: declare it as ${NO_NETWORK_SOURCE} writes it.`,
+      );
+    } else if (!isDeepStrictEqual(svc, noNetwork)) {
+      violations.push(
+        `${who} names "${target}" as its globalOutbound, and the config's service of that name is not the no-network ` +
+        `Worker: its ${differingFields(svc, noNetwork).join(", ")} is not what ${NO_NETWORK_SOURCE} writes. ` +
+        `${rule}, and only that entry, unchanged, is known to carry none.`,
+      );
+    } else if (!isDeepStrictEqual(gob, noNetwork.worker.globalOutbound)) {
+      violations.push(
+        `${who} names the no-network Worker as ${JSON.stringify(gob)}. It has one entrypoint and takes no props: ` +
+        `${NO_NETWORK_REMEDY} (Inv 1, ADR-0013).`,
+      );
+    }
+    return;
+  }
+  if (!svc) {
     violations.push(
-      `lint-bundle-isolation: Worker "${workerSvc.name}" (tier=${tier}) ` +
-      `wires globalOutbound to network service "${target}" — cluster-tier ` +
-      `bundles MUST NOT have unrestricted egress (Inv 1, ADR-0013). ` +
-      `Either re-tier the bundle to hypervisor or replace globalOutbound ` +
-      `with a gated service binding.`,
+      `${who} sends its global fetch() to service "${target}", which the config does not declare ` +
+      `(Inv 1 — orphan global outbound).` +
+      (target === defaultOutbound ? ` It is the service workerd's schema names for a Worker that sets no globalOutbound.` : "") +
+      (target === IMPLICIT_SERVICE ? ` workerd defines that service itself, with access to public addresses, when the config does not.` : "") +
+      ` ${rule}: ${NO_NETWORK_REMEDY}.`,
+    );
+    return;
+  }
+  const kind = serviceKind(svc);
+  if (kind === "network") {
+    const allow = networkAllow(svc);
+    violations.push(
+      `${who} wires globalOutbound to network service "${target}", which ` +
+      (allow === null
+        ? `declares no allow list, so workerd applies its default and the Worker reaches what that allows`
+        : allow.length === 0
+          ? `allows no address. workerd still looks up each hostname the Worker names before it applies the list, so ` +
+            `the Worker can hand names of its choosing to the host's resolver`
+          : `allows ${allow.map((a) => JSON.stringify(a)).join(", ")}`) +
+      `. ${rule}. Either re-tier the bundle to hypervisor, or ${NO_NETWORK_REMEDY} ` +
+      `and reach each peer through a service binding bound to a connection.`,
     );
     return;
   }
@@ -334,17 +451,69 @@ function checkInvariant1(workerSvc, tier, services, violations) {
   // network-reachable upstream. A cluster-tier bundle pointing
   // globalOutbound at one bypasses Inv 4's connection/external discipline by
   // making ALL unbound fetch() egress reach that target.
-  if (isExternalServerService(svc)) {
+  if (kind === "external") {
     violations.push(
-      `lint-bundle-isolation: Worker "${workerSvc.name}" (tier=${tier}) ` +
-      `wires globalOutbound to external-server service "${target}" — ` +
+      `${who} wires globalOutbound to external-server service "${target}" — ` +
       `cluster-tier bundles MUST route external upstreams through an ` +
       `explicit service binding, not via globalOutbound (Inv 1, ADR-0013, ` +
       `gap 4 of the ADR-0018 lint review). This shape would let unbound ` +
       `fetch() in the worker reach "${target}" without an authorized ` +
       `binding name on this bundle's manifest.`,
     );
+    return;
   }
+  // Another Worker, a disk, or a kind of service this rail does not know.
+  // Each is something every unbound fetch() would reach with no binding of
+  // the bundle's naming it.
+  violations.push(
+    `${who} wires globalOutbound to "${target}", a ${kind} service. Every unbound fetch() in the Worker would ` +
+    `reach it, with no binding on this bundle's manifest that names it (Inv 1, ADR-0013). Reach it through a ` +
+    `service binding bound to a connection, and ${NO_NETWORK_REMEDY}.`,
+  );
+}
+
+// Inv 17 — a cluster-tier Worker's bindings are of the kinds this rail reads
+// (ADR-0013, 2026-12-05 amendment).
+//
+// Inv 1 leaves a cluster-tier Worker no way out but its bindings, so each
+// binding has to be one an invariant reads for that tier. Two kinds are: a
+// `service` binding (Inv 4 and Inv 16 hold what it names) and a `text`
+// binding (Inv 16 (e)). workerd's schema has many more, and several are ways
+// out in themselves: a KV, R2, queue or analytics binding names a service,
+// `fromEnvironment` reads the host's environment, `wrapped` carries bindings
+// of its own, `workerLoader` runs code with bindings it is given at runtime,
+// and `workerdDebugPort` connects to an address the Worker chooses. The rail
+// lists none of them. A binding of any kind but the two is refused, so a
+// kind a later workerd adds is refused too.
+//
+// A `durableObjectNamespace` binding is one of the refused, though Inv 12
+// reads it on every Worker: a cluster-tier Worker declares no Durable Objects
+// (Inv 1), so such a binding could only name another Worker's.
+const CLUSTER_BINDING_KINDS = ["service", "text"];
+
+/** The member of workerd's Binding union a binding sets: its one key besides `name`, or null when it has not exactly one. */
+function bindingKind(binding) {
+  const members = Object.keys(binding ?? {}).filter((key) => key !== "name");
+  return members.length === 1 ? members[0] : null;
+}
+
+/** @returns {number} how many bindings were read */
+function checkInvariant17(workerSvc, tier, violations) {
+  if (tier === "hypervisor") return 0;
+  const who = `lint-bundle-isolation: Worker "${workerSvc.name}" (tier=${tier})`;
+  const read = CLUSTER_BINDING_KINDS.map((kind) => `\`${kind}\``).join(" or ");
+  for (const b of bindingsOf(workerSvc)) {
+    const kind = bindingKind(b);
+    if (!CLUSTER_BINDING_KINDS.includes(kind)) {
+      violations.push(
+        `${who} has binding "${b.name}", ` +
+        (kind === null ? `which sets ${JSON.stringify(Object.keys(b))} and so is of no one kind` : `a \`${kind}\` binding`) +
+        `. A cluster-tier Worker's bindings are its only way out (Inv 1), so each is of a kind an invariant of this ` +
+        `rail reads: ${read} (Inv 17, ADR-0013). Reach a peer through a service binding bound to a connection.`,
+      );
+    }
+  }
+  return bindingsOf(workerSvc).length;
 }
 
 function checkInvariant2(workerSvc, bundleName, credentialAllowList, violations) {
@@ -956,11 +1125,6 @@ function serviceNameOf(binding) {
   return typeof binding.service === "string" ? binding.service : binding.service?.name;
 }
 
-/** What kind of binding a non-service binding is, for a message. */
-function bindingKindOf(binding) {
-  const kinds = ["text", "json", "durableObjectNamespace", "kvNamespace", "wasmModule", "data", "fromEnvironment", "cryptoKey"];
-  return kinds.find((k) => k in binding) ?? "non-service";
-}
 
 /**
  * Inv 16 (a) and (e), over config.capnp as written (`declared`), and the
@@ -1105,7 +1269,7 @@ function checkInvariant16Inputs(cluster, config, violations) {
       if (target && serviceByName.get(target)?.external) continue;
       violations.push(
         `lint-bundle-isolation: input "${input.name}" declares serviceBinding "${name}", and ` +
-        `Worker "${worker}" binds it ${target ? `to service "${target}", which is not an external service` : `as a ${bindingKindOf(binding)} binding`}. ` +
+        `Worker "${worker}" binds it ${target ? `to service "${target}", which is not an external service` : `as a ${bindingKind(binding) ?? "non-service"} binding`}. ` +
         `cluster.capnp says the field names a binding to an external server entry ` +
         `(Inv 16, ADR-0075 §13).`,
       );
@@ -1684,14 +1848,34 @@ checkInvariant15(cluster, violations);
 // (ADR-0075 §14). Every per-Worker check reads it.
 const config = checkInvariant16Declared(cluster, declaredConfig, violations);
 const services = config.services ?? [];
-for (const wsvc of workersIn(config)) {
+let defaultOutbound;
+let noNetwork;
+let unset;
+try {
+  defaultOutbound = defaultGlobalOutbound(REPO).name;
+  noNetwork = evalWorkerdValue(REPO, "Service", noNetworkServiceValue());
+  unset = unsetWorker(REPO);
+} catch (e) {
+  console.error(`lint-bundle-isolation: ${e.message}`);
+  process.exit(2);
+}
+// The no-network Worker is no bundle's: it is the service the rail holds every
+// other cluster-tier Worker's global outbound to, and is itself held to the
+// entry it must equal. A service of its name that is anything else is walked
+// as the Worker it is.
+const bundleWorkers = workersIn(config).filter((s) => !isDeepStrictEqual(s, noNetwork));
+let heldToNoNetwork = 0;
+let clusterBindingsRead = 0;
+for (const wsvc of bundleWorkers) {
   const { tier, bundleName } = tierForWorker(wsvc.name, cluster, serviceToBundle, warnings);
-  checkInvariant1(wsvc, tier, services, violations);
+  if (tier !== "hypervisor") heldToNoNetwork += 1;
+  checkInvariant1(wsvc, tier, services, noNetwork, defaultOutbound, unset, violations);
   checkInvariant2(wsvc, bundleName, credentialAllowList, violations);
   checkInvariant4(wsvc, tier, bundleName, cluster, services, bindings, violations);
   checkInvariant5(wsvc, tier, bundleName, cluster, services, serviceToBundle, bindings, violations);
   checkInvariant12(wsvc, bundleName, config, violations);
   checkInvariant16(wsvc, bundleName, cluster, services, bindings, violations);
+  clusterBindingsRead += checkInvariant17(wsvc, tier, violations);
 }
 checkInvariant16Inputs(cluster, config, violations);
 
@@ -1712,11 +1896,13 @@ if (violations.length) {
   process.exit(1);
 }
 
-const workerCount = workersIn(config).length;
+const workerCount = bundleWorkers.length;
 const bundleCount = (cluster.bundles ?? []).length;
 console.log(`lint-bundle-isolation: clean ✓`);
 console.log(`  ${workerCount} workerd Worker(s) in config.capnp`);
 console.log(`  ${bundleCount} bundle(s) in src/generated/cluster.ts`);
+console.log(`  ${heldToNoNetwork} cluster-tier Worker(s) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and ${workerCount - heldToNoNetwork} hypervisor-tier Worker(s) exempt`);
+console.log(`  ${clusterBindingsRead} binding(s) of cluster-tier Worker(s), each of a kind an invariant reads, for Inv 17`);
 const inputCount = (cluster.inputs ?? []).length;
 console.log(`  ${inputCount} input(s) walked for tenancy resolution`);
 const tenantDispatchCount = (cluster.routes ?? []).filter((r) => r.kind?.tenantDispatch).length;
@@ -1738,4 +1924,4 @@ const externalCount = (config.services ?? []).filter((s) => s.external).length;
 const textCount = workersIn(declaredConfig).reduce((n, w) => n + bindingsOf(w).filter((b) => typeof b.text === "string").length, 0);
 console.log(`  ${generatedCount} connection binding(s) generated onto a Worker, none declared by hand, and ${inputServiceBindingCount} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14)`);
 console.log(`  ${externalCount} external service(s) in the image, each unwired until its placement gives the address, and ${textCount} text binding(s), none a URL, for Inv 16 (e)`);
-console.log(`  violation-level invariants 1–9, 11–13, 15 and 16 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image)`);
+console.log(`  violation-level invariants 1–9, 11–13 and 15–17 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read)`);

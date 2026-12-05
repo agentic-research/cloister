@@ -230,6 +230,10 @@ tasks:
       - lint/lib/workerd-config.mjs
       - cli/lib/cluster/worker-connections.mjs
       - cli/lib/cluster/workerd-bindings.mjs
+      - cli/lib/cluster/workerd-no-network.mjs
+      # The workerd whose schema the config is read against, and whose
+      # default global outbound Inv 1 reads from it.
+      - pnpm-lock.yaml
 
   lint:capability-scheme:
     desc: "ADR-0028 §6 lane discipline — fails if any [inputs.*].provides/requires value isn't cloister/<name>/v<n> shape (cloister-308ea4). Catches lane-1 URN / lane-2 WIMSE leakage into lane-3 slots. Reads cluster.ts via tsx."

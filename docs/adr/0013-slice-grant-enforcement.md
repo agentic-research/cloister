@@ -10,6 +10,188 @@ imports_from:
   - notme/docs/design/007-secretless-local-proxy.md
 ---
 
+## Amendment 2026-12-05 — a Worker that sets no `globalOutbound` is not without one
+
+**One mechanism in the Decision below is wrong, and it is the one that was to
+keep a compromised bundle off the network.** The Decision says a tool
+bundle's Worker has no network exit because its config sets no
+`globalOutbound`, and that `fetch()` is then undefined. Neither holds in
+workerd. The rest of the Decision stands as the design: a bundle reaches
+what its config gives it, and its only exits are its bindings. "What is
+still open", below, says which parts of that no rail checks yet.
+
+### What workerd does
+
+Five things about the workerd this repository pins (1.20260511.1). The
+first three were watched on it. (4) and (5) say which of theirs were, and
+the schema's own words are quoted where it has them.
+
+1. **Every Worker has a global outbound.** The schema gives the field a
+   default:
+
+   ```capnp
+   globalOutbound @6 :ServiceDesignator = "internet";
+   # Where should the global "fetch" go to? The default is the service called "internet", which
+   # should usually be configured to talk to the public internet.
+   ```
+
+   and says of that service, on `Config.services`: "If you do not define any
+   service called "internet", one is defined implicitly, representing the
+   ability to access public internet servers." So a Worker that sets no
+   `globalOutbound` has a global `fetch()`, and it reaches public addresses.
+   `fetch` is a function in every case here.
+
+2. **A `network` service that allows nothing still looks names up.** The
+   obvious repair is a `globalOutbound` that names a service declared
+   `network = ( allow = [] )`. It refuses every connection, and it does not
+   stop the lookup: "In the case that the Worker specifies a DNS hostname
+   rather than a raw address, these rules are used to filter the addresses
+   returned by the lookup" (workerd.capnp, on `Network.allow`). Under
+   `strace`, a Worker sent to such a service that called
+   `fetch("http://<name>/")` made workerd send a DNS query for `<name>` to
+   the host's resolver. A compromised bundle chooses the name, so the query
+   carries what it chooses.
+
+3. **A Worker as the global outbound is handed the request, and nothing is
+   resolved.** When `globalOutbound` names a Worker, `fetch()` is answered by
+   that Worker's handler, and `connect()` fails ("Incoming CONNECT on a
+   worker not supported"). Under the same trace workerd made no network call
+   for the Worker's requests, for an address or for a hostname: the one
+   socket it opened was the one it listens on.
+
+4. **The global outbound is not the only way out that is not a binding.**
+   The schema's `Worker` has six more fields that send something of the
+   Worker's somewhere, or make it a copy of another Worker:
+
+   - `cacheApiOutbound`: "Where should cache API (i.e. caches.default and
+     caches.open(...)) requests go?" A Worker whose global outbound was the
+     no-network Worker, given a `cacheApiOutbound`, reached a listener
+     through `caches.default`. With the field unset, every cache call
+     threw "No Cache was configured" and nothing was requested.
+   - `tails` and `streamingTails`: "List of tail worker services that
+     should receive tail events for this worker." Not run here.
+   - `moduleFallback`: the schema gives it no comment. With the field set
+     workerd starts only under `--experimental`, and then an `import()` of
+     a module the Worker does not have made workerd send the specifier the
+     Worker wrote to that address.
+   - `containerEngine`: its `localDocker` member is "Use local Docker
+     daemon for container operations." Not run here.
+   - `inherit`: "Inherit the configuration of some other Worker by its
+     service name. This Worker is a clone of the other worker", with that
+     Worker's bindings unless it overrides them. Not run here.
+
+5. **A binding is not always a named peer.** The Decision treats a binding
+   as a capability the config grants on purpose, and Inv 4, Inv 12 and
+   Inv 16 read three kinds of it: `service`, `durableObjectNamespace` and
+   `text`. The schema's `Binding` has nineteen more members, and some are
+   ways out in themselves. None was run here; these are the schema's words:
+
+   - `kvNamespace`, `r2Bucket`, `queue`, `analyticsEngine` and
+     `hyperdrive` each take a `ServiceDesignator`: the binding's requests
+     go to the service it names.
+   - `fromEnvironment`: "Takes the value of an environment variable from
+     the system."
+   - `wrapped` has `innerBindings`, a list of bindings of its own.
+   - `workerLoader`: "A binding representing the ability to dynamically
+     load Workers from code presented at runtime."
+   - `workerdDebugPort`: "A binding that provides a connect() method to
+     dynamically connect to any workerd instance's debug port."
+
+   A `durableObjectNamespace` binding can also name another Worker's class
+   (`serviceName`), which reaches that Worker's objects.
+
+### Corrected decision
+
+A cluster-tier Worker's `globalOutbound` names **the no-network Worker**, the
+service entry that `cli/lib/cluster/workerd-no-network.mjs` writes. It is a
+Worker with one inline module that answers every request with a 403, no
+binding, and its own `globalOutbound` set to itself. Its config is what
+keeps it from reaching anything, not its code: whatever its module did, it
+has nowhere to send it.
+
+A cluster-tier Worker also sets no field of workerd's `Worker` beyond the
+ones a rail reads or that say what it runs: its code, its compatibility date
+and flags, its bindings and its `globalOutbound`. That leaves out the six
+fields of (4). It also leaves out the three that declare Durable Objects
+and where they are stored: the Decision's "No disk bindings" row gives a
+tool bundle's Worker no storage, and no rail held that row. A field a later
+workerd adds is left out until someone has read what it does.
+
+Its bindings are of the two kinds a rail reads for this tier: a `service`
+binding and a `text` binding. A `durableObjectNamespace` binding is not
+one, because the Worker has no Durable Objects of its own to bind. A kind
+is added to the two when an invariant reads it.
+
+Each statement below that said otherwise is corrected in place, and marked.
+
+### What holds it
+
+- **Inv 1** (`lint/bundle-isolation.mjs`) used to read a Worker with no
+  `globalOutbound` as a Worker with no egress, and pass it. It now reads the
+  config with the schema's default written in, evaluates the no-network
+  entry, and requires a cluster-tier Worker's global outbound to equal that
+  entry field for field. A `network` service is refused whatever it allows,
+  as are an external server, another Worker, a disk and a name the config
+  does not declare.
+- Inv 1 also evaluates a Worker that sets nothing, and refuses a cluster-tier
+  Worker any field outside the ones named above that is not as that Worker
+  has it. The rail holds no list of the fields it refuses, so a new one
+  needs no change to be refused.
+- **Inv 17**, new with this amendment, refuses a cluster-tier Worker a
+  binding of any kind but the two. It lists no kind it refuses either. Its
+  test sets each of the twenty other members of the pinned schema's
+  `Binding`.
+- `lint/test/workerd-global-outbound.test.mjs` runs the pinned workerd. A
+  Worker with no `globalOutbound` reaches what the service called "internet"
+  allows, and nothing when that service allows nothing. A Worker sent to
+  the no-network Worker is answered by it, and a listener it names accepts
+  no connection. A Worker's cache API throws when its config names no
+  service for it, and dials the service when it names one.
+- `lint/test/workerd-config.test.mjs` holds the schema sentences quoted in
+  (1) and (2) to the pinned schema's text, with the list of fields whose
+  default `capnp eval` leaves out and what it prints for a Worker that sets
+  nothing. A workerd that changes one fails there.
+
+The lookup in (2) is not held by a test: watching a resolver takes
+privileges a test run does not have. The schema's sentence is held instead,
+and the form is refused, which is the safe side to be wrong on. The same
+goes for the fields of (4) other than `cacheApiOutbound`, and for the
+bindings of (5): each is refused on the schema's words, without a run that
+shows what it reaches.
+
+### What this exposed
+
+No cluster-tier Worker has shipped. `config.capnp` declares one Worker, the
+gateway, which is hypervisor tier and is meant to reach the network. The
+demo (`test/security/prompt-injection.test.ts`) listed the absent `fetch()`
+as a guarantee it documented and did not test. The false premise was in
+this ADR, in Inv 1 and in that comment, and in no configuration that ran.
+
+### Where the premise came from
+
+The Decision adopted the mechanism from the design it imports (Context,
+item 2), and nothing in this repository ran workerd on it.
+`lint/test/workerd-global-outbound.test.mjs` is that run.
+
+### What is still open
+
+Inv 1 and Inv 17 are about the ways out of a cluster-tier Worker. Three
+things beside them are not read:
+
+- **A Worker's compatibility flags.** Inv 1 lets them pass. A flag changes
+  what the Worker's APIs do; the services they reach are the ones the
+  fields above wire.
+- **What a `text` binding says.** Inv 16 reads it for an address and for
+  nothing else, as the rail's header has always said.
+- **Nothing writes the no-network Worker into a config yet.** No
+  cluster-tier Worker exists to name it. The emitter writes it with the
+  first Worker a host is given
+  ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
+
+The exemption of the hypervisor tier is unchanged. Its Workers are the ones
+[ADR-0011](0011-hypervisor-bundle-boundary.md) puts in charge of mediating
+trust, and Inv 3 holds each to a written rationale.
+
 ## Context
 
 [ADR-0010](0010-vault-and-bundle-clusters.md) proposed **vault slices as
@@ -57,6 +239,8 @@ What changed:
    read the filesystem, and cannot read other Workers' memory because
    the runtime makes those operations not-defined for that isolate.
    Its *only* exit is a service binding to a Worker that gates access.
+   *(Corrected 2026-12-05: omitting `globalOutbound` does not do this. See
+   the amendment at the top.)*
 
 This ADR ratifies that the second observation is the right answer
 *for cloister*, and writes down how the prompt-injection demo
@@ -71,8 +255,8 @@ cloister's workerd config:
 | Layer | What it does | Reference |
 |---|---|---|
 | **V8 isolate boundary** | Tool-bundle worker has a separate heap from the gateway / vault / notme workers. Cannot read their memory regardless of attacker JS. | workerd-native; same mechanism CF Workers uses for multi-tenant edge. |
-| **`globalOutbound` not set** | `fetch()` is `undefined` in the tool-bundle isolate. No network exit. | `config.capnp` Worker entry omits `globalOutbound`. |
-| **No disk bindings** | No filesystem read/write. No SQLite. No DO. The isolate has heap and message ports — that's it. | `config.capnp` Worker entry has no `durableObjectStorage`, no `disk` bindings. |
+| **`globalOutbound` is the no-network Worker** | `fetch()` and `connect()` exist and reach nothing: workerd hands each request to a Worker that answers it and has no way out of its own. No network exit. *(Corrected 2026-12-05. This row said "`globalOutbound` not set: `fetch()` is `undefined`", which workerd does not do. See the amendment at the top.)* | `cli/lib/cluster/workerd-no-network.mjs`; lint Inv 1. |
+| **No disk bindings** | No filesystem read/write. No SQLite. No DO. The isolate has heap and message ports — that's it. | `config.capnp` Worker entry has no `durableObjectStorage`, no `disk` bindings. *(Held since 2026-12-05: lint Inv 1 refuses the Durable Object declarations, Inv 17 the binding, and Inv 4 a service binding to a disk.)* |
 | **Service binding as syscall** | The *only* outbound channel is a service binding to vault (or another gated worker). All exits are mediated. | workerd-native; same RPC mechanism the existing `NOTME` binding uses today. |
 | **Vault per-credential access control** | Vault checks the caller's identity (from the service-binding context) against the credential's `allowedSubs` glob list. Out-of-slice reads return 403. | `vault/src/vault.ts` `checkAccess`; tested in `vault-adversarial.test.ts`. |
 | **Plaintext never crosses RPC** | Vault decrypts credentials *inside the DO* and performs upstream fetches from there. The bundle gets the proxied response, never the credential bytes. | `vault/src/worker.ts` `proxyRequest` (DO method, not Worker method). |
@@ -118,8 +302,10 @@ With this model, the demo is concrete:
    - `service: "github-pat"`,      `allowedSubs: ["bundle:trusted-tool:*"]`
 2. **Define two tool-bundle Workers** in the test workerd config:
    - `compromised-tool` — identity `"bundle:test-app:malicious"`. Has
-     `VAULT` service binding. Has *no* `globalOutbound`, *no* disk,
-     *no* DO storage. Mimics "JS bundle running attacker code."
+     `VAULT` service binding. Its `globalOutbound` is the no-network
+     Worker *(corrected 2026-12-05: this said "has no `globalOutbound`")*.
+     Has *no* disk, *no* DO storage. Mimics "JS bundle running attacker
+     code."
    - `trusted-tool` — identity `"bundle:trusted-tool:probe"`. Same
      restrictions, different identity.
 3. **Exercise the failure modes**:
@@ -129,7 +315,9 @@ With this model, the demo is concrete:
      → **403 forbidden** at the vault layer. The credential bytes
      never enter the compromised isolate's heap.
    - `compromised-tool` attempts `fetch("https://attacker.example/")`
-     → `TypeError: fetch is not defined`. No network exit.
+     → the no-network Worker's 403. Nothing is looked up or dialled. No
+     network exit. *(Corrected 2026-12-05: this said "`TypeError: fetch is
+     not defined`".)*
    - `compromised-tool` attempts to read `env.VAULT_KEK_SECRET` directly
      → that env var is on the *vault Worker's* binding map, not the
      compromised-tool's. Returns `undefined`.

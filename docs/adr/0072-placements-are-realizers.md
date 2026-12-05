@@ -80,8 +80,10 @@ changes its own row when it gains a mechanism.
 weaker version of it. Leaving a kind ungranted is a strong guarantee on every
 row here:
 - a microVM with hijacking off has no network beyond its §6 channels;
-- a workerd tool bundle has no `globalOutbound`, so `fetch()` is undefined
-  ([ADR-0013](0013-slice-grant-enforcement.md));
+- a workerd tool bundle's `globalOutbound` is the no-network Worker, so its
+  `fetch()` reaches nothing ([ADR-0013](0013-slice-grant-enforcement.md), as
+  amended 2026-12-05; this line said the bundle "has no `globalOutbound`, so
+  `fetch()` is undefined", which workerd does not do);
 - Kubernetes has no such guarantee without a default-deny policy, which the
   realizer emits.
 

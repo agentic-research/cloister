@@ -21,11 +21,15 @@ const config :Workerd.Config = (
 
     # Internet egress — used by Workers as `globalOutbound` for any
     # outbound fetch() that does NOT route through a named service
-    # binding. Per ADR-0013, cluster-tier bundles MUST NOT have
-    # unrestricted egress; this entry stays public-only (the workerd
-    # SSRF default) so the only way to reach an in-cluster upstream is
-    # through an explicit ExternalServer + Service binding declared
-    # below. Loopback / private-network egress is intentionally absent
+    # binding. It is also where workerd sends a Worker that sets no
+    # `globalOutbound`: the schema's default names this service. Per
+    # ADR-0013 a cluster-tier bundle's Worker is not sent here at all:
+    # Inv 1 holds its `globalOutbound` to the no-network Worker
+    # (cli/lib/cluster/workerd-no-network.mjs). For the gateway this
+    # entry stays public-only (the workerd SSRF default) so the only way
+    # to reach an in-cluster upstream is through an explicit
+    # ExternalServer + Service binding declared below. Loopback /
+    # private-network egress is intentionally absent
     # — earlier shared-netns deployments needed `127.0.0.0/8` here to
     # reach localhost upstreams; cloister-b65a20 replaced that with
     # named-service routing so the ACL can stay tight.

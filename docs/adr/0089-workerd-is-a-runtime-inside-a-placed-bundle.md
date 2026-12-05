@@ -213,9 +213,11 @@ process, so the host's bound every Worker in it together.
   environment, with the strength their placements give it. A Worker end
   does not weaken it: a Worker reaches the peer only through the binding
   generated for that connection (Inv 16), and a cluster-tier Worker has no
-  other way out of its isolate (Inv 1). It does not strengthen it either:
-  the host's process dials the address, so what holds the edge is what
-  holds the host's.
+  other way out of its isolate (Inv 1 and Inv 17, as
+  [ADR-0013](0013-slice-grant-enforcement.md)'s 2026-12-05 amendment
+  corrected the first and added the second). It does not strengthen it
+  either: the host's process dials the address, so what holds the edge is
+  what holds the host's.
 - *A hosted Worker is reached only from inside its host.* It has no
   listener. A caller outside the host dials a port, and the ports are the
   host's, so a connection from outside targets the host.

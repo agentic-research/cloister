@@ -234,12 +234,12 @@ ACP is wire protocol; the substrate adds:
 | Concern | Mechanism | Citation |
 |---|---|---|
 | Agent code can't reach unscoped tools | V8 isolate + service binding allow-list | [ADR-0013 Decision table](../adr/0013-slice-grant-enforcement.md#decision) ("Service binding as syscall... the *only* outbound channel is a service binding to vault or another gated worker. All exits are mediated.") |
-| Agent code can't reach unbound network | `globalOutbound` omitted in workerd config | [ADR-0013 Decision table](../adr/0013-slice-grant-enforcement.md#decision) ("`globalOutbound` not set: `fetch()` is `undefined` in the tool-bundle isolate. No network exit.") |
+| Agent code can't reach unbound network | `globalOutbound` is the no-network Worker | [ADR-0013 Decision table](../adr/0013-slice-grant-enforcement.md#decision), as amended 2026-12-05 ("`globalOutbound` is the no-network Worker: `fetch()` and `connect()` exist and reach nothing ... No network exit." It said "`globalOutbound` not set: `fetch()` is `undefined`", which workerd does not do.) |
 | Agent can't forge identity | Interlace lease verified on every authenticated request; child lease derived from parent | [ADR-0007 §lease-layer + Amendment 2026-05-08 finding 2](../adr/0007-interlace-substrate.md#decision) (lease pipeline + `peer_lease_counters` table for §13.2 mutual-assured-accountability over read-heavy traffic) |
 | Provider call uses scoped credential | Vault proxy injects credential server-side; bytes never enter agent isolate | [ADR-0024 §Wire protocol](../adr/0024-credential-isolation-capability.md#wire-protocol) (credential never crosses the response boundary; injection happens vault-side; no `bodyField`-style "raw shell out" strategy) |
 | Audit trail is unforgeable | Interlace receipt chain rooted at session-start; Ed25519-signed via `leyline-sign` WASM | [ADR-0007 Decision §State layer + §Single shared crypto artifact](../adr/0007-interlace-substrate.md#decision) (`peer_attestations` table; signed via the same `leyline-sign` WASM consumed by cloister, notme, `ll sign` CLI, and third-party auditors) |
 
-Important: cloister-hosted sessions have **stronger** sandboxing than rosary's current subprocess-based ACP — subprocess can see the host filesystem; the V8 isolate has no `disk` / `durableObjectStorage` bindings in this configuration and `fetch()` is `undefined` (per ADR-0013).
+Important: cloister-hosted sessions have **stronger** sandboxing than rosary's current subprocess-based ACP — subprocess can see the host filesystem; the V8 isolate has no `disk` / `durableObjectStorage` bindings in this configuration and its `fetch()` reaches nothing (per ADR-0013, as amended 2026-12-05).
 
 ### Exit mechanism
 
