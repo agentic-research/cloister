@@ -319,6 +319,14 @@ function assertPlacements(b) {
     if (/[\u0000-\u001f\u007f]/.test(p.container ?? "")) {
       throw new Error(`${where}: container holds a control character`);
     }
+    // What a secret is called is a question only where a placement reads one:
+    // compose, a microVM and a Worker each refuse a secret row.
+    if (CONSTRUCTED_KINDS.includes(p.kind) && (p.secrets ?? []).length > 0) {
+      throw new Error(
+        `${where}: kind "${p.kind}" is constructed by cloister, which lowers no secret for it; it takes no \`secrets\` ` +
+          `(secrets is for forwarded kinds: ${FORWARDED_KINDS.join(", ")})`,
+      );
+    }
     // Joining another bundle's network namespace is something compose does
     // (`network_mode: service:<host>`). Which bundle it names is checked
     // against the whole cluster by `assertNamespaces`.
@@ -840,6 +848,34 @@ export const DEFAULT_SECRET_KEY = "latest";
 export const secretKeyOf = (row) => (text(row?.secretKey) !== "" ? row.secretKey : DEFAULT_SECRET_KEY);
 
 /**
+ * The secret a secret row reads in environment `env`, and the key or version
+ * read there (ADR-0074 §4, amendment of 2026-12-05). A platform names
+ * secrets by its own rules, so one name may not hold in two: Cloud Run reads
+ * a secret in another project as `projects/{project}/secrets/{secretName}`,
+ * and a Secret Manager ID may hold uppercase letters and underscores, which
+ * no Kubernetes Secret name may. The bundle's placement there may say, per
+ * variable, what the secret is called and which key or version is read
+ * (`[[bundles.placements.secrets]]`); what it leaves empty is the row's. With
+ * no `env`, it is the row's. Every placement that lowers a secret row reads
+ * it here, and so does `inspect`.
+ *
+ * `placed` says which of the two the placement gave, so a report can say
+ * where the name it holds a workload to came from.
+ *
+ * @returns {{ secret: string, key: string, placed: { secret: boolean, key: boolean } }}
+ */
+export function secretIn(row, bundle, env) {
+  const placement = env === undefined ? undefined : (bundle?.placements ?? []).find((p) => p.env === env);
+  const here = (placement?.secrets ?? []).find((s) => s.variable === row?.name);
+  const placed = { secret: text(here?.secret) !== "", key: text(here?.secretKey) !== "" };
+  return {
+    secret: placed.secret ? here.secret : row.secret,
+    key: placed.key ? here.secretKey : secretKeyOf(row),
+    placed,
+  };
+}
+
+/**
  * What a bundle starts with, as every placement lowers it. `command` (its
  * `entryPoint`) replaces the image's entrypoint, and the image's own
  * arguments are then not passed; `args` follow it. With no command, `args`
@@ -871,16 +907,20 @@ export function envSource(row) {
  * connection". The value still comes from the secret. The edge is DECLARED,
  * not observed, and every report that shows it says which.
  *
+ * The secret is named as environment `env` calls it (`secretIn`), and as its
+ * row does when no environment is given.
+ *
  * @param {Array} bundles validated bundles (the zod shape)
+ * @param {string} [env] the environment the names are wanted for
  * @returns {Map<string, {secret: string, env: string}>} keyed `from\0connection`
  */
-export function secretBorne(bundles) {
+export function secretBorne(bundles, env) {
   const out = new Map();
   for (const b of bundles ?? []) {
     for (const row of b?.kind?.external?.env ?? []) {
       if (text(row?.secret) === "" || text(row?.connection) === "") continue;
       const key = `${b.name}\u0000${row.connection}`;
-      if (!out.has(key)) out.set(key, { secret: row.secret, env: row.name });
+      if (!out.has(key)) out.set(key, { secret: secretIn(row, b, env).secret, env: row.name });
     }
   }
   return out;
@@ -889,16 +929,57 @@ export function secretBorne(bundles) {
 export const RUNS = Object.freeze(["service", "job"]);
 
 /**
+ * Each `[[bundles.placements.secrets]]` row says what one secret the bundle
+ * reads is called in that placement, or which key or version is read there
+ * (ADR-0074 §4). It names one of the bundle's env rows that reads a secret,
+ * once per placement, and changes its name, its key or version, or both.
+ * Which placements may hold the rows is `assertPlacements`'s.
+ */
+function assertPlacementSecrets(b) {
+  const rows = b?.kind?.external?.env ?? [];
+  const reading = rows.filter((r) => envSource(r) === "secret").map((r) => r.name);
+  for (const p of b?.placements ?? []) {
+    const seen = new Set();
+    for (const s of p.secrets ?? []) {
+      const variable = text(s?.variable);
+      const at = `bundle "${b.name}" placement env "${p.env}"`;
+      if (variable === "") throw new Error(`${at}: a secrets row names no variable`);
+      const where = `${at}: secrets row for variable ${JSON.stringify(variable)}`;
+      if (seen.has(variable)) throw new Error(`${where} is declared more than once: a variable reads one secret in a placement`);
+      seen.add(variable);
+      const row = rows.find((r) => r.name === variable);
+      if (!row) {
+        throw new Error(
+          `${where}: bundle "${b.name}" declares no env row of that name` +
+            (reading.length ? ` (the rows that read a secret: ${reading.join(", ")})` : " (no row of it reads a secret)"),
+        );
+      }
+      if (envSource(row) !== "secret") {
+        throw new Error(`${where}: env ${variable} does not read a secret (${envSource(row) === "value" ? "it is text" : `it is bound to connection "${row.connection}"`}), so there is no secret to name here`);
+      }
+      if (text(s.secret) === "" && text(s.secretKey) === "") {
+        throw new Error(`${where} changes nothing: set secret, secretKey, or both`);
+      }
+      for (const [field, value] of Object.entries(s)) {
+        if (typeof value === "string" && /[\u0000-\u001f\u007f]/.test(value)) throw new Error(`${where}: ${field} holds a control character`);
+      }
+    }
+  }
+}
+
+/**
  * Checks on a bundle's env bindings and run mode that capnp cannot express
  * (ADR-0074 §7). An env row takes its value from exactly one place; a
  * connection binding names a connection this bundle declares; a job is not
- * something another bundle can reach.
+ * something another bundle can reach. A placement's secrets rows each name a
+ * row that reads a secret (`assertPlacementSecrets`).
  *
  * @param {Array} bundles validated bundles (the zod shape)
  * @param {Array} connections normalized connections
  */
 export function assertEnvBindings(bundles, connections) {
   for (const b of bundles) {
+    assertPlacementSecrets(b);
     const external = b?.kind?.external;
     if (!external) continue;
     const runs = text(external.runs);

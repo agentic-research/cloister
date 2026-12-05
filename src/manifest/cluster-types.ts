@@ -466,6 +466,24 @@ export interface PlacementSpec {
    * by its place. Forwarded kinds only.
    */
   container: string;
+  /**
+   * Secrets the bundle reads under another name, or at another key or
+   * version, in this environment (ADR-0074 §4): a platform names secrets by
+   * its own rules, so one name may not hold in both. Read through `secretIn`
+   * (cli/lib/cluster/connections.mjs) by every lowering and by `inspect`.
+   * Forwarded kinds only.
+   */
+  secrets: readonly PlacementSecret[];
+}
+
+/** What one secret the bundle reads is called in one placement. */
+export interface PlacementSecret {
+  /** The name of one of the bundle's env rows that reads a secret. Once per placement. */
+  variable: string;
+  /** What that secret is called in this environment; "" means its env row's name. */
+  secret: string;
+  /** The key or version read in this environment; "" means its env row's. */
+  secretKey: string;
 }
 
 /** The number one of the bundle's ports is dialled on in one placement. */

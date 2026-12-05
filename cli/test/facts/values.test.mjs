@@ -405,10 +405,10 @@ test("a secret is compared by its name and key, never its value", async () => {
   assert.deepEqual(one(check(doc, cluster), "caller", "env", "DB_PASSWORD"), ["evidenced", "the same secret, at the same key or version"]);
 
   for (const [row, expected] of [
-    [{ secret: "other", secretKey: "3" }, ["contradicted", "it reads another secret"]],
+    [{ secret: "other", secretKey: "3" }, ["contradicted", 'it reads another secret, and no [[bundles.placements.secrets]] row says its secret goes by another name in "prod"']],
     // A row that names no key reads "latest", as every placement lowers it.
-    [{ secret: "db-password" }, ["contradicted", "it reads another key or version of its secret"]],
-    [{ secret: "db-password", secretKey: "4" }, ["contradicted", "it reads another key or version of its secret"]],
+    [{ secret: "db-password" }, ["contradicted", 'it reads another key or version of its secret, and no [[bundles.placements.secrets]] row says another is read in "prod"']],
+    [{ secret: "db-password", secretKey: "4" }, ["contradicted", 'it reads another key or version of its secret, and no [[bundles.placements.secrets]] row says another is read in "prod"']],
     [{ value: "text" }, ["contradicted", "the bundle sets it as text, and the workload reads it from a secret"]],
   ]) {
     const declared = await clusterOf(doc, (file) => setEnv(file, "caller", "DB_PASSWORD", row));
@@ -433,6 +433,47 @@ test("a secret is compared by its name and key, never its value", async () => {
   const draft = draftOf(doc);
   assert.deepEqual(envRow(await edited(draft.toml), "caller", "DB_PASSWORD"), { name: "DB_PASSWORD", value: "", secret: "db-password", secretKey: "", connection: "", path: "" });
   assert.ok(draft.notes.includes('"caller": env DB_PASSWORD names no key or version of its secret, and is drafted without one, which cloister reads as "latest"; these inputs do not show which one the workload reads'), draft.notes.join("\n"));
+});
+
+test("a secret named differently in one environment is held to what its placement there names (ADR-0074 §4)", async () => {
+  const doc = plan();
+  const c = container(doc, CALLER);
+  // GCP reads it from another project, by a name no Kubernetes Secret may have.
+  const GCP = "projects/shop-prod/secrets/DB_PASSWORD";
+  c.planned.env.push({ name: "DB_PASSWORD", value: "", value_source: [{ secret_key_ref: [{ secret: GCP, version: "3" }] }] });
+  c.sensitive.env.push({});
+  c.unknown.env.push({});
+  c.written.env.push({ name: { constant_value: "DB_PASSWORD" }, value_source: [{ secret_key_ref: [{ secret: { constant_value: GCP }, version: { constant_value: "3" } }] }] });
+  // The bundle reads "db-password" at key "password" wherever its placement
+  // says nothing; its prod placement may say otherwise.
+  const finding = async (secrets) => one(check(doc, await clusterOf(doc, (file) => {
+    setEnv(file, "caller", "DB_PASSWORD", { secret: "db-password", secretKey: "password" });
+    if (secrets) prodRowIn(file, "caller").secrets = secrets;
+  })), "caller", "env", "DB_PASSWORD");
+  const row = (fields) => [{ variable: "DB_PASSWORD", ...fields }];
+
+  assert.deepEqual(await finding(), ["contradicted", 'it reads another secret, and no [[bundles.placements.secrets]] row says its secret goes by another name in "prod"']);
+  assert.deepEqual(await finding(row({ secret: GCP, secretKey: "3" })), ["evidenced", "the secret its placement here names, at the key or version its placement here names"]);
+  // What the placement leaves empty is the row's.
+  assert.deepEqual(await finding(row({ secret: GCP })), ["contradicted", 'it reads another key or version of its secret, and no [[bundles.placements.secrets]] row says another is read in "prod"']);
+  assert.deepEqual(await finding(row({ secret: "projects/shop-prod/secrets/OTHER", secretKey: "3" })), ["contradicted", "it reads another secret than its placement here names"]);
+  assert.deepEqual(await finding(row({ secret: GCP, secretKey: "4" })), ["contradicted", "it reads another key or version of its secret than its placement here names"]);
+
+  // A placement that names only the key keeps the row's name.
+  const ref = (side) => side.env.at(-1).value_source[0].secret_key_ref[0];
+  ref(c.planned).secret = "db-password";
+  ref(c.written).secret = { constant_value: "db-password" };
+  assert.deepEqual(await finding(row({ secretKey: "3" })), ["evidenced", "the same secret, at the key or version its placement here names"]);
+  assert.deepEqual(await finding(), ["contradicted", 'it reads another key or version of its secret, and no [[bundles.placements.secrets]] row says another is read in "prod"']);
+
+  // Neither name reaches the report.
+  const report = check(doc, await clusterOf(doc, (file) => {
+    setEnv(file, "caller", "DB_PASSWORD", { secret: "db-password", secretKey: "password" });
+    prodRowIn(file, "caller").secrets = row({ secret: GCP, secretKey: "3" });
+  }));
+  for (const text of [renderReport(report), JSON.stringify(declaredReport(report))]) {
+    assert.ok(!text.includes(GCP) && !text.includes("db-password"), text);
+  }
 });
 
 test("a secret whose name the configuration takes from elsewhere is unknown, and is not drafted", async () => {

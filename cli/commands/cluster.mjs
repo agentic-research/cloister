@@ -245,7 +245,7 @@ export async function emitK8sDir({ root, env, out, locked = false }) {
   }
   // A connection no value names may be one the bundle keeps in a secret.
   const { secretBorne } = await import("../lib/cluster/connections.mjs");
-  const inSecret = secretBorne(cluster.bundles);
+  const inSecret = secretBorne(cluster.bundles, env);
   return {
     bridged,
     files: files.map((f) => f.path),

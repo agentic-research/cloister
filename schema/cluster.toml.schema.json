@@ -700,6 +700,13 @@
         "container": {
           "type": "string",
           "description": "Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only."
+        },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/PlacementSecret"
+          },
+          "description": "Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only."
         }
       }
     },
@@ -786,6 +793,25 @@
         "expose": {
           "type": "string",
           "description": "'cluster' or 'edge' for this placement only. Empty means as the bundle's port says."
+        }
+      }
+    },
+    "PlacementSecret": {
+      "type": "object",
+      "description": "What one secret the bundle reads is called in one placement, and the key or version read there.",
+      "additionalProperties": false,
+      "properties": {
+        "variable": {
+          "type": "string",
+          "description": "The name of one of the bundle's env rows that reads a secret. Once per placement."
+        },
+        "secret": {
+          "type": "string",
+          "description": "What that secret is called in this environment. Empty means the name its env row gives."
+        },
+        "secretKey": {
+          "type": "string",
+          "description": "The key or version read in this environment. Empty means the one its env row reads."
         }
       }
     },

@@ -379,6 +379,8 @@ type PlacementSpec struct {
 	SharesNetworkOf string `json:"sharesNetworkOf"`
 	// Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.
 	Container string `json:"container"`
+	// Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only.
+	Secrets []PlacementSecret `json:"secrets"`
 }
 
 // Filesystem paths the bundle may use.
@@ -417,6 +419,16 @@ type PlacementPort struct {
 	Port uint16 `json:"port"`
 	// 'cluster' or 'edge' for this placement only. Empty means as the bundle's port says.
 	Expose string `json:"expose"`
+}
+
+// What one secret the bundle reads is called in one placement, and the key or version read there.
+type PlacementSecret struct {
+	// The name of one of the bundle's env rows that reads a secret. Once per placement.
+	Variable string `json:"variable"`
+	// What that secret is called in this environment. Empty means the name its env row gives.
+	Secret string `json:"secret"`
+	// The key or version read in this environment. Empty means the one its env row reads.
+	SecretKey string `json:"secretKey"`
 }
 
 // One environment variable. Its value is a literal, the address of a connection, or a secret reference. A secret may also name the connection whose address it holds.

@@ -25,7 +25,7 @@
 
 import { stringify as stringifyYaml } from "yaml";
 
-import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, portsFor, secretKeyOf, startOf } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, portsFor, secretIn, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 
@@ -90,13 +90,17 @@ function podEnv(bundle, { byName, connections, env, kind }) {
       rows.push({ name: row.name, value: `${clusterAddress(c, env, byName, kind, `${where} env "${row.name}"`)}${row.path ?? ""}` });
       bound.push(`env ${row.name}: the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}`);
     } else if (source === "secret") {
-      const key = secretKeyOf(row);
-      if (!isSecretName(row.secret) || !isSecretKey(key)) {
-        throw new Error(`${where} env "${row.name}": secret "${row.secret}" key "${key}" cannot name a Kubernetes Secret and key`);
+      // The secret as this environment calls it (ADR-0074 §4).
+      const { secret, key, placed } = secretIn(row, bundle, env);
+      if (!isSecretName(secret) || !isSecretKey(key)) {
+        throw new Error(
+          `${where} env "${row.name}": secret "${secret}" key "${key}" cannot name a Kubernetes Secret and key` +
+            (placed.secret && placed.key ? "" : `. If it goes by another name or key in env "${env}", a [[bundles.placements.secrets]] row says so`),
+        );
       }
-      rows.push({ name: row.name, valueFrom: { secretKeyRef: { name: row.secret, key } } });
+      rows.push({ name: row.name, valueFrom: { secretKeyRef: { name: secret, key } } });
       secrets.push(
-        `env ${row.name}: create Secret "${row.secret}" with key "${key}" in namespace "${name}". Its value is not in cluster.toml` +
+        `env ${row.name}: create Secret "${secret}" with key "${key}" in namespace "${name}". Its value is not in cluster.toml` +
           (row.connection ? `. cluster.toml says it holds the address of connection "${row.connection}": write the address for this placement into it` : ""),
       );
     } else {

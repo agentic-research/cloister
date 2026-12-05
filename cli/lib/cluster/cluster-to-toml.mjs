@@ -453,13 +453,14 @@ function pruneBundleScalarDefaults(scalars) {
   if (!Array.isArray(flat.placements) || flat.placements.length === 0) {
     delete flat.placements;
   } else {
-    // A placement with no dialled-port rows writes none.
-    flat.placements = flat.placements.map(pruneEmptyScalars).map((row) => {
-      if (Array.isArray(row.ports) && row.ports.length === 0) { const { ports: _ports, ...rest } = row; return rest; }
-      // A port row states only what differs: an unset number or expose is not written.
-      if (Array.isArray(row.ports)) return { ...row, ports: row.ports.map(pruneEmptyScalars) };
-      return row;
-    });
+    // A placement states only what differs in it. A list with no rows
+    // (dialled ports, secrets) is not written, and a row in one states only
+    // what it changes: an unset number, expose, name or key is not written.
+    flat.placements = flat.placements.map(pruneEmptyScalars).map((row) =>
+      Object.fromEntries(
+        Object.entries(row).flatMap(([k, v]) => (!Array.isArray(v) ? [[k, v]] : v.length === 0 ? [] : [[k, v.map(pruneEmptyScalars)]])),
+      ),
+    );
   }
   // cloister-a34edc: the §1 confinement facet is omitted from TOML when it's
   // the empty deny-all default (no bundle has opted in) — symmetric with the

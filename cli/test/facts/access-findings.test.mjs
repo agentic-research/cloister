@@ -109,6 +109,20 @@ test("a connection whose address is in a secret is unknown, and says the edge is
   assert.match(renderReport(report), /unknown {5}workqueue → reconciler \(connection "reconciler", env prod\): cluster\.toml says its address is in secret "reconciler-url" \(env RECONCILER_URL\)\. A secret's value is never read, so this edge is declared, not observed/);
 });
 
+test("that secret is named as its placement in the environment names it (ADR-0074 §4)", async () => {
+  const named = "projects/example-project/secrets/RECONCILER_URL";
+  const cluster = await drafted((toml) => toml
+    .replace('name = "RECONCILER_URL"\nconnection = "reconciler"', 'name = "RECONCILER_URL"\nsecret = "reconciler-url"\nconnection = "reconciler"')
+    .replace('env = "prod"\nkind = "cloudRun"\n\n[[bundles]]\nname = "sweep"', `env = "prod"\nkind = "cloudRun"\n\n[[bundles.placements.secrets]]\nvariable = "RECONCILER_URL"\nsecret = "${named}"\n\n[[bundles]]\nname = "sweep"`));
+  assert.equal(cluster.bundles.find((b) => b.name === "workqueue").placements.find((p) => p.env === "prod").secrets.length, 1, "the secrets row was not added");
+  const doc = plan();
+  delete doc.configuration.root_module.resources.find((r) => r.address === "google_cloud_run_v2_service.workqueue").expressions.template;
+  const report = buildReport(importFacts(doc), cluster, { env: "prod" });
+  const finding = report.findings.find((f) => f.connection?.from === "workqueue" && f.connection.to === "reconciler");
+  assert.deepEqual(finding.declaredIn, { secret: named, env: "RECONCILER_URL" });
+  assert.match(renderReport(report), /cluster\.toml says its address is in secret "projects\/example-project\/secrets\/RECONCILER_URL" \(env RECONCILER_URL\)/);
+});
+
 test("without that row the same plan gives the plain reason", async () => {
   const doc = plan();
   delete doc.configuration.root_module.resources.find((r) => r.address === "google_cloud_run_v2_service.workqueue").expressions.template;

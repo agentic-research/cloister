@@ -8,6 +8,30 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a secret may be called something else in each environment (ADR-0074 §4)
+
+- A placement row may say, per variable, what a secret the bundle reads is
+  called in that environment, and which key or version is read there:
+  `[[bundles.placements.secrets]]` with `variable`, `secret` and
+  `secretKey`. What it leaves empty is the env row's. Cloud Run names a
+  secret in another project `projects/{project}/secrets/{secretName}` and
+  reads it at a version, and a Secret Manager ID may hold uppercase letters
+  and underscores; a Kubernetes Secret's name is a DNS subdomain, read at a
+  key. One env row could not name a secret both ways.
+- `secretIn` (connections.mjs) is the one reading of a secret's name and key
+  in an environment. Lowering for Kubernetes and Knative and `inspect --env`
+  read it, and so does the report of a connection whose address is kept in
+  a secret. `inspect` says whether a workload was held to the env row or to
+  its placement; a value finding names the variable, never its secret.
+- A row is refused, by name, when it names no variable, a variable its bundle
+  does not declare or one that reads no secret, a variable twice in one
+  placement, nothing to change, or a control character. Compose, microVM and
+  workerd placements refuse it, since each refuses a secret row.
+- A secret that cannot name a Kubernetes Secret and key is refused when
+  lowered, and the refusal says a `[[bundles.placements.secrets]]` row gives
+  its name in that environment. `cluster.toml` round-trips the rows, and
+  writes no empty list or field.
+
 ### 2026-12 — a bundle starts the same way in every placement (ADR-0074 §4)
 
 - Compose lowers a bundle's `entryPoint` as the service's `entrypoint`. It

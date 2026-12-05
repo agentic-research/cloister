@@ -385,6 +385,8 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
     sharesNetworkOf: z.string().default(""),
     /** Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only. */
     container: z.string().default(""),
+    /** Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only. */
+    secrets: z.array(PlacementSecretSchema).readonly().default([]),
   }).strict());
 
 export interface PlacementSpec {
@@ -395,6 +397,7 @@ export interface PlacementSpec {
   name: string;
   sharesNetworkOf: string;
   container: string;
+  secrets: readonly PlacementSecret[];
 }
 
 /** Filesystem paths the bundle may use. */
@@ -462,6 +465,23 @@ export interface PlacementPort {
   name: string;
   port: number;
   expose: string;
+}
+
+/** What one secret the bundle reads is called in one placement, and the key or version read there. */
+export const PlacementSecretSchema: z.ZodType<PlacementSecret> = z.lazy(() =>
+  z.object({
+    /** The name of one of the bundle's env rows that reads a secret. Once per placement. */
+    variable: z.string().default(""),
+    /** What that secret is called in this environment. Empty means the name its env row gives. */
+    secret: z.string().default(""),
+    /** The key or version read in this environment. Empty means the one its env row reads. */
+    secretKey: z.string().default(""),
+  }).strict());
+
+export interface PlacementSecret {
+  variable: string;
+  secret: string;
+  secretKey: string;
 }
 
 /** One environment variable. Its value is a literal, the address of a connection, or a secret reference. A secret may also name the connection whose address it holds. */

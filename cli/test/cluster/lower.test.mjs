@@ -17,6 +17,7 @@ import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
+import { secretIn } from "../../lib/cluster/connections.mjs";
 import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport } from "../../lib/facts/report.mjs";
@@ -729,4 +730,121 @@ test("a microVM is given no secret, whatever the secret holds", () => {
     () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", secret: "payments-url", connection: "payments" }], new Map([["payments", { guestPort: 8080, appProtocol: "art.http", to: "payments" }]])),
     /is bound to secret "payments-url"; a launch plan carries no secret/,
   );
+});
+
+// ── A secret named differently in one environment (ADR-0074 §4) ──────────────
+//
+// A platform names secrets by its own rules. Cloud Run reads one in another
+// project as `projects/{project}/secrets/{secretName}`, and a Secret Manager
+// ID may hold uppercase letters and underscores, which no Kubernetes Secret
+// name may. So the env row says what the bundle reads where its placement
+// says nothing, and a placement row says what the secret is called there,
+// and which key or version is read.
+
+const GCP_SECRET = "projects/shop-prod/secrets/ORDERS_DB";
+const SECRET_ROW = (fields) => `\n\n[[bundles.placements.secrets]]\n${fields}`;
+/** `toml` with orders' DB_PASSWORD read as GCP reads it, and its local placement given `fields`, if any. */
+const renamed = (toml, fields = 'variable = "DB_PASSWORD"\nsecret = "orders-db"\nsecretKey = "password"') => toml
+  .replace('secret = "orders-db"', `secret = "${GCP_SECRET}"\nsecretKey = "3"`)
+  .replace('manifest = "orders.yaml"', `manifest = "orders.yaml"${fields === null ? "" : SECRET_ROW(fields)}`);
+
+test("the secret fixtures really were rewritten", () => {
+  for (const toml of [HAND, KNATIVE]) {
+    assert.ok(renamed(toml).includes(GCP_SECRET) && renamed(toml).includes("[[bundles.placements.secrets]]"));
+    assert.ok(!renamed(toml, null).includes("[[bundles.placements.secrets]]"));
+  }
+});
+
+test("a secret named differently in this environment is lowered as its placement names it, on Kubernetes and on Knative", async () => {
+  for (const [label, toml] of [["kubernetes", HAND], ["knative", KNATIVE]]) {
+    await inDir(renamed(toml), async (dir) => {
+      await lowerDir({ root: dir, env: "local" });
+      const text = readFileSync(join(dir, "orders.yaml"), "utf8");
+      assert.deepEqual(containerOf(text).env.find((e) => e.name === "DB_PASSWORD"), { name: "DB_PASSWORD", valueFrom: { secretKeyRef: { name: "orders-db", key: "password" } } }, label);
+      assert.match(text, /env DB_PASSWORD: create Secret "orders-db" with key "password" in namespace "orders"/, label);
+      assert.ok(!text.includes("ORDERS_DB") && !text.includes('key: "3"'), label);
+    });
+  }
+  // What the row leaves empty is the env row's: here the key, "3".
+  await inDir(renamed(HAND, 'variable = "DB_PASSWORD"\nsecret = "orders-db"'), async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    assert.deepEqual(containerOf(readFileSync(join(dir, "orders.yaml"), "utf8")).env.find((e) => e.name === "DB_PASSWORD").valueFrom, { secretKeyRef: { name: "orders-db", key: "3" } });
+  });
+});
+
+test("a secret no Kubernetes Secret can be named is refused, and the refusal says where to name it", async () => {
+  await inDir(renamed(HAND, null), async (dir) => {
+    await assert.rejects(
+      lowerDir({ root: dir, env: "local" }),
+      /bundle "orders" env "DB_PASSWORD": secret "projects\/shop-prod\/secrets\/ORDERS_DB" key "3" cannot name a Kubernetes Secret and key\. If it goes by another name or key in env "local", a \[\[bundles\.placements\.secrets\]\] row says so/,
+    );
+  });
+  // A row that gives both says nothing more: the name it gives is the one refused.
+  await inDir(renamed(HAND, 'variable = "DB_PASSWORD"\nsecret = "Orders_DB"\nsecretKey = "password"'), async (dir) => {
+    await assert.rejects(lowerDir({ root: dir, env: "local" }), /secret "Orders_DB" key "password" cannot name a Kubernetes Secret and key$/);
+  });
+});
+
+test("a placement's secrets rows survive the canonical round trip, and stating only what they change", async () => {
+  for (const fields of ['variable = "DB_PASSWORD"\nsecret = "orders-db"\nsecretKey = "password"', 'variable = "DB_PASSWORD"\nsecretKey = "password"']) {
+    const cluster = await parseTomlToCluster(renamed(HAND, fields));
+    const canonical = clusterToToml(cluster);
+    assert.deepEqual(await parseTomlToCluster(canonical), cluster);
+    assert.equal(canonical.match(/\[\[bundles\.placements\.secrets\]\]/g)?.length, 1, canonical);
+    assert.ok(!/secrets = \[\]|(secret|secretKey|variable) = ""/.test(canonical), canonical);
+  }
+  // Every other placement writes no secrets.
+  assert.ok(!clusterToToml(await parseTomlToCluster(HAND)).includes("secrets"));
+});
+
+const secretRefusals = [
+  ["a secrets row on a placement cloister constructs", (t) => t.replace('kind = "kubernetes"\nmanifest = "orders.yaml"', `kind = "compose"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "orders-db"')}`),
+    /bundle "orders" placement env "local": kind "compose" is constructed by cloister, which lowers no secret for it; it takes no `secrets` \(secrets is for forwarded kinds: kubernetes, knative, cloudRun\)/],
+  ["a secrets row that names no variable", (t) => renamed(t, 'secret = "orders-db"'), /bundle "orders" placement env "local": a secrets row names no variable/],
+  ["a secrets row for a variable the bundle does not declare", (t) => renamed(t, 'variable = "DB_PASS"\nsecret = "orders-db"'),
+    /bundle "orders" placement env "local": secrets row for variable "DB_PASS": bundle "orders" declares no env row of that name \(the rows that read a secret: DB_PASSWORD\)/],
+  ["a secrets row for a variable set as text", (t) => renamed(t, 'variable = "LOG_LEVEL"\nsecret = "orders-db"'), /secrets row for variable "LOG_LEVEL": env LOG_LEVEL does not read a secret \(it is text\), so there is no secret to name here/],
+  ["a secrets row for a variable bound to a connection", (t) => renamed(t, 'variable = "PAYMENTS_URL"\nsecret = "orders-db"'), /env PAYMENTS_URL does not read a secret \(it is bound to connection "payments"\)/],
+  ["a secrets row that changes nothing", (t) => renamed(t, 'variable = "DB_PASSWORD"'), /secrets row for variable "DB_PASSWORD" changes nothing: set secret, secretKey, or both/],
+  ["two secrets rows for one variable", (t) => renamed(t, `variable = "DB_PASSWORD"\nsecret = "orders-db"${SECRET_ROW('variable = "DB_PASSWORD"\nsecretKey = "password"')}`),
+    /secrets row for variable "DB_PASSWORD" is declared more than once: a variable reads one secret in a placement/],
+  ["a secrets row holding a control character", (t) => renamed(t, 'variable = "DB_PASSWORD"\nsecret = "orders\\u0007db"'), /secrets row for variable "DB_PASSWORD": secret holds a control character/],
+];
+for (const [label, edit, pattern] of secretRefusals) {
+  test(`cluster.toml refuses by name: ${label}`, async () => {
+    const toml = edit(HAND);
+    assert.notEqual(toml, HAND);
+    await assert.rejects(parseTomlToCluster(toml), pattern);
+  });
+}
+
+test("a placement's name for a secret holds in its own environment and no other", async () => {
+  // prod's row comes first, so a reading that took any placement's row would take prod's.
+  const LOCAL = '[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "orders.yaml"';
+  const PROD = `[[bundles.placements]]\nenv = "prod"\nkind = "cloudRun"\nname = "orders-prod"${SECRET_ROW(`variable = "DB_PASSWORD"\nsecret = "${GCP_SECRET}"\nsecretKey = "3"`)}`;
+  const toml = HAND.replace(LOCAL, `${PROD}\n\n${LOCAL}`);
+  assert.notEqual(toml, HAND);
+  const orders = (await parseTomlToCluster(toml)).bundles.find((b) => b.name === "orders");
+  assert.deepEqual(orders.placements.map((p) => p.env), ["prod", "local"]);
+  const row = orders.kind.external.env.find((r) => r.name === "DB_PASSWORD");
+  assert.deepEqual(secretIn(row, orders, "prod"), { secret: GCP_SECRET, key: "3", placed: { secret: true, key: true } });
+  for (const env of ["local", "staging", undefined]) {
+    assert.deepEqual(secretIn(row, orders, env), { secret: "orders-db", key: "latest", placed: { secret: false, key: false } }, String(env));
+  }
+  await inDir(toml, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    assert.deepEqual(containerOf(readFileSync(join(dir, "orders.yaml"), "utf8")).env.find((e) => e.name === "DB_PASSWORD").valueFrom, { secretKeyRef: { name: "orders-db", key: "latest" } });
+  });
+});
+
+test("`cluster k8s` names the secret that holds an address as this environment calls it", async () => {
+  const toml = IN_SECRET.replace('manifest = "orders.yaml"', `manifest = "orders.yaml"${SECRET_ROW('variable = "PAYMENTS_URL"\nsecret = "payments-url-local"')}`);
+  assert.notEqual(toml, IN_SECRET);
+  await inDir(toml, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    assert.deepEqual(containerOf(readFileSync(join(dir, "orders.yaml"), "utf8")).env.find((e) => e.name === "PAYMENTS_URL").valueFrom, { secretKeyRef: { name: "payments-url-local", key: "latest" } });
+    const lines = [];
+    assert.equal(await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", join(dir, "k8s")], { log: (l) => lines.push(l), errLog: (l) => lines.push(l) }), 0);
+    assert.match(lines.join("\n"), /cluster\.toml says its address is in secret "payments-url-local" \(env PAYMENTS_URL\)/);
+  });
 });

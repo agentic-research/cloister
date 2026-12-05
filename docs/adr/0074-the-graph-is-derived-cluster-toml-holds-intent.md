@@ -322,11 +322,12 @@ is the bundle, declared once. Four decisions follow.
    `container`. This amends the line in §7 (amendment of 2026-12-03) that
    the check does not need the choice: edges do not, and values do.
 
-Not decided here, because the bundle does not hold them yet: a secret named
-differently in each environment, and CPU and memory limits. Each is a field
-a bundle would need before it can be held equal across environments. A
-variable the platform sets is the platform's, not the bundle's, so it is
-reported `unknown` (decision 3) and not compared.
+Not decided here, because the bundle does not hold them yet: CPU and memory
+limits, a field a bundle would need before they can be held equal across
+environments. A secret named differently in each environment was the other
+such field; the amendment of 2026-12-05 below decides it. A variable the
+platform sets is the platform's, not the bundle's, so it is reported
+`unknown` (decision 3) and not compared.
 
 The drafted kind smoke runs all four (`task smoke:lowered-drafted`). GCP
 calls four of its workloads `<name>-prod`, and the fifth what kind calls it.
@@ -336,6 +337,64 @@ edge and every field it compares is evidenced, except the server's URL in
 each of its three callers, which the plan knows only after apply. The test
 that runs in `task lint` (`cli/test/cluster/lower.test.mjs`) pins exactly
 those three unknowns. Everything lowered for kind is named after the bundle.
+
+**Amendment (2026-12-05): a secret's name is per environment too.** A secret
+is named by what holds it, and two platforms may not share a name. Cloud
+Run's reference names a secret in another project
+`projects/{project}/secrets/{secretName}`
+([v2](https://docs.cloud.google.com/run/docs/reference/rest/v2/Container#SecretKeySelector)),
+and a Secret Manager ID "can contain uppercase and lowercase letters,
+numerals, and the hyphen (`-`) and underscore (`_`) characters"
+([Secret Manager](https://docs.cloud.google.com/secret-manager/docs/reference/rest/v1/projects.secrets/create)).
+Lowering for Kubernetes writes a Secret's name only where it is a DNS
+subdomain, so it refuses the first form, and the second wherever it holds an
+uppercase letter or an underscore. What is read differs as well: Cloud Run
+reads a version, which "Can be 'latest' for the latest version, an integer for
+a specific version, or a version alias" (v2), and a Kubernetes Secret is read
+at a key. Where the two differ, one name and one key on the env row could not
+hold in both: a system in GCP and on kind was either contradicted by
+`inspect --env` in GCP or refused when lowered for kind.
+
+A secret is now named per environment as a bundle is (amendment of
+2026-11-19). The env row says what the bundle reads wherever its placement
+says nothing, and a placement row may say, per variable, what the secret is
+called there and which key or version is read:
+
+```toml
+[[bundles.placements]]
+env = "prod"
+kind = "cloudRun"
+name = "orders-prod"
+
+[[bundles.placements.secrets]]
+variable = "DB_PASSWORD"
+secret = "projects/shop-prod/secrets/DB_PASSWORD"
+secretKey = "3"
+```
+
+What the row leaves empty is the env row's. Each row names one of its
+bundle's env rows that reads a secret, once per placement, and changes the
+name, the key, or both. Any other row is refused when `cluster.toml` is read,
+and the refusal names it: one that names no variable, a variable the bundle
+does not declare or that reads no secret, one named twice, or one that
+changes nothing. Only a forwarded placement takes these rows, since compose,
+a microVM and a Worker each refuse a secret row.
+
+Lowering for Kubernetes and Knative, the placements that lower a secret row,
+and `inspect --env` read a secret's name and key through one function
+(`secretIn`), so a name means one thing in an environment wherever it is
+read. A key the placement does not name is the env row's, or `latest` where
+the row names none (`secretKeyOf`). `inspect` says whether it held the
+workload to the env row or to its placement, and a value finding names the
+variable, never its secret. A row whose secret holds a connection's address
+is named the same way, so the report of that declared edge names the secret
+as the environment calls it.
+
+The draft writes the name and version the plan gives on the env row, so a
+draft checks clean against the plan it came from. Where that name or version
+cannot be a Kubernetes Secret's name and key, lowering for Kubernetes refuses
+it, and the refusal says that a `[[bundles.placements.secrets]]` row gives
+what the secret is called in that environment.
 
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
@@ -763,6 +822,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
+| §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |
@@ -773,8 +833,9 @@ A microVM is still given no secret (above), whatever the secret holds.
 - **Aliases: settled.** A bundle's name in an environment is declared on its
   placement row for that environment (§4, amendment of 2026-11-19), the draft
   writes it when told (`--bundle`, amendment of 2026-12-04), and a name means
-  one bundle in one environment. A naming rule per environment is not
-  decided.
+  one bundle in one environment. A secret's name per environment is declared
+  on the same row (amendment of 2026-12-05). A naming rule per environment is
+  not decided.
 - **What a draft does with an existing file.** Merge, or only ever write a
   new file beside it? Section 3 says the operator commits; it does not say how
   a re-draft meets hand edits.

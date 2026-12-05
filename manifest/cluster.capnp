@@ -359,6 +359,23 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # constructed placement runs the bundle as its only container.
   # Append-only ordinal per ADR-0004.
   container @6 :Text $Traits.doc("Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only.");
+  # What a secret the bundle reads is CALLED in this environment, and which
+  # key or version is read there, when that is not what its env row says
+  # (ADR-0074 §4, amendment of 2026-12-05). Each platform names secrets by
+  # its own rules: Cloud Run reads one in another project as
+  # `projects/{project}/secrets/{secretName}`, and a Secret Manager ID may
+  # hold uppercase letters and underscores, which no Kubernetes Secret name
+  # may. Every placement that lowers the row, and `inspect`, read it through
+  # one function (`secretIn`, cli/lib/cluster/connections.mjs). Forwarded
+  # kinds only: a constructed placement lowers no secret.
+  # Append-only ordinal per ADR-0004.
+  secrets @7 :List(PlacementSecret) $Traits.doc("Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only.");
+}
+
+struct PlacementSecret $Traits.doc("What one secret the bundle reads is called in one placement, and the key or version read there.") {
+  variable @0 :Text $Traits.doc("The name of one of the bundle's env rows that reads a secret. Once per placement.");
+  secret @1 :Text $Traits.doc("What that secret is called in this environment. Empty means the name its env row gives.");
+  secretKey @2 :Text $Traits.doc("The key or version read in this environment. Empty means the one its env row reads.");
 }
 
 struct PlacementPort $Traits.doc("What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or both.") {
