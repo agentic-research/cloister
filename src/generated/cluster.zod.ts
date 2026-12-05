@@ -310,6 +310,8 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
     runs: z.string().default(""),
     /** The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none. */
     workspace: z.string().default(""),
+    /** The most CPU and memory the bundle may use, the same in every placement. */
+    limits: BundleLimitsSchema.default({ "cpu": "", "memory": "" }),
   }).strict());
 
 export interface ExternalBundle {
@@ -323,6 +325,7 @@ export interface ExternalBundle {
   executionModeRationale: string;
   runs: string;
   workspace: string;
+  limits: BundleLimits;
 }
 
 /** What a bundle may touch. Every dimension denies by default. */
@@ -508,6 +511,20 @@ export interface EnvVar {
   path: string;
   secret: string;
   secretKey: string;
+}
+
+/** The most CPU and memory the bundle may use. Each is a Kubernetes quantity; empty means none declared. */
+export const BundleLimitsSchema: z.ZodType<BundleLimits> = z.lazy(() =>
+  z.object({
+    /** CPU cores, as a Kubernetes quantity: '2', '0.5' or '500m'. A whole number of millicores. Empty means none declared. */
+    cpu: z.string().default(""),
+    /** Memory, as a Kubernetes quantity: '512Mi' or '1G'. A whole number of bytes. Empty means none declared. */
+    memory: z.string().default(""),
+  }).strict());
+
+export interface BundleLimits {
+  cpu: string;
+  memory: string;
 }
 
 export const TenancySpecSchema: z.ZodType<TenancySpec> = z.lazy(() =>

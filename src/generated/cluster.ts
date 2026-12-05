@@ -103,7 +103,11 @@ export const cluster: Cluster = {
           "executionMode": "process",
           "executionModeRationale": "workerd keeps Workers in V8 isolates and starts no microVMs, so it can run inside one, keeping its isolates (ADR-0080). It needs, to run as a guest: the broker joining its connections between two placements and carrying its outbound fetches and its key helper on the host (ley-line-open-e2c5ce); Durable Object storage that survives a run (ley-line-open#600); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
           "runs": "",
-          "workspace": ""
+          "workspace": "",
+          "limits": {
+            "cpu": "",
+            "memory": ""
+          }
         }
       }
     },
@@ -149,7 +153,11 @@ export const cluster: Cluster = {
           "executionMode": "process",
           "executionModeRationale": "It holds the Signet master CA, the strongest case for isolation in the cluster. Its entryPoint is known: notme's image runs /usr/bin/workerd serve /app/config.capnp --experimental. It needs, to run as a guest: its listener (8788) as a declared port, reached across placements, with its key fetches and GitHub calls, through the broker (ley-line-open-e2c5ce); Durable Object storage that survives a run (ley-line-open#600); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb). Tracked in cloister-5fe44f.",
           "runs": "",
-          "workspace": ""
+          "workspace": "",
+          "limits": {
+            "cpu": "",
+            "memory": ""
+          }
         }
       }
     },
@@ -204,7 +212,11 @@ export const cluster: Cluster = {
           "executionMode": "process",
           "executionModeRationale": "It holds the bridge credential and mediates every attested egress. It already listens on TCP (--listen), which is how a guest is handed a channel (confinement/v1 §6). It needs, to run as a guest: its outbound mTLS through the broker (ley-line-open-e2c5ce); a path for the bridge credential into a guest (ADR-0076, Part B); its dial to rosary joined across placements until rosary is a guest too; a service run with no wall-clock ceiling (ley-line-open-e6b1bb); and its entryPoint declared (cloister-701b33).",
           "runs": "",
-          "workspace": ""
+          "workspace": "",
+          "limits": {
+            "cpu": "",
+            "memory": ""
+          }
         }
       }
     },
@@ -277,7 +289,11 @@ export const cluster: Cluster = {
           "executionMode": "microvm",
           "executionModeRationale": "",
           "runs": "",
-          "workspace": "write"
+          "workspace": "write",
+          "limits": {
+            "cpu": "",
+            "memory": ""
+          }
         }
       }
     },
@@ -327,7 +343,11 @@ export const cluster: Cluster = {
           "executionMode": "process",
           "executionModeRationale": "It starts each agent by running cloister run as a host process (rosary:src/cloister_provider.rs). It needs, to run as a guest: that spawn turned into a request to cloister over a declared channel, so cloister starts the agent's run; its git worktrees as a workspace (ADR-0078) and its Keychain use as a vault slice (ADR-0010); its cluster transport (rsry mcp --ipc-socket), which listens only on a Unix socket, handed to it inside the guest (ley-line-open#601); and a service run with no wall-clock ceiling (ley-line-open-e6b1bb).",
           "runs": "",
-          "workspace": ""
+          "workspace": "",
+          "limits": {
+            "cpu": "",
+            "memory": ""
+          }
         }
       }
     }

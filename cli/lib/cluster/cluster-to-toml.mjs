@@ -502,9 +502,18 @@ function canonicalizeBundleKindPayload(tag, payload) {
   // the operator, so it is not written back. One rule, not a list of fields:
   // a list let a new field (executionModeRationale, then workspace) come back
   // as `= ""` in every bundle until someone added it here.
+  // A table (limits) is held to the same rule, field by field, and is not
+  // written when none of its fields is.
+  const atDefault = (value) => value === "" || value === 0 || (Array.isArray(value) && value.length === 0);
   const pruned = { ...sorted };
   for (const [key, value] of Object.entries(pruned)) {
-    if (value === "" || value === 0 || (Array.isArray(value) && value.length === 0)) delete pruned[key];
+    if (value !== null && typeof value === "object" && !Array.isArray(value)) {
+      const table = Object.fromEntries(Object.entries(value).filter(([, v]) => !atDefault(v)));
+      if (Object.keys(table).length === 0) delete pruned[key];
+      else pruned[key] = table;
+    } else if (atDefault(value)) {
+      delete pruned[key];
+    }
   }
   // An env row states the one place its value comes from. The fields it does
   // not use are empty, and an empty one was never written by the operator.

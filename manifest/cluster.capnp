@@ -545,6 +545,25 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, outside the
   # a microvm plan carries it for the host runtime, which refuses it until it
   # can serve a workspace (cloister-dc4a53). It is never dropped.
   workspace @9 :Text $Traits.doc("The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none.");
+
+  # The most CPU and memory the bundle may use, declared once (ADR-0088). A
+  # value, so the same in every environment (ADR-0074 §4): a placement row has
+  # no field for it. Every placement applies the number declared, exactly,
+  # or refuses by name: Kubernetes and Knative as the container's
+  # resources.limits, compose as a CFS quota and a byte count, a microVM
+  # through the launch plan. Cloud Run is checked against it by inspect. The
+  # default, an empty table, is declared here so a file or a value that leaves
+  # it out is read as declaring none.
+  limits @10 :BundleLimits = () $Traits.doc("The most CPU and memory the bundle may use, the same in every placement.");
+}
+
+# Each value is a Kubernetes quantity, read as one exact number: a CPU limit
+# is a whole number of millicores, a memory limit a whole number of bytes,
+# and toml-to-cluster refuses any other value rather than round it
+# (ADR-0088 §2). "0.5" and "500m" are the same value.
+struct BundleLimits $Traits.doc("The most CPU and memory the bundle may use. Each is a Kubernetes quantity; empty means none declared.") {
+  cpu @0 :Text $Traits.doc("CPU cores, as a Kubernetes quantity: '2', '0.5' or '500m'. A whole number of millicores. Empty means none declared.");
+  memory @1 :Text $Traits.doc("Memory, as a Kubernetes quantity: '512Mi' or '1G'. A whole number of bytes. Empty means none declared.");
 }
 
 # One environment variable, whose value comes from exactly one of three

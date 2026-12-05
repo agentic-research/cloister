@@ -611,6 +611,14 @@
         "workspace": {
           "type": "string",
           "description": "The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none."
+        },
+        "limits": {
+          "$ref": "#/$defs/BundleLimits",
+          "description": "The most CPU and memory the bundle may use, the same in every placement.",
+          "default": {
+            "cpu": "",
+            "memory": ""
+          }
         }
       }
     },
@@ -843,6 +851,21 @@
         "secretKey": {
           "type": "string",
           "description": "The key or version inside the secret. Only with secret. Empty reads 'latest'."
+        }
+      }
+    },
+    "BundleLimits": {
+      "type": "object",
+      "description": "The most CPU and memory the bundle may use. Each is a Kubernetes quantity; empty means none declared.",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "type": "string",
+          "description": "CPU cores, as a Kubernetes quantity: '2', '0.5' or '500m'. A whole number of millicores. Empty means none declared."
+        },
+        "memory": {
+          "type": "string",
+          "description": "Memory, as a Kubernetes quantity: '512Mi' or '1G'. A whole number of bytes. Empty means none declared."
         }
       }
     },

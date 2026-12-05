@@ -29,9 +29,9 @@ use leyline_runtime::authorization::{
     canonical_digest, derive_run_id, grant_signing_bytes, EvidenceField, EXECUTION_CAPABILITY,
     EXECUTION_SCHEMA_VERSION, GRANT_SIGNATURE_PAYLOAD_TYPE,
 };
-use leyline_runtime::{DigestRef, ResourceLimits};
+use leyline_runtime::{DigestRef, EnforcedCeilings, ResourceLimits};
 
-use crate::execution::{confinement_document, Deployment};
+use crate::execution::{confinement_document, plan_limits, Deployment};
 use crate::{LaunchPlan, RuntimeError};
 
 /// The media type ley-line-open names an executable artifact by.
@@ -190,10 +190,14 @@ pub fn executable_artifact(
 /// The RunSpec for `plan` (ADR-0079 §2): its executable artifact, arguments,
 /// environment and requested ceilings. It carries no workspace: a workspace
 /// waits on ley-line-open#602 (§7), and a plan that declares one is refused.
+///
+/// The ceilings are the plan's, for a tier that enforces `enforced`, by the
+/// rule the direct path asks by (`plan_limits`), so the two paths cannot ask
+/// for different limits (ADR-0088 §4).
 pub fn run_spec(
     plan: &LaunchPlan,
     artifact: &str,
-    limits: &ResourceLimits,
+    enforced: &EnforcedCeilings,
 ) -> Result<Vec<u8>, RuntimeError> {
     if !plan.workspace_access.is_empty() {
         return Err(invalid(format!(
@@ -232,7 +236,10 @@ pub fn run_spec(
             entry.set_value(variable.value.as_str());
         }
     }
-    set_limits(spec.init_requested_limits(), limits);
+    set_limits(
+        spec.init_requested_limits(),
+        &plan_limits(&plan.limits, enforced),
+    );
     Ok(serialize(&message))
 }
 
@@ -276,10 +283,11 @@ pub struct GrantTerms<'a> {
 /// The unsigned RunGrant for `spec` (ADR-0079 §2): the microVM backend
 /// class, the execution capability, the confinement document the worker
 /// applies (carried, with its digest), the plan's ceilings and the evidence.
+/// The ceilings are the ones `run_spec` asks for on the same tier.
 pub fn run_grant(
     spec: &[u8],
     plan: &LaunchPlan,
-    limits: &ResourceLimits,
+    enforced: &EnforcedCeilings,
     deployment: &Deployment,
     terms: &GrantTerms<'_>,
 ) -> Result<Vec<u8>, RuntimeError> {
@@ -313,7 +321,10 @@ pub fn run_grant(
         &confinement_digest,
     );
     grant.set_backend_class(execution_capnp::BackendClass::MicroVm);
-    set_limits(grant.reborrow().init_limits(), limits);
+    set_limits(
+        grant.reborrow().init_limits(),
+        &plan_limits(&plan.limits, enforced),
+    );
     grant.set_confinement_manifest(confinement_json.as_str());
     Ok(serialize(&message))
 }

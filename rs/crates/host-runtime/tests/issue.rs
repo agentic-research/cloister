@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use cloister_host_runtime::execution::{default_limits, to_execution_request, Deployment};
+use cloister_host_runtime::execution::{to_execution_request, Deployment};
 use cloister_host_runtime::issue::{
     catalog, catalog_entry, evidence_statement, executable_artifact, grant_pae, run_grant,
     run_identity, run_spec, signed_grant, GrantTerms,
@@ -136,8 +136,8 @@ fn issue(
     let rootfs = rootfs_of(plan);
     let artifact = executable_artifact(cas.dir.path(), &rootfs, &plan.artifact.entrypoint)
         .expect("executable artifact");
-    let limits = default_limits(&EnforcedCeilings::hypervisor_backed());
-    let spec = run_spec(plan, &artifact, &limits).expect("run spec");
+    let hypervisor = EnforcedCeilings::hypervisor_backed();
+    let spec = run_spec(plan, &artifact, &hypervisor).expect("run spec");
     let grant_id = format!("grant-{}", plan.bundle);
     let replay_key = format!("replay-{}", plan.bundle);
     let run_id = run_identity(&spec, &grant_id, &replay_key).expect("run identity");
@@ -151,7 +151,7 @@ fn issue(
     let unsigned = run_grant(
         &spec,
         plan,
-        &limits,
+        &hypervisor,
         &deployment(),
         &GrantTerms {
             grant_id: &grant_id,
@@ -327,9 +327,9 @@ fn a_plan_that_declares_a_workspace_is_refused_until_llo_reports_its_root() {
     let cas = Cas::new();
     let mut plan = plan_in(&cas, "dolt");
     plan.workspace_access = "write".into();
-    let limits = default_limits(&EnforcedCeilings::hypervisor_backed());
     let artifact = format!("blake3-256:{}", "a".repeat(64));
-    let error = run_spec(&plan, &artifact, &limits).expect_err("a workspace");
+    let error = run_spec(&plan, &artifact, &EnforcedCeilings::hypervisor_backed())
+        .expect_err("a workspace");
     assert!(error.to_string().contains("ley-line-open#602"), "{error}");
 }
 

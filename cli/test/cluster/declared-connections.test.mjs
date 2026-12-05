@@ -56,6 +56,11 @@ tier = "cluster"
 entryPoint = "/usr/local/bin/dolt"
 executionMode = "${doltMode}"
 
+# Not cloister's defaults (two vCPUs, 1 GiB), so the plan shows they are read.
+[bundles.external.limits]
+cpu = "4"
+memory = "2Gi"
+
 [[bundles.ports]]
 name = "mysql"
 port = 3306

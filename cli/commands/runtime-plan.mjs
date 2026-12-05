@@ -37,6 +37,7 @@ import {
 } from "../lib/cluster/connections.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
+import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "../..");
@@ -209,6 +210,7 @@ export function buildLaunchPlan(cluster, lock, options) {
     : baseConfinement;
 
   const environment = lowerEnvironment(bundle.name, external.env, dials);
+  const limits = planLimits(bundle);
 
   return {
     schema: "cloister/host-runtime/v1",
@@ -233,6 +235,34 @@ export function buildLaunchPlan(cluster, lock, options) {
     // host runtime gives it to the guest at /work, or refuses the plan by name
     // while it cannot (cloister-dc4a53). Added only when declared.
     ...(workspaceAccess(bundle) !== "" ? { workspaceAccess: workspaceAccess(bundle) } : {}),
+    // The declared limits (ADR-0088), in LLO's units. The host runtime asks
+    // LLO for them whatever the tier enforces, and LLO refuses by name what
+    // it cannot apply. Added only when declared.
+    ...(limits ? { limits } : {}),
+  };
+}
+
+/**
+ * A bundle's declared limits as the launch plan carries them: bytes of memory,
+ * and a CFS quota of microseconds per period, each only when declared
+ * (ADR-0088 §3). Null when the bundle declares none. Every value is an
+ * integer JSON carries exactly, or the plan is refused, naming the field.
+ */
+export function planLimits(bundle) {
+  const { cpu, memory } = bundleLimits(bundle);
+  if (!cpu && !memory) return null;
+  const exact = (field, text, amount) => {
+    if (amount > BigInt(Number.MAX_SAFE_INTEGER)) {
+      throw new Error(
+        `bundle ${JSON.stringify(bundle.name)} [bundles.external.limits] ${field} ${JSON.stringify(text)} is more than ` +
+          `a launch plan carries exactly (${Number.MAX_SAFE_INTEGER} ${field === "memory" ? "bytes" : "microseconds of quota"})`,
+      );
+    }
+    return Number(amount);
+  };
+  return {
+    ...(memory ? { memoryBytes: exact("memory", memory.text, memory.bytes) } : {}),
+    ...(cpu ? { cpuQuotaUs: exact("cpu", cpu.text, cpuQuotaUs(cpu.millicores)), cpuPeriodUs: CPU_PERIOD_US } : {}),
   };
 }
 

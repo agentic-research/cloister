@@ -46,6 +46,7 @@ import { STRENGTHS, envSource, startOf, tenantInstances } from "./connections.mj
 import { workerConnections } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
+import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 
 const __filename = fileURLToPath(import.meta.url);
@@ -580,7 +581,26 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
     lines.push(`    environment:`);
     for (const e of envVars) lines.push(`      - ${JSON.stringify(e)}`);
   }
+  lines.push(...composeLimits(b));
   lines.push(``);
+}
+
+/**
+ * A service's CPU and memory limits, as the bundle declares them (ADR-0088
+ * §3): a CFS quota and period and a byte count, integers the engine applies
+ * as given. Not `cpus`, which compose holds as a decimal number, and never a
+ * memory suffix, which compose reads in other units than Kubernetes ("512M"
+ * is 2^20 bytes to compose and 10^6 to Kubernetes). None when it declares none.
+ */
+function composeLimits(b) {
+  const { cpu, memory } = bundleLimits(b);
+  if (!cpu && !memory) return [];
+  const declared = [cpu ? `cpu ${JSON.stringify(cpu.text)}` : "", memory ? `memory ${JSON.stringify(memory.text)}` : ""].filter(Boolean);
+  return [
+    `    # The bundle's limits, ${declared.join(" and ")}, in the units the engine applies (ADR-0088).`,
+    ...(cpu ? [`    cpu_period: ${CPU_PERIOD_US}`, `    cpu_quota: ${cpuQuotaUs(cpu.millicores)}`] : []),
+    ...(memory ? [`    mem_limit: ${yamlStr(memory.bytes)}`] : []),
+  ];
 }
 
 /**

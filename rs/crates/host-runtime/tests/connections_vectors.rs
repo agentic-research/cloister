@@ -37,6 +37,7 @@ fn plan_for(connections: Vec<PlanConnection>) -> LaunchPlan {
         environment: Vec::new(),
         workspace_access: String::new(),
         connections,
+        limits: Default::default(),
     }
 }
 

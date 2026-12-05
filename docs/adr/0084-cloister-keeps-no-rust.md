@@ -125,6 +125,23 @@ connection that runs now proves the declared design end to end, and the
 part that survives the bridge (the lowering, the document, the grants) is
 the part the daemon path needs too.
 
+### 5. Amendment (2026-12-05): a bundle's limits reach a microVM through the host runtime until it leaves
+
+ADR-0088 has a bundle declare its CPU and memory once, and every placement
+apply them. A microVM is started by the host runtime, which builds LLO's
+`ResourceLimits` itself, so the declared numbers reach LLO through it, as a
+bridge with §4's three limits:
+
+- **The Rust holds no cloister policy.** `runtime plan` reads the
+  declaration, refuses a value that is not exact (ADR-0088 §2) and writes
+  the plan's `limits` in LLO's units: bytes, and a CFS quota and period in
+  microseconds. The host runtime copies them into `ResourceLimits`. Where the
+  plan declares none, it keeps the default it already had.
+- **It leaves with the crate.** A grant built for LLO's daemon carries the
+  same numbers from the same plan.
+- **The budget does not rise.** The plan's field, the copy and their tests
+  fit under 6700.
+
 ## Consequences
 
 - ADR-0035's "bridge crates stay in cloister" ends with the cas crate's exit.
@@ -132,8 +149,7 @@ the part the daemon path needs too.
 - When the last tree leaves, cloister's build drops its Rust toolchain, the
   wasm build, and `cargo audit` and `cargo deny`.
 - Until then, a change to cloister's Rust is a fix, the connections bridge
-  (§4), or one of these
-  exits.
+  (§4), the limits bridge (§5), or one of these exits.
 - The two asks of LLO are filed: the published wasm32 build is
   ley-line-open#605, and a non-Rust way to build a run is ley-line-open#606.
 

@@ -82,3 +82,27 @@ fn carried_confinement_accepts_the_emitted_plans_and_llo_folds_them() {
         }
     }
 }
+
+// ADR-0088 §3: dolt declares cpu = "4" and memory = "2Gi", and the emitted plan
+// carries them in LLO's units. They reach LLO as written, and libkrun sizes
+// them; orders declares none and keeps cloister's defaults.
+#[cfg(feature = "llo-execution")]
+#[test]
+fn declared_limits_reach_llo_as_the_plan_carries_them() {
+    use cloister_host_runtime::execution::{default_limits, plan_limits};
+    use leyline_runtime::EnforcedCeilings;
+
+    let hypervisor = EnforcedCeilings::hypervisor_backed();
+    let dolt = plan_limits(&fixture("dolt").limits, &hypervisor);
+    assert_eq!(dolt.memory.limit, 2 * 1024 * 1024 * 1024);
+    assert_eq!((dolt.cpu.quota, dolt.cpu.period), (400_000, 100_000));
+    hypervisor
+        .check(&dolt)
+        .expect("libkrun applies 4 vCPUs and 2048 MiB");
+    assert_eq!(dolt.cpu.hypervisor_vcpus().unwrap(), Some(4));
+    assert_eq!(dolt.memory.hypervisor_ram_mib().unwrap(), Some(2048));
+    assert_eq!(
+        plan_limits(&fixture("orders").limits, &hypervisor),
+        default_limits(&hypervisor)
+    );
+}

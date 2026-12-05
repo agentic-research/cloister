@@ -335,6 +335,8 @@ type ExternalBundle struct {
 	Runs string `json:"runs"`
 	// The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none.
 	Workspace string `json:"workspace"`
+	// The most CPU and memory the bundle may use, the same in every placement.
+	Limits BundleLimits `json:"limits"`
 }
 
 // What a bundle may touch. Every dimension denies by default.
@@ -445,6 +447,14 @@ type EnvVar struct {
 	Secret string `json:"secret"`
 	// The key or version inside the secret. Only with secret. Empty reads 'latest'.
 	SecretKey string `json:"secretKey"`
+}
+
+// The most CPU and memory the bundle may use. Each is a Kubernetes quantity; empty means none declared.
+type BundleLimits struct {
+	// CPU cores, as a Kubernetes quantity: '2', '0.5' or '500m'. A whole number of millicores. Empty means none declared.
+	Cpu string `json:"cpu"`
+	// Memory, as a Kubernetes quantity: '512Mi' or '1G'. A whole number of bytes. Empty means none declared.
+	Memory string `json:"memory"`
 }
 
 type TenancySpec struct {
