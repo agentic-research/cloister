@@ -115,6 +115,13 @@ choice.
   - compose.
   - microVM, through ley-line-open (ADR-0079).
   - Kubernetes and Knative.
+
+  *Amended 2026-12-05
+  ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §6): a
+  driver is one per way of running a bundle, not one per placement. Compose,
+  microVM, and Kubernetes with Knative each place a process. The workerd
+  driver places nothing: it runs Workers inside a process another driver
+  placed, or inside Cloudflare.*
 - **Features** are built on core and drivers:
   - the MCP gateway: its routes, its backend kinds, its manifest, and the
     wires its backends speak;

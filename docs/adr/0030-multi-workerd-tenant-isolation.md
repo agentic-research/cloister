@@ -480,6 +480,14 @@ What this rules out: a separate `[[tenants]]` table in cluster.toml
 hardcoded density rules in the substrate (substrate enforces declared
 boundaries, doesn't gate-keep them).
 
+**Amended 2026-12-05
+([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §5):**
+`tenancy.workerdId` names the bundle that hosts an input, and that bundle
+need not run workerd. It is to be written `tenancy.host`, and
+`tenancy.sharesWorkerdWith` as `tenancy.sharesHostWith`. D1's two layers
+stand: a process per tenant outside, an isolate per bundle inside a tenant
+whose process is workerd.
+
 ### Cross-cutting amendment: doc state-of-the-aspiration
 
 Per session feedback, every reference in this ADR to current

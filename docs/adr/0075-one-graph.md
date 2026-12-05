@@ -108,6 +108,10 @@ needs its own decision:
    Until one does, the rule in §3 keeps it `none`.
    *Since §14 the emitter lowers a Worker's connections to bindings and Inv
    16 checks them. What crediting still needs is in §14's "Not done".*
+   *Since [ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)
+   there is no workerd placement to credit. An edge inside one host is
+   credited by the rail that ADR's §4 names, and every other edge is its
+   hosts'.*
 
 ### 5. Amendment (2026-11-19): a socket directory is the grant
 
@@ -894,6 +898,9 @@ namespace (§8).
   target Worker: no socket serves it, and no binding outside a declared
   connection targets it. Neither check is built, and no committed cluster
   has such a connection.
+  *[ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §3
+  and §4 decide this: "in the same workerd" is the host a bundle names, not
+  the presence of a Worker's name, and the two checks are one rail.*
 
 ## Consequences
 
