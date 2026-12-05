@@ -111,7 +111,9 @@ needs its own decision:
    *Since [ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)
    there is no workerd placement to credit. An edge inside one host is
    credited by the rail that ADR's §4 names, and every other edge is its
-   hosts'.*
+   hosts'. The rail is built (Inv 19): an edge to a Worker a host runs for
+   another bundle reads `capability`, for an image built from the
+   declaration, and one to the host's own Worker reads `none`.*
 
 ### 5. Amendment (2026-11-19): a socket directory is the grant
 
@@ -900,7 +902,11 @@ namespace (§8).
   has such a connection.
   *[ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §3
   and §4 decide this: "in the same workerd" is the host a bundle names, not
-  the presence of a Worker's name, and the two checks are one rail.*
+  the presence of a Worker's name, and the two checks are one rail. It is
+  built, as `lint:bundle-isolation` Inv 19, and that ADR's §4 amendment
+  says what else the reading needs: the host's command line, which the
+  declaration states. The item above this one about the image's tag is what
+  still bounds it.*
 
 ## Consequences
 

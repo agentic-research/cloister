@@ -19,7 +19,7 @@
 import { posix } from "node:path";
 
 import { validateAppProtocol } from "../app-protocol.mjs";
-import { BINDING_PROTOCOLS, envRowsOf, hostNameIn, hostNameOf, hostOf, hostedPortProblem, placedConnections } from "./hosts.mjs";
+import { BINDING_PROTOCOLS, envRowsOf, hostNameIn, hostNameOf, hostOf, hostedPortProblem, insideHostHold, placedConnections } from "./hosts.mjs";
 
 /** `expose` values. "" is accepted and means "none". */
 export const EXPOSE_VALUES = Object.freeze(["none", "cluster", "edge"]);
@@ -122,13 +122,6 @@ export function strengthOf(kind) {
   if (kind === "kubernetes") return "policy";
   return "none";
 }
-
-/**
- * The strength of an edge inside one host (ADR-0089 §4). It can be
- * `capability`, when the host's config gives the target Worker no other way
- * in. Until a rail holds that, it is `none` (ADR-0075 §3).
- */
-export const INSIDE_HOST_STRENGTH = "none";
 
 /** The meet (weaker) of two strengths. */
 export function meetStrength(a, b) {
@@ -829,13 +822,13 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
         if (placementFor(fromHost, t.env) === null) {
           throw new Error(`${tw}: "${c.from}" and "${t.bundle}" run inside "${fromHost.name}", which has no placement for env "${t.env}", so the edge does not exist there`);
         }
-        // Nothing holds an edge inside a host yet: a rail has to show that
-        // the host's config gives the target Worker no other way in.
-        if (STRENGTHS.indexOf(INSIDE_HOST_STRENGTH) < STRENGTHS.indexOf(c.minStrength || "none")) {
+        // What holds the edge is read from the declaration, and is the same
+        // wherever the host is placed (`insideHostHold`).
+        const hold = insideHostHold(fromHost, target);
+        if (STRENGTHS.indexOf(hold.strength) < STRENGTHS.indexOf(c.minStrength || "none")) {
           throw new Error(
             `${tw}: minStrength "${c.minStrength}" is not met — "${c.from}" and "${t.bundle}" run in one workerd, ` +
-              `"${fromHost.name}"'s, and an edge inside a host is "${INSIDE_HOST_STRENGTH}" until a rail holds the host's config ` +
-              `to it (ADR-0089 §4)`,
+              `"${fromHost.name}"'s, and the edge between them is "${hold.strength}": ${hold.why} (ADR-0089 §4)`,
           );
         }
       } else {
@@ -1108,6 +1101,7 @@ export function checkableBundle(b) {
     kind,
     executionMode: b?.kind?.external?.executionMode ?? "",
     host: hostNameOf(b),
+    args: b?.kind?.external?.args ?? [],
     ports: b?.ports ?? [],
     placements: b?.placements ?? [],
     perTenant: b?.perTenant === true,

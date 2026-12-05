@@ -14,7 +14,9 @@ import { parse as parseYaml } from "yaml";
 
 import { main as clusterMain } from "../../commands/cluster.mjs";
 import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
+import { URL_SCHEMES } from "../../lib/cluster/connections.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
+import { hostStartProblem } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -146,6 +148,61 @@ test("a connection over TCP is `capability` exactly when the rendered compose fi
     }
   }
   assert.ok(tried >= 4, "the rendered clusters hold connections over TCP, so this ran");
+});
+
+// A bundle whose image runs workerd reads each connection as a service
+// binding, and is told where the edge is carried on workerd's command line
+// (ADR-0075 §14). From the RENDERED file again: what compose runs for such a
+// host is the command cluster.toml declares, then one address per connection
+// that leaves it, and each address is where the graph says that edge is
+// carried. So the graph cannot describe a dial other than the one made. And
+// compose adds nothing to a host's command line but those addresses, which
+// is why an edge inside a host can be read from the declared command line
+// (`insideHostHold`, ADR-0089 §4): it is the one that runs.
+test("a host's container runs the command it declares and then one address per connection, where the graph says that edge is carried", async () => {
+  let addresses = 0;
+  for (const dir of RENDERED) {
+    const parsed = await cluster(`${dir}cluster.toml`);
+    const compose = parseYaml(readFileSync(resolve(ROOT, `${dir}cluster.compose.yaml`), "utf8"));
+    const graph = clusterGraph(parsed, "compose");
+    for (const b of parsed.bundles) {
+      // A host: a bundle with an image of its own that names its Worker.
+      if (!b.workerdServiceName || !b.kind.external) continue;
+      const where = `${dir}cluster.toml "${b.name}"`;
+      const args = b.kind.external.args;
+      assert.equal(hostStartProblem(b), null, `${where}: the command line it declares is one an edge inside it is read from`);
+      const running = Object.values(compose.services).filter((s) => (s.labels ?? []).includes(`cloister.bundle=${b.name}`));
+      assert.ok(running.length > 0, `${where}: compose runs it`);
+      // What the graph says of each env row bound to a connection, in row order.
+      const carried = b.kind.external.env.filter((row) => row.connection).flatMap((row) => {
+        const c = parsed.connections.find((x) => x.from === b.name && x.name === row.connection);
+        const target = c.targets.find((t) => t.env === "compose");
+        assert.ok(target, `${where}: connection "${c.name}", read as "${row.name}", has a compose target`);
+        const edge = graph.edges.find((e) => e.from === b.name && e.name === c.name);
+        // An edge inside the host is a binding to a Worker, with no address.
+        const worker = parsed.bundles.find((x) => x.name === target.bundle).workerdServiceName;
+        if (edge.carrier === `inside "${b.name}"'s workerd (compose), a service binding to the Worker "${worker}"`) return [];
+        const said = `compose → compose, port "${target.port}", `;
+        assert.ok(edge.carrier.startsWith(said), `${where}: connection "${c.name}" is carried ${edge.carrier}`);
+        return [{ name: row.name, over: edge.carrier.slice(said.length), scheme: URL_SCHEMES[c.appProtocol] }];
+      });
+      for (const s of running) {
+        assert.deepEqual(s.command.slice(0, args.length), args, `${where}: the command it declares, first`);
+        const flags = s.command.slice(args.length);
+        assert.equal(flags.length, carried.length, `${where}: one address per connection that leaves it, and nothing else: ${JSON.stringify(flags)}`);
+        flags.forEach((flag, i) => {
+          const { name, over, scheme } = carried[i];
+          const prefix = `--external-addr=${name}=`;
+          assert.ok(flag.startsWith(prefix), `${where}: ${flag} gives the address of "${name}"`);
+          const address = flag.slice(prefix.length);
+          const dialled = address.startsWith("unix:") ? `socket ${address.slice("unix:".length)}` : `${scheme}://${address}`;
+          assert.equal(dialled, over, `${where}: workerd dials "${name}" where the graph says the edge is carried`);
+          addresses += 1;
+        });
+      }
+    }
+  }
+  assert.ok(addresses >= 10, "the rendered clusters' hosts read connections over sockets and TCP, so this ran");
 });
 
 // The emitter's refusal of the same connection, naming the end and compose's

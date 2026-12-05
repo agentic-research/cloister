@@ -381,9 +381,11 @@ capability  ⊐  policy  ⊐  none
 
 *Since [ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4,
 `workerd` is not a row of this table. An edge between two Workers of one
-host is `capability` once the rail that ADR names holds the host's config
-to it. Any other edge with a Worker end has the strength of its hosts'
-placements.*
+host is `capability` where the rail that ADR names holds the host's config
+to it (`lint:bundle-isolation` Inv 19) and the host's command line opens
+nothing beside the config. An edge to the host's own Worker is `none`: its
+sockets serve it. Any other edge with a Worker end has the strength of its
+hosts' placements.*
 
 The strength of an edge is the **meet** of its two ends' placements, in the
 same lattice style as [ADR-0068](0068-confinement-is-a-lattice.md). A bundle

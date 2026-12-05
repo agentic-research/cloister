@@ -127,6 +127,9 @@ function runLint(workDir, clusterTsPath, lockfilePath, { twoHosts = false } = {}
 //                         it has no image, mode or socket, and a port it is
 //                         reached on takes no number. Unset, the bundle is
 //                         `external`, a process of its own.
+//   ports               — optional. Port rows of the bundle's own, beside
+//                         the "rpc" one a connection to it adds (Inv 19 reads
+//                         a host's sockets against them).
 //
 // Returns a TS module string exporting `cluster`. Same shape as the
 // real src/generated/cluster.ts that toml-to-cluster.mjs emits.
@@ -177,6 +180,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       // reason executionMode is. Tests exercising the rule pass "" explicitly.
       executionModeRationale = "test exemption rationale (cloister-000000)",
       host,
+      ports = [],
     }) => ({
       name,
       description: `${name} test bundle`,
@@ -193,9 +197,12 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       // confinement to exercise the §2-4 validity checks.
       ...(confinement ? { confinement } : {}),
       // A hosted Worker has no listener: its port is its default entrypoint.
-      ports: connections.some((c) => c.to === name)
-        ? [{ name: "rpc", port: 0, socket: host === undefined ? `/run/cloister-uds/${name}.sock` : "", appProtocol: "art.http", expose: "cluster" }]
-        : [],
+      ports: [
+        ...(connections.some((c) => c.to === name)
+          ? [{ name: "rpc", port: 0, socket: host === undefined ? `/run/cloister-uds/${name}.sock` : "", appProtocol: "art.http", expose: "cluster" }]
+          : []),
+        ...ports.map((p) => ({ port: 0, socket: "", appProtocol: "art.http", expose: "cluster", ...p })),
+      ],
       kind: host === undefined
         ? {
           external: {
@@ -252,7 +259,13 @@ function ident(name) {
   return name.replace(/-([a-zA-Z])/g, (_, c) => c.toUpperCase());
 }
 
-function configCapnp({ workers, services = [] }) {
+function configCapnp({ workers, services = [], sockets = [] }) {
+  // A socket is { name, address, service }: `address: null` writes none, and
+  // `service` is a service's name.
+  const socketBlock = sockets.length === 0 ? "" : `
+  sockets = [
+${sockets.map((s) => `    ( name = "${s.name}",${s.address === null ? "" : ` address = "${s.address}",`} http = (), service = "${s.service}" ),`).join("\n")}
+  ],`;
   const svcBlock = workers.map((w) => `    ( name = "${w.name}", worker = .${ident(w.name)}Worker ),`).join("\n");
   const extraSvcBlock = services.map((s) => {
     // An entry already written as Cap'n Proto text, such as the no-network Worker's.
@@ -316,7 +329,7 @@ const config :Workerd.Config = (
   services = [
 ${svcBlock}
 ${extraSvcBlock}
-  ],
+  ],${socketBlock}
 );
 
 ${workerBlocks}
@@ -2510,19 +2523,21 @@ test("Inv 12 — cross-worker serviceName designator resolves against the NAMED 
         { name: "other-worker", tier: "hypervisor", workerdServiceName: "other-worker", host: "cloister-router" },
       ],
     }),
+    // The named Worker is the host's own. One the host runs for another
+    // bundle is named by no hand (Inv 19).
     configCapnp: configCapnp({
       workers: [
         {
-          name: "cloister",
+          name: "other-worker",
           bindings: [
             {
               name: "REMOTE_DO",
-              durableObjectNamespace: { className: "RemoteThing", serviceName: "other-worker" },
+              durableObjectNamespace: { className: "RemoteThing", serviceName: "cloister" },
             },
           ],
         },
         {
-          name: "other-worker",
+          name: "cloister",
           bindings: [],
           durableObjectNamespaces: [{ className: "RemoteThing", uniqueKey: "remote-v1" }],
         },
@@ -3175,24 +3190,27 @@ test("a config whose Workers two hosts claim is refused, each claim named (ADR-0
 
 test("a Worker in another bundle's workerd is not joined to this config, and is reported", () => {
   // "edge" runs a workerd of its own, with its own Worker and one it hosts.
-  // Neither is a Worker of config.capnp: the rail takes no tier from them and
-  // writes no binding for the connection between them, which is in a config
-  // it does not read. It says so.
-  const r = lintScenario({
-    cluster: {
-      bundles: [
-        GATEWAY,
-        { name: "edge", tier: "cluster", workerdServiceName: "edge-main" },
-        { name: "edge-tool", tier: "cluster", workerdServiceName: "tool", host: "edge" },
-      ],
-      connections: [{ from: "edge", to: "edge-tool", binding: "TOOL" }],
-    },
-    config: { workers: [{ name: "cloister", bindings: [] }] },
-  });
+  // Neither is a Worker of config.capnp: the rail takes no tier from them,
+  // and says so.
+  const bundles = [
+    GATEWAY,
+    { name: "edge", tier: "cluster", workerdServiceName: "edge-main" },
+    { name: "edge-tool", tier: "cluster", workerdServiceName: "tool", host: "edge" },
+  ];
+  const config = { workers: [{ name: "cloister", bindings: [] }] };
+  const r = lintScenario({ cluster: { bundles }, config });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /1 bundle\(s\) name a Worker in "cloister-router"'s workerd, each one config\.capnp declares, for Inv 18/);
   assert.match(r.stdout, /2 bundle\(s\) name a Worker in another bundle's workerd, whose config this rail does not read: edge, edge-tool/);
-  assert.match(r.stdout, /0 connection binding\(s\) generated onto a Worker/);
+
+  // Inv 19 (c): an edge inside that workerd is one `cluster graph` credits
+  // from cluster.toml, and its binding is in a config this rail does not
+  // read. Reporting it would leave the graph's word held by nothing.
+  const edge = lintScenario({ cluster: { bundles, connections: [{ from: "edge", to: "edge-tool", binding: "TOOL" }] }, config });
+  assert.equal(edge.status, 1, edge.stderr);
+  assert.match(edge.stderr, /connection "tool" \(from "edge"\) stays inside "edge"'s workerd, and config\.capnp is "cloister-router"'s\./);
+  assert.match(edge.stderr, /It reads one config, so nothing holds this edge \(Inv 19, ADR-0089 §4\)/);
+  assert.equal(edge.stderr.match(VIOLATIONS)?.[1], "1", edge.stderr);
 });
 
 test("the rail holds the host link by the parser's rule before it reads a config (ADR-0089 §3)", () => {
@@ -3236,4 +3254,184 @@ test("the remedy for an orphan binding names the table the bundle's kind keeps i
   });
   assert.equal(host.status, 1, host.stderr);
   assert.match(host.stderr, /declare a \[\[connections\]\] row from "cloister-router" and, under its \[bundles\.external\], an env row name = "PEER" bound to it/);
+});
+
+// ── Inv 19: an edge inside the workerd is held by its binding (ADR-0089 §4) ──
+//
+// `cloister cluster graph` reads an edge inside a host `capability` from
+// cluster.toml. These hold config.capnp to what it says: a Worker the host
+// runs for another bundle is named once, as its service, and every socket is
+// the host's own.
+
+// The gateway with the port its socket listens on, as cluster.toml declares it.
+const LISTENING = { ...GATEWAY, ports: [{ name: "mcp", port: 8787, expose: "edge" }] };
+const HTTP_SOCKET = { name: "http", address: "*:8787", service: "cloister" };
+/** A config of the gateway's Worker and the Worker it hosts, "tool". */
+const hostingConfig = ({ gateway = {}, sockets = [HTTP_SOCKET] } = {}) => ({
+  workers: [{ name: "cloister", bindings: [], ...gateway }, TOOL_WORKER],
+  services: [NO_NETWORK],
+  sockets,
+});
+const INV19 = "(Inv 19, ADR-0089 §4)";
+
+test("Inv 19 (a) — the binding to a hosted Worker is generated from a connection, and one written by hand is refused", () => {
+  const cluster = { bundles: [LISTENING, HOSTED_TOOL], connections: [{ from: "cloister-router", to: "tool", binding: "TOOL" }] };
+  const held = lintScenario({ cluster, config: hostingConfig() });
+  assert.equal(held.status, 0, held.stderr);
+  assert.match(
+    held.stdout,
+    /1 edge\(s\) inside "cloister-router"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, and 1 socket\(s\), each serving its own Worker at a port it declares, for Inv 19/,
+  );
+
+  // With no connection, the same binding written by hand is a caller
+  // cluster.toml does not declare. From a hypervisor-tier Worker to a
+  // cluster-tier one no other invariant reads it, so the count is the proof
+  // that this one does.
+  const byHand = lintScenario({
+    cluster: { bundles: [LISTENING, HOSTED_TOOL] },
+    config: hostingConfig({ gateway: { bindings: [{ name: "TOOL", service: "tool" }] } }),
+  });
+  assert.equal(byHand.status, 1, byHand.stdout);
+  assert.ok(
+    byHand.stderr.includes(
+      `config.capnp names "tool", the Worker "cloister-router" runs for bundle "tool", at services[0].worker.bindings[0].service.name, in service "cloister" ${INV19}`,
+    ),
+    byHand.stderr,
+  );
+  assert.match(byHand.stderr, /Declare a connection to "tool" and remove this reference\./);
+  assert.equal(byHand.stderr.match(VIOLATIONS)?.[1], "1", byHand.stderr);
+
+  // A second name for the Worker, beside the generated one, is a second caller's.
+  const beside = lintScenario({ cluster, config: hostingConfig({ gateway: { bindings: [{ name: "SIDE", service: "tool" }] } }) });
+  assert.equal(beside.status, 1, beside.stdout);
+  assert.ok(beside.stderr.includes(`at services[0].worker.bindings[0].service.name, in service "cloister" ${INV19}`), beside.stderr);
+  assert.equal(beside.stderr.match(VIOLATIONS)?.[1], "1", beside.stderr);
+});
+
+// Each way a config names a service, on the gateway's Worker and naming the
+// Worker it hosts. The rail lists none of them: it reads the name wherever
+// the evaluated config holds it. `also` is another invariant that reads the
+// same line.
+const NAMED_BY_HAND = [
+  ["a service binding to a named entrypoint", { bindings: [{ name: "SIDE", capnp: `service = ( name = "tool", entrypoint = "admin" )` }] }, "services[0].worker.bindings[0].service.name"],
+  ["the global outbound", { globalOutbound: "tool" }, "services[0].worker.globalOutbound.name"],
+  ["the cache API's outbound", { fields: [`cacheApiOutbound = "tool"`] }, "services[0].worker.cacheApiOutbound.name"],
+  ["a tail", { fields: [`tails = ["${NO_NETWORK_SERVICE}", "tool"]`] }, "services[0].worker.tails[1].name"],
+  ["a Durable Object namespace of its", { bindings: [{ name: "REMOTE", durableObjectNamespace: { className: "Thing", serviceName: "tool" } }] }, "services[0].worker.bindings[0].durableObjectNamespace.serviceName", /Inv 12/],
+  ["its configuration, inherited", { source: `inherit = "tool"` }, "services[0].worker.inherit"],
+  // Not a designator. The rail does not tell, and says what to do.
+  ["a text that is its name", { bindings: [{ name: "LABEL", text: "tool" }] }, "services[0].worker.bindings[0].text"],
+];
+
+test("Inv 19 (a) — a hosted Worker's name anywhere else in config.capnp is refused, by its path", () => {
+  for (const [what, gateway, path, also] of NAMED_BY_HAND) {
+    const r = lintScenario({ cluster: { bundles: [LISTENING, HOSTED_TOOL] }, config: hostingConfig({ gateway }) });
+    assert.equal(r.status, 1, `${what}: expected a violation\n${r.stdout}${r.stderr}`);
+    assert.ok(r.stderr.includes(`config.capnp names "tool", the Worker "cloister-router" runs for bundle "tool", at ${path}, in service "cloister" ${INV19}`), `${what}:\n${r.stderr}`);
+    assert.match(r.stderr, /If this text designates nothing, rename one of the two/, what);
+    if (also) assert.match(r.stderr, also, what);
+    assert.equal(r.stderr.match(VIOLATIONS)?.[1], also ? "2" : "1", `${what}:\n${r.stderr}`);
+  }
+});
+
+test("Inv 19 (a) — the host's own Worker may be named: it is what the sockets serve, and its edges read none", () => {
+  // A Worker the host runs names the host's own in a tail. The graph credits
+  // no edge to that Worker, so there is nothing for this rail to hold.
+  const r = lintScenario({
+    cluster: { bundles: [LISTENING, { ...HOSTED_TOOL, tier: "hypervisor" }] },
+    config: { workers: [{ name: "cloister", bindings: [] }, { name: "tool", bindings: [], fields: [`tails = ["cloister"]`] }], sockets: [HTTP_SOCKET] },
+  });
+  assert.equal(r.status, 0, r.stderr);
+});
+
+test("Inv 19 (a) — two services of a hosted Worker's name are refused: a binding would not say which", () => {
+  const r = lintScenario({
+    cluster: { bundles: [LISTENING, HOSTED_TOOL] },
+    config: { ...hostingConfig(), services: [NO_NETWORK, { name: "tool", external: true }] },
+  });
+  assert.equal(r.status, 1, r.stdout);
+  assert.ok(r.stderr.includes(`config.capnp declares 2 services named "tool", the Worker of bundle "tool" (services[1].name, services[3].name). A binding to that name would not say which ${INV19}`), r.stderr);
+});
+
+test("Inv 19 (b) — every socket serves the host's own Worker", () => {
+  const cluster = { bundles: [LISTENING, HOSTED_TOOL] };
+  // A socket on the Worker the host runs for another bundle: a listener the
+  // declaration says it does not have. Said once, as the socket's.
+  const hosted = lintScenario({ cluster, config: hostingConfig({ sockets: [HTTP_SOCKET, { name: "side", address: "*:8787", service: "tool" }] }) });
+  assert.equal(hosted.status, 1, hosted.stdout);
+  assert.ok(hosted.stderr.includes(`socket "side" (sockets[1]) in config.capnp serves "tool", and "cloister-router"'s own Worker is "cloister" ${INV19}`), hosted.stderr);
+  assert.equal(hosted.stderr.match(VIOLATIONS)?.[1], "1", hosted.stderr);
+
+  // Any service that is not the host's own Worker, a Worker or not.
+  const other = lintScenario({ cluster, config: hostingConfig({ sockets: [{ name: "http", address: "*:8787", service: NO_NETWORK_SERVICE }] }) });
+  assert.equal(other.status, 1, other.stdout);
+  assert.ok(other.stderr.includes(`socket "http" (sockets[0]) in config.capnp serves "${NO_NETWORK_SERVICE}", and "cloister-router"'s own Worker is "cloister" ${INV19}`), other.stderr);
+});
+
+test("Inv 19 (b) — a socket listens at a port the host declares, read from the forms workerd lists", () => {
+  const withSockets = (sockets, ports = LISTENING.ports) => lintScenario({
+    cluster: { bundles: [{ ...GATEWAY, ports }, HOSTED_TOOL] },
+    config: hostingConfig({ sockets }),
+  });
+  const socket = (address) => ({ name: "http", address, service: "cloister" });
+
+  // Each form that names a port, against the port row of that number.
+  for (const address of ["*:8787", "127.0.0.1:8787", "[::1]:8787", "gateway.internal:8787"]) {
+    const r = withSockets([socket(address)]);
+    assert.equal(r.status, 0, `${address}:\n${r.stderr}`);
+  }
+  // A unix socket, against the port row that names its path.
+  const unix = withSockets([socket("unix:/run/cloister-uds/router.sock")], [{ name: "rpc", socket: "/run/cloister-uds/router.sock" }]);
+  assert.equal(unix.status, 0, unix.stderr);
+
+  // A port the host does not declare, by number and by path.
+  const undeclared = withSockets([HTTP_SOCKET, socket("*:9229")]);
+  assert.equal(undeclared.status, 1, undeclared.stdout);
+  assert.ok(
+    undeclared.stderr.includes(`socket "http" (sockets[1]) in config.capnp listens at "*:9229", and "cloister-router" declares no port there: it declares "mcp" (8787) ${INV19}`),
+    undeclared.stderr,
+  );
+  assert.equal(undeclared.stderr.match(VIOLATIONS)?.[1], "1", undeclared.stderr);
+  const elsewhere = withSockets([socket("unix:/run/other.sock")], [{ name: "rpc", socket: "/run/cloister-uds/router.sock" }]);
+  assert.ok(elsewhere.stderr.includes(`listens at "unix:/run/other.sock", and "cloister-router" declares no port there: it declares "rpc" (socket /run/cloister-uds/router.sock) ${INV19}`), elsewhere.stderr);
+  // A number is not a path's: a TCP socket is not held by a socket row, nor the other way.
+  assert.equal(withSockets([socket("*:8787")], [{ name: "rpc", socket: "/run/cloister-uds/router.sock" }]).status, 1);
+  const none = withSockets([socket("*:8787")], []);
+  assert.ok(none.stderr.includes(`declares no port there: it declares no port ${INV19}`), none.stderr);
+
+  // The forms that name no port to read, each said.
+  const UNREAD = [
+    ["1.2.3.4", `listens at "1.2.3.4", which names no port this rail reads. The forms read are "<host>:<port>", "[<IPv6>]:<port>" and "unix:<path>" (workerd.capnp, Socket.address)`],
+    ["1234:5678::abcd", `listens at "1234:5678::abcd", which names no port this rail reads`],
+    ["[::1]", `listens at "[::1]", which names no port this rail reads`],
+    ["*:http", `listens at "*:http", which names no port this rail reads`],
+    ["*:08787", `listens at "*:08787", which names no port this rail reads`],
+    ["unix-abstract:router", `listens at "unix-abstract:router", an abstract socket, which no port row declares`],
+    [null, "has no address, so workerd takes one from its command line (--socket-addr, --socket-fd), which this config does not state"],
+  ];
+  for (const [address, said] of UNREAD) {
+    const r = withSockets([socket(address)]);
+    assert.equal(r.status, 1, `${address}: expected a violation\n${r.stdout}`);
+    assert.ok(r.stderr.includes(`socket "http" (sockets[0]) in config.capnp ${said}`), `${address}:\n${r.stderr}`);
+    assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", `${address}:\n${r.stderr}`);
+  }
+});
+
+test("Inv 19 — with no bundle naming a Worker of config.capnp, there is no host to hold a socket to, and it says so", () => {
+  const r = lintScenario({
+    cluster: { bundles: [{ name: "mache", tier: "cluster" }] },
+    config: { workers: [], services: [NO_NETWORK], sockets: [{ name: "http", address: "*:8787", service: NO_NETWORK_SERVICE }] },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /0 edges inside a host, and no socket held to one, for Inv 19: no bundle names a Worker of config\.capnp/);
+});
+
+test("Inv 19 holds on the SHIPPED tree, and read the gateway's socket against its port", () => {
+  // Non-vacuity: a rail that lost the config's host, or its sockets, would
+  // hold nothing and pass.
+  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(r.status, 0, `the shipped tree must satisfy Inv 19:\n${r.stdout}${r.stderr}`);
+  const m = r.stdout.match(/(\d+) edge\(s\) inside "cloister-router"'s workerd, (\d+) Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, and (\d+) socket\(s\), each serving its own Worker at a port it declares, for Inv 19/);
+  assert.ok(m, `no Inv 19 count line:\n${r.stdout}`);
+  assert.ok(Number(m[3]) > 0, `Inv 19 read no socket on the shipped tree:\n${r.stdout}`);
 });

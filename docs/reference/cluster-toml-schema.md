@@ -40,7 +40,8 @@ schema cannot:
 - names that must be unique, or must match a name declared elsewhere;
 - a connection's port existing on its target bundle, with the same
   `appProtocol`;
-- a `minStrength` the placements can meet;
+- a `minStrength` that what holds the edge can meet: its two placements, or
+  its host for an edge inside one workerd;
 - a port setting exactly one of `port` and `socket`, and a socket port being
   exposed only by a bundle placed compose (ADR-0075 §11);
 - an `appProtocol` being a blessed `art.*` label or a vendor `x-` label;

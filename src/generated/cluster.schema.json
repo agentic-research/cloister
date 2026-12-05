@@ -141,7 +141,7 @@
         "name": { "type": "string", "description": "The connection's name. Unique per from bundle." },
         "appProtocol": { "type": "string", "description": "What is spoken. Must equal the target port's appProtocol." },
         "targets": { "type": "array", "items": { "$ref": "#/$defs/ConnectionTarget" }, "description": "Which bundle port answers, one row per environment." },
-        "minStrength": { "type": "string", "description": "The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if the two ends' placements deliver less. Empty means no floor." }
+        "minStrength": { "type": "string", "description": "The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if what holds the edge delivers less: the two ends' placements, or their host for an edge inside one workerd. Empty means no floor." }
       },
       "required": ["from", "name", "appProtocol", "targets", "minStrength"],
       "additionalProperties": false

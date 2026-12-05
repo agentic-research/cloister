@@ -4,8 +4,9 @@
 // runs, a bundle of kind `workerd` is a Worker inside another bundle's
 // workerd, and every reader finds "inside" through one function, `hostOf`.
 //
-// Three things are held here:
+// Four things are held here:
 //   - the link itself, on both shapes a bundle is read in;
+//   - what holds an edge inside a host, as the declaration says it (§4);
 //   - every refusal the parser gives, by name, for a file that writes the
 //     link wrongly or asks of a hosted Worker what only a process has;
 //   - that nothing of an edge inside a host is a placement's: each emitter
@@ -24,7 +25,7 @@ import { parseAllDocuments } from "yaml";
 
 import { emitK8sDir, lowerDir } from "../../commands/cluster.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
-import { INSIDE_HOST_STRENGTH, PLACEMENT_KINDS, checkableBundle, placementFor } from "../../lib/cluster/connections.mjs";
+import { PLACEMENT_KINDS, checkableBundle, placementFor } from "../../lib/cluster/connections.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import {
   BINDING_PROTOCOLS,
@@ -32,7 +33,9 @@ import {
   hostNameIn,
   hostNameOf,
   hostOf,
+  hostStartProblem,
   insideHost,
+  insideHostHold,
   isHosted,
   placedConnections,
   placedEnvRows,
@@ -84,8 +87,9 @@ ${row.includes("=") ? row : `connection = "${row}"`}
  * @param {Array<[string, string, string?]>} [o.placed] placement rows
  * @param {string} [o.mode] executionMode
  * @param {string} [o.extra] more TOML, in the bundle's table
+ * @param {string[] | null} [o.args] what it starts workerd with; null declares none
  */
-function host({ name = "edge", worker = name, env = [], placed = [], mode = "", extra = "" } = {}) {
+function host({ name = "edge", worker = name, env = [], placed = [], mode = "", extra = "", args = ["serve", "/etc/workerd/config.capnp"] } = {}) {
   return `
 [[bundles]]
 name = "${name}"
@@ -94,8 +98,7 @@ tier = "cluster"${worker === "" ? "" : `\nworkerdServiceName = "${worker}"`}
 ${extra}
 [bundles.external]
 image = "example.com/${name}:1"
-entryPoint = "/usr/local/bin/workerd"
-args = ["serve", "/etc/workerd/config.capnp"]${mode === "" ? "" : `\nexecutionMode = "${mode}"`}
+entryPoint = "/usr/local/bin/workerd"${args === null ? "" : `\nargs = ${JSON.stringify(args)}`}${mode === "" ? "" : `\nexecutionMode = "${mode}"`}
 ${envRows("external", env)}
 [[bundles.ports]]
 name = "http"
@@ -507,24 +510,92 @@ test("an edge inside a host is declared as any connection, both ways, and bound 
   assert.equal(insideHost(peers.connections[0], new Map(peers.bundles.map((b) => [b.name, b]))), true);
 });
 
-test("the strength of an edge inside a host is none until a rail holds it, so a minimum above none is refused", async () => {
-  assert.equal(INSIDE_HOST_STRENGTH, "none");
-  const withMinimum = (minStrength) => parse(host(), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength }));
-  for (const minStrength of ["policy", "capability"]) {
-    await assert.rejects(
-      withMinimum(minStrength),
-      literal(
-        `connection "tool" (from "edge") env "compose": minStrength "${minStrength}" is not met — "edge" and "tool" run in one workerd, ` +
-          '"edge"\'s, and an edge inside a host is "none" until a rail holds the host\'s config to it (ADR-0089 §4)',
-      ),
-    );
+// What `insideHostHold` says of the fixture's two edges: to the Worker the
+// host runs for `tool`, and to the host's own.
+const HELD = 'the workerd config written for "edge" from this declaration names "tool"\'s Worker only where a connection declared to it is bound, and no socket serves it (lint:bundle-isolation Inv 19 holds the config those bindings are written into). "edge" starts workerd with nothing that opens another way in. So in an image built from this declaration, a Worker with no connection to "tool" has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller\'s own edge';
+const OWN = '"edge"\'s own Worker is the one its sockets serve, so whoever reaches a port of "edge" reaches it: this binding adds a caller and holds none back';
+const UNREAD = (problem) => `${problem}. What the process opens beside its config is then not known (workerd's --debug-port, for one, reaches every service in it), so nothing shows the binding is the only way to "tool"`;
+const DEBUG_PORT = ["serve", "--debug-port=127.0.0.1:9229", "/etc/workerd/config.capnp"];
+
+test("hostStartProblem reads one command line, and names anything else as not read", () => {
+  const start = (args) => hostStartProblem({ name: "edge", kind: { external: { args } } });
+  for (const args of [
+    ["serve", "/etc/workerd/config.capnp"],
+    ["serve", "--experimental", "/etc/workerd/config.capnp"],
+    ["serve", "/etc/workerd/config.capnp", "--experimental"],
+  ]) assert.equal(start(args), null, args.join(" "));
+  // The checkable shape, which the parser's checks read.
+  assert.equal(hostStartProblem({ name: "edge", kind: "external", args: ["serve", "c.capnp"] }), null);
+  assert.equal(hostStartProblem({ name: "edge", kind: "external", args: [] }), '"edge" declares no args, so the command line its image starts workerd with is not declared');
+
+  const notRead = (option) => `"edge" starts workerd with ${JSON.stringify(option)}, an option not read here`;
+  for (const [args, problem] of [
+    [[], '"edge" declares no args, so the command line its image starts workerd with is not declared'],
+    [["compile", "c.capnp"], '"edge" starts workerd with "compile" first, and the command read here is "serve"'],
+    // What opens the process beside its config, and what moves a listener.
+    [DEBUG_PORT, notRead("--debug-port=127.0.0.1:9229")],
+    [["serve", "--inspector-addr=0.0.0.0:9229", "c.capnp"], notRead("--inspector-addr=0.0.0.0:9229")],
+    [["serve", "-i0.0.0.0:9229", "c.capnp"], notRead("-i0.0.0.0:9229")],
+    [["serve", "--socket-addr=http=*:9999", "c.capnp"], notRead("--socket-addr=http=*:9999")],
+    [["serve", "--socket-fd=http=3", "c.capnp"], notRead("--socket-fd=http=3")],
+    // What it does not know is not read either, whatever it does.
+    [["serve", "--verbose", "c.capnp"], notRead("--verbose")],
+    [["serve", "--external-addr=PEER=10.0.0.1:80", "c.capnp"], notRead("--external-addr=PEER=10.0.0.1:80")],
+    [["serve", "--", "c.capnp"], notRead("--")],
+    // The config file, once: a second name would be a constant in it.
+    [["serve", "--experimental"], '"edge" starts workerd with 0 arguments that are not options, and one is read: its config file'],
+    [["serve", "c.capnp", "other"], '"edge" starts workerd with 2 arguments that are not options ("c.capnp", "other"), and one is read: its config file'],
+  ]) assert.equal(start(args), problem, args.join(" "));
+});
+
+test("insideHostHold: capability to a Worker the host runs for another bundle, none to its own, none when its command line is not read", async () => {
+  const cluster = await parse(host(), hosted());
+  const [edge, tool] = cluster.bundles;
+  assert.deepEqual(insideHostHold(edge, tool), { strength: "capability", why: HELD });
+  assert.deepEqual(insideHostHold(edge, edge), { strength: "none", why: OWN });
+  // Both shapes say the same.
+  assert.deepEqual(insideHostHold(checkableBundle(edge), checkableBundle(tool)), { strength: "capability", why: HELD });
+  assert.deepEqual(insideHostHold(checkableBundle(edge), checkableBundle(edge)), { strength: "none", why: OWN });
+
+  const [open] = (await parse(host({ args: DEBUG_PORT }), hosted())).bundles;
+  const unread = { strength: "none", why: UNREAD('"edge" starts workerd with "--debug-port=127.0.0.1:9229", an option not read here') };
+  assert.deepEqual(insideHostHold(open, tool), unread);
+  assert.deepEqual(insideHostHold(checkableBundle(open), checkableBundle(tool)), unread);
+  // Its own Worker is none for the reason that does not depend on the command line.
+  assert.deepEqual(insideHostHold(open, open), { strength: "none", why: OWN });
+});
+
+test("an edge inside a host is held to its minStrength when the file is read, by what the declaration says holds it", async () => {
+  // To a Worker the host runs for another bundle: every minimum is met,
+  // wherever the host is placed.
+  for (const minStrength of ["none", "policy", "capability"]) {
+    const cluster = await parse(host(), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength }));
+    assert.equal(cluster.connections[0].minStrength, minStrength);
   }
-  // Wherever the host is placed: a microVM's capability is about the process's edges.
+  await parse(host({ mode: "microvm" }), hosted(), connection("edge", "tool", [["local", "tool", "fetch"]], { minStrength: "capability" }));
+  await parse(host({ placed: [["prod", "kubernetes", "edge.yaml"]] }), hosted(), connection("edge", "tool", [["prod", "tool", "fetch"]], { minStrength: "capability" }));
+
+  // To the host's own Worker: none, so any minimum above it is refused. A
+  // microVM's capability is about the process's edges, and this one is inside.
+  const refusal = (from, to, why) =>
+    `: minStrength "policy" is not met — "${from}" and "${to}" run in one workerd, "edge"'s, and the edge between them is "none": ${why} (ADR-0089 §4)`;
   await assert.rejects(
-    parse(host({ mode: "microvm" }), hosted(), connection("edge", "tool", [["local", "tool", "fetch"]], { minStrength: "capability" })),
-    /an edge inside a host is "none" until a rail holds the host's config to it/,
+    parse(host({ mode: "microvm" }), hosted(), connection("tool", "edge", [["local", "edge", "http"]], { minStrength: "policy" })),
+    literal(`connection "edge" (from "tool") env "local"${refusal("tool", "edge", OWN)}`),
   );
-  assert.equal((await withMinimum("none")).connections[0].minStrength, "none");
+  assert.equal((await parse(host(), hosted(), connection("tool", "edge", [["compose", "edge", "http"]], { minStrength: "none" }))).connections[0].minStrength, "none");
+
+  // A host whose command line is not read: none, to any Worker in it.
+  await assert.rejects(
+    parse(host({ args: DEBUG_PORT }), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength: "policy" })),
+    literal(`connection "tool" (from "edge") env "compose"${refusal("edge", "tool", UNREAD('"edge" starts workerd with "--debug-port=127.0.0.1:9229", an option not read here'))}`),
+  );
+  await assert.rejects(
+    parse(host({ args: null }), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength: "policy" })),
+    literal(refusal("edge", "tool", UNREAD('"edge" declares no args, so the command line its image starts workerd with is not declared'))),
+  );
+  // With no minimum the file parses, and the graph says what holds the edge.
+  await parse(host({ args: DEBUG_PORT }), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]]));
 });
 
 test("an edge inside a host targets one bundle: the binding is in a config that is one for every environment", async () => {
@@ -611,26 +682,37 @@ test("a hosted Worker's connection out of its host is refused by name: no placem
 
 // ── §4: the graph reads the edge through the host ────────────────────────
 
-test("cluster graph: an edge inside a host is a service binding, where the host is placed, and none", async () => {
-  const cluster = await parse(
-    host({ mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]], env: [["TOOL", "tool"]] }),
+test("cluster graph: an edge inside a host is a service binding where the host is placed, capability to a Worker it runs and none to its own", async () => {
+  const declare = (args) => parse(
+    host({ args, mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]], env: [["TOOL", "tool"]] }),
     hosted({ env: [["EDGE", "edge"]] }),
-    connection("edge", "tool", [["prod", "tool", "fetch"], ["local", "tool", "fetch"]]),
+    connection("edge", "tool", [["prod", "tool", "fetch"], ["local", "tool", "fetch"]], { minStrength: "capability" }),
     connection("tool", "edge", [["prod", "edge", "http"]]),
   );
-  const why = (target) => `the binding is in the config "edge"'s image ships, and no rail yet shows that config gives "${target}" no other way in (ADR-0089 §4)`;
+  const cluster = await declare();
   const prod = clusterGraph(cluster, "prod");
-  assert.deepEqual(prod.edges.map((e) => [e.from, e.to, e.carrier, e.strength, e.meetsMinimum, e.why]), [
-    ["edge", "tool", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "tool"', "none", true, why("tool")],
-    ["tool", "edge", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "edge"', "none", true, why("edge")],
+  assert.deepEqual(prod.edges.map((e) => [e.from, e.to, e.carrier, e.strength, e.minStrength, e.meetsMinimum, e.why]), [
+    ["edge", "tool", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "tool"', "capability", "capability", true, HELD],
+    ["tool", "edge", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "edge"', "none", "none", true, OWN],
   ]);
-  assert.deepEqual(prod.counts, { none: 2, policy: 0, capability: 0 });
-  // The same binding under another placement of the host: its kind is named, and credits nothing.
+  assert.deepEqual(prod.counts, { none: 1, policy: 0, capability: 1 });
+  // The same binding under another placement of the host. Its kind is named,
+  // and what holds the edge is the same: it is inside the process.
   const local = clusterGraph(cluster, "local");
-  assert.deepEqual(local.edges.map((e) => [e.carrier, e.strength]), [['inside "edge"\'s workerd (microvm), a service binding to the Worker "tool"', "none"]]);
+  assert.deepEqual(local.edges.map((e) => [e.carrier, e.strength, e.why]), [['inside "edge"\'s workerd (microvm), a service binding to the Worker "tool"', "capability", HELD]]);
   assert.deepEqual(local.elsewhere, [{ from: "tool", name: "edge", envs: ["prod"] }]);
   const text = renderGraph(prod);
-  assert.ok(text.includes('inside "edge"\'s workerd (kubernetes), a service binding to the Worker "tool"'), text);
+  assert.ok(text.includes('edge → tool   [capability]   connection "tool"'), text);
+  assert.ok(text.includes(`  held by: ${HELD}`), text);
+  assert.ok(text.includes('tool → edge   [none]   connection "edge"'), text);
+  assert.ok(text.includes(`  held by: ${OWN}`), text);
+});
+
+test("cluster graph: an edge inside a host whose command line is not read is none, and says what was not read", async () => {
+  const cluster = await parse(host({ args: DEBUG_PORT }), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]]));
+  assert.deepEqual(clusterGraph(cluster, "compose").edges.map((e) => [e.strength, e.why]), [
+    ["none", UNREAD('"edge" starts workerd with "--debug-port=127.0.0.1:9229", an option not read here')],
+  ]);
 });
 
 test("cluster graph: handed an edge inside a host that is not placed, it credits nothing and says why", () => {

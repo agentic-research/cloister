@@ -271,7 +271,7 @@ type ConnectionSpec struct {
 	AppProtocol string `json:"appProtocol"`
 	// Which bundle port answers, one row per environment.
 	Targets []ConnectionTarget `json:"targets"`
-	// The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if the two ends' placements deliver less. Empty means no floor.
+	// The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if what holds the edge delivers less: the two ends' placements, or their host for an edge inside one workerd. Empty means no floor.
 	MinStrength string `json:"minStrength"`
 }
 

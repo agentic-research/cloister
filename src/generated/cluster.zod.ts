@@ -212,7 +212,7 @@ export const ConnectionSpecSchema: z.ZodType<ConnectionSpec> = z.lazy(() =>
     appProtocol: z.string().default(""),
     /** Which bundle port answers, one row per environment. */
     targets: z.array(ConnectionTargetSchema).readonly().default([]),
-    /** The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if the two ends' placements deliver less. Empty means no floor. */
+    /** The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if what holds the edge delivers less: the two ends' placements, or their host for an edge inside one workerd. Empty means no floor. */
     minStrength: z.string().default(""),
   }).strict());
 

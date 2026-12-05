@@ -428,9 +428,12 @@ struct ConnectionSpec $Traits.doc("One declared outbound connection from a bundl
   targets @3 :List(ConnectionTarget) $Traits.doc("Which bundle port answers, one row per environment.");
   # ADR-0070 §3: "" (no floor) | "none" | "policy" | "capability". An edge's
   # strength in an env is the meet of its two ends' placements (microvm =
-  # capability, kubernetes = policy, knative and all else = none); below this floor the build
-  # fails by name. Append-only ordinal per ADR-0004.
-  minStrength @4 :Text $Traits.doc("The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if the two ends' placements deliver less. Empty means no floor.");
+  # capability, kubernetes = policy, knative and all else = none). An edge
+  # between two bundles of one host leaves no process, and is read from the
+  # host instead: `capability` to a Worker it runs for another bundle, `none`
+  # to its own (ADR-0089 §4). Below this floor the build fails by name.
+  # Append-only ordinal per ADR-0004.
+  minStrength @4 :Text $Traits.doc("The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if what holds the edge delivers less: the two ends' placements, or their host for an edge inside one workerd. Empty means no floor.");
 }
 
 # One environment's answer to a connection. This slice declares only the

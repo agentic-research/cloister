@@ -227,6 +227,55 @@ This settles ADR-0075 §4's "crediting workerd". There is no workerd
 placement to credit. An edge inside one host is credited by the rail above,
 and every other edge is its hosts'.
 
+**Amended 2026-12-05, when the rail was built.** Building it showed three
+things the first bullet leaves out.
+
+- *An edge to the host's own Worker is `none`.* The rule above already
+  gives this: the host's sockets serve that Worker, so the config does give
+  it another way in. A binding to it from a Worker the host runs adds a
+  caller and holds none back. Who else reaches it is what holds the host's
+  ports, and those are other edges.
+- *The command line is read too.* The config is not all a workerd process
+  opens. `workerd serve --debug-port` "exposes a privileged interface that
+  allows access to all services in the process", `--socket-addr` and
+  `--socket-fd` move a listener, `--inspector-addr` enables the inspector
+  protocol, and `--import-path` changes what the config's imports read. A
+  host's `args` are workerd's command line (ADR-0075 §14), so the
+  declaration states it. One shape is read:
+  `serve [--experimental] <config-file>`. With any other the edge is
+  `none`, and the reason names the argument that was not read. The options
+  that open something are not listed, so one a later workerd adds is not
+  read either. Every placement starts a host with the `args` it declares.
+  Compose alone adds to them, and adds only the addresses of the host's
+  connections, which a test holds on every rendered compose file.
+- *What the reading rests on.* `cloister cluster graph` reads
+  `cluster.toml` only (ADR-0075 §3), so the strength is a function of the
+  declaration: the host link, whether the target is the host's own Worker,
+  and the host's command line (`insideHostHold`,
+  `cli/lib/cluster/hosts.mjs`). The parser holds a connection's
+  `minStrength` to the same function. The rail holds the config to what the
+  function assumes, in the tree the image is built from. It is
+  `lint:bundle-isolation` Inv 19:
+  - the config names a hosted Worker once, as its service. The bindings to
+    it are generated from the connections declared to it, so any other
+    mention is a caller `cluster.toml` does not declare. The fields that
+    designate a service are not listed: the rail refuses the Worker's name
+    anywhere else in the evaluated config, and says where it is;
+  - every socket serves the host's own Worker, at an address that is a
+    port the host declares;
+  - an edge inside a host whose config the rail does not read is refused.
+
+  So `capability` here is a statement about an image built from this
+  declaration, and the reason the graph prints says so. The graph cannot
+  see which image a host runs. That is ADR-0075 §14's open item ("the tag
+  still says nothing of the cluster"), and it bounds every binding of a
+  host, not this reading alone. Until an image says which declaration it
+  was built from, and something holds the two equal, a host started from
+  another image is not what the graph describes. A bundle that runs
+  workerd from a config cloister does not write stays outside all of this:
+  `notme-identity` is one, names no Worker, and is read as any other
+  process.
+
 ### 5. An input's host is written the same way
 
 An input's `tenancy.workerdId` names the bundle that hosts the input. Inv 6
@@ -266,7 +315,8 @@ or refuse it by name.
 - `lint:bundle-isolation` joins a Worker in a config to a bundle by host and
   name. One config is one process: the Workers a cluster claims in it
   belong to one host, as its own Worker or as Workers it hosts.
-- The rail §4 names, before any edge inside a host reads `capability`.
+- The rail §4 names, before any edge inside a host reads `capability`. It
+  is Inv 19 (§4, amended).
 - A test holds `cloister cluster graph` to the emitters for an edge inside
   a host and for an edge that leaves one, as ADR-0075 §3 does for compose.
 
@@ -291,6 +341,9 @@ Not decided here:
 - Cloudflare as a placement kind (§1).
 - A named entrypoint of a Worker, and RPC over a binding. A hosted Worker's
   one port is its default entrypoint.
+- A Durable Object class of a hosted Worker, bound from another Worker. It
+  is a way into the Worker that no connection declares, so Inv 19 refuses
+  it with every other mention of the Worker's name (§4, amended).
 - A host's port served by a Worker it hosts. A socket serves the host's own
   Worker.
 - Building a hosted Worker's service into its host's config from the
@@ -327,8 +380,9 @@ Not decided here:
 | §3 a hosted Worker as a connection end | built for an edge inside its host: the workerd driver writes it into the host's config as a service binding, and the parser refuses a row of a hosted Worker that is not a binding to a connection (a literal, a secret, a path). Not built: a hosted Worker's connection out of its host. The parser refuses it by name, because no placement gives that binding an address yet |
 | §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that |
 | Rails: a Worker in a config joined to a bundle by host and name | built: `lint:bundle-isolation` holds the host link by the parser's rule, joins by host and name, and refuses a config whose Workers two hosts claim. Inv 18 holds each bundle of the config's host that names a Worker to a Worker service the config declares |
-| §4 strength through the host, and the rail for an edge inside one | not built: an edge inside a host reads `none`, and a `minStrength` above it is refused |
-| Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | not built |
+| §4 strength of an edge inside a host, and its rail | built, as §4's amendment says: `insideHostHold` reads the strength from the declaration, for the graph and for the parser's `minStrength` check, and `lint:bundle-isolation` Inv 19 holds the config to it. No committed cluster has such an edge. Inv 19 holds the gateway's one socket to its declared port on the shipped tree |
+| §4 strength of an edge between two hosts, with a hosted Worker at one end | not built, because no such edge can be declared yet: the parser refuses a hosted Worker's connection out of its host (third row), and a connection from outside targets the host |
+| Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | built. `gen/test/emit-workerd-config.test.mjs` writes a host's config and its compose file from one declaration and requires what the graph says of both edges to be in them. `cli/test/cluster/graph.test.mjs` requires, on every rendered compose file, that a host runs the command it declares followed by one address per connection, where the graph says that edge is carried |
 | §5 `tenancy.host`, `tenancy.sharesHostWith` | not built |
 | §6 the notes in ADR-0070, ADR-0075, ADR-0081, ADR-0030 and `CLAUDE.md` | written with this ADR |
 
@@ -347,4 +401,9 @@ What the built parts do not reach yet:
   environment variable, which a Worker does not read, so the dial fails at
   the address no placement wired.
 - The rails read one config, this repository's gateway's. A Worker in
-  another bundle's workerd is reported as not read.
+  another bundle's workerd is reported as not read, and an edge inside that
+  workerd is refused (Inv 19), because nothing would hold what the graph
+  says of it.
+- Nothing ties the image a host runs to the declaration its config was
+  written from (§4's amendment). An edge inside a host is read for an image
+  built from this declaration.

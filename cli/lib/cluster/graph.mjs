@@ -22,12 +22,14 @@
 //
 // An edge between two bundles of one host does not leave the process: it is
 // a service binding in the host's workerd config, and no placement carries
-// it (ADR-0089 §4). It is listed with the rest, as what it is.
+// it (ADR-0089 §4). It is listed with the rest, as what it is. What holds it
+// is read from the declaration (`insideHostHold`), because the config is not
+// read here: a rail holds the config to what that function says, and the
+// reason printed says which image it is true of.
 //
 // It reads cluster.toml only. It writes nothing and starts nothing.
 
 import {
-  INSIDE_HOST_STRENGTH,
   MANIFEST_KINDS,
   STRENGTHS,
   checkableBundle,
@@ -39,7 +41,7 @@ import {
 } from "./connections.mjs";
 import { connectionEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { hostOf } from "./hosts.mjs";
+import { hostOf, insideHostHold } from "./hosts.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(" and ");
@@ -162,11 +164,7 @@ function insideHostEdge(host, hostKind, target) {
   if (hostKind === null) {
     return { carrier, strength: "none", why: `"${host.name}" has no placement in this environment, so the workerd the edge is inside does not run here` };
   }
-  return {
-    carrier,
-    strength: INSIDE_HOST_STRENGTH,
-    why: `the binding is in the config "${host.name}"'s image ships, and no rail yet shows that config gives "${target.name}" no other way in (ADR-0089 §4)`,
-  };
+  return { carrier, ...insideHostHold(host, target) };
 }
 
 /**
