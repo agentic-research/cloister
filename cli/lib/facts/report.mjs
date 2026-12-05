@@ -18,7 +18,7 @@
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
-import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretKeyOf, startOf } from "../cluster/connections.mjs";
+import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretIn, startOf } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
@@ -760,7 +760,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set()) {
       if (env === undefined || t.env === env) declared.push({ from: c.from, name: c.name, to: t.bundle, env: t.env });
     }
   }
-  const inSecret = secretBorne(cluster?.bundles);
+  const inSecret = secretBorne(cluster?.bundles, env);
   const findings = [];
   // Without --env there is no one environment to take a name from.
   if (renamed.length) {
@@ -1145,13 +1145,25 @@ function compareEnv(b, external, shown, join, cluster, env, say) {
     const source = envSource(row);
     if (source === "secret") {
       if (variable.secret === undefined) { one("contradicted", { reason: "the bundle reads it from a secret, and the workload sets it as text" }); continue; }
-      if (variable.secret !== row.secret) { one("contradicted", { reason: "it reads another secret" }); continue; }
-      // A row that names no key reads the one every placement reads for it
-      // (secretKeyOf). A workload that names none reads its platform's,
-      // which Cloud Run's reference does not state.
+      // The secret as this environment calls it, and the key or version read
+      // there: its placement's, where a secrets row gives them, else the
+      // row's (secretIn). A row that names no key reads the one every
+      // placement reads for it (secretKeyOf). A workload that names none
+      // reads its platform's, which Cloud Run's reference does not state.
+      const want = secretIn(row, b, env);
+      const unsaid = (what) => `, and no [[bundles.placements.secrets]] row says ${what} in "${env}"`;
+      if (variable.secret !== want.secret) {
+        one("contradicted", { reason: want.placed.secret ? "it reads another secret than its placement here names" : `it reads another secret${unsaid("its secret goes by another name")}` });
+        continue;
+      }
       if (variable.key === "") one("unknown", { reason: "the workload names no key or version of its secret, and these inputs do not show which one it reads" });
-      else if (variable.key === secretKeyOf(row)) one("evidenced", { matched: (row.secretKey ?? "") === "" ? "the same secret, at the key or version a row that names none reads" : "the same secret, at the same key or version" });
-      else one("contradicted", { reason: "it reads another key or version of its secret" });
+      else if (variable.key === want.key) {
+        const secret = want.placed.secret ? "the secret its placement here names" : "the same secret";
+        const key = want.placed.key ? "the key or version its placement here names" : (row.secretKey ?? "") === "" ? "the key or version a row that names none reads" : "the same key or version";
+        one("evidenced", { matched: `${secret}, at ${key}` });
+      } else {
+        one("contradicted", { reason: want.placed.key ? "it reads another key or version of its secret than its placement here names" : `it reads another key or version of its secret${unsaid("another is read")}` });
+      }
       continue;
     }
     if (variable.secret !== undefined) {

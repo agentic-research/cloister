@@ -440,7 +440,9 @@ export const COMMANDS = [
       "The image, entry point, args and literal env values are written as declared. An " +
       "env row bound to a connection is set to that connection's address in this " +
       "placement, plus its path. An env row bound to a secret becomes a secretKeyRef, and " +
-      "the manifest says which Secret to create. A manifest that already exists is never " +
+      "the manifest says which Secret to create. The Secret's name and key are the env row's, " +
+      "unless the placement row names another for that variable ([[bundles.placements.secrets]]): " +
+      "a secret may be called something else in each environment. A manifest that already exists is never " +
       "overwritten. Nothing is applied. Then run `cluster k8s`: it holds the addresses in " +
       "these manifests to the declared connections and writes the NetworkPolicies. An " +
       "address that crosses placements is refused. ADR-0074 §7.",

@@ -168,6 +168,33 @@ one that differs. A `--bundle` that names a workload the plan does not draft,
 a name that is not a DNS label, or a name another workload is drafted as is
 refused, and nothing is printed.
 
+A secret may be called something else too. Cloud Run names a secret in
+another project `projects/<project>/secrets/<name>`, and a Secret Manager ID
+may hold uppercase letters and underscores, none of which a Kubernetes Secret
+name may. Cloud Run reads a version, where Kubernetes reads a key. Say what
+the secret is called, and which key or version is read, on the placement row
+of the environment where it differs:
+
+```toml
+[[bundles.placements]]
+env = "dev"
+kind = "kubernetes"
+
+[[bundles.placements.secrets]]
+variable = "DB_PASSWORD"
+secret = "orders-db"
+secretKey = "password"
+```
+
+The env row `DB_PASSWORD` still says what is read everywhere else: as
+drafted, the name and version the prod plan gives. `cluster lower --env dev`
+then refers to the Secret `orders-db` at key `password`, and
+`inspect --env dev` holds a workload there to the same. Each row names one
+variable that reads a secret, once per placement, and what it leaves empty is
+the env row's. A row for any other variable, or one that changes nothing, is
+refused. Only a placement cloister does not build takes these rows, since
+compose, a microVM and a Worker each refuse a secret row.
+
 ## What each workload runs
 
 The names differ; what each workload runs does not. That is the bundle,
@@ -190,8 +217,9 @@ that is the bundle there is held to it, field by field:
   perhaps those arguments after a command given none. A start that depends
   on them is `unknown`, unless no image could make the two the same;
 - each variable: the same text; the same secret, by name and by the key or
-  version it reads (a row that names none reads `latest`); or, for one bound
-  to a connection, the whole address of the workload that connection reaches
+  version it reads, as its placement there names them or else as its env row
+  does (a row that names none reads `latest`); or, for one bound to a
+  connection, the whole address of the workload that connection reaches
   there, with the same path;
 - each port, by number, and by protocol where the plan declares one. A port
   the bundle listens on and the workload does not declare is `contradicted`
