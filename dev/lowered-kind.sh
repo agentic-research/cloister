@@ -47,6 +47,9 @@
 #       - a job that runs two containers is drafted from the one
 #         `--container` names, and that is the one that runs: its Job
 #         completes, and what it printed is the server's answer
+#       - the server runs with the CPU and memory the plan gives it in GCP:
+#         the draft copies them to its bundle, and the kernel applies them
+#         to its container here (ADR-0088)
 #
 # The refusals are the ones that matter. Without them this would pass on a
 # cluster that enforces nothing, and "strength: policy" would be a word.
@@ -245,6 +248,22 @@ if [ "$SCENARIO" != "knative" ]; then
     k rollout status "deployment/$bundle" -n "$bundle" --timeout=180s
   done
   hostport="$(given_hostport caller deployment/caller SERVER_URL .spec.template.spec)"
+
+  if [ "$SCENARIO" = "drafted" ]; then
+    say "the server runs with the CPU and memory the plan gives it in GCP"
+    # The plan gives server-prod one CPU and 512Mi. The draft copied both to
+    # the server bundle, and lowering wrote them as its container's limits
+    # (ADR-0088). What is read here is what the kernel applies, inside the
+    # container (cgroup v2): 512Mi is 536870912 bytes, and one CPU is a quota
+    # of 100000 µs in every 100000 µs period.
+    memory="$(k exec -n server deployment/server -- cat /sys/fs/cgroup/memory.max)" \
+      || fail "could not read the server's memory limit: the kind node needs cgroup v2"
+    cpu="$(k exec -n server deployment/server -- cat /sys/fs/cgroup/cpu.max)" \
+      || fail "could not read the server's CPU limit: the kind node needs cgroup v2"
+    [ "$memory" = "536870912" ] || fail "the server's memory limit is \"$memory\", not 536870912 bytes (512Mi), the plan's"
+    [ "$cpu" = "100000 100000" ] || fail "the server's CPU limit is \"$cpu\", not \"100000 100000\" (one CPU), the plan's"
+    echo "ok: server runs with one CPU and 512Mi, as in GCP"
+  fi
 
   say "the declared caller reaches the server"
   must_connect "caller → server" caller deployment/caller "$hostport"

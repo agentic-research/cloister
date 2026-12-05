@@ -10,9 +10,10 @@
 //
 // cluster.toml is the one description every placement is lowered from, so the
 // draft carries everything a workload is started with that the inputs hold:
-// its image, arguments, run mode, and environment. An env value is drafted as
-// what it IS, not as text, read once with the value check (report.mjs
-// readEnv), so a draft checks clean against what it was drafted from:
+// its image, arguments, run mode, CPU and memory limits, and environment. An
+// env value is drafted as what it IS, not as text, read once with the value
+// check (report.mjs readEnv), so a draft checks clean against what it was
+// drafted from:
 //
 //   a constant in the configuration   → a literal `value`
 //   another workload's address        → a `connection` binding. The address
@@ -33,8 +34,9 @@
 import { stringify as stringifyToml } from "smol-toml";
 
 import { DEFAULT_SECRET_KEY, dnsLabelProblem } from "../cluster/connections.mjs";
+import { LIMIT_FIELDS, limitValue } from "../cluster/limits.mjs";
 import { AFTER_APPLY, SENSITIVE } from "./facts.mjs";
-import { sectionsOf } from "./report.mjs";
+import { sectionsOf, untextedForm } from "./report.mjs";
 
 /**
  * "its command is known only after apply", "its command and args are marked
@@ -47,6 +49,42 @@ function unreadPhrase(items) {
     return `its ${items.map(([what]) => what).join(" and ")} ${one ? "is" : "are"} ${items[0][1]} and ${one ? "was" : "were"} not read`;
   }
   return `${items.map(([what, why]) => `its ${what} is ${why}`).join(" and ")}, and neither was read`;
+}
+
+/**
+ * A workload's CPU and memory limits, as `[bundles.external.limits]`: each
+ * as the workload states it, where ADR-0088 §2 reads it as one exact number,
+ * so the draft checks clean against what it came from (§5). A limit that is
+ * not drafted is said in `notes`, with why: not read, given as a number, or
+ * one the platform would round, cap or read in other units.
+ */
+function draftLimits(bundle, bundleName, notes) {
+  // A mapping that does not read limits leaves none to draft.
+  const limits = bundle.limits ?? { stated: {}, withheld: {} };
+  if (limits.blocks !== undefined) {
+    notes.push(`"${bundleName}": its container has ${limits.blocks} resources blocks, so which limits it is given is not known; no limit is drafted`);
+    return undefined;
+  }
+  const out = {};
+  const unread = [];
+  for (const field of LIMIT_FIELDS) {
+    const why = limits.withheld[field] ?? limits.withheld[""];
+    if (why !== undefined) { unread.push([`${field} limit`, why]); continue; }
+    if (!Object.hasOwn(limits.stated, field)) continue;
+    const stated = limits.stated[field];
+    if (typeof stated !== "string") {
+      notes.push(`"${bundleName}": its ${field} limit is given as ${untextedForm(stated)}, which is not read exactly, and is not drafted: a quantity is read from its text, so write it as a string`);
+      continue;
+    }
+    const value = limitValue(field, stated);
+    if (value.refused) {
+      notes.push(`"${bundleName}": its ${field} limit "${stated}" ${value.refused}, and is not drafted (ADR-0088 §2)`);
+      continue;
+    }
+    out[field] = stated;
+  }
+  if (unread.length) notes.push(`"${bundleName}": ${unreadPhrase(unread)}, so ${unread.length === 1 ? "it is not" : "neither is"} drafted`);
+  return Object.keys(out).length ? out : undefined;
 }
 
 /**
@@ -202,6 +240,8 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
       }
     }
     if (w.bundle.runs === "job") external.runs = "job";
+    const limits = draftLimits(w.bundle, bundleName, notes);
+    if (limits) external.limits = limits;
     bundle.external = external;
 
     const ports = [];

@@ -13,7 +13,8 @@ import { checkableBundle, parseTomlToCluster } from "../../lib/cluster/toml-to-c
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
-import { CPU_PERIOD_US, limitValue, readQuantity, sameQuantity } from "../../lib/cluster/limits.mjs";
+import { CPU_PERIOD_US, LIMIT_FIELDS, limitUnit, limitValue, readQuantity, sameQuantity } from "../../lib/cluster/limits.mjs";
+import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
 import { buildLaunchPlan, planLimits } from "../../commands/runtime-plan.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
@@ -82,6 +83,15 @@ test("a limit is read in the unit every placement applies it in", () => {
   for (const [field, text, amount] of amounts) {
     assert.equal(limitValue(field, text).amount, amount, `${field} ${text}`);
   }
+});
+
+test("every limit BundleLimits declares is one cloister reads, in a unit, and no other", async () => {
+  // A field added to the schema and not here would be declarable, applied by
+  // no placement and compared by nothing; one here and not there, never set.
+  const { BundleLimitsSchema } = await loadClusterSchema();
+  assert.deepEqual(Object.keys(BundleLimitsSchema.parse({})).sort(), [...LIMIT_FIELDS].sort());
+  assert.deepEqual(LIMIT_FIELDS.map(limitUnit), ["millicores", "bytes"]);
+  assert.throws(() => limitValue("gpu", "1"), /no limit is named "gpu": the limits are cpu and memory/);
 });
 
 test("a value that is not one exact limit is refused, and why is said", () => {

@@ -82,6 +82,7 @@ function objectOf(resource) {
               };
             }),
             ports: c.port.map((p) => ({ name: p.name, containerPort: p.container_port })),
+            ...(one(c.resources)?.limits ? { resources: { limits: one(c.resources).limits } } : {}),
           })),
         },
       },
@@ -214,6 +215,26 @@ test("the findings against cluster.toml are the same, whichever way the plan is 
   const typed = findings(plan());
   assert.ok(typed.length >= 2);
   assert.deepEqual(findings(asManifests(plan())), typed);
+});
+
+test("a limit a manifest gives as a number is not read as one exact quantity: unknown against the bundle, and not drafted", async () => {
+  const { parseTomlToCluster } = await import("../../lib/cluster/toml-to-cluster.mjs");
+  // `cpu = 1` in a manifest's HCL is a number in the plan, not text, and a
+  // quantity is read only from its text (ADR-0088 §5).
+  const doc = asManifests(plan());
+  manifestOf(doc, "kubernetes_manifest.deployment_server").values.manifest.spec.template.spec.containers[0].resources.limits.cpu = 1;
+  const cpu = async (cluster) => buildReport(importFacts(doc), await parseTomlToCluster(cluster), { env: "prod" }).findings.filter((f) => f.value?.field === "limit" && f.value.name === "cpu").map((f) => [f.kind, f.reason]);
+  assert.deepEqual(await cpu(draftCluster(importFacts(plan()), { env: "prod" }).toml), [
+    ["unknown", "the workload gives its cpu limit as a number, which is not read exactly: a quantity is read from its text, so write it as a string"],
+  ]);
+  const { toml, notes } = draftCluster(importFacts(doc), { env: "prod" });
+  assert.match(toml, /\[bundles\.external\.limits\]\nmemory = "512Mi"\n/);
+  assert.ok(notes.includes('"server": its cpu limit is given as a number, which is not read exactly, and is not drafted: a quantity is read from its text, so write it as a string'), notes.join("\n"));
+  // Not drafted, it is still said: the workload states one.
+  assert.deepEqual(await cpu(toml), [["undeclared", "the workload states a cpu limit, and the bundle declares none"]]);
+  // Nor is a value that is neither text nor a number, and it is not called one.
+  manifestOf(doc, "kubernetes_manifest.deployment_server").values.manifest.spec.template.spec.containers[0].resources.limits.cpu = { amount: 1 };
+  assert.ok(draftCluster(importFacts(doc), { env: "prod" }).notes.includes('"server": its cpu limit is given as a value that is not text, which is not read exactly, and is not drafted: a quantity is read from its text, so write it as a string'));
 });
 
 // ── env: a value is what the configuration says it is, or unknown ───────────
@@ -567,6 +588,12 @@ test("a Knative Service's visibility label says when it is cluster-local; with n
   assert.deepEqual(workload(unstated, "server", "Knative services").bundle.exposure, { attr: label, setting: "", expose: "" });
   const { notes } = draftCluster(importFacts(unstated), { env: "prod" });
   assert.ok(notes.some((n) => n.startsWith(`"server": these inputs do not state its ${label}, so whether it can be reached from outside is unknown`)), notes.join("\n"));
+});
+
+test("a Knative Service's limits are read from its container as a Deployment's are, and drafted", () => {
+  const doc = withKnativeServer();
+  assert.deepEqual(workload(doc, "server", "Knative services").bundle.limits, { stated: { cpu: "1", memory: "512Mi" }, withheld: {} });
+  assert.match(draftCluster(importFacts(doc), { env: "prod" }).toml, /name = "server"\nkind = "external"[\s\S]*?\[bundles\.external\.limits\]\ncpu = "1"\nmemory = "512Mi"\n/);
 });
 
 test("one kind is read one way: a kind two object specs define is refused", () => {

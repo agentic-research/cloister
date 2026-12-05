@@ -31,8 +31,20 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   not declare keeps cloister's defaults, as before. A signed run (ADR-0079)
   takes its RunSpec and RunGrant limits from the plan by the same rule, so
   the two paths cannot ask for different limits.
-- `inspect --env` holding Cloud Run and Kubernetes workloads to them, and the
-  draft writing them, are the next slice (ADR-0088 §5).
+- `inspect --env` holds each workload's limits to its bundle's, by number:
+  `"1"` and `"1000m"` are the same CPU, and `"512M"` is not `"512Mi"`. A
+  difference is `contradicted` and gives both values, since a limit is not a
+  secret. A limit the plan withholds, gives as a number rather than text, or
+  states in a form the declaration refuses is `unknown` where the bundle
+  declares one, and so is one the workload does not state, which leaves the
+  platform's default. Read from Cloud Run services and jobs, the Kubernetes
+  provider's workloads, and Deployments, StatefulSets, DaemonSets, Jobs and
+  Knative Services written as `kubernetes_manifest`, each as
+  `resources.limits` (ADR-0088 §5).
+- `inspect --draft` writes `[bundles.external.limits]` as the workload states
+  them, however the configuration sets them, and its notes say why one is
+  not written. The drafted kind run checks that its server is given, inside
+  its container, the one CPU and 512Mi the GCP plan gives it.
 
 ### 2026-12 — a secret may be called something else in each environment (ADR-0074 §4)
 

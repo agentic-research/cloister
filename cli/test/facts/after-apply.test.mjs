@@ -173,7 +173,7 @@ test("a grant whose member or role is known only after apply is said, unread, an
   // A role not read may be any, so the row is under none and counts against every one.
   assert.equal(finding(byRole, "workqueue").reason, "in a row, the role is known only after apply (the row names serviceAccount:workqueue@example-project.iam.gserviceaccount.com), so who may call it is not known from these inputs");
   // reconciler's whole entry: that row, and no "invoker: unknown" for want of one.
-  assert.match(renderReport(byRole), / {2}reconciler {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}\(any role\): serviceAccount:workqueue@example-project\.iam\.gserviceaccount\.com {2}\(its role is known only after apply, so it was not read\)\n {2}workqueue {2}/);
+  assert.match(renderReport(byRole), / {2}reconciler {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}\(any role\): serviceAccount:workqueue@example-project\.iam\.gserviceaccount\.com {2}\(its role is known only after apply, so it was not read\)\n {4}resources: withheld \(the plan knows it only after apply, so it was not read\)\n {2}workqueue {2}/);
 });
 
 // ── what it runs ─────────────────────────────────────────────────────────────
@@ -208,7 +208,9 @@ test("ports the plan knows only after apply: a sidecar's say nothing of the serv
   planned.values.template[0].containers[0].name = "app";
   const built = buildReport(importFacts(doc), { bundles: [], connections: [] });
   const { bundle, knownAfterApply } = workload(built, "reconciler");
-  assert.deepEqual(knownAfterApply, ["ports"]);
+  // Neither container's configuration writes a resources block, so the
+  // provider sets each after apply.
+  assert.deepEqual(knownAfterApply, ["ports", "resources"]);
   assert.equal(bundle.container, "app");
   assert.deepEqual(bundle.ports.map((p) => [p.name, p.port, p.assumed]), [["h2c", 8080, false]]);
   assert.equal(bundle.portsWithheld, undefined);
@@ -231,7 +233,7 @@ test("an env value known only after apply is said, and an edge is still found fr
   // sweep's TARGET is reconciler's address, which the plan knows only after apply.
   const built = buildReport(importFacts(plan()), { bundles: [], connections: [] });
   const sweep = workload(built, "sweep");
-  assert.deepEqual(sweep.knownAfterApply, ["env"]);
+  assert.deepEqual(sweep.knownAfterApply, ["env", "resources"]);
   assert.deepEqual(sweep.dials.map((d) => [d.to, d.by, d.where]), [["reconciler", "configuration", "env TARGET"]]);
   // A workload whose env is read from the configuration loses no edge to it, so the draft does not say one is missing.
   assert.ok(!notesOf(plan()).some((n) => /an edge that is only in/.test(n)));
@@ -272,7 +274,7 @@ test("a trimmed plan reads as the plan it was trimmed from, changes and configur
   // What the trim keeps of a change is what says what is unknown, and of the
   // configuration, whether each attribute read is written: without either,
   // the same values read differently.
-  assert.deepEqual(trimmed.resource_changes.find((c) => c.address === RECONCILER).change, { after_unknown: { id: true, template: [{ containers: [{ env: [], ports: [{}] }], service_account: true }], uri: true, urls: true } });
+  assert.deepEqual(trimmed.resource_changes.find((c) => c.address === RECONCILER).change, { after_unknown: { id: true, template: [{ containers: [{ env: [], ports: [{}], resources: true }], service_account: true }], uri: true, urls: true } });
   assert.deepEqual(trimmed.configuration.root_module.resources.find((r) => r.address === RECONCILER).expressions.template, [{ containers: [{ image: {}, ports: [{ container_port: {}, name: { constant_value: "h2c" } }] }] }]);
   // --whole keeps the planned values and the root module's configuration as they are.
   const whole = wholePlan(doc);

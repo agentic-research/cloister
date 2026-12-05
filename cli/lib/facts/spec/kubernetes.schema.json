@@ -209,6 +209,26 @@
                           "nesting_mode": "list",
                           "sensitive": false
                         },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
                         "stdin": {
                           "sensitive": false,
                           "type": "bool"
@@ -525,6 +545,26 @@
                             "protocol": {
                               "sensitive": false,
                               "type": "string"
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
                             }
                           },
                           "nesting_mode": "list",
@@ -863,6 +903,26 @@
                           "nesting_mode": "list",
                           "sensitive": false
                         },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
                         "stdin": {
                           "sensitive": false,
                           "type": "bool"
@@ -1191,6 +1251,26 @@
                             "protocol": {
                               "sensitive": false,
                               "type": "string"
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
                             }
                           },
                           "nesting_mode": "list",
@@ -1537,6 +1617,26 @@
                           "nesting_mode": "list",
                           "sensitive": false
                         },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
                         "stdin": {
                           "sensitive": false,
                           "type": "bool"
@@ -1877,6 +1977,26 @@
                             "protocol": {
                               "sensitive": false,
                               "type": "string"
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
                             }
                           },
                           "nesting_mode": "list",
@@ -2702,6 +2822,26 @@
                           "nesting_mode": "list",
                           "sensitive": false
                         },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
                         "stdin": {
                           "sensitive": false,
                           "type": "bool"
@@ -3030,6 +3170,26 @@
                             "protocol": {
                               "sensitive": false,
                               "type": "string"
+                            }
+                          },
+                          "nesting_mode": "list",
+                          "sensitive": false
+                        },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "string"
+                              ]
                             }
                           },
                           "nesting_mode": "list",

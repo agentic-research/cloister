@@ -31,6 +31,8 @@ export function mappedPaths(entry, { held = false } = {}) {
     paths.push(list.path);
     // A row's field may be a path through nested objects (`valueFrom.secretKeyRef.name`).
     for (const field of list.read ?? []) paths.push(`${list.path}.${field}`);
+    // A map on each row (a container's resource limits), read whole.
+    for (const field of list.maps ?? []) paths.push(`${list.path}.${field}`);
   }
   // A configured field is a path through nested blocks below the list.
   for (const list of entry.configLists ?? []) for (const field of list.fields ?? []) paths.push(`${list.path}.${field}`);

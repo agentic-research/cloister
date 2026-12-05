@@ -20,6 +20,7 @@
 
 import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretIn, startOf } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
+import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
 import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
@@ -253,6 +254,8 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
       portsWithheld = reasonOf([portsWithheld, AFTER_APPLY]);
     }
   }
+  // Its CPU and memory limits (ADR-0088 §5). Not secrets: the report carries them.
+  const limits = rule.limits && container.chosen ? limitsOf(fact, rule, container.chosen) : undefined;
   const strings = (ref) => (ref && container.chosen ? container.chosen[ref.strings] ?? [] : []);
   const unreadStrings = (ref) => (ref && container.chosen ? hiddenField(container.chosen, ref.strings) : undefined);
   const bundle = {
@@ -267,6 +270,7 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     ...(containersWithheld ? { containersWithheld } : {}),
     ...(imageWithheld ? { imageWithheld } : {}),
     ...(portsWithheld ? { portsWithheld } : {}),
+    ...(limits ? { limits } : {}),
   };
   // What it is started with is read only when a caller is going to write a
   // manifest from it, or hold it to a bundle. The report never carries it: an
@@ -284,7 +288,7 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     bundle.run = {
       args: strings(rule.args), command: strings(rule.command), env: env ? env.drafted : null,
       // What the mapping reads at all: what it does not read is not shown.
-      reads: { image: Boolean(rule.image), command: Boolean(rule.command), args: Boolean(rule.args), ports: Boolean(rule.ports) },
+      reads: { image: Boolean(rule.image), command: Boolean(rule.command), args: Boolean(rule.args), ports: Boolean(rule.ports), limits: Boolean(rule.limits) },
       // Whether the platform serves only the ports a container declares.
       portsOnly: rule.ports?.only === true,
       shown: env,
@@ -301,6 +305,37 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     if (!configured || unpaired || rule.env?.list !== undefined) bundle.run.envFromValues = true;
   }
   return bundle;
+}
+
+/**
+ * The limits a workload's container states (ADR-0088 §5), as
+ * `{ stated, withheld }`. `stated` holds each limit the container states, as
+ * the document gives it: a string, or a value that is not one (a quantity may
+ * be a number). `withheld` says why a limit that is there was not read, by
+ * name, or under "" for all of them. `blocks` counts the resources blocks
+ * where a container has more than one, which its schema does not allow.
+ *
+ * The map is on the container's own row (an object held whole), or on a row
+ * of a list within it (a provider's `resources` block).
+ */
+function limitsOf(fact, rule, chosen) {
+  const { list, map } = rule.limits;
+  const own = list === rule.container.list;
+  const rows = own ? [chosen] : (fact.attrs[list] ?? []).filter((row) => within(rowAt(row), rowAt(chosen)));
+  const spots = own ? [] : withheldSpots(fact, list, rowAt(chosen));
+  const withheld = {};
+  const whole = reasonOf([...spots.map(({ why }) => why), ...rows.map((row) => hiddenField(row, map))]);
+  if (whole !== undefined) withheld[""] = whole;
+  if (rows.length > 1) return { stated: {}, withheld, blocks: rows.length };
+  const stated = {};
+  const [row] = rows;
+  if (!row) return { stated, withheld };
+  for (const field of LIMIT_FIELDS) {
+    const why = hiddenField(row, `${map}.${field}`);
+    if (why !== undefined) withheld[field] = why;
+    else if (row[map] && Object.hasOwn(row[map], field)) stated[field] = row[map][field];
+  }
+  return { stated, withheld };
 }
 
 /**
@@ -1014,8 +1049,70 @@ function compareRuns(join, cluster, env, images) {
     compareCommand(external, run, (kind, basis) => say("command", "", kind, basis));
     compareEnv(b, external, run.shown, join, cluster, env, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
     comparePorts(portsFor(checkable, env).filter(isExposed), w.bundle, run, (fieldName, kind, basis) => say("port", fieldName, kind, basis));
+    compareLimits(external, w.bundle, run, (fieldName, kind, basis) => say("limit", fieldName, kind, basis));
   }
   return findings;
+}
+
+/**
+ * What a limit given other than as text is: "a number" (a quantity may be
+ * one, as `cpu = 1` in a manifest), or "a value that is not text".
+ */
+export const untextedForm = (stated) => (typeof stated === "number" ? "a number" : "a value that is not text");
+
+/**
+ * Each CPU and memory limit, held to the bundle's by number, exactly (ADR-0088
+ * §5): "0.5" and "500m" are the same limit. A limit is a number, not a secret,
+ * so a finding gives both values.
+ *
+ * A limit the workload does not state is the platform's default, which no
+ * input shows, so it is not known to differ. One it states that ADR-0088 §2
+ * cannot read as one exact number is not known either: the platform rounds or
+ * caps it, or reads it in other units. A limit the bundle does not declare is
+ * compared only to say the workload has one.
+ */
+function compareLimits(external, bundle, run, say) {
+  const limits = bundle.limits ?? { stated: {}, withheld: {} };
+  for (const field of LIMIT_FIELDS) {
+    const declared = external.limits?.[field] ?? "";
+    const one = (kind, basis) => say(field, kind, basis);
+    if (!run.reads.limits) {
+      if (declared !== "") one("unknown", { reason: "the mapping does not read limits for this kind of workload" });
+      continue;
+    }
+    if (limits.blocks !== undefined) {
+      if (declared !== "") one("unknown", { reason: `its container has ${limits.blocks} resources blocks, so which limit it is given is not known` });
+      continue;
+    }
+    // A limit not read, where the bundle declares none, is not reported, as
+    // an env value or a port not read is not: there is nothing to hold it to.
+    const why = limits.withheld[field] ?? limits.withheld[""];
+    if (why !== undefined) {
+      if (declared !== "") one("unknown", { reason: `the workload's ${field} limit is ${why} and was not read` });
+      continue;
+    }
+    if (!Object.hasOwn(limits.stated, field)) {
+      if (declared !== "") one("unknown", { reason: `the workload states no ${field} limit, so the platform's default applies, which these inputs do not show` });
+      continue;
+    }
+    const stated = limits.stated[field];
+    if (declared === "") {
+      one("undeclared", { reason: typeof stated === "string" ? `the workload's ${field} limit is "${stated}", and the bundle declares none` : `the workload states a ${field} limit, and the bundle declares none` });
+      continue;
+    }
+    if (typeof stated !== "string") {
+      one("unknown", { reason: `the workload gives its ${field} limit as ${untextedForm(stated)}, which is not read exactly: a quantity is read from its text, so write it as a string` });
+      continue;
+    }
+    const theirs = limitValue(field, stated);
+    if (theirs.refused) {
+      one("unknown", { reason: `the workload's ${field} limit "${stated}" ${theirs.refused}, so the number it is given is not known exactly` });
+      continue;
+    }
+    const ours = limitValue(field, declared).amount;
+    if (ours === theirs.amount) one("evidenced", { matched: stated === declared ? `the same limit, "${declared}"` : `the same number: "${declared}" and "${stated}" are ${ours} ${limitUnit(field)}` });
+    else one("contradicted", { reason: `the bundle's ${field} limit is "${declared}" (${ours} ${limitUnit(field)}), and the workload's is "${stated}" (${theirs.amount} ${limitUnit(field)})` });
+  }
 }
 
 /**

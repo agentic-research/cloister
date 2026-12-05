@@ -166,6 +166,21 @@ test("the plan drafts, and the draft lowers to a second placement and passes clu
   }
 });
 
+test("a container's limits are read from its resources block, and what the provider computes is known only after apply", () => {
+  // The server's configuration writes its limits, and the provider computes
+  // its requests. caller and probe write no resources block, so the provider
+  // computes all of it (ADR-0088 §5).
+  assert.deepEqual(named(plan(), "server", "Kubernetes deployments").bundle.limits, { stated: { cpu: "1", memory: "512Mi" }, withheld: {} });
+  for (const [name, section] of [["caller", "Kubernetes deployments"], ["probe", "Kubernetes jobs"]]) {
+    assert.deepEqual(named(plan(), name, section).bundle.limits, { stated: {}, withheld: { "": "known only after apply" } }, name);
+  }
+  const { toml, notes } = draftCluster(importFacts(plan()), { env: "prod" });
+  assert.match(toml, /name = "server"\nkind = "external"[\s\S]*?\[bundles\.external\.limits\]\ncpu = "1"\nmemory = "512Mi"\n/);
+  for (const name of ["caller", "probe"]) {
+    assert.ok(notes.includes(`"${name}": its cpu limit and memory limit are known only after apply and were not read, so neither is drafted`), notes.join("\n"));
+  }
+});
+
 test("the declared connections are evidenced by the plan they were drafted from", async () => {
   const { parseTomlToCluster } = await import("../../lib/cluster/toml-to-cluster.mjs");
   const cluster = await parseTomlToCluster(draftCluster(importFacts(plan()), { env: "prod" }).toml);
@@ -358,6 +373,7 @@ test("a bundle named differently from its resource is matched by its placement's
   assert.deepEqual(values.filter((f) => f.value.bundle === "api").map((f) => [f.kind, f.value.workload, f.value.field, f.value.name]), [
     ["evidenced", "server", "placement", ""], ["evidenced", "server", "runs", ""], ["evidenced", "server", "image", ""],
     ["evidenced", "server", "command", ""], ["evidenced", "server", "port", "http"],
+    ["evidenced", "server", "limit", "cpu"], ["evidenced", "server", "limit", "memory"],
   ]);
   // A variable that holds its address names it by both names.
   assert.equal(values.find((f) => f.value.bundle === "caller" && f.value.name === "SERVER_URL").matched,

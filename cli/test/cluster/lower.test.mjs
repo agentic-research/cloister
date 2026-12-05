@@ -18,6 +18,7 @@ import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { secretIn } from "../../lib/cluster/connections.mjs";
+import { CPU_PERIOD_US, cpuQuotaUs, limitValue } from "../../lib/cluster/limits.mjs";
 import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport } from "../../lib/facts/report.mjs";
@@ -434,6 +435,8 @@ const draftSmoke = (container, bundles = container === null ? WITHOUT_BATCH : AS
 // apply, so nothing shows it is the server's address. Anything else that is
 // not evidenced fails that test, in `task lint`.
 const SMOKE_FAIL_ON = ["undeclared", "contradicted"];
+// The server's limits, as plan.tf writes them for server-prod.
+const PLAN_LIMITS = { cpu: "1", memory: "512Mi" };
 const AFTER_APPLY_URL = (bundle) => ["unknown", bundle, "env", "SERVER_URL", "its value is taken from google_cloud_run_v2_service.server, and is known only after apply"];
 
 test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edit, with the graph the smoke observes", async () => {
@@ -442,10 +445,14 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
   assert.equal(draft.connections, 3);
   // Nothing was left out for a person to fill in: every note is about a
   // default that was assumed or a path that may need appending, except the
-  // one that says which of batch's containers it was drafted from.
+  // one that says which of batch's containers it was drafted from, and one
+  // for each workload whose limits the plan leaves to the provider. Only the
+  // server's configuration writes them (ADR-0088).
   const chosen = '"batch": drafted from its container "main", named by --container, not read. "sidecar" runs beside it and is not drafted: a bundle is one container';
   assert.ok(draft.notes.includes(chosen), draft.notes.join("\n"));
-  for (const note of draft.notes.filter((n) => n !== chosen)) assert.match(note, /was assumed, not read|If the inputs append a path/, note);
+  const unlimited = ["caller", "stranger", "batch", "probe"].map((bundle) => `"${bundle}": its cpu limit and memory limit are known only after apply and were not read, so neither is drafted`);
+  for (const note of unlimited) assert.ok(draft.notes.includes(note), draft.notes.join("\n"));
+  for (const note of draft.notes.filter((n) => n !== chosen && !unlimited.includes(n))) assert.match(note, /was assumed, not read|If the inputs append a path/, note);
   // Each bundle is called what GCP calls it on its prod row, and nothing on
   // kind, where it goes by its own name.
   const cluster = await parseTomlToCluster(draft.toml);
@@ -474,6 +481,11 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
     // batch's Job runs main, and only main: the sidecar is not in it.
     const batch = objectsOf(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
     assert.deepEqual(batch.spec.template.spec.containers.map((c) => [c.command, c.args]), [MAIN_RUN]);
+    // The server is given the limits the plan gives server-prod, as written,
+    // and no other workload is given any.
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) {
+      assert.deepEqual(containerOf(readFileSync(join(dir, file), "utf8")).resources, file === "server.yaml" ? { limits: PLAN_LIMITS } : undefined, file);
+    }
     const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
     assert.ok(script.includes("test/e2e/drafted-kind/plan.show.json"));
     // The smoke drafts with the same choices, checks the plan against the
@@ -483,6 +495,12 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
     for (const [workload, bundle] of AS_BUNDLES) assert.ok(script.includes(`--bundle ${workload}=${bundle}`), `dev/lowered-kind.sh does not draft ${workload} as ${bundle}`);
     assert.ok(script.includes(`inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on ${SMOKE_FAIL_ON.join(",")}`));
     assert.ok(script.includes("job/batch"));
+    // And reads what the kernel applies to the server: the plan's numbers, in
+    // the units cgroup v2 takes.
+    const bytes = limitValue("memory", PLAN_LIMITS.memory).amount;
+    const quota = cpuQuotaUs(limitValue("cpu", PLAN_LIMITS.cpu).amount);
+    assert.ok(script.includes(`[ "$memory" = "${bytes}" ]`), "dev/lowered-kind.sh does not hold the server to the plan's memory limit");
+    assert.ok(script.includes(`[ "$cpu" = "${quota} ${CPU_PERIOD_US}" ]`), "dev/lowered-kind.sh does not hold the server to the plan's CPU limit");
   });
 });
 

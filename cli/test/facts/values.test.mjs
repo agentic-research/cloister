@@ -6,10 +6,12 @@
 // A bundle's name differs by environment; what it runs does not. So with
 // --env, the workload a bundle joins is compared with it: the kind it is
 // placed as, `runs`, which container it is, the image (by digest where both
-// give one), the command and arguments, each env row, and each port. A
-// difference is contradicted, a value the bundle does not hold is undeclared,
-// and what the inputs do not show exactly is unknown. A finding names the
-// field, never the value.
+// give one), the command and arguments, each env row, each port, and its CPU
+// and memory limits, by number. A difference is contradicted, a value the
+// bundle does not hold is undeclared, and what the inputs do not show exactly
+// is unknown. A finding names the field, never the value, except a CPU or
+// memory limit's: a limit is a number, not a secret, so both are given
+// (ADR-0088 §5).
 //
 // The plan is the drafted smoke's: a real, trimmed `tofu show -json` of a
 // system that also runs on kind. It is drafted as the smoke drafts it, and
@@ -133,6 +135,7 @@ test("what each workload runs is what its bundle declares, and the plan leaves u
   const report = check(plan(), await clusterOf());
   assert.deepEqual(fieldsOf(report, "server"), [
     ["evidenced", "placement", ""], ["evidenced", "runs", ""], ["evidenced", "image", ""], ["evidenced", "command", ""], ["evidenced", "port", "http1"],
+    ["evidenced", "limit", "cpu"], ["evidenced", "limit", "memory"],
   ]);
   assert.deepEqual(fieldsOf(report, "caller"), [
     ["evidenced", "placement", ""], ["evidenced", "runs", ""], ["evidenced", "image", ""], ["evidenced", "command", ""],
@@ -556,6 +559,215 @@ test("where a container may serve a port it does not declare, a port the bundle 
   assert.deepEqual(one(report, "server", "port", "8080"), ["undeclared", "the workload declares port 8080, and the bundle declares no port it can be reached on with that number"]);
 });
 
+// ── CPU and memory, by number (ADR-0088 §5) ─────────────────────────────────
+
+/** The server's one resources block, as the plan gives it, marks it, and writes it. */
+function serverResources(doc) {
+  const c = container(doc, SERVER);
+  return { planned: c.planned.resources[0], sensitive: c.sensitive.resources[0], unknown: c.unknown.resources[0], written: c.written.resources[0] };
+}
+/** The twin's draft with the server's limits written as `limits`, or none. */
+const serverLimits = (limits) => clusterOf(plan(), (file) => {
+  const ext = bundleIn(file, "server").external;
+  if (limits === null) delete ext.limits;
+  else ext.limits = limits;
+});
+/** The limits a draft writes on a bundle, as a plain object, or undefined. */
+function draftedLimits(draft, bundle) {
+  const limits = bundleIn(parseToml(draft.toml), bundle).external.limits;
+  return limits && { ...limits };
+}
+
+test("a limit is compared by its number: the same number written otherwise is the same limit, and another is contradicted, with both", async () => {
+  // The draft copies the plan's text: one CPU and 512Mi, which kind applies too.
+  let report = check(plan(), await clusterOf());
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["evidenced", 'the same limit, "1"']);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["evidenced", 'the same limit, "512Mi"']);
+  report = check(plan(), await serverLimits({ cpu: "1000m", memory: "0.5Gi" }));
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["evidenced", 'the same number: "1000m" and "1" are 1000 millicores']);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["evidenced", 'the same number: "0.5Gi" and "512Mi" are 536870912 bytes']);
+  // A decimal suffix is not a binary one: 512M is fewer bytes than 512Mi.
+  report = check(plan(), await serverLimits({ cpu: "500m", memory: "512M" }));
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["contradicted", 'the bundle\'s cpu limit is "500m" (500 millicores), and the workload\'s is "1" (1000 millicores)']);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["contradicted", 'the bundle\'s memory limit is "512M" (512000000 bytes), and the workload\'s is "512Mi" (536870912 bytes)']);
+});
+
+test("a limit only the workload states is undeclared, and one it does not state is its platform's default, which is unknown", async () => {
+  let report = check(plan(), await serverLimits(null));
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["undeclared", 'the workload\'s cpu limit is "1", and the bundle declares none']);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["undeclared", 'the workload\'s memory limit is "512Mi", and the bundle declares none']);
+
+  // The configuration sets no memory limit, so Cloud Run's default applies,
+  // which no input shows. The draft has none to write, and says nothing.
+  const doc = plan();
+  delete serverResources(doc).planned.limits.memory;
+  report = check(doc, await clusterOf());
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["evidenced", 'the same limit, "1"']);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["unknown", "the workload states no memory limit, so the platform's default applies, which these inputs do not show"]);
+  const draft = draftOf(doc);
+  assert.deepEqual(draftedLimits(draft, "server"), { cpu: "1" });
+  assert.ok(!draft.notes.some((n) => n.startsWith('"server"') && n.includes("limit")), draft.notes.join("\n"));
+});
+
+test("a limit the plan knows only after apply is unknown where the bundle declares it, and not reported where it does not", async () => {
+  // caller writes no resources block, and Cloud Run computes one.
+  const doc = plan();
+  assert.equal(container(doc, CALLER).unknown.resources, true);
+  const drafted = check(doc, await clusterOf(doc));
+  assert.deepEqual([...about(drafted, "caller", "limit", "cpu"), ...about(drafted, "caller", "limit", "memory")], []);
+  const report = check(doc, await clusterOf(doc, (file) => { bundleIn(file, "caller").external.limits = { cpu: "1", memory: "512Mi" }; }));
+  assert.deepEqual(one(report, "caller", "limit", "cpu"), ["unknown", "the workload's cpu limit is known only after apply and was not read"]);
+  assert.deepEqual(one(report, "caller", "limit", "memory"), ["unknown", "the workload's memory limit is known only after apply and was not read"]);
+
+  // A map the configuration does not write, and the provider computes, is
+  // not set (ADR-0073, amendment of 2026-12-04): the platform's default.
+  const computed = plan();
+  serverResources(computed).unknown.limits = true;
+  delete serverResources(computed).planned.limits;
+  delete serverResources(computed).written.limits;
+  assert.deepEqual(one(check(computed, await clusterOf()), "server", "limit", "cpu"), ["unknown", "the workload states no cpu limit, so the platform's default applies, which these inputs do not show"]);
+  // One it writes is not: it is there, unread.
+  const written = plan();
+  serverResources(written).unknown.limits = true;
+  delete serverResources(written).planned.limits;
+  assert.deepEqual(one(check(written, await clusterOf()), "server", "limit", "cpu"), ["unknown", "the workload's cpu limit is known only after apply and was not read"]);
+});
+
+test("a limit the plan withholds withholds only itself: the other is still compared, and drafted", async () => {
+  // Marked sensitive: what the plan shows for it is not read.
+  const doc = plan();
+  serverResources(doc).sensitive.limits.memory = true;
+  serverResources(doc).planned.limits.memory = "1Gi";
+  let report = check(doc, await clusterOf());
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["evidenced", 'the same limit, "1"']);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["unknown", "the workload's memory limit is marked sensitive and was not read"]);
+  let draft = draftOf(doc);
+  assert.deepEqual(draftedLimits(draft, "server"), { cpu: "1" });
+  assert.ok(draft.notes.includes('"server": its memory limit is marked sensitive and was not read, so it is not drafted'), draft.notes.join("\n"));
+
+  // Known only after apply.
+  const later = plan();
+  serverResources(later).unknown.limits.cpu = true;
+  delete serverResources(later).planned.limits.cpu;
+  report = check(later, await clusterOf());
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["unknown", "the workload's cpu limit is known only after apply and was not read"]);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["evidenced", 'the same limit, "512Mi"']);
+
+  // Each for its own reason, or the whole map for one.
+  const both = later;
+  serverResources(both).sensitive.limits.memory = true;
+  draft = draftOf(both);
+  assert.equal(draftedLimits(draft, "server"), undefined);
+  assert.ok(draft.notes.includes('"server": its cpu limit is known only after apply and its memory limit is marked sensitive, and neither was read, so neither is drafted'), draft.notes.join("\n"));
+  const whole = plan();
+  serverResources(whole).sensitive.limits = true;
+  report = check(whole, await clusterOf());
+  assert.deepEqual(["cpu", "memory"].map((field) => one(report, "server", "limit", field)), [
+    ["unknown", "the workload's cpu limit is marked sensitive and was not read"],
+    ["unknown", "the workload's memory limit is marked sensitive and was not read"],
+  ]);
+  draft = draftOf(whole);
+  assert.ok(draft.notes.includes('"server": its cpu limit and memory limit are marked sensitive and were not read, so neither is drafted'), draft.notes.join("\n"));
+});
+
+test("a limit stated as a quantity ADR-0088 §2 refuses is not known exactly: unknown, and not drafted", async () => {
+  // More precise than a millicore, and a fraction of a byte: Kubernetes
+  // rounds the first and keeps the second, so neither is one exact limit.
+  const doc = plan();
+  serverResources(doc).planned.limits.cpu = "0.0005";
+  serverResources(doc).planned.limits.memory = "0.1Ki";
+  const report = check(doc, await clusterOf());
+  assert.deepEqual(one(report, "server", "limit", "cpu"), ["unknown", 'the workload\'s cpu limit "0.0005" has more than three decimal places, which Kubernetes rounds up: a CPU limit is a whole number of millicores, so the number it is given is not known exactly']);
+  assert.deepEqual(one(report, "server", "limit", "memory"), ["unknown", 'the workload\'s memory limit "0.1Ki" is not a whole number of bytes: compose and LLO size memory in bytes, and Kubernetes would keep the fraction, so the number it is given is not known exactly']);
+  const draft = draftOf(doc);
+  assert.equal(draftedLimits(draft, "server"), undefined);
+  for (const note of [
+    '"server": its cpu limit "0.0005" has more than three decimal places, which Kubernetes rounds up: a CPU limit is a whole number of millicores, and is not drafted (ADR-0088 §2)',
+    '"server": its memory limit "0.1Ki" is not a whole number of bytes: compose and LLO size memory in bytes, and Kubernetes would keep the fraction, and is not drafted (ADR-0088 §2)',
+  ]) assert.ok(draft.notes.includes(note), draft.notes.join("\n"));
+});
+
+test("a container with two resources blocks, which its schema does not allow, gives no limit that is known", async () => {
+  const doc = plan();
+  const c = container(doc, SERVER);
+  c.planned.resources.push({ limits: { cpu: "2" } });
+  c.sensitive.resources.push({ limits: {} });
+  c.unknown.resources.push({ limits: {} });
+  c.written.resources.push({ limits: {} });
+  const report = check(doc, await clusterOf());
+  assert.deepEqual(["cpu", "memory"].map((field) => one(report, "server", "limit", field)), [
+    ["unknown", "its container has 2 resources blocks, so which limit it is given is not known"],
+    ["unknown", "its container has 2 resources blocks, so which limit it is given is not known"],
+  ]);
+  const draft = draftOf(doc);
+  assert.equal(draftedLimits(draft, "server"), undefined);
+  assert.ok(draft.notes.includes('"server": its container has 2 resources blocks, so which limits it is given is not known; no limit is drafted'), draft.notes.join("\n"));
+});
+
+test("a container's limits are its own: the container the row names decides which are compared and drafted", async () => {
+  // Each of batch's containers writes its own limits, as a job's sidecar can.
+  const doc = plan();
+  const containers = (at) => at.template[0].template[0].containers;
+  const own = { sidecar: { cpu: "2", memory: "1Gi" }, main: { cpu: "1", memory: "512Mi" } };
+  containers(planned(doc, BATCH).values).forEach(({ name }, i) => {
+    containers(planned(doc, BATCH).values)[i].resources = [{ limits: own[name] }];
+    containers(planned(doc, BATCH).sensitive_values)[i].resources = [{ limits: {} }];
+    containers(changed(doc, BATCH).after_unknown)[i].resources = [{ limits: {} }];
+    containers(written(doc, BATCH))[i].resources = [{ limits: {} }];
+  });
+  // Drafted from either, the bundle is given that container's limits, and is held to them.
+  for (const [name, limits] of Object.entries(own)) {
+    const draft = draftOf(doc, name);
+    assert.deepEqual(draftedLimits(draft, "batch"), limits);
+    const report = check(doc, await edited(draft.toml));
+    assert.deepEqual(["cpu", "memory"].map((field) => one(report, "batch", "limit", field)), [
+      ["evidenced", `the same limit, "${limits.cpu}"`],
+      ["evidenced", `the same limit, "${limits.memory}"`],
+    ]);
+  }
+  // main's limits, held to the sidecar's where the row names the sidecar.
+  const report = check(doc, await clusterOf(doc, (file) => { prodRowIn(file, "batch").container = "sidecar"; }));
+  assert.deepEqual(one(report, "batch", "limit", "cpu"), ["contradicted", 'the bundle\'s cpu limit is "1" (1000 millicores), and the workload\'s is "2" (2000 millicores)']);
+  assert.deepEqual(one(report, "batch", "limit", "memory"), ["contradicted", 'the bundle\'s memory limit is "512Mi" (536870912 bytes), and the workload\'s is "1Gi" (1073741824 bytes)']);
+
+  // What the plan withholds of one container's resources withholds nothing of another's.
+  containers(planned(doc, BATCH).sensitive_values)[0].resources = true;
+  const main = draftOf(doc, "main");
+  assert.deepEqual(draftedLimits(main, "batch"), own.main);
+  const held = check(doc, await edited(main.toml));
+  assert.deepEqual(["cpu", "memory"].map((field) => one(held, "batch", "limit", field)), [
+    ["evidenced", 'the same limit, "1"'],
+    ["evidenced", 'the same limit, "512Mi"'],
+  ]);
+  const sidecar = draftOf(doc, "sidecar");
+  assert.equal(draftedLimits(sidecar, "batch"), undefined);
+  assert.ok(sidecar.notes.includes('"batch": its cpu limit and memory limit are marked sensitive and were not read, so neither is drafted'), sidecar.notes.join("\n"));
+});
+
+test("from a state, a limit is drafted as it is shown: a bundle has one for every environment", async () => {
+  const state = {
+    format_version: "1.0",
+    values: { root_module: { resources: [{
+      address: "google_cloud_run_v2_service.app", mode: "managed", type: "google_cloud_run_v2_service", name: "app", provider_name: "registry.opentofu.org/hashicorp/google",
+      values: {
+        name: "app", location: "us-central1", project: "example-project", ingress: "INGRESS_TRAFFIC_INTERNAL_ONLY", uri: URL_OF("app"),
+        template: [{ containers: [{ name: "app", image: IMAGE, ports: [{ name: "http1", container_port: 8080 }], resources: [{ limits: { cpu: "2", memory: "1Gi" } }] }] }],
+      },
+      sensitive_values: {},
+    }] } },
+  };
+  // How a value is written is not shown, so an env value is not drafted
+  // (above). A limit is, since an environment that gives another is
+  // contradicted when it is checked (ADR-0088 §5).
+  const draft = draftCluster(importFacts(state), { env: "prod" });
+  assert.deepEqual(draftedLimits(draft, "app"), { cpu: "2", memory: "1Gi" });
+  const report = check(state, await edited(draft.toml));
+  assert.deepEqual(["cpu", "memory"].map((field) => one(report, "app", "limit", field)), [
+    ["evidenced", 'the same limit, "2"'],
+    ["evidenced", 'the same limit, "1Gi"'],
+  ]);
+});
+
 // ── a configuration that cannot be paired with its containers ───────────────
 
 test("a configuration that writes a different number of containers than the plan gives says nothing about which env row is whose", async () => {
@@ -634,6 +846,7 @@ test("the text says each bundle's evidenced fields on one line, and every other 
   const cluster = await clusterOf(plan(), (file) => { envIn(file, "caller", "LOG_LEVEL").value = "debug"; });
   const lines = renderReport(check(plan(), cluster)).split("\n");
   assert.ok(lines.includes(`  evidenced   caller in env prod (as "caller-prod"), as declared: placement, runs, image (by reference: no digest), command, port "http1" (the provider's default)`), lines.join("\n"));
+  assert.ok(lines.includes(`  evidenced   server in env prod (as "server-prod"), as declared: placement, runs, image (by reference: no digest), command, port "http1", limit "cpu", limit "memory"`), lines.join("\n"));
   assert.ok(lines.includes(`  contradicted caller env "LOG_LEVEL" in env prod (as "caller-prod"): its text differs`), lines.join("\n"));
   assert.ok(lines.includes(`  unknown     caller env "SERVER_URL" in env prod (as "caller-prod"): its value is taken from google_cloud_run_v2_service.server, and is known only after apply`), lines.join("\n"));
 });
@@ -649,6 +862,12 @@ test("the JSON carries each value finding as manifest/cli.capnp declares it", as
     basis: { reason: "its text differs" },
   });
   assert.deepEqual(values.find((f) => f.subject.value.bundle === "server" && f.subject.value.field === "image").basis, { matched: "the same reference; neither side pins it by digest" });
+  // A limit is named as a variable or a port is: its field, then which.
+  assert.deepEqual(values.find((f) => f.subject.value.bundle === "server" && f.subject.value.field === "limit" && f.subject.value.name === "memory"), {
+    kind: "evidenced",
+    subject: { value: { bundle: "server", workload: "server-prod", env: "prod", field: "limit", name: "memory", section: "Cloud Run services" } },
+    basis: { matched: 'the same limit, "512Mi"' },
+  });
 });
 
 // ── what declares it ────────────────────────────────────────────────────────
@@ -678,6 +897,28 @@ test("a mapping says which variables the platform sets, and that the env list is
   ]) {
     const mapping = structuredClone(GOOGLE_MAPPING);
     change(mapping.types.google_cloud_run_v2_service.report.bundle.env);
+    assert.throws(() => validateMapping(mapping, GOOGLE_SPEC), refusal);
+  }
+});
+
+test("a mapping says where a container's limits are: a map of strings or quantities that its container, or a list within it, reads", () => {
+  assert.doesNotThrow(() => validateMapping(GOOGLE_MAPPING, GOOGLE_SPEC));
+  const service = (mapping) => mapping.types.google_cloud_run_v2_service;
+  const resources = (mapping) => service(mapping).lists.find((list) => list.path === "template.containers.resources");
+  const where = "google_cloud_run_v2_service.report bundle limits";
+  for (const [change, refusal] of [
+    [(m) => { service(m).report.bundle.limits = "resources"; }, new RegExp(`${where} must be a table`)],
+    [(m) => { service(m).report.bundle.limits.requests = "requests"; }, new RegExp(`${where} has unknown key "requests"`)],
+    [(m) => { service(m).report.bundle.limits.map = "requests"; }, new RegExp(`${where} needs a "map" that list "resources" reads in its "maps"`)],
+    [(m) => { delete service(m).report.bundle.container; }, /bundle needs a "container"/],
+    [(m) => { resources(m).maps = ["limits", "cpu_idle"]; }, /"google_cloud_run_v2_service\.template\.containers\.resources\.cpu_idle" is not a map of strings or of quantities/],
+    [(m) => { resources(m).maps = ["limits", "nope"]; }, /unknown attribute "google_cloud_run_v2_service\.template\.containers\.resources\.nope"/],
+    [(m) => { resources(m).maps = "limits"; }, /list "google_cloud_run_v2_service\.template\.containers\.resources" maps must be a list of attribute paths/],
+    // A list outside each container is another object's limits, if any.
+    [(m) => { service(m).report.bundle.limits.list = "volumes"; }, new RegExp(`${where} must be read from the container list "containers" or a list within each container`)],
+  ]) {
+    const mapping = structuredClone(GOOGLE_MAPPING);
+    change(mapping);
     assert.throws(() => validateMapping(mapping, GOOGLE_SPEC), refusal);
   }
 });

@@ -259,6 +259,26 @@
                           "nesting_mode": "list",
                           "sensitive": false
                         },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "single",
+                          "sensitive": false
+                        },
                         "restartPolicy": {
                           "sensitive": false,
                           "type": "string"
@@ -673,6 +693,26 @@
                           "nesting_mode": "list",
                           "sensitive": false
                         },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "single",
+                          "sensitive": false
+                        },
                         "restartPolicy": {
                           "sensitive": false,
                           "type": "string"
@@ -1085,6 +1125,26 @@
                             }
                           },
                           "nesting_mode": "list",
+                          "sensitive": false
+                        },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "single",
                           "sensitive": false
                         },
                         "restartPolicy": {
@@ -1523,6 +1583,26 @@
                             }
                           },
                           "nesting_mode": "list",
+                          "sensitive": false
+                        },
+                        "resources": {
+                          "attributes": {
+                            "limits": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            },
+                            "requests": {
+                              "sensitive": false,
+                              "type": [
+                                "map",
+                                "dynamic"
+                              ]
+                            }
+                          },
+                          "nesting_mode": "single",
                           "sensitive": false
                         },
                         "restartPolicy": {

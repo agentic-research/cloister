@@ -45,6 +45,14 @@ resource "google_cloud_run_v2_service" "server" {
         name           = "http1"
         container_port = 8080
       }
+      # The server's CPU and memory, which the draft copies to its bundle and
+      # kind applies: one CPU and 512 MiB in GCP and on kind (ADR-0088).
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+      }
     }
   }
 }
