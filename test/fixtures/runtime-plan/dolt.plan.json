@@ -31,5 +31,10 @@
     }
   },
   "workspace": "/tmp/cloister-ws",
-  "controlSocket": "/tmp/cloister-host-runtime/dolt.sock"
+  "controlSocket": "/tmp/cloister-host-runtime/dolt.sock",
+  "limits": {
+    "memoryBytes": 2147483648,
+    "cpuQuotaUs": 400000,
+    "cpuPeriodUs": 100000
+  }
 }

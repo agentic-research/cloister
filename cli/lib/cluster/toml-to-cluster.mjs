@@ -43,6 +43,7 @@ import { startedAsScript } from "../started-as-script.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
 import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
+import { assertLimits } from "./limits.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNamespaces,
 } from "./connections.mjs";
@@ -193,6 +194,10 @@ export async function parseTomlToCluster(tomlString) {
   //        it, or the file is refused (ADR-0078): no placement starts a
   //        bundle without a need it declared.
   assertWorkspaces(validated.bundles);
+  //    4c-1e. A declared CPU or memory limit is one exact number, which every
+  //        placement applies as declared (ADR-0088 §2): nothing a placement
+  //        would round, cap or read in other units.
+  assertLimits(validated.bundles);
 
   //    4c-2. Gateway collections are unique too (cloister-742e19). Arrays of
   //        tables are the blind spot: smol-toml rejects a duplicate KEY inside
@@ -927,6 +932,24 @@ function normalizeBundleDefaults(bundle) {
           }
         }
       });
+    }
+    // `limits` is a table of quantities (ADR-0088). Kubernetes also reads a
+    // bare number, so `cpu = 2` is likely; it is refused with the fix rather
+    // than as a type error.
+    if (external.limits !== undefined) {
+      if (external.limits === null || typeof external.limits !== "object" || Array.isArray(external.limits)) {
+        throw new Error(
+          `bundle "${bundle.name}" [bundles.external] limits must be a table: [bundles.external.limits] with cpu = "..." and memory = "..."`,
+        );
+      }
+      for (const key of ["cpu", "memory"]) {
+        const value = external.limits[key];
+        if (value !== undefined && typeof value !== "string") {
+          throw new Error(
+            `bundle "${bundle.name}" [bundles.external.limits] ${key} must be a string: quote it, as ${key} = "${String(value)}"`,
+          );
+        }
+      }
     }
     // Every key the operator wrote is a declared one (checked above), and it
     // passes through as written: ClusterSchema (step 3) gives each omitted

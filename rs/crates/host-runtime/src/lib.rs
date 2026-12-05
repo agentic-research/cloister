@@ -185,6 +185,33 @@ pub struct LaunchPlan {
     /// Validated here; the document is built in `execution`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub connections: Vec<PlanConnection>,
+    /// The bundle's declared CPU and memory limits (ADR-0088), in LLO's units,
+    /// as `runtime plan` computed them. Present only when declared, so a plan
+    /// for a bundle that declares none is unchanged.
+    #[serde(default, skip_serializing_if = "PlanLimits::is_empty")]
+    pub limits: PlanLimits,
+}
+
+/// A bundle's declared limits as a launch plan carries them: bytes of memory,
+/// and a CFS quota of microseconds per period. Zero is a dimension the bundle
+/// does not declare. Copied into LLO's `ResourceLimits` as they are; deciding
+/// them is `runtime plan`'s (ADR-0084 §5).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct PlanLimits {
+    #[serde(default)]
+    pub memory_bytes: u64,
+    #[serde(default)]
+    pub cpu_quota_us: u64,
+    #[serde(default)]
+    pub cpu_period_us: u64,
+}
+
+impl PlanLimits {
+    /// Whether the plan declares no limit at all.
+    pub fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]

@@ -437,7 +437,9 @@ export const COMMANDS = [
       "as deployed can be \"cluster\" on a local cluster. " +
       "If any bundle cannot be lowered, nothing is written. cluster.toml is the only input, so a " +
       "hand-written file and one drafted by `inspect --draft` are lowered the same way. " +
-      "The image, entry point, args and literal env values are written as declared. An " +
+      "The image, entry point, args and literal env values are written as declared, and so " +
+      "are the CPU and memory limits ([bundles.external.limits]), as the container's " +
+      "resources.limits, which its requests default to (ADR-0088). An " +
       "env row bound to a connection is set to that connection's address in this " +
       "placement, plus its path. An env row bound to a secret becomes a secretKeyRef, and " +
       "the manifest says which Secret to create. The Secret's name and key are the env row's, " +

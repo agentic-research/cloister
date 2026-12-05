@@ -65,6 +65,9 @@ export const LAYERS = Object.freeze({
   // Which env rows of a Worker's bundle are its service bindings (ADR-0075 §14).
   "cli/lib/cluster/worker-connections.mjs": "core/declaration",
   "cli/lib/cluster/workspace.mjs": "core/declaration",
+  // What a declared CPU or memory limit is, as one exact number every
+  // placement applies (ADR-0088).
+  "cli/lib/cluster/limits.mjs": "core/declaration",
   "cli/lib/cluster/lockfile.mjs": "core/declaration",
   // Pinning is core; its fetchers (GitHub, HTTPS, registries) are
   // feature-shaped, and the first split ADR-0081 names.

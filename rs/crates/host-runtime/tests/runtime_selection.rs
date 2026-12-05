@@ -35,6 +35,7 @@ fn plan(mode: ExecutionMode) -> LaunchPlan {
         environment: Vec::new(),
         workspace_access: String::new(),
         connections: Vec::new(),
+        limits: Default::default(),
     }
 }
 

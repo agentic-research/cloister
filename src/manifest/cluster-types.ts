@@ -573,6 +573,25 @@ export interface ExternalBundle {
    * it until it can serve one (cloister-dc4a53). ADR-0078.
    */
   workspace: string;
+  /**
+   * The most CPU and memory the bundle may use, declared once and the same
+   * in every placement (ADR-0088). Each placement applies the number
+   * declared, exactly, or refuses by name.
+   */
+  limits: BundleLimits;
+}
+
+/**
+ * A bundle's CPU and memory limits, each a Kubernetes quantity read as one
+ * exact number: whole millicores of CPU, whole bytes of memory. "" means none
+ * declared. toml-to-cluster refuses any other value rather than round it
+ * (ADR-0088 §2).
+ */
+export interface BundleLimits {
+  /** CPU cores: "2", "0.5" or "500m". "" means none declared. */
+  cpu: string;
+  /** Memory: "512Mi" or "1G". "" means none declared. */
+  memory: string;
 }
 
 /**

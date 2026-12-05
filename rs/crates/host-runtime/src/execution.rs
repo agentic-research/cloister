@@ -25,7 +25,7 @@ use leyline_runtime::{
 
 use leyline_schema_spec::connections::{Connection, ConnectionsDocument};
 
-use crate::{Backend, LaunchPlan, RuntimeError};
+use crate::{Backend, LaunchPlan, PlanLimits, RuntimeError};
 
 /// Build the cloister/connections/v1 document for a plan, through LLO's own
 /// type so the canonical bytes and digest are LLO's, not a reimplementation.
@@ -67,12 +67,12 @@ pub fn connections_document(
         .map_err(|error| RuntimeError::InvalidPlan(error.to_string()))
 }
 
-/// Default ceilings for a launch plan, which carries none of its own.
+/// Default ceilings for what a launch plan does not declare.
 ///
-/// `LaunchPlan` is cloister's operator surface and deliberately does not model
-/// vcpus/memory/wall-time — those are deployment properties, not per-bundle
-/// ones. They are supplied here and named as a cloister default rather than
-/// smuggled in as if the operator had asked for them.
+/// A bundle declares its CPU and memory (ADR-0088), and the plan carries them
+/// (`plan_limits`). Wall time, and CPU or memory the bundle leaves undeclared,
+/// take these, named as a cloister default rather than smuggled in as if the
+/// operator had asked for them.
 ///
 /// LLO v0.21 (execution/v1 OCI `ResourceLimits`) states memory in bytes and CPU
 /// as an OCI quota/period pair; zero means "no ceiling" on every field. The
@@ -117,6 +117,29 @@ pub fn default_limits(enforced: &EnforcedCeilings) -> ResourceLimits {
         },
         pids: PidsLimits { limit: 0 },
     }
+}
+
+/// The limits a run asks LLO for: the plan's declared ones, and cloister's
+/// defaults for the rest.
+///
+/// A declared limit is asked for whatever the tier enforces. The operator asked
+/// for it, so a tier that cannot apply it refuses the run by name
+/// (`EnforcedCeilings::check`) rather than run the bundle without it. The
+/// values are the plan's, copied: `runtime plan` decided them (ADR-0084 §5).
+pub fn plan_limits(declared: &PlanLimits, enforced: &EnforcedCeilings) -> ResourceLimits {
+    let mut limits = default_limits(enforced);
+    if declared.memory_bytes != 0 {
+        limits.memory = MemoryLimits {
+            limit: declared.memory_bytes,
+        };
+    }
+    if declared.cpu_quota_us != 0 {
+        limits.cpu = CpuLimits {
+            quota: declared.cpu_quota_us,
+            period: declared.cpu_period_us,
+        };
+    }
+    limits
 }
 
 /// cloister's `Backend`, served by an LLO execution backend.
@@ -513,7 +536,7 @@ pub fn to_execution_request(
             .map(|var| (var.name.clone(), var.value.clone()))
             .collect(),
         allowed_egress: Vec::new(),
-        limits: default_limits(enforced),
+        limits: plan_limits(&plan.limits, enforced),
         confinement_digest,
         confinement_manifest: carried,
         // No Graph workspace authority is mapped from a launch plan. On LLO

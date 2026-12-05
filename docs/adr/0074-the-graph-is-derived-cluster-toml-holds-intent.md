@@ -322,10 +322,10 @@ is the bundle, declared once. Four decisions follow.
    `container`. This amends the line in §7 (amendment of 2026-12-03) that
    the check does not need the choice: edges do not, and values do.
 
-Not decided here, because the bundle does not hold them yet: CPU and memory
-limits, a field a bundle would need before they can be held equal across
-environments. A secret named differently in each environment was the other
-such field; the amendment of 2026-12-05 below decides it. A variable the
+Two fields were not decided here, because the bundle did not hold them. A
+secret named differently in each environment is decided by the amendment of
+2026-12-05 below. CPU and memory limits are decided by ADR-0088: the bundle
+declares them once, and the check holds each workload to them. A variable the
 platform sets is the platform's, not the bundle's, so it is reported
 `unknown` (decision 3) and not compared.
 

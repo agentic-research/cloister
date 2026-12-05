@@ -8,6 +8,32 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a bundle's CPU and memory are declared once, and applied exactly (ADR-0088)
+
+- `[bundles.external.limits]` declares a bundle's `cpu` and `memory`, each a
+  Kubernetes quantity (`cpu = "500m"`, `memory = "512Mi"`). The bundle holds
+  them, so they are the same in every environment, like its image.
+- `limits.mjs` reads a value as one exact number. `cluster.toml` is refused,
+  naming the bundle and the field, for a value that is not a quantity, is
+  zero or less, has more than three decimal places or is more than 2^63-1
+  (Kubernetes would round or cap it), or is a fraction of a byte. A CPU
+  limit is a whole number of millicores, and a memory limit a whole number
+  of bytes.
+- Kubernetes and Knative are given the limits as declared, as the
+  container's `resources.limits`, and no requests, which Kubernetes defaults
+  to them. Compose is given `cpu_period: 100000`, a `cpu_quota` of 100 µs per
+  millicore, and `mem_limit` in bytes: integers, never a suffix compose
+  reads in other units (`512M` is 2^20 bytes to compose, 10^6 to Kubernetes).
+- A launch plan carries them in LLO's units (`memoryBytes`, `cpuQuotaUs`,
+  `cpuPeriodUs`), and the host runtime asks LLO for them whatever the tier
+  enforces, so LLO refuses by name what a tier cannot apply. That bridge
+  stays in the host runtime until it leaves (ADR-0084 §5). What a bundle does
+  not declare keeps cloister's defaults, as before. A signed run (ADR-0079)
+  takes its RunSpec and RunGrant limits from the plan by the same rule, so
+  the two paths cannot ask for different limits.
+- `inspect --env` holding Cloud Run and Kubernetes workloads to them, and the
+  draft writing them, are the next slice (ADR-0088 §5).
+
 ### 2026-12 — a secret may be called something else in each environment (ADR-0074 §4)
 
 - A placement row may say, per variable, what a secret the bundle reads is
