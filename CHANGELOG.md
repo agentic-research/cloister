@@ -8,6 +8,53 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a cluster-tier Worker has no way out but the bindings a rail reads (ADR-0013 amendment)
+
+- ADR-0013 said a tool bundle's Worker has no network exit because its
+  config sets no `globalOutbound`, and that `fetch()` is then undefined.
+  workerd's schema gives the field a default, the service called
+  "internet", so such a Worker reaches public addresses. Inv 1 read "no
+  `globalOutbound`" as "no egress" and passed it. No cluster-tier Worker has
+  shipped, so no configuration ran under the premise. The ADR, the rail and
+  the documents that repeated it are corrected.
+- `cli/lib/cluster/workerd-no-network.mjs` writes the one global outbound
+  that carries nothing: a Worker with one inline module that answers every
+  request with a 403, no binding, and its own `globalOutbound` set to
+  itself. A `network` service that allows no address is not that: workerd
+  looks a hostname up before it applies the allow list, so the name a Worker
+  chooses still reaches the host's resolver.
+- Inv 1 reads the config with the schema's default written in
+  (`lint/lib/workerd-config.mjs` reads it from the pinned schema with
+  `capnp eval`), evaluates the no-network entry, and requires a cluster-tier
+  Worker's global outbound to equal it field for field. The hypervisor
+  tier stays exempt.
+- The global outbound is not a Worker's only way out that is not a binding:
+  `cacheApiOutbound`, `tails`, `streamingTails`, `moduleFallback`,
+  `containerEngine` and `inherit` each send something of the Worker's
+  somewhere, or make it a copy of another Worker. Inv 1 lists none of them.
+  It evaluates a Worker that sets nothing, and refuses a cluster-tier Worker
+  any field, outside the ones a rail reads, that is not as that Worker has
+  it. A field a later workerd adds is refused when set. The Durable Object
+  declarations are refused the same way: ADR-0013's table gives a tool
+  bundle no storage, and no rail held that row.
+- Inv 17 is new: a cluster-tier Worker's bindings are `service` or `text`
+  bindings, the kinds Inv 4 and Inv 16 read. workerd's schema has twenty
+  other kinds, and some are ways out in themselves (a KV or queue binding
+  names a service, `fromEnvironment` reads the host's environment,
+  `workerdDebugPort` connects to an address the Worker chooses). Each is
+  refused, with no list of them in the rail.
+- `lint/test/workerd-global-outbound.test.mjs` runs the pinned workerd: an
+  unset `globalOutbound` goes to "internet", and a Worker sent to the
+  no-network Worker is answered by it while a listener it names accepts no
+  connection; the cache API throws with no `cacheApiOutbound`, and dials
+  the service when one is set. `lint/test/workerd-config.test.mjs` holds
+  the schema's defaults and the two sentences the rule rests on to the
+  schema's text.
+- Not read, and named in the amendment: a Worker's compatibility flags,
+  and what a `text` binding says beyond an address. Nothing writes the
+  no-network Worker into a config yet, because no cluster-tier Worker
+  exists to name it.
+
 ### 2026-12 — a bundle's CPU and memory are declared once, and applied exactly (ADR-0088)
 
 - `[bundles.external.limits]` declares a bundle's `cpu` and `memory`, each a

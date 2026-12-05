@@ -99,11 +99,11 @@ The `lint` is the inner-loop gate. Run it before every commit.
 
 ### Substrate-property lint invariants (lint:bundle-isolation)
 
-`lint/bundle-isolation.mjs` runs sixteen invariants per `task lint`:
+`lint/bundle-isolation.mjs` runs seventeen invariants per `task lint`:
 
 | Inv | What | ADR |
 |---|---|---|
-| 1 | No globalOutbound to network / external on cluster-tier | ADR-0013 |
+| 1 | A cluster-tier Worker's `globalOutbound` is the no-network Worker (an unset one is workerd's `internet`), and it sets no field of workerd's `Worker` beyond its code, compatibility date and flags, bindings and `globalOutbound`: no `cacheApiOutbound`, `tails`, `moduleFallback`, `containerEngine` or `inherit`, no Durable Objects, and no field a later workerd adds | ADR-0013, amended 2026-12-05 |
 | 2 | Vault / credential bindings only on declared holdsCredential bundles | ADR-0013 |
 | 3 | Every bundle has a tier + non-empty hypervisorRationale if hypervisor | ADR-0011 |
 | 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |
@@ -119,6 +119,7 @@ The `lint` is the inner-loop gate. Run it before every commit.
 | 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
 | 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, written from cluster.toml into the config the image ships and declared by hand nowhere; every binding to an `external` or `network` service is named in cluster.toml (a connected env row, an input's `serviceBinding`, or `holdsCredential`); an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the image is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14 |
+| 17 | A cluster-tier Worker's bindings are `service` or `text` bindings, the kinds Inv 4 and Inv 16 read. Any other member of workerd's `Binding` is refused, with no list of them | ADR-0013, amended 2026-12-05 |
 
 Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 

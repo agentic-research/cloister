@@ -2,9 +2,22 @@
 //
 // A workerd config as workerd reads it: `capnp eval` of a file's `config`
 // constant, as JSON. The rails read the evaluated config rather than its
-// text, because capnp resolves what the text only spells: constants,
-// references such as `worker = .cloisterWorker`, and the defaults the schema
-// declares.
+// text, because capnp resolves what the text only spells: constants and
+// references such as `worker = .cloisterWorker`.
+//
+// It does not resolve every default. `capnp eval` prints a number, a boolean,
+// an enum and a union's active member whether or not the config sets them,
+// and prints any other field that holds a struct, a list or text only when
+// the config sets it. workerd reads such a field's default from the schema
+// all the same. In the pinned schema three fields have a default of that
+// kind:
+//
+//   Worker.globalOutbound = "internet"     written in by evalWorkerdConfig
+//   Network.allow = ["public"]             left out: see networkAllow
+//   WrappedBinding.entrypoint = "default"  left out: no rail reads it
+//
+// A test holds this list to the schema's text, so a workerd that adds one
+// fails here and not in a rail that reads "absent" as "empty".
 //
 // The schema it is evaluated against is the one in the workerd package this
 // repository depends on, found by Node's own resolution from the repository's
@@ -13,8 +26,11 @@
 // binary that runs the config does not have.
 
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 
 /**
  * The directory to give capnp as `-I`, in which `/workerd/workerd.capnp` is
@@ -34,7 +50,125 @@ export function workerdSchemaDir(root) {
 }
 
 /**
- * `capnp eval` of `file`'s `config` constant, parsed.
+ * The service workerd defines itself when the config does not: "If you do not
+ * define any service called "internet", one is defined implicitly,
+ * representing the ability to access public internet servers" (workerd.capnp,
+ * on Config.services). It is prose there and not a value capnp can give, so
+ * it is written here, and a test holds it to that sentence.
+ */
+export const IMPLICIT_SERVICE = "internet";
+
+/** The workerd schema `root`'s configs are read against. */
+export function workerdSchemaFile(root) {
+  return join(workerdSchemaDir(root), "workerd", "workerd.capnp");
+}
+
+/** `capnp eval` of `name` in `file`, as JSON text. */
+function capnpEval(root, file, name) {
+  return execFileSync("capnp", ["eval", "--no-standard-import", "-I", workerdSchemaDir(root), file, name, "-o", "json"], {
+    encoding: "utf8",
+    // The JSON carries every embedded module's bytes. A built dist/index.js is
+    // over 1 MB, and execFileSync's default 1 MB buffer ended the eval with
+    // ENOBUFS and no stderr.
+    maxBuffer: 64 * 1024 * 1024,
+  });
+}
+
+/**
+ * The service a Worker's global `fetch()` goes to when its config names none:
+ * the default the schema gives `Worker.globalOutbound`. capnp prints a
+ * field's default when asked to evaluate the field itself, so this is read
+ * from the schema and written nowhere else.
+ *
+ * Throws when the schema gives the field no default service. What workerd
+ * does with a Worker that names none would then be a different question from
+ * the one this module answers.
+ *
+ * @param {string} root the repository whose workerd schema is read
+ * @returns {{name: string}} a ServiceDesignator
+ */
+export function defaultGlobalOutbound(root) {
+  const designator = JSON.parse(capnpEval(root, workerdSchemaFile(root), "Worker.globalOutbound"));
+  if (typeof designator?.name !== "string" || designator.name === "") {
+    throw new Error(
+      `workerd's schema gives Worker.globalOutbound no default service (it evaluates to ${JSON.stringify(designator)}). ` +
+        `lint/lib/workerd-config.mjs writes that default into a Worker that names none: read the schema's comment on ` +
+        `the field, and say there what such a Worker's global fetch() reaches`,
+    );
+  }
+  return designator;
+}
+
+/**
+ * The `allow` list a `network` service declares, or null when it declares
+ * none. With none, workerd applies the schema's default, which is not empty
+ * and which capnp gives as text only. So a reader must not take null for an
+ * empty list: it means "what workerd allows by default".
+ *
+ * @param {{network?: {allow?: string[]}}} service a service of an evaluated config
+ * @returns {string[] | null}
+ */
+export function networkAllow(service) {
+  return Array.isArray(service?.network?.allow) ? service.network.allow : null;
+}
+
+/**
+ * A value of workerd's schema, as `capnp eval` prints it: `text`, read as a
+ * `Workerd.<type>`. A rail that must find one exact value in a config
+ * evaluates the value it expects this way and compares the two, so neither
+ * side is a hand copy of what capnp prints for a field left unset.
+ *
+ * @param {string} root the repository whose workerd schema it is read against
+ * @param {string} type a struct of workerd.capnp, e.g. "Service"
+ * @param {string} text the value, in Cap'n Proto's text form
+ * @returns {any}
+ */
+export function evalWorkerdValue(root, type, text) {
+  const dir = mkdtempSync(join(tmpdir(), "workerd-value-"));
+  try {
+    const file = join(dir, "value.capnp");
+    writeFileSync(file, `using Workerd = import "/workerd/workerd.capnp";\n\nconst value :Workerd.${type} = ${text};\n`);
+    return JSON.parse(capnpEval(root, file, "value"));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/**
+ * A Worker that sets nothing, as `capnp eval` prints it: the numbers,
+ * booleans, enums and union members the schema gives an unset Worker, and no
+ * other field.
+ *
+ * @param {string} root the repository whose workerd schema it is read against
+ * @returns {Record<string, any>}
+ */
+export function unsetWorker(root) {
+  return evalWorkerdValue(root, "Worker", "()");
+}
+
+/**
+ * The fields of an evaluated Worker, outside `permitted`, that its config
+ * set: those that are not as `unset` (`unsetWorker`) holds them.
+ *
+ * A rail that lets a Worker set only the fields it reads asks this, and so
+ * needs no list of the others. A field a later workerd adds is in neither the
+ * Worker nor `unset` until a config sets it, or is in both with the schema's
+ * value, and is named here the moment a config sets it to anything else.
+ *
+ * @param {Record<string, any>} worker a Worker of an evaluated config
+ * @param {Record<string, any>} unset a Worker that sets nothing
+ * @param {string[]} permitted the fields that are not asked about
+ * @returns {string[]} field names, sorted
+ */
+export function workerFieldsSetOutside(worker, unset, permitted) {
+  return [...new Set([...Object.keys(worker), ...Object.keys(unset)])]
+    .filter((field) => !permitted.includes(field) && !isDeepStrictEqual(worker[field], unset[field]))
+    .sort();
+}
+
+/**
+ * `capnp eval` of `file`'s `config` constant, parsed, with each Worker's
+ * `globalOutbound` written in where the config leaves it to the schema.
  *
  * A config that embeds a module (`esModule = embed "dist/index.js"`) needs that
  * file beside it to evaluate. Its bytes are in the result.
@@ -44,12 +178,12 @@ export function workerdSchemaDir(root) {
  * @returns {any}
  */
 export function evalWorkerdConfig(file, root) {
-  const raw = execFileSync("capnp", ["eval", "--no-standard-import", "-I", workerdSchemaDir(root), file, "config", "-o", "json"], {
-    encoding: "utf8",
-    // The JSON carries every embedded module's bytes. A built dist/index.js is
-    // over 1 MB, and execFileSync's default 1 MB buffer ended the eval with
-    // ENOBUFS and no stderr.
-    maxBuffer: 64 * 1024 * 1024,
-  });
-  return JSON.parse(raw);
+  const config = JSON.parse(capnpEval(root, file, "config"));
+  let fallback;
+  for (const service of config.services ?? []) {
+    if (!service.worker || service.worker.globalOutbound !== undefined) continue;
+    fallback ??= defaultGlobalOutbound(root);
+    service.worker.globalOutbound = structuredClone(fallback);
+  }
+  return config;
 }

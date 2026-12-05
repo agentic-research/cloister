@@ -258,22 +258,26 @@ describe("prompt-injection demo — scenario 4: sealed at rest", () => {
 
 // ── Substrate-level guarantees (documented, not test-exercised here) ─────
 //
-// The two non-tested guarantees this demo claims are properties of
-// the workerd config, not of the JS code:
+// The two guarantees this demo claims and does not exercise are
+// properties of the workerd config, not of the JS code:
 //
-//   - `fetch()` is undefined inside a compromised tool-bundle Worker
-//     because its config entry omits `globalOutbound`. Workerd makes
-//     this impossible to bypass from JS — the function isn't there to
-//     monkey-patch around.
+//   - A compromised tool-bundle Worker's `fetch()` and `connect()`
+//     reach no network, because its config names the no-network Worker
+//     (cli/lib/cluster/workerd-no-network.mjs) as its `globalOutbound`.
+//     Until 2026-12-05 this comment said `fetch()` is undefined because
+//     the config omits `globalOutbound`. workerd does not do that: the
+//     field defaults to the service called "internet" (ADR-0013's
+//     amendment of that date).
 //
 //   - The bundle has no access to vault's KEK env var (different
 //     binding map per Worker per ADR-0013).
 //
 // Both are enforced by the runtime configuration, not the test
-// harness. The test for them is a lint pass over the workerd config:
-// any Worker tagged `tier: cluster` (per cluster.capnp) must NOT
-// declare `globalOutbound` and must NOT have vault's secret env vars
-// in its binding list. Filed as a follow-up bead since the bundle
-// Worker template doesn't ship yet (no workerd-bundle has been
-// declared in cluster.capnp — it's a schema-reserved kind per
-// cloister-be0607).
+// harness. The first is held by lint:bundle-isolation Inv 1, which
+// requires a Worker of a `tier: cluster` bundle to name the no-network
+// Worker and to set no other field that is a way out, and by
+// lint/test/workerd-global-outbound.test.mjs, which runs workerd on it.
+// The second is Inv 2. No cluster-tier Worker ships yet
+// (no workerd bundle has been declared in cluster.capnp — it's a
+// schema-reserved kind per cloister-be0607), so no shipped config is
+// held to either yet.

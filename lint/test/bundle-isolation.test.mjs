@@ -25,6 +25,8 @@ import { tmpdir } from "node:os";
 import { resolve, dirname, join as tmpResolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { NO_NETWORK_SERVICE, noNetworkServiceLines, noNetworkServiceValue } from "../../cli/lib/cluster/workerd-no-network.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const LINT_SCRIPT = resolve(REPO_ROOT, "lint/bundle-isolation.mjs");
@@ -229,7 +231,12 @@ function ident(name) {
 function configCapnp({ workers, services = [] }) {
   const svcBlock = workers.map((w) => `    ( name = "${w.name}", worker = .${ident(w.name)}Worker ),`).join("\n");
   const extraSvcBlock = services.map((s) => {
-    if (s.network) return `    ( name = "${s.name}", network = ( allow = [${s.network.allow.map(a => `"${a}"`).join(", ")}] ) ),`;
+    // An entry already written as Cap'n Proto text, such as the no-network Worker's.
+    if (s.capnp !== undefined) return s.capnp;
+    // `network: {}` declares no allow list, which workerd reads as its default.
+    if (s.network) return s.network.allow === undefined
+      ? `    ( name = "${s.name}", network = () ),`
+      : `    ( name = "${s.name}", network = ( allow = [${s.network.allow.map(a => `"${a}"`).join(", ")}] ) ),`;
     // Every external address in an image is unwired (Inv 16 (e)); a test of
     // (e) passes its own `address`, or `address: null` for none at all.
     if (s.address === null) return `    ( name = "${s.name}", external = ( http = () ) ),`;
@@ -237,6 +244,9 @@ function configCapnp({ workers, services = [] }) {
   }).join("\n");
   const workerBlocks = workers.map((w) => {
     const bindings = (w.bindings ?? []).map((b) => {
+      // A binding of any kind, its member written as Cap'n Proto text
+      // (`kvNamespace = "store"`), or "" for one that sets none.
+      if (b.capnp !== undefined) return `    ( name = "${b.name}"${b.capnp === "" ? "" : `, ${b.capnp}`} ),`;
       if (b.service) return `    ( name = "${b.name}", service = "${b.service}" ),`;
       if (b.text !== undefined) return `    ( name = "${b.name}", text = "${b.text}" ),`;
       if (b.durableObjectNamespace) {
@@ -256,7 +266,14 @@ function configCapnp({ workers, services = [] }) {
     // capnp doesn't allow trailing commas in struct literals, so omit the
     // bindings block entirely when empty.
     const bindingsBlock = bindings ? `\n  bindings = [\n${bindings}\n  ],` : "";
-    const goLine = w.globalOutbound ? `\n  globalOutbound = "${w.globalOutbound}",` : "";
+    // A service's name, or `{ name, entrypoint }` for a designator that names one.
+    const designator = (d) => typeof d === "string" ? `"${d}"` : `( name = "${d.name}", entrypoint = "${d.entrypoint}" )`;
+    const goLine = w.globalOutbound ? `\n  globalOutbound = ${designator(w.globalOutbound)},` : "";
+    // Any further field of workerd's Worker, as Cap'n Proto text (`tails = ["t"]`).
+    const fieldLines = (w.fields ?? []).map((field) => `\n  ${field},`).join("");
+    // What the Worker runs: one module unless a test names another member of
+    // the schema's union (`serviceWorkerScript`, `inherit`).
+    const source = w.source ?? `modules = [ ( name = "worker", esModule = embed "dist/index.js" ) ]`;
     // Inv 12 fixture support: durableObjectNamespaces = [ { className, uniqueKey } ].
     const namespaces = (w.durableObjectNamespaces ?? []).map(
       (ns) => `    ( className = "${ns.className}", uniqueKey = "${ns.uniqueKey ?? `${ns.className}-v1`}", enableSql = true ),`,
@@ -264,7 +281,7 @@ function configCapnp({ workers, services = [] }) {
     const namespacesBlock = namespaces ? `\n  durableObjectNamespaces = [\n${namespaces}\n  ],` : "";
     return `const ${ident(w.name)}Worker :Workerd.Worker = (
   compatibilityDate = "2025-01-01",
-  modules = [ ( name = "worker", esModule = embed "dist/index.js" ) ],${bindingsBlock}${namespacesBlock}${goLine}
+  ${source},${bindingsBlock}${namespacesBlock}${goLine}${fieldLines}
 );`;
   }).join("\n\n");
 
@@ -280,6 +297,20 @@ ${extraSvcBlock}
 
 ${workerBlocks}
 `;
+}
+
+// The one global outbound Inv 1 lets a cluster-tier Worker have: the
+// no-network Worker, as cli/lib/cluster/workerd-no-network.mjs writes it. A
+// fixture about another invariant gives its cluster-tier Workers this one, as
+// a real config would.
+const NO_NETWORK = { name: NO_NETWORK_SERVICE, capnp: noNetworkServiceLines("    ").join("\n") };
+
+// The no-network Worker's entry with `from` replaced by `to`: a service of its
+// name that is not it.
+function alteredNoNetwork(from, to) {
+  const entry = noNetworkServiceValue("    ");
+  assert.ok(entry.includes(from), `the entry no longer holds ${JSON.stringify(from)}, so this fixture alters nothing`);
+  return { name: NO_NETWORK_SERVICE, capnp: `    ${entry.replace(from, () => to)},` };
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────
@@ -442,10 +473,295 @@ test("Inv 1 — cluster-tier worker with internet-bound globalOutbound is reject
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
     assert.match(r.stderr, /Inv 1/);
-    assert.match(r.stderr, /unrestricted egress/);
+    assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) wires globalOutbound to network service "internet", which allows "public"/);
+    assert.match(r.stderr, /set globalOutbound = "no-network", and declare that service as cli\/lib\/cluster\/workerd-no-network\.mjs writes it/);
   } finally {
     scenario.cleanup();
   }
+});
+
+// The default. workerd's schema gives `globalOutbound` the service
+// "internet", so a Worker that sets none still has a global fetch(), and it
+// goes there. lint/test/workerd-global-outbound.test.mjs runs workerd to show
+// it. ADR-0013 said the opposite until 2026-12-05.
+function inv1Scenario(worker, services) {
+  return makeScenario({
+    clusterTs: clusterTs({ bundles: [{ name: "tool-x", tier: "cluster", workerdServiceName: "tool-x" }] }),
+    configCapnp: configCapnp({ workers: [{ name: "tool-x", bindings: [], ...worker }], services }),
+  });
+}
+
+test("Inv 1 — a cluster-tier worker that sets no globalOutbound is given workerd's default, and refused", () => {
+  // No service called "internet" is declared: workerd defines one itself.
+  const implicit = inv1Scenario({}, []);
+  try {
+    const r = runLint(implicit.workDir, implicit.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) sends its global fetch\(\) to service "internet", which the config does not declare/);
+    assert.match(r.stderr, /workerd defines that service itself, with access to public addresses/);
+  } finally {
+    implicit.cleanup();
+  }
+  // One is declared: the default names it.
+  const declared = inv1Scenario({}, [{ name: "internet", network: { allow: ["public", "private"] } }]);
+  try {
+    const r = runLint(declared.workDir, declared.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /wires globalOutbound to network service "internet", which allows "public", "private"/);
+  } finally {
+    declared.cleanup();
+  }
+});
+
+test("Inv 1 — a network service that declares no allow list is workerd's default, not an empty one", () => {
+  const scenario = inv1Scenario({ globalOutbound: "bare" }, [{ name: "bare", network: {} }]);
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /network service "bare", which declares no allow list, so workerd applies its default/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 1 — any address a network service allows is a network: loopback, a unix socket, a CIDR", () => {
+  for (const allow of [["local"], ["unix"], ["10.0.0.0/8"], ["network"]]) {
+    const scenario = inv1Scenario({ globalOutbound: "some" }, [{ name: "some", network: { allow } }]);
+    try {
+      const r = runLint(scenario.workDir, scenario.clusterTsPath);
+      assert.equal(r.status, 1, `allow = ${JSON.stringify(allow)}: expected violation, got status=${r.status}\nstderr:${r.stderr}`);
+      assert.ok(r.stderr.includes(`network service "some", which allows ${JSON.stringify(allow[0])}`), r.stderr);
+    } finally {
+      scenario.cleanup();
+    }
+  }
+});
+
+test("Inv 1 — a cluster-tier globalOutbound to a Worker is refused: no binding of the bundle's names it", () => {
+  const scenario = makeScenario({
+    clusterTs: clusterTs({
+      bundles: [
+        { name: "tool-x", tier: "cluster", workerdServiceName: "tool-x" },
+        { name: "router", tier: "hypervisor", workerdServiceName: "router" },
+      ],
+    }),
+    configCapnp: configCapnp({
+      workers: [
+        { name: "tool-x", bindings: [], globalOutbound: "router" },
+        { name: "router", bindings: [], globalOutbound: "internet" },
+      ],
+      services: [{ name: "internet", network: { allow: ["public"] } }],
+    }),
+  });
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) wires globalOutbound to "router", a worker service/);
+    assert.doesNotMatch(r.stderr, /Worker "router"/, "the hypervisor Worker is exempt");
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 1 — a network service that allows nothing is refused: workerd looks a name up before it applies the list", () => {
+  const scenario = inv1Scenario({ globalOutbound: "closed" }, [{ name: "closed", network: { allow: [] } }]);
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) wires globalOutbound to network service "closed", which allows no address\. workerd still looks up each hostname/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 1 — a cluster-tier worker whose globalOutbound is the no-network Worker passes", () => {
+  const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name }, [NO_NETWORK]);
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 0, `expected clean lint, got status=${r.status}\nstderr:${r.stderr}\nstdout:${r.stdout}`);
+    assert.match(r.stdout, /1 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 0 hypervisor-tier Worker\(s\) exempt/);
+    // The no-network Worker is no bundle's, and is not walked as one.
+    assert.match(r.stdout, /1 workerd Worker\(s\) in config\.capnp/);
+    assert.doesNotMatch(r.stderr, /workerd service "no-network" has no matching bundle/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 1 — naming the no-network Worker without declaring it is refused", () => {
+  const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name }, []);
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) names "no-network" as its globalOutbound, and the config declares no service of that name/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 1 — a service called no-network that is not the entry is refused, by what differs", () => {
+  const cases = [
+    // Another kind of service under the name.
+    [{ name: NO_NETWORK.name, network: { allow: [] } }, "its network, worker is not what"],
+    // The Worker, answering something else.
+    [alteredNoNetwork("status: 403", "status: 200"), "its worker.modules is not what"],
+    // The Worker, given a binding.
+    [alteredNoNetwork(`globalOutbound = "no-network",`, `globalOutbound = "no-network", bindings = [ ( name = "X", text = "y" ) ],`), "its worker.bindings is not what"],
+    // The Worker, with a global outbound of its own.
+    [alteredNoNetwork(`globalOutbound = "no-network",`, `globalOutbound = "elsewhere",`), "its worker.globalOutbound is not what"],
+  ];
+  for (const [service, expected] of cases) {
+    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name }, [service]);
+    try {
+      const r = runLint(scenario.workDir, scenario.clusterTsPath);
+      assert.equal(r.status, 1, `${expected}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+      assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) names "no-network" as its globalOutbound, and the config's service of that name is not the no-network Worker/);
+      assert.ok(r.stderr.includes(expected), `expected ${JSON.stringify(expected)} in:\n${r.stderr}`);
+    } finally {
+      scenario.cleanup();
+    }
+  }
+});
+
+test("Inv 1 — the no-network Worker named with an entrypoint is refused", () => {
+  const scenario = inv1Scenario({ globalOutbound: { name: NO_NETWORK.name, entrypoint: "Other" } }, [NO_NETWORK]);
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) names the no-network Worker as \{"name":"no-network","entrypoint":"Other"/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+// Every field of the pinned schema's Worker that sends something of the
+// Worker's somewhere without a binding, stores it on the host, or gives the
+// Worker another Worker's configuration. The rail holds no such list: it
+// refuses whatever a cluster-tier Worker sets beyond the fields it reads.
+// These are the ones a config can set today, each as a config would write it.
+const UNREAD_WORKER_FIELDS = [
+  // Durable Objects, and where they are stored. ADR-0013: "No SQLite. No DO."
+  ["durableObjectNamespaces", { fields: [`durableObjectNamespaces = [ ( className = "Store", uniqueKey = "store-v1" ) ]`] }],
+  ["durableObjectUniqueKeyModifier", { fields: [`durableObjectUniqueKeyModifier = "tool-x"`] }],
+  ["durableObjectStorage", { fields: [`durableObjectStorage = ( inMemory = void )`] }],
+  ["durableObjectStorage", { fields: [`durableObjectStorage = ( localDisk = "do-disk" )`] }],
+  // Where workerd sends the cache API's requests.
+  ["cacheApiOutbound", { fields: [`cacheApiOutbound = "internet"`] }],
+  ["cacheApiOutbound", { fields: [`cacheApiOutbound = "${NO_NETWORK_SERVICE}"`] }],
+  // Services that receive this Worker's tail events.
+  ["tails", { fields: [`tails = ["${NO_NETWORK_SERVICE}"]`] }],
+  ["tails", { fields: [`tails = []`] }],
+  ["streamingTails", { fields: [`streamingTails = ["${NO_NETWORK_SERVICE}"]`] }],
+  // An address workerd asks for a module the Worker imports and does not
+  // have (under --experimental; without it workerd will not start).
+  ["moduleFallback", { fields: [`moduleFallback = "localhost:8888"`] }],
+  // The local Docker daemon, for container operations.
+  ["containerEngine", { fields: [`containerEngine = ( localDocker = ( socketPath = "/var/run/docker.sock" ) )`] }],
+  // Another Worker's code and configuration, its bindings included.
+  ["inherit", { source: `inherit = "cloister"` }],
+];
+
+test("Inv 1 — a cluster-tier worker that sets a field the rail does not read is refused, by the field's name", () => {
+  for (const [field, worker] of UNREAD_WORKER_FIELDS) {
+    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, ...worker }, [NO_NETWORK]);
+    try {
+      const r = runLint(scenario.workDir, scenario.clusterTsPath);
+      assert.equal(r.status, 1, `${field}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+      assert.ok(r.stderr.includes(`Worker "tool-x" (tier=cluster) sets ${field} (`), `${field}:\n${r.stderr}`);
+      assert.ok(r.stderr.includes(`Leave ${field} unset.`), `${field}:\n${r.stderr}`);
+      // The one thing wrong with this Worker: its global outbound is held.
+      assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", `${field}:\n${r.stderr}`);
+    } finally {
+      scenario.cleanup();
+    }
+  }
+});
+
+test("Inv 1 and Inv 17 — a cluster-tier worker may set every field, and bind each kind, the rail reads", () => {
+  // Its code either way the schema takes it, its compatibility flags, a text
+  // binding, and a service binding cluster.toml names.
+  const read = {
+    name: "tool-x",
+    globalOutbound: NO_NETWORK.name,
+    bindings: [{ name: "NOTE", text: "a note" }, { name: "HELPER", service: "helper" }],
+    fields: [`compatibilityFlags = ["nodejs_compat"]`],
+  };
+  for (const worker of [read, { ...read, source: `serviceWorkerScript = embed "dist/index.js"` }]) {
+    const r = lintScenario({
+      cluster: { bundles: [{ name: "tool-x", tier: "cluster", workerdServiceName: "tool-x", holdsCredential: ["HELPER"] }] },
+      config: { workers: [worker], services: [NO_NETWORK, { name: "helper", external: true }] },
+    });
+    assert.equal(r.status, 0, `expected clean lint, got status=${r.status}\nstderr:${r.stderr}\nstdout:${r.stdout}`);
+    assert.match(r.stdout, /1 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads/);
+    assert.match(r.stdout, /2 binding\(s\) of cluster-tier Worker\(s\), each of a kind an invariant reads, for Inv 17/);
+  }
+});
+
+test("Inv 1 — a hypervisor-tier worker is exempt: its global outbound and its other fields are its own", () => {
+  const r = lintScenario({
+    cluster: { bundles: [GATEWAY] },
+    config: {
+      workers: [{ name: "cloister", bindings: [], globalOutbound: "internet", fields: [`cacheApiOutbound = "internet"`, `tails = ["cloister"]`] }],
+      services: [{ name: "internet", network: { allow: ["public"] } }],
+    },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /0 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 1 hypervisor-tier Worker\(s\) exempt/);
+});
+
+// Every kind of binding the pinned schema had on 2026-12-05 besides the two
+// the rail reads on a cluster-tier Worker, each as a config would write it.
+// The rail holds no such list: it refuses any kind but those two.
+const UNREAD_BINDING_KINDS = [
+  // Read by Inv 12 on every Worker, and refused on this tier, which has no
+  // Durable Objects: a class of its own, and another Worker's.
+  ["durableObjectNamespace", `durableObjectNamespace = "Store"`],
+  ["durableObjectNamespace", `durableObjectNamespace = ( className = "Store", serviceName = "cloister" )`],
+  ["unspecified", ""],
+  ["parameter", `parameter = ( optional = true )`],
+  ["json", `json = "{}"`],
+  ["data", `data = "bytes"`],
+  ["wasmModule", `wasmModule = "bytes"`],
+  ["cryptoKey", `cryptoKey = ( hex = "00", algorithm = ( name = "HMAC" ) )`],
+  ["durableObjectClass", `durableObjectClass = "store"`],
+  ["kvNamespace", `kvNamespace = "store"`],
+  ["r2Bucket", `r2Bucket = "store"`],
+  ["obsolete0", `obsolete0 = "store"`],
+  ["wrapped", `wrapped = ( moduleName = "wrapper" )`],
+  ["queue", `queue = "store"`],
+  ["fromEnvironment", `fromEnvironment = "HOME"`],
+  ["analyticsEngine", `analyticsEngine = "store"`],
+  ["hyperdrive", `hyperdrive = ( designator = "store" )`],
+  ["unsafeEval", `unsafeEval = void`],
+  ["memoryCache", `memoryCache = ( id = "cache" )`],
+  ["workerLoader", `workerLoader = ( id = "loader" )`],
+  ["workerdDebugPort", `workerdDebugPort = void`],
+];
+
+test("Inv 17 — a cluster-tier worker's binding of a kind no invariant reads is refused, by its kind", () => {
+  for (const [kind, capnp] of UNREAD_BINDING_KINDS) {
+    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, bindings: [{ name: "OTHER", capnp }] }, [NO_NETWORK]);
+    try {
+      const r = runLint(scenario.workDir, scenario.clusterTsPath);
+      assert.equal(r.status, 1, `${kind}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+      assert.ok(r.stderr.includes(`Worker "tool-x" (tier=cluster) has binding "OTHER", a \`${kind}\` binding.`), `${kind}:\n${r.stderr}`);
+      assert.ok(r.stderr.includes("each is of a kind an invariant of this rail reads: `service` or `text` (Inv 17, ADR-0013)"), `${kind}:\n${r.stderr}`);
+      // Nothing else is wrong with this Worker, but for a Durable Object
+      // binding: Inv 12 also finds no declaration for its class.
+      assert.equal(VIOLATIONS.exec(r.stderr)?.[1], kind === "durableObjectNamespace" ? "2" : "1", `${kind}:\n${r.stderr}`);
+    } finally {
+      scenario.cleanup();
+    }
+  }
+});
+
+test("Inv 17 — a hypervisor-tier worker's bindings are exempt", () => {
+  const r = lintScenario({
+    cluster: { bundles: [GATEWAY] },
+    config: { workers: [{ name: "cloister", bindings: [{ name: "HOME_DIR", capnp: `fromEnvironment = "HOME"` }] }] },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /0 binding\(s\) of cluster-tier Worker\(s\), each of a kind an invariant reads, for Inv 17/);
 });
 
 test("Inv 1 (gap 4) — cluster-tier globalOutbound to external-server service is rejected", () => {
@@ -676,9 +992,10 @@ test("Inv 4 — cluster-tier worker whose service binding is an env row bound to
     }),
     configCapnp: configCapnp({
       workers: [
-        { name: "tool-z", bindings },
-        { name: "other", bindings: [] },
+        { name: "tool-z", bindings, globalOutbound: NO_NETWORK.name },
+        { name: "other", bindings: [], globalOutbound: NO_NETWORK.name },
       ],
+      services: [NO_NETWORK],
     }),
   });
   const without = scenarioFor([], [{ name: "OTHER_BINDING", service: "other" }]);
@@ -717,8 +1034,9 @@ test("Inv 4 — cluster-tier worker with external-server-backed binding passes (
       workers: [{
         name: "tool-w",
         bindings: [{ name: "MACHE_MCP", service: "mache-mcp" }],
+        globalOutbound: NO_NETWORK.name,
       }],
-      services: [{ name: "mache-mcp", external: true }],
+      services: [{ name: "mache-mcp", external: true }, NO_NETWORK],
     }),
   });
   try {
