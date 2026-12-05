@@ -8,6 +8,41 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — an edge inside a host has a strength, and a rail holds the config to it (ADR-0089 §4)
+
+- `cloister cluster graph` reads an edge between two bundles of one host
+  from the declaration (`insideHostHold`, `cli/lib/cluster/hosts.mjs`). To a
+  Worker the host runs for another bundle it is `capability`. To the host's
+  own Worker it is `none`: the host's sockets serve that Worker, so the
+  binding adds a caller and holds none back. It was `none` for both.
+- The host's command line is part of the reading. workerd's `--debug-port`
+  reaches every service in the process, and other options move a listener.
+  One shape is read as opening nothing: `serve [--experimental]
+  <config-file>`. With any other, or with no `args`, the edge is `none` and
+  the reason names what was not read. No list of options is kept.
+- The parser holds a connection's `minStrength` to the same function, so a
+  minimum the edge does not meet is refused when the file is read, with the
+  reason.
+- `lint:bundle-isolation` Inv 19 is new, and holds `config.capnp` to what the
+  graph says. A Worker the host runs for another bundle is named once, as
+  its service: the bindings to it are generated from declared connections,
+  and its name anywhere else in the evaluated config is refused, by path.
+  Every socket serves the host's own Worker, at an address that is a port
+  the host declares. An edge inside a host whose config the rail does not
+  read is refused. Before, nothing refused a binding written by hand from a
+  hypervisor-tier Worker to a cluster-tier one.
+- Two tests hold the graph to the emitters. One writes a host's workerd
+  config and compose file from one declaration and requires what the graph
+  says of an edge inside the host, and of one that leaves it, to be in
+  them. The other requires, on every rendered compose file, that a host
+  runs the command it declares followed by one address per connection,
+  where the graph says that edge is carried.
+- The reading is for an image built from the declaration, and the reason
+  the graph prints says so. Nothing ties the image a host runs to a
+  declaration yet (ADR-0075 §14, "Not done").
+- No committed cluster has an edge inside a host, so no strength
+  `cloister cluster graph` prints for this repository changes.
+
 ### 2026-12 — workerd is a program a placed bundle runs, and a Worker names its host (ADR-0089 §1 to §4)
 
 - A placement row of `kind = "workerd"` is refused, and the refusal says

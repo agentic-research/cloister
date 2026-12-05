@@ -94,6 +94,92 @@ export function placedEnvRows(bundle, cluster) {
   return envRowsOf(bundle).filter((row) => !inside.has(text(row?.connection)));
 }
 
+/** The arguments a bundle starts with, on a validated bundle or a checkable one. */
+const argsOf = (bundle) => bundle?.kind?.external?.args ?? bundle?.args ?? [];
+
+/**
+ * What in the command line `host` starts workerd with is not read, as a
+ * clause about the host, or null when all of it is.
+ *
+ * A host's `args` are workerd's arguments: every placement starts the
+ * process with them, and compose appends its connections' addresses to them
+ * (ADR-0075 §14). `workerd serve` takes options that open the process beside
+ * its config: `--debug-port` "exposes a privileged interface that allows
+ * access to all services in the process", and `--socket-addr` moves a
+ * listener. Those are not listed here. One shape is read,
+ *
+ *   serve [--experimental] <config-file>
+ *
+ * and anything else is named as not read. `--experimental` permits features
+ * the config asks for and opens nothing itself. A second argument that is
+ * not an option would name a constant of the config file, and the rails
+ * evaluate the one called `config`.
+ */
+export function hostStartProblem(host) {
+  const args = argsOf(host);
+  const who = `"${host?.name}"`;
+  if (args.length === 0) return `${who} declares no args, so the command line its image starts workerd with is not declared`;
+  if (args[0] !== "serve") return `${who} starts workerd with ${JSON.stringify(args[0])} first, and the command read here is "serve"`;
+  const files = [];
+  for (const arg of args.slice(1)) {
+    if (arg === "--experimental") continue;
+    if (text(arg).startsWith("-")) return `${who} starts workerd with ${JSON.stringify(arg)}, an option not read here`;
+    files.push(arg);
+  }
+  if (files.length !== 1) {
+    return `${who} starts workerd with ${files.length} arguments that are not options${files.length === 0 ? "" : ` (${files.map((f) => JSON.stringify(f)).join(", ")})`}, and one is read: its config file`;
+  }
+  return null;
+}
+
+/**
+ * What holds an edge inside one host, from the declaration: its strength,
+ * and the mechanism in a sentence (ADR-0089 §4).
+ *
+ * The edge is a service binding in the host's workerd, which the workerd
+ * driver writes from the connection. It is `capability` when nothing but
+ * such a binding reaches the target Worker, and each part of that is held
+ * where it can be read:
+ *
+ *   - the target has no listener: the parser (`hostedPortProblem`);
+ *   - the host's config names the target nowhere but as its service, and
+ *     every socket serves the host's own Worker: `lint:bundle-isolation`
+ *     Inv 19, over the config the driver writes the bindings into;
+ *   - the process opens nothing beside its config: the host's command line,
+ *     read here (`hostStartProblem`).
+ *
+ * The host's own Worker is what its sockets serve. An edge to it from a
+ * Worker it hosts adds a caller and holds none back, so it is `none`.
+ *
+ * All of it is a statement about the config the workerd driver writes from
+ * this declaration, so about an image built from it. Nothing here can see
+ * which image a host runs, and the reason says so (ADR-0089, amended
+ * 2026-12-05).
+ *
+ * @param {object} host the bundle both ends run in (validated or checkable)
+ * @param {object} target the bundle the edge reaches
+ * @returns {{strength: "none" | "capability", why: string}}
+ */
+export function insideHostHold(host, target) {
+  if (!isHosted(target)) {
+    return {
+      strength: "none",
+      why: `"${host.name}"'s own Worker is the one its sockets serve, so whoever reaches a port of "${host.name}" reaches it: this binding adds a caller and holds none back`,
+    };
+  }
+  const unread = hostStartProblem(host);
+  if (unread !== null) {
+    return {
+      strength: "none",
+      why: `${unread}. What the process opens beside its config is then not known (workerd's --debug-port, for one, reaches every service in it), so nothing shows the binding is the only way to "${target.name}"`,
+    };
+  }
+  return {
+    strength: "capability",
+    why: `the workerd config written for "${host.name}" from this declaration names "${target.name}"'s Worker only where a connection declared to it is bound, and no socket serves it (lint:bundle-isolation Inv 19 holds the config those bindings are written into). "${host.name}" starts workerd with nothing that opens another way in. So in an image built from this declaration, a Worker with no connection to "${target.name}" has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
+  };
+}
+
 /**
  * Why a hosted Worker cannot declare port `p`, or null. It has no listener:
  * its one port is its default entrypoint, which a Worker of the same host

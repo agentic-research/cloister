@@ -84,10 +84,15 @@ Stated here because a reader would otherwise find them one at a time
   A caller that relays (the companion) extends its reach to whoever can
   reach it. `cluster graph` says which, and
   `task smoke:compose-hold` tries it against running containers.
-- **An edge inside one workerd is not credited.** A service binding is the
-  strongest boundary here. A connection between two bundles of one host is
-  lowered to one, and reads `none` until a rail shows that the host's config
-  gives the target Worker no other way in
+- **An edge inside one workerd is held by its binding, for an image built
+  from the declaration.** A connection between two bundles of one host is
+  lowered to a service binding. To a Worker the host runs for another
+  bundle it reads `capability`: the config names that Worker only where a
+  declared connection is bound, no socket serves it (`lint:bundle-isolation`
+  Inv 19), and the host starts workerd with nothing that opens another way
+  in. To the host's own Worker it reads `none`, because the host's sockets
+  serve it. Nothing ties the image a host runs to the declaration yet, and
+  the graph says which it describes
   ([ADR-0089](adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4).
   An edge from a Worker to another process is its host's edge, with the
   strength the two placements give it.

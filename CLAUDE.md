@@ -99,7 +99,7 @@ The `lint` is the inner-loop gate. Run it before every commit.
 
 ### Substrate-property lint invariants (lint:bundle-isolation)
 
-`lint/bundle-isolation.mjs` runs eighteen invariants per `task lint`:
+`lint/bundle-isolation.mjs` runs nineteen invariants per `task lint`:
 
 | Inv | What | ADR |
 |---|---|---|
@@ -121,11 +121,19 @@ The `lint` is the inner-loop gate. Run it before every commit.
 | 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, written from cluster.toml into the config the image ships and declared by hand nowhere; every binding to an `external` or `network` service is named in cluster.toml (a connected env row, an input's `serviceBinding`, or `holdsCredential`); an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the image is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14 |
 | 17 | A cluster-tier Worker's bindings are `service` or `text` bindings, the kinds Inv 4 and Inv 16 read. Any other member of workerd's `Binding` is refused, with no list of them | ADR-0013, amended 2026-12-05 |
 | 18 | Every bundle of the config's host that names a Worker (the host's own, or a Worker inside its workerd) is a Worker service `config.capnp` declares | ADR-0089 §2, §3 |
+| 19 | An edge inside a host is held by its binding: `config.capnp` names a Worker the host runs for another bundle once, as its service (the bindings to it are generated from declared connections, and its name anywhere else is refused, with no list of the fields that designate a service); every socket serves the host's own Worker, at a port the host declares; and an edge inside a host whose config the rail does not read is refused | ADR-0089 §4, amended 2026-12-05 |
 
 The rail joins a Worker in `config.capnp` to a bundle by host and name
 (`hostOf`, `cli/lib/cluster/hosts.mjs`), never by name alone: a Worker's name
 is private to its host. It holds the host link by the parser's own rule first,
 and refuses a config whose Workers two hosts claim (ADR-0089).
+
+`cloister cluster graph` reads `cluster.toml` only, so what it says of an edge
+inside a host is a function of the declaration (`insideHostHold`,
+`cli/lib/cluster/hosts.mjs`), and Inv 19 is what holds the config to it. The
+function also reads the host's `args`: workerd's `--debug-port` reaches every
+service in the process, so only `serve [--experimental] <config-file>` is read
+as opening nothing. Change one of the two and change the other.
 
 Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 

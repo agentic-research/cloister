@@ -107,7 +107,9 @@
 // A Worker is joined to a bundle by host and name (ADR-0089 §2): the config
 // is one bundle's workerd, and holds that bundle's own Worker and the Workers
 // it hosts. Inv 18 holds each of those bundles to a Worker the config
-// declares.
+// declares. Inv 19 holds the config to what `cloister cluster graph` says of
+// an edge inside that workerd: a hosted Worker is named nowhere but as its
+// service, and every socket is the host's own.
 //
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
@@ -170,7 +172,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { resolveTenancy } from "../cli/lib/cluster/emit-compose.mjs";
 import { ociPins } from "../cli/lib/oci-artifact.mjs";
-import { assertHosts, envRowsOf, hostNameIn, isHosted } from "../cli/lib/cluster/hosts.mjs";
+import { assertHosts, envRowsOf, hostNameIn, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
@@ -326,6 +328,162 @@ function checkInvariant18(cluster, host, declared, violations) {
     );
   }
   return held;
+}
+
+// Inv 19 — an edge inside this workerd is held by its binding (ADR-0089 §4).
+//
+// A connection between two bundles of one host is a service binding in that
+// host's config. `cloister cluster graph` reads it `capability` when its
+// target is a Worker the host runs for another bundle: only a declared caller
+// can name that Worker. The graph reads cluster.toml and not this config
+// (`insideHostHold`), so this rail holds the config to what the graph says:
+//
+//   (a) config.capnp names a hosted Worker once, as its service. The bindings
+//       to it are generated from the connections declared to it (Inv 16), so
+//       a reference written by hand is a caller cluster.toml does not declare.
+//       Nothing held one from a hypervisor-tier Worker to a cluster-tier one:
+//       Inv 4 reads cluster-tier Workers, Inv 5 a hypervisor-tier target, and
+//       Inv 16 (b) a target that is not a Worker. The fields that designate a
+//       service are not listed here (a binding of several kinds, a global
+//       outbound, a tail, `inherit`, a socket). The rail refuses the Worker's
+//       name anywhere else in the evaluated config, so a field a later workerd
+//       adds is read too. A text that designates nothing and equals the name
+//       is refused with the rest, by its path;
+//   (b) every socket serves the host's own Worker, at an address that is a
+//       port the host declares in `[[bundles.ports]]`. A hosted Worker has no
+//       listener, and a caller outside the host dials the host's ports;
+//   (c) an edge inside a host whose config this rail does not read is
+//       refused. Nothing would hold what the graph says of it.
+//
+// What the process opens beside its config (workerd's `--debug-port`, for
+// one) is on its command line, which cluster.toml declares and the graph
+// reads.
+
+/** Every string in `value`, with the path it is at. */
+function stringsIn(value, path = "", out = []) {
+  if (typeof value === "string") out.push({ path, value });
+  else if (Array.isArray(value)) value.forEach((item, i) => stringsIn(item, `${path}[${i}]`, out));
+  else if (value !== null && typeof value === "object") {
+    for (const [key, item] of Object.entries(value)) stringsIn(item, path === "" ? key : `${path}.${key}`, out);
+  }
+  return out;
+}
+
+/**
+ * What a socket's address names, of the forms workerd's schema lists for
+ * `Socket.address`: a unix socket's path, or a TCP port. An address with no
+ * port ("the default port for the protocol"), an abstract socket, and no
+ * address at all (workerd then takes one from its command line) are not read,
+ * and each is said.
+ *
+ * @returns {{path: string} | {port: number} | {problem: string}}
+ */
+function socketAddress(address) {
+  if (typeof address !== "string" || address === "") {
+    return { problem: "has no address, so workerd takes one from its command line (--socket-addr, --socket-fd), which this config does not state" };
+  }
+  const said = `listens at "${address}"`;
+  if (address.startsWith("unix:")) return { path: address.slice("unix:".length) };
+  if (address.startsWith("unix-abstract:")) return { problem: `${said}, an abstract socket, which no port row declares` };
+  // "<host>:<port>", the host with no colon of its own, or "[<IPv6>]:<port>".
+  const at = address.lastIndexOf(":");
+  const host = at < 0 ? "" : address.slice(0, at);
+  const digits = at < 0 ? "" : address.slice(at + 1);
+  const hostRead = host !== "" && (host.includes(":") ? host.startsWith("[") && host.endsWith("]") : !host.includes("[") && !host.includes("]"));
+  const port = Number(digits);
+  if (!hostRead || !Number.isInteger(port) || String(port) !== digits) {
+    return { problem: `${said}, which names no port this rail reads. The forms read are "<host>:<port>", "[<IPv6>]:<port>" and "unix:<path>" (workerd.capnp, Socket.address)` };
+  }
+  return { port };
+}
+
+/**
+ * @param {string | null} host the bundle whose workerd config.capnp is
+ * @param {object} declared config.capnp as written, evaluated
+ * @returns {{edges: number, hosted: number, sockets: number}} what was held
+ */
+function checkInvariant19(cluster, host, declared, violations) {
+  const byName = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
+  const cite = "(Inv 19, ADR-0089 §4)";
+
+  // (c) every edge inside a host is inside the one this config is.
+  let edges = 0;
+  for (const c of cluster.connections ?? []) {
+    if (!insideHost(c, byName)) continue;
+    const inside = hostNameIn(byName.get(c.from), byName);
+    if (inside === host) {
+      edges += 1;
+      continue;
+    }
+    violations.push(
+      `lint-bundle-isolation: connection "${c.name}" (from "${c.from}") stays inside "${inside}"'s workerd, and config.capnp is ` +
+      (host === null ? "no bundle's" : `"${host}"'s`) +
+      `. \`cloister cluster graph\` reads an edge inside a host from cluster.toml, and this rail holds the host's config to ` +
+      `what it says. It reads one config, so nothing holds this edge ${cite}. An edge inside a host is declared in the host ` +
+      `whose config this repository builds, until a host says which config is its own (ADR-0089, "Not decided here").`,
+    );
+  }
+  if (host === null) return { edges, hosted: 0, sockets: 0 };
+
+  // (a) a hosted Worker is named once, as its service.
+  const strings = stringsIn(declared);
+  const sockets = declared.sockets ?? [];
+  const isSocketService = (path) => sockets.some((_, i) => path === `sockets[${i}].service.name`);
+  const isServiceName = (path) => (declared.services ?? []).some((_, i) => path === `services[${i}].name`);
+  const hostedBundles = (cluster.bundles ?? []).filter((b) => isHosted(b) && (b.workerdServiceName ?? "") !== "" && hostNameIn(b, byName) === host);
+  for (const b of hostedBundles) {
+    const worker = b.workerdServiceName;
+    const named = strings.filter((s) => s.value === worker);
+    const entries = named.filter((s) => isServiceName(s.path));
+    if (entries.length > 1) {
+      violations.push(
+        `lint-bundle-isolation: config.capnp declares ${entries.length} services named "${worker}", the Worker of bundle "${b.name}" ` +
+        `(${entries.map((s) => s.path).join(", ")}). A binding to that name would not say which ${cite}. Declare it once.`,
+      );
+    }
+    // A socket's service is held to one value below, and said once, there.
+    for (const s of named.filter((x) => !isServiceName(x.path) && !isSocketService(x.path))) {
+      const index = /^services\[(\d+)\]/.exec(s.path)?.[1];
+      const within = index === undefined ? "" : `, in service "${declared.services[Number(index)].name}"`;
+      violations.push(
+        `lint-bundle-isolation: config.capnp names "${worker}", the Worker "${host}" runs for bundle "${b.name}", at ${s.path}${within} ` +
+        `${cite}. A Worker inside a host is reached through the bindings generated from the connections declared to it, and ` +
+        `through nothing else, so config.capnp names it once, as its service. Declare a connection to "${b.name}" and ` +
+        `remove this reference. If this text designates nothing, rename one of the two: the rail reads the name wherever it is.`,
+      );
+    }
+  }
+
+  // (b) every socket is the host's own, at a port it declares.
+  const own = byName.get(host);
+  const ports = own.ports ?? [];
+  const declaredPorts = ports.length === 0
+    ? "no port"
+    : ports.map((p) => `"${p.name}" (${(p.socket ?? "") !== "" ? `socket ${p.socket}` : p.port})`).join(", ");
+  sockets.forEach((socket, i) => {
+    const what = `lint-bundle-isolation: socket ${JSON.stringify(socket.name ?? "")} (sockets[${i}]) in config.capnp`;
+    const serves = typeof socket.service === "string" ? socket.service : socket.service?.name;
+    if (serves !== own.workerdServiceName) {
+      violations.push(
+        `${what} serves ${typeof serves === "string" && serves !== "" ? `"${serves}"` : "no service"}, and "${host}"'s own Worker is ` +
+        `"${own.workerdServiceName}" ${cite}. A socket serves the host's own Worker: a Worker the host runs for another bundle ` +
+        `has no listener, and a caller outside dials the host's ports.`,
+      );
+    }
+    const address = socketAddress(socket.address);
+    const held = "path" in address
+      ? ports.some((p) => (p.socket ?? "") !== "" && p.socket === address.path)
+      : "port" in address && ports.some((p) => (p.socket ?? "") === "" && p.port === address.port);
+    if (held) return;
+    violations.push(
+      `${what} ` +
+      ("problem" in address
+        ? address.problem
+        : `listens at "${socket.address}", and "${host}" declares no port there: it declares ${declaredPorts}`) +
+      ` ${cite}. What "${host}" listens on is what [[bundles.ports]] says: declare the port, or remove the socket.`,
+    );
+  });
+  return { edges, hosted: hostedBundles.length, sockets: sockets.length };
 }
 
 // ── Walk: per-Worker analysis ────────────────────────────────────────────
@@ -1920,6 +2078,7 @@ for (const wsvc of bundleWorkers) {
 }
 checkInvariant16Inputs(cluster, config, violations);
 const claimedWorkers = checkInvariant18(cluster, configHostName, declaredConfig, violations);
+const insideHeld = checkInvariant19(cluster, configHostName, declaredConfig, violations);
 
 if (warnings.length) {
   for (const w of warnings) console.error(`  ⚠ ${w}`);
@@ -1977,7 +2136,12 @@ console.log(
     ? "  0 bundles name a Worker of config.capnp, so none is held to it for Inv 18 (ADR-0089)"
     : `  ${claimedWorkers} bundle(s) name a Worker in "${configHostName}"'s workerd, each one config.capnp declares, for Inv 18 (ADR-0089)`,
 );
+console.log(
+  configHostName === null
+    ? "  0 edges inside a host, and no socket held to one, for Inv 19: no bundle names a Worker of config.capnp (ADR-0089 §4)"
+    : `  ${insideHeld.edges} edge(s) inside "${configHostName}"'s workerd, ${insideHeld.hosted} Worker(s) it runs for other bundles, each named in config.capnp only as its service, and ${insideHeld.sockets} socket(s), each serving its own Worker at a port it declares, for Inv 19 (ADR-0089 §4)`,
+);
 if (elsewhere.length > 0) {
   console.log(`  ${elsewhere.length} bundle(s) name a Worker in another bundle's workerd, whose config this rail does not read: ${elsewhere.map((b) => b.name).join(", ")}`);
 }
-console.log(`  violation-level invariants 1–9, 11–13 and 15–18 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared)`);
+console.log(`  violation-level invariants 1–9, 11–13 and 15–19 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, and every socket its host's own)`);

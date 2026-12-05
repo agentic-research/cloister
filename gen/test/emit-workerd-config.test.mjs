@@ -13,6 +13,10 @@
 // config the rails read (withConnectionBindings), so the text the image ships
 // and the model Inv 16 checks cannot disagree.
 //
+// And the graph (ADR-0089 §4): what `cloister cluster graph` says of a host's
+// edges, inside it and out of it, is held to what this script and the compose
+// emitter write for the same declaration.
+//
 // Lives in a node:test directory for the same reason as
 // lint-bundle-isolation.test.mjs — vitest pool-workers can't spawn
 // the script (no node:child_process), so we use the plain node test
@@ -25,7 +29,10 @@ import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSy
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 
+import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
+import { clusterGraph } from "../../cli/lib/cluster/graph.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { withConnectionBindings } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { evalWorkerdConfig } from "../../lint/lib/workerd-config.mjs";
@@ -354,3 +361,213 @@ for (const [label, clusterToml] of [
     }
   });
 }
+
+// ── The graph, held to the emitters, for a host (ADR-0089 §4, Rails) ────────
+//
+// `cloister cluster graph` reads cluster.toml alone. Of an edge inside a host
+// it says: a service binding to the target's Worker, held because the config
+// names that Worker nowhere else and no socket serves it. Of an edge that
+// leaves the host it says where the edge is carried. Both are claims about
+// what the emitters write. This declares a host that runs a Worker for
+// another bundle and also reaches a container beside it, writes its config
+// with this script and its compose file with the compose emitter, and
+// requires each thing the graph says to be in them.
+//
+// A config that names the Worker by hand somewhere else is not this script's
+// to refuse (it does not parse the text). lint:bundle-isolation Inv 19
+// refuses it, on the config evaluated with these same bindings, and the last
+// assertion here holds that model to the text for a Worker inside a host.
+
+// The host's own Worker comes first: this script writes the built modules
+// into the first `modules` list.
+const HOST_TEMPLATE = `using Workerd = import "/workerd/workerd.capnp";
+
+const edgeWorker :Workerd.Worker = (
+  modules = [
+    ( name = "worker",
+      esModule = embed "dist/index.js" ),
+  ],
+  compatibilityDate = "2026-01-01",
+  bindings = [
+    # @cloister:connection-bindings edge
+  ],
+);
+
+const toolWorker :Workerd.Worker = (
+  modules = [
+    ( name = "worker",
+      esModule = embed "dist/index.js" ),
+  ],
+  compatibilityDate = "2026-01-01",
+  bindings = [
+    # @cloister:connection-bindings tool
+  ],
+);
+
+const config :Workerd.Config = (
+  services = [
+    ( name = "edge", worker = .edgeWorker ),
+    ( name = "tool", worker = .toolWorker ),
+    # @cloister:connection-services
+    ( name = "do-storage",
+      disk = (
+        path = "/data/do",
+        writable = true,
+      ),
+    ),
+  ],
+  sockets = [
+    ( name = "http", address = "*:8080", http = (), service = "edge" ),
+  ],
+);
+`;
+
+const HOST_ARGS = ["serve", "/etc/workerd/config.capnp"];
+
+// `edge` runs workerd and its own Worker. `tool` is a Worker inside it.
+// `peer` is a container beside it.
+const HOST_CLUSTER = `[metadata]
+name = "graph-held-to-emitters"
+version = "0.1.0"
+
+[[bundles]]
+description = "the host: its image runs workerd"
+hypervisorRationale = "test gateway"
+kind = "external"
+name = "edge"
+tier = "hypervisor"
+workerdServiceName = "edge"
+
+[bundles.external]
+args = ${JSON.stringify(HOST_ARGS)}
+image = "edge:test"
+
+[[bundles.external.env]]
+name = "TOOL"
+connection = "tool"
+
+[[bundles.external.env]]
+name = "PEER"
+connection = "peer"
+
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "edge"
+
+[[bundles]]
+description = "a Worker inside edge's workerd"
+kind = "workerd"
+name = "tool"
+tier = "cluster"
+workerdServiceName = "tool"
+
+[bundles.workerd]
+host = "edge"
+
+[[bundles.ports]]
+name = "fetch"
+appProtocol = "art.http"
+expose = "cluster"
+
+[[bundles]]
+description = "a container beside the host"
+kind = "external"
+name = "peer"
+tier = "cluster"
+
+[bundles.external]
+image = "peer:test"
+
+[[bundles.ports]]
+name = "http"
+port = 9000
+appProtocol = "art.http"
+expose = "cluster"
+
+[[connections]]
+from = "edge"
+name = "tool"
+appProtocol = "art.http"
+minStrength = "capability"
+
+[[connections.targets]]
+env = "compose"
+bundle = "tool"
+port = "fetch"
+
+[[connections]]
+from = "edge"
+name = "peer"
+appProtocol = "art.http"
+minStrength = "capability"
+
+[[connections.targets]]
+env = "compose"
+bundle = "peer"
+port = "http"
+
+[storage]
+doStoragePath = "/data/do"
+`;
+
+/** The path of every text in `value` that is exactly `text`. */
+function pathsOf(value, text, path = "") {
+  if (value === text) return [path];
+  if (Array.isArray(value)) return value.flatMap((v, i) => pathsOf(v, text, `${path}[${i}]`));
+  if (value !== null && typeof value === "object") return Object.entries(value).flatMap(([k, v]) => pathsOf(v, text, path === "" ? k : `${path}.${k}`));
+  return [];
+}
+
+test("the graph's edges of a host are what the emitters write: a binding inside it, an address out of it", async () => {
+  const { dir } = setupSandbox();
+  try {
+    writeFileSync(join(dir, "config.capnp"), HOST_TEMPLATE);
+    writeFileSync(join(dir, "cluster.toml"), HOST_CLUSTER);
+    runScript(dir);
+    const cluster = await parseTomlToCluster(HOST_CLUSTER);
+    const emitted = evalConfig(join(dir, "dist", "config.capnp"));
+    const compose = parseYaml(emitCompose(cluster, new Map(), { warn: () => {} }));
+    const graph = clusterGraph(cluster, "compose");
+    assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.strength, e.meetsMinimum]), [
+      ["edge", "tool", "capability", true],
+      ["edge", "peer", "capability", true],
+    ]);
+    const [inside, outside] = graph.edges;
+    const at = (name) => emitted.services.findIndex((s) => s.name === name);
+    const bindings = emitted.services[at("edge")].worker.bindings;
+
+    // Inside the host. The carrier: a service binding to the target's Worker,
+    // on the source's Worker, under the name its env row gives.
+    assert.equal(inside.carrier, 'inside "edge"\'s workerd (compose), a service binding to the Worker "tool"');
+    const bound = bindings.findIndex((b) => b.name === "TOOL");
+    assert.deepEqual(bindings[bound], { name: "TOOL", service: { name: "tool", props: { empty: null } } });
+    // What holds it: that binding is the one place the config names the
+    // Worker, beside the service that is it, and no socket serves it.
+    assert.match(inside.why, /^the workerd config written for "edge" from this declaration names "tool"'s Worker only where a connection declared to it is bound, and no socket serves it /);
+    assert.deepEqual(pathsOf(emitted, "tool").sort(), [`services[${at("edge")}].worker.bindings[${bound}].service.name`, `services[${at("tool")}].name`].sort());
+    assert.deepEqual(emitted.sockets.map((s) => s.service.name), ["edge"]);
+    // No placement carries it: it has no address in the config for one to
+    // give, and compose writes it no container, network or flag.
+    assert.equal(at("TOOL"), -1, "an edge inside a host has no external service");
+    assert.deepEqual(Object.keys(compose.services).sort(), ["edge", "peer"]);
+    assert.equal(JSON.stringify(compose).includes("TOOL"), false, "compose names the binding of an edge inside a host");
+
+    // Out of the host. The config holds an unwired external service of the
+    // row's name and a binding to it, and compose gives workerd its address:
+    // the one the graph says carries the edge, on a network of the two ends.
+    assert.equal(outside.carrier, 'compose → compose, port "http", http://peer:9000');
+    assert.deepEqual(emitted.services[at("PEER")], { name: "PEER", external: { address: "127.0.0.1:0", http: { style: "host" } } });
+    assert.deepEqual(bindings.find((b) => b.name === "PEER"), { name: "PEER", service: { name: "PEER", props: { empty: null } } });
+    assert.deepEqual(compose.services.edge.command, [...HOST_ARGS, `--external-addr=PEER=${new URL("http://peer:9000").host}`]);
+    assert.match(outside.why, /^only "edge" and "peer" are on network edge-edge-peer, /);
+    assert.deepEqual(compose.services.edge.networks, ["edge-edge-peer"]);
+    assert.deepEqual(compose.services.peer.networks, ["edge-edge-peer"]);
+
+    // The config the rails read is this text, for a Worker inside a host too.
+    assert.deepEqual(bindingView(emitted), bindingView(withConnectionBindings(evalConfig(join(dir, "config.capnp")), cluster)));
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
