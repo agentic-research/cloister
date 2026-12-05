@@ -152,6 +152,11 @@
                           "constant_value": "http1"
                         }
                       }
+                    ],
+                    "resources": [
+                      {
+                        "limits": {}
+                      }
                     ]
                   }
                 ],
@@ -258,7 +263,8 @@
                           false
                         ],
                         "env": [],
-                        "ports": []
+                        "ports": [],
+                        "resources": []
                       },
                       {
                         "args": [
@@ -271,7 +277,8 @@
                         "env": [
                           {}
                         ],
-                        "ports": []
+                        "ports": [],
+                        "resources": []
                       }
                     ]
                   }
@@ -348,7 +355,8 @@
                         "env": [
                           {}
                         ],
-                        "ports": []
+                        "ports": [],
+                        "resources": []
                       }
                     ]
                   }
@@ -411,7 +419,8 @@
                       {},
                       {}
                     ],
-                    "ports": []
+                    "ports": [],
+                    "resources": []
                   }
                 ]
               }
@@ -473,6 +482,11 @@
                     "env": [],
                     "ports": [
                       {}
+                    ],
+                    "resources": [
+                      {
+                        "limits": {}
+                      }
                     ]
                   }
                 ]
@@ -506,6 +520,14 @@
                         "container_port": 8080,
                         "name": "http1"
                       }
+                    ],
+                    "resources": [
+                      {
+                        "limits": {
+                          "cpu": "1",
+                          "memory": "512Mi"
+                        }
+                      }
                     ]
                   }
                 ],
@@ -531,7 +553,8 @@
                       false
                     ],
                     "env": [],
-                    "ports": []
+                    "ports": [],
+                    "resources": []
                   }
                 ]
               }
@@ -638,7 +661,8 @@
                         false
                       ],
                       "env": [],
-                      "ports": []
+                      "ports": [],
+                      "resources": true
                     },
                     {
                       "args": [
@@ -653,7 +677,8 @@
                           "value": true
                         }
                       ],
-                      "ports": []
+                      "ports": [],
+                      "resources": true
                     }
                   ]
                 }
@@ -689,7 +714,8 @@
                           "value": true
                         }
                       ],
-                      "ports": []
+                      "ports": [],
+                      "resources": true
                     }
                   ]
                 }
@@ -723,7 +749,8 @@
                       "value": true
                     }
                   ],
-                  "ports": true
+                  "ports": true,
+                  "resources": true
                 }
               ]
             }
@@ -755,6 +782,11 @@
                   "env": [],
                   "ports": [
                     {}
+                  ],
+                  "resources": [
+                    {
+                      "limits": {}
+                    }
                   ]
                 }
               ]
@@ -784,7 +816,8 @@
                     false
                   ],
                   "env": [],
-                  "ports": true
+                  "ports": true,
+                  "resources": true
                 }
               ]
             }

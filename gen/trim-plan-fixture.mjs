@@ -6,7 +6,8 @@
 // rest of the document. Keeps:
 //   - format_version;
 //   - planned_values resources of MAPPED types, with only their mapped
-//     attributes and the matching sensitive_values entries;
+//     attributes (a list row's fields, lists of strings and maps) and the
+//     matching sensitive_values entries;
 //   - resource_changes for those addresses, with only `change.after_unknown`,
 //     reduced to the same attributes: it says which of them the plan knows
 //     only after apply, and the importer refuses a plan without it (ADR-0073,
@@ -86,7 +87,7 @@ function reduce(source, entry) {
   // gathered per path first, and the structure is then copied down to them.
   const keep = new Map();
   for (const list of entry.lists ?? []) {
-    keep.set(list.path, [...(keep.get(list.path) ?? []), ...(list.read ?? []), ...(list.strings ?? [])]);
+    keep.set(list.path, [...(keep.get(list.path) ?? []), ...(list.read ?? []), ...(list.strings ?? []), ...(list.maps ?? [])]);
   }
   for (const top of new Set([...keep.keys()].map((path) => path.split(".")[0]))) {
     const copied = copyLists(source[top], top, keep);
@@ -210,7 +211,7 @@ function readPaths(entry) {
   const paths = [entry.name, ...(entry.read ?? []), ...(entry.ids ?? []), ...(entry.strings ?? []), ...(entry.maps ?? [])].filter(Boolean);
   for (const list of [...(entry.lists ?? []), ...(entry.configLists ?? [])]) {
     paths.push(list.path);
-    for (const field of [...(list.read ?? []), ...(list.strings ?? []), ...(list.fields ?? [])]) paths.push(`${list.path}.${field}`);
+    for (const field of [...(list.read ?? []), ...(list.strings ?? []), ...(list.maps ?? []), ...(list.fields ?? [])]) paths.push(`${list.path}.${field}`);
   }
   return paths;
 }

@@ -36,6 +36,14 @@ resource "kubernetes_deployment_v1" "server" {
             name           = "http"
             container_port = 8080
           }
+          # The CPU and memory GCP gives the server in test/e2e/drafted-kind,
+          # the same here: a bundle declares them once (ADR-0088).
+          resources {
+            limits = {
+              cpu    = "1"
+              memory = "512Mi"
+            }
+          }
         }
       }
     }

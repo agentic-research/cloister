@@ -208,6 +208,26 @@
                       "nesting_mode": "list",
                       "sensitive": false
                     },
+                    "resources": {
+                      "attributes": {
+                        "limits": {
+                          "sensitive": false,
+                          "type": [
+                            "map",
+                            "string"
+                          ]
+                        },
+                        "requests": {
+                          "sensitive": false,
+                          "type": [
+                            "map",
+                            "string"
+                          ]
+                        }
+                      },
+                      "nesting_mode": "list",
+                      "sensitive": false
+                    },
                     "working_dir": {
                       "sensitive": false,
                       "type": "string"
@@ -583,6 +603,19 @@
                         "name": {
                           "sensitive": false,
                           "type": "string"
+                        }
+                      },
+                      "nesting_mode": "list",
+                      "sensitive": false
+                    },
+                    "resources": {
+                      "attributes": {
+                        "limits": {
+                          "sensitive": false,
+                          "type": [
+                            "map",
+                            "string"
+                          ]
                         }
                       },
                       "nesting_mode": "list",
@@ -1011,6 +1044,27 @@
                     "name": {
                       "sensitive": false,
                       "type": "string"
+                    }
+                  },
+                  "nesting_mode": "list",
+                  "sensitive": false
+                },
+                "resources": {
+                  "attributes": {
+                    "cpu_idle": {
+                      "sensitive": false,
+                      "type": "bool"
+                    },
+                    "limits": {
+                      "sensitive": false,
+                      "type": [
+                        "map",
+                        "string"
+                      ]
+                    },
+                    "startup_cpu_boost": {
+                      "sensitive": false,
+                      "type": "bool"
                     }
                   },
                   "nesting_mode": "list",

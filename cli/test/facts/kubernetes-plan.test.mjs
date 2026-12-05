@@ -15,8 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { parse as parseToml } from "smol-toml";
 
 import { emitK8sDir, graphDir, lowerDir } from "../../commands/cluster.mjs";
+import { main as inspectMain } from "../../commands/inspect.mjs";
 import { KUBERNETES_MAPPING, KUBERNETES_OBJECT_SPECS, KUBERNETES_SPEC, readsHeldObject } from "../../lib/facts/cloudflare.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
@@ -163,6 +165,21 @@ test("the plan drafts, and the draft lowers to a second placement and passes clu
     assert.deepEqual((await graphDir({ root: dir, env: "local" })).edges.map((e) => e.strength), ["policy", "policy"]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a container's limits are read from its resources block, and what the provider computes is known only after apply", () => {
+  // The server's configuration writes its limits, and the provider computes
+  // its requests. caller and probe write no resources block, so the provider
+  // computes all of it (ADR-0088 §5).
+  assert.deepEqual(named(plan(), "server", "Kubernetes deployments").bundle.limits, { stated: { cpu: "1", memory: "512Mi" }, withheld: {} });
+  for (const [name, section] of [["caller", "Kubernetes deployments"], ["probe", "Kubernetes jobs"]]) {
+    assert.deepEqual(named(plan(), name, section).bundle.limits, { stated: {}, withheld: { "": "known only after apply" } }, name);
+  }
+  const { toml, notes } = draftCluster(importFacts(plan()), { env: "prod" });
+  assert.match(toml, /name = "server"\nkind = "external"[\s\S]*?\[bundles\.external\.limits\]\ncpu = "1"\nmemory = "512Mi"\n/);
+  for (const name of ["caller", "probe"]) {
+    assert.ok(notes.includes(`"${name}": its cpu limit and memory limit are known only after apply and were not read, so neither is drafted`), notes.join("\n"));
   }
 });
 
@@ -358,6 +375,7 @@ test("a bundle named differently from its resource is matched by its placement's
   assert.deepEqual(values.filter((f) => f.value.bundle === "api").map((f) => [f.kind, f.value.workload, f.value.field, f.value.name]), [
     ["evidenced", "server", "placement", ""], ["evidenced", "server", "runs", ""], ["evidenced", "server", "image", ""],
     ["evidenced", "server", "command", ""], ["evidenced", "server", "port", "http"],
+    ["evidenced", "server", "limit", "cpu"], ["evidenced", "server", "limit", "memory"],
   ]);
   // A variable that holds its address names it by both names.
   assert.equal(values.find((f) => f.value.bundle === "caller" && f.value.name === "SERVER_URL").matched,
@@ -407,4 +425,46 @@ test("a placement's name survives the round trip through cluster.toml", async ()
   const cluster = await renamedCluster();
   const again = await parseTomlToCluster(clusterToToml(cluster));
   assert.equal(again.bundles.find((b) => b.name === "api").placements.find((p) => p.env === "prod").name, "server");
+});
+
+// ── the plan-check Action's fixtures (test/e2e/plan-check) ──────────────────
+
+const planCheck = (rel) => here(`../../../test/e2e/plan-check/${rel}`);
+/**
+ * `cloister inspect` with `args` on an untracked copy of the sample plan, as
+ * the plan-check-action CI job runs it (cloister refuses a plan git tracks):
+ * the exit code, and what it printed to stdout and stderr.
+ */
+async function inspectSample(args) {
+  const dir = mkdtempSync(join(tmpdir(), "plan-check-"));
+  try {
+    const copy = join(dir, "plan.json");
+    writeFileSync(copy, readFileSync(here("../../../test/fixtures/terraform/kubernetes-plan.show.json")));
+    let out = "";
+    let err = "";
+    const code = await inspectMain(["--terraform", copy, ...args], { log: (value) => { out += `${value}\n`; }, errLog: (value) => { err += `${value}\n`; } });
+    return { code, out, err };
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("the plan-check fixtures are what their README says: matches is the sample plan's draft, unedited, and undeclared is it without probe's call to server", async () => {
+  // A change to the sample plan that leaves these behind fails here, and not
+  // only in the CI job that runs the Action on them.
+  const drafted = await inspectSample(["--draft", "--env", "prod", "--name", "plan-check"]);
+  assert.equal(drafted.code, 0, drafted.err);
+  const matches = readFileSync(planCheck("matches/cluster.toml"), "utf8");
+  assert.equal(matches, drafted.out, "test/e2e/plan-check/matches/cluster.toml is not the sample plan's draft: draft it again (its README says how), and make the same change to undeclared/");
+  const file = parseToml(matches);
+  const probe = file.bundles.find((b) => b.name === "probe");
+  probe.external.env = probe.external.env.filter((row) => row.name !== "SERVER_URL");
+  file.connections = file.connections.filter((c) => !(c.from === "probe" && c.name === "server"));
+  assert.deepEqual(parseToml(readFileSync(planCheck("undeclared/cluster.toml"), "utf8")), file);
+
+  // And each check ends as the job requires.
+  const passed = await inspectSample(["--dir", planCheck("matches"), "--env", "prod", "--fail-on", "undeclared,contradicted"]);
+  assert.deepEqual([passed.code, passed.err], [0, ""]);
+  const failed = await inspectSample(["--dir", planCheck("undeclared"), "--env", "prod", "--fail-on", "undeclared,contradicted"]);
+  assert.deepEqual([failed.code, failed.err], [3, "cloister inspect: 2 undeclared (--fail-on undeclared,contradicted)\n"]);
 });

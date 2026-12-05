@@ -171,6 +171,7 @@ enum ValueField $Traits.doc("A field of what a workload runs, held to its bundle
   command   @5 $Traits.doc("The command and arguments it is started with, as one: a command of two words is the same start as a command of one and an argument.");
   env       @6 $Traits.doc("One environment variable: its text, the connection and path it is bound to, or its secret and key.");
   port      @7 $Traits.doc("One port it is reached on: its number, and its protocol where the inputs declare one.");
+  limit     @8 $Traits.doc("One CPU or memory limit, compared by number: \"0.5\" and \"500m\" are the same limit (ADR-0088 §5).");
 }
 
 struct ValueRef $Traits.doc("One field of what a workload runs, beside what its bundle declares (ADR-0074 §4). It names the field, never the value.") {
@@ -178,7 +179,7 @@ struct ValueRef $Traits.doc("One field of what a workload runs, beside what its 
   workload @1 :Text       $Traits.doc("The resource in the inputs, by the name the bundle goes by in the environment checked.");
   env      @2 :Text       $Traits.doc("The environment checked (--env).");
   field    @3 :ValueField;
-  name     @4 :Text       $Traits.doc("The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container. Empty for the others.");
+  name     @4 :Text       $Traits.doc("The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container; cpu or memory for limit. Empty for the others.");
   section  @5 :Text       $Traits.doc("The report section of the resource read; empty for workload.");
 }
 

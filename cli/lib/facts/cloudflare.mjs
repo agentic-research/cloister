@@ -458,6 +458,31 @@ export function importResource(resource, entry, references, expressions) {
         const strings = row[name].filter((item) => typeof item === "string");
         if (strings.length > 0) picked[name] = strings;
       }
+      // A map on the row (a container's resource limits). Each of its values
+      // is one of its own: one marked withholds only itself, under its key,
+      // and a marker on the map as a whole withholds all of it. A key the
+      // marker names and the value does not is withheld too: the plan gives
+      // no value it knows only after apply. A value that is not a string is
+      // kept as it is: a quantity may be a number, and what reads it says
+      // whether it can be read exactly.
+      for (const path of list.maps ?? []) {
+        const mapMarker = unwrapMarker(markerAt(marker, path));
+        if (mapMarker !== undefined && !isRecord(mapMarker)) {
+          const why = mapMarker === UNKNOWN ? AFTER_APPLY : SENSITIVE;
+          if (!(why === AFTER_APPLY && unset(rowWritten, path))) hidden[path] = why;
+          continue;
+        }
+        const map = getPath(row, path);
+        const values = isRecord(map) ? map : {};
+        const keyMarkers = mapMarker ?? {};
+        const kept = {};
+        for (const key of new Set([...Object.keys(values), ...Object.keys(keyMarkers)])) {
+          const keyWhy = scalarReason(Object.hasOwn(keyMarkers, key) ? keyMarkers[key] : undefined);
+          if (keyWhy !== undefined) hidden[`${path}.${key}`] = keyWhy;
+          else if (Object.hasOwn(values, key) && values[key] !== null) kept[key] = values[key];
+        }
+        if (Object.keys(kept).length > 0) picked[path] = kept;
+      }
       // A row whose every field is withheld is still a row: a port that is
       // there, unread, is not a port that is not there.
       if (Object.keys(hidden).length > 0) picked[WITHHELD_FIELDS] = hidden;

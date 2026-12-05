@@ -291,7 +291,7 @@ tasks:
       - node dev/compose-up-images.mjs
 
   smoke:lowered-drafted:
-    desc: "One system in GCP and on kind, held to one declaration: `inspect --draft` writes cluster.toml from the rendered Terraform plan in test/e2e/drafted-kind, the plan is checked against it and holds nothing undeclared or contradicted (each edge evidenced by an address and an invoker grant, and each workload running what its bundle declares), it is lowered unedited and applied to a kind cluster, and the same graph is observed there (declared caller connects, declared Job completes, undeclared pod is refused). GCP calls its workloads other names than their bundles: `--bundle` drafts each as its bundle and the check joins by GCP's names. A job that runs two containers runs the one `--container` names. Needs kind, kubectl, docker. Runs in the lowered-kind CI job."
+    desc: "One system in GCP and on kind, held to one declaration: `inspect --draft` writes cluster.toml from the rendered Terraform plan in test/e2e/drafted-kind, the plan is checked against it and holds nothing undeclared or contradicted (each edge evidenced by an address and an invoker grant, and each workload running what its bundle declares), it is lowered unedited and applied to a kind cluster, and the same graph is observed there (declared caller connects, declared Job completes, undeclared pod is refused), with the server given the CPU and memory the plan gives it in GCP (ADR-0088). GCP calls its workloads other names than their bundles: `--bundle` drafts each as its bundle and the check joins by GCP's names. A job that runs two containers runs the one `--container` names. Needs kind, kubectl, docker. Runs in the lowered-kind CI job."
     cmds:
       - bash dev/lowered-kind.sh drafted
 

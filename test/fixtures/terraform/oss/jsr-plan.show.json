@@ -564,7 +564,9 @@
                       ]
                     },
                     "resources": [
-                      {}
+                      {
+                        "limits": {}
+                      }
                     ]
                   }
                 ],
@@ -750,7 +752,9 @@
                       ]
                     },
                     "resources": [
-                      {}
+                      {
+                        "limits": {}
+                      }
                     ]
                   }
                 ],
@@ -1463,7 +1467,12 @@
                       false
                     ],
                     "env": true,
-                    "ports": []
+                    "ports": [],
+                    "resources": [
+                      {
+                        "limits": {}
+                      }
+                    ]
                   }
                 ]
               }
@@ -1649,7 +1658,15 @@
                       }
                     ],
                     "image": "placeholder",
-                    "name": null
+                    "name": null,
+                    "resources": [
+                      {
+                        "limits": {
+                          "cpu": "1",
+                          "memory": "1Gi"
+                        }
+                      }
+                    ]
                   }
                 ],
                 "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com"
@@ -1673,7 +1690,12 @@
                       false
                     ],
                     "env": true,
-                    "ports": []
+                    "ports": [],
+                    "resources": [
+                      {
+                        "limits": {}
+                      }
+                    ]
                   }
                 ]
               }
@@ -1855,7 +1877,15 @@
                       }
                     ],
                     "image": "placeholder",
-                    "name": null
+                    "name": null,
+                    "resources": [
+                      {
+                        "limits": {
+                          "cpu": "1",
+                          "memory": "2Gi"
+                        }
+                      }
+                    ]
                   }
                 ],
                 "service_account": "registry-api@deno-registry3-staging.iam.gserviceaccount.com"
@@ -2224,7 +2254,12 @@
                     {},
                     {}
                   ],
-                  "ports": true
+                  "ports": true,
+                  "resources": [
+                    {
+                      "limits": {}
+                    }
+                  ]
                 }
               ]
             }
@@ -2303,7 +2338,12 @@
                     {},
                     {}
                   ],
-                  "ports": true
+                  "ports": true,
+                  "resources": [
+                    {
+                      "limits": {}
+                    }
+                  ]
                 }
               ]
             }

@@ -147,6 +147,13 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
       const nested = lookup(attributes, list.path, here);
       if (!nested.attributes) throw new Error(`mapping: list "${here}${list.path}" is not a nested attribute`);
       recordNesting(entry, list.path, attributes);
+      // Each names attributes of a row by path, so a bare string is not
+      // read as the list of its letters.
+      for (const field of ["read", "strings", "maps"]) {
+        if (list[field] !== undefined && !(Array.isArray(list[field]) && list[field].every(isText))) {
+          throw new Error(`mapping: list "${here}${list.path}" ${field} must be a list of attribute paths`);
+        }
+      }
       for (const path of list.read ?? []) scalar(nested.attributes, path, `${here}${list.path}.`);
       // `strings` names attributes of a row that are themselves lists of
       // strings (a container's `args`), read whole.
@@ -155,6 +162,17 @@ export function validateMapping(mapping, spec, objectSpecs = []) {
         const [collection, element] = Array.isArray(leaf.type) ? leaf.type : [];
         if (!["list", "set"].includes(collection) || element !== "string") {
           throw new Error(`mapping: "${here}${list.path}.${path}" is not a list of strings`);
+        }
+      }
+      // `maps` names maps on each row (a container's resource limits), read
+      // whole as an entry's map is. A Kubernetes quantity is a string or a
+      // number (`dynamic`): a value that is not a string is kept as it is,
+      // and what reads it says whether it can be read exactly.
+      for (const path of list.maps ?? []) {
+        const leaf = lookup(nested.attributes, path, `${here}${list.path}.`);
+        const [collection, element] = Array.isArray(leaf.type) ? leaf.type : [];
+        if (collection !== "map" || !["string", "dynamic"].includes(element)) {
+          throw new Error(`mapping: "${here}${list.path}.${path}" is not a map of strings or of quantities`);
         }
       }
     }
@@ -233,7 +251,7 @@ function checkListKeys(type, entry) {
   const keys = new Map();
   for (const list of entry.lists ?? []) {
     if (!isTable(list) || !isText(list.path)) throw new Error(`mapping: ${type} lists needs a "path" on every list`);
-    onlyKeys(list, ["path", "read", "strings"], `${type} lists`);
+    onlyKeys(list, ["path", "read", "strings", "maps"], `${type} lists`);
     const key = list.path.split(".").pop();
     if (keys.has(key)) throw new Error(`mapping: ${type} lists "${keys.get(key)}" and "${list.path}" would both be kept as "${key}"`);
     if (RESERVED_ATTRS.has(key)) throw new Error(`mapping: ${type} list "${list.path}" would be kept as "${key}", which a fact already uses`);
@@ -360,7 +378,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       if (!isTable(bundle) || !FORWARDED_KINDS.includes(bundle.placement)) {
         throw new Error(`mapping: ${where} needs a "placement" that is one of ${FORWARDED_KINDS.join(", ")}`);
       }
-      onlyKeys(bundle, ["placement", "runs", "container", "image", "args", "command", "env", "ports", "wires", "exposure", "identity"], where);
+      onlyKeys(bundle, ["placement", "runs", "container", "image", "args", "command", "env", "ports", "wires", "exposure", "identity", "limits"], where);
       // `container`: the list of the workload's containers. A bundle is one
       // container (ADR-0074, amendment of 2026-11-26): what it is started
       // with is read from that one, never merged from several. `serving`
@@ -368,7 +386,7 @@ function checkReport(type, entry, types = {}, attributes = {}) {
       // platform says so (Cloud Run's and Knative's ports).
       const nested = (key) => lists.has(key) && bundle.container !== undefined && lists.has(bundle.container.list) &&
         lists.get(key).path.startsWith(`${lists.get(bundle.container.list).path}.`);
-      const readsProcess = ["image", "args", "command", "env", "ports"].some((key) => bundle[key] !== undefined);
+      const readsProcess = ["image", "args", "command", "env", "ports", "limits"].some((key) => bundle[key] !== undefined);
       if (readsProcess && bundle.container === undefined) {
         throw new Error(`mapping: ${where} needs a "container": the list of the workload's containers, so that one container is drafted and several are never merged`);
       }
@@ -385,6 +403,20 @@ function checkReport(type, entry, types = {}, attributes = {}) {
           }
         }
         if (bundle.ports !== undefined && !nested(bundle.ports.list)) throw new Error(`mapping: ${where} ports must be a list within each container`);
+        // `limits`: the container's CPU and memory limits (ADR-0088 §5), a
+        // map read on the container's own row or on a row within it (a
+        // provider's resources block).
+        if (bundle.limits !== undefined) {
+          const { limits } = bundle;
+          if (!isTable(limits)) throw new Error(`mapping: ${where} limits must be a table`);
+          onlyKeys(limits, ["list", "map"], `${where} limits`);
+          if (limits.list !== container.list && !nested(limits.list)) {
+            throw new Error(`mapping: ${where} limits must be read from the container list "${container.list}" or a list within each container`);
+          }
+          if (!isText(limits.map) || !(lists.get(limits.list).maps ?? []).includes(limits.map)) {
+            throw new Error(`mapping: ${where} limits needs a "map" that list "${limits.list}" reads in its "maps"`);
+          }
+        }
         if (bundle.env?.list !== undefined && !nested(bundle.env.list)) throw new Error(`mapping: ${where} env must be a list within each container`);
         if (bundle.env?.configured !== undefined) {
           const configured = (entry.configLists ?? []).find((list) => list.path.split(".").pop() === bundle.env.configured);

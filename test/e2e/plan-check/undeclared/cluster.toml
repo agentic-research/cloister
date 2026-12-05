@@ -40,6 +40,10 @@ image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
 args = [ "netexec", "--http-port=8080" ]
 
+[bundles.external.limits]
+cpu = "1"
+memory = "512Mi"
+
 [[bundles.ports]]
 name = "http"
 port = 8080

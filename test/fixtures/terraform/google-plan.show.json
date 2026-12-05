@@ -174,7 +174,8 @@
                         "env": [
                           {}
                         ],
-                        "ports": []
+                        "ports": [],
+                        "resources": []
                       }
                     ]
                   }
@@ -225,7 +226,8 @@
                     "env": [],
                     "ports": [
                       {}
-                    ]
+                    ],
+                    "resources": []
                   }
                 ]
               }
@@ -275,7 +277,8 @@
                       false
                     ],
                     "env": true,
-                    "ports": []
+                    "ports": [],
+                    "resources": []
                   }
                 ]
               }
@@ -361,7 +364,8 @@
                           "value": true
                         }
                       ],
-                      "ports": []
+                      "ports": [],
+                      "resources": true
                     }
                   ]
                 }
@@ -386,7 +390,8 @@
                   "env": [],
                   "ports": [
                     {}
-                  ]
+                  ],
+                  "resources": true
                 }
               ],
               "service_account": true
@@ -421,7 +426,8 @@
                       "value": true
                     }
                   ],
-                  "ports": true
+                  "ports": true,
+                  "resources": true
                 }
               ]
             }

@@ -10,3 +10,9 @@ here:
   `server` and the env row that names it. The plan still makes that call, and
   still sets that variable, so the check must fail, with two undeclared
   findings: the call, and the variable the bundle no longer declares.
+
+`cli/test/facts/kubernetes-plan.test.mjs` holds both files to this, and runs
+both checks as the job does, so a change to the sample plan that leaves them
+behind fails `task lint`, and not only this job. To draft `matches/` again,
+run the command above on a copy of the plan that git does not track, since
+cloister refuses one it does, and make the same change to `undeclared/`.

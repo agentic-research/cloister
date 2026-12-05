@@ -71,7 +71,7 @@ Findings:
   evidenced   caller → server (connection "server", env prod): env SERVER_URL
   undeclared  probe dials server (Kubernetes deployments; env SERVER_URL), and cluster.toml declares no such connection
   evidenced   caller in env prod, as declared: placement, runs, image (by reference: no digest), command, env "SERVER_URL", env "LOG_LEVEL", env "DB_PASSWORD"
-  evidenced   server in env prod, as declared: placement, runs, image (by reference: no digest), command, port "http" (by number)
+  evidenced   server in env prod, as declared: placement, runs, image (by reference: no digest), command, port "http" (by number), limit "cpu", limit "memory"
   evidenced   probe in env prod, as declared: placement, runs, image (by reference: no digest), command
   undeclared  probe env "SERVER_URL" in env prod: the workload sets it, and the bundle declares no such variable
 ```
@@ -225,21 +225,34 @@ that is the bundle there is held to it, field by field:
   the bundle listens on and the workload does not declare is `contradicted`
   on Cloud Run, which serves a container on the one port it declares, and
   `unknown` on Kubernetes, where a container may serve a port it does not
-  list.
+  list;
+- each CPU and memory limit, by number: `"1"` and `"1000m"` are the same
+  CPU, `"512Mi"` and `"536870912"` the same memory, and `"1G"` is not
+  `"1Gi"`. A limit the workload does not state is its platform's default,
+  which the plan does not show, so one the bundle declares is `unknown`
+  there. So is one the plan gives as a number rather than text, or as a
+  quantity cloister refuses to declare, such as a fraction of a millicore
+  ([ADR-0088](adr/0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md) §2
+  says why each is refused).
 
 A field that differs is `contradicted`, one the bundle does not declare is
 `undeclared`, and one the plan does not show exactly is `unknown`: a value
 known only after apply, a variable the platform sets itself (`PORT` on Cloud
 Run), a secret whose name is taken from a variable, or one the workload reads
-at no key or version. A finding names the field, never the value. Each
-bundle's evidenced fields are one line.
+at no key or version. A finding names the field, never the value, except a
+limit's: it is a number, not a secret, and both are given. Each bundle's
+evidenced fields are one line.
 
 The draft reads the plan the same way, so it checks clean against the plan it
 was drafted from, except for what its notes name. A value taken from a
 variable, which may differ by environment, is not written, and the check
-reports it `undeclared` until you declare it. A secret read at no key or
+reports it `undeclared` until you declare it. A limit is written however the
+plan sets it: a bundle has one limit for every environment, so one that gives
+another is `contradicted` when it is checked. A secret read at no key or
 version, and a command of more than one word with no arguments, are written,
-and the notes say why the check reports them `unknown`.
+and the notes say why the check reports them `unknown`. A limit the plan
+withholds, gives as a number, or states in a form cloister refuses is not
+written, and the notes say why.
 
 ## Kinds cloister does not ship
 

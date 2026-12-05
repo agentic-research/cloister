@@ -19,6 +19,23 @@
 /** cgroup v2's default `cpu.max` period, in microseconds, which LLO names DEFAULT_CPU_PERIOD_US. */
 export const CPU_PERIOD_US = 100_000;
 
+/**
+ * Each limit a bundle may declare, and the unit every placement applies it
+ * in: CPU in whole millicores, memory in whole bytes (ADR-0088 §2). The keys
+ * are BundleLimits' fields, which a test holds them to: a field added there
+ * and not here would be declarable and applied nowhere.
+ */
+const UNITS = Object.freeze({
+  cpu: Object.freeze({ scale: 1000n, unit: "millicores", fraction: "has more than three decimal places, which Kubernetes rounds up: a CPU limit is a whole number of millicores" }),
+  memory: Object.freeze({ scale: 1n, unit: "bytes", fraction: "is not a whole number of bytes: compose and LLO size memory in bytes, and Kubernetes would keep the fraction" }),
+});
+
+/** The limits a bundle may declare, by BundleLimits' field names. */
+export const LIMIT_FIELDS = Object.freeze(Object.keys(UNITS));
+
+/** The unit a limit's amount is in: "millicores" or "bytes". */
+export const limitUnit = (field) => UNITS[field].unit;
+
 /** Microseconds of CPU per period that one millicore is, at CPU_PERIOD_US. */
 const QUOTA_US_PER_MILLICORE = BigInt(CPU_PERIOD_US / 1000);
 
@@ -84,25 +101,21 @@ export function sameQuantity(a, b) {
  * `{ refused }` saying why the value is not one exact limit (ADR-0088 §2).
  */
 export function limitValue(field, text) {
+  if (!Object.hasOwn(UNITS, field)) throw new Error(`no limit is named ${JSON.stringify(field)}: the limits are ${LIMIT_FIELDS.join(" and ")}`);
+  const { scale, fraction } = UNITS[field];
   const read = readQuantity(text);
   if (read.refused) return read;
   const { num, den } = read.value;
   if (num <= 0n) return { refused: "is not more than zero, and a limit of zero or less bounds nothing: omit the field to declare none" };
   if (num > MAX_QUANTITY * den) return { refused: "is more than 2^63-1, which Kubernetes caps" };
-  if (field === "memory") {
-    if (num % den !== 0n) {
-      return { refused: "is not a whole number of bytes: compose and LLO size memory in bytes, and Kubernetes would keep the fraction" };
-    }
-    return { amount: num / den };
-  }
-  if ((num * 1000n) % den !== 0n) return { refused: "has more than three decimal places, which Kubernetes rounds up: a CPU limit is a whole number of millicores" };
-  return { amount: (num * 1000n) / den };
+  if ((num * scale) % den !== 0n) return { refused: fraction };
+  return { amount: (num * scale) / den };
 }
 
 /** The limits table a bundle declares, `{ cpu, memory }`, each "" when not declared. */
 function declaredText(bundle) {
   const limits = bundle?.kind?.external?.limits ?? {};
-  return { cpu: limits.cpu ?? "", memory: limits.memory ?? "" };
+  return Object.fromEntries(LIMIT_FIELDS.map((field) => [field, limits[field] ?? ""]));
 }
 
 /**
@@ -112,23 +125,22 @@ function declaredText(bundle) {
  */
 export function bundleLimits(bundle) {
   const declared = declaredText(bundle);
-  const out = { cpu: null, memory: null };
-  for (const field of ["cpu", "memory"]) {
+  const out = Object.fromEntries(LIMIT_FIELDS.map((field) => [field, null]));
+  for (const field of LIMIT_FIELDS) {
     const text = declared[field];
     if (text === "") continue;
     const value = limitValue(field, text);
     if (value.refused) {
       throw new Error(`bundle ${JSON.stringify(bundle.name)} [bundles.external.limits] ${field} ${JSON.stringify(text)} ${value.refused} (ADR-0088 §2)`);
     }
-    out[field] = field === "cpu" ? { text, millicores: value.amount } : { text, bytes: value.amount };
+    out[field] = { text, [limitUnit(field)]: value.amount };
   }
   return out;
 }
 
 /** Whether a bundle declares any limit. */
 export function declaresLimits(bundle) {
-  const { cpu, memory } = declaredText(bundle);
-  return cpu !== "" || memory !== "";
+  return Object.values(declaredText(bundle)).some((text) => text !== "");
 }
 
 /** The CFS quota, in microseconds per CPU_PERIOD_US, that a number of millicores is. */

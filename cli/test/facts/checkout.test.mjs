@@ -6,10 +6,13 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 import { stringify } from "yaml";
 
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { KUBERNETES_MAPPING, SHIPPED } from "../../lib/facts/cloudflare.mjs";
 import { checkoutRows, readWithCheckout } from "../../lib/facts/checkout.mjs";
+import { draftCluster } from "../../lib/facts/draft.mjs";
 import { entryOf } from "../../lib/facts/facts.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport, sectionsOf } from "../../lib/facts/report.mjs";
@@ -18,6 +21,8 @@ import { withChanges } from "../fixtures/plan-changes.mjs";
 // ── A CRD, written as a cluster would export it ─────────────────────────────
 
 const text = { type: "string" };
+/** A quantity, as a published CRD writes one (Knative's service.yaml): an integer or a string. */
+const quantity = { anyOf: [{ type: "integer" }, { type: "string" }], "x-kubernetes-int-or-string": true };
 const container = (without = []) => ({
   type: "object",
   properties: Object.fromEntries(Object.entries({
@@ -30,6 +35,7 @@ const container = (without = []) => ({
       valueFrom: { type: "object", properties: { secretKeyRef: { type: "object", properties: { name: text, key: text } } } },
     } } },
     ports: { type: "array", items: { type: "object", properties: { name: text, containerPort: { type: "integer" } } } },
+    resources: { type: "object", properties: { limits: { type: "object", additionalProperties: quantity } } },
   }).filter(([field]) => !without.includes(field))),
 });
 const podTemplate = (without) => ({
@@ -125,6 +131,28 @@ test("a checkout's CRD and entry read a kind cloister does not ship, its pod tem
   assert.deepEqual(provenance.kinds, [{ kind: WIDGET, schema: "crds/widgets.yaml", replaced: "", entry: "inspect.mapping.json" }]);
   // Without the checkout, cloister does not read it, and says so.
   assert.deepEqual(importFacts(plan([widget("orders")])).skipped, { [`kubernetes_manifest ${WIDGET}`]: 1 });
+});
+
+test("a kind's limits are compared only where its entry says where they are: a limit the bundle declares is otherwise unknown", async () => {
+  const limitsOf = async (entry) => {
+    const { registry } = checkout(
+      { "crds/widgets.yaml": widgetCrd(), "m.json": JSON.stringify({ types: { [`kubernetes_manifest ${WIDGET}`]: entry } }) },
+      { crds: [{ file: "crds/widgets.yaml" }], mappings: ["m.json"] },
+    );
+    const doc = plan([widget("orders")]);
+    doc.planned_values.root_module.resources[0].values.manifest.spec.template.spec.containers[0].resources = { limits: { cpu: "500m" } };
+    const file = parseToml(draftCluster(importFacts(doc, registry), { env: "prod" }).toml);
+    file.bundles.find((b) => b.name === "orders").external.limits = { cpu: "0.5" };
+    const cluster = await parseTomlToCluster(stringifyToml(file));
+    return buildReport(importFacts(doc, registry), cluster, { env: "prod" }).findings
+      .filter((f) => f.value?.field === "limit").map((f) => [f.kind, f.value.name, f.matched ?? f.reason]);
+  };
+  // As a Deployment's: the pod template's container, resources.limits.
+  assert.deepEqual(await limitsOf(widgetEntry()), [["evidenced", "cpu", 'the same number: "0.5" and "500m" are 500 millicores']]);
+  // An entry that does not say where they are reads none, and says so.
+  const silent = widgetEntry();
+  delete silent.report.bundle.limits;
+  assert.deepEqual(await limitsOf(silent), [["unknown", "cpu", "the mapping does not read limits for this kind of workload"]]);
 });
 
 test("cloister's own mappings are not changed by a checkout's, and a fact holds the entry that read it", () => {

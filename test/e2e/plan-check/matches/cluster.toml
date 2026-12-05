@@ -6,7 +6,9 @@
 # A connection has no minStrength: add one where an edge must be enforced.
 #
 # Read these first:
+#   - "caller": its cpu limit and memory limit are known only after apply and were not read, so neither is drafted
 #   - "server": port 8080 is named "http", and its protocol (art.http) is taken from that name. A port name is free text here, so check it
+#   - "probe": its cpu limit and memory limit are known only after apply and were not read, so neither is drafted
 
 [metadata]
 name = "plan-check"
@@ -49,6 +51,10 @@ tier = "cluster"
 image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
 entryPoint = "/agnhost"
 args = [ "netexec", "--http-port=8080" ]
+
+[bundles.external.limits]
+cpu = "1"
+memory = "512Mi"
 
 [[bundles.ports]]
 name = "http"

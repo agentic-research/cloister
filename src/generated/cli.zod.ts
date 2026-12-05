@@ -28,8 +28,8 @@ export const DialBasisSchema = z.enum(["address", "configuration"]);
 export type DialBasis = "address" | "configuration";
 
 /** A field of what a workload runs, held to its bundle. */
-export const ValueFieldSchema = z.enum(["workload", "placement", "runs", "container", "image", "command", "env", "port"]);
-export type ValueField = "workload" | "placement" | "runs" | "container" | "image" | "command" | "env" | "port";
+export const ValueFieldSchema = z.enum(["workload", "placement", "runs", "container", "image", "command", "env", "port", "limit"]);
+export type ValueField = "workload" | "placement" | "runs" | "container" | "image" | "command" | "env" | "port" | "limit";
 
 /** Where a Worker's bindings were read. */
 export const BindingSourceSchema = z.enum(["terraform", "wrangler", "both"]);
@@ -296,7 +296,7 @@ export const ValueRefSchema: z.ZodType<ValueRef> = z.lazy(() =>
     /** The environment checked (--env). */
     env: z.string().default(""),
     field: ValueFieldSchema.default("workload"),
-    /** The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container. Empty for the others. */
+    /** The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container; cpu or memory for limit. Empty for the others. */
     name: z.string().default(""),
     /** The report section of the resource read; empty for workload. */
     section: z.string().default(""),

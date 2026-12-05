@@ -162,21 +162,40 @@ and cloister's defaults on the other.
 
 Field by field and exactly, as ADR-0074 §4 compares the rest:
 
-- **Both state it**: compared as numbers (§2). Equal is `evidenced`;
-  anything else is `contradicted`.
+- **Both state it, and §2 reads the workload's exactly**: compared as
+  numbers. Equal is `evidenced`, and anything else is `contradicted`.
+- **The bundle states it, and the workload's is not read exactly**:
+  `unknown`, with why. The inputs withhold it (marked sensitive, or known
+  only after apply), give it as a number rather than text, or state one §2
+  refuses, so the number the platform applies is not known. A JSON number is
+  not read exactly, so a quantity is read only from its text. A workload that
+  states no limit runs with its platform's default, which no input shows, so
+  it is not known to differ either.
 - **Only the workload states it**: `undeclared`, as for any value the bundle
   does not hold.
-- **Only the bundle states it**: `unknown`, with why: the inputs do not show
-  the workload's limit, withhold it, know it only after apply, or state one
-  §2 cannot read exactly. A limit a configuration leaves out is the
-  platform's default, which no input shows, so it is not known to differ.
+- **The bundle declares none, and the workload's is not read**: nothing is
+  reported, as for an env value or a port that is not read. There is nothing
+  to hold it to.
 
-A limit is a number, not a secret, so a finding gives both values. Cloud
-Run's `cpu_idle` and `startup_cpu_boost` are not limits and are not compared.
+A mapping names where a kind's limits are: a map on the container, which
+Kubernetes, Knative and Cloud Run all call `resources.limits`. It is read
+key by key, so a key the plan withholds withholds that limit and not the
+other. Requests are not compared, since a bundle declares none (§3). A limit
+is a number, not a secret, so a finding gives both values. Cloud Run's
+`cpu_idle` and `startup_cpu_boost` are not limits and are not compared.
 
 `inspect --draft` writes `[bundles.external.limits]` from what the workload
 states, as written, when §2 reads it exactly. Otherwise it leaves the field
-out and says why. A draft so checks clean against the plan it came from.
+out, and its notes say why: withheld, given as a number, or refused by §2. A
+draft so checks clean against the plan it came from.
+
+A limit is drafted however the configuration sets it, from a variable or as
+a literal. An env value taken from a variable is not drafted (ADR-0074 §4):
+it may differ by environment for a reason the operator keeps, and the draft
+does not decide that it does not. A limit has no such reason. The bundle has
+one for every environment (§1), and one that differs is the failure the twin
+exists to show. So the value this plan gives is the one to declare, and an
+environment whose plan gives another is `contradicted` when it is checked.
 
 ## Consequences
 

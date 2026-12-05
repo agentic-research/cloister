@@ -661,6 +661,21 @@ test("jsr plan: Cloud Run services, invokers, Cloud SQL, queues and R2 buckets",
   assert.equal(jsrReport().storage.filter((s) => s.kind === "r2").length, 5);
 });
 
+test("jsr plan: each Cloud Run service's limits are read and drafted as JSR writes them, and check clean (ADR-0088 §5)", async () => {
+  // JSR's own configuration: one CPU each, 1Gi for the API and 2Gi for its tasks.
+  const cluster = await parseTomlToCluster(draftCluster(importFacts(jsrDoc()), { env: "staging", name: "jsr" }).toml);
+  const limitsOf = (name) => ({ ...cluster.bundles.find((b) => b.name === name).kind.external.limits });
+  assert.deepEqual(limitsOf("registry-api"), { cpu: "1", memory: "1Gi" });
+  assert.deepEqual(limitsOf("registry-api-tasks"), { cpu: "1", memory: "2Gi" });
+  const limits = buildReport(importFacts(jsrDoc()), cluster, { env: "staging" }).findings.filter((f) => f.value?.field === "limit");
+  assert.deepEqual(limits.map((f) => [f.kind, f.value.bundle, f.value.name, f.matched]).sort(), [
+    ["evidenced", "registry-api", "cpu", 'the same limit, "1"'],
+    ["evidenced", "registry-api", "memory", 'the same limit, "1Gi"'],
+    ["evidenced", "registry-api-tasks", "cpu", 'the same limit, "1"'],
+    ["evidenced", "registry-api-tasks", "memory", 'the same limit, "2Gi"'],
+  ]);
+});
+
 test("jsr plan: a service with no invoker row says unknown", () => {
   const doc = jsrDoc();
   doc.planned_values.root_module.resources = doc.planned_values.root_module.resources.filter((r) => !r.type.endsWith("_iam_member"));
@@ -696,6 +711,7 @@ test("jsr fixture: only mapped attributes and no placeholder credential text", (
  * what it takes from or for being written, so its name may be any; its only
  * values are references, and the constants of the fields a mapping reads from
  * the configuration (and a row's own name, which says where a reference sits).
+ * A map is read whole, so the keys in it are the document's own.
  */
 function assertMappedKeysOnly(doc) {
   const allowed = new Set([
@@ -703,13 +719,16 @@ function assertMappedKeysOnly(doc) {
     "name", "provider_name", "values", "sensitive_values", "resource_changes", "change", "after_unknown",
   ]);
   const constants = new Set(["name"]);
+  const wholes = new Set();
   for (const mapping of [CLOUDFLARE_MAPPING, GOOGLE_MAPPING]) {
     for (const entry of Object.values(mapping.types)) {
       const paths = [entry.name, ...(entry.read ?? []), ...(entry.ids ?? []), ...(entry.strings ?? []), ...(entry.maps ?? []), ...(entry.present ?? [])];
       for (const path of paths.filter(Boolean)) path.split(".").forEach((p) => allowed.add(p));
+      for (const path of entry.maps ?? []) wholes.add(path.split(".").pop());
       for (const list of entry.lists ?? []) {
         list.path.split(".").forEach((p) => allowed.add(p));
-        for (const field of [...(list.read ?? []), ...(list.strings ?? [])]) field.split(".").forEach((p) => allowed.add(p));
+        for (const field of [...(list.read ?? []), ...(list.strings ?? []), ...(list.maps ?? [])]) field.split(".").forEach((p) => allowed.add(p));
+        for (const field of list.maps ?? []) wholes.add(field.split(".").pop());
       }
       for (const list of entry.configLists ?? []) for (const field of list.fields) constants.add(field.split(".").pop());
     }
@@ -720,7 +739,7 @@ function assertMappedKeysOnly(doc) {
     else if (value && typeof value === "object") {
       for (const [k, v] of Object.entries(value)) {
         assert.ok(allowed.has(k), `unmapped key ${path}.${k}`);
-        walk(v, `${path}.${k}`);
+        if (!wholes.has(k)) walk(v, `${path}.${k}`);
       }
     }
   };
@@ -1187,13 +1206,14 @@ test("real plan: edges come from the configuration, by env var name, with the en
     "serviceAccount:workqueue@example-project.iam.gserviceaccount.com",
   ]);
   const text = renderReport(report);
-  // Its ports are not configured, so the plan knows them only after apply:
-  // Cloud Run sets them. sweep's env takes a value from reconciler's address,
-  // which is known only after apply too. Neither is read as absent.
-  assert.deepEqual(workqueue.knownAfterApply, ["ports"]);
-  assert.deepEqual(sectionResource(report, "Cloud Run jobs", "sweep").knownAfterApply, ["env"]);
-  assert.match(text, / {2}workqueue {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}env: withheld \(the document marks it sensitive, so it was not read\)\n {4}ports: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
-  assert.match(text, / {2}sweep {2}us-central1\n {4}env: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
+  // Its ports and resources are not configured, so the plan knows them only
+  // after apply: Cloud Run sets them. sweep's env takes a value from
+  // reconciler's address, which is known only after apply too. None is read
+  // as absent.
+  assert.deepEqual(workqueue.knownAfterApply, ["ports", "resources"]);
+  assert.deepEqual(sectionResource(report, "Cloud Run jobs", "sweep").knownAfterApply, ["env", "resources"]);
+  assert.match(text, / {2}workqueue {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}env: withheld \(the document marks it sensitive, so it was not read\)\n {4}ports: withheld \(the plan knows it only after apply, so it was not read\)\n {4}resources: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
+  assert.match(text, / {2}sweep {2}us-central1\n {4}env: withheld \(the plan knows it only after apply, so it was not read\)\n {4}resources: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
   // The fixture does hold the sensitive value, as a real plan does. It is never read.
   assert.ok(readFileSync(GOOGLE_PLAN_FIXTURE, "utf8").includes("FIXTURE-SENSITIVE-VALUE"));
   assert.ok(!`${text}${JSON.stringify(report)}${JSON.stringify(imported.facts)}`.includes("FIXTURE-SENSITIVE-VALUE"));

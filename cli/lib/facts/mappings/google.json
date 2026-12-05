@@ -10,7 +10,8 @@
       "lists": [
         { "path": "template.containers", "read": ["name", "image"], "strings": ["args", "command"] },
         { "path": "template.containers.env", "read": ["name", "value"] },
-        { "path": "template.containers.ports", "read": ["name", "container_port"] }
+        { "path": "template.containers.ports", "read": ["name", "container_port"] },
+        { "path": "template.containers.resources", "maps": ["limits"] }
       ],
       "configLists": [{ "path": "template.containers.env", "fields": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"] }],
       "report": {
@@ -31,6 +32,7 @@
           "image": { "list": "containers", "value": "image" },
           "args": { "list": "containers", "strings": "args" },
           "command": { "list": "containers", "strings": "command" },
+          "limits": { "list": "resources", "map": "limits" },
           "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version", "only": true, "platform": ["PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION"] },
           "ports": { "list": "ports", "name": "name", "port": "container_port", "default": { "name": "http1", "port": 8080 }, "only": true },
           "wires": { "http1": "art.http", "h2c": "art.http2" },
@@ -72,7 +74,8 @@
       "lists": [
         { "path": "template.spec.containers", "read": ["name", "image"], "strings": ["args", "command"] },
         { "path": "template.spec.containers.env", "read": ["name", "value"] },
-        { "path": "template.spec.containers.ports", "read": ["name", "container_port"] }
+        { "path": "template.spec.containers.ports", "read": ["name", "container_port"] },
+        { "path": "template.spec.containers.resources", "maps": ["limits"] }
       ],
       "configLists": [
         { "path": "template.spec.containers.env", "fields": ["name", "value", "value_from.secret_key_ref.name", "value_from.secret_key_ref.key"] }
@@ -94,6 +97,7 @@
           "image": { "list": "containers", "value": "image" },
           "args": { "list": "containers", "strings": "args" },
           "command": { "list": "containers", "strings": "command" },
+          "limits": { "list": "resources", "map": "limits" },
           "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_from.secret_key_ref.name", "secretVersion": "value_from.secret_key_ref.key", "only": true, "platform": ["PORT", "K_SERVICE", "K_REVISION", "K_CONFIGURATION"] },
           "ports": { "list": "ports", "name": "name", "port": "container_port", "default": { "name": "http1", "port": 8080 }, "only": true },
           "wires": { "http1": "art.http", "h2c": "art.http2" },
@@ -167,7 +171,8 @@
       "lists": [
         { "path": "template.template.containers", "read": ["name", "image"], "strings": ["args", "command"] },
         { "path": "template.template.containers.env", "read": ["name", "value"] },
-        { "path": "template.template.containers.ports", "read": ["name", "container_port"] }
+        { "path": "template.template.containers.ports", "read": ["name", "container_port"] },
+        { "path": "template.template.containers.resources", "maps": ["limits"] }
       ],
       "configLists": [{ "path": "template.template.containers.env", "fields": ["name", "value", "value_source.secret_key_ref.secret", "value_source.secret_key_ref.version"] }],
       "report": {
@@ -186,6 +191,7 @@
           "image": { "list": "containers", "value": "image" },
           "args": { "list": "containers", "strings": "args" },
           "command": { "list": "containers", "strings": "command" },
+          "limits": { "list": "resources", "map": "limits" },
           "env": { "configured": "env", "name": "name", "value": "value", "secret": "value_source.secret_key_ref.secret", "secretVersion": "value_source.secret_key_ref.version", "only": true, "platform": ["CLOUD_RUN_JOB", "CLOUD_RUN_EXECUTION", "CLOUD_RUN_TASK_INDEX", "CLOUD_RUN_TASK_ATTEMPT", "CLOUD_RUN_TASK_COUNT"] }
         }
       }

@@ -46,6 +46,12 @@
             "name",
             "container_port"
           ]
+        },
+        {
+          "path": "spec.template.spec.container.resources",
+          "maps": [
+            "limits"
+          ]
         }
       ],
       "configLists": [
@@ -102,6 +108,10 @@
           "command": {
             "list": "container",
             "strings": "command"
+          },
+          "limits": {
+            "list": "resources",
+            "map": "limits"
           },
           "env": {
             "configured": "env",
@@ -240,6 +250,9 @@
           "strings": [
             "args",
             "command"
+          ],
+          "maps": [
+            "resources.limits"
           ]
         },
         {
@@ -299,6 +312,10 @@
           "command": {
             "list": "containers",
             "strings": "command"
+          },
+          "limits": {
+            "list": "containers",
+            "map": "resources.limits"
           },
           "env": {
             "list": "env",
@@ -367,6 +384,9 @@
           "strings": [
             "args",
             "command"
+          ],
+          "maps": [
+            "resources.limits"
           ]
         },
         {
@@ -431,6 +451,10 @@
           "command": {
             "list": "containers",
             "strings": "command"
+          },
+          "limits": {
+            "list": "containers",
+            "map": "resources.limits"
           },
           "env": {
             "list": "env",

@@ -64,7 +64,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.5",
+      "formatVersion": "1.6",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -365,6 +365,7 @@
             "container",
             "env",
             "image",
+            "limit",
             "placement",
             "port",
             "runs",

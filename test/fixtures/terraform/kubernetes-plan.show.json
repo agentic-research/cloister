@@ -189,6 +189,16 @@
                                   "constant_value": "http"
                                 }
                               }
+                            ],
+                            "resources": [
+                              {
+                                "limits": {
+                                  "constant_value": {
+                                    "cpu": "1",
+                                    "memory": "512Mi"
+                                  }
+                                }
+                              }
                             ]
                           }
                         ]
@@ -610,7 +620,12 @@
                               {}
                             ],
                             "readiness_probe": [],
-                            "resources": [],
+                            "resources": [
+                              {
+                                "limits": {},
+                                "requests": {}
+                              }
+                            ],
                             "security_context": [],
                             "startup_probe": [],
                             "volume_device": [],
@@ -702,6 +717,14 @@
                               }
                             ],
                             "readiness_probe": [],
+                            "resources": [
+                              {
+                                "limits": {
+                                  "cpu": "1",
+                                  "memory": "512Mi"
+                                }
+                              }
+                            ],
                             "security_context": [],
                             "startup_probe": [],
                             "stdin": false,
@@ -1161,7 +1184,12 @@
                             {}
                           ],
                           "readiness_probe": [],
-                          "resources": true,
+                          "resources": [
+                            {
+                              "limits": {},
+                              "requests": true
+                            }
+                          ],
                           "security_context": [],
                           "startup_probe": [],
                           "termination_message_policy": true,
