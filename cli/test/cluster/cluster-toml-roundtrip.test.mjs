@@ -132,28 +132,32 @@ function richCluster() {
         hypervisorRationale: "Mediates all traffic. Singleton.",
         perTenant: false,
         confinement: EMPTY_CONFINEMENT,
+        ports: [{ name: "mcp", port: 8787, appProtocol: "art.http", expose: "cluster" }],
         kind: {
           external: {
             image: "router:0.1",
             ipcSocket: "/run/router.sock",
             httpPort: 8787,
             args: ["--ipc-socket", "/run/router.sock"],
-            env: [{ name: "DEBUG", value: "1" }, { name: "STORE_URL", connection: "store" }],
+            env: [{ name: "DEBUG", value: "1" }, { name: "STORE_URL", connection: "store" }, { name: "TOOL", connection: "tool" }],
             entryPoint: "",
             executionMode: "",
           },
         },
       },
+      // A Worker inside the router's workerd (ADR-0089 §3): it names its
+      // host, its port has no number, and its env row is a service binding.
       {
         name: "tool",
         description: "tool bundle",
         tier: "cluster",
         holdsCredential: [],
-        workerdServiceName: "",
+        workerdServiceName: "tool",
         hypervisorRationale: "",
         perTenant: false,
         confinement: EMPTY_CONFINEMENT,
-        kind: { workerd: { entryPoint: "src/bundles/tool/index.ts" } },
+        ports: [{ name: "fetch", port: 0, appProtocol: "art.http", expose: "cluster" }],
+        kind: { workerd: { entryPoint: "", host: "router", env: [{ name: "ROUTER", connection: "router" }] } },
       },
       {
         name: "store",
@@ -181,6 +185,9 @@ function richCluster() {
     wires: [],
     connections: [
       { from: "router", name: "store", appProtocol: "art.http", targets: [{ env: "compose", bundle: "store", port: "http" }] },
+      // Both ways inside the router's workerd.
+      { from: "router", name: "tool", appProtocol: "art.http", targets: [{ env: "compose", bundle: "tool", port: "fetch" }] },
+      { from: "tool", name: "router", appProtocol: "art.http", targets: [{ env: "compose", bundle: "router", port: "mcp" }] },
     ],
     storage: { doStoragePath: "/data/do" },
     inputs: [], // ADR-0026 / cloister-cf7a3b Phase 1a — required schema field
@@ -436,10 +443,12 @@ test("cluster-to-toml: discriminated unions emit as kind = \"<variant>\" + [bund
   assert.match(t, /\[bundles\.external\]/, "external bundle must have a [bundles.external] subtable");
   assert.match(t, /image = "router:0.1"/, "subtable must contain the payload fields");
 
-  // The tool bundle is { workerd: {...} }.
+  // The tool bundle is { workerd: {...} }: its host, its env rows, and no
+  // field at its default (the retired entryPoint among them).
   assert.match(t, /kind = "workerd"/, "workerd bundle must emit kind = \"workerd\"");
-  assert.match(t, /\[bundles\.workerd\]/, "workerd bundle must have a [bundles.workerd] subtable");
-  assert.match(t, /entryPoint = "src\/bundles\/tool\/index\.ts"/);
+  assert.match(t, /\[bundles\.workerd\]\nhost = "router"\n\n\[\[bundles\.workerd\.env\]\]\nconnection = "router"\nname = "ROUTER"\n/);
+  // Its port has no number, and none is written.
+  assert.match(t, /\[\[bundles\.ports\]\]\nappProtocol = "art\.http"\nexpose = "cluster"\nname = "fetch"\n\n/);
 });
 
 test("cluster-to-toml: omits bundle schema defaults while preserving semantic roundtrip", async () => {

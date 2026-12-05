@@ -22,7 +22,7 @@
         "description": { "type": "string", "description": "One line describing the bundle. Appears in container labels." },
         "tier": { "$ref": "#/$defs/Tier", "description": "'hypervisor' for a bundle that mediates between other bundles or to the outside, 'cluster' for a tool bundle. Documentation and audit, not a runtime gate." },
         "holdsCredential": { "type": "array", "items": { "type": "string" }, "description": "The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty." },
-        "workerdServiceName": { "type": "string", "description": "The workerd service this bundle corresponds to, when its name there differs. Empty for a bundle that does not run inside the router's workerd." },
+        "workerdServiceName": { "type": "string", "description": "The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker." },
         "hypervisorRationale": { "type": "string", "description": "Why this bundle is hypervisor tier. Required when tier is 'hypervisor'." },
         "perTenant": { "type": "boolean", "description": "When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route." },
         "confinement": { "$ref": "#/$defs/Confinement", "description": "What the bundle may touch: filesystem paths, egress hosts, one listener port, a credential source. Anything not allowed is denied." },
@@ -176,16 +176,18 @@
     },
     "WorkerdBundle": {
       "type": "object",
-      "description": "A bundle that runs as a v8 isolate inside the router's workerd.",
+      "description": "A bundle that runs as a Worker inside another bundle's workerd.",
       "properties": {
-        "entryPoint": { "type": "string", "description": "Path to the bundle's entry point, relative to the cloister source tree." }
+        "entryPoint": { "type": "string", "description": "Retired: a value is refused. The host's workerd config declares the Worker's code." },
+        "host": { "type": "string", "description": "The bundle whose workerd this Worker runs in. Required. It names an external bundle that sets workerdServiceName." },
+        "env": { "type": "array", "items": { "$ref": "#/$defs/EnvVar" }, "description": "The connections this Worker reads, one row each: the row's name is the service binding, and 'connection' names the connection it is bound to." }
       },
-      "required": ["entryPoint"],
+      "required": ["entryPoint", "host", "env"],
       "additionalProperties": false
     },
     "ExternalBundle": {
       "type": "object",
-      "description": "A bundle that runs its own image, outside the router's workerd.",
+      "description": "A bundle that runs its own image, as a process placed in each environment.",
       "properties": {
         "image": { "type": "string", "description": "The OCI image reference." },
         "ipcSocket": { "type": "string", "description": "The unix socket path the bundle listens on for tool calls." },
@@ -232,8 +234,8 @@
       "description": "Where a bundle runs in one environment.",
       "properties": {
         "env": { "type": "string", "description": "The environment this row applies to, for example 'local'. Unique per bundle." },
-        "kind": { "type": "string", "description": "How it runs. 'microvm', 'workerd' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own." },
-        "manifest": { "type": "string", "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'workerd'." },
+        "kind": { "type": "string", "description": "Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own." },
+        "manifest": { "type": "string", "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'." },
         "ports": { "type": "array", "items": { "$ref": "#/$defs/PlacementPort" }, "description": "Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only." },
         "name": { "type": "string", "description": "What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only." },
         "sharesNetworkOf": { "type": "string", "description": "The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own." },

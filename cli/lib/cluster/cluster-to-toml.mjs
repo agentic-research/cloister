@@ -411,13 +411,13 @@ function canonicalizeBundle(b) {
     const payload = kind[tag];
     flat.kind = tag;
     // Payload may itself contain arrays-of-tables (env: [EnvVar]).
-    flat[tag] = canonicalizeBundleKindPayload(tag, payload);
+    flat[tag] = canonicalizeBundleKindPayload(payload);
   } else if (typeof kind === "string") {
     // Already TOML-flat — pass through, but locate the sibling
     // payload so canonicalization applies uniformly.
     flat.kind = kind;
     if (scalars[kind] !== undefined) {
-      flat[kind] = canonicalizeBundleKindPayload(kind, scalars[kind]);
+      flat[kind] = canonicalizeBundleKindPayload(scalars[kind]);
     }
   } else {
     // Malformed — let the writer fail loudly rather than silently
@@ -492,9 +492,9 @@ function pruneConfinementDefaults(confinement, declared) {
   return pruned;
 }
 
-function canonicalizeBundleKindPayload(tag, payload) {
+function canonicalizeBundleKindPayload(payload) {
   const sorted = canonicalizeKindPayload(payload);
-  if (tag !== "external" || !sorted || typeof sorted !== "object" || Array.isArray(sorted)) {
+  if (!sorted || typeof sorted !== "object" || Array.isArray(sorted)) {
     return sorted;
   }
 

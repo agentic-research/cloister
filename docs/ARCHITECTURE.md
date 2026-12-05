@@ -15,7 +15,7 @@ applied to a different place:
 | Kubernetes | cloister writes the workload and a NetworkPolicy that admits only declared callers | `policy` |
 | Knative | cloister writes or checks the Service and can keep it off the outside network. Nothing says which in-cluster caller may reach it | `none` |
 | Cloud Run, or anything a plan describes | cloister reads the plan and compares it with the declaration. It writes nothing there | `none` |
-| workerd (the gateway and its Workers) | a service binding is the only way one Worker reaches another, and rails hold the bindings to the declaration. No emitter lowers a connection to a binding yet | `none` |
+| inside another bundle's workerd (two Workers of one host) | the edge does not leave the process. It is a service binding, written into the host's config from the declared connection. The rail that shows the config gives the target Worker no other way in is not built | `none` |
 | the compose cluster (`cluster up`), a socket in a directory of its own | the directory is a volume mounted only into the bundle that binds there and the bundles wired to it. Holding the mount is the grant | `capability` |
 | the compose cluster, an HTTP port | the wire is a network of its two ends alone, no container is on a shared one, and ports are published on the host's loopback | `capability` |
 | the compose cluster, a shared socket directory or a shared network namespace | each bundle is handed the address of what it is wired to, and so can whoever else is in that directory or namespace | `none` |
@@ -23,8 +23,9 @@ applied to a different place:
 Strength says whether a bundle that is not the declared caller holds anything
 to dial. It does not say what that rests on. A microVM has its own kernel; the
 compose containers share the host's, so their `capability` holds only as long
-as that kernel does. Kubernetes and Knative rest on the node's kernel too, and
-workerd on the V8 isolate. [ADR-0070 §3](adr/0070-placements-and-channel-strength.md#3-channel-strength-is-a-property-of-the-placement-and-it-is-ordered)
+as that kernel does. Kubernetes and Knative rest on the node's kernel too. A
+Worker rests on the V8 isolate, inside whatever holds the process that runs
+its workerd ([ADR-0089](adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4). [ADR-0070 §3](adr/0070-placements-and-channel-strength.md#3-channel-strength-is-a-property-of-the-placement-and-it-is-ordered)
 (amendment of 2026-11-20) keeps the two apart.
 
 A coding tool under `cloister run` is the same idea on your own machine: the
@@ -63,8 +64,9 @@ graph TB
     TOOL["a coding tool under<br/>cloister run"] -->|"the only address it can reach"| GW
 ```
 
-The gateway is not a second product. It is the workerd placement, plus the
-front door: its public face is MCP over Streamable HTTP, and the same
+The gateway is not a second product. It is a bundle placed like the others,
+whose image runs workerd, plus the front door: its public face is MCP over
+Streamable HTTP, and the same
 TypeScript bundle runs under the `workerd` binary locally and on Cloudflare
 Workers in production.
 
@@ -82,8 +84,13 @@ Stated here because a reader would otherwise find them one at a time
   A caller that relays (the companion) extends its reach to whoever can
   reach it. `cluster graph` says which, and
   `task smoke:compose-hold` tries it against running containers.
-- **workerd is not credited.** A binding is the strongest boundary here, and
-  its strength reads `none` until a connection is lowered to one and checked.
+- **An edge inside one workerd is not credited.** A service binding is the
+  strongest boundary here. A connection between two bundles of one host is
+  lowered to one, and reads `none` until a rail shows that the host's config
+  gives the target Worker no other way in
+  ([ADR-0089](adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4).
+  An edge from a Worker to another process is its host's edge, with the
+  strength the two placements give it.
 - **An edge across two placements has no address.** A Kubernetes bundle
   calling a microVM one needs a broker that does not exist yet; every emitter
   refuses such an edge by name.
@@ -583,8 +590,11 @@ graph TB
   address differs in every placement and each emitter writes its own: a
   cluster name on Kubernetes and Knative, the guest's loopback in a microVM.
 - **A placement is where a bundle runs in one environment.** The kinds are
-  `microvm` and `workerd` (cloister constructs these) and `kubernetes`,
+  `microvm` and `compose` (cloister constructs these) and `kubernetes`,
   `knative` and `cloudRun` (cloister writes or checks files for these).
+  workerd is not one. It is a program a placed bundle's process runs, and a
+  Worker inside it names that bundle as its host
+  ([ADR-0089](adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
 - **Enforcement strength is stated, not assumed** (ADR-0070). A connection may
   set `minStrength`; `cluster k8s` refuses when the placements at its two ends
   cannot deliver it. Knative, for example, can keep a Service off the outside

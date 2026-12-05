@@ -37,6 +37,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 import { checkableBundle, isExposed, placementFor } from "./connections.mjs";
+import { hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
 import { buildLaunchPlan, parsePlanArgs } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platform.mjs";
@@ -67,6 +68,9 @@ export function startOrder(cluster, env) {
       skipped.push({ name: b.name, reason: `placed "kubernetes" for env "${env}"; deploy it with \`cloister cluster k8s --env ${env}\`` });
     } else if (kind === "compose") {
       skipped.push({ name: b.name, reason: `placed "compose" for env "${env}"; it is a service in the compose file \`cloister cluster generate\` writes` });
+    } else if (isHosted(b)) {
+      // Not a process: it starts with the bundle whose workerd it runs in.
+      skipped.push({ name: b.name, reason: `a Worker inside "${hostNameOf(b)}"'s workerd; it runs where "${hostNameOf(b)}" does` });
     } else if (kind === null) {
       skipped.push({ name: b.name, reason: `no microvm placement for env "${env}"` });
     } else {
@@ -77,7 +81,9 @@ export function startOrder(cluster, env) {
   // deps[x] = bundles x connects to in this env (they must start first).
   const inSet = new Set(started);
   const deps = new Map(started.map((n) => [n, []]));
-  for (const c of cluster.connections ?? []) {
+  // Only an edge between two started bundles orders them. One inside a host
+  // is between a process and a Worker in it, and a Worker is never started.
+  for (const c of placedConnections(cluster)) {
     const t = c.targets.find((x) => x.env === env);
     if (!t || !inSet.has(c.from) || !inSet.has(t.bundle)) continue;
     if (!deps.get(c.from).includes(t.bundle)) deps.get(c.from).push(t.bundle);

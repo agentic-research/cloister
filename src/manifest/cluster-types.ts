@@ -508,12 +508,16 @@ export type BundleKind =
   | { external: ExternalBundle };
 
 /**
- * In-process v8 isolate inside cloister-router's workerd. Phase 1
- * doesn't ship any of these; reserved for future TS/JS tool bundles.
+ * A Worker inside another bundle's workerd (ADR-0089 §3): a V8 isolate in
+ * its host's process, with no placement, listener or limits of its own.
  */
 export interface WorkerdBundle {
-  /** Path to bundle entry point, relative to cloister source tree. */
+  /** Retired: the parser refuses a value. The host's config declares the code. */
   entryPoint: string;
+  /** The bundle whose workerd this Worker runs in. */
+  host: string;
+  /** Rows bound to a connection: each is a service binding of the row's name. */
+  env: readonly EnvVar[];
 }
 
 /**

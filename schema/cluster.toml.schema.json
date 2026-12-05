@@ -126,7 +126,7 @@
         },
         "workerdServiceName": {
           "type": "string",
-          "description": "The workerd service this bundle corresponds to, when its name there differs. Empty for a bundle that does not run inside the router's workerd."
+          "description": "The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker."
         },
         "hypervisorRationale": {
           "type": "string",
@@ -551,18 +551,29 @@
     },
     "WorkerdBundle": {
       "type": "object",
-      "description": "A bundle that runs as a v8 isolate inside the router's workerd.",
+      "description": "A bundle that runs as a Worker inside another bundle's workerd.",
       "additionalProperties": false,
       "properties": {
         "entryPoint": {
           "type": "string",
-          "description": "Path to the bundle's entry point, relative to the cloister source tree."
+          "description": "Retired: a value is refused. The host's workerd config declares the Worker's code."
+        },
+        "host": {
+          "type": "string",
+          "description": "The bundle whose workerd this Worker runs in. Required. It names an external bundle that sets workerdServiceName."
+        },
+        "env": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EnvVar"
+          },
+          "description": "The connections this Worker reads, one row each: the row's name is the service binding, and 'connection' names the connection it is bound to."
         }
       }
     },
     "ExternalBundle": {
       "type": "object",
-      "description": "A bundle that runs its own image, outside the router's workerd.",
+      "description": "A bundle that runs its own image, as a process placed in each environment.",
       "additionalProperties": false,
       "properties": {
         "image": {
@@ -684,11 +695,11 @@
         },
         "kind": {
           "type": "string",
-          "description": "How it runs. 'microvm', 'workerd' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own."
+          "description": "Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own."
         },
         "manifest": {
           "type": "string",
-          "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'workerd'."
+          "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'."
         },
         "ports": {
           "type": "array",

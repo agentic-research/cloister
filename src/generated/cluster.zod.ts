@@ -35,7 +35,7 @@ export const BundleSchema: z.ZodType<Bundle> = z.lazy(() =>
     tier: TierSchema.default("hypervisor"),
     /** The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty. */
     holdsCredential: z.array(z.string()).readonly().default([]),
-    /** The workerd service this bundle corresponds to, when its name there differs. Empty for a bundle that does not run inside the router's workerd. */
+    /** The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker. */
     workerdServiceName: z.string().default(""),
     /** Why this bundle is hypervisor tier. Required when tier is 'hypervisor'. */
     hypervisorRationale: z.string().default(""),
@@ -276,18 +276,24 @@ export interface Cluster {
   inspect: Inspect;
 }
 
-/** A bundle that runs as a v8 isolate inside the router's workerd. */
+/** A bundle that runs as a Worker inside another bundle's workerd. */
 export const WorkerdBundleSchema: z.ZodType<WorkerdBundle> = z.lazy(() =>
   z.object({
-    /** Path to the bundle's entry point, relative to the cloister source tree. */
+    /** Retired: a value is refused. The host's workerd config declares the Worker's code. */
     entryPoint: z.string().default(""),
+    /** The bundle whose workerd this Worker runs in. Required. It names an external bundle that sets workerdServiceName. */
+    host: z.string().default(""),
+    /** The connections this Worker reads, one row each: the row's name is the service binding, and 'connection' names the connection it is bound to. */
+    env: z.array(EnvVarSchema).readonly().default([]),
   }).strict());
 
 export interface WorkerdBundle {
   entryPoint: string;
+  host: string;
+  env: readonly EnvVar[];
 }
 
-/** A bundle that runs its own image, outside the router's workerd. */
+/** A bundle that runs its own image, as a process placed in each environment. */
 export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
   z.object({
     /** The OCI image reference. */
@@ -376,9 +382,9 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
   z.object({
     /** The environment this row applies to, for example 'local'. Unique per bundle. */
     env: z.string().default(""),
-    /** How it runs. 'microvm', 'workerd' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own. */
+    /** Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own. */
     kind: z.string().default(""),
-    /** Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'workerd'. */
+    /** Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'. */
     manifest: z.string().default(""),
     /** Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only. */
     ports: z.array(PlacementPortSchema).readonly().default([]),

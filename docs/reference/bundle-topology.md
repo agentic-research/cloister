@@ -11,7 +11,7 @@ For the commands that start the cluster, see [`docs/deployment/cluster-in-a-pod.
 
 | Bundle | Tier | Kind | Ports | What it is |
 |---|---|---|---|---|
-| `cloister-router` | hypervisor | `external`, workerd service `cloister` | `mcp`: TCP 8787, `art.http`, exposed `edge` | Gateway: the MCP edge, and the Durable Objects that hold its state |
+| `cloister-router` | hypervisor | `external`, runs workerd; its own Worker is `cloister` | `mcp`: TCP 8787, `art.http`, exposed `edge` | Gateway: the MCP edge, and the Durable Objects that hold its state |
 | `notme-identity` | hypervisor | `external` | `http`: TCP 8788, `art.http`, exposed `cluster` | Identity authority — Signet master CA, lease cert mint |
 | `notme-proxy` | hypervisor | `external` | `ipc`: socket `/run/cloister-uds/companion.sock`, `art.http`, exposed `cluster` | cloister-companion — UDS bridge for workerd (X-Cloister-Transport: uds) and mTLS forward proxy holding the bridge cert |
 | `mache` | cluster | `external` | `mcp`: TCP 7532, `art.http`, exposed `cluster` | Code intelligence — symbol search, definitions, callgraph |
@@ -19,10 +19,10 @@ For the commands that start the cluster, see [`docs/deployment/cluster-in-a-pod.
 
 A bundle's kind, as [`manifest/cluster.capnp`](../../manifest/cluster.capnp) declares it:
 
-- `workerd`: A bundle that runs as a v8 isolate inside the router's workerd. No bundle here is one.
-- `external`: A bundle that runs its own image, outside the router's workerd. Here: `cloister-router`, `notme-identity`, `notme-proxy`, `mache`, `rosary`.
+- `workerd`: A bundle that runs as a Worker inside another bundle's workerd. No bundle here is one.
+- `external`: A bundle that runs its own image, as a process placed in each environment. Here: `cloister-router`, `notme-identity`, `notme-proxy`, `mache`, `rosary`.
 
-A bundle that runs a workerd of its own, as the gateway does, is `external`: it runs its own image. `workerd` is for a bundle that runs inside the router's workerd.
+A bundle whose image runs workerd, as the gateway's does, is `external`, and names its own Worker in `workerdServiceName`. A `workerd` bundle is a Worker inside such a bundle's workerd, and names that bundle as its host. workerd is a program a placed process runs, not a place to run one ([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
 
 A bundle's tier: 'hypervisor' for a bundle that mediates between other bundles or to the outside, 'cluster' for a tool bundle. Documentation and audit, not a runtime gate. [ADR-0011](../adr/0011-hypervisor-bundle-boundary.md) gives the three-criterion test. The slice-grant enforcement that isolates bundles lives at the binding layer ([ADR-0013](../adr/0013-slice-grant-enforcement.md)).
 

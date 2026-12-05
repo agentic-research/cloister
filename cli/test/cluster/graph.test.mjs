@@ -224,10 +224,10 @@ test("a connection over HTTP: held on a network of its own, and not when a names
   assert.equal(edge(stranger, "a", "mache").strength, "none");
   assert.match(edge(stranger, "a", "mache").why, /has no name of its own on any network/);
 
-  // A workerd bundle runs inside the gateway: it has no placement, and so no
+  // A Worker inside another bundle's workerd has no placement, and so no
   // container, of its own. cluster.toml cannot declare this edge (the parser
-  // refuses a workerd end, declared-connections.test.mjs); handed one
-  // anyway, the graph does not credit it.
+  // refuses a hosted Worker's connection out of its host, hosts.test.mjs);
+  // handed one anyway, the graph does not credit it.
   const inProcess = { bundles: [{ name: "w", tier: "cluster", kind: { workerd: {} } }, ext("web", { httpPort: 80 })], connections: [connection("w", "web")] };
   assert.equal(edge(inProcess, "w", "web").strength, "none");
   assert.equal(edge(inProcess, "w", "web").carrier, `unplaced → compose, port "http"`);
@@ -286,7 +286,7 @@ test("a connection to a socket is not held when someone else is in the directory
   assert.equal(edge(sharedBinding, "c", "t").strength, "none");
   assert.match(edge(sharedBinding, "c", "t").why, /connection "t-any" names no one tenant: its env row "T_ANY" is the binding of 2 tenantDispatch rows \(alice, bob\)\. Give each tenant a binding of its own, so compose cannot carry it/);
 
-  // A workerd source runs inside the gateway (see the HTTP test above).
+  // A hosted Worker's connection out of its host (see the HTTP test above).
   const inProcess = { bundles: [ext("a", "/run/s/a/a.sock"), { name: "w", tier: "cluster", kind: { workerd: {} } }], connections: [connection("w", "a")] };
   assert.equal(edge(inProcess, "w", "a").strength, "none");
   assert.equal(edge(inProcess, "w", "a").carrier, `unplaced → compose, port "rpc"`);

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Which env rows of a Worker's bundle are its service bindings, and which
-// rows a binding cannot carry (ADR-0075 §14).
+// Which env rows of a Worker's bundle are its service bindings, which rows a
+// binding cannot carry (ADR-0075 §14), and which bundle a binding reaches
+// inside the process: one with the same host (ADR-0089 §4).
 //
 // Run with:
 //   node --test cli/test/cluster/worker-connections.test.mjs
@@ -9,11 +10,17 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { WORKER_CONNECTION_PROTOCOLS, workerConnections } from "../../lib/cluster/worker-connections.mjs";
+import { BINDING_PROTOCOLS } from "../../lib/cluster/hosts.mjs";
+import { workerConnections } from "../../lib/cluster/worker-connections.mjs";
 
-/** A bundle; `worker` makes it a Worker in config.capnp. */
+/** A bundle that runs its own image; `worker` makes it a host, with that Worker as its own. */
 function bundle(name, { worker = "", env = [] } = {}) {
   return { name, workerdServiceName: worker, kind: { external: { image: `${name}:test`, args: [], env } } };
+}
+
+/** A Worker inside `host`'s workerd (ADR-0089 §3). */
+function hosted(name, host, { worker = name, env = [] } = {}) {
+  return { name, workerdServiceName: worker, kind: { workerd: { entryPoint: "", host, env } } };
 }
 
 function connection(from, name, to, appProtocol = "art.http") {
@@ -42,8 +49,8 @@ function cluster(over = {}) {
 
 test("each env row of a Worker's bundle is a binding of its name, to an external service of that name", () => {
   assert.deepEqual(workerConnections(cluster()), [
-    { worker: "cloister", bundle: "cloister-router", name: "MACHE_MCP", connection: "mache-bundle", appProtocol: "art.http", service: "MACHE_MCP", external: true },
-    { worker: "cloister", bundle: "cloister-router", name: "NOTME", connection: "notme", appProtocol: "art.http", service: "NOTME", external: true },
+    { worker: "cloister", bundle: "cloister-router", host: "cloister-router", name: "MACHE_MCP", connection: "mache-bundle", appProtocol: "art.http", service: "MACHE_MCP", external: true },
+    { worker: "cloister", bundle: "cloister-router", host: "cloister-router", name: "NOTME", connection: "notme", appProtocol: "art.http", service: "NOTME", external: true },
   ]);
 });
 
@@ -54,26 +61,74 @@ test("a bundle that is not a Worker has none, whatever it reads", () => {
   assert.equal(workerConnections(c).length, 2);
 });
 
-test("a connection to a bundle inside the workerd is bound to its Worker, with no external service", () => {
+test("a connection to a Worker of the same host is bound to that Worker, with no external service", () => {
   const c = cluster();
-  c.bundles[2] = { ...bundle("notme-identity"), workerdServiceName: "notme" };
-  const [, notme] = workerConnections(c);
+  c.bundles[2] = hosted("notme-identity", "cloister-router", { worker: "notme" });
+  const [mache, notme] = workerConnections(c);
   assert.equal(notme.service, "notme");
   assert.equal(notme.external, false);
+  assert.equal(mache.external, true, "a bundle with another host is still reached at an address");
 });
 
-test("a connection to a Worker and to another bundle is refused: the image's binding has one target", () => {
+// The reading ADR-0089 retires: "inside" was any target that named a Worker,
+// so a bundle with an image of its own was bound in the process and given no
+// address, and nothing started what it declared.
+test("a target that names a Worker and runs its own image is another workerd, reached at an address", () => {
   const c = cluster();
-  c.bundles[2] = { ...bundle("notme-identity"), workerdServiceName: "notme" };
+  c.bundles[2] = bundle("notme-identity", { worker: "notme" });
+  const [, notme] = workerConnections(c);
+  assert.equal(notme.service, "NOTME");
+  assert.equal(notme.external, true);
+});
+
+test("a hosted Worker's env rows are its bindings, to a Worker of the same host", () => {
+  const c = cluster();
+  c.bundles.push(
+    hosted("tool", "cloister-router", { env: [{ name: "PEER", connection: "peer" }, { name: "ROUTER", connection: "router" }] }),
+    hosted("signer", "cloister-router"),
+  );
+  c.connections.push(connection("tool", "peer", "signer"), connection("tool", "router", "cloister-router"));
+  assert.deepEqual(workerConnections(c).filter((r) => r.bundle === "tool"), [
+    { worker: "tool", bundle: "tool", host: "cloister-router", name: "PEER", connection: "peer", appProtocol: "art.http", service: "signer", external: false },
+    { worker: "tool", bundle: "tool", host: "cloister-router", name: "ROUTER", connection: "router", appProtocol: "art.http", service: "cloister", external: false },
+  ]);
+});
+
+test("a hosted Worker's connection out of its host is refused: no placement gives its binding an address yet", () => {
+  const c = cluster();
+  c.bundles.push(hosted("tool", "cloister-router", { env: [{ name: "MACHE", connection: "mache" }] }));
+  c.connections.push(connection("tool", "mache", "mache"));
+  assert.throws(
+    () => workerConnections(c),
+    /bundle "tool" \(the Worker "tool" in "cloister-router"'s workerd\) reads connection "mache" as "MACHE", which leaves its host "cloister-router"\. .*no placement gives a hosted Worker's binding one yet \(ADR-0089, "Built": a hosted Worker's connection out of its host\)/,
+  );
+});
+
+test("a hosted Worker whose host is not declared is refused, not skipped", () => {
+  const c = cluster();
+  c.bundles.push(hosted("tool", "nowhere", { env: [{ name: "PEER", connection: "peer" }] }));
+  assert.throws(() => workerConnections(c), /bundle "tool" names host "nowhere", which is not a declared bundle \(ADR-0089 §3\)/);
+});
+
+test("a connection to a Worker of the same host and to another bundle is refused: the image's binding has one target", () => {
+  const c = cluster();
+  c.bundles[2] = hosted("notme-identity", "cloister-router", { worker: "notme" });
   c.connections[1] = connection("cloister-router", "notme", ["notme-identity", "mache"]);
-  assert.throws(() => workerConnections(c), /reads connection "notme" as "NOTME", which targets "notme-identity", "mache"; "notme-identity" runs inside the gateway's workerd\. The image's config is one for every env, so its binding has one target/);
+  assert.throws(
+    () => workerConnections(c),
+    /reads connection "notme" as "NOTME", which targets "notme-identity", "mache"; "notme-identity" runs in the same workerd, "cloister-router"'s\. The image's config is one for every env, so its binding has one target: a connection inside a host targets that bundle alone \(ADR-0089 §4\)/,
+  );
 });
 
 test("a row a service binding cannot carry is refused, by name", () => {
   const withRow = (row) => cluster({ bundles: [bundle("cloister-router", { worker: "cloister", env: [row] }), bundle("mache"), bundle("notme-identity")] });
-  const where = /bundle "cloister-router" \(the Worker "cloister" in config\.capnp\)/;
+  // A Worker's name is its own only within its host, so a refusal names both.
+  const where = /bundle "cloister-router" \(the Worker "cloister" in "cloister-router"'s workerd\)/;
 
-  assert.throws(() => workerConnections(withRow({ name: "MODE", value: "dev" })), /declares env row "MODE" bound to no connection\. A Worker reads only the bindings its config declares/);
+  assert.throws(
+    () => workerConnections(withRow({ name: "MODE", value: "dev" })),
+    /declares env row "MODE" bound to no connection\. A Worker has no environment: it reads the bindings its workerd config declares, and the one a row writes there is a service binding to a connection, so nothing would read this row\. Bind it to a connection, or remove it \(ADR-0075 §14\)/,
+  );
   assert.throws(() => workerConnections(withRow({ name: "X", connection: "nowhere" })), /reads connection "nowhere" as "X", and declares no connection of that name/);
   assert.throws(() => workerConnections(withRow({ name: "MACHE-MCP", connection: "mache-bundle" })), /character "-" at 5 is not a letter, digit or underscore/);
   assert.throws(() => workerConnections(withRow({ name: "9LIVES", connection: "mache-bundle" })), /a name starts with a letter or underscore/);
@@ -83,7 +138,7 @@ test("a row a service binding cannot carry is refused, by name", () => {
 });
 
 test("only HTTP/1.1 protocols are carried", () => {
-  assert.deepEqual([...WORKER_CONNECTION_PROTOCOLS], ["art.http", "art.mcp-jsonrpc"]);
+  assert.deepEqual([...BINDING_PROTOCOLS], ["art.http", "art.mcp-jsonrpc"]);
   for (const appProtocol of ["art.http2", "art.grpc", "art.mysql"]) {
     const c = cluster();
     c.connections[0] = connection("cloister-router", "mache-bundle", "mache", appProtocol);
@@ -96,7 +151,14 @@ test("only HTTP/1.1 protocols are carried", () => {
 
 test("one name is read once on a Worker", () => {
   const c = cluster();
+  c.bundles[0] = bundle("cloister-router", { worker: "cloister", env: [...GATEWAY_ROWS, { name: "NOTME", connection: "mache-bundle" }] });
+  assert.throws(() => workerConnections(c), /reads connection "mache-bundle" as "NOTME", and bundle "cloister-router" reads "NOTME" on the same Worker: a binding has one name/);
+});
+
+test("a Worker's name is private to its host: two hosts each read a binding of one name on a Worker of one name", () => {
+  const c = cluster();
   c.bundles.push(bundle("sidecar", { worker: "cloister", env: [{ name: "NOTME", connection: "notme" }] }));
   c.connections.push(connection("sidecar", "notme", "notme-identity"));
-  assert.throws(() => workerConnections(c), /and bundle "cloister-router" reads "NOTME" on the same Worker: a binding has one name/);
+  const rows = workerConnections(c).filter((r) => r.name === "NOTME");
+  assert.deepEqual(rows.map((r) => [r.host, r.worker, r.external]), [["cloister-router", "cloister", true], ["sidecar", "cloister", true]]);
 });

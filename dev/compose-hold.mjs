@@ -48,6 +48,7 @@ import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "../cli/lib/cluster/socket-dirs.mjs";
 import { normalizeConnections } from "../cli/lib/cluster/connections.mjs";
+import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -104,7 +105,9 @@ function gatewayOf(service) {
 }
 
 // The emitter writes `pull_policy: never`, so the images are fetched here.
-for (const image of new Set(view.cluster.bundles.map((b) => b.kind.external.image))) {
+// A Worker inside another bundle's workerd has no image: it runs in its
+// host's (ADR-0089 §3).
+for (const image of new Set(view.cluster.bundles.flatMap((b) => (b.kind.external ? [b.kind.external.image] : [])))) {
   say(`pulling ${image}`);
   execFileSync("docker", ["pull", "--quiet", image], { stdio: "inherit" });
 }
@@ -236,7 +239,11 @@ try {
   // container and fetch what it holds.
   let bound = 0;
   for (const b of cluster.bundles) {
-    for (const row of b.kind.external.env ?? []) {
+    // A container's variables: a Worker inside another bundle's workerd has
+    // no container, and a row bound to an edge inside one workerd is a
+    // binding in that image's config, not a variable (ADR-0089 §4).
+    if (!b.kind.external) continue;
+    for (const row of placedEnvRows(b, declared)) {
       if (!row.connection) continue;
       bound += 1;
       const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", b.name, "python3", "-c", `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`], { encoding: "utf8" });

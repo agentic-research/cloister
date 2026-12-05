@@ -156,28 +156,26 @@ struct ClusterMetadata $Traits.doc("Names the cluster.") {
 
 # ── Bundle: a process within the cluster ──────────────────────────────────
 #
-# Each bundle is ONE unit of deployment. The `kind` union picks the
-# substrate.
+# Each bundle is ONE unit of deployment. The `kind` union says what it is
+# (ADR-0089):
 #
-# Two bundle kinds in Phase 1:
+#   external — a process: its own OCI image, placed in each environment by
+#              a [[bundles.placements]] row. A bundle whose image runs
+#              workerd is one of these, and names its own Worker in
+#              `workerdServiceName`. It is a host.
 #
-#   workerd  — in-process v8 isolate inside cloister-router's workerd.
-#              Useful for TS/JS tool bundles that should share the
-#              router's request loop. The bundle becomes a service
-#              binding inside workerd's config.capnp (no separate
-#              process or container).
-#
-#   external — subprocess container running its own OCI image. Useful
-#              for Go/Rust binaries (mache, rosary) that can't compile
-#              to v8 isolates. Wire is capnp-over-UDS to a socket
-#              mounted in a shared volume.
+#   workerd  — a Worker inside another bundle's workerd: a V8 isolate in
+#              that bundle's process, with no process, placement or
+#              listener of its own. It names the bundle in
+#              `[bundles.workerd] host`, and runs wherever its host is
+#              placed.
 struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   name        @0 :Text $Traits.doc("The bundle's name. Unique in the cluster. A bundle that a connection touches must be named as a DNS label.");            # e.g. "cloister-router", "mache", "rosary"
   description @1 :Text $Traits.doc("One line describing the bundle. Appears in container labels.");            # one-line; surfaces in container labels
 
   kind :union {
-    workerd  @2 :WorkerdBundle;    # in-process v8 isolate
-    external @3 :ExternalBundle;   # subprocess container
+    workerd  @2 :WorkerdBundle;    # a Worker inside its host's workerd
+    external @3 :ExternalBundle;   # a process with its own image
   }
 
   # Tier classification per ADR-0011's three-criterion test. Hypervisor-
@@ -210,20 +208,18 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # cluster-tier bundles MUST leave it empty (the lint enforces both).
   holdsCredential @5 :List(Text) $Traits.doc("The credential bindings this bundle may hold, by binding name. Empty means it holds none. A cluster-tier bundle must leave it empty.");
 
-  # Workerd service name — the `services[].name` in config.capnp that
-  # corresponds to this bundle. Used by the bundle-isolation lint as
-  # the canonical join key between workerd-service-name (which has its
-  # own naming conventions like "cloister") and cluster-bundle-name
-  # (which has its own like "cloister-router"). The names usually
-  # differ; without this field the lint relied on a hand-maintained
-  # alias map (`{ cloister: "cloister-router" }`) that silently
-  # mis-classified bundles on rename collisions.
+  # The name of this bundle's Worker in its host's workerd config: the
+  # `services[].name` there (ADR-0089 §2). An external bundle that sets it
+  # says its image runs workerd, and is a host. A `workerd` bundle must set
+  # it. Following workerd, the name is private to one host: two hosts may
+  # each have a Worker of one name, and two bundles of one host may not.
+  # Empty for a bundle that runs no Worker (mache, rosary).
   #
-  # Per math-friend review of ADR-0018 (gap 3). If a bundle has no
-  # corresponding workerd service (external-only bundle like mache or
-  # rosary that doesn't run inside cloister-router's workerd), leave
-  # this empty; the lint won't try to match it.
-  workerdServiceName @6 :Text $Traits.doc("The workerd service this bundle corresponds to, when its name there differs. Empty for a bundle that does not run inside the router's workerd.");
+  # The bundle-isolation lint joins a Worker in config.capnp to a bundle by
+  # host and this name. Per math-friend review of ADR-0018 (gap 3): the
+  # join was once a hand-kept alias map (`{ cloister: "cloister-router" }`)
+  # that silently mis-classified bundles on rename collisions.
+  workerdServiceName @6 :Text $Traits.doc("The name of this bundle's Worker in its host's workerd config. Set on an external bundle whose image runs workerd, and required on a bundle of kind 'workerd'. Empty for a bundle that runs no Worker.");
 
   # Free-form text rationale that explains WHY this bundle is hypervisor-
   # tier (per ADR-0011's three-criterion test: mediates trust, multi-
@@ -303,17 +299,19 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
 # because capnp has no maps (same reason as ConnectionSpec.targets).
 struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   env @0 :Text $Traits.doc("The environment this row applies to, for example 'local'. Unique per bundle.");   # unique per bundle
-  # "microvm" | "workerd" | "compose" (constructed: cloister builds the node)
+  # "microvm" | "compose" (constructed: cloister builds the node)
   # "kubernetes" | "knative" | "cloudRun" (forwarded: cloister owns only the
   # edges). Lowered today: microvm (`cloister runtime plan`) and kubernetes
   # (`cloister cluster k8s`). knative is CHECKED by `cloister cluster k8s` and
   # never lowered: its strength is "none". cloudRun is CHECKED against a
   # rendered plan by `cloister inspect` and never lowered: strength "none".
-  # Any forwarded kind may be a connection end (ADR-0074 §6). workerd parses,
-  # and every emitter refuses it by name. compose is a service in the compose
-  # file `cloister cluster generate` writes for env "compose"; its ports are
-  # lowered, and so is a connection between two compose bundles there.
-  kind @1 :Text $Traits.doc("How it runs. 'microvm', 'workerd' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
+  # Any forwarded kind may be a connection end (ADR-0074 §6). compose is a
+  # service in the compose file `cloister cluster generate` writes for env
+  # "compose"; its ports are lowered, and so is a connection between two
+  # compose bundles there. "workerd" is not a placement, and is refused by
+  # name: workerd is a program a placed process runs, so the bundle whose
+  # image runs it is what is placed (ADR-0089 §1).
+  kind @1 :Text $Traits.doc("Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own.");
   # Path, relative to the cluster directory, to the operator's RENDERED
   # manifest. Forwarded kinds only, refused on constructed kinds. Cloister
   # parses it to check edges; a kubernetes manifest is also copied unchanged.
@@ -321,7 +319,7 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # placement is described by something other than YAML (a Terraform plan):
   # `cluster lower` and `cluster k8s` then refuse the row by name, and
   # `inspect` checks it against the plan (ADR-0070 §2 amendment 2026-11-19).
-  manifest @2 :Text $Traits.doc("Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'workerd'.");
+  manifest @2 :Text $Traits.doc("Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.");
   # The number a peer DIALS a port on in this placement, when it is not the
   # number the workload listens on (ADR-0074 §7). A bundle's port is what the
   # process binds. Some placements put something in front of it: a Knative
@@ -449,25 +447,40 @@ enum Tier {
   cluster    @1;   # mache, rosary, crumb, llo, future tool bundles
 }
 
-# ── WorkerdBundle: in-process v8 isolate ──────────────────────────────────
+# ── WorkerdBundle: a Worker inside its host's workerd (ADR-0089 §3) ───────
 #
-# Reserved for TS/JS bundles that live INSIDE cloister-router's workerd.
-# Phase 1 doesn't ship any of these (cloister-router IS itself the only
-# workerd bundle and it's described by cloister.capnp, not here). Future
-# tool bundles written in TS go here.
+# A hosted Worker is a V8 isolate in another bundle's process. What only a
+# process has, it does not declare: a placement row, a port with a number
+# or a socket, `perTenant`, a confinement facet, limits. It runs where its
+# host is placed, inside its host's isolation boundary.
 #
-# The schema is present so the emitters can already account for them.
-struct WorkerdBundle $Traits.doc("A bundle that runs as a v8 isolate inside the router's workerd.") {
-  # Path to the bundle's entry point, relative to the cloister source
-  # tree. Compiled into the cloister-router workerd image.
-  entryPoint @0 :Text $Traits.doc("Path to the bundle's entry point, relative to the cloister source tree.");     # e.g. "src/bundles/my-tool/index.ts"
+# Its service entry in the host's workerd config is written by hand there,
+# and the bundle claims it by name (`workerdServiceName`). No committed
+# cluster declares one yet.
+struct WorkerdBundle $Traits.doc("A bundle that runs as a Worker inside another bundle's workerd.") {
+  # Retired (ADR-0089 §3). Its comment said the path was compiled into the
+  # router's image, and nothing read it: a Worker's code is declared where
+  # workerd reads it, in its host's config. The ordinal stays (ADR-0004),
+  # and the parser refuses a value.
+  entryPoint @0 :Text $Traits.doc("Retired: a value is refused. The host's workerd config declares the Worker's code.");
+
+  # The bundle whose workerd this Worker runs in: an external bundle that
+  # names a Worker of its own. The one place "inside" is written; every
+  # question about it is asked through `hostOf` (cli/lib/cluster/hosts.mjs).
+  host @1 :Text $Traits.doc("The bundle whose workerd this Worker runs in. Required. It names an external bundle that sets workerdServiceName.");
+
+  # A hosted Worker holds connections the way its host's Worker does
+  # (ADR-0075 §14): each row bound to a connection is a service binding of
+  # the row's name. A Worker reads no environment variable, so a row with a
+  # literal value or a secret is refused.
+  env @2 :List(EnvVar) $Traits.doc("The connections this Worker reads, one row each: the row's name is the service binding, and 'connection' names the connection it is bound to.");
 }
 
 # ── ExternalBundle: subprocess container ──────────────────────────────────
 #
 # Most bundles in Phase 1 are external: cloister-router, mache, rosary,
 # notme. Each ships as its own OCI image, runs as its own container.
-struct ExternalBundle $Traits.doc("A bundle that runs its own image, outside the router's workerd.") {
+struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a process placed in each environment.") {
   # OCI image reference, e.g. "cloister:0.1.0" or
   # "ghcr.io/agentic-research/mache:0.8.0". Resolved by the runtime's
   # image pull; not validated at compile time.

@@ -271,7 +271,14 @@ A connection is only as strong as the weaker of its two ends. If you set
 | `kubernetes` | A `NetworkPolicy` per connection | `policy` |
 | `knative` | Knative's own label keeps it off outside routes. Which in-cluster caller may reach it is not enforced | `none` |
 | `cloudRun` | Checked against a plan by `inspect`; nothing enforces it | `none` |
-| `workerd` | Service bindings inside the router | not a connection end |
+
+`workerd` is not a placement. It is a program that a placed bundle's process
+runs: the gateway is such a bundle. A bundle of kind `workerd` is a Worker
+inside another bundle's workerd. It names that bundle in
+`[bundles.workerd] host`, has no placement row, and runs wherever its host is
+placed. A connection between two bundles of one host is a service binding
+inside that workerd, and its strength reads `none` until a rail holds it
+([ADR-0089](docs/adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
 
 A port can be a unix socket instead of a number: `socket = "/run/app/app.sock"`
 in place of `port`. Only `compose` carries one. It mounts the socket's

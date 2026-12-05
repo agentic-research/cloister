@@ -319,8 +319,8 @@ test("on Kubernetes a dialled port becomes the Service port, and the bundle's po
 });
 
 const portRefusals = [
-  ["a dialled port on a constructed placement", (t) => t.replace('kind = "kubernetes"\nmanifest = "payments.yaml"', 'kind = "workerd"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 80').replace(/\[\[connections\]\][\s\S]*$/, "").replace(/\[\[bundles.external.env\]\]\nname = "(PAYMENTS_URL|TARGET)"\nconnection = "payments"\n(path = "\/v1"\n)?/g, ""),
-    /bundle "payments" placement env "local": kind "workerd" takes no ports rows/],
+  ["a dialled port on a constructed placement", (t) => t.replace('kind = "kubernetes"\nmanifest = "payments.yaml"', 'kind = "compose"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 80'),
+    /bundle "payments" placement env "local": kind "compose" takes no ports rows/],
   ["a dialled port for a port the bundle does not have", (t) => t.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "grpc"\nport = 80'),
     /ports row names "grpc", which is not a port of bundle "payments" \(it declares: http\)/],
   ["a dialled port that is not a port number", (t) => t.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 0'),

@@ -19,6 +19,7 @@
 import { posix } from "node:path";
 
 import { validateAppProtocol } from "../app-protocol.mjs";
+import { BINDING_PROTOCOLS, envRowsOf, hostNameIn, hostNameOf, hostOf, hostedPortProblem, placedConnections } from "./hosts.mjs";
 
 /** `expose` values. "" is accepted and means "none". */
 export const EXPOSE_VALUES = Object.freeze(["none", "cluster", "edge"]);
@@ -81,8 +82,12 @@ export function isSocketPort(port) {
 
 // ── Placements and channel strength (ADR-0070 §2–3) ──────────────────────
 
-/** Constructed: cloister builds the node. Forwarded: it owns only the edges. */
-export const CONSTRUCTED_KINDS = Object.freeze(["microvm", "workerd", "compose"]);
+/**
+ * Constructed: cloister builds the node. Forwarded: it owns only the edges.
+ * A placement is where a process runs, so `workerd` is not one: it is a
+ * program a placed process runs (ADR-0089 §1).
+ */
+export const CONSTRUCTED_KINDS = Object.freeze(["microvm", "compose"]);
 
 /**
  * The env `emit-compose` writes a compose file for. A bundle placed `compose`
@@ -117,6 +122,13 @@ export function strengthOf(kind) {
   if (kind === "kubernetes") return "policy";
   return "none";
 }
+
+/**
+ * The strength of an edge inside one host (ADR-0089 §4). It can be
+ * `capability`, when the host's config gives the target Worker no other way
+ * in. Until a rail holds that, it is `none` (ADR-0075 §3).
+ */
+export const INSIDE_HOST_STRENGTH = "none";
 
 /** The meet (weaker) of two strengths. */
 export function meetStrength(a, b) {
@@ -156,8 +168,8 @@ export const joinable = (fromKind, toKind) => fromKind === toKind || JOINABLE.so
  *
  * The same holds for the other thing cloister ran before placements existed:
  * an external bundle with no rows that is NOT a microvm is implicitly
- * "compose" in every env, because compose is what runs it. A workerd bundle
- * runs inside the gateway and has no implicit placement.
+ * "compose" in every env, because compose is what runs it. A hosted Worker
+ * has no placement: it runs where its host is placed (`hostOf`, ADR-0089 §4).
  */
 export function placementFor(bundle, env) {
   const rows = bundle?.placements ?? [];
@@ -290,6 +302,13 @@ function assertPlacements(b) {
       throw new Error(`bundle "${b.name}" declares a placement for env "${p.env}" more than once`);
     }
     envs.add(p.env);
+    if (p.kind === "workerd") {
+      throw new Error(
+        `${where}: "workerd" is not a placement. workerd is a program that a placed process runs, so place the bundle ` +
+          `whose image runs it (${oneOf(PLACEMENT_KINDS)}), and name its Worker in workerdServiceName. A Worker inside ` +
+          `another bundle's workerd is a bundle of kind "workerd" that names its host, and has no placement row (ADR-0089 §1)`,
+      );
+    }
     if (!PLACEMENT_KINDS.includes(p.kind)) {
       throw new Error(`${where}: kind ${JSON.stringify(p.kind)} is not one of ${PLACEMENT_KINDS.join(", ")}`);
     }
@@ -320,7 +339,7 @@ function assertPlacements(b) {
       throw new Error(`${where}: container holds a control character`);
     }
     // What a secret is called is a question only where a placement reads one:
-    // compose, a microVM and a Worker each refuse a secret row.
+    // compose and a microVM each refuse a secret row.
     if (CONSTRUCTED_KINDS.includes(p.kind) && (p.secrets ?? []).length > 0) {
       throw new Error(
         `${where}: kind "${p.kind}" is constructed by cloister, which lowers no secret for it; it takes no \`secrets\` ` +
@@ -462,70 +481,34 @@ export function dnsLabelProblem(name) {
 }
 
 /**
- * Why bundle `b` cannot hold a channel end, or null if it can.
+ * Why bundle `b` cannot hold the end of a connection in `env`, or null if
+ * it can.
  *
- * Channels are lowered only for external `microvm` bundles: confinement/v1 §6
- * `guestPort` presentation is microVM-only (LLO). A workerd bundle reaches
- * peers through service bindings, never a socket — and ADR-0069 §3 forbids a
- * SQL-wire connection from one outright (ADR-0033). An external `process`
- * bundle has no way to be handed the channel at all.
- */
-/**
- * Placement kinds a channel end may have (ADR-0074 §6): `microvm`, which is
- * lowered, and every forwarded kind. A forwarded end is checked against what
- * the operator rendered (a manifest for kubernetes and knative, a plan for
- * anything a provider mapping describes) and its strength is "none" unless an
+ * Every placement kind holds a channel end (ADR-0074 §6): `microvm` and
+ * `compose` are lowered, and a forwarded end is checked against what the
+ * operator rendered (a manifest for kubernetes and knative, a plan for
+ * anything a provider mapping describes). Its strength is "none" unless an
  * emitter writes something that enforces it, as `cluster k8s` does for
- * kubernetes. The rule is on the category: a new forwarded kind is a
- * connection end without an edit here.
- */
-export const CHANNEL_KINDS = Object.freeze(["microvm", "compose", ...FORWARDED_KINDS]);
-
-/**
- * Why bundle `b` cannot hold a channel end — in `env` when given (a
- * connection end), or in any env (an exposed port) — or null if it can.
+ * kubernetes. So what is left to refuse is an end with no placement in the
+ * env, and a compose end outside the one env compose is written for.
  *
- * Placements generalise #283's "external microvm only" rule: an end must be
- * placed `microvm` or a forwarded kind (CHANNEL_KINDS). A bundle
- * with no placement rows is placed implicitly only if it is an external
- * microvm bundle, so for it the old rule and message stand.
- *
- *
- * `compose` lowers both: a port (an `edge` port is published on the host's
- * loopback) and a connection between two compose bundles (a network of the
- * two ends alone, ADR-0075 §7).
+ * A hosted Worker is never asked: it has no listener and dials nothing, so
+ * its port and its connections are read through its host (ADR-0089 §4).
  */
 function endpointProblem(b, env) {
-  if (b.kind !== "external") {
-    return `is a ${b.kind || "non-external"} bundle; workerd bundles reach peers through ` +
-      `service bindings, not declared channels (and ADR-0069 §3 forbids a SQL-wire ` +
-      `connection from one — ADR-0033)`;
-  }
   const rows = b.placements ?? [];
-  if (env !== undefined) {
-    const kind = placementFor(b, env);
-    if (kind === null) {
-      return `has no placement for env "${env}" — declare a [[bundles.placements]] row ` +
-        `(a bundle with no rows at all is placed implicitly: "microvm" if that is its executionMode, else "compose")`;
-    }
-    // One compose file is written, for one env. A connection declared for
-    // any other env between compose bundles would be accepted here and then
-    // lowered by nothing.
-    if (kind === "compose" && env !== COMPOSE_ENV) {
-      return `is placed "compose" for env "${env}"${rows.length === 0 ? ` (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements)` : ""}, ` +
-        `and compose lowers connections only for env "${COMPOSE_ENV}": give the connection a target row for env "${COMPOSE_ENV}", ` +
-        `or place the bundle for "${env}" as something that is lowered there`;
-    }
-    if (!CHANNEL_KINDS.includes(kind)) {
-      return `is placed "${kind}" for env "${env}"; a channel end must be placed ` +
-        `${oneOf(CHANNEL_KINDS)}, the kinds that are lowered or checked (ADR-0074 §6)`;
-    }
-    return null;
+  const kind = placementFor(b, env);
+  if (kind === null) {
+    return `has no placement for env "${env}" — declare a [[bundles.placements]] row ` +
+      `(a bundle with no rows at all is placed implicitly: "microvm" if that is its executionMode, else "compose")`;
   }
-  const kinds = rows.length === 0 ? [placementFor(b)] : rows.map((r) => r.kind);
-  if (!kinds.some((k) => CHANNEL_KINDS.includes(k))) {
-    return `has no placement of kind ${oneOf(CHANNEL_KINDS)} (declared: ` +
-      `${kinds.join(", ")}), so nothing would lower or check its channel`;
+  // One compose file is written, for one env. A connection declared for
+  // any other env between compose bundles would be accepted here and then
+  // lowered by nothing.
+  if (kind === "compose" && env !== COMPOSE_ENV) {
+    return `is placed "compose" for env "${env}"${rows.length === 0 ? ` (implicitly: it has executionMode ${JSON.stringify(b.executionMode)} and no placements)` : ""}, ` +
+      `and compose lowers connections only for env "${COMPOSE_ENV}": give the connection a target row for env "${COMPOSE_ENV}", ` +
+      `or place the bundle for "${env}" as something that is lowered there`;
   }
   return null;
 }
@@ -553,9 +536,8 @@ function assertSocketCarried(b, p) {
   }
 }
 
-function assertEndpoint(b, role, env) {
-  const problem = endpointProblem(b, env);
-  if (problem) throw new Error(`bundle "${b.name}" ${role} but ${problem}`);
+/** A bundle that holds a channel end is named with a DNS label. */
+function assertEndName(b, role) {
   const nameProblem = dnsLabelProblem(b.name);
   if (nameProblem) {
     throw new Error(
@@ -564,6 +546,13 @@ function assertEndpoint(b, role, env) {
         `case-insensitive filesystem — but it ${nameProblem}`,
     );
   }
+}
+
+/** Bundle `b` can hold the end of a connection in `env`, or the file is refused. */
+function assertEndpoint(b, role, env) {
+  const problem = endpointProblem(b, env);
+  if (problem) throw new Error(`bundle "${b.name}" ${role} but ${problem}`);
+  assertEndName(b, role);
 }
 
 const externalOf = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
@@ -671,7 +660,12 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
   const byName = new Map();
   for (const b of bundles) byName.set(b.name, b);
 
-  for (const b of bundles) assertPlacements(b);
+  for (const b of bundles) {
+    // Every edge below is read through its ends' hosts, so an unresolved
+    // one stops here.
+    hostNameIn(b, byName);
+    assertPlacements(b);
+  }
   assertPlacementNames(bundles);
   for (const b of bundles) {
     const names = new Set();
@@ -687,8 +681,13 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
         throw new Error(`bundle "${b.name}" declares port name "${p.name}" more than once`);
       }
       names.add(p.name);
+      const hosted = b.kind === "workerd";
+      const hostedProblem = hosted ? hostedPortProblem(b, p) : null;
+      if (hostedProblem) throw new Error(`${where}: ${hostedProblem}`);
       // A TCP number or a unix socket, exactly one of the two (ADR-0075 §9).
-      if (isSocketPort(p)) {
+      if (hosted) {
+        // Neither: checked above.
+      } else if (isSocketPort(p)) {
         if (p.port !== 0) {
           throw new Error(`${where} sets both port ${p.port} and socket ${JSON.stringify(p.socket)}: a port is a TCP number or a unix socket, exactly one of the two`);
         }
@@ -722,9 +721,11 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       const protoProblem = validateAppProtocol(p.appProtocol);
       if (protoProblem) throw new Error(`${where}: appProtocol ${protoProblem}`);
       // expose = "none" is a declaration only — no channel — so it is allowed
-      // on any bundle. An exposed port is a channel end.
-      if (isExposed(p)) {
-        assertEndpoint(b, `exposes port "${p.name}"`);
+      // on any bundle. An exposed port is a channel end, which every
+      // placement kind lowers or checks. A hosted Worker's is reached through
+      // a binding instead.
+      if (isExposed(p) && !hosted) {
+        assertEndName(b, `exposes port "${p.name}"`);
         if (isSocketPort(p)) assertSocketCarried(b, p);
       }
     }
@@ -781,17 +782,75 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
             `"${t.bundle}.${t.port}" appProtocol "${port.appProtocol}"`,
         );
       }
-      // Both ends must be channel ends placed in this env (ADR-0070: every
-      // bundle a connection touches resolves a placement for the env it names).
-      assertEndpoint(byName.get(c.from), `is the from of connection "${c.name}"`, t.env);
-      assertEndpoint(target, `is the target of connection "${c.name}"`, t.env);
-      const fromKind = placementFor(byName.get(c.from), t.env);
-      const toKind = placementFor(target, t.env);
+      // An edge is read through the hosts of its two ends (ADR-0089 §4).
+      const from = byName.get(c.from);
+      const fromHost = hostOf(from, byName);
+      const toHost = hostOf(target, byName);
+      const inside = fromHost.name === toHost.name;
+      // A Worker dials through a service binding, and an edge inside a host
+      // is one. A binding carries HTTP requests and nothing else. That is
+      // also what keeps a SQL wire from a Worker, which ADR-0033 decided
+      // against (ADR-0069 §3).
+      if ((inside || from.kind === "workerd") && !BINDING_PROTOCOLS.includes(c.appProtocol)) {
+        const why = inside
+          ? `"${c.from}" and "${t.bundle}" run in one workerd, "${fromHost.name}"'s, so the edge is a service binding`
+          : `"${c.from}" is a Worker inside "${fromHost.name}"'s workerd, and a Worker dials through a service binding`;
+        throw new Error(
+          `${tw}: ${why}, which carries ${BINDING_PROTOCOLS.join(" and ")}, not "${c.appProtocol}" ` +
+            `(ADR-0075 §14, and ADR-0069 §3 for a SQL wire)`,
+        );
+      }
+      if (!inside && target.kind === "workerd") {
+        throw new Error(
+          `${tw}: "${t.bundle}" is a Worker inside "${toHost.name}"'s workerd, and "${c.from}" runs ` +
+            `${from.kind === "workerd" ? `inside "${fromHost.name}"'s` : "outside it"}. A hosted Worker has no listener, so it is ` +
+            `reached only from inside its host: target "${toHost.name}", whose ports are what a caller outside dials (ADR-0089 §4)`,
+        );
+      }
+      if (!inside && from.kind === "workerd") {
+        throw new Error(
+          `${tw}: "${c.from}" is a Worker inside "${fromHost.name}"'s workerd, and "${t.bundle}" runs outside it. ` +
+            `The host's process would dial that address, and no placement gives a hosted Worker's binding one yet ` +
+            `(ADR-0089, "Built": a hosted Worker's connection out of its host)`,
+        );
+      }
+      if (inside) {
+        // The edge does not leave the process: it is a service binding in the
+        // host's workerd config, the same in every environment, so no
+        // placement lowers it and it has one target.
+        const others = [...new Set(c.targets.map((x) => x.bundle))].filter((name) => name !== t.bundle);
+        if (others.length > 0) {
+          throw new Error(
+            `${where} targets "${t.bundle}", which runs in the same workerd as "${c.from}" (host "${fromHost.name}"), and also ` +
+              `${others.map((name) => `"${name}"`).join(", ")}. The binding is in the image's config, which is one for every ` +
+              `environment, so a connection inside a host targets one bundle (ADR-0089 §4)`,
+          );
+        }
+        if (placementFor(fromHost, t.env) === null) {
+          throw new Error(`${tw}: "${c.from}" and "${t.bundle}" run inside "${fromHost.name}", which has no placement for env "${t.env}", so the edge does not exist there`);
+        }
+        // Nothing holds an edge inside a host yet: a rail has to show that
+        // the host's config gives the target Worker no other way in.
+        if (STRENGTHS.indexOf(INSIDE_HOST_STRENGTH) < STRENGTHS.indexOf(c.minStrength || "none")) {
+          throw new Error(
+            `${tw}: minStrength "${c.minStrength}" is not met — "${c.from}" and "${t.bundle}" run in one workerd, ` +
+              `"${fromHost.name}"'s, and an edge inside a host is "${INSIDE_HOST_STRENGTH}" until a rail holds the host's config ` +
+              `to it (ADR-0089 §4)`,
+          );
+        }
+      } else {
+        // Both ends must be channel ends placed in this env (ADR-0070: every
+        // bundle a connection touches resolves a placement for the env it names).
+        assertEndpoint(from, `is the from of connection "${c.name}"`, t.env);
+        assertEndpoint(target, `is the target of connection "${c.name}"`, t.env);
+      }
+      const fromKind = placementFor(fromHost, t.env);
+      const toKind = placementFor(toHost, t.env);
       // A socket is reached through its directory, which compose mounts into
       // each declared caller (ADR-0075 §5, §11). The target is placed compose
       // wherever it runs (checked with its ports above), and so must the
       // caller be here.
-      if (isSocketPort(port) && fromKind !== "compose") {
+      if (!inside && isSocketPort(port) && fromKind !== "compose") {
         throw new Error(`${tw}: port "${t.bundle}.${t.port}" is a unix socket, which only compose carries, and "${c.from}" is placed "${fromKind}" for env "${t.env}" (ADR-0075 §11)`);
       }
       // ADR-0070 §3: the edge is as strong as its weaker end. Not for an edge
@@ -799,7 +858,7 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       // (who else is on its network), not about the kind, so `emit-compose`
       // holds it to its minStrength when it lowers it (ADR-0075 §7).
       const composeEdge = fromKind === "compose" && toKind === "compose";
-      if (c.minStrength !== "" && !composeEdge) {
+      if (c.minStrength !== "" && !composeEdge && !inside) {
         const strength = edgeStrength(fromKind, toKind);
         if (STRENGTHS.indexOf(strength) < STRENGTHS.indexOf(c.minStrength)) {
           throw new Error(
@@ -818,7 +877,7 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       // own (ADR-0075 §12). Two that name one tenant cannot both be written:
       // each is bound to an env row of its own, and two dispatch rows naming
       // one tenant are refused (`tenantInstances`).
-      const addressed = target.perTenant ? connectionTenant(c, t.env, cluster) : null;
+      const addressed = target.perTenant && !inside ? connectionTenant(c, t.env, cluster) : null;
       const tenant = addressed !== null && "tenant" in addressed ? addressed.tenant : "";
       const edge = `${c.from}\u0000${t.env}\u0000${t.bundle}\u0000${t.port}\u0000${tenant}`;
       if (edges.has(edge)) {
@@ -981,8 +1040,7 @@ export function assertEnvBindings(bundles, connections) {
   for (const b of bundles) {
     assertPlacementSecrets(b);
     const external = b?.kind?.external;
-    if (!external) continue;
-    const runs = text(external.runs);
+    const runs = text(external?.runs);
     if (runs !== "" && !RUNS.includes(runs)) {
       throw new Error(`bundle "${b.name}": runs ${JSON.stringify(runs)} is not one of ${RUNS.join(", ")}`);
     }
@@ -993,7 +1051,7 @@ export function assertEnvBindings(bundles, connections) {
       }
     }
     const names = new Set();
-    for (const row of external.env ?? []) {
+    for (const row of envRowsOf(b)) {
       const where = `bundle "${b.name}" env ${JSON.stringify(text(row?.name))}`;
       // A variable has one value. Two rows of one name would each be emitted,
       // and which one the bundle reads would be up to the placement.
@@ -1049,6 +1107,7 @@ export function checkableBundle(b) {
     name: b?.name,
     kind,
     executionMode: b?.kind?.external?.executionMode ?? "",
+    host: hostNameOf(b),
     ports: b?.ports ?? [],
     placements: b?.placements ?? [],
     perTenant: b?.perTenant === true,
@@ -1076,11 +1135,11 @@ export function refuseNonMicrovm(label, kind, env) {
  * cloister-55424e), and kubernetes with knative, which share a cluster network
  * (ADR-0070 §2 amendment). Everything else is refused here, by name: an edge
  * into a microvm bundle from another placement, and any edge touching a
- * `workerd` or `cloudRun` bundle.
+ * `cloudRun` bundle.
  */
 export function refuseCrossPlacement(c, fromName, fromKind, toName, toKind, env) {
   for (const [end, kind] of [[fromName, fromKind], [toName, toKind]]) {
-    if (kind === "workerd" || kind === "cloudRun") {
+    if (kind === "cloudRun") {
       throw new Error(
         `connection "${c.name}" (from "${fromName}") env "${env}": "${end}" is ` +
           `placed "${kind}", which is not lowered yet (ADR-0070 §4)`,
@@ -1148,7 +1207,9 @@ export function lowerChannels(bundles, connections, options) {
 function lowerGrants(bundles, connections, options, dials) {
   const { bundle: name, env, channelDir } = options;
   const self = bundles.find((b) => b.name === name);
-  const outbound = connections.filter((c) => c.from === name);
+  // An edge to a Worker inside this bundle's workerd is no channel: it is a
+  // binding in the image's config, and no grant presents it (ADR-0089 §4).
+  const outbound = placedConnections({ bundles, connections }).filter((c) => c.from === name);
   const ports = self?.ports ?? [];
   const exposed = ports.filter(isExposed);
   if (ports.length === 0 && outbound.length === 0) return [];
