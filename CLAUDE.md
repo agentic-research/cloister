@@ -18,8 +18,10 @@ production.
 That paragraph describes the workerd gateway, which is one driver plus the MCP
 features, and today the home of most of core. Core is what every deployment
 guarantees: the declaration, authority, credentials, audit, confinement policy
-and content addressing. Drivers are placements (workerd, compose, microVM,
-kubernetes). Features build on both. `lint/layers.mjs` maps every source file
+and content addressing. Drivers run bundles: compose, microVM and kubernetes
+each place a process, and workerd runs Workers inside one
+([ADR-0089](docs/adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
+Features build on both. `lint/layers.mjs` maps every source file
 to its layer, and `task lint` refuses a file with none, an import that points
 outward, and core larger than the `core-budget` in ADR-0081's frontmatter.
 Give a new file the right layer. A new core file needs a reason. The budget

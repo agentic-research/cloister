@@ -110,6 +110,12 @@ Placements come in two classes, and the class decides what cloister owns.
 | **constructed** | `workerd`, `microvm` | the node: artifact → rootfs → start, and its channels |
 | **forwarded** | `kubernetes`, `knative`, `cloudRun` | only the edges: the env overlay and policy, never the workload spec |
 
+**Amended 2026-12-05 ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)):**
+`workerd` is not a placement. It is a runtime that a placed bundle's process
+runs, and a Worker has a host, not a placement. The constructed kinds are
+`microvm` and `compose`. The `workerd` entries of §3 and §4 are read through
+that ADR.
+
 **Forwarded placements parse; they do not own.** A forwarded bundle names
 manifests the operator already has. Cloister parses only the name, ports and
 env var names, and only to check connections (does the target port exist, and
@@ -373,6 +379,12 @@ capability  ⊐  policy  ⊐  none
 | `policy` | a reachable peer is refused | `kubernetes` (NetworkPolicy; kind ≥ v0.24 enforces it), `cloudRun` (IAM invoker + ingress), `microvm` with hijacking on |
 | `none` | nothing enforces it | `knative` (§2 amendment), and any placement without an enforcing mechanism (e.g. a CNI that ignores NetworkPolicy) |
 
+*Since [ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4,
+`workerd` is not a row of this table. An edge between two Workers of one
+host is `capability` once the rail that ADR names holds the host's config
+to it. Any other edge with a Worker end has the strength of its hosts'
+placements.*
+
 The strength of an edge is the **meet** of its two ends' placements, in the
 same lattice style as [ADR-0068](0068-confinement-is-a-lattice.md). A bundle
 or connection may declare a minimum:
@@ -404,6 +416,10 @@ does not. What strength does **not** say is what that answer rests on:
 | `workerd` | the V8 isolate and workerd hold |
 | `kubernetes`, `knative` | the node's kernel and the CNI hold |
 
+*Since [ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4,
+the `workerd` row is a layer, not a peer of the others: a Worker's isolate
+sits inside its host's boundary, which is one of the other rows.*
+
 That is a second axis, the isolation boundary, and it is not folded into
 strength: an ordering that ranked `compose` below `microvm` would also have to
 rank `kubernetes` against `workerd`, and no single order does. It is stated
@@ -429,6 +445,12 @@ is an operator decision outside the plan (the host runtime's existing rule).
 | `kubernetes` | a Service DNS name in the env overlay, plus a NetworkPolicy allowing only declared edges |
 | `cloudRun` | the target service URL in env, plus a `roles/run.invoker` binding the operator's terraform applies (cloister emits it, does not apply it) |
 | constructed ↔ forwarded | two host-side channels joined on the host by LLO's broker (e2c5ce). Never a direct path. |
+
+*Since [ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md), the
+`workerd` row is about the source, not about a placement: an edge whose
+source is a Worker is a service binding in its host's config, wherever the
+host is placed. What the binding targets, and what holds the edge, is that
+ADR's §4.*
 
 ## Rails shipped with the implementation
 
