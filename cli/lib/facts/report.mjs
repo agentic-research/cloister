@@ -18,7 +18,7 @@
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
-import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretKeyOf } from "../cluster/connections.mjs";
+import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretKeyOf, startOf } from "../cluster/connections.mjs";
 import { addressesIn } from "../cluster/manifest-addresses.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
@@ -1073,7 +1073,8 @@ function compareCommand(external, run, say) {
   if (unread.length) return say("unknown", { reason: `${unreadPhrase(unread)}, so what it is started with is not known` });
   const SHAPES = ["whole", "command", "args", "image"];
   const start = (who, command, args) => ({ who, command, args, argv: [...command, ...args], shape: SHAPES[(command.length ? 0 : 2) + (args.length ? 0 : 1)] });
-  const bundle = start("bundle", external.entryPoint ? [external.entryPoint] : [], external.args ?? []);
+  const declared = startOf(external);
+  const bundle = start("bundle", declared.command, declared.args);
   const workload = start("workload", run.command, run.args);
   if (sameList(bundle.command, workload.command) && sameList(bundle.args, workload.args)) {
     if (bundle.command.length) return say("evidenced", { matched: "the same command and arguments" });

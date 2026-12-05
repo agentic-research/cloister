@@ -296,11 +296,11 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
     ipcSocket: z.string().default(""),
     /** A TCP port the bundle also serves HTTP on. 0 means none. */
     httpPort: z.number().int().nonnegative().default(0),
-    /** Command-line arguments, passed to the entry point exactly as written. */
+    /** Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. */
     args: z.array(z.string()).readonly().default([]),
     /** Environment variables to set for the bundle. Stored in clear, so not for secrets. */
     env: z.array(EnvVarSchema).readonly().default([]),
-    /** Absolute path of the binary inside the image. Required for a microvm bundle. */
+    /** The binary the bundle starts, in place of the image's entrypoint; the image's own arguments are then not passed. Absolute, and required, for a microvm bundle. */
     entryPoint: z.string().default(""),
     /** 'microvm' to run as a guest in a microVM, or 'process' for a bundle that is not yet a guest. 'process' needs executionModeRationale. */
     executionMode: z.string().default(""),

@@ -25,7 +25,7 @@
 
 import { stringify as stringifyYaml } from "yaml";
 
-import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, portsFor, secretKeyOf } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, portsFor, secretKeyOf, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 
@@ -148,6 +148,12 @@ function workloadImage(external, images) {
   return { image: pinned, pinnedBy: parseImageRef(external.image).digest ? "cluster.toml writes" : "cluster.lock.toml pins" };
 }
 
+/** A container's `command` and `args`, from the bundle's start (`startOf`), each only when it has one. */
+function started(external) {
+  const { command, args } = startOf(external);
+  return { ...(command.length ? { command } : {}), ...(args.length ? { args } : {}) };
+}
+
 /**
  * One kubernetes-placed bundle as a manifest: a Deployment and a Service, or
  * a Job when the bundle runs to completion.
@@ -170,8 +176,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
   const container = {
     name,
     image,
-    ...(external.entryPoint ? { command: [external.entryPoint] } : {}),
-    ...(external.args?.length ? { args: [...external.args] } : {}),
+    ...started(external),
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
   };
@@ -242,8 +247,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, images = ne
   const container = {
     name,
     image,
-    ...(external.entryPoint ? { command: [external.entryPoint] } : {}),
-    ...(external.args?.length ? { args: [...external.args] } : {}),
+    ...started(external),
     // Knative reads the wire from the port's name, and routes to this number.
     ports: [{ name: wires[0], containerPort: port.listen }],
     ...(rows.length ? { env: rows } : {}),
