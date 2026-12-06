@@ -49,9 +49,17 @@
 //           a field a later workerd adds is refused when set. Its
 //           compatibility flags are among the others: a flag turns an API
 //           on, changes one, or has workerd do something of its own, and
-//           none has been read for what it reaches. Its compatibility date
-//           is let through unread, which ADR-0013's 2026-12-06 amendment
-//           lists as open.
+//           a Worker sets none.
+//           Its compatibility date turns flags on without naming them,
+//           and workerd starts no Worker without one. So a date is read
+//           by what it turns on: the rail asks the pinned workerd which
+//           flags are on for a Worker of that date, once for each date,
+//           and admits the date when every one of them has been read for
+//           what it reaches (lint/lib/workerd-flags.mjs holds those, each
+//           with what it changes and why that leaves the Worker held). A
+//           date that turns on one more is refused, as is a date workerd
+//           will not start a Worker of, in workerd's words, and a Worker
+//           with none.
 //           tier=hypervisor is exempt.
 //
 //   Inv 2 — Vault / credential bindings only on declared tenants.
@@ -184,6 +192,8 @@ import { UNWIRED_ADDRESS, configConnections, configHost, withConnectionBindings 
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
+import { dateProblems, flagsAt } from "./lib/workerd-flags.mjs";
+import { WORKERD_VERSION } from "./lib/workerd-run.mjs";
 import {
   IMPLICIT_SERVICE,
   defaultGlobalOutbound,
@@ -550,14 +560,13 @@ const NO_NETWORK_REMEDY = `set globalOutbound = "${NO_NETWORK_SERVICE}", the ser
 // what one does, or has workerd do something of its own: with `python_workers`
 // set, the pinned workerd looked a name up as it started, whatever the
 // Worker's global outbound (ADR-0013, 2026-12-06 amendment). What a flag
-// reaches is known only by reading the flag. None has been read, so none is
-// set. One is let through here when what it turns on has been read, and run
-// where it opens something, the way a binding kind is added to Inv 17.
+// reaches is known only by reading the flag, and a Worker sets none.
 //
-// The date is let through unread, and that is open (the same amendment, "What
-// is still open"). workerd refuses a Worker without one, so it cannot be held
-// to none, and a date turns on every flag whose date it has reached. The
-// Workers the tests run are written on the date the workerd package exports.
+// The date is among them, and is read: workerd refuses a Worker without one,
+// and a date turns on every flag whose date it has reached. A date is
+// admitted when each flag it turns on has been read (checkInvariant1 below;
+// lint/lib/workerd-flags.mjs holds the flags). That is also how a Worker
+// comes to run under a flag: by a date that turns it on, once it is read.
 //
 // The Durable Object fields are not among them either. ADR-0013's Decision
 // gives a tool bundle's Worker no storage ("No SQLite. No DO."), and nothing
@@ -578,11 +587,25 @@ const CLUSTER_WORKER_FIELDS_SAID = "its code, its compatibility date, its bindin
  * @param {string} defaultOutbound the service workerd's schema names for a
  *   Worker that sets no globalOutbound (`defaultGlobalOutbound`)
  * @param {object} unset a Worker that sets nothing, evaluated (`unsetWorker`)
+ * @param {Map<string, Awaited<ReturnType<typeof flagsAt>>>} flagsByDate what
+ *   the pinned workerd said of each date a cluster-tier Worker is written on
  */
-function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, unset, violations) {
+function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, unset, flagsByDate, violations) {
   if (tier === "hypervisor") return;
   const who = `lint-bundle-isolation: Worker "${workerSvc.name}" (tier=${tier})`;
   const rule = `What a cluster-tier Worker requests without a binding must reach no network (Inv 1, ADR-0013)`;
+
+  // Its date, by what the date turns on. workerd was asked before this walk.
+  const date = workerSvc.worker?.compatibilityDate;
+  if (typeof date !== "string") {
+    violations.push(
+      `${who} has no compatibility date. workerd starts no Worker without one, and Inv 1 reads a cluster-tier ` +
+      `Worker's date by the flags it turns on (ADR-0013). Give it one: the date the workerd package names turns on ` +
+      `only flags that have been read (lint/lib/workerd-flags.mjs).`,
+    );
+  } else {
+    for (const problem of dateProblems(flagsByDate.get(date))) violations.push(`${who} ${problem}`);
+  }
 
   // Every way out that is not a binding or the global outbound. The fields
   // are not listed: what the rail does not read must be unset.
@@ -2076,12 +2099,28 @@ const services = config.services ?? [];
 // service of its name in config.capnp is refused above, and one that is
 // anything else is walked here as the Worker it is.
 const bundleWorkers = workersIn(config).filter((s) => !isDeepStrictEqual(s, noNetwork));
+// Each Worker with its tier, read once: reading it is what warns of a Worker
+// no bundle names.
+const walked = bundleWorkers.map((wsvc) => ({ wsvc, ...tierForWorker(wsvc.name, cluster, serviceToBundle, warnings) }));
+// What the pinned workerd turns on at each date a cluster-tier Worker is
+// written on, asked of it once for a date (Inv 1). A config with no such
+// Worker starts no workerd.
+const flagsByDate = new Map();
+try {
+  for (const { wsvc, tier } of walked) {
+    const date = wsvc.worker?.compatibilityDate;
+    if (tier === "hypervisor" || typeof date !== "string" || flagsByDate.has(date)) continue;
+    flagsByDate.set(date, await flagsAt(date));
+  }
+} catch (e) {
+  console.error(`lint-bundle-isolation: workerd ${WORKERD_VERSION} could not be asked what a compatibility date turns on: ${e.message}`);
+  process.exit(2);
+}
 let heldToNoNetwork = 0;
 let clusterBindingsRead = 0;
-for (const wsvc of bundleWorkers) {
-  const { tier, bundleName } = tierForWorker(wsvc.name, cluster, serviceToBundle, warnings);
+for (const { wsvc, tier, bundleName } of walked) {
   if (tier !== "hypervisor") heldToNoNetwork += 1;
-  checkInvariant1(wsvc, tier, services, noNetwork, defaultOutbound, unset, violations);
+  checkInvariant1(wsvc, tier, services, noNetwork, defaultOutbound, unset, flagsByDate, violations);
   checkInvariant2(wsvc, bundleName, credentialAllowList, violations);
   checkInvariant4(wsvc, tier, bundleName, cluster, services, bindings, violations);
   checkInvariant5(wsvc, tier, bundleName, cluster, services, serviceToBundle, bindings, violations);
@@ -2116,6 +2155,7 @@ console.log(`lint-bundle-isolation: clean ✓`);
 console.log(`  ${workerCount} workerd Worker(s) in config.capnp`);
 console.log(`  ${bundleCount} bundle(s) in src/generated/cluster.ts`);
 console.log(`  ${heldToNoNetwork} cluster-tier Worker(s) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and ${workerCount - heldToNoNetwork} hypervisor-tier Worker(s) exempt`);
+console.log(`  ${flagsByDate.size} compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1`);
 console.log(`  ${clusterBindingsRead} binding(s) of cluster-tier Worker(s), each of a kind an invariant reads, for Inv 17`);
 const inputCount = (cluster.inputs ?? []).length;
 console.log(`  ${inputCount} input(s) walked for tenancy resolution`);

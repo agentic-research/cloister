@@ -59,10 +59,15 @@ jobs:
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install capnp + libdbus dev headers
+      - name: Install capnp, libdbus dev headers and strace
         # `capnproto` — required by `task manifest` (compiles
         # cloister.capnp → src/generated/manifest.ts at build time,
         # per ADR-0004).
+        # `strace` — lint/test/workerd-network-calls.test.mjs runs workerd
+        # under it, to hold that a Worker with no network makes workerd dial
+        # nothing (ADR-0013). The test skips where strace cannot watch a
+        # child; the Lint step sets CLOISTER_STRACE_REQUIRED=1, so here it
+        # fails instead.
         # `libdbus-1-dev pkg-config` — required by `task rs:sign:host`
         # (a dep of `task test` → `task lint`). On Linux, the
         # `keyring` crate's `sync-secret-service` feature is activated
@@ -76,7 +81,7 @@ jobs:
         # Per ADR-0014 the keystore backend is intentionally
         # platform-native; the Linux build environment requirement is
         # accepted cost.
-        run: sudo apt-get update && sudo apt-get install -y capnproto libdbus-1-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y capnproto libdbus-1-dev pkg-config strace
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # Required by `task rs:cas:wasm` and `task rs:sign:host`, both
@@ -148,6 +153,10 @@ jobs:
         # renaming PR — the required check never reports under its expected
         # name, so that PR can never merge (hit for real in #197). Always
         # update branch protection FIRST, then the workflow, never the reverse.
+        env:
+          # A test that needs strace fails without it here, where it skips on
+          # a machine that has none (the install step above).
+          CLOISTER_STRACE_REQUIRED: "1"
         run: task lint
 
   install-image:
@@ -251,7 +260,7 @@ jobs:
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install capnp + libdbus dev headers
+      - name: Install capnp, libdbus dev headers and strace
         # See the lint job's matching step for the rationale. `task verify`
         # additionally runs `rs:sign:host-extras` (cargo test with the
         # nono closure) which also links against libdbus on Linux.
@@ -260,7 +269,7 @@ jobs:
         # `rs:host-runtime:llo`, whose `capnp-json` build script compiles a
         # schema that imports `/capnp/c++.capnp`. The `capnproto` package is
         # just the compiler; the standard includes ship in `libcapnp-dev`.
-        run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev libdbus-1-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev libdbus-1-dev pkg-config strace
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # See the lint job's matching step for the rustup-race rationale.
@@ -355,6 +364,9 @@ jobs:
         # `task verify` adds the substrate-equivalence harness (production
         # codec ↔ capnp CLI ↔ production codec) and the stub-companion
         # HTTP smoke. Per ADR-0005's amendment.
+        env:
+          # As in the lint job: `task verify` runs the same tests.
+          CLOISTER_STRACE_REQUIRED: "1"
         run: task verify
 
   # Every other test of lowering stops at the YAML. This job runs it: it lowers a

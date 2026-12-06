@@ -5,11 +5,16 @@
 // would; this starts the workerd this repository pins on one, and asks its
 // Workers over unix sockets.
 //
-// It also holds the one question three tests ask a running Worker: what its
-// global outbound did with a request, by `fetch()` and by a TCP `connect()`.
-// The answers are compared whole, so the question is written once.
+// It also holds the one question the tests ask a running Worker: what became
+// of each thing it asked for with no binding, by every way its global scope
+// gives it. The answers are compared whole, so the question is written once.
+//
+// And it can run workerd under strace, where there is one, so a test can say
+// that workerd dialled nothing: not the Worker's requests, and nothing of its
+// own.
 
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
@@ -17,12 +22,23 @@ import { createRequire } from "node:module";
 import { NO_NETWORK_BODY, NO_NETWORK_STATUS } from "../../cli/lib/cluster/workerd-no-network.mjs";
 
 /**
- * The workerd binary for this platform, and the compatibility date its package
- * exports: one the binary takes, and the one the tests' Workers are written
- * on. The binary takes later ones too, up to the date it names when it
- * refuses one.
+ * The workerd binary for this platform, its version, and the compatibility
+ * date its package exports: one the binary takes, and the one the tests'
+ * Workers are written on.
+ *
+ * The binary is built to take later ones too, up to a date it names when it
+ * refuses one. No test is written on those: workerd also refuses a date that
+ * is ahead of the clock, so whether it takes one of them depends on the day.
+ * The package's date is the day the package was built.
  */
-export const { default: WORKERD, compatibilityDate } = createRequire(import.meta.url)("workerd");
+export const { default: WORKERD, compatibilityDate, version: WORKERD_VERSION } = createRequire(import.meta.url)("workerd");
+
+/**
+ * A date before any compatibility flag's. A Worker dated so runs under the
+ * flags workerd turns on at every date and no other, which
+ * lint/test/workerd-flags.test.mjs holds.
+ */
+export const EARLY_DATE = "2020-01-01";
 
 /**
  * A directory for a run's sockets and files. /tmp, not os.tmpdir(): on macOS
@@ -63,27 +79,72 @@ export async function getJson(socketPath, path) {
   }
 }
 
+/** The system calls by which a process dials an address or sends to one. */
+const DIALS = "connect,sendto,sendmsg,sendmmsg";
+
+let untraceable;
+
+/**
+ * Why workerd's system calls cannot be watched on this machine, or null when
+ * they can. It takes Linux, and an strace that may trace a child.
+ *
+ * @returns {string | null}
+ */
+export function cannotTrace() {
+  if (untraceable !== undefined) return untraceable;
+  if (process.platform !== "linux") return (untraceable = `it takes Linux's strace, and this is ${process.platform}`);
+  const tried = spawnSync("strace", ["-qq", "-e", `trace=${DIALS}`, "-o", "/dev/null", process.execPath, "-e", "0"], { encoding: "utf8" });
+  if (tried.error) return (untraceable = `strace did not start (${tried.error.message})`);
+  if (tried.status !== 0) return (untraceable = `strace could not trace a child here: ${tried.stderr.trim()}`);
+  return (untraceable = null);
+}
+
 /**
  * Start workerd with `args`. Returns once every unix socket in `sockets`
  * answers a GET of `path`, with any status; throws, with what workerd wrote,
- * when it exits first or does not answer in 20 seconds.
+ * when it exits first or does not answer in 20 seconds. The error of the
+ * first has `exited` (how it exited) and `output` (what it wrote). An error
+ * without them is the binary not having run at all.
+ *
+ * With `trace`, workerd runs under strace, which writes to that file each
+ * system call by which workerd or a thread of it dials an address or sends
+ * to one (connect, sendto, sendmsg, sendmmsg), from its first instruction.
+ * The file is whole once `stopWorkerd` has returned. A workerd that dialled
+ * nothing leaves it empty: workerd reads and writes the sockets it accepts
+ * with none of those calls. `cannotTrace()` says whether this machine can.
  *
  * @param {string[]} args workerd's arguments: `serve`, the config, flags
  * @param {string[]} sockets the unix sockets the config (or a `--socket-addr`) has it listen on
- * @param {{path?: string, binary?: string}} [options] the path asked for, and the binary, when not the pinned one
- * @returns {Promise<{child: import("node:child_process").ChildProcess, exited: Promise<{code: number | null, signal: string | null}>, output: () => string}>}
+ * @param {{path?: string, binary?: string, trace?: string}} [options] the path asked for; the binary, when not the pinned one; the file strace writes to
+ * @returns {Promise<{child: import("node:child_process").ChildProcess, exited: Promise<{code: number | null, signal: string | null}>, output: () => string, signal: (name: string) => void}>}
  */
-export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD } = {}) {
-  const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD, trace } = {}) {
+  // Traced, workerd is strace's child, and the two get a process group of
+  // their own. A signal to the group reaches workerd itself; strace sees it
+  // exit, finishes the file and exits after it.
+  const child = trace
+    ? spawn("strace", ["-f", "-qq", "-e", `trace=${DIALS}`, "-e", "signal=none", "-o", trace, binary, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true })
+    : spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+  const signal = (name) => (trace ? process.kill(-child.pid, name) : child.kill(name));
   let output = "";
   child.stdout.on("data", (d) => (output += d));
   child.stderr.on("data", (d) => (output += d));
-  const exited = new Promise((done) => child.once("exit", (code, signal) => done({ code, signal })));
+  const exited = new Promise((done) => {
+    // "close", not "exit": Node may say a process has exited before it has
+    // handed over the last of what the process wrote, and a caller reads
+    // `output` for why workerd refused a config.
+    child.once("close", (code, signal) => done({ code, signal }));
+    // The program could not be run, and so no exit follows.
+    child.once("error", (error) => done({ unrun: error.message }));
+  });
   const deadline = Date.now() + 20_000;
   const pending = new Set(sockets);
   for (;;) {
-    const state = await Promise.race([exited, new Promise((done) => setTimeout(() => done(null), 50))]);
-    if (state) throw new Error(`workerd exited (${JSON.stringify(state)}) before it served:\n${output}`);
+    const state = await Promise.race([exited, new Promise((done) => setTimeout(() => done(null), 10))]);
+    if (state?.unrun) throw new Error(`${trace ? "strace" : binary} could not be run: ${state.unrun}`);
+    // The error says how workerd exited and what it wrote, for a caller that
+    // asks whether workerd takes a config at all.
+    if (state) throw Object.assign(new Error(`workerd exited (${JSON.stringify(state)}) before it served:\n${output}`), { exited: state, output });
     for (const socket of [...pending]) {
       if (!existsSync(socket)) continue;
       try {
@@ -93,9 +154,9 @@ export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD
         // Bound, not yet accepting: try again until the deadline.
       }
     }
-    if (pending.size === 0) return { child, exited, output: () => output };
+    if (pending.size === 0) return { child, exited, output: () => output, signal };
     if (Date.now() > deadline) {
-      child.kill("SIGKILL");
+      signal("SIGKILL");
       throw new Error(`workerd did not answer on ${[...pending].join(", ")} within 20s:\n${output}`);
     }
   }
@@ -103,7 +164,7 @@ export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD
 
 /** Stop a workerd that `startWorkerd` returned, and wait for it to exit. */
 export async function stopWorkerd(workerd) {
-  workerd.child.kill("SIGTERM");
+  workerd.signal("SIGTERM");
   await workerd.exited;
 }
 
@@ -121,7 +182,10 @@ export async function runToExit(args, { binary = WORKERD } = {}) {
   let output = "";
   child.stdout.on("data", (d) => (output += d));
   child.stderr.on("data", (d) => (output += d));
-  const exited = new Promise((done) => child.once("close", (code, signal) => done({ code, signal })));
+  const exited = new Promise((done, fail) => {
+    child.once("close", (code, signal) => done({ code, signal }));
+    child.once("error", (error) => fail(new Error(`${binary} could not be run: ${error.message}`)));
+  });
   let timer;
   const late = new Promise((done) => {
     timer = setTimeout(() => done(null), 20_000);
@@ -136,59 +200,213 @@ export async function runToExit(args, { binary = WORKERD } = {}) {
   return { ...state, output };
 }
 
-/** What a `target()` answers every request with. */
+/** What a `target()` answers a plain request with. */
 export const TARGET_BODY = "the target";
 
+// RFC 6455 §1.3: what a server appends to the client's key before it hashes it.
+const WEBSOCKET_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
+
+// The header by which a target knows its own request, in `drained()`.
+const DRAIN_HEADER = "x-target-drained";
+
 /**
- * An HTTP listener on a loopback port that counts the connections it accepts,
- * so a test can say that nothing dialled it.
+ * An HTTP listener on a loopback port that says what reached it, so a test
+ * can say that nothing did. It answers a request with TARGET_BODY, one that
+ * accepts an event stream with an open stream, and a WebSocket upgrade with
+ * the handshake: each way a Worker has of asking can be seen to succeed.
  *
- * @returns {Promise<{port: number, connections: () => number, close: () => void}>}
+ * What it says is of the moment it is asked. For "nothing arrived", ask once
+ * whatever could reach it has exited and `drained()` has resolved.
+ *
+ * @returns {Promise<{port: number, arrived: () => string[], silent: () => number, until: (line: string) => Promise<void>, drained: () => Promise<void>, close: () => void}>}
+ *   `arrived()` is each request as `<method> <path>`, in the order they
+ *   came. `silent()` counts the connections accepted that carried no request.
+ *   `until(line)` resolves once a request is `line`, and rejects after 5
+ *   seconds. `drained()` is for after every process that could reach the
+ *   target has exited: it resolves once every connection made to it has been
+ *   accepted, read to its end and closed, so nothing sent is still on its way.
  */
 export async function target() {
-  let connections = 0;
-  const server = createServer((_req, res) => res.end(TARGET_BODY));
-  server.on("connection", () => {
-    connections += 1;
+  // Each connection accepted and not yet closed, and whether a request came on it.
+  const open = new Map();
+  const arrived = [];
+  const waiting = new Set();
+  const drains = new Set();
+  let silent = 0;
+  const recheck = () => {
+    for (const check of [...waiting]) check();
+  };
+  /** Resolves once `reached()` is true, checked whenever something arrives or closes. Rejects, with `late()`, after 5 seconds. */
+  const once = (reached, late) =>
+    new Promise((done, fail) => {
+      const timer = setTimeout(() => {
+        waiting.delete(check);
+        fail(new Error(late()));
+      }, 5_000);
+      function check() {
+        if (!reached()) return;
+        waiting.delete(check);
+        clearTimeout(timer);
+        done();
+      }
+      waiting.add(check);
+      check();
+    });
+  /** Whether a request is the target's own, of a `drained()`: its connection is then none of what reached the target. */
+  const own = (req) => {
+    if (!drains.delete(req.headers[DRAIN_HEADER])) return false;
+    open.delete(req.socket);
+    return true;
+  };
+  const note = (req) => {
+    open.set(req.socket, true);
+    arrived.push(`${req.method} ${req.url}`);
+    recheck();
+  };
+  const server = createServer((req, res) => {
+    if (own(req)) return res.end();
+    note(req);
+    req.resume();
+    if ((req.headers.accept ?? "").includes("text/event-stream")) {
+      // Left open, as an event stream is. It closes when the asker does.
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write(": open\n\n");
+      return;
+    }
+    res.end(TARGET_BODY);
+  });
+  server.on("upgrade", (req, socket) => {
+    note(req);
+    socket.on("error", () => {});
+    // An upgraded socket is the listener's to read and to close: Node stops
+    // reading it, and leaves it half-open when the other end closes.
+    socket.on("end", () => socket.destroy());
+    socket.resume();
+    const accept = createHash("sha1").update(`${req.headers["sec-websocket-key"]}${WEBSOCKET_GUID}`).digest("base64");
+    socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+  });
+  server.on("connection", (socket) => {
+    open.set(socket, false);
+    socket.once("close", () => {
+      if (open.get(socket) === false) silent += 1;
+      open.delete(socket);
+      recheck();
+    });
   });
   await new Promise((done, fail) => {
     server.once("error", fail);
     server.listen(0, "127.0.0.1", done);
   });
-  return { port: server.address().port, connections: () => connections, close: () => server.close() };
+  const { port } = server.address();
+  const until = (line) =>
+    once(
+      () => arrived.includes(line),
+      () => `the target did not see "${line}" within 5s. It saw ${JSON.stringify(arrived)}`,
+    );
+  const drained = async () => {
+    // A request of the target's own. The kernel hands a listener its
+    // connections in the order they were made, so once this one is answered,
+    // every connection made before it has been accepted.
+    const id = randomUUID();
+    drains.add(id);
+    await new Promise((done, fail) => {
+      const req = request({ host: "127.0.0.1", port, path: "/", agent: false, headers: { [DRAIN_HEADER]: id, connection: "close" } }, (res) => {
+        res.resume();
+        res.once("end", done);
+      });
+      req.once("error", fail);
+      req.end();
+    });
+    // Each closes once it has been read to its end: whoever made it has exited.
+    await once(
+      () => open.size === 0,
+      () => `${open.size} connection(s) to the target were still open 5s after the last was accepted, so something that reaches it is still running`,
+    );
+  };
+  const close = () => {
+    server.close();
+    for (const socket of open.keys()) socket.destroy();
+  };
+  return { port, arrived: () => [...arrived], silent: () => silent + [...open.values()].filter((spoke) => !spoke).length, until, drained, close };
 }
 
 /**
- * The start of a Worker's module: `probeOutbound(host, port)`, which says
- * what the Worker's global outbound did with a request to host:port, by
- * `fetch()` and by a TCP `connect()`.
+ * The start of a Worker's module: `probeOutbound(host, port, tag)`, which
+ * asks for something at host:port by every way a Worker's global scope gives
+ * it with no binding, and says what became of each: `fetch()`, a TCP
+ * `connect()`, `new WebSocket()`, `new EventSource()`, and
+ * `navigator.sendBeacon()` where the Worker's compatibility date gives it a
+ * `navigator`. Each asks for a path of its own under /<tag>, the TCP
+ * connection by writing a request on it, so a `target()` says which arrived
+ * and from which probe.
+ *
+ * The beacon is sent first and cannot be awaited: sendBeacon() hands its
+ * request over and returns. What the probe says of it is only that it was
+ * taken. Where it went is for whoever is at the other end to say.
  */
 export const OUTBOUND_PROBE = `import { connect } from "cloudflare:sockets";
 
-async function probeOutbound(host, port) {
-  const out = { fetchIs: typeof fetch };
+async function probeOutbound(host, port, tag) {
+  const at = (scheme, way) => scheme + "://" + host + ":" + port + "/" + tag + "/" + way;
+  const out = {};
+  out.beacon = typeof navigator === "object" ? navigator.sendBeacon(at("http", "beacon"), "") : null;
   try {
-    const res = await fetch("http://" + host + ":" + port + "/");
-    out.status = res.status;
-    out.fetched = await res.text();
+    const res = await fetch(at("http", "fetch"));
+    out.fetch = [res.status, await res.text()];
   } catch (e) {
-    out.fetchThrew = true;
+    out.fetch = "threw";
   }
   try {
     const socket = connect({ hostname: host, port });
     await socket.opened;
-    out.connected = true;
+    await socket.writable.getWriter().write(new TextEncoder().encode("GET /" + tag + "/connect HTTP/1.1\\r\\nHost: " + host + "\\r\\nConnection: close\\r\\n\\r\\n"));
+    const { value } = await socket.readable.getReader().read();
+    out.connect = value ? "answered" : "closed";
     await socket.close();
   } catch (e) {
-    out.connectThrew = true;
+    out.connect = "threw";
   }
+  out.webSocket = await new Promise((done) => {
+    const ws = new WebSocket(at("ws", "web-socket"));
+    ws.addEventListener("open", () => {
+      done("opened");
+      ws.close();
+    });
+    ws.addEventListener("error", () => done("failed"));
+  });
+  out.eventSource = await new Promise((done) => {
+    const es = new EventSource(at("http", "event-source"));
+    es.onopen = () => {
+      done("opened");
+      es.close();
+    };
+    es.onerror = () => {
+      done("failed");
+      es.close();
+    };
+  });
   return out;
 }
 `;
 
-/** What `probeOutbound` answers when both ways out reach a `target()`. */
-export const REACHED = { fetchIs: "function", status: 200, fetched: TARGET_BODY, connected: true };
-/** What it answers when a `network` service refuses both. */
-export const REFUSED = { fetchIs: "function", fetchThrew: true, connectThrew: true };
-/** What it answers when the no-network Worker takes both. */
-export const HELD = { fetchIs: "function", status: NO_NETWORK_STATUS, fetched: NO_NETWORK_BODY, connectThrew: true };
+/** What `probeOutbound` answers when every way reaches a `target()`. */
+export const REACHED = { beacon: true, fetch: [200, TARGET_BODY], connect: "answered", webSocket: "opened", eventSource: "opened" };
+/** What it answers when a `network` service refuses every way. */
+export const REFUSED = { beacon: true, fetch: "threw", connect: "threw", webSocket: "failed", eventSource: "failed" };
+/** What it answers when the no-network Worker takes every way. */
+export const HELD = { beacon: true, fetch: [NO_NETWORK_STATUS, NO_NETWORK_BODY], connect: "threw", webSocket: "failed", eventSource: "failed" };
+
+/** The same answer from a Worker whose date gives it no `navigator`, and so no beacon to send. */
+export const beforeNavigator = (answer) => ({ ...answer, beacon: null });
+
+/**
+ * What a `target()` saw of a probe tagged `tag` that reached it, sorted: one
+ * request for each way.
+ *
+ * @param {string} tag
+ * @param {{navigator?: boolean}} [options] whether the Worker's date gives it a `navigator`
+ * @returns {string[]}
+ */
+export function arrivalsOf(tag, { navigator = true } = {}) {
+  return [`GET /${tag}/connect`, `GET /${tag}/event-source`, `GET /${tag}/fetch`, `GET /${tag}/web-socket`, ...(navigator ? [`POST /${tag}/beacon`] : [])].sort();
+}

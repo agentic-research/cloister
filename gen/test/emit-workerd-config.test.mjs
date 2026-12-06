@@ -45,7 +45,7 @@ import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-
 import { withConnectionBindings } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { evalWorkerdConfig, evalWorkerdValue } from "../../lint/lib/workerd-config.mjs";
-import { HELD, OUTBOUND_PROBE, TARGET_BODY, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../lint/lib/workerd-run.mjs";
+import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../lint/lib/workerd-run.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SCRIPT = join(HERE, "..", "emit-workerd-config.mjs");
@@ -571,13 +571,14 @@ const EDGE_MODULE = `export default {
 };
 `;
 
-// The hosted Worker answers with what its own global outbound did with a
-// request to the host and port it is asked about.
+// The hosted Worker answers with what became of each thing it asked of the
+// host and port it is asked about, with no binding. What it asks for is
+// under /tool there.
 const TOOL_MODULE = `${OUTBOUND_PROBE}
 export default {
   async fetch(request) {
     const { searchParams } = new URL(request.url);
-    return Response.json(await probeOutbound(searchParams.get("host"), Number(searchParams.get("port"))));
+    return Response.json(await probeOutbound(searchParams.get("host"), Number(searchParams.get("port")), "tool"));
   },
 };
 `;
@@ -781,6 +782,11 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
     assert.equal(rail.status, 0, `lint:bundle-isolation refused the declaration:\n${rail.stderr}`);
     // It read `tool` as a cluster-tier Worker, and the edge to it as one inside the host.
     assert.match(rail.stdout, /\n {2}1 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 1 hypervisor-tier Worker\(s\) exempt\n/);
+    // And its date as one that turns on only flags that have been read: the date this run's Workers are written on.
+    assert.ok(
+      rail.stdout.includes(`\n  1 compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1\n`),
+      rail.stdout,
+    );
     assert.match(rail.stdout, /\n {2}1 edge\(s\) inside "edge"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, and 1 socket\(s\), /);
 
     // The config this script writes, run as the declaration's args run it.
@@ -797,16 +803,21 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
     // address its placement gave. This is also the control for what follows:
     // the listener is there, and this workerd can reach it.
     assert.deepEqual(await get(socket, "/PEER"), { status: 200, body: TARGET_BODY });
-    assert.ok(listener.connections() > 0, "the listener counted no connection from the host's own Worker, so a count of none below says nothing");
 
     // The edge inside it. The host's Worker reaches `tool` through the
-    // binding written for the connection, and `tool` answers with what its
-    // own global outbound did with a request to that same listener: the
-    // no-network Worker answered its fetch(), its connect() failed, and
-    // nothing dialled the listener.
-    const before = listener.connections();
+    // binding written for the connection, and `tool` answers with what
+    // became of each thing it asked of that same listener with no binding:
+    // the no-network Worker answered them, and a TCP connect() failed.
     assert.deepEqual(await getJson(socket, `/TOOL?host=127.0.0.1&port=${listener.port}`), HELD);
-    assert.equal(listener.connections() - before, 0, "the listener accepted a connection while the hosted Worker's probe ran");
+
+    // Nothing of `tool`'s was dialled. The listener is read once workerd has
+    // exited and every connection made to it has closed: it saw the host's
+    // own Worker, and no connection that carried no request.
+    await stopWorkerd(workerd);
+    workerd = undefined;
+    await listener.drained();
+    assert.deepEqual(listener.arrived(), ["GET /PEER"]);
+    assert.equal(listener.silent(), 0);
   } finally {
     if (workerd) await stopWorkerd(workerd);
     listener.close();
