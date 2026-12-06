@@ -381,6 +381,7 @@ Not decided here:
 | §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that |
 | Rails: a Worker in a config joined to a bundle by host and name | built: `lint:bundle-isolation` holds the host link by the parser's rule, joins by host and name, and refuses a config whose Workers two hosts claim. Inv 18 holds each bundle of the config's host that names a Worker to a Worker service the config declares |
 | §4 strength of an edge inside a host, and its rail | built, as §4's amendment says: `insideHostHold` reads the strength from the declaration, for the graph and for the parser's `minStrength` check, and `lint:bundle-isolation` Inv 19 holds the config to it. No committed cluster has such an edge. Inv 19 holds the gateway's one socket to its declared port on the shipped tree |
+| §4 a cluster-tier Worker inside a host has no way out but its bindings | built: the emitter writes the no-network Worker into every config, and Inv 1 holds a cluster-tier Worker to it and to setting no compatibility flag ([ADR-0013](0013-slice-grant-enforcement.md), 2026-12-06 amendment). `gen/test/emit-workerd-config.test.mjs` takes one declaration of a host and a cluster-tier Worker inside it: the rail accepts it, the build writes its config, and the pinned workerd runs it. The host's binding reaches the Worker, and the Worker's `fetch()` and `connect()` reach nothing. Not read: the Worker's compatibility date, which that amendment lists as open |
 | §4 strength of an edge between two hosts, with a hosted Worker at one end | not built, because no such edge can be declared yet: the parser refuses a hosted Worker's connection out of its host (third row), and a connection from outside targets the host |
 | Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | built. `gen/test/emit-workerd-config.test.mjs` writes a host's config and its compose file from one declaration and requires what the graph says of both edges to be in them. `cli/test/cluster/graph.test.mjs` requires, on every rendered compose file, that a host runs the command it declares followed by one address per connection, where the graph says that edge is carried |
 | §5 `tenancy.host`, `tenancy.sharesHostWith` | not built |
@@ -407,3 +408,8 @@ What the built parts do not reach yet:
 - Nothing ties the image a host runs to the declaration its config was
   written from (§4's amendment). An edge inside a host is read for an image
   built from this declaration.
+- Nothing builds the code of a Worker a host runs for another bundle. The
+  build writes the modules wrangler bundles into one list, the host's own
+  Worker's, which the template marks
+  ([ADR-0017](0017-emit-workerd-config-generator.md), 2026-12-06 amendment).
+  A hosted Worker's modules are the files `config.capnp` names for it.

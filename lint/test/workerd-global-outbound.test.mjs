@@ -40,27 +40,17 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request } from "node:http";
-import { createRequire } from "node:module";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { NO_NETWORK_BODY, NO_NETWORK_SERVICE, NO_NETWORK_STATUS, noNetworkServiceLines } from "../../cli/lib/cluster/workerd-no-network.mjs";
+import { NO_NETWORK_SERVICE, noNetworkServiceLines } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { IMPLICIT_SERVICE } from "../lib/workerd-config.mjs";
-
-const require = createRequire(import.meta.url);
-/** The workerd binary for this platform, and the newest compatibility date it supports. */
-const { default: WORKERD, compatibilityDate } = require("workerd");
-
-/** A directory for the run's sockets. /tmp: a deeper one can outgrow sun_path. */
-const sandbox = () => realpathSync(mkdtempSync("/tmp/global-outbound-"));
+import { HELD, OUTBOUND_PROBE, REACHED, REFUSED, compatibilityDate, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../lib/workerd-run.mjs";
 
 // GET /?host=<h>&port=<n> answers with what this Worker's global outbound did
 // with a request to <h>:<n>, by fetch() and by a TCP connect(). With
 // &via=cache it answers with what the cache API did with that URL instead.
-const PROBE = `import { connect } from "cloudflare:sockets";
-
+const PROBE = `${OUTBOUND_PROBE}
 export default {
   async fetch(request) {
     const { searchParams } = new URL(request.url);
@@ -85,31 +75,11 @@ export default {
       await attempt("namedPut", async () => (await caches.open("named")).put(key, kept()));
       return Response.json(tried);
     }
-    const out = { fetchIs: typeof fetch };
-    try {
-      const res = await fetch("http://" + host + ":" + port + "/");
-      out.status = res.status;
-      out.fetched = await res.text();
-    } catch (e) {
-      out.fetchThrew = true;
-    }
-    try {
-      const socket = connect({ hostname: host, port });
-      await socket.opened;
-      out.connected = true;
-      await socket.close();
-    } catch (e) {
-      out.connectThrew = true;
-    }
-    return Response.json(out);
+    return Response.json(await probeOutbound(host, port));
   },
 };
 `;
 
-/** What the probe answers when both ways out reach the target, when a network service refuses both, and when the no-network Worker takes both. */
-const REACHED = { fetchIs: "function", status: 200, fetched: "the target", connected: true };
-const REFUSED = { fetchIs: "function", fetchThrew: true, connectThrew: true };
-const HELD = { fetchIs: "function", status: NO_NETWORK_STATUS, fetched: NO_NETWORK_BODY, connectThrew: true };
 /** What the probe answers about the cache API when the Worker's config names no service for it: workerd's own error, for every call. */
 const NO_CACHE_ERROR = "No Cache was configured";
 const NO_CACHE = { match: NO_CACHE_ERROR, put: NO_CACHE_ERROR, delete: NO_CACHE_ERROR, namedMatch: NO_CACHE_ERROR, namedPut: NO_CACHE_ERROR };
@@ -143,55 +113,6 @@ ${WORKERS.map((name) => `    ( name = "${name}", address = "unix:${join(dir, `${
 `;
 }
 
-/** GET `path` from the server on the unix socket `socketPath`, as JSON. */
-function getJson(socketPath, path) {
-  return new Promise((done, fail) => {
-    const req = request({ socketPath, path, method: "GET" }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (body += chunk));
-      res.on("end", () => {
-        try {
-          done(JSON.parse(body));
-        } catch (e) {
-          fail(new Error(`not JSON (status ${res.statusCode}): ${body}`, { cause: e }));
-        }
-      });
-    });
-    req.on("error", fail);
-    req.end();
-  });
-}
-
-/** Start workerd on `config`; return it once every socket in `sockets` answers `path`. */
-async function startWorkerd(config, sockets, path) {
-  const child = spawn(WORKERD, ["serve", config], { stdio: ["ignore", "pipe", "pipe"] });
-  let output = "";
-  child.stdout.on("data", (d) => (output += d));
-  child.stderr.on("data", (d) => (output += d));
-  const exited = new Promise((done) => child.once("exit", (code, signal) => done({ code, signal })));
-  const deadline = Date.now() + 20_000;
-  const pending = new Set(sockets);
-  for (;;) {
-    const state = await Promise.race([exited, new Promise((done) => setTimeout(() => done(null), 50))]);
-    if (state) throw new Error(`workerd exited (${JSON.stringify(state)}) before it served:\n${output}`);
-    for (const socket of [...pending]) {
-      if (!existsSync(socket)) continue;
-      try {
-        await getJson(socket, path);
-        pending.delete(socket);
-      } catch {
-        // Bound, not yet accepting: try again until the deadline.
-      }
-    }
-    if (pending.size === 0) return { child, exited };
-    if (Date.now() > deadline) {
-      child.kill("SIGKILL");
-      throw new Error(`workerd did not answer on ${[...pending].join(", ")} within 20s:\n${output}`);
-    }
-  }
-}
-
 /**
  * Run workerd with the service called "internet" allowing `internetAllow`,
  * and ask each Worker's probe about a listener on loopback.
@@ -205,37 +126,28 @@ async function startWorkerd(config, sockets, path) {
  *   listener accepted while it ran; under `cache`, the same for the cache API
  */
 async function probeAll(internetAllow, { host = "127.0.0.1", workers = WORKERS, cacheWorkers = [] } = {}) {
-  const dir = sandbox();
-  let connections = 0;
-  const target = createServer((_req, res) => res.end("the target"));
-  target.on("connection", () => { connections += 1; });
+  const dir = sandbox("global-outbound-");
+  const listener = await target();
   let workerd;
   try {
-    await new Promise((done, fail) => {
-      target.once("error", fail);
-      target.listen(0, "127.0.0.1", done);
-    });
-    const { port } = target.address();
+    const { port } = listener;
     writeFileSync(join(dir, "probe.js"), PROBE);
     writeFileSync(join(dir, "config.capnp"), configFor(dir, internetAllow));
     const socket = (name) => join(dir, `${name}.sock`);
     // Readiness is asked about the loopback address, whatever `host` is.
-    workerd = await startWorkerd(join(dir, "config.capnp"), WORKERS.map(socket), `/?host=127.0.0.1&port=${port}`);
+    workerd = await startWorkerd(["serve", join(dir, "config.capnp")], WORKERS.map(socket), { path: `/?host=127.0.0.1&port=${port}` });
     const out = {};
     const ask = async (name, via) => {
-      const before = connections;
+      const before = listener.connections();
       const answer = await getJson(socket(name), `/?host=${encodeURIComponent(host)}&port=${port}${via}`);
-      return { answer, connections: connections - before };
+      return { answer, connections: listener.connections() - before };
     };
     for (const name of workers) out[name] = await ask(name, "");
     for (const name of cacheWorkers) out[name].cache = await ask(name, "&via=cache");
     return out;
   } finally {
-    if (workerd) {
-      workerd.child.kill("SIGTERM");
-      await workerd.exited;
-    }
-    target.close();
+    if (workerd) await stopWorkerd(workerd);
+    listener.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }

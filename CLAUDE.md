@@ -47,7 +47,10 @@ top-level docs describe *what*.
   workerd path a connection's binding (`NOTME`, `MACHE_MCP`, …) is not
   written in `config.capnp`: `gen/emit-workerd-config.mjs` generates it from
   `cluster.toml` into `dist/config.capnp`, and the placement gives its
-  address on workerd's command line (ADR-0075 §14).
+  address on workerd's command line (ADR-0075 §14). The same script writes
+  the no-network Worker into every config (ADR-0013), and writes the built
+  modules into the one `modules` list the template marks with
+  `# @cloister:built-modules` (ADR-0017): a config has a list for each Worker.
 - **`docs/adr/`** — every architectural decision lives here. Add a new
   numbered ADR before changing the substrate. **Per-ADR design status is
   GENERATED — see [`docs/adr/INDEX.md`](docs/adr/INDEX.md)**, derived from
@@ -103,7 +106,7 @@ The `lint` is the inner-loop gate. Run it before every commit.
 
 | Inv | What | ADR |
 |---|---|---|
-| 1 | A cluster-tier Worker's `globalOutbound` is the no-network Worker (an unset one is workerd's `internet`), and it sets no field of workerd's `Worker` beyond its code, compatibility date and flags, bindings and `globalOutbound`: no `cacheApiOutbound`, `tails`, `moduleFallback`, `containerEngine` or `inherit`, no Durable Objects, and no field a later workerd adds | ADR-0013, amended 2026-12-05 |
+| 1 | A cluster-tier Worker's `globalOutbound` is the no-network Worker, which the emitter writes into every config (an unset one is workerd's `internet`), and it sets no field of workerd's `Worker` beyond its code, compatibility date, bindings and `globalOutbound`: no compatibility flag, no `cacheApiOutbound`, `tails`, `moduleFallback`, `containerEngine` or `inherit`, no Durable Objects, and no field a later workerd adds. The date is not read yet | ADR-0013, amended 2026-12-05 and 2026-12-06 |
 | 2 | Vault / credential bindings only on declared holdsCredential bundles | ADR-0013 |
 | 3 | Every bundle has a tier + non-empty hypervisorRationale if hypervisor | ADR-0011 |
 | 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |
@@ -118,7 +121,7 @@ The `lint` is the inner-loop gate. Run it before every commit.
 | 13 | Every external bundle declares an `executionMode` the host runtime implements (`microvm` \| `process`), and `process` — a bundle not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
 | 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
-| 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, written from cluster.toml into the config the image ships and declared by hand nowhere; every binding to an `external` or `network` service is named in cluster.toml (a connected env row, an input's `serviceBinding`, or `holdsCredential`); an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the image is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14 |
+| 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, written from cluster.toml into the config the image ships and declared by hand nowhere, and neither is the no-network Worker's service; every binding to an `external` or `network` service is named in cluster.toml (a connected env row, an input's `serviceBinding`, or `holdsCredential`); an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the image is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14 |
 | 17 | A cluster-tier Worker's bindings are `service` or `text` bindings, the kinds Inv 4 and Inv 16 read. Any other member of workerd's `Binding` is refused, with no list of them | ADR-0013, amended 2026-12-05 |
 | 18 | Every bundle of the config's host that names a Worker (the host's own, or a Worker inside its workerd) is a Worker service `config.capnp` declares | ADR-0089 §2, §3 |
 | 19 | An edge inside a host is held by its binding: `config.capnp` names a Worker the host runs for another bundle once, as its service (the bindings to it are generated from declared connections, and its name anywhere else is refused, with no list of the fields that designate a service); every socket serves the host's own Worker, at a port the host declares; and an edge inside a host whose config the rail does not read is refused | ADR-0089 §4, amended 2026-12-05 |

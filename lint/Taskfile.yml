@@ -220,20 +220,9 @@ tasks:
       - src/harness-shim/tsconfig.json
 
   lint:bundle-isolation:
-    desc: "Validate ADR-0013 substrate invariants on src/generated/cluster.ts + config.capnp (cloister-ac30e7 + cloister-cf519b) — globalOutbound scope, credential bindings, bundle tiers, orphan bindings. Reads cluster.ts via tsx (the canonical derived artifact per ADR-0025)."
+    desc: "Validate ADR-0013 substrate invariants on src/generated/cluster.ts + config.capnp (cloister-ac30e7 + cloister-cf519b) — globalOutbound scope, credential bindings, bundle tiers, orphan bindings. Reads cluster.ts via tsx (the canonical derived artifact per ADR-0025). No `sources:`: Inv 15 holds each file a rationale cites to the tree, so what this rail reads is every tracked file, beside the lockfile, the workerd package and a dozen modules of the CLI. A list of some of them had it report \"up to date\" after a change to one that was not listed."
     cmds:
       - "{{.NODE_TSX}} lint/bundle-isolation.mjs"
-    sources:
-      - src/generated/cluster.ts
-      - config.capnp
-      - lint/bundle-isolation.mjs
-      - lint/lib/workerd-config.mjs
-      - cli/lib/cluster/worker-connections.mjs
-      - cli/lib/cluster/workerd-bindings.mjs
-      - cli/lib/cluster/workerd-no-network.mjs
-      # The workerd whose schema the config is read against, and whose
-      # default global outbound Inv 1 reads from it.
-      - pnpm-lock.yaml
 
   lint:capability-scheme:
     desc: "ADR-0028 §6 lane discipline — fails if any [inputs.*].provides/requires value isn't cloister/<name>/v<n> shape (cloister-308ea4). Catches lane-1 URN / lane-2 WIMSE leakage into lane-3 slots. Reads cluster.ts via tsx."

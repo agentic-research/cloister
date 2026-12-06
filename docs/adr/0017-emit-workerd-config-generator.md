@@ -203,6 +203,10 @@ bundling step → removes the content-hash → removes the generator.
   extended. The script fails loud rather than mis-emitting in this
   case — `locateModulesArray` returns null and the script `exit 1`s
   with a drift message — so the failure mode is recoverable.
+  *(Corrected 2026-12-06: the script no longer takes the first
+  `modules` list it finds. It replaces the list the template marks,
+  and stops when the marker is missing, written twice, or outside
+  every `modules` list. See the amendment at the end.)*
 - The constraint chain (wrangler CLI → CF docs → workerd schema) is
   upstream-controlled. If a future workerd release relaxes the
   service-worker-only annotation on `wasmModule`, the generator
@@ -250,4 +254,59 @@ bundling step → removes the content-hash → removes the generator.
   only to keeping `emit-workerd-config.mjs` correct.
 - **The exact bracket-balanced parser implementation.** The
   contract is "find `modules = [ ... ]` robustly"; the parser
-  details can evolve.
+  details can evolve. *(Corrected 2026-12-06: the contract is "the
+  `modules` list the template marks". A config has one such list for
+  each Worker, and which one is the build's is not something its
+  place in the text says. See the amendment below.)*
+
+## Amendment 2026-12-06 — the built modules go into the list the template marks
+
+**What was wrong.** The script wrote the built modules into the first
+`modules = [ ... ]` list in the text. That was the gateway's while a config
+had one Worker. A config now has a list for each Worker: the no-network
+Worker has one of its own, written into every config
+([ADR-0013](0013-slice-grant-enforcement.md), 2026-12-06 amendment), and so
+does each Worker a host runs for another bundle
+([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
+
+The no-network Worker is written at the services marker, and in
+`config.capnp` the services come before the gateway's Worker. The script
+also wrote the generated entries first and looked for the list afterwards.
+So the first list it found was the no-network Worker's. It put the gateway's
+bundle and its wasm modules there, and left the gateway the baseline list
+with no wasm. This was found by running the script on this repository's
+config before the change that writes the no-network Worker was merged. The
+tests in the tree compared bindings, and would not have shown it.
+
+**Decision.** The template says which list is the build's. One line,
+`# @cloister:built-modules`, is written inside the `modules` list of the
+Worker wrangler builds, and the script replaces the list that holds it.
+
+- The script reads the template as code, comments and string literals, and
+  takes a `modules = [ ... ]` list only from code. A `modules = [` in a
+  comment or in a string is not one, and a marker line inside a string is
+  not a marker.
+- With no marker line, with two, or with one that is inside no `modules`
+  list, the script stops, says which, and writes nothing.
+- The generated entries (the connections' services and bindings, and the
+  no-network Worker) are written last. Every substitution before them finds
+  its place in the template's own text, so none reads or rewrites a
+  generated entry.
+
+**What holds it.** `gen/test/emit-workerd-config.test.mjs`:
+
+- a template with two Workers, the marked one second, with `modules = [`
+  also written in a comment and in a text binding: the marked Worker gets
+  the built modules, and the other keeps its own;
+- a template with no marker, with two, and with one outside every list:
+  each stops the script by name, and no `dist/config.capnp` is written;
+- this repository's `config.capnp`: the gateway's modules are the built
+  ones, and the no-network Worker's entry is the one the emitter writes,
+  unchanged;
+- a host's config, with the services before the Workers as `config.capnp`
+  has them, run on the pinned workerd.
+
+**Still open.** The build writes one Worker's modules. A Worker a host runs
+for another bundle embeds the files `config.capnp` names for it, and
+nothing builds those files or puts them beside the config. No such Worker
+ships yet.
