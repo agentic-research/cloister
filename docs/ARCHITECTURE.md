@@ -713,7 +713,9 @@ graph TB
 
 What `task image` produces:
 
-- the workerd binary, the Worker bundle and `config.capnp`
+- the workerd binary, the Worker bundle and `config.capnp`. The binary is the
+  one `pnpm-lock.yaml` resolves, which is the one the tests run
+  (`lint/test/image-workerd.test.mjs`)
 - no shell and no package manager
 - runs as uid 65532, not root
 - starts as `workerd serve --experimental /usr/share/cloister/dist/config.capnp`

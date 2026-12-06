@@ -77,6 +77,88 @@ The packaging and runtime decisions in this ADR remain in force; only the concep
 shape of "what cloister is" has been generalized. The bullet about routing unknown
 tools to rosary is obsolete — tool routing is now explicit per backend, not fall-through.
 
+## Amendment 2026-12-06 — one workerd: the tests', the tools' and the image's
+
+The Consequences above say the code path is the same locally and in
+production, and that tests run in real workerd. Until this amendment it was
+not the same workerd in each place, and nothing held the versions to each
+other.
+
+### What was there
+
+Three versions of workerd, each written in a different file:
+
+| Where it was written | Version | What ran it |
+|---|---|---|
+| `melange.yaml`, a `workerd-version` variable | 1.20250718.0 | The image. The recipe fetched that release's tarball from npm |
+| `package.json`, `workerd` | 1.20260511.1 | Every test that starts workerd on a config, `task serve:local`, `task smoke`, and every observation [ADR-0013](0013-slice-grant-enforcement.md)'s amendments record |
+| miniflare's own dependency, reached through `wrangler` and `@cloudflare/vitest-pool-workers` | 1.20260430.1 | The Worker's unit tests (`task test`) and `wrangler dev` |
+
+The recipe's comment said to bump its version "in lockstep" with
+`package.json`. No rail read either file, and the two were ten months
+apart. The image is not built in CI, so nothing that runs on a pull request
+ran the workerd the image was built with.
+
+Watched 2026-12-06 on 1.20250718.0, the release the recipe fetched. It serves
+the config today's build writes, and answers `/health` with 200. A Worker
+whose `globalOutbound` is the no-network Worker is held there as on the
+newer release: `fetch()` is answered by that Worker and `connect()` throws,
+for an address and for a hostname, and nothing is dialled. The newest
+compatibility date it takes is 2025-07-18. So the image was not broken, and
+ADR-0013's hold was not missing from it. Both were unobserved: had either
+been false, nothing in the gate would have said so.
+
+### Decision
+
+**One version, written once.** `pnpm-lock.yaml` resolves it, and everything
+that runs workerd runs that one.
+
+1. `melange.yaml` writes no workerd version. Its pipeline already runs
+   `pnpm install --frozen-lockfile`, which puts the binary for the build's
+   architecture in `node_modules` at the lockfile's version, checked against
+   the lockfile's integrity hash. The step that puts workerd in the image
+   installs that file, by the path the `workerd` package exports.
+2. `package.json` names `workerd`, `wrangler` and
+   `@cloudflare/vitest-pool-workers` exactly, at releases that agree.
+   miniflare depends on an exact workerd, and the two tools on an exact
+   miniflare, so the three move together. wrangler went from 4.87.0 to
+   4.91.0 and the vitest pool from 0.15.2 to 0.16.5: the releases whose
+   miniflare depends on workerd 1.20260511.1.
+
+### What holds it
+
+`lint/test/image-workerd.test.mjs`, on every gate:
+
+- `pnpm-lock.yaml` resolves one version of the `workerd` package. Before
+  this change it resolved two.
+- The step of the recipe that writes the image's entrypoint, which
+  `apko.yaml` names, is taken from the parsed recipe and run, with melange's
+  `targets.destdir` set to a directory of the test's. What it installs is
+  compared, byte for byte, with the binary the tests run. One step writes
+  that path. A step that installs another release fails the test, and so
+  does a second step that writes the path.
+
+### What this showed
+
+The unit tests now run the image's workerd, and one line of its log is new
+to them. Where a Worker calls an RPC method on a binding whose Worker has no
+such entrypoint, workerd 1.20260511.1 writes `Failed to get handler to
+worker`; 1.20260430.1 wrote nothing. The tests' `NOTME_JWT` and
+`NOTME_RECEIPTS` are fetch-only by design (`vitest.config.ts`), and the
+receipt emitter's probe reads the failed call as an absent signer, as it did
+before. On the workerd path neither binding is declared
+(`lint/binding-parity.mjs`), so the image does not write the line.
+
+### Still open
+
+- **The gate does not build the image.** The test runs the one step that
+  installs workerd. `melange build` and `apko build` (`task apk`,
+  `task image`) run on a machine that has them.
+- **`@cloudflare/vitest-pool-workers` has been renamed** to
+  `@cloudflare/vitest-plugin`, and npm marks the releases of the old name
+  deprecated, this one and the one before it. Moving to the new name is its
+  own change.
+
 ## Work items
 
 - [x] Wire `lsp_*` and lifecycle ops to ley-line-open via `LLO_MCP_URL` (ADR-0002)

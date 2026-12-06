@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — one workerd: the tests', the tools' and the image's (ADR-0001)
+
+- The image is built with the workerd `pnpm-lock.yaml` resolves.
+  `melange.yaml` wrote a version of its own (1.20250718.0) and fetched that
+  release, while every test that starts workerd ran 1.20260511.1. Its step
+  now installs the binary `pnpm install --frozen-lockfile` put in
+  `node_modules`, and the recipe writes no version. **An image built from
+  this tree runs workerd 1.20260511.1 where it ran 1.20250718.0.**
+- `workerd`, `wrangler` (4.87.0 to 4.91.0) and
+  `@cloudflare/vitest-pool-workers` (0.15.2 to 0.16.5) are named exactly, at
+  releases that share one workerd. The Worker's unit tests ran a third
+  version before (1.20260430.1), the one miniflare depended on.
+- `lint/test/image-workerd.test.mjs` holds both: the lockfile resolves one
+  workerd, and the recipe's step, taken from the parsed recipe and run,
+  installs the binary the tests run.
+- Watched on the release the image had: it serves the config today's build
+  writes, and the no-network Worker holds a Worker there as on the newer one.
+- Still open: the gate does not build the image, and
+  `@cloudflare/vitest-pool-workers` has been renamed upstream.
+
 ### 2026-12 — a Worker inside a host is held to no network in the config the build writes (ADR-0013, ADR-0017)
 
 - The emitter writes the no-network Worker into every `dist/config.capnp`,
