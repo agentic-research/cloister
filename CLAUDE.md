@@ -156,6 +156,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:dev-escape` | no committed `[inputs.*] from =` dev-escape (it wins over `ref`) | ADR-0026 |
 | `config:check` | no `.env.local` value silently shadowed by `.dev.vars` under `wrangler dev` | `cloister-21f273` |
 | `lint:upstream-pins` | ONE ley-line-open version across every hand-stated channel (input ref, Cargo deps, generator lock, and each vendored spec fixture) + one full-commit rev across the Cargo pins, which every Cargo.lock records | `cloister-9170d0` |
+| one workerd (`lint/test/image-workerd.test.mjs`) | `pnpm-lock.yaml` resolves one version of workerd, and the image is built with it: `melange.yaml` writes no version, and the test runs the recipe's step and compares what it installs with the binary the tests run. `workerd`, `wrangler` and the vitest pool are named exactly in `package.json` and move together | ADR-0001, amended 2026-12-06 |
 | `cluster:emit:check-drift` | `cluster.compose.yaml` matches the emitter — it is generated, committed, and `lint:tenant-docs` READS it | `cloister-cb735c` |
 | `lint:binding-parity` | a binding read in `src/` is declared on BOTH deployment paths (or carries a declared asymmetry) | `cloister-9aeb3f` |
 | `cluster:jsonschema:check-drift` + `cluster:toml:schema:check` | `schema/cluster.toml.schema.json` (the published cluster.toml schema) matches LLO schema-bridge's output for `cluster.capnp`, reshaped for TOML; the parser refuses any key it does not define | [`docs/reference/cluster-toml-schema.md`](docs/reference/cluster-toml-schema.md) |

@@ -9,9 +9,10 @@
 #   melange build melange.yaml --signing-key melange.rsa \
 #     --arch x86_64,aarch64 --out-dir ./packages
 #
-# The workerd binary is fetched from the @cloudflare/workerd-linux-* npm
-# tarballs because Wolfi doesn't ship a workerd APK. Pinned to match what
-# the source tree uses at build time.
+# The workerd binary is the one `pnpm install` put in node_modules for this
+# architecture, at the version pnpm-lock.yaml resolves: Wolfi doesn't ship a
+# workerd APK. No workerd version is written in this file, so the image runs
+# the workerd every test in this tree runs (ADR-0001, amended 2026-12-06).
 
 package:
   name: cloister
@@ -53,16 +54,11 @@ environment:
       # source + generated is gated in CI by .github/workflows/
       # generated-drift.yml.
 
-# Pin workerd to the version the cloister tree builds against. Bump in
-# lockstep with the @cloudflare/workerd-* dep in package.json.
 var-transforms:
   - from: ${{package.version}}
     match: .*
     replace: $0
     to: cloister-version
-
-vars:
-  workerd-version: "1.20250718.0"
 
 pipeline:
   # No git-checkout step — melange populates the workspace from the
@@ -129,20 +125,14 @@ pipeline:
           "${{targets.destdir}}/usr/share/cloister/dist/$(basename "$w")"
       done
 
-  - name: Fetch workerd binary for this arch
+  - name: Install the workerd pnpm resolved
     runs: |
-      ARCH=$(uname -m)
-      case "$ARCH" in
-        x86_64)  NPM_PKG="@cloudflare/workerd-linux-64" ;;
-        aarch64) NPM_PKG="@cloudflare/workerd-linux-arm64" ;;
-        *) echo "unsupported arch: $ARCH"; exit 1 ;;
-      esac
-      WORKERD_VER="${{vars.workerd-version}}"
-      npm pack --silent "${NPM_PKG}@${WORKERD_VER}"
-      # npm pack writes a tarball named after the scope/package.
-      TARBALL=$(ls cloudflare-workerd-linux-*.tgz | head -1)
-      tar -xzf "$TARBALL"
-      install -Dm755 package/bin/workerd \
+      # The workerd package exports the path of its binary for the platform
+      # node runs on: the @cloudflare/workerd-linux-* package that
+      # `pnpm install --frozen-lockfile` put in node_modules above, at the
+      # lockfile's version. lint/test/image-workerd.test.mjs runs this step
+      # and compares what it installs with the binary the tests run.
+      install -Dm755 "$(node -p 'require("workerd").default')" \
         "${{targets.destdir}}/usr/bin/workerd"
 
 test:

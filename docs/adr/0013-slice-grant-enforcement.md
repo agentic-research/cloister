@@ -25,6 +25,11 @@ still open", below, says which parts of that no rail checks yet.
 Five things about the workerd this repository pins (1.20260511.1). The
 first three were watched on it. (4) and (5) say which of theirs were, and
 the schema's own words are quoted where it has them.
+*(2026-12-06: that was the workerd `package.json` named. The image was
+built with another release, 1.20250718.0, until
+[ADR-0001](0001-workerd-mcp-gateway.md)'s amendment of that date made the
+repository resolve one. The hold was watched on the older release that day,
+and it held.)*
 
 1. **Every Worker has a global outbound.** The schema gives the field a
    default:

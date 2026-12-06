@@ -1,6 +1,13 @@
 packages:
   - .
 
+# One workerd (ADR-0001, amended 2026-12-06). miniflare depends on an exact
+# workerd, and wrangler and @cloudflare/vitest-pool-workers on an exact
+# miniflare, so package.json names all three exactly and they move together:
+# the releases of the two tools whose miniflare depends on the workerd
+# package.json names (`npm view wrangler@<version> dependencies.workerd`).
+# lint/test/image-workerd.test.mjs fails when the lockfile resolves two, and
+# melange.yaml installs the one it resolves into the image.
 allowBuilds:
   cbor-extract: true
   esbuild: true
@@ -26,7 +33,7 @@ overrides:
   "sharp@<0.35.5": ^0.35.5
   # NOT overridden, deliberately: zod GHSA-mrhx-c7xc-m3w5 (memory exhaustion
   # validating an attacker-supplied unbounded array). @cloudflare/vitest-pool-
-  # workers 0.15.2 depends on zod 3 (resolves 3.25.76, the last 3.x — the
+  # workers 0.16.5 depends on zod 3 (resolves 3.25.76, the last 3.x — the
   # advisory has no 3.x fix) and calls the zod-3 `z.ostring`; forcing ^4.6.6
   # onto it fails `vitest.config.ts` at load. Its zod validates only our own
   # test config (dev-only, no untrusted input), so this is a documented
