@@ -25,9 +25,18 @@
 // ExternalServer documents for exactly this. Nothing can listen on port 0, so
 // a connection no placement wired fails at the dial, and whatever shares the
 // gateway's loopback cannot answer it.
+//
+// One more service is written at the services marker, into every config: the
+// no-network Worker (workerd-no-network.mjs), which a cluster-tier Worker
+// names as its global outbound (ADR-0013). It is written whether or not a
+// Worker names it. The text is not parsed here, so which Workers a config has
+// is not known to this module, and a condition on them is one the emitter and
+// the rails could read differently. On the pinned workerd a Worker nothing
+// names costs about 1.5 MB of memory and no measurable start time.
 
 import { hostNameIn } from "./hosts.mjs";
 import { workerConnections } from "./worker-connections.mjs";
+import { NO_NETWORK_SERVICE, noNetworkServiceLines } from "./workerd-no-network.mjs";
 
 /** The address of an external service no placement has wired. */
 export const UNWIRED_ADDRESS = "127.0.0.1:0";
@@ -130,7 +139,8 @@ export function templateWorkers(template) {
 
 /**
  * `template` (config.capnp's text) with each connection marker replaced by
- * the services and bindings of the Workers of the config's host.
+ * the services and bindings of the Workers of the config's host, and with the
+ * no-network Worker written after the services.
  *
  * Throws, by name: when the services marker is not there exactly once; when a
  * Worker with connections has no bindings marker, or has two; when a marker
@@ -169,7 +179,10 @@ export function emitConnectionBindings(template, cluster) {
     }
   }
   const replacement = new Map();
-  replacement.set(services[0].index, rows.filter((r) => r.external).flatMap((r) => serviceLines(r, services[0].indent)));
+  replacement.set(services[0].index, [
+    ...rows.filter((r) => r.external).flatMap((r) => serviceLines(r, services[0].indent)),
+    ...noNetworkServiceLines(services[0].indent),
+  ]);
   for (const [worker, m] of byWorker) {
     replacement.set(m.index, rows.filter((r) => r.worker === worker).flatMap((r) => bindingLines(r, m.indent)));
   }
@@ -178,17 +191,30 @@ export function emitConnectionBindings(template, cluster) {
 
 /**
  * `config` (config.capnp evaluated to JSON) with the connections' external
- * services and bindings added, as `emitConnectionBindings` writes them: the
- * config the image runs, for a rail to read. Does not change `config`.
+ * services and bindings and the no-network Worker added, as
+ * `emitConnectionBindings` writes them: the config the image runs, for a rail
+ * to read. Does not change `config`.
+ *
+ * The no-network Worker is given evaluated, by the caller: what `capnp eval`
+ * prints for `noNetworkServiceValue()`. This module runs no capnp, and a copy
+ * of that written by hand here would be one more thing to hold equal.
  *
  * Throws when a connection's Worker, or the Worker a connection targets, is
- * not a Worker service in `config`, and when `config`'s Workers are claimed
- * in two hosts.
+ * not a Worker service in `config`, when `config`'s Workers are claimed in
+ * two hosts, and when `noNetwork` is not a service of the no-network Worker's
+ * name.
  *
  * @param {{services?: Array<object>}} config
  * @param {object} cluster a parsed cluster
+ * @param {{name: string, worker: object}} noNetwork the no-network Worker's service entry, evaluated
  */
-export function withConnectionBindings(config, cluster) {
+export function withConnectionBindings(config, cluster, noNetwork) {
+  if (noNetwork?.name !== NO_NETWORK_SERVICE || !noNetwork.worker) {
+    throw new Error(
+      `withConnectionBindings needs the no-network Worker's service entry, evaluated, and was given ${JSON.stringify(noNetwork?.name)}. ` +
+        `The emitter writes that entry into every config, so the config a rail reads has it too (ADR-0013)`,
+    );
+  }
   const rows = configConnections(cluster, (config.services ?? []).filter((s) => s.worker).map((s) => s.name));
   const isWorker = (name) => (config.services ?? []).some((s) => s.name === name && s.worker);
   for (const r of rows) {
@@ -211,5 +237,5 @@ export function withConnectionBindings(config, cluster) {
     return { ...s, worker: { ...s.worker, bindings: [...(s.worker.bindings ?? []), ...added] } };
   });
   const external = rows.filter((r) => r.external).map((r) => ({ name: r.name, external: { address: UNWIRED_ADDRESS, http: { style: "host" } } }));
-  return { ...config, services: [...services, ...external] };
+  return { ...config, services: [...services, ...external, noNetwork] };
 }

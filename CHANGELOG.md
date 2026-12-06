@@ -8,6 +8,47 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a Worker inside a host is held to no network in the config the build writes (ADR-0013, ADR-0017)
+
+- The emitter writes the no-network Worker into every `dist/config.capnp`,
+  at the services marker, whether or not a Worker names it. A cluster-tier
+  Worker writes `globalOutbound = "no-network"` and its config declares
+  nothing for that. Before, nothing wrote the entry, so a config that named
+  it had to declare it by hand and Inv 1 compared the two field for field.
+- `lint:bundle-isolation` Inv 16 (a) refuses a service named `no-network`
+  declared in `config.capnp`. workerd refuses a config with two services of
+  one name.
+- Inv 1 refuses a compatibility flag on a cluster-tier Worker. It let flags
+  pass before, on the reasoning that a flag only changes what a Worker's
+  APIs do. On the pinned workerd one flag had workerd look a name up as it
+  started, whatever the Worker's global outbound. A flag is admitted when
+  what it turns on has been read. The gateway's workerd is started with
+  `--experimental`, so workerd itself keeps no flag from a Worker there.
+- The build script wrote the modules wrangler bundles into the first
+  `modules` list in the text, after the generated entries were written.
+  With the no-network Worker written before the gateway's Worker, that
+  list was the no-network Worker's. The template now marks the list with
+  `# @cloister:built-modules`, the script replaces the list that holds the
+  marker, and it stops when the marker is missing, written twice or
+  outside every `modules` list. Generated entries are written last.
+- One test takes a declaration of a host that runs a cluster-tier Worker
+  for another bundle, has the rail accept it, has the build write its
+  config, and runs the pinned workerd on that config: the host's binding
+  reaches the Worker, and the Worker's `fetch()` and `connect()` reach
+  nothing. `lint/test/workerd-start.test.mjs` runs the workerd behaviour
+  the decisions rest on. The tests that run workerd share one harness,
+  `lint/lib/workerd-run.mjs`.
+- `task lint:bundle-isolation` no longer skips itself on a hand-kept list
+  of files: it reads every tracked file (Inv 15), and the list had it
+  report "up to date" after a change to a file that was not on it.
+  `task build:local` names the CLI's library whole for the same reason.
+- Still open: a cluster-tier Worker's compatibility date is not read.
+  workerd refuses a Worker without one, and a date turns flags on without
+  naming them. ADR-0013's 2026-12-06 amendment says what closes it.
+- No committed cluster has a cluster-tier Worker, so nothing this
+  repository ships is held differently. Every built config gains one
+  service.
+
 ### 2026-12 — an edge inside a host has a strength, and a rail holds the config to it (ADR-0089 §4)
 
 - `cloister cluster graph` reads an edge between two bundles of one host

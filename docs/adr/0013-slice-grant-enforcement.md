@@ -110,9 +110,10 @@ keeps it from reaching anything, not its code: whatever its module did, it
 has nowhere to send it.
 
 A cluster-tier Worker also sets no field of workerd's `Worker` beyond the
-ones a rail reads or that say what it runs: its code, its compatibility date
-and flags, its bindings and its `globalOutbound`. That leaves out the six
-fields of (4). It also leaves out the three that declare Durable Objects
+ones a rail reads or that say what it runs: its code, its compatibility
+date, its bindings and its `globalOutbound`. *(Corrected 2026-12-06: this
+said "its compatibility date and flags". A cluster-tier Worker sets no
+flag. See the 2026-12-06 amendment.)* That leaves out the six fields of (4). It also leaves out the three that declare Durable Objects
 and where they are stored: the Decision's "No disk bindings" row gives a
 tool bundle's Worker no storage, and no rail held that row. A field a later
 workerd adds is left out until someone has read what it does.
@@ -128,11 +129,15 @@ Each statement below that said otherwise is corrected in place, and marked.
 
 - **Inv 1** (`lint/bundle-isolation.mjs`) used to read a Worker with no
   `globalOutbound` as a Worker with no egress, and pass it. It now reads the
-  config with the schema's default written in, evaluates the no-network
-  entry, and requires a cluster-tier Worker's global outbound to equal that
-  entry field for field. A `network` service is refused whatever it allows,
-  as are an external server, another Worker, a disk and a name the config
-  does not declare.
+  config with the schema's default written in, and requires a cluster-tier
+  Worker's global outbound to be the no-network Worker. *(Corrected
+  2026-12-06: this said the rail "evaluates the no-network entry, and
+  requires a cluster-tier Worker's global outbound to equal that entry
+  field for field", which compared an entry a config declared by hand. The
+  emitter writes the entry now, and a config declares none. See the
+  2026-12-06 amendment.)* A `network` service is refused whatever it
+  allows, as are an external server, another Worker, a disk and a name the
+  config does not declare.
 - Inv 1 also evaluates a Worker that sets nothing, and refuses a cluster-tier
   Worker any field outside the ones named above that is not as that Worker
   has it. The rail holds no list of the fields it refuses, so a new one
@@ -180,17 +185,132 @@ things beside them are not read:
 
 - **A Worker's compatibility flags.** Inv 1 lets them pass. A flag changes
   what the Worker's APIs do; the services they reach are the ones the
-  fields above wire.
+  fields above wire. *(Decided 2026-12-06: a cluster-tier Worker sets none.
+  The second sentence was wrong: one flag has workerd reach for a name that
+  no field wires. See the 2026-12-06 amendment.)*
 - **What a `text` binding says.** Inv 16 reads it for an address and for
   nothing else, as the rail's header has always said.
 - **Nothing writes the no-network Worker into a config yet.** No
   cluster-tier Worker exists to name it. The emitter writes it with the
   first Worker a host is given
   ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
+  *(Built 2026-12-06: the emitter writes it into every config, whether or
+  not a Worker names it. See the 2026-12-06 amendment.)*
 
 The exemption of the hypervisor tier is unchanged. Its Workers are the ones
 [ADR-0011](0011-hypervisor-bundle-boundary.md) puts in charge of mediating
 trust, and Inv 3 holds each to a written rationale.
+
+## Amendment 2026-12-06 — the no-network Worker is written into every config, and a cluster-tier Worker sets no compatibility flag
+
+The 2026-12-05 amendment left three things open. This one decides two of
+them and adds one that stays open. They were decided while building the
+first config in which a host runs a Worker for another bundle
+([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
+
+### What workerd does
+
+Five more things about the pinned workerd (1.20260511.1), each watched on
+it. `lint/test/workerd-start.test.mjs` runs the first four on every gate,
+and (5) says why it does not run the fifth.
+
+1. **Two services of one name stop it.** It says `Config defines multiple
+   services named "no-network".` and exits.
+
+2. **An experimental flag stops it, unless it is started with
+   `--experimental`.** Without the option it says "The compatibility flag
+   unsafe_module is experimental and may break or be removed in a future
+   version of workerd. To use this flag, you must pass --experimental on
+   the command line." With the option, the Worker serves. The gateway is
+   started with it (its `args` in `cluster.toml`), and any host's `args`
+   may hold it (`insideHostHold`, `cli/lib/cluster/hosts.mjs`). So inside
+   the gateway workerd keeps no flag from a Worker.
+
+3. **A Worker with no compatibility date stops it.** It says `Worker must
+   specify compatibilityDate.` It also refuses a date later than the
+   binary knows, and names the newest one it takes. It serves a Worker
+   dated `2020-01-01`.
+
+4. **A date gives a Worker what a flag does, without naming it.** A Worker
+   dated `2020-01-01` has no `navigator` global. The same Worker with
+   `compatibilityFlags = ["global_navigator"]` has one, and so does a
+   Worker that sets no flag and is dated as the workerd package's export
+   says (`2026-05-11`).
+
+5. **A flag can have workerd reach out on its own.** A Worker whose one
+   module is JavaScript was given `compatibilityFlags = ["python_workers"]`.
+   Its global outbound was the no-network Worker, and the config's service
+   called "internet" allowed nothing. As it started, before any request,
+   workerd looked up `pyodide-capnp-bin.edgeworker.net`. The lookup failed
+   where this was run, and workerd exited on it. The flag is not one of
+   (2)'s: workerd was started without `--experimental`. No test runs this,
+   because it would have workerd ask a resolver for that name on every
+   run.
+
+### Decision
+
+**The emitter writes the no-network Worker into every config.**
+`emitConnectionBindings` (`cli/lib/cluster/workerd-bindings.mjs`) writes the
+entry at the services marker, after the connections' services, whether or
+not a Worker names it. The emitter does not parse `config.capnp`, because
+the image is built with no capnp compiler, so it cannot see which Workers
+name the entry. A condition would be one the emitter and the rails could
+read differently, and the entry would then be missing from a config whose
+Worker names it. On the pinned workerd a Worker nothing names cost about
+1.5 MB of resident memory, and no start time that could be measured.
+
+A cluster-tier Worker writes `globalOutbound = "no-network"`, and its config
+declares nothing for that. A service of the name declared by hand is
+refused. By (1) the config would not start with one.
+
+**A cluster-tier Worker sets no compatibility flag.** The 2026-12-05
+amendment let flags pass, reasoning that a flag changes what a Worker's
+APIs do and that the services those reach are wired by the Worker's fields.
+(5) is a flag for which that is false, and it was found without a search.
+What a flag reaches is known only by reading that flag. None has been read,
+so none is set. A flag is admitted the way a binding kind is added to
+Inv 17: when what it turns on has been read, and run where it opens
+something. By (2), workerd is no check on this inside the gateway.
+
+### What holds it
+
+- **Inv 16 (a)** refuses a service named `no-network` in `config.capnp`,
+  whatever it is, and says to remove it. The rails read the config with
+  the emitter's entry written in (`withConnectionBindings`, which is given
+  the entry as `capnp eval` prints it), so they read what the image runs.
+- **Inv 1** requires a cluster-tier Worker's global outbound to name that
+  service, with no entrypoint and no props. It no longer compares a
+  declared service to the entry, because no config declares one.
+- **Inv 1** refuses `compatibilityFlags` on a cluster-tier Worker as it
+  refuses every field it does not name. An empty list is refused too.
+- `gen/test/emit-workerd-config.test.mjs` takes one declaration of a host
+  that runs a cluster-tier Worker for another bundle. The rail accepts it,
+  the build writes its config, and the pinned workerd runs that config. A
+  request the host forwards over the generated binding reaches the Worker.
+  The Worker's `fetch()` is answered by the no-network Worker and its
+  `connect()` fails, and the listener both named accepts no connection.
+  The same run reaches that listener through one of the host's own
+  connections first, so the listener was there to be reached.
+- `lint/test/workerd-start.test.mjs` runs (1) to (4).
+
+### What is still open
+
+- **A Worker's compatibility date.** Inv 1 lets it through unread. By (3)
+  it cannot be refused as the flags are, and by (4) it does what a flag
+  does. So what (5) shows of one flag may be true of a date, and what each
+  date turns on has not been read. The hold is run at one date, the one
+  the workerd package exports, and at no other. Two rules were considered
+  and not written. Holding every cluster-tier Worker to the date the tests
+  run at would give each one workerd's new defaults on the day the pin
+  moves, which a compatibility date exists to prevent. Holding it to no
+  earlier than some date would be a number with no reading behind it.
+  What closes this is admitting a date as a flag is admitted: when each
+  flag it turns on has been read. Which flags those are can be had from
+  the binary. The pinned workerd tells a Worker the flags it runs under
+  (`Cloudflare.compatibilityFlags`): asked at the date the package
+  exports it named 83 of its 143 as on, and at `2020-01-01` one. What
+  each of them reaches has not been read.
+- **What a `text` binding says.** Unchanged from the 2026-12-05 amendment.
 
 ## Context
 

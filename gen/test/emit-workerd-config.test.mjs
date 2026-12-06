@@ -13,9 +13,17 @@
 // config the rails read (withConnectionBindings), so the text the image ships
 // and the model Inv 16 checks cannot disagree.
 //
+// And the built modules (ADR-0017): the script writes the wrangler bundle into
+// the `modules` list config.capnp marks, wherever that list is in the text,
+// and writes the generated entries after it has. One of those is the
+// no-network Worker (ADR-0013), which has a `modules` list of its own, and
+// which must reach the emitted config as it was written.
+//
 // And the graph (ADR-0089 §4): what `cloister cluster graph` says of a host's
 // edges, inside it and out of it, is held to what this script and the compose
-// emitter write for the same declaration.
+// emitter write for the same declaration. The last test then has
+// lint:bundle-isolation read that declaration, and runs the pinned workerd on
+// the config this script writes from it.
 //
 // Lives in a node:test directory for the same reason as
 // lint-bundle-isolation.test.mjs — vitest pool-workers can't spawn
@@ -24,8 +32,8 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync } from "node:fs";
+import { execFileSync, spawnSync } from "node:child_process";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, writeFileSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
@@ -33,21 +41,27 @@ import { parse as parseYaml } from "yaml";
 
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
 import { clusterGraph } from "../../cli/lib/cluster/graph.mjs";
-import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { withConnectionBindings } from "../../cli/lib/cluster/workerd-bindings.mjs";
-import { evalWorkerdConfig } from "../../lint/lib/workerd-config.mjs";
+import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../../cli/lib/cluster/workerd-no-network.mjs";
+import { evalWorkerdConfig, evalWorkerdValue } from "../../lint/lib/workerd-config.mjs";
+import { HELD, OUTBOUND_PROBE, TARGET_BODY, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../lint/lib/workerd-run.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const SCRIPT = join(HERE, "..", "emit-workerd-config.mjs");
 const REPO = join(HERE, "..", "..");
+const RAIL = join(REPO, "lint", "bundle-isolation.mjs");
+const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 // Minimal config.capnp template carrying every shape the script
-// touches: a modules array (one entry, just to satisfy the locator
-// + wasm check), a do-storage service with the disk path field.
+// touches: a modules array, marked as the one the build writes (one
+// entry, just to satisfy the wasm check), a do-storage service with
+// the disk path field.
 const STUB_TEMPLATE = `using Workerd = import "/workerd/workerd.capnp";
 
 const cloisterWorker :Workerd.Worker = (
   modules = [
+    # @cloister:built-modules
     ( name = "worker",
       esModule = embed "dist/index.js" ),
   ],
@@ -270,6 +284,108 @@ test("path locator ignores `path` tokens outside do-storage's disk block", () =>
   }
 });
 
+// ── The built modules (ADR-0017) ────────────────────────────────────────────
+
+/** `capnp eval` of `file`'s `config`, as the rails read it. */
+const evalConfig = (file) => evalWorkerdConfig(file, REPO);
+
+/**
+ * The no-network Worker's entry as `capnp eval` prints it. It is what
+ * lint:bundle-isolation gives the model, so the model here is the rail's.
+ */
+const NO_NETWORK = evalWorkerdValue(REPO, "Service", noNetworkServiceValue());
+
+/** The modules of the Worker service `name` in an evaluated config. */
+const modulesOf = (config, name) => config.services.find((s) => s.name === name).worker.modules;
+
+// Another Worker is written before the one wrangler builds, and the text
+// says `modules = [` in a comment and in a string before either. None of
+// those is the list the build writes: the marked one is.
+const OTHER_MODULE = "export default {};";
+const TWO_WORKER_TEMPLATE = `using Workerd = import "/workerd/workerd.capnp";
+
+# A comment may say modules = [ and is no list.
+const otherWorker :Workerd.Worker = (
+  modules = [
+    ( name = "other.js", esModule = ${JSON.stringify(OTHER_MODULE)} ),
+  ],
+  bindings = [
+    ( name = "NOTE", text = "modules = [ is text here" ),
+  ],
+);
+
+const cloisterWorker :Workerd.Worker = (
+  modules = [
+    # @cloister:built-modules
+    ( name = "worker",
+      esModule = embed "dist/index.js" ),
+  ],
+  bindings = [
+    # @cloister:connection-bindings cloister-worker
+  ],
+);
+
+const config :Workerd.Config = (
+  services = [
+    ( name = "other", worker = .otherWorker ),
+    ( name = "cloister-worker", worker = .cloisterWorker ),
+    # @cloister:connection-services
+    ( name = "do-storage",
+      disk = (
+        path = "/data/do",
+        writable = true,
+      ),
+    ),
+  ],
+);
+`;
+
+test("the built modules go into the list the template marks, wherever it is, and into no other", () => {
+  const { dir } = setupSandbox();
+  try {
+    writeFileSync(join(dir, "config.capnp"), TWO_WORKER_TEMPLATE);
+    runScript(dir);
+    const emitted = evalConfig(join(dir, "dist", "config.capnp"));
+    assert.deepEqual(modulesOf(emitted, "cloister-worker").map((m) => m.name), ["worker", "stub.wasm"]);
+    assert.equal(modulesOf(emitted, "cloister-worker")[0].esModule, readFileSync(join(dir, "dist", "index.js"), "utf8"));
+    assert.deepEqual(modulesOf(emitted, "other"), [{ name: "other.js", esModule: OTHER_MODULE }]);
+    // The no-network Worker's list is written after the build's, so it is as
+    // cli/lib/cluster/workerd-no-network.mjs wrote it, module and all.
+    assert.deepEqual(emitted.services.filter((s) => s.name === NO_NETWORK_SERVICE), [NO_NETWORK]);
+    assert.doesNotMatch(readFileSync(join(dir, "dist", "config.capnp"), "utf8"), /@cloister:/, "a marker survived into the emitted config");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a template that marks no modules list, two, or a line outside every one stops the script, naming it", () => {
+  const MARK = "    # @cloister:built-modules\n";
+  const unmarked = STUB_TEMPLATE.replace(MARK, "");
+  assert.notEqual(unmarked, STUB_TEMPLATE);
+  const cases = [
+    ["none", unmarked, /config\.capnp has 0 "# @cloister:built-modules" line\(s\), and needs one, inside the `modules = \[ \.\.\. \]` list of the Worker wrangler builds/],
+    ["two", TWO_WORKER_TEMPLATE.replace(`    ( name = "other.js"`, `${MARK}    ( name = "other.js"`), /config\.capnp has 2 "# @cloister:built-modules" line\(s\), and needs one/],
+    ["one, in a bindings list", unmarked.replace("  bindings = [\n", `  bindings = [\n${MARK}`), /config\.capnp line 9: "# @cloister:built-modules" is inside no `modules = \[ \.\.\. \]` list/],
+  ];
+  for (const [label, template, message] of cases) {
+    const { dir } = setupSandbox();
+    try {
+      writeFileSync(join(dir, "config.capnp"), template);
+      assert.throws(
+        () => runScript(dir),
+        (err) => {
+          assert.match(String(err.stderr ?? ""), message, label);
+          return true;
+        },
+        label,
+      );
+      assert.equal(existsSync(join(dir, "dist", "config.capnp")), false, `${label}: a config was written all the same`);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
 // ── Connection bindings (ADR-0075 §14) ──────────────────────────────────────
 
 test("each connection is written at the markers: an unwired external service and a binding", () => {
@@ -279,7 +395,7 @@ test("each connection is written at the markers: an unwired external service and
     const emitted = readFileSync(join(dir, "dist", "config.capnp"), "utf8");
     assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): bundle "gateway", connection "peer"\.\n\s*\( name = "PEER", external = \( address = "127\.0\.0\.1:0", http = \(\) \) \),/);
     assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): connection "peer"\.\n\s*\( name = "PEER", service = "PEER" \),/);
-    assert.doesNotMatch(emitted, /@cloister:connection-/, "a marker survived into the emitted config");
+    assert.doesNotMatch(emitted, /@cloister:/, "a marker survived into the emitted config");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -319,8 +435,8 @@ test("a refused connection stops the script with the rule's message", () => {
   }
 });
 
-/** `capnp eval` of `file`'s `config`, as the rails read it. */
-const evalConfig = (file) => evalWorkerdConfig(file, REPO);
+/** What the rails read: `file`'s config with what the emitter writes for `cluster` added. */
+const railModel = (file, cluster) => withConnectionBindings(evalConfig(file), cluster, NO_NETWORK);
 
 /** Services by name, each Worker's bindings by name, modules left out: what a binding check reads. */
 function bindingView(config) {
@@ -349,13 +465,20 @@ for (const [label, clusterToml] of [
       runScript(dir);
       const cluster = await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8"));
       const emitted = evalConfig(join(dir, "dist", "config.capnp"));
-      const model = withConnectionBindings(evalConfig(join(dir, "config.capnp")), cluster);
+      const model = railModel(join(dir, "config.capnp"), cluster);
       // Every name the cluster binds is there, so the comparison is not empty.
       const worker = emitted.services.find((x) => x.name === "cloister");
       for (const row of cluster.bundles.find((b) => b.workerdServiceName === "cloister").kind.external.env) {
         assert.ok(worker.worker.bindings.some((b) => b.name === row.name), `no binding ${row.name} in the emitted config`);
       }
       assert.deepEqual(bindingView(emitted), bindingView(model));
+      // That view leaves modules out, because the build writes the gateway's.
+      // It writes no other Worker's. config.capnp declares its services
+      // before its Worker, so the no-network Worker's list is the first in
+      // the emitted text: it is there once, as the entry the rails are
+      // given, and the gateway's list is the one that holds the build.
+      assert.deepEqual(emitted.services.filter((s) => s.name === NO_NETWORK_SERVICE), [NO_NETWORK]);
+      assert.deepEqual(worker.worker.modules.map((m) => m.name), ["worker", "stub.wasm"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -376,33 +499,25 @@ for (const [label, clusterToml] of [
 // A config that names the Worker by hand somewhere else is not this script's
 // to refuse (it does not parse the text). lint:bundle-isolation Inv 19
 // refuses it, on the config evaluated with these same bindings, and the last
-// assertion here holds that model to the text for a Worker inside a host.
+// assertion of the first test holds that model to the text for a Worker
+// inside a host.
+//
+// The second test is the same declaration, read by that rail and then run.
+// The graph calls the edge inside the host a capability because the target's
+// Worker is named only by the binding, and (ADR-0013) because a cluster-tier
+// Worker has no way out of its own but the bindings a rail reads. The first
+// half is text, held above. The second half is what workerd does, so the
+// test runs it: the hosted Worker asks for a listener that is there, by
+// `fetch()` and by `connect()`, and reaches nothing.
 
-// The host's own Worker comes first: this script writes the built modules
-// into the first `modules` list.
+// `tool` is cluster-tier, so it names the no-network Worker as its global
+// outbound and declares no service for it: this script writes that service.
+// Its module is its own, written here; `edge`'s is the build's.
+//
+// The services come before the Workers, as in this repository's
+// config.capnp. So in the emitted text the no-network Worker's `modules`
+// list is the first, and `edge`'s, the marked one, is the second.
 const HOST_TEMPLATE = `using Workerd = import "/workerd/workerd.capnp";
-
-const edgeWorker :Workerd.Worker = (
-  modules = [
-    ( name = "worker",
-      esModule = embed "dist/index.js" ),
-  ],
-  compatibilityDate = "2026-01-01",
-  bindings = [
-    # @cloister:connection-bindings edge
-  ],
-);
-
-const toolWorker :Workerd.Worker = (
-  modules = [
-    ( name = "worker",
-      esModule = embed "dist/index.js" ),
-  ],
-  compatibilityDate = "2026-01-01",
-  bindings = [
-    # @cloister:connection-bindings tool
-  ],
-);
 
 const config :Workerd.Config = (
   services = [
@@ -420,9 +535,60 @@ const config :Workerd.Config = (
     ( name = "http", address = "*:8080", http = (), service = "edge" ),
   ],
 );
+
+const edgeWorker :Workerd.Worker = (
+  modules = [
+    # @cloister:built-modules
+    ( name = "worker",
+      esModule = embed "dist/index.js" ),
+  ],
+  compatibilityDate = "${compatibilityDate}",
+  bindings = [
+    # @cloister:connection-bindings edge
+  ],
+);
+
+const toolWorker :Workerd.Worker = (
+  modules = [
+    ( name = "worker",
+      esModule = embed "dist/tool.js" ),
+  ],
+  compatibilityDate = "${compatibilityDate}",
+  bindings = [
+    # @cloister:connection-bindings tool
+  ],
+  globalOutbound = "${NO_NETWORK_SERVICE}",
+);
 `;
 
-const HOST_ARGS = ["serve", "/etc/workerd/config.capnp"];
+// The host's Worker hands a request to the binding its path names.
+const EDGE_MODULE = `export default {
+  async fetch(request, env) {
+    const name = new URL(request.url).pathname.slice(1);
+    if (!(name in env)) return new Response("no binding " + name, { status: 404 });
+    return env[name].fetch(request);
+  },
+};
+`;
+
+// The hosted Worker answers with what its own global outbound did with a
+// request to the host and port it is asked about.
+const TOOL_MODULE = `${OUTBOUND_PROBE}
+export default {
+  async fetch(request) {
+    const { searchParams } = new URL(request.url);
+    return Response.json(await probeOutbound(searchParams.get("host"), Number(searchParams.get("port"))));
+  },
+};
+`;
+
+const HOST_CONFIG = "/etc/workerd/config.capnp";
+const HOST_ARGS = ["serve", HOST_CONFIG];
+// Inv 13 has every external bundle say how the host runtime runs it. Neither
+// of these is a microVM guest here (they are placed in compose), and a
+// bundle that is not names what ends that.
+const NOT_A_GUEST = `executionMode = "process"
+executionModeRationale = "A test's bundle, placed in compose. A host runs as a guest when the router does (ADR-0080)."`;
 
 // `edge` runs workerd and its own Worker. `tool` is a Worker inside it.
 // `peer` is a container beside it.
@@ -440,6 +606,7 @@ workerdServiceName = "edge"
 
 [bundles.external]
 args = ${JSON.stringify(HOST_ARGS)}
+${NOT_A_GUEST}
 image = "edge:test"
 
 [[bundles.external.env]]
@@ -478,6 +645,7 @@ name = "peer"
 tier = "cluster"
 
 [bundles.external]
+${NOT_A_GUEST}
 image = "peer:test"
 
 [[bundles.ports]]
@@ -520,11 +688,26 @@ function pathsOf(value, text, path = "") {
   return [];
 }
 
+/**
+ * A directory holding the host's declaration, its config as written, and what
+ * a build leaves in dist/: the host's bundle, a wasm module beside it (the
+ * smallest valid one, which workerd compiles), and the hosted Worker's module.
+ */
+function hostSandbox() {
+  const dir = sandbox("emit-host-");
+  writeFileSync(join(dir, "config.capnp"), HOST_TEMPLATE);
+  writeFileSync(join(dir, "cluster.toml"), HOST_CLUSTER);
+  mkdirSync(join(dir, "dist"));
+  writeFileSync(join(dir, "dist", "index.js"), EDGE_MODULE);
+  writeFileSync(join(dir, "dist", "empty.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+  writeFileSync(join(dir, "dist", "tool.js"), TOOL_MODULE);
+  mkdirSync(join(dir, "do"));
+  return dir;
+}
+
 test("the graph's edges of a host are what the emitters write: a binding inside it, an address out of it", async () => {
-  const { dir } = setupSandbox();
+  const dir = hostSandbox();
   try {
-    writeFileSync(join(dir, "config.capnp"), HOST_TEMPLATE);
-    writeFileSync(join(dir, "cluster.toml"), HOST_CLUSTER);
     runScript(dir);
     const cluster = await parseTomlToCluster(HOST_CLUSTER);
     const emitted = evalConfig(join(dir, "dist", "config.capnp"));
@@ -566,8 +749,67 @@ test("the graph's edges of a host are what the emitters write: a binding inside 
     assert.deepEqual(compose.services.peer.networks, ["edge-edge-peer"]);
 
     // The config the rails read is this text, for a Worker inside a host too.
-    assert.deepEqual(bindingView(emitted), bindingView(withConnectionBindings(evalConfig(join(dir, "config.capnp")), cluster)));
+    const declared = evalConfig(join(dir, "config.capnp"));
+    assert.deepEqual(bindingView(emitted), bindingView(withConnectionBindings(declared, cluster, NO_NETWORK)));
+    // The build wrote the host's own modules and left the hosted Worker's as
+    // config.capnp has them. The no-network Worker it names is there, once.
+    assert.deepEqual(modulesOf(emitted, "edge").map((m) => m.name), ["worker", "empty.wasm"]);
+    assert.deepEqual(modulesOf(emitted, "tool"), modulesOf(declared, "tool"));
+    assert.deepEqual(emitted.services[at("tool")].worker.globalOutbound, NO_NETWORK.worker.globalOutbound);
+    assert.deepEqual(emitted.services.filter((s) => s.name === NO_NETWORK_SERVICE), [NO_NETWORK]);
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("one declaration of a host and a Worker inside it: the rail accepts it, and workerd runs what is written from it with that Worker held", { timeout: 120_000 }, async () => {
+  const dir = hostSandbox();
+  const listener = await target();
+  let workerd;
+  try {
+    // lint:bundle-isolation, on the declaration and on config.capnp as
+    // written. It is run as `task lint` runs it, in a tree of its own.
+    const clusterTs = join(dir, "src", "generated", "cluster.ts");
+    mkdirSync(join(dir, "src", "generated"), { recursive: true });
+    writeFileSync(clusterTs, renderClusterTs(await parseTomlToCluster(HOST_CLUSTER)));
+    symlinkSync(join(REPO, "node_modules"), join(dir, "node_modules"));
+    const rail = spawnSync(process.execPath, ["--import", TSX_LOADER, RAIL], {
+      cwd: dir,
+      env: { ...process.env, PWD: dir, CLUSTER_TS: clusterTs },
+      encoding: "utf8",
+    });
+    assert.equal(rail.status, 0, `lint:bundle-isolation refused the declaration:\n${rail.stderr}`);
+    // It read `tool` as a cluster-tier Worker, and the edge to it as one inside the host.
+    assert.match(rail.stdout, /\n {2}1 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 1 hypervisor-tier Worker\(s\) exempt\n/);
+    assert.match(rail.stdout, /\n {2}1 edge\(s\) inside "edge"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, and 1 socket\(s\), /);
+
+    // The config this script writes, run as the declaration's args run it.
+    // Two things are the run's and not the image's: the socket is moved to a
+    // unix socket, so the run takes no port, and PEER is given an address, as
+    // compose gives it one (the test above), here the listener's.
+    runScript(dir, { CLOISTER_DO_PATH: join(dir, "do") });
+    const config = join(dir, "dist", "config.capnp");
+    const socket = join(dir, "edge.sock");
+    const args = [...HOST_ARGS.map((arg) => (arg === HOST_CONFIG ? config : arg)), `--socket-addr=http=unix:${socket}`, `--external-addr=PEER=127.0.0.1:${listener.port}`];
+    workerd = await startWorkerd(args, [socket]);
+
+    // The edge out of the host. The host's Worker reaches the peer at the
+    // address its placement gave. This is also the control for what follows:
+    // the listener is there, and this workerd can reach it.
+    assert.deepEqual(await get(socket, "/PEER"), { status: 200, body: TARGET_BODY });
+    assert.ok(listener.connections() > 0, "the listener counted no connection from the host's own Worker, so a count of none below says nothing");
+
+    // The edge inside it. The host's Worker reaches `tool` through the
+    // binding written for the connection, and `tool` answers with what its
+    // own global outbound did with a request to that same listener: the
+    // no-network Worker answered its fetch(), its connect() failed, and
+    // nothing dialled the listener.
+    const before = listener.connections();
+    assert.deepEqual(await getJson(socket, `/TOOL?host=127.0.0.1&port=${listener.port}`), HELD);
+    assert.equal(listener.connections() - before, 0, "the listener accepted a connection while the hosted Worker's probe ran");
+  } finally {
+    if (workerd) await stopWorkerd(workerd);
+    listener.close();
     rmSync(dir, { recursive: true, force: true });
   }
 });

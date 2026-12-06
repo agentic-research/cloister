@@ -61,6 +61,12 @@ const config :Workerd.Config = (
     # into dist/config.capnp, the config the image ships. A connection to a
     # bundle that is a Worker here binds that Worker, and has no service of
     # its own. Do not declare one here: Inv 16 (a) refuses it.
+    #
+    # One more service is written at the marker, into every config: the
+    # no-network Worker, named "no-network" (ADR-0013,
+    # cli/lib/cluster/workerd-no-network.mjs). A cluster-tier Worker this
+    # workerd runs names it as its `globalOutbound`, and declares nothing.
+    # Do not declare it here either: Inv 16 (a) refuses that too.
     # @cloister:connection-services
 
     # The LLO daemon (ADR-0002), a host process and not a bundle: the llo
@@ -100,7 +106,14 @@ const cloisterWorker :Workerd.Worker = (
   compatibilityDate = "2025-01-01",
   compatibilityFlags = ["nodejs_compat"],
 
+  # The built modules. gen/emit-workerd-config.mjs replaces the list that
+  # holds the marker below, in dist/config.capnp, with the module wrangler
+  # bundles from src/ and each wasm module it imports (ADR-0017). A config
+  # holds one `modules` list for each Worker, and the marker is what says
+  # this one is the build's. The entry written here is the one the rails
+  # evaluate this file with.
   modules = [
+    # @cloister:built-modules
     ( name = "worker",
       esModule = embed "dist/index.js",
     ),

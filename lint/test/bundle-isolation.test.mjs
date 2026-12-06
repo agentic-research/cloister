@@ -336,10 +336,11 @@ ${workerBlocks}
 `;
 }
 
-// The one global outbound Inv 1 lets a cluster-tier Worker have: the
-// no-network Worker, as cli/lib/cluster/workerd-no-network.mjs writes it. A
-// fixture about another invariant gives its cluster-tier Workers this one, as
-// a real config would.
+// The one global outbound Inv 1 lets a cluster-tier Worker have is the
+// no-network Worker, which the emitter writes into every config: a fixture's
+// cluster-tier Worker names it (NO_NETWORK.name), and the fixture declares no
+// service for it. This is the entry written by hand into config.capnp, which
+// Inv 16 (a) refuses.
 const NO_NETWORK = { name: NO_NETWORK_SERVICE, capnp: noNetworkServiceLines("    ").join("\n") };
 
 // The no-network Worker's entry with `from` replaced by `to`: a service of its
@@ -511,7 +512,7 @@ test("Inv 1 — cluster-tier worker with internet-bound globalOutbound is reject
     assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
     assert.match(r.stderr, /Inv 1/);
     assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) wires globalOutbound to network service "internet", which allows "public"/);
-    assert.match(r.stderr, /set globalOutbound = "no-network", and declare that service as cli\/lib\/cluster\/workerd-no-network\.mjs writes it/);
+    assert.match(r.stderr, /set globalOutbound = "no-network", the service the emitter writes into every config \(cli\/lib\/cluster\/workerd-no-network\.mjs\)/);
   } finally {
     scenario.cleanup();
   }
@@ -611,8 +612,10 @@ test("Inv 1 — a network service that allows nothing is refused: workerd looks 
   }
 });
 
-test("Inv 1 — a cluster-tier worker whose globalOutbound is the no-network Worker passes", () => {
-  const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name }, [NO_NETWORK]);
+test("Inv 1 — a cluster-tier worker whose globalOutbound is the no-network Worker passes, and its config declares no service for it", () => {
+  // The emitter writes the no-network Worker into every config, and the rail
+  // reads config.capnp with it written in.
+  const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name }, []);
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 0, `expected clean lint, got status=${r.status}\nstderr:${r.stderr}\nstdout:${r.stdout}`);
@@ -625,35 +628,26 @@ test("Inv 1 — a cluster-tier worker whose globalOutbound is the no-network Wor
   }
 });
 
-test("Inv 1 — naming the no-network Worker without declaring it is refused", () => {
-  const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name }, []);
-  try {
-    const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
-    assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) names "no-network" as its globalOutbound, and the config declares no service of that name/);
-  } finally {
-    scenario.cleanup();
-  }
-});
-
-test("Inv 1 — a service called no-network that is not the entry is refused, by what differs", () => {
+test("Inv 16 (a) — a service named no-network in config.capnp is refused, whatever it is: the emitter writes it", () => {
+  const refusal = `config.capnp declares a service named "no-network". The emitter writes the no-network Worker under that name into every config (cli/lib/cluster/workerd-no-network.mjs), so this one would be a second service of the name (Inv 16 (a), ADR-0013)`;
   const cases = [
+    // The entry itself, copied in. Nothing else is wrong with this config.
+    ["the entry itself", NO_NETWORK, "1"],
     // Another kind of service under the name.
-    [{ name: NO_NETWORK.name, network: { allow: [] } }, "its network, worker is not what"],
-    // The Worker, answering something else.
-    [alteredNoNetwork("status: 403", "status: 200"), "its worker.modules is not what"],
-    // The Worker, given a binding.
-    [alteredNoNetwork(`globalOutbound = "no-network",`, `globalOutbound = "no-network", bindings = [ ( name = "X", text = "y" ) ],`), "its worker.bindings is not what"],
-    // The Worker, with a global outbound of its own.
-    [alteredNoNetwork(`globalOutbound = "no-network",`, `globalOutbound = "elsewhere",`), "its worker.globalOutbound is not what"],
+    ["a network service", { name: NO_NETWORK.name, network: { allow: [] } }, "1"],
+    // A Worker that answers something else, one given a binding, and one with
+    // a global outbound of its own. Each is also walked as the Worker it is.
+    ["a Worker that answers 200", alteredNoNetwork("status: 403", "status: 200")],
+    ["a Worker with a binding", alteredNoNetwork(`globalOutbound = "no-network",`, `globalOutbound = "no-network", bindings = [ ( name = "X", text = "y" ) ],`)],
+    ["a Worker sent elsewhere", alteredNoNetwork(`globalOutbound = "no-network",`, `globalOutbound = "elsewhere",`)],
   ];
-  for (const [service, expected] of cases) {
+  for (const [what, service, count] of cases) {
     const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name }, [service]);
     try {
       const r = runLint(scenario.workDir, scenario.clusterTsPath);
-      assert.equal(r.status, 1, `${expected}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
-      assert.match(r.stderr, /Worker "tool-x" \(tier=cluster\) names "no-network" as its globalOutbound, and the config's service of that name is not the no-network Worker/);
-      assert.ok(r.stderr.includes(expected), `expected ${JSON.stringify(expected)} in:\n${r.stderr}`);
+      assert.equal(r.status, 1, `${what}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+      assert.ok(r.stderr.includes(refusal), `${what}:\n${r.stderr}`);
+      if (count) assert.equal(VIOLATIONS.exec(r.stderr)?.[1], count, `${what}:\n${r.stderr}`);
     } finally {
       scenario.cleanup();
     }
@@ -661,7 +655,7 @@ test("Inv 1 — a service called no-network that is not the entry is refused, by
 });
 
 test("Inv 1 — the no-network Worker named with an entrypoint is refused", () => {
-  const scenario = inv1Scenario({ globalOutbound: { name: NO_NETWORK.name, entrypoint: "Other" } }, [NO_NETWORK]);
+  const scenario = inv1Scenario({ globalOutbound: { name: NO_NETWORK.name, entrypoint: "Other" } }, []);
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
@@ -696,11 +690,16 @@ const UNREAD_WORKER_FIELDS = [
   ["containerEngine", { fields: [`containerEngine = ( localDocker = ( socketPath = "/var/run/docker.sock" ) )`] }],
   // Another Worker's code and configuration, its bindings included.
   ["inherit", { source: `inherit = "cloister"` }],
+  // A flag turns an API on, changes one, or has workerd do something of its
+  // own, and none has been read for what it reaches (ADR-0013, 2026-12-06).
+  // A list written empty is a field set, as `tails` is.
+  ["compatibilityFlags", { fields: [`compatibilityFlags = ["nodejs_compat"]`] }],
+  ["compatibilityFlags", { fields: [`compatibilityFlags = []`] }],
 ];
 
 test("Inv 1 — a cluster-tier worker that sets a field the rail does not read is refused, by the field's name", () => {
   for (const [field, worker] of UNREAD_WORKER_FIELDS) {
-    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, ...worker }, [NO_NETWORK]);
+    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, ...worker }, []);
     try {
       const r = runLint(scenario.workDir, scenario.clusterTsPath);
       assert.equal(r.status, 1, `${field}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
@@ -715,18 +714,18 @@ test("Inv 1 — a cluster-tier worker that sets a field the rail does not read i
 });
 
 test("Inv 1 and Inv 17 — a cluster-tier worker may set every field, and bind each kind, the rail reads", () => {
-  // Its code either way the schema takes it, its compatibility flags, a text
-  // binding, and a service binding cluster.toml names.
+  // Its code either way the schema takes it, its compatibility date (every
+  // fixture Worker sets one), a text binding, and a service binding
+  // cluster.toml names.
   const read = {
     name: "tool-x",
     globalOutbound: NO_NETWORK.name,
     bindings: [{ name: "NOTE", text: "a note" }, { name: "HELPER", service: "helper" }],
-    fields: [`compatibilityFlags = ["nodejs_compat"]`],
   };
   for (const worker of [read, { ...read, source: `serviceWorkerScript = embed "dist/index.js"` }]) {
     const r = lintScenario({
       cluster: { bundles: [{ name: "tool-x", tier: "cluster", workerdServiceName: "tool-x", holdsCredential: ["HELPER"] }] },
-      config: { workers: [worker], services: [NO_NETWORK, { name: "helper", external: true }] },
+      config: { workers: [worker], services: [{ name: "helper", external: true }] },
     });
     assert.equal(r.status, 0, `expected clean lint, got status=${r.status}\nstderr:${r.stderr}\nstdout:${r.stdout}`);
     assert.match(r.stdout, /1 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads/);
@@ -777,7 +776,7 @@ const UNREAD_BINDING_KINDS = [
 
 test("Inv 17 — a cluster-tier worker's binding of a kind no invariant reads is refused, by its kind", () => {
   for (const [kind, capnp] of UNREAD_BINDING_KINDS) {
-    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, bindings: [{ name: "OTHER", capnp }] }, [NO_NETWORK]);
+    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, bindings: [{ name: "OTHER", capnp }] }, []);
     try {
       const r = runLint(scenario.workDir, scenario.clusterTsPath);
       assert.equal(r.status, 1, `${kind}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
@@ -1033,7 +1032,6 @@ test("Inv 4 — cluster-tier worker whose service binding is an env row bound to
         { name: "tool-z", bindings, globalOutbound: NO_NETWORK.name },
         { name: "other", bindings: [], globalOutbound: NO_NETWORK.name },
       ],
-      services: [NO_NETWORK],
     }),
   });
   const without = scenarioFor([], [{ name: "OTHER_BINDING", service: "other" }]);
@@ -1074,7 +1072,7 @@ test("Inv 4 — cluster-tier worker with external-server-backed binding passes (
         bindings: [{ name: "MACHE_MCP", service: "mache-mcp" }],
         globalOutbound: NO_NETWORK.name,
       }],
-      services: [{ name: "mache-mcp", external: true }, NO_NETWORK],
+      services: [{ name: "mache-mcp", external: true }],
     }),
   });
   try {
@@ -3122,7 +3120,7 @@ test("Inv 18 — a Worker a bundle names in this workerd is one config.capnp dec
   const cluster = { bundles: [GATEWAY, HOSTED_TOOL] };
 
   // Both declared: each is held, and counted.
-  const held = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }, TOOL_WORKER], services: [NO_NETWORK] } });
+  const held = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }, TOOL_WORKER] } });
   assert.equal(held.status, 0, held.stderr);
   assert.match(held.stdout, /2 bundle\(s\) name a Worker in "cloister-router"'s workerd, each one config\.capnp declares, for Inv 18/);
 
@@ -3133,7 +3131,7 @@ test("Inv 18 — a Worker a bundle names in this workerd is one config.capnp dec
   assert.equal(hosted.stderr.match(VIOLATIONS)?.[1], "1", hosted.stderr);
 
   // The host's own Worker, when the config declares only a Worker it hosts.
-  const own = lintScenario({ cluster, config: { workers: [TOOL_WORKER], services: [NO_NETWORK] } });
+  const own = lintScenario({ cluster, config: { workers: [TOOL_WORKER] } });
   assert.equal(own.status, 1, own.stderr);
   assert.match(own.stderr, /bundle "cloister-router" names "cloister" as its own Worker, and config\.capnp declares no Worker service of that name \(Inv 18, ADR-0089 §3\)/);
   assert.equal(own.stderr.match(VIOLATIONS)?.[1], "1", own.stderr);
@@ -3238,7 +3236,6 @@ test("the remedy for an orphan binding names the table the bundle's kind keeps i
     cluster: { bundles: [GATEWAY, HOSTED_TOOL] },
     config: {
       workers: [{ name: "cloister", bindings: [] }, { ...TOOL_WORKER, bindings: [{ name: "PEER", service: "cloister" }] }],
-      services: [NO_NETWORK],
     },
   });
   assert.equal(hosted.status, 1, hosted.stderr);
@@ -3249,7 +3246,6 @@ test("the remedy for an orphan binding names the table the bundle's kind keeps i
     cluster: { bundles: [{ ...GATEWAY, tier: "cluster" }, { ...HOSTED_TOOL }] },
     config: {
       workers: [{ name: "cloister", bindings: [{ name: "PEER", service: "tool" }], globalOutbound: NO_NETWORK.name }, TOOL_WORKER],
-      services: [NO_NETWORK],
     },
   });
   assert.equal(host.status, 1, host.stderr);
@@ -3269,7 +3265,6 @@ const HTTP_SOCKET = { name: "http", address: "*:8787", service: "cloister" };
 /** A config of the gateway's Worker and the Worker it hosts, "tool". */
 const hostingConfig = ({ gateway = {}, sockets = [HTTP_SOCKET] } = {}) => ({
   workers: [{ name: "cloister", bindings: [], ...gateway }, TOOL_WORKER],
-  services: [NO_NETWORK],
   sockets,
 });
 const INV19 = "(Inv 19, ADR-0089 §4)";
@@ -3347,10 +3342,10 @@ test("Inv 19 (a) — the host's own Worker may be named: it is what the sockets 
 test("Inv 19 (a) — two services of a hosted Worker's name are refused: a binding would not say which", () => {
   const r = lintScenario({
     cluster: { bundles: [LISTENING, HOSTED_TOOL] },
-    config: { ...hostingConfig(), services: [NO_NETWORK, { name: "tool", external: true }] },
+    config: { ...hostingConfig(), services: [{ name: "tool", external: true }] },
   });
   assert.equal(r.status, 1, r.stdout);
-  assert.ok(r.stderr.includes(`config.capnp declares 2 services named "tool", the Worker of bundle "tool" (services[1].name, services[3].name). A binding to that name would not say which ${INV19}`), r.stderr);
+  assert.ok(r.stderr.includes(`config.capnp declares 2 services named "tool", the Worker of bundle "tool" (services[1].name, services[2].name). A binding to that name would not say which ${INV19}`), r.stderr);
 });
 
 test("Inv 19 (b) — every socket serves the host's own Worker", () => {
@@ -3420,7 +3415,7 @@ test("Inv 19 (b) — a socket listens at a port the host declares, read from the
 test("Inv 19 — with no bundle naming a Worker of config.capnp, there is no host to hold a socket to, and it says so", () => {
   const r = lintScenario({
     cluster: { bundles: [{ name: "mache", tier: "cluster" }] },
-    config: { workers: [], services: [NO_NETWORK], sockets: [{ name: "http", address: "*:8787", service: NO_NETWORK_SERVICE }] },
+    config: { workers: [], sockets: [{ name: "http", address: "*:8787", service: NO_NETWORK_SERVICE }] },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /0 edges inside a host, and no socket held to one, for Inv 19: no bundle names a Worker of config\.capnp/);

@@ -79,16 +79,19 @@ tasks:
       # any wrangler.toml binding misconfig at build time.
       - pnpm exec wrangler deploy --dry-run --outdir dist
       - node gen/emit-workerd-config.mjs
-    # The emitted config is config.capnp with the gateway's connections from
-    # cluster.toml written in (ADR-0075 §14), so both are inputs, as are the
-    # emitter and the modules that write the connections.
+    # The emitted config is config.capnp with entries generated from
+    # cluster.toml written in (ADR-0075 §14, ADR-0013), so both are inputs, as
+    # are the emitter and every module it imports. Those are the cluster
+    # parser and what it reads, which is much of the CLI's library, so the
+    # library is named whole. A list of its modules was stale each time one
+    # of them gained an import.
     sources:
       - src/**/*.ts
       - config.capnp
       - cluster.toml
       - gen/emit-workerd-config.mjs
-      - cli/lib/cluster/worker-connections.mjs
-      - cli/lib/cluster/workerd-bindings.mjs
+      - cli/lib/**/*.mjs
+      - schema/cluster.toml.schema.json
     generates:
       - dist/index.js
       - dist/config.capnp

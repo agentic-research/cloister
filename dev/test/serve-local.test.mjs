@@ -15,28 +15,19 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer, request } from "node:http";
-import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { HOST_ADDRESSES, serveArgs, workerdBinary } from "../serve-local.mjs";
 import { evalWorkerdConfig } from "../../lint/lib/workerd-config.mjs";
+import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const EMITTER = join(ROOT, "gen/emit-workerd-config.mjs");
-/** The newest compatibility date the workerd binary supports, as its package exports it. */
-const { compatibilityDate } = createRequire(import.meta.url)("workerd");
-
-/**
- * A directory for the run's sockets. /tmp, not os.tmpdir(): on macOS the
- * latter is deep enough to eat half of sun_path's 104 bytes. Its real path,
- * because /tmp is a symlink there (cli/lib/cluster/up.mjs, makeChannelDir).
- */
-const sandbox = (prefix) => realpathSync(mkdtempSync(`/tmp/${prefix}`));
 
 /**
  * What wrangler leaves in dist/ for the emitter to read: the Worker's module,
@@ -117,6 +108,7 @@ function template() {
 const gatewayWorker :Workerd.Worker = (
   compatibilityDate = "${compatibilityDate}",
   modules = [
+    # @cloister:built-modules
     ( name = "worker", esModule = embed "dist/index.js" ),
   ],
   bindings = [
@@ -208,46 +200,6 @@ async function serve(at, body) {
   return server;
 }
 
-/** GET `path` from the server on the unix socket `socketPath`. */
-function get(socketPath, path) {
-  return new Promise((done, fail) => {
-    const req = request({ socketPath, path, method: "GET" }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (chunk) => (body += chunk));
-      res.on("end", () => done({ status: res.statusCode, body }));
-    });
-    req.on("error", fail);
-    req.end();
-  });
-}
-
-/** Start workerd; return it once it answers on `socketPath`, or throw with what it wrote. */
-async function startWorkerd(binary, args, socketPath) {
-  const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
-  let output = "";
-  child.stdout.on("data", (d) => (output += d));
-  child.stderr.on("data", (d) => (output += d));
-  const exited = new Promise((done) => child.once("exit", (code, signal) => done({ code, signal })));
-  const deadline = Date.now() + 20_000;
-  for (;;) {
-    const state = await Promise.race([exited, new Promise((done) => setTimeout(() => done(null), 50))]);
-    if (state) throw new Error(`workerd exited (${JSON.stringify(state)}) before it served:\n${output}`);
-    if (existsSync(socketPath)) {
-      try {
-        await get(socketPath, "/");
-        return { child, exited, output: () => output };
-      } catch {
-        // Bound, not yet accepting: try again until the deadline.
-      }
-    }
-    if (Date.now() > deadline) {
-      child.kill("SIGKILL");
-      throw new Error(`workerd did not answer on ${socketPath} within 20s:\n${output}`);
-    }
-  }
-}
-
 test("workerd, serving the emitted config, reaches each peer at the address its flag gives, and no peer without one", { timeout: 60_000 }, async () => {
   const binary = workerdBinary();
   const dir = sandbox("serve-local-");
@@ -269,7 +221,7 @@ test("workerd, serving the emitted config, reaches each peer at the address its 
     // `task serve:local -- --external-addr=…` moves one peer for a run.
     const addresses = { SOCK: `unix:${join(dir, "peer.sock")}`, TCP: `unix:${join(dir, "nothing-here.sock")}` };
     const args = serveArgs(config, addresses, [`--external-addr=TCP=127.0.0.1:${tcp.address().port}`, `--socket-addr=http=unix:${gateway}`]);
-    workerd = await startWorkerd(binary, args, gateway);
+    workerd = await startWorkerd(args, [gateway], { binary });
 
     assert.deepEqual(await get(gateway, "/SOCK"), { status: 200, body: "over a unix socket" });
     assert.deepEqual(await get(gateway, "/TCP"), { status: 200, body: "over loopback" }, "workerd did not take the last flag for TCP");
@@ -278,10 +230,7 @@ test("workerd, serving the emitted config, reaches each peer at the address its 
     assert.equal(unwired.status, 502, `UNWIRED answered: ${unwired.body}`);
     assert.match(unwired.body, /^threw: /);
   } finally {
-    if (workerd) {
-      workerd.child.kill("SIGTERM");
-      await workerd.exited;
-    }
+    if (workerd) await stopWorkerd(workerd);
     for (const s of servers) s.close();
     rmSync(dir, { recursive: true, force: true });
   }
@@ -298,7 +247,7 @@ test("a flag naming a service the config does not define stops workerd before it
     const config = emit(dir);
     const gateway = join(dir, "gateway.sock");
     await assert.rejects(
-      startWorkerd(binary, serveArgs(config, { SOCK: "127.0.0.1:1", NOPE: "127.0.0.1:1" }, [`--socket-addr=http=unix:${gateway}`]), gateway),
+      startWorkerd(serveArgs(config, { SOCK: "127.0.0.1:1", NOPE: "127.0.0.1:1" }, [`--socket-addr=http=unix:${gateway}`]), [gateway], { binary }),
       /workerd exited \(\{"code":1,"signal":null\}\) before it served:[\s\S]*did not define any external service named "NOPE"/,
     );
   } finally {

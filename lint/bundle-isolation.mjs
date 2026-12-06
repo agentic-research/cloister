@@ -26,8 +26,10 @@
 //           written in (lint/lib/workerd-config.mjs). One target carries
 //           no network: the no-network Worker, the service entry that
 //           cli/lib/cluster/workerd-no-network.mjs writes, which answers
-//           every request itself. The rail evaluates that entry and
-//           requires the target to equal it. Any other target is refused
+//           every request itself. The emitter writes that entry into
+//           every config, and the rail reads the config with it written
+//           in (Inv 16 (a) refuses one config.capnp declares), so a Worker
+//           names it and declares nothing. Any other target is refused
 //           by what it is: a `network` service, whatever it allows,
 //           because workerd looks a hostname up before it applies the
 //           allow list; an `external` server (math-friend ADR-0018
@@ -44,7 +46,12 @@
 //           that day). The rail does not list them. A cluster-tier Worker
 //           sets the fields CLUSTER_WORKER_FIELDS names, and any other
 //           must be as capnp prints it for a Worker that sets nothing, so
-//           a field a later workerd adds is refused when set.
+//           a field a later workerd adds is refused when set. Its
+//           compatibility flags are among the others: a flag turns an API
+//           on, changes one, or has workerd do something of its own, and
+//           none has been read for what it reaches. Its compatibility date
+//           is let through unread, which ADR-0013's 2026-12-06 amendment
+//           lists as open.
 //           tier=hypervisor is exempt.
 //
 //   Inv 2 — Vault / credential bindings only on declared tenants.
@@ -532,42 +539,42 @@ function globalOutboundOf(workerSvc) {
 
 // Where the one global outbound that carries no network is written.
 const NO_NETWORK_SOURCE = "cli/lib/cluster/workerd-no-network.mjs";
-const NO_NETWORK_REMEDY = `set globalOutbound = "${NO_NETWORK_SERVICE}", and declare that service as ${NO_NETWORK_SOURCE} writes it`;
-
-// The fields in which `actual` is not `expected`, as paths: a service's
-// members, and a Worker's fields under "worker.".
-function differingFields(actual, expected) {
-  const differing = (a, b) => [...new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])]
-    .filter((key) => !isDeepStrictEqual(a?.[key], b?.[key]))
-    .sort();
-  return differing(actual, expected).flatMap((key) =>
-    key === "worker" && actual?.worker && expected?.worker
-      ? differing(actual.worker, expected.worker).map((field) => `worker.${field}`)
-      : [key]);
-}
+const NO_NETWORK_REMEDY = `set globalOutbound = "${NO_NETWORK_SERVICE}", the service the emitter writes into every config (${NO_NETWORK_SOURCE})`;
 
 // The fields of workerd's Worker a cluster-tier Worker may set: what it runs
-// (its code, its compatibility date and flags), what it is bound to (Inv 2, 4,
-// 16 and 17 read its bindings), and where what it requests without a binding
-// goes (held below). The flags are not read: a flag changes what the Worker's
-// APIs do, and the services they reach are wired by the fields held here.
+// (its code and its compatibility date), what it is bound to (Inv 2, 4, 16 and
+// 17 read its bindings), and where what it requests without a binding goes
+// (held below).
 //
-// The Durable Object fields are not among them. ADR-0013's Decision gives a
-// tool bundle's Worker no storage ("No SQLite. No DO."), and nothing held
-// that until this list did.
+// Its compatibility flags are not among them. A flag turns an API on, changes
+// what one does, or has workerd do something of its own: with `python_workers`
+// set, the pinned workerd looked a name up as it started, whatever the
+// Worker's global outbound (ADR-0013, 2026-12-06 amendment). What a flag
+// reaches is known only by reading the flag. None has been read, so none is
+// set. One is let through here when what it turns on has been read, and run
+// where it opens something, the way a binding kind is added to Inv 17.
+//
+// The date is let through unread, and that is open (the same amendment, "What
+// is still open"). workerd refuses a Worker without one, so it cannot be held
+// to none, and a date turns on every flag whose date it has reached. The
+// Workers the tests run are written on the date the workerd package exports.
+//
+// The Durable Object fields are not among them either. ADR-0013's Decision
+// gives a tool bundle's Worker no storage ("No SQLite. No DO."), and nothing
+// held that until this list did.
 const CLUSTER_WORKER_FIELDS = [
   "modules",
   "serviceWorkerScript",
   "compatibilityDate",
-  "compatibilityFlags",
   "bindings",
   "globalOutbound",
 ];
-const CLUSTER_WORKER_FIELDS_SAID = "its code, its compatibility date and flags, its bindings and its globalOutbound";
+const CLUSTER_WORKER_FIELDS_SAID = "its code, its compatibility date, its bindings and its globalOutbound";
 
 /**
  * @param {{name: string, worker: object}} noNetwork the no-network Worker's
- *   service entry, evaluated: the one global outbound that carries no network
+ *   service entry, evaluated: the one global outbound that carries no network.
+ *   `services` holds it, because the emitter writes it into every config
  * @param {string} defaultOutbound the service workerd's schema names for a
  *   Worker that sets no globalOutbound (`defaultGlobalOutbound`)
  * @param {object} unset a Worker that sets nothing, evaluated (`unsetWorker`)
@@ -600,20 +607,10 @@ function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, 
     );
     return;
   }
-  const svc = services.find((s) => s.name === target);
   if (target === noNetwork.name) {
-    if (!svc) {
-      violations.push(
-        `${who} names "${target}" as its globalOutbound, and the config declares no service of that name. ` +
-        `${rule}: declare it as ${NO_NETWORK_SOURCE} writes it.`,
-      );
-    } else if (!isDeepStrictEqual(svc, noNetwork)) {
-      violations.push(
-        `${who} names "${target}" as its globalOutbound, and the config's service of that name is not the no-network ` +
-        `Worker: its ${differingFields(svc, noNetwork).join(", ")} is not what ${NO_NETWORK_SOURCE} writes. ` +
-        `${rule}, and only that entry, unchanged, is known to carry none.`,
-      );
-    } else if (!isDeepStrictEqual(gob, noNetwork.worker.globalOutbound)) {
+    // The name is the no-network Worker's: the emitter writes that service
+    // into every config, and Inv 16 (a) refuses one config.capnp declares.
+    if (!isDeepStrictEqual(gob, noNetwork.worker.globalOutbound)) {
       violations.push(
         `${who} names the no-network Worker as ${JSON.stringify(gob)}. It has one entrypoint and takes no props: ` +
         `${NO_NETWORK_REMEDY} (Inv 1, ADR-0013).`,
@@ -621,6 +618,7 @@ function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, 
     }
     return;
   }
+  const svc = services.find((s) => s.name === target);
   if (!svc) {
     violations.push(
       `${who} sends its global fetch() to service "${target}", which the config does not declare ` +
@@ -1279,15 +1277,17 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
 // into the config the image ships: for each env row of a Worker's bundle bound
 // to a connection, an external service and a service binding of the row's
 // name (cli/lib/cluster/worker-connections.mjs says which rows, and refuses
-// one a binding cannot carry). This lint reads config.capnp with the same
+// one a binding cannot carry). It writes one more service into every config,
+// the no-network Worker (Inv 1). This lint reads config.capnp with the same
 // entries written in (withConnectionBindings), so the checks below read the
 // config the image runs, and the placement gives each address on workerd's
 // command line.
 //
 // Per cluster, over config.capnp as written:
-//   (a) no name a connection is bound under is declared by hand: not as a
-//       service, and not as a binding on its Worker. It would be a second
-//       declaration of one name;
+//   (a) no name the emitter writes is declared by hand: a name a connection
+//       is bound under, as a service or as a binding on its Worker, and the
+//       no-network Worker's, as a service. It would be a second declaration
+//       of one name;
 //   (e) every external service's address is UNWIRED_ADDRESS (127.0.0.1:0),
 //       where nothing can listen. An address in the image is dialed wherever
 //       the image runs, and under compose whatever listens there in the
@@ -1327,22 +1327,34 @@ function serviceNameOf(binding) {
 /**
  * Inv 16 (a) and (e), over config.capnp as written (`declared`), and the
  * config the image runs: `declared` with each connection's external service
- * and binding written in, as gen/emit-workerd-config.mjs writes them. When a
- * row cannot be bound, its refusal is the violation, and the other checks
- * read `declared`.
+ * and binding and the no-network Worker written in, as
+ * gen/emit-workerd-config.mjs writes them. When a row cannot be bound, its
+ * refusal is the violation, and the other checks read `declared` with the
+ * no-network Worker alone, which no row decides.
+ *
+ * @param {{name: string, worker: object}} noNetwork the no-network Worker's
+ *   service entry, evaluated
  */
-function checkInvariant16Declared(cluster, declared, violations) {
+function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
   let rows = [];
-  let config = declared;
+  let config = { ...declared, services: [...(declared.services ?? []), noNetwork] };
   try {
     rows = configConnections(cluster, workersIn(declared).map((s) => s.name));
-    config = withConnectionBindings(declared, cluster);
+    config = withConnectionBindings(declared, cluster, noNetwork);
   } catch (e) {
     violations.push(`lint-bundle-isolation: Inv 16: ${e.message}`);
   }
 
   // (a) no generated name is declared by hand.
   const declaredServices = new Set((declared.services ?? []).map((s) => s.name));
+  if (declaredServices.has(noNetwork.name)) {
+    violations.push(
+      `lint-bundle-isolation: config.capnp declares a service named "${noNetwork.name}". The emitter writes the no-network ` +
+      `Worker under that name into every config (${NO_NETWORK_SOURCE}), so this one would be a second service of the name ` +
+      `(Inv 16 (a), ADR-0013). Remove the one in config.capnp: a Worker names "${noNetwork.name}" as its globalOutbound and ` +
+      `declares nothing.`,
+    );
+  }
   for (const row of rows) {
     const reads = `bundle "${row.bundle}" reads connection "${row.connection}" as "${row.name}"`;
     if (declaredServices.has(row.name)) {
@@ -2043,10 +2055,6 @@ checkInvariant14(cluster, oci.byBundle, warnings);
 checkInvariant13(cluster, violations, warnings);
 checkInvariant15(cluster, violations);
 
-// What the image runs: config.capnp with the connections' bindings written in
-// (ADR-0075 §14). Every per-Worker check reads it.
-const config = checkInvariant16Declared(cluster, declaredConfig, violations);
-const services = config.services ?? [];
 let defaultOutbound;
 let noNetwork;
 let unset;
@@ -2058,10 +2066,15 @@ try {
   console.error(`lint-bundle-isolation: ${e.message}`);
   process.exit(2);
 }
+// What the image runs: config.capnp with the connections' bindings (ADR-0075
+// §14) and the no-network Worker (ADR-0013) written in. Every per-Worker
+// check reads it.
+const config = checkInvariant16Declared(cluster, declaredConfig, noNetwork, violations);
+const services = config.services ?? [];
 // The no-network Worker is no bundle's: it is the service the rail holds every
-// other cluster-tier Worker's global outbound to, and is itself held to the
-// entry it must equal. A service of its name that is anything else is walked
-// as the Worker it is.
+// other cluster-tier Worker's global outbound to, written by the emitter. A
+// service of its name in config.capnp is refused above, and one that is
+// anything else is walked here as the Worker it is.
 const bundleWorkers = workersIn(config).filter((s) => !isDeepStrictEqual(s, noNetwork));
 let heldToNoNetwork = 0;
 let clusterBindingsRead = 0;

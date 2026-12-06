@@ -20,9 +20,10 @@
 // connect() to it fails. Its own global outbound is itself. Its module is
 // inline text, so the entry needs no file beside the config.
 //
-// lint:bundle-isolation Inv 1 accepts no other global outbound on a
-// cluster-tier Worker: it evaluates this entry and requires the config's to
-// equal it. lint/test/workerd-global-outbound.test.mjs runs workerd on it.
+// The emitter writes the entry into every config (workerd-bindings.mjs), so a
+// config declares none by hand, and lint:bundle-isolation Inv 16 (a) refuses
+// one that does. Inv 1 accepts no other global outbound on a cluster-tier
+// Worker. lint/test/workerd-global-outbound.test.mjs runs workerd on it.
 
 /** The service's name. The entry's own `globalOutbound` names it, so it is part of what the entry is. */
 export const NO_NETWORK_SERVICE = "no-network";
@@ -87,7 +88,7 @@ export function noNetworkServiceValue(indent = "") {
 export function noNetworkServiceLines(indent = "") {
   return [
     `${indent}# The global outbound of each Worker that is given no network (ADR-0013).`,
-    `${indent}# Written by cli/lib/cluster/workerd-no-network.mjs. Inv 1 holds it to that.`,
+    `${indent}# Written by cli/lib/cluster/workerd-no-network.mjs, into every config.`,
     ...`${indent}${noNetworkServiceValue(indent)},`.split("\n"),
   ];
 }

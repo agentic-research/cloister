@@ -31,11 +31,14 @@
 // What this script does:
 //   - Reads the source-of-truth `config.capnp` template at the repo
 //     root (worker-only baseline `modules = [ ... ]`).
-//   - Finds the `modules = [ ... ]` array using a bracket-balanced
-//     parser (no regex over the array body — robust against template
-//     whitespace / comment changes).
-//   - Replaces the modules array with the worker module + one wasm
-//     module entry per `*.wasm` file emitted by wrangler into `dist/`.
+//   - Finds the `modules = [ ... ]` list the template marks, with
+//     `# @cloister:built-modules` on a line inside it: the list of the
+//     Worker wrangler builds. A config holds one `modules` list for
+//     each Worker, so the template says which, and its place in the
+//     text does not. The list is walked bracket-balanced, outside
+//     comments and string literals (no regex over its body).
+//   - Replaces that list with the worker module + one wasm module
+//     entry per `*.wasm` file emitted by wrangler into `dist/`.
 //   - Rewrites `embed "dist/<X>"` → `embed "<X>"` (paths in the emitted
 //     config are dist-relative since `workerd serve dist/config.capnp`
 //     resolves embeds relative to the config file).
@@ -54,9 +57,9 @@
 //   - No `*.wasm` files in `dist/` → exit 1 (the worker imports at
 //     least one wasm module via `src/wire/signet-verify.ts`; zero
 //     means wrangler is misconfigured).
-//   - The source template's modules block can't be located by the
-//     bracket parser → exit 1 (drift between this script and the
-//     template).
+//   - The source template marks no `modules` list for the built
+//     modules, or marks two, or its marker is inside no such list →
+//     exit 1.
 //   - The emitted output doesn't contain every expected wasm entry →
 //     exit 1 (defensive — should be unreachable, but guards against a
 //     future refactor regression).
@@ -73,6 +76,14 @@
 //   address is the unwired one; the placement gives the real one with
 //   `--external-addr`. cli/lib/cluster/workerd-bindings.mjs does it, and the
 //   rails read config.capnp through the same module.
+//
+//   The same module writes one more service at the services marker, into
+//   every config: the no-network Worker (ADR-0013), the global outbound of a
+//   Worker that is given no network.
+//
+//   All of that is written last. Every substitution before it finds its place
+//   in the template's own text, so none reads or rewrites a generated entry
+//   (the no-network Worker has a `modules` list of its own).
 //
 // Path-resolution extension (cloister-addcdd, ADR-0023):
 //   The `do-storage` service's `path` field is the second substitution
@@ -151,96 +162,138 @@ if (wasmFiles.length === 0) {
 if (!fs.existsSync(CLUSTER_TOML)) {
   die(`${CLUSTER_TOML} not found; the gateway's connection bindings are written from it (ADR-0075 §14)`);
 }
-let config;
+let cluster;
 try {
-  const cluster = await parseTomlToCluster(fs.readFileSync(CLUSTER_TOML, "utf8"));
-  config = emitConnectionBindings(fs.readFileSync(SOURCE, "utf8"), cluster);
+  cluster = await parseTomlToCluster(fs.readFileSync(CLUSTER_TOML, "utf8"));
 } catch (e) {
   die(e.message);
 }
+const template = fs.readFileSync(SOURCE, "utf8");
 
-// Locate the `modules = ` array in the template using a bracket-
-// balanced parser. The template has multiple `[ ... ]` arrays
-// (services, sockets, bindings, durableObjectNamespaces, modules);
-// we want the one introduced by `modules = `. Once the keyword is
-// found, walk forward to the opening `[`, then count brackets to
-// find the matching close — robust against comments, whitespace,
-// or nested parens inside entries.
-function locateModulesArray(src) {
-  // Anchor on the `modules` field assignment. Use a small explicit
-  // scan rather than regex over the body — only the keyword + `=`
-  // needs matching, and we want a clear error if even that drifts.
+// The `modules` list the build writes is the one the template marks, with
+// this line inside it. A config holds a `modules` list for each Worker: the
+// host's own, each Worker it hosts, and the no-network Worker written below.
+// So the list is not taken from its place in the text.
+const BUILT_MODULES_MARKER = "# @cloister:built-modules";
+
+const CODE = 0;
+const COMMENT = 1;
+const STRING = 2;
+
+/**
+ * What each character of `src` is: code, part of a `#` comment, or part of
+ * a string literal. Cap'n Proto has no other comment and no other quote: a
+ * single-quoted string is a parse error, and so is a string that spans lines
+ * (both observed on capnp 1.0.1).
+ */
+function lex(src) {
+  const kind = new Uint8Array(src.length);
+  let i = 0;
+  while (i < src.length) {
+    if (src[i] === "#") {
+      const start = i;
+      while (i < src.length && src[i] !== "\n") i += 1;
+      kind.fill(COMMENT, start, i);
+      continue;
+    }
+    if (src[i] === '"') {
+      const start = i;
+      i += 1;
+      while (i < src.length && src[i] !== '"') {
+        if (src[i] === "\\") i += 1; // the escaped character
+        i += 1;
+      }
+      i = Math.min(i + 1, src.length); // past the closing quote
+      kind.fill(STRING, start, i);
+      continue;
+    }
+    i += 1;
+  }
+  return kind;
+}
+
+/** The line `offset` is on, counted from 1. */
+function lineOf(src, offset) {
+  return src.slice(0, offset).split("\n").length;
+}
+
+/**
+ * Every `modules = [ ... ]` list literal in `src`, as the offset of its `[`
+ * and the offset one past its `]`. The field's name is matched whole and in
+ * code, so `wasmModules`, a comment and a string are not it.
+ */
+function modulesLists(src, kind) {
+  const isWord = (ch) => ch !== undefined && /[A-Za-z0-9_]/.test(ch);
+  // The next character at or after `from` that is neither whitespace nor in
+  // a comment. A string starts with its quote, so it is neither `=` nor `[`.
+  const nextToken = (from) => {
+    let i = from;
+    while (i < src.length && (kind[i] === COMMENT || (kind[i] === CODE && /\s/.test(src[i])))) i += 1;
+    return i;
+  };
   const keyword = "modules";
+  const lists = [];
   let cursor = 0;
-  while (cursor < src.length) {
-    const idx = src.indexOf(keyword, cursor);
-    if (idx === -1) return null;
-    // Require that `modules` is a fresh identifier (preceded by
-    // whitespace or newline) and followed by ` =` after optional
-    // whitespace — avoids matching `wasmModules` or similar.
-    const before = idx === 0 ? "\n" : src[idx - 1];
-    if (!/\s/.test(before)) {
-      cursor = idx + keyword.length;
-      continue;
-    }
-    let after = idx + keyword.length;
-    while (after < src.length && /[ \t]/.test(src[after])) after += 1;
-    if (src[after] !== "=") {
-      cursor = idx + keyword.length;
-      continue;
-    }
-    // Found `modules =`. Advance to the opening `[`.
-    let openIdx = after + 1;
-    while (openIdx < src.length && /\s/.test(src[openIdx])) openIdx += 1;
-    if (src[openIdx] !== "[") {
-      // `modules =` exists but isn't followed by an array literal —
-      // that's template drift the script doesn't handle.
-      return null;
-    }
-    // Bracket-balanced walk. capnp doesn't allow `[`/`]` inside
-    // string literals in this template (filenames are filename-safe),
-    // but be defensive: skip over string literals and `#` comment
-    // lines so we don't miscount.
+  for (;;) {
+    const at = src.indexOf(keyword, cursor);
+    if (at === -1) return lists;
+    cursor = at + keyword.length;
+    if (kind[at] !== CODE || isWord(src[at - 1]) || isWord(src[cursor])) continue;
+    const equals = nextToken(cursor);
+    if (src[equals] !== "=") continue;
+    // `modules = .aConstant` names a list written elsewhere, and is not one.
+    const open = nextToken(equals + 1);
+    if (src[open] !== "[") continue;
     let depth = 1;
-    let walk = openIdx + 1;
+    let walk = open + 1;
     while (walk < src.length && depth > 0) {
-      const ch = src[walk];
-      if (ch === '"') {
-        // Skip string literal.
-        walk += 1;
-        while (walk < src.length && src[walk] !== '"') {
-          if (src[walk] === "\\") walk += 1; // skip escape
-          walk += 1;
-        }
-        walk += 1; // past closing quote
-        continue;
+      if (kind[walk] === CODE) {
+        if (src[walk] === "[") depth += 1;
+        else if (src[walk] === "]") depth -= 1;
       }
-      if (ch === "#") {
-        // Skip to end of line (capnp line comment).
-        while (walk < src.length && src[walk] !== "\n") walk += 1;
-        continue;
-      }
-      if (ch === "[") depth += 1;
-      else if (ch === "]") depth -= 1;
       walk += 1;
     }
-    if (depth !== 0) return null;
-    // `walk` is now one past the matching `]`. The replacement
-    // region is the array literal itself (`[` through `]`, exclusive
-    // of trailing comma) — we preserve the leading indentation and
-    // the `modules = ` prefix on the surrounding text.
-    return { arrayStart: openIdx, arrayEnd: walk };
+    if (depth !== 0) {
+      die(`source template ${SOURCE} line ${lineOf(src, open)}: this \`modules = [\` list is never closed`);
+    }
+    // `walk` is one past the matching `]`. The replaced region is the list
+    // literal itself, `[` through `]`: the `modules = ` before it and the
+    // comma after it stay.
+    lists.push({ arrayStart: open, arrayEnd: walk });
+    cursor = walk;
   }
-  return null;
 }
 
-const located = locateModulesArray(config);
-if (!located) {
-  die(
-    `source template ${SOURCE} doesn't contain a locatable \`modules = [ ... ]\` ` +
-      `array; the template diverged from the script's expectations`,
-  );
+/** The `modules` list the template marks for the built modules. */
+function locateBuiltModules(src) {
+  const kind = lex(src);
+  // A line that is the marker and nothing else, whose `#` opens a comment.
+  const marks = [];
+  let offset = 0;
+  for (const line of src.split("\n")) {
+    if (line.trim() === BUILT_MODULES_MARKER) {
+      const at = offset + line.indexOf("#");
+      if (kind[at] === COMMENT) marks.push(at);
+    }
+    offset += line.length + 1;
+  }
+  if (marks.length !== 1) {
+    die(
+      `source template ${SOURCE} has ${marks.length} "${BUILT_MODULES_MARKER}" line(s), and needs one, inside the ` +
+        `\`modules = [ ... ]\` list of the Worker wrangler builds: the built modules are written there (ADR-0017)`,
+    );
+  }
+  const holding = modulesLists(src, kind).filter((list) => list.arrayStart < marks[0] && marks[0] < list.arrayEnd);
+  if (holding.length !== 1) {
+    die(
+      `source template ${SOURCE} line ${lineOf(src, marks[0])}: "${BUILT_MODULES_MARKER}" is inside no ` +
+        `\`modules = [ ... ]\` list. Write it on a line inside the list of the Worker wrangler builds (ADR-0017)`,
+    );
+  }
+  return holding[0];
 }
+
+const located = locateBuiltModules(template);
 
 // Build the replacement array. Match the template's two-space outer
 // indentation (the field sits inside the `cloisterWorker` const) and
@@ -260,9 +313,9 @@ ${wasmEntries}
   ]`;
 
 let output =
-  config.slice(0, located.arrayStart) +
+  template.slice(0, located.arrayStart) +
   replacementArray +
-  config.slice(located.arrayEnd);
+  template.slice(located.arrayEnd);
 
 // Substitute the do-storage service's `path` field with the resolved
 // DO_PATH. The locator narrows the search in three stages so a generic
@@ -437,6 +490,16 @@ if (emittedValue !== DO_PATH) {
       `in the emitted output but should be ${JSON.stringify(DO_PATH)}. ` +
       `Locator regression; aborting before writing a broken config.`,
   );
+}
+
+// The entries generated from cluster.toml go in last: the connections'
+// services and bindings, and the no-network Worker. Everything above found
+// its place in the template's own text, and nothing after this reads or
+// rewrites what is written here.
+try {
+  output = emitConnectionBindings(output, cluster);
+} catch (e) {
+  die(e.message);
 }
 
 fs.writeFileSync(TARGET, output);
