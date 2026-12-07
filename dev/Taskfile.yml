@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 # Local launchers, smoke tests, benchmarks and image builds. Included flat by
 # the root Taskfile, so every task keeps its name (`task smoke`) and runs from

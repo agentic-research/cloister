@@ -241,7 +241,10 @@ function parsedProblem(declared, after) {
  * (recipes/_shared/), since the docs tell a user to run those inside one.
  */
 export function taskNames(root = ROOT) {
-  const list = (cwd, args = []) => JSON.parse(execFileSync("task", ["--list-all", "--json", ...args], { cwd, encoding: "utf8" }))
+  // Names only. `--no-status` leaves out whether each task is up to date,
+  // which this rail has no use for and which Task works out by hashing every
+  // task's sources.
+  const list = (cwd, args = []) => JSON.parse(execFileSync("task", ["--list-all", "--json", "--no-status", ...args], { cwd, encoding: "utf8" }))
     .tasks.flatMap((t) => [t.name, ...(t.aliases ?? [])]);
   return new Set([...list(root), ...list(resolve(root, "recipes/_shared"), ["--taskfile", "Taskfile.yml"])]);
 }

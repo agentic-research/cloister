@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 # Code generators and build steps, and the drift checks for what they write.
 # Included flat by the root Taskfile, so every task keeps its name

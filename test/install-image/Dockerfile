@@ -31,18 +31,22 @@ RUN apt-get update \
 
 # Task publishes exact-version release archives and checksums. Pulling the
 # verified binary avoids making the onboarding test depend on a registry login.
+# The release is the one CI installs, which lint/test/task-pin.test.mjs holds.
+# The two checksums are that release's, from its task_checksums.txt: a new
+# release needs both replaced, and the download fails until they are.
+ARG TASK_VERSION=3.55.0
 ARG TARGETARCH
 RUN case "${TARGETARCH}" in \
-      amd64) task_sha="4e7d24f1bf38218aec8f244eb7ba671f898830f9f87b3c9b30ff1c09e3135576" ;; \
-      arm64) task_sha="aa6732c9c66397c5380ec2b60c070fd599075b2a8538dba03f3a21edc99ab0cb" ;; \
+      amd64) task_sha="82ed42072d958476ee5da1619366bcc6bff06cc567eb1403e83be3b03a21dd03" ;; \
+      arm64) task_sha="6dadcfe592c04b1ac4cbb3175cf4388a61e01359ce699164a2ddf441a50d36db" ;; \
       *) echo "unsupported Task architecture: ${TARGETARCH}" >&2; exit 1 ;; \
     esac \
   && curl -fsSLo /tmp/task.tar.gz \
-    "https://github.com/go-task/task/releases/download/v3.49.1/task_linux_${TARGETARCH}.tar.gz" \
+    "https://github.com/go-task/task/releases/download/v${TASK_VERSION}/task_linux_${TARGETARCH}.tar.gz" \
   && echo "${task_sha}  /tmp/task.tar.gz" | sha256sum -c - \
   && tar -xzf /tmp/task.tar.gz -C /usr/local/bin task \
   && rm /tmp/task.tar.gz \
-  && task --version
+  && test "$(task --version)" = "${TASK_VERSION}"
 
 WORKDIR /workspace
 COPY . .

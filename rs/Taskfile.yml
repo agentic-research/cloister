@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 env:
   # Verification gates should not depend on machine-global Cargo wrappers
