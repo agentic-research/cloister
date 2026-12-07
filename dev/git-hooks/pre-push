@@ -18,12 +18,16 @@
 #
 # The package-manager check below keeps local hooks aligned with CI: the
 # gate must run under the pinned pnpm, not whatever a local shell happens
-# to expose. Note pnpm >= 10 reads `package.json#packageManager` itself
-# and transparently delegates to the pinned version, so an ambient pnpm
-# 11.x reports (and behaves as) 10.30.3 once we are inside the repo —
-# that delegation satisfies the requirement on its own. Prefer an
-# already-matching pnpm; fall back to Corepack when available; otherwise
-# fail with a direct diagnostic. When a matching pnpm is found later on
+# to expose. pnpm reads `package.json#packageManager` itself and switches
+# to the version it names, older or newer: a pnpm 10 on PATH ran the
+# pinned pnpm 12, and a pnpm 12 on PATH ran a pinned pnpm 10. So any pnpm
+# 10 or newer reports the pinned version once inside the repo, and that
+# satisfies the requirement on its own. Prefer an already-matching pnpm;
+# fall back to Corepack when available (Corepack 0.36.0 ran the pinned
+# pnpm 12; pnpm's documentation prefers any other way in, because Corepack
+# starts Node for every call); otherwise fail with a direct diagnostic.
+# The version is written in package.json and nowhere here
+# (lint/test/pnpm-pin.test.mjs). When a matching pnpm is found later on
 # PATH, expose it through a tiny temp shim directory so selecting pnpm
 # does not also change which `task`, `node`, or other tools the hook
 # resolves.
@@ -32,7 +36,7 @@
 # launcher locates its payload via `dirname "$0"`, so a symlink into a
 # temp dir resolves to a non-existent `.tools/pnpm/<ver>/...` path and
 # the launcher dies before printing a version — which surfaced as the
-# baffling `expected pnpm@10.30.3 after activation, got pnpm ` (empty).
+# baffling `expected <the pinned pnpm> after activation, got pnpm ` (empty).
 # Exec'ing the absolute path keeps `$0` pointing at the real install.
 
 set -e
@@ -83,9 +87,9 @@ else
   fi
   cat >&2 <<EOF
 pre-push: expected $PACKAGE_MANAGER, but PATH resolves pnpm ${FOUND_VERSION} (${FOUND_PNPM:-not found}).
-Install/activate the pinned package manager first:
-  corepack enable && corepack prepare $PACKAGE_MANAGER --activate
-or put a pnpm $EXPECTED_PNPM_VERSION binary earlier on PATH.
+Put a pnpm on PATH first. Any pnpm 10 or newer switches to $PACKAGE_MANAGER
+inside this repository by itself (https://pnpm.io/installation), for example:
+  npm install -g $PACKAGE_MANAGER
 EOF
   exit 1
 fi

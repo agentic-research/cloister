@@ -157,6 +157,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:dev-escape` | no committed `[inputs.*] from =` dev-escape (it wins over `ref`) | ADR-0026 |
 | `config:check` | no `.env.local` value silently shadowed by `.dev.vars` under `wrangler dev` | `cloister-21f273` |
 | `lint:upstream-pins` | ONE ley-line-open version across every hand-stated channel (input ref, Cargo deps, generator lock, and each vendored spec fixture) + one full-commit rev across the Cargo pins, which every Cargo.lock records | `cloister-9170d0` |
+| one pnpm (`lint/test/pnpm-pin.test.mjs`) | pnpm's version is written once, as `packageManager` in `package.json`. pnpm records it in `pnpm-lock.yaml` with its checksums, and a frozen install refuses a record of another. No other tracked file writes a version: the workflows use one pinned `pnpm/setup`, which reads `package.json`, and the image recipe and the install image ask npm for what it names, each run by the test. pnpm reads its settings from `pnpm-workspace.yaml`; it takes only registry and auth settings from an `.npmrc`, and this tree has none. `pnpm-lock.yaml` is two YAML documents, so read it through `lint/lib/pnpm-lock.mjs` | `cloister-ca2582` |
 | one workerd (`lint/test/image-workerd.test.mjs`) | `pnpm-lock.yaml` resolves one version of workerd, and the image is built with it: `melange.yaml` writes no version, and the test runs the recipe's step and compares what it installs with the binary the tests run. `workerd`, `wrangler` and the vitest pool are named exactly in `package.json` and move together | ADR-0001, amended 2026-12-06 |
 | one Task (`lint/test/task-pin.test.mjs`) | The gate runs on a Task that runs every task it is asked for. The root Taskfile's `version` is the first release whose JSON task listing leaves a task's up-to-date record alone (3.55.0). Task refuses a Taskfile newer than itself, and an included Taskfile that states another version, so an older Task runs nothing. CI and the install image install one exact release, no older. The test tries both refusals and the listing on the Task that is running | `cloister-ca2582` |
 | `cluster:emit:check-drift` | `cluster.compose.yaml` matches the emitter — it is generated, committed, and `lint:tenant-docs` READS it | `cloister-cb735c` |
@@ -546,10 +547,11 @@ Two gotchas to know:
    worktree and passed in the main checkout and CI, a signal indistinguishable
    from a real regression until you checked.
 3. **The pre-push hook enforces the pinned pnpm.** It reads
-   `package.json#packageManager` and refuses to run the gate with an
-   ambient mismatched `pnpm` (Codex's bundled runtime has exposed newer
-   pnpm versions). If it fails before Task starts, activate the pinned
-   version with Corepack or put a matching pnpm earlier on `PATH`.
+   `package.json#packageManager` and refuses to run the gate with a
+   `pnpm` that reports another version. Any pnpm 10 or newer switches to
+   the pinned release by itself inside the repository, and the hook falls
+   back to Corepack, so it fails only where `PATH` holds neither. If it
+   fails before Task starts, put a pnpm on `PATH` (`npm install -g pnpm`).
 
 Tracking bead for these: file one when they bite a real piece of
 work.

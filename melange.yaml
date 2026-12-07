@@ -67,9 +67,14 @@ pipeline:
   # once cloister has a public repo + release tags. Until then, this
   # builds the local tree.
 
-  - name: Install pnpm
+  - name: Install the pnpm package.json pins
     runs: |
-      npm install -g pnpm@10
+      # No pnpm version is written in this file: `packageManager` in
+      # package.json is the one statement of it, and this asks npm for that.
+      # This step named a major and nothing more, while package.json named
+      # a release. lint/test/pnpm-pin.test.mjs runs this step with an
+      # npm that records what it is asked for.
+      npm install -g "$(node -p 'require("./package.json").packageManager')"
 
   - name: Install + bundle the worker (wrangler direct — no capnp needed)
     runs: |
@@ -79,9 +84,9 @@ pipeline:
       # regenerates first; CI drift check at .github/workflows/generated-drift.yml
       # keeps the checked-in artifacts honest.
       #
-      # CI=true: melange's runs are non-interactive; pnpm aborts on node_modules
-      # cleanup without it. The workspace is populated from the host build
-      # context so a host-side node_modules can pre-exist.
+      # CI=true: melange's runs are non-interactive, and this is pnpm's switch
+      # for one. The workspace is populated from the host build context so a
+      # host-side node_modules can pre-exist.
       export CI=true
       # Start clean so the host's node_modules layout can't leak into the build.
       rm -rf node_modules

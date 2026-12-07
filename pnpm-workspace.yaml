@@ -1,6 +1,25 @@
 packages:
   - .
 
+# Import packages from the store by hard link. pnpm 12 reads this here: it
+# takes only registry and auth settings from .npmrc, so the line this replaces
+# (`package-import-method=hardlink` in .npmrc) was read by pnpm 10 and by
+# nothing since.
+#
+# The pin was made on pnpm 10.30.3 and macOS APFS 15.x, where the default,
+# `auto`, copied every package into every worktree: over 5 GB for what the
+# store holds once in about 400 MB. A hard link shares the store's inode, so a
+# worktree costs its directory entries. pnpm 12 documents `auto` as hard
+# link first on Linux and clone first on macOS, which was not measured on
+# macOS for this change, so the pin stays.
+#
+# Under pnpm 12 the pin is also stricter than it was: a filesystem that
+# refuses hard links fails the install, where pnpm 10 copied without saying
+# so. Where the store is on another volume, set
+# `pnpm_config_package_import_method=copy` in the environment. That overrides
+# this file; the user's own config.yaml does not.
+packageImportMethod: hardlink
+
 # One workerd (ADR-0001, amended 2026-12-06). miniflare depends on an exact
 # workerd, and wrangler and @cloudflare/vitest-pool-workers on an exact
 # miniflare, so package.json names all three exactly and they move together:
@@ -15,8 +34,8 @@ allowBuilds:
   workerd: true
 
 # Pin transitive undici past Dependabot advisories in the wrangler@4/miniflare@4
-# tree. vite/esbuild move with the vitest toolchain; this keeps the lockfile's
-# override policy visible to pnpm 10 and pnpm 11+.
+# tree. vite/esbuild move with the vitest toolchain. pnpm reads overrides
+# here, and records them in the lockfile.
 overrides:
   # Raised 7.29.0 -> 7.30.1 for the 18 undici advisories open on main in
   # 2026-11 (cloister-6ecd70). miniflare@4 still pins 7.28.0 exactly.

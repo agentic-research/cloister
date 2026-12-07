@@ -15,7 +15,7 @@ For the *why* and *how it's shaped*, read [README.md](README.md) →
 | Tool       | Why                                              |
 | ---------- | ------------------------------------------------ |
 | `node 22+` | runs the worker bundle (via wrangler) and the CC plugin's hook script |
-| `pnpm 10`  | package manager (locked in `package.json`)       |
+| `pnpm`     | package manager. `package.json` pins the version, and any pnpm 10 or newer switches to it by itself |
 | `task 3.55+` | optional, runs Taskfile.yml entries. An older Task refuses the Taskfile and says why |
 
 Optional, only needed if you want the relevant backends working:

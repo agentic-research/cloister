@@ -59,7 +59,7 @@ tasks:
     # The dependency tree is part of the system under test, not just its build
     # input: vitest-pool-workers runs the suite THROUGH miniflare, so a bump to
     # miniflare or anything beneath it changes what the tests actually exercise.
-    # package.json alone misses that — pnpm 10 declares overrides in
+    # package.json alone misses that — pnpm declares overrides in
     # pnpm-workspace.yaml, and a transitive bump moves only the lockfile. Found
     # by the CVE-2026-48779 ws override, which reported "up to date" and skipped
     # the whole suite on the one change that most needed running (cloister-035655).
@@ -95,7 +95,7 @@ tasks:
     # The resolved dependency tree is a compiled input: tsc reads .d.ts files out
     # of node_modules, so a version bump changes the types being checked without
     # touching a single source file. package.json alone does NOT capture that —
-    # pnpm 10 declares overrides in pnpm-workspace.yaml, and a transitive bump
+    # pnpm declares overrides in pnpm-workspace.yaml, and a transitive bump
     # moves only the lockfile. Both are listed so a dependency-only change cannot
     # pass this gate vacuously (cloister-035655).
     sources:

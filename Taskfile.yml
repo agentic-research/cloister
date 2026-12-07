@@ -52,14 +52,15 @@ tasks:
     desc: "Install Node dependencies from pnpm-lock.yaml. CI and local bootstrap use this; verification gates assume deps are already present and stay offline."
     cmds:
       # `task install` is also used from non-interactive shells and fresh
-      # machines. pnpm otherwise aborts before replacing a stale
-      # node_modules directory when no TTY is available.
+      # machines. CI=true is pnpm's own switch for one: no update check, and
+      # line-by-line output. The lockfile is never rewritten here:
+      # --frozen-lockfile fails when package.json and the lockfile disagree,
+      # pnpm's own pinned version included.
       - CI=true pnpm install --frozen-lockfile
     sources:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
-      - .npmrc
     generates:
       - node_modules/.modules.yaml
 
