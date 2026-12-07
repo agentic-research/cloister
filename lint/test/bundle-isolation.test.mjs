@@ -26,6 +26,8 @@ import { resolve, dirname, join as tmpResolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { NO_NETWORK_SERVICE, noNetworkServiceLines, noNetworkServiceValue } from "../../cli/lib/cluster/workerd-no-network.mjs";
+import { dateProblems, flagsAt } from "../lib/workerd-flags.mjs";
+import { EARLY_DATE, WORKERD_VERSION, compatibilityDate } from "../lib/workerd-run.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -316,8 +318,10 @@ ${sockets.map((s) => `    ( name = "${s.name}",${s.address === null ? "" : ` add
       (ns) => `    ( className = "${ns.className}", uniqueKey = "${ns.uniqueKey ?? `${ns.className}-v1`}", enableSql = true ),`,
     ).join("\n");
     const namespacesBlock = namespaces ? `\n  durableObjectNamespaces = [\n${namespaces}\n  ],` : "";
-    return `const ${ident(w.name)}Worker :Workerd.Worker = (
-  compatibilityDate = "2025-01-01",
+    // Its compatibility date, as Cap'n Proto text: one from before the pinned
+    // workerd's unless a test names another (`date`), or none (`date: null`).
+    const dateLine = w.date === null ? "" : `\n  compatibilityDate = "${w.date ?? "2025-01-01"}",`;
+    return `const ${ident(w.name)}Worker :Workerd.Worker = (${dateLine}
   ${source},${bindingsBlock}${namespacesBlock}${goLine}${fieldLines}
 );`;
   }).join("\n\n");
@@ -626,6 +630,116 @@ test("Inv 1 — a cluster-tier worker whose globalOutbound is the no-network Wor
   } finally {
     scenario.cleanup();
   }
+});
+
+// ── Inv 1: the compatibility date ─────────────────────────────────────────
+//
+// workerd starts no Worker without a date, and a date turns flags on without
+// naming them. The rail asks the pinned workerd what each cluster-tier
+// Worker's date turns on, and admits the date when every flag of those has
+// been read (lint/lib/workerd-flags.mjs, which lint/test/workerd-flags.test.mjs
+// holds to the binary).
+
+/** The rail's line for the dates it asked workerd about. */
+const datesAsked = (count) =>
+  `\n  ${count} compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1\n`;
+
+/** Run the rail on the gateway hosting cluster-tier Workers "tool-a", "tool-b", ..., one for each of `dates`. */
+function lintDated(dates) {
+  const tools = dates.map((date, i) => ({ name: `tool-${"abcd"[i]}`, date }));
+  return lintScenario({
+    cluster: { bundles: [GATEWAY, ...tools.map(({ name }) => ({ name, tier: "cluster", workerdServiceName: name, host: GATEWAY.name }))] },
+    config: {
+      // The gateway's own Worker is hypervisor-tier. Its date is one workerd
+      // would not start it with, and the rail does not ask about it.
+      workers: [{ name: "cloister", bindings: [], date: "2999-12-31" }, ...tools.map(({ name, date }) => ({ name, bindings: [], globalOutbound: NO_NETWORK.name, date }))],
+    },
+  });
+}
+
+test("Inv 1 — a cluster-tier worker's date is admitted by what workerd turns on at it, and workerd is asked once for a date", () => {
+  // The date the workerd package names, which the tests' Workers are written
+  // on, and one from before any flag's.
+  const one = lintDated([compatibilityDate]);
+  assert.equal(one.status, 0, `${one.stdout}\n${one.stderr}`);
+  assert.ok(one.stdout.includes(datesAsked(1)), one.stdout);
+
+  const three = lintDated([compatibilityDate, EARLY_DATE, compatibilityDate]);
+  assert.equal(three.status, 0, three.stderr);
+  assert.ok(three.stdout.includes(datesAsked(2)), three.stdout);
+  assert.match(three.stdout, /\n {2}3 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 1 hypervisor-tier Worker\(s\) exempt\n/);
+
+  // A config with no cluster-tier Worker has no date to ask about, whatever
+  // its hypervisor-tier Worker's is.
+  const none = lintDated([]);
+  assert.equal(none.status, 0, none.stderr);
+  assert.ok(none.stdout.includes(datesAsked(0)), none.stdout);
+});
+
+test("Inv 1 — a cluster-tier worker with no compatibility date is refused", () => {
+  const r = lintDated([null]);
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
+  assert.ok(
+    r.stderr.includes(
+      `Worker "tool-a" (tier=cluster) has no compatibility date. workerd starts no Worker without one, and Inv 1 reads a cluster-tier ` +
+        `Worker's date by the flags it turns on (ADR-0013). Give it one: the date the workerd package names turns on only flags that ` +
+        `have been read (lint/lib/workerd-flags.mjs).`,
+    ),
+    r.stderr,
+  );
+  assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", r.stderr);
+});
+
+test("Inv 1 — a date workerd will not start a Worker of is refused, in workerd's words, and each Worker of that date is named", () => {
+  const r = lintDated(["2999-12-31", compatibilityDate, "2999-12-31", "not-a-date"]);
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
+  for (const name of ["tool-a", "tool-c"]) {
+    assert.ok(
+      r.stderr.includes(
+        `Worker "${name}" (tier=cluster) is dated "2999-12-31", and workerd ${WORKERD_VERSION} does not start a Worker of that date (Inv 1, ADR-0013). ` +
+          `Asked with one, it wrote:\nservice probe: This Worker requires compatibility date "2999-12-31", but the newest date supported by this server binary is "`,
+      ),
+      r.stderr,
+    );
+  }
+  assert.ok(
+    r.stderr.includes(
+      `Worker "tool-d" (tier=cluster) is dated "not-a-date", and workerd ${WORKERD_VERSION} does not start a Worker of that date (Inv 1, ADR-0013). ` +
+        `Asked with one, it wrote:\nservice probe: Invalid compatibility date: not-a-date\n`,
+    ),
+    r.stderr,
+  );
+  assert.doesNotMatch(r.stderr, /Worker "tool-b"/);
+  assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "3", r.stderr);
+});
+
+test("Inv 1 — a date that cannot be written into a config to ask workerd about is refused, and nothing is said of its flags", () => {
+  const r = lintDated(["2026-05-11\u00e9"]);
+  assert.equal(r.status, 1, `${r.stdout}\n${r.stderr}`);
+  assert.ok(
+    r.stderr.includes(`Worker "tool-a" (tier=cluster) is dated "2026-05-11\u00e9", which could not be written into a config to ask workerd ${WORKERD_VERSION} what it turns on (Inv 1, ADR-0013): `),
+    r.stderr,
+  );
+  assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", r.stderr);
+});
+
+test("Inv 1 — the rail says of the newest date the pinned workerd names what workerd's report for it says", async () => {
+  // workerd names the newest date it was built to take when it refuses a
+  // later one. That date is later than the workerd package's, so it is where
+  // a flag nobody has read turns on, when the binary has one: the rail's
+  // answer for a Worker of that date is then a refusal that names each. Which
+  // flags, and whether the clock has reached the date at all, is the pinned
+  // workerd's to say, so what is held here is that the rail says what
+  // `dateProblems` makes of workerd's own report, and passes only when that
+  // is nothing.
+  const later = await flagsAt("2999-12-31");
+  const newest = /the newest date supported by this server binary is "(\d{4}-\d{2}-\d{2})"\.$/.exec(later.refused ?? "")?.[1];
+  assert.ok(newest, `workerd did not name its newest date when it refused a later one: ${JSON.stringify(later)}`);
+  const problems = dateProblems(await flagsAt(newest));
+  const r = lintDated([newest]);
+  assert.equal(r.status, problems.length === 0 ? 0 : 1, `${r.stdout}\n${r.stderr}`);
+  for (const problem of problems) assert.ok(r.stderr.includes(`Worker "tool-a" (tier=cluster) ${problem}\n`), r.stderr);
+  if (problems.length > 0) assert.equal(VIOLATIONS.exec(r.stderr)?.[1], String(problems.length), r.stderr);
 });
 
 test("Inv 16 (a) — a service named no-network in config.capnp is refused, whatever it is: the emitter writes it", () => {

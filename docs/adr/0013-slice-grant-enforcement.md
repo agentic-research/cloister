@@ -163,7 +163,12 @@ Each statement below that said otherwise is corrected in place, and marked.
   nothing. A workerd that changes one fails there.
 
 The lookup in (2) is not held by a test: watching a resolver takes
-privileges a test run does not have. The schema's sentence is held instead,
+privileges a test run does not have. *(Corrected 2026-12-06: watching
+workerd's own system calls takes none, and
+`lint/test/workerd-network-calls.test.mjs` does it for Workers held to the
+no-network Worker. The lookup is still not run by a test, because every run
+would send a query to a resolver. See the 2026-12-06 amendment on dates.)*
+The schema's sentence is held instead,
 and the form is refused, which is the safe side to be wrong on. The same
 goes for the fields of (4) other than `cacheApiOutbound`, and for the
 bindings of (5): each is refused on the schema's words, without a run that
@@ -314,7 +319,213 @@ something. By (2), workerd is no check on this inside the gateway.
   the binary. The pinned workerd tells a Worker the flags it runs under
   (`Cloudflare.compatibilityFlags`): asked at the date the package
   exports it named 83 of its 143 as on, and at `2020-01-01` one. What
-  each of them reaches has not been read.
+  each of them reaches has not been read. *(Decided 2026-12-06, in the
+  amendment on dates below: each of the 83 has been read, and a date is
+  admitted when every flag workerd turns on at it has been.)*
+- **What a `text` binding says.** Unchanged from the 2026-12-05 amendment.
+
+## Amendment 2026-12-06 — a cluster-tier Worker's compatibility date is read by the flags it turns on
+
+The amendment above left a Worker's compatibility date open, and said what
+would close it: admitting a date as a flag is admitted, when each flag it
+turns on has been read. This amendment does that. It also puts workerd's own
+system calls under watch, which the 2026-12-05 amendment said a test could
+not do.
+
+### What workerd does
+
+Eight more things about the pinned workerd (1.20260511.1). Each was watched
+on it, except where it says something was read in workerd's source at that
+version's tag.
+
+1. **It tells a Worker the flags it runs under.**
+   `Cloudflare.compatibilityFlags` is an object with a key for each flag, by
+   the name that sets it, and whether the flag is on for that Worker. Its
+   source builds the object from the Worker's own flags
+   (`src/workerd/api/global-scope.c++`, `Cloudflare::getCompatibilityFlags`).
+   It leaves out the flags the schema marks experimental unless the Worker
+   sets `experimental`, which takes `--experimental` on the command line,
+   and it leaves out the names that only turn a flag off. A Worker that sets
+   no flag is told of 143 flags, and one that sets `experimental` of 175. At
+   every date asked, the two agree on each of the 143, and of the other 32
+   only `experimental` itself is on.
+
+2. **A date turns flags on, and a later date turns on more.** Asked this
+   way, a Worker dated `2020-01-01` runs under one flag
+   (`r2_public_beta_bindings`). One dated as the workerd package's export
+   says (`2026-05-11`) runs under 83. The binary takes dates up to
+   `2026-05-18`, and from `2026-05-14` a Worker runs under one more,
+   `workflows_preserve_non_retryable_error_message`.
+
+3. **It refuses a date three ways.** One it cannot read: `Invalid
+   compatibility date: not-a-date`. It refuses `1999-12-31` and `3000-01-01`
+   the same way, and takes `2026-02-30`, so the day is not checked against
+   the month. One later than the binary was built to take: `This Worker
+   requires compatibility date "2026-05-19", but the newest date supported
+   by this server binary is "2026-05-18".` And one ahead of the clock:
+   "Can't set compatibility date in the future". That last was read in its
+   source and not watched, because the pinned binary's newest date has
+   passed. The comment beside it
+   (`src/workerd/io/compatibility-date.c++`) says "workerd is built with
+   MAXIMUM_COMPATIBILITY_DATE set a little bit into the future, so that the
+   build can support setting the compat date to today until the next release
+   is ready."
+
+4. **One flag a date turns on gives a Worker another way to ask for a
+   URL.** `global_navigator` adds the global `navigator`, and
+   `navigator.sendBeacon()` makes a request. Its source has it call the
+   Worker's global `fetch()` (`Navigator::sendBeacon`), so the request goes
+   where the Worker's global outbound sends it. A Worker named as another's
+   global outbound received `POST …/beacon` from it. A Worker dated
+   `2020-01-01` has no `navigator`. In all, the later date adds eleven names
+   to a Worker's global scope and removes one (`importScripts`), and adds
+   `exports` to the `ctx` its handlers are given.
+
+5. **One gives the stub of a service binding every method of the Worker it
+   is bound to.** Under `rpc`, a call of any name on the stub is a call to
+   the bound Worker's entrypoint. A caller dated `2020-01-01` has no such
+   method on its stub. A caller dated `2026-05-11` reaches each method the
+   entrypoint has, whether the entrypoint is a class or a plain object, even
+   when the bound Worker is dated `2020-01-01`. A name the entrypoint has no
+   method for is rejected.
+
+6. **One gives a Worker stubs for its own exports.** Under
+   `enable_ctx_exports`, `ctx.exports` has a key for each thing the Worker's
+   module exports. An entrypoint is a stub that calls it. A Durable Object
+   class is a stub with no method that reaches an object of the class.
+
+7. **Running Workers held to the no-network Worker, it dials nothing.**
+   workerd was run under `strace`, which wrote down every `connect()`,
+   `sendto()`, `sendmsg()` and `sendmmsg()` it or a thread of it made, from
+   its first instruction to its exit. With three held Workers, of the two
+   dates the tests run at, each asked by every way a Worker has for a
+   listener's address and for a hostname no resolver has, strace wrote
+   nothing. With one more Worker, sent to a service that allows loopback,
+   it wrote the `connect()` calls to the listener's port. Watched the same
+   way, a Worker sent to a `network` service that allows nothing made
+   workerd send the hostname to the host's resolver, and make none of those
+   calls when it named an address. That is (2) of the 2026-12-05 amendment,
+   seen again.
+
+8. **A Worker's code is Python only under a flag.** workerd refuses a
+   Python module on a Worker that does not set `python_workers`: "The
+   python_workers compatibility flag is required to use Python." It reports
+   that flag, and at neither date the tests run at is it on. A Python
+   requirement beside JavaScript code is taken, and has workerd dial
+   nothing.
+
+### Decision
+
+**A cluster-tier Worker's compatibility date is admitted when every flag the
+pinned workerd turns on at that date has been read for what it reaches.** A
+flag has been read when it is written in `lint/lib/workerd-flags.mjs`, with
+what it changes, under the reason that leaves the Worker no way out but its
+bindings. The 83 flags of (2) are there, under eight reasons:
+
+| Reason | Flags | Why the Worker is still held |
+|---|---|---|
+| `isolate` | 42 | It changes what an API does inside the isolate. Nothing leaves the Worker for it. |
+| `request` | 15 | It changes what is in a request, a response or an event. A request still goes where the global outbound or a binding sends it. |
+| `outbound` | 1 | It is another way to ask for a URL with no binding, and the request is handed to the global outbound as `fetch()`'s is (4). |
+| `elsewhere` | 7 | By the schema's account it is read by Cloudflare's own proxy, control plane or asset Worker, and not by a workerd a host runs. |
+| `binding` | 10 | It changes a kind of binding, or a field, that Inv 17 and Inv 1 refuse a cluster-tier Worker. |
+| `stub` | 3 | It changes the stub of a `service` binding, which reaches the service that binding names (5). |
+| `python` | 4 | It changes what a Python Worker does, and a cluster-tier Worker is not one (8). |
+| `exports` | 1 | It gives the Worker stubs for its own exports (6). |
+
+Which flags a date turns on is asked of workerd, and not worked out from its
+schema. The rail starts the pinned workerd on two Workers of the date, one
+that sets no flag and one that sets `experimental`, and reads what each is
+told (1). The second is told of every flag, and the rail refuses a date at
+which the two disagree. It asks once for each date a cluster-tier Worker is
+written on, and a config with no such Worker starts no workerd. The npm
+package does not ship the schema the flags are declared in, so the binary is
+the one account of them a checkout has.
+
+A date workerd will not start a Worker of is refused, in workerd's words. A
+Worker with no date is refused. A flag is still refused where a Worker names
+it: one comes on for a cluster-tier Worker only by a date, and only once it
+has been read. So a flag that no date turns on is never on for one, and
+`nodejs_compat` is such a flag.
+
+**The list is held to the date the workerd package names, and not to the
+newest date the binary takes.** By (3) workerd refuses a date ahead of the
+clock, and a binary takes dates later than the day it was built. A test
+written on the binary's newest date would fail on the day a pin moved, and
+pass some days later with nothing changed. The package's date is the day the
+package was built, so the clock has always reached it. The cost is the days
+between the two: on this pin a Worker dated `2026-05-14` to `2026-05-18` is
+refused, for the one flag of (2) that nobody has read.
+
+When the pin moves, the package's date moves with it, and the test that
+holds the list to the binary fails until each flag the new date turns on has
+been read and written. A Worker's own date does not move. The earlier
+amendment rejected holding every Worker to the date the tests run at,
+because that would give each Worker workerd's new defaults on the day the
+pin moved. This rule keeps the Worker's date and moves the reading.
+
+### What holds it
+
+- **Inv 1** asks workerd about each cluster-tier Worker's date. It refuses
+  the Worker for each flag the date turns on that is not in the list, by
+  name; for a date workerd refuses; and for no date. It says how many dates
+  it asked about.
+- `lint/test/workerd-flags.test.mjs` holds the list to the binary both ways
+  at the package's date: no flag that is on is missing from it, and none in
+  it is off. It holds (1), the refusals of (3) that can be watched, the
+  names (4) adds to the global scope and to `ctx`, the members of
+  `navigator`, and (5) and (6).
+- `lint/test/workerd-global-outbound.test.mjs` runs every way a Worker has
+  of asking with no binding, at both dates, for a Worker that sets no
+  global outbound, one sent to a service that allows loopback, one sent to
+  the no-network Worker, and one sent to a Worker that records what it is
+  handed. The last is where the beacon of (4) is seen.
+- `lint/test/workerd-network-calls.test.mjs` runs (7) for the held Workers
+  and for the control. It needs Linux and an strace that may trace a child,
+  and is skipped elsewhere, with the reason. CI's `lint` and `verify` jobs
+  install strace and set `CLOISTER_STRACE_REQUIRED=1`, under which it fails
+  instead.
+- `lint/test/workerd-start.test.mjs` runs the refusal of (8).
+- `lint/test/bundle-isolation.test.mjs` has the rail admit the package's
+  date and an early one, refuse a Worker with no date and one whose date
+  workerd refuses, and say of the binary's newest date what workerd's
+  report for it says.
+
+### What is still open
+
+- **Most flags were read, not run.** The 57 flags under `isolate` and
+  `request` rest on what workerd's schema says each changes. The ones run
+  are the ones whose reading says they open something: (4), (5) and (6).
+  (7) watches the requests the tests make at both dates, and not every API
+  those flags touch.
+- **The fields of workerd's `Config` beside `services` and `sockets`.**
+  `v8Flags`, `extensions` and `autogates` act on every Worker in the
+  process, and no rail reads them. An autogate changes what workerd does,
+  and no Worker's flags or date name it. This is the same gap one level up,
+  and it is the next thing to close.
+- **A Worker's modules.** Inv 1 lets a Worker's code through unread, by kind
+  as well as by content. (8) is why the two Python kinds open nothing on
+  this workerd. A kind a later workerd adds is not refused.
+- **What a Worker can import.** The modules workerd builds in
+  (`cloudflare:sockets` and the rest) are listed nowhere a test can read. A
+  flag that adds one is a flag, so it is in the list or refused. What each
+  module offers is not held, as the global scope is in (4).
+- **A flag the report does not name.** The report has a key for each field
+  of the schema that has a name to set it by. At the pinned tag two fields
+  have none. Both are obsolete, and nothing turns them on. That was counted
+  by hand in the source: a later workerd that added such a field would have
+  a flag the rail does not see.
+- **An edge inside a host gives its caller every method.** By (5), a binding
+  to a Worker a host runs reaches each method of the entrypoint it names,
+  and not `fetch()` alone. What a hosted Worker offers its callers is its
+  entrypoint's to decide, and no declaration says it
+  ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4).
+- **The watch of (7) runs on Linux.** A developer on another system runs the
+  other tests and not that one. CI runs it.
+- **A beacon cannot be awaited.** `sendBeacon()` returns once its request is
+  handed over. That workerd dials nothing for a held Worker's beacon is read
+  when workerd is stopped, after every Worker has answered for its other
+  requests. Where a beacon goes is what the recording Worker shows.
 - **What a `text` binding says.** Unchanged from the 2026-12-05 amendment.
 
 ## Context

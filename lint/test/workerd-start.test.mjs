@@ -2,9 +2,9 @@
 //
 // What the workerd this repository pins does with a config as it starts.
 //
-// lint:bundle-isolation and the emitter rest on four things workerd does
-// before a Worker handles a request, and ADR-0013's 2026-12-06 amendment
-// quotes what it says of each. These tests run workerd on them, so a workerd
+// lint:bundle-isolation and the emitter rest on five things workerd does
+// before a Worker handles a request, and ADR-0013's two 2026-12-06 amendments
+// quote what it says of each. These tests run workerd on them, so a workerd
 // that changes one fails here:
 //
 //   - two services of one name are refused. The emitter writes the
@@ -20,9 +20,16 @@
 //     later than the binary takes, and a date years before it is taken.
 //     Inv 1 holds a cluster-tier Worker to setting no compatibility flag,
 //     and cannot hold it to setting no date;
-//   - a date gives a Worker what a flag does, without naming it. So what
-//     Inv 1 refuses when a flag names it, a date can still turn on, which is
-//     why the amendment lists the date as open.
+//   - a date gives a Worker what a flag does, without naming it. So Inv 1
+//     reads a cluster-tier Worker's date by the flags it turns on
+//     (lint/lib/workerd-flags.mjs), and refuses one that turns on a flag
+//     nobody has read;
+//   - a Python module is refused on a Worker that does not set
+//     `python_workers`. With that flag set workerd reaches out on its own as
+//     it starts, whatever the Worker's global outbound. Inv 1 refuses the
+//     flag where a Worker names it, and refuses a date that turns it on, as
+//     it does any flag nobody has read (lint/lib/workerd-flags.mjs). So a
+//     cluster-tier Worker's code is not Python.
 //
 // They need no network: each config is refused, or serves on a unix socket.
 //
@@ -35,24 +42,25 @@ import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { NO_NETWORK_SERVICE, noNetworkServiceLines } from "../../cli/lib/cluster/workerd-no-network.mjs";
-import { compatibilityDate, get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
-
-// A date from before the flag the last test reads was given one.
-const EARLY_DATE = "2020-01-01";
+import { EARLY_DATE, compatibilityDate, get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../lib/workerd-run.mjs";
 
 // Answers every request with whether the Worker has a `navigator` global,
 // which workerd gives a Worker under the flag `global_navigator`.
-const MODULE = `export default { fetch() { return new Response(typeof navigator); } };`;
+const MODULE = `( name = "w.js", esModule = "export default { fetch() { return new Response(typeof navigator); } };" )`;
+
+// A Python Worker's module. It is never run: workerd refuses it first.
+const PYTHON_MODULE = `( name = "w.py", pythonModule = "def on_fetch(request):\\n    return None\\n" )`;
 
 /**
  * A Worker service, as an entry of `services`.
  *
- * @param {{name?: string, date?: string | null, fields?: string}} [worker] its
- *   name, its compatibility date (null for none), and fields after those
+ * @param {{name?: string, date?: string | null, modules?: string[], fields?: string}} [worker]
+ *   its name, its compatibility date (null for none), its modules, each as
+ *   Cap'n Proto text, and fields after those
  */
-function worker({ name = "w", date = compatibilityDate, fields = "" } = {}) {
+function worker({ name = "w", date = compatibilityDate, modules = [MODULE], fields = "" } = {}) {
   const dated = date === null ? "" : ` compatibilityDate = "${date}",`;
-  return `( name = "${name}", worker = ( modules = [ ( name = "w.js", esModule = "${MODULE}" ) ],${dated}${fields} ) )`;
+  return `( name = "${name}", worker = ( modules = [ ${modules.join(", ")} ],${dated}${fields} ) )`;
 }
 
 const socketOf = (dir, name) => join(dir, `${name}.sock`);
@@ -163,4 +171,16 @@ test("a compatibility date gives a Worker what a flag does, without naming it", 
     flagged: { status: 200, body: "object" },
     late: { status: 200, body: "object" },
   });
+});
+
+test("workerd refuses a Python module on a Worker that does not set python_workers, wherever it is among the modules", async () => {
+  // What it writes ends in a stack trace, so the sentence is looked for.
+  const said = "The python_workers compatibility flag is required to use Python.";
+  for (const date of [EARLY_DATE, compatibilityDate]) {
+    for (const modules of [[PYTHON_MODULE], [MODULE, PYTHON_MODULE]]) {
+      const refusal = await refusalOf([worker({ date, modules })]);
+      assert.equal(refusal.code, 1, `a Worker dated ${date}: ${refusal.said}`);
+      assert.ok(refusal.said.includes(said), `a Worker dated ${date}: ${refusal.said}`);
+    }
+  }
 });

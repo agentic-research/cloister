@@ -8,6 +8,48 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a cluster-tier Worker's compatibility date is read by the flags it turns on (ADR-0013)
+
+- `lint:bundle-isolation` Inv 1 reads a cluster-tier Worker's
+  `compatibilityDate`, which it let through before. workerd starts no Worker
+  without a date, and a date turns flags on without naming them. The rail
+  asks the pinned workerd which flags are on for a Worker of that date, once
+  for each date, and admits the date when every one has been read for what
+  it reaches. It refuses a date that turns on a flag nobody has read, by the
+  flag's name, a date workerd will not start a Worker of, in workerd's
+  words, and a Worker with no date.
+- `lint/lib/workerd-flags.mjs` holds the flags that have been read: the 83
+  the pinned workerd turns on at the date its package names, each with what
+  it changes, under the reason it leaves a Worker no way out but its
+  bindings. `lint/test/workerd-flags.test.mjs` holds the list to the binary
+  both ways. **A workerd bump whose package names a later date fails there
+  until each flag the new date turns on has been read and written.**
+- One of those flags gives a Worker another way to ask for a URL:
+  `navigator.sendBeacon()`. `lint/test/workerd-global-outbound.test.mjs`
+  now asks by five ways, at two dates, and sends each to a Worker that
+  records what it is handed. The beacon arrives there, so it goes where
+  `fetch()` goes.
+- `lint/test/workerd-network-calls.test.mjs` runs workerd under strace. With
+  only Workers held to the no-network Worker, workerd makes no system call
+  that dials an address or sends to one, from its start to its exit. With a
+  Worker allowed loopback it makes the calls to the listener's port. The
+  test needs Linux and strace, is skipped elsewhere with the reason, and
+  fails instead in CI, which installs strace and sets
+  `CLOISTER_STRACE_REQUIRED=1`.
+- `lint/test/workerd-start.test.mjs` holds that workerd refuses a Python
+  module on a Worker that does not set `python_workers`.
+- A date on the pinned workerd also gives the stub of a service binding
+  every method of the Worker it is bound to, and not `fetch()` alone. So an
+  edge inside a host reaches each method of the entrypoint it names.
+  Nothing declares what a hosted Worker offers its callers (ADR-0089 §4).
+- The rail starts workerd only for a config with a cluster-tier Worker. No
+  committed cluster has one, so `task lint:bundle-isolation` starts none on
+  this tree, and nothing this repository ships is held differently.
+- Still open, in ADR-0013's amendment: most flags were read in workerd's
+  schema and not run; workerd's `Config` has fields that act on every
+  Worker in a process (`v8Flags`, `extensions`, `autogates`) and no rail
+  reads them; a Worker's module kinds are not read.
+
 ### 2026-12 — one workerd: the tests', the tools' and the image's (ADR-0001)
 
 - The image is built with the workerd `pnpm-lock.yaml` resolves.
@@ -65,6 +107,7 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 - Still open: a cluster-tier Worker's compatibility date is not read.
   workerd refuses a Worker without one, and a date turns flags on without
   naming them. ADR-0013's 2026-12-06 amendment says what closes it.
+  *(Closed by the entry above.)*
 - No committed cluster has a cluster-tier Worker, so nothing this
   repository ships is held differently. Every built config gains one
   service.

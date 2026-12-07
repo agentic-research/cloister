@@ -106,7 +106,7 @@ The `lint` is the inner-loop gate. Run it before every commit.
 
 | Inv | What | ADR |
 |---|---|---|
-| 1 | A cluster-tier Worker's `globalOutbound` is the no-network Worker, which the emitter writes into every config (an unset one is workerd's `internet`), and it sets no field of workerd's `Worker` beyond its code, compatibility date, bindings and `globalOutbound`: no compatibility flag, no `cacheApiOutbound`, `tails`, `moduleFallback`, `containerEngine` or `inherit`, no Durable Objects, and no field a later workerd adds. The date is not read yet | ADR-0013, amended 2026-12-05 and 2026-12-06 |
+| 1 | A cluster-tier Worker's `globalOutbound` is the no-network Worker, which the emitter writes into every config (an unset one is workerd's `internet`), and it sets no field of workerd's `Worker` beyond its code, compatibility date, bindings and `globalOutbound`: no compatibility flag, no `cacheApiOutbound`, `tails`, `moduleFallback`, `containerEngine` or `inherit`, no Durable Objects, and no field a later workerd adds. Its date is admitted when every flag the pinned workerd turns on at it has been read: the rail asks workerd, and `lint/lib/workerd-flags.mjs` holds the flags, which `lint/test/workerd-flags.test.mjs` holds to the binary at the date the workerd package names. A workerd bump fails there until each flag its new date turns on is read and written | ADR-0013, amended 2026-12-05 and twice 2026-12-06 |
 | 2 | Vault / credential bindings only on declared holdsCredential bundles | ADR-0013 |
 | 3 | Every bundle has a tier + non-empty hypervisorRationale if hypervisor | ADR-0011 |
 | 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |

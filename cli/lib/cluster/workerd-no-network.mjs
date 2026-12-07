@@ -47,14 +47,18 @@ const MODULE_NAME = "no-network.js";
 const COMPATIBILITY_DATE = "2025-01-01";
 
 /**
- * `text` as a Cap'n Proto string literal. Only printable ASCII and newlines
- * are written, for which JSON's escapes (\n, \", \\) are Cap'n Proto's too.
+ * `text` as a Cap'n Proto string literal, for a workerd config written as
+ * text. Only printable ASCII and newlines are written, for which JSON's
+ * escapes (\n, \", \\) are Cap'n Proto's too.
+ *
+ * @param {string} text
+ * @returns {string}
  */
-function capnpString(text) {
+export function capnpString(text) {
   const other = /[^\x20-\x7e\n]/.exec(text);
   if (other) {
     throw new Error(
-      `workerd-no-network: the module holds ${JSON.stringify(other[0])} at offset ${other.index}. ` +
+      `workerd config: ${JSON.stringify(text)} holds ${JSON.stringify(other[0])} at offset ${other.index}. ` +
         `It is written into a workerd config as a string literal, and only printable ASCII and newlines are known to read back unchanged`,
     );
   }
