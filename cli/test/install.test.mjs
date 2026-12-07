@@ -34,7 +34,6 @@ const PROJECT_FILES = [
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
-  ".npmrc",
   "bin",
   "cli",
   "rs/Cargo.toml",

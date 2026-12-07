@@ -37,6 +37,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
+import { projectLockfile, resolvedVersions } from "../lib/pnpm-lock.mjs";
 import { WORKERD, sandbox } from "../lib/workerd-run.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -57,12 +58,10 @@ function sha256(path) {
 }
 
 test("pnpm-lock.yaml resolves one version of workerd", () => {
-  const lock = readYaml("pnpm-lock.yaml");
-  // A key of `packages` is `<name>@<version>`, and a scoped name starts with
-  // "@", so the name is what precedes the last "@".
-  const versions = Object.keys(lock.packages)
-    .filter((key) => key.slice(0, key.lastIndexOf("@")) === "workerd")
-    .map((key) => key.slice(key.lastIndexOf("@") + 1));
+  // The project's document: the lockfile also holds one that pins pnpm
+  // itself (lint/lib/pnpm-lock.mjs).
+  const lock = projectLockfile();
+  const versions = resolvedVersions(lock, "workerd");
   assert.equal(
     versions.length,
     1,

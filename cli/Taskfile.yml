@@ -209,10 +209,17 @@ tasks:
       # build from, and the image's command, which every gateway's args restate.
       - config.capnp
       - apko.yaml
-      # Where CI and the install image name the Task release they install,
-      # which task-pin.test reads.
-      - .github/workflows/*.yml
+      # What the image, pnpm and Task tests run or read: the recipe's steps, the
+      # pin and pnpm's record of it, the install image's instructions, and the
+      # workflows (lint/test's image-workerd, pnpm-pin, task-pin and ci-gate).
+      # pnpm-pin also reads every tracked file for a second statement of the
+      # version, which no list here can name: CI runs the suite on a fresh
+      # checkout, where nothing is skipped.
+      - melange.yaml
+      - package.json
+      - pnpm-lock.yaml
       - test/install-image/Dockerfile
+      - .github/workflows/*.yml
 
   init:
     desc: "Scaffold a starter cluster from a recipe (cloister-ca1dab). Usage: task init -- --recipe <name> --out <dir> [--port N]. Without args, prints --help."

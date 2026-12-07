@@ -10,6 +10,8 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { projectLockfile, resolvedVersions } from "../lib/pnpm-lock.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 test("lockfile keeps PostCSS, sharp and undici above current advisory floors", () => {
@@ -31,15 +33,14 @@ test("lockfile keeps PostCSS, sharp and undici above current advisory floors", (
 });
 
 test("the development toolchain resolves one Miniflare generation", () => {
-  // lint-allow-rawparse: count opaque package keys; no YAML value semantics
-  // are involved, and a parser would only reproduce pnpm's package inventory.
-  const lock = readFileSync(resolve(ROOT, "pnpm-lock.yaml"), "utf8");
-  const packages = lock.split("\nsnapshots:\n", 1)[0];
-  const miniflareVersions = packages.match(/^  miniflare@[^:]+:/gm) ?? [];
+  // The project's document, parsed. This used to cut the text at the first
+  // `snapshots:`, which is the end of the document that pins pnpm once the
+  // lockfile has one, and holds no Miniflare at all.
+  const miniflareVersions = resolvedVersions(projectLockfile(), "miniflare");
 
   assert.equal(
     miniflareVersions.length,
     1,
-    `expected one Miniflare package, found: ${miniflareVersions.join(", ")}`,
+    `expected one Miniflare package, found: ${miniflareVersions.join(", ") || "none"}`,
   );
 });

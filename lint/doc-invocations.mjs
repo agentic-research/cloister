@@ -44,6 +44,7 @@ import { parse as parseShell } from "shell-quote";
 
 import { FlagsError, parseFlags } from "../cli/lib/flags.mjs";
 import { COMMANDS, GLOBAL_OPTIONS, commandFor } from "../cli/surface.mjs";
+import { isDatedRecord } from "./lib/dated-records.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_FENCES = new Set(["sh", "bash", "shell", "console"]);
@@ -53,9 +54,9 @@ export function gatedDocs(root = ROOT) {
   return execFileSync("git", ["ls-files", "-z", "--", "*.md"], { cwd: root, encoding: "utf8" })
     .split("\0")
     .filter(Boolean)
-    // ADRs, the CHANGELOG and docs/superpowers/ (dated notes, plans and specs)
-    // are records: they may quote a surface that has since changed.
-    .filter((f) => !f.startsWith("docs/adr/") && !f.startsWith("docs/superpowers/") && f !== "CHANGELOG.md" && !f.startsWith(".beads/"));
+    // A dated record (an ADR, the CHANGELOG, a plan) may quote a surface that
+    // has since changed.
+    .filter((f) => !isDatedRecord(f));
 }
 
 /**

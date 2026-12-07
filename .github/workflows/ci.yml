@@ -42,13 +42,26 @@ jobs:
           # package.json and the clean-install image.
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        # `packageManager` in package.json pins pnpm@10.30.3. Corepack ships
-        # with Node and reads that field — no third-party pnpm action needed,
-        # which sidesteps the pin-a-non-constellation-action question.
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # pnpm's own action, the one its CI documentation names for GitHub
+        # Actions. It reads the version from `packageManager` in
+        # package.json, so no workflow states one, and fetches that release's
+        # executable from the npm registry, checked against npm's signature.
+        # This step was Corepack until pnpm 12, whose documentation says not
+        # to use it: it starts Node for every pnpm call.
+        #
+        # install: false — `task deps:node` installs, so the Taskfile holds
+        # the install command. node-version-file: false — Node is the step
+        # above, and a version file added later would otherwise install a
+        # second one. cache: true — the pnpm store, kept by the action, which
+        # knows where it put it. This job saves it. Each job that restores it
+        # needs this one and saves nothing, so a lockfile has one store in the
+        # cache (lint/test/pnpm-pin.test.mjs).
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
 
       - name: Install Task
         # Constellation's standard. SHA-pinned to the same commit ley-line
@@ -122,16 +135,6 @@ jobs:
           key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('rs/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-wasm-
-
-      - name: Cache pnpm store
-        # Same cache action ley-line uses; SHA-pinned to v5. Keyed on the
-        # lockfile so a deps change invalidates the cache cleanly.
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
-        with:
-          path: ~/.local/share/pnpm/store
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Install Node dependencies
         # Project dependency policy lives in Taskfile.yml; workflow setup
@@ -256,10 +259,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
 
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
@@ -300,14 +307,6 @@ jobs:
           key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('rs/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-wasm-
-
-      - name: Cache pnpm store
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
-        with:
-          path: ~/.local/share/pnpm/store
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Install Node dependencies
         # Project dependency policy lives in Taskfile.yml; workflow setup
@@ -403,10 +402,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
 
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
@@ -416,14 +419,6 @@ jobs:
           # newest 3.x, and CI changes Task with no commit to show for it.
           version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cache pnpm store
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
-        with:
-          path: ~/.local/share/pnpm/store
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Install Node dependencies
         run: task deps:node
@@ -468,10 +463,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
 
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
@@ -481,14 +480,6 @@ jobs:
           # newest 3.x, and CI changes Task with no commit to show for it.
           version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cache pnpm store
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
-        with:
-          path: ~/.local/share/pnpm/store
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Install Node dependencies
         run: task deps:node
@@ -522,10 +513,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
 
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
@@ -535,14 +530,6 @@ jobs:
           # newest 3.x, and CI changes Task with no commit to show for it.
           version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Cache pnpm store
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
-        with:
-          path: ~/.local/share/pnpm/store
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Install Node dependencies
         run: task deps:node
@@ -603,10 +590,14 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job, which saves the store this one restores.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
+          cache: true
+          save-cache: false
 
       - name: Install capnp
         # `task manifest` (a dep of the wrangler dev the smoke starts) compiles
@@ -644,14 +635,6 @@ jobs:
           key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('rs/Cargo.lock') }}
           restore-keys: |
             ${{ runner.os }}-cargo-wasm-
-
-      - name: Cache pnpm store
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
-        with:
-          path: ~/.local/share/pnpm/store
-          key: ${{ runner.os }}-pnpm-${{ hashFiles('pnpm-lock.yaml') }}
-          restore-keys: |
-            ${{ runner.os }}-pnpm-
 
       - name: Install Node dependencies
         run: task deps:node
@@ -713,10 +696,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job. This job keeps no store.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
 
       - name: Install Node dependencies
         run: pnpm install --frozen-lockfile
@@ -780,10 +765,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job. This job keeps no store.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
 
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
@@ -835,10 +822,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in the lint job. This job keeps no store.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
 
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2

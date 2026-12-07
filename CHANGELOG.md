@@ -8,6 +8,57 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — pnpm 12, and its version written once
+
+- pnpm moves from 10.30.3 to 12.26.0. **A checkout needs a pnpm 10 or newer
+  on `PATH`, and nothing else by hand:** inside the repository pnpm switches
+  to the release `package.json` names. Both directions were run: a pnpm 10
+  ran the pinned 12, and a pnpm 12 ran a pinned 10.
+- The version was written in four files and they disagreed. `package.json`
+  named a release. `melange.yaml` named a major, so the image was built with
+  whichever pnpm 10 npm served that day. One workflow named the release
+  again as an action input, and the install image named it in a Corepack
+  command. Two tests asserted the literal. Now `packageManager` in
+  `package.json` is the one statement. The
+  recipe and the install image ask npm for what it names, and every workflow
+  uses pnpm's own action, which reads it. `lint/test/pnpm-pin.test.mjs`
+  refuses a second statement, and runs the recipe's step and the image's
+  instruction with an npm that records what it is asked for.
+- **`pnpm-lock.yaml` is now two YAML documents.** pnpm 12 writes, before the
+  project's lockfile, a record of the pnpm the project pins, with a checksum
+  for pnpm and for each platform's executable. A frozen install refuses a
+  pin with no record and a pin that disagrees with its record. A reader
+  takes the last document for the project's dependencies:
+  `lint/lib/pnpm-lock.mjs`. Two tests read the file as one document. One
+  stopped with a parse error. The other read pnpm's record for the project
+  and found no Miniflare. Both use the reader now.
+- The project's document is the one pnpm 12 resolves, written by
+  `pnpm dedupe`. pnpm 10 resolved the one before it, and pnpm 12 settles
+  peer dependencies differently: a plain install left the file alone, and
+  the first dependency bump tried under pnpm 12 rewrote entries the bump
+  had nothing to do with. Done here, a later bump shows only its own
+  change. Thirteen packages go and none is added: `lightningcss` and its
+  eleven platform packages, which only Vite's optional peer asked for, and
+  `tinyexec` 1.1.1, where 1.3.1 was already resolved. `debug` is now
+  resolved with the `supports-color` the tree already held. Nothing checks
+  in CI that the lockfile stays what `pnpm dedupe` writes: the answer
+  depends on what the registry serves that day.
+- `.npmrc` is gone. pnpm 12 takes only registry and auth settings from one,
+  and this tree had neither. `package-import-method=hardlink` is
+  `packageImportMethod: hardlink` in `pnpm-workspace.yaml`. Left in
+  `.npmrc`, pnpm 12 reported the setting as unset. **Under pnpm 12 a
+  filesystem that refuses hard links fails the install, where pnpm 10
+  copied.** `pnpm_config_package_import_method=copy` in the environment
+  overrides it. `confirmModulesPurge=false` is dropped: pnpm 12 has no such
+  setting, and with no terminal it recreated a `node_modules` that pnpm 10
+  made, with a warning and no prompt.
+- CI installs pnpm with `pnpm/setup` at a pinned commit, where it used
+  Corepack, which pnpm's documentation says not to use there. The action
+  keeps the store cache, since it knows where pnpm put the store: the path
+  the workflows wrote by hand is not where it is any more. The lint job
+  saves the store and the jobs that need it restore it.
+- Not run here: the image build and the install image, for want of melange
+  and Docker. CI builds the install image. Nothing builds the image in CI.
 ### 2026-12 — the gate runs every task it names
 
 **From 2026-11-21 until 2026-12-01, CI passed without running the worker

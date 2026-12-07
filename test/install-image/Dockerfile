@@ -57,8 +57,10 @@ RUN test ! -e node_modules \
   && node --input-type=module -e \
     'for (const name of ["chalk", "smol-toml", "tsx"]) { try { await import(name); throw new Error(`${name} was present before install`); } catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; } }'
 
-RUN corepack enable \
-  && corepack prepare pnpm@10.30.3 --activate
+# The pnpm package.json pins, from npm: this file writes no pnpm version.
+# lint/test/pnpm-pin.test.mjs runs this instruction with an npm that records
+# what it is asked for, so keep it to the one command.
+RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
 
 # This is the command in the README. It must bootstrap its own locked Node
 # dependencies before the dependency-using CLI modules are imported.

@@ -28,7 +28,7 @@ test("pre-push hook honors package.json packageManager before running Task", () 
 
   assert.match(hook, /package\.json/, "hook must read package.json");
   assert.match(hook, /packageManager/, "hook must honor packageManager");
-  assert.match(hook, /pnpm@\$\{EXPECTED_PNPM_VERSION\}|pnpm@10\.30\.3|\$PACKAGE_MANAGER/, "hook must derive/use the pinned pnpm spec");
+  assert.match(hook, /pnpm@\$\{EXPECTED_PNPM_VERSION\}|\$PACKAGE_MANAGER/, "hook must derive/use the pinned pnpm spec");
   assert.match(hook, /corepack/, "hook should use Corepack when a matching pnpm is not already on PATH");
   assert.match(hook, /mktemp -d/, "hook should isolate selected pnpm in a temp shim dir");
   // Only pnpm gets exposed — prepending the whole install dir would also
@@ -43,8 +43,9 @@ test("pre-push hook honors package.json packageManager before running Task", () 
   // it. The standalone pnpm launcher locates its payload via `dirname "$0"`,
   // so a symlink into a temp dir resolves to a non-existent
   // `.tools/pnpm/<ver>/...` and the launcher dies before printing a version —
-  // which surfaced as the baffling `expected pnpm@10.30.3 after activation,
-  // got pnpm ` (empty version). Regression guard for that push failure.
+  // which surfaced as the baffling `expected <the pinned pnpm> after
+  // activation, got pnpm ` (empty version). Regression guard for that push
+  // failure.
   assert.match(
     hook,
     /exec "%s" "\$@"/,

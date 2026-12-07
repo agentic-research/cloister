@@ -45,10 +45,12 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Enable corepack (provides pnpm via package.json packageManager field)
-        run: |
-          corepack enable
-          corepack prepare --activate
+      - name: Install pnpm (the version package.json pins)
+        # As in ci.yml's lint job. A release keeps no store.
+        uses: pnpm/setup@731dfb6463bbd11c11fd0ee11fe00ed0e36d48a1 # v3.2.0
+        with:
+          install: false
+          node-version-file: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
