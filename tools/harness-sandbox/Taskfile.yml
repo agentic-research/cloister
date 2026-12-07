@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 # The native harness sandbox binary: build it, and test the built binary.
 # Included flat by the root Taskfile, so every task keeps its name

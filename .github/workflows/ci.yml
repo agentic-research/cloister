@@ -55,6 +55,10 @@ jobs:
         # and mache use; bump together when bumping their workflows.
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           # Authenticate the release download to dodge anonymous GitHub API
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -170,6 +174,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Prove a first install from source only
@@ -256,6 +264,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           # Authenticate the release download to dodge anonymous GitHub API
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
@@ -399,6 +411,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Cache pnpm store
@@ -460,6 +476,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Cache pnpm store
@@ -510,6 +530,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Cache pnpm store
@@ -592,6 +616,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
@@ -760,6 +788,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Node dependencies
@@ -811,6 +843,10 @@ jobs:
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Node dependencies

@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 # Recipe tasks live here, not in the root Taskfile.
 #

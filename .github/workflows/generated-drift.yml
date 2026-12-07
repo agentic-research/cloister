@@ -66,6 +66,10 @@ jobs:
         # Taskfile already owns.
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
+          # One exact release, the same in every job and in the install image
+          # (lint/test/task-pin.test.mjs). Without it the action installs the
+          # newest 3.x, and CI changes Task with no commit to show for it.
+          version: 3.55.0
           # Authenticate the release download to dodge anonymous GitHub API
           # rate limits on shared runner IPs — this is a required check, so a
           # flaky Task install would block merges until a manual re-run.

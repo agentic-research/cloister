@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 # The worker that runs on workerd: build, type-check, tests, local serve.
 # Included flat by the root Taskfile, so every task keeps its name

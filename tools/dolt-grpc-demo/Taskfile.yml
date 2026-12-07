@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 # dolt-grpc-demo tasks (cloister-2af014), pulled into the root Taskfile as
 # `task demo:<name>`. The root stays an index.

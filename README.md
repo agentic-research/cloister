@@ -157,8 +157,8 @@ records the direction and what exists.
 
 ## Install
 
-You need Node.js 22 or newer, Rust, [Task](https://taskfile.dev), and the
-Cap'n Proto compiler with its standard schemas (`brew install capnp` on macOS;
+You need Node.js 22 or newer, Rust, [Task](https://taskfile.dev) 3.55 or newer,
+and the Cap'n Proto compiler with its standard schemas (`brew install capnp` on macOS;
 `apt-get install capnproto libcapnp-dev` on Debian/Ubuntu, where the compiler
 and the schemas are separate packages). On Linux the install also links
 libdbus (`libdbus-1-dev pkg-config`).

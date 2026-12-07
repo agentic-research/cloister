@@ -8,6 +8,49 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — the gate runs every task it names
+
+**From 2026-11-21 until 2026-12-01, CI passed without running the worker
+tests and, in all but two of its jobs, without type-checking the code.**
+Nothing those tasks check was broken when they ran again. No commit to this
+repository made them run again.
+
+- What happened. `task lint` skips a task whose `sources:` are unchanged
+  since it last ran. Task before v3.55.0 also wrote that record when it was
+  asked only to list tasks as JSON, and ran nothing. Its changelog for v3.55.0
+  has the fix: "Fixed a task not running after its sources changed when
+  `--list --json` was run in between" (go-task/task#3109).
+  `lint:doc-invocations` landed in 3ae0576 on 2026-11-21 and lists tasks that
+  way, to hold the task names the docs use. In a fresh checkout the listing
+  ran first, and Task reported the tasks whose turn came after it up to date.
+- What it skipped. All 39 `lint` jobs on `main`'s pushes from 3ae0576 to
+  4714456 skipped `type-check`, `test` (the worker suite) and
+  `rs:host-runtime:test`. 35 of them also skipped `manifest`, and six
+  skipped one of the generated-file drift checks. All 39 `verify` jobs on
+  those pushes skipped `test`, `rs:host-runtime:test`,
+  `wire:verify-roundtrip`, `smoke:leyline-stub` and `test:harness-binary`,
+  and 37 skipped `type-check`. Pull requests ran the same workflow. The
+  eleven `lint` jobs on `main` in the day before 3ae0576 ran on the same
+  Task release, 3.54.0, and skipped nothing.
+- How it ended. CI named no Task version, so its action installed the newest
+  3.x. v3.55.0 came out on 2026-12-01. The next run on `main`, 77a64f9 on
+  2026-12-03, installed it and ran every one of those tasks, and they passed.
+  That run's one failure was `rs:audit`, on a crate yanked that week.
+- A developer's machine did the same on an older Task. On 3.54.0, with
+  `.task/` emptied first, `task lint` reported `manifest`, `type-check`,
+  `rs:host-runtime:test` and `test` up to date and exited 0.
+- Every Taskfile now states `version: "3.55"`. Task refuses a Taskfile newer
+  than itself, so an older Task stops with a message and runs nothing. That
+  also covers an editor that lists tasks in the background, the case the
+  upstream fix names, which no change to this repository's own listing could
+  reach. **`task` now needs Task 3.55.0 or newer.**
+- CI and the install image install Task 3.55.0 exactly. The image was on
+  3.49.1.
+- `lint/test/task-pin.test.mjs` holds the stated version. On the Task that is
+  running it tries both of Task's refusals, and it lists tasks and checks
+  that a changed task still runs. It holds CI and the image to one release.
+- `lint:doc-invocations` asks Task for names only (`--no-status`).
+
 ### 2026-12 — a cluster-tier Worker's compatibility date is read by the flags it turns on (ADR-0013)
 
 - `lint:bundle-isolation` Inv 1 reads a cluster-tier Worker's

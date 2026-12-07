@@ -1,4 +1,4 @@
-version: "3"
+version: "3.55"
 
 # The `cloister` command: the operator aliases that delegate to it, and its
 # tests. Included flat by the root Taskfile, so every task keeps its name
@@ -209,6 +209,10 @@ tasks:
       # build from, and the image's command, which every gateway's args restate.
       - config.capnp
       - apko.yaml
+      # Where CI and the install image name the Task release they install,
+      # which task-pin.test reads.
+      - .github/workflows/*.yml
+      - test/install-image/Dockerfile
 
   init:
     desc: "Scaffold a starter cluster from a recipe (cloister-ca1dab). Usage: task init -- --recipe <name> --out <dir> [--port N]. Without args, prints --help."

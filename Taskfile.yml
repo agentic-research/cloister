@@ -1,4 +1,10 @@
-version: "3"
+# The oldest Task that may run these files, which Task itself holds: it refuses
+# a Taskfile newer than itself, and an included one that states another version,
+# so every Taskfile below states this one. Before v3.55.0 Task marked a task up
+# to date when it was asked only to list tasks as JSON (go-task/task#3109), as
+# an editor does and as lint:doc-invocations does, and the gate then skipped it.
+# lint/test/task-pin.test.mjs holds the number and tries the listing.
+version: "3.55"
 
 includes:
   rs:
