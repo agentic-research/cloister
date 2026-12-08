@@ -441,7 +441,7 @@ test("bridgedEdges reports the connection, ends and host port", async () => {
     env: "local",
     readManifest: (p) => bridgedManifests[p],
   });
-  assert.deepEqual(edges, [{ connection: "orders-db", from: "orders", to: "dolt", port: "mysql", hostPort: 30306 }]);
+  assert.deepEqual(edges, [{ connection: "orders-db", from: "orders", dialer: "orders", to: "dolt", port: "mysql", hostPort: 30306 }]);
 });
 
 test("an all-kubernetes fixture emits no bridge policy and no bridged edge", async () => {

@@ -8,6 +8,33 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a Worker inside a host may leave it, through its host (ADR-0089 §4)
+
+- **A Worker inside a host may declare a connection out of it.** The parser
+  refused it. Its binding is an external service named
+  `<worker>.<binding>`, and every placement gives its address on the
+  host's command line, as for the host's own Worker (ADR-0075 §15). The
+  edge is the host's: compose puts the host on the edge's network and
+  mounts a socket's directory into it, the Kubernetes and Knative lowering
+  admit the host's pods to the target, the microVM plan gives the host the
+  connect grant (one per port), and `cluster up` starts the host after the
+  target. `cluster graph` shows the carrier as `<kind> (through "<host>")`.
+  `inspect --env` holds the flag to the connection's target, and names the
+  Worker that binds it.
+- **Breaking: an edge out of a bundle that runs workerd is `none` when its
+  process is not shown to carry it for the declaring Worker alone**: when
+  the bundle's `args` are not `serve [--experimental] <config-file>`, or
+  when another Worker in the process is not cluster-tier. This holds for
+  the host's own edges too, which read the placement's strength until now.
+  A `minStrength` above `none` on such an edge fails the build, in every
+  placement, compose included. No committed cluster changes: `cluster
+  graph` prints the same for each.
+- **`runtime plan` refuses a host and a Worker inside it that bridge a
+  connection of one name, or reach one bridged port**, by name: LLO's broker
+  names an entry after its connection and listens on each endpoint once.
+- A message about a connection a host dials for a Worker inside it names
+  both: `connection "api" (from "tool", a Worker inside "edge")`.
+
 ### 2026-12 — every placement gives a Worker's bindings their addresses (ADR-0075 §15)
 
 - **`cluster lower` and `runtime plan` give a bundle that runs workerd the

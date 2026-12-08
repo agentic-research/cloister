@@ -59,6 +59,32 @@ export function hostNameIn(bundle, byName) {
 export const envRowsOf = (bundle) => bundle?.kind?.external?.env ?? bundle?.kind?.workerd?.env ?? [];
 
 /**
+ * The name of the bundle whose process dials connection `c`: the host of the
+ * bundle that declares it (ADR-0089 §4, "Ends in two hosts"). A Worker inside
+ * a host has no process of its own, so its connection out of the host is
+ * dialled by the host's, and a placement lowers it as an edge from the host:
+ * its network, its policy, its grant, its start order. What names the edge
+ * stays the declaration's, `c.from` and `c.name`, which its binding and its
+ * address flag are named by.
+ *
+ * It is a name, the one the Worker gives its host, and a reader looks it up
+ * as it would `c.from`. The parser holds that name to a declared bundle. A
+ * view of the cluster that leaves the host out, as compose's does for a host
+ * placed elsewhere, does not run the process that dials, and a reader of it
+ * finds no such bundle there: nothing stands in for the host, and the
+ * Worker's own name is never read as a process. `c.from` itself when it is
+ * no bundle `byName` holds.
+ *
+ * @param {{from: string}} c a connection
+ * @param {Map<string, object>} byName the bundles a reader holds, by name
+ */
+export function dialerOf(c, byName) {
+  const from = byName.get(c.from);
+  if (from === undefined) return c.from;
+  return isHosted(from) ? hostNameOf(from) : from.name;
+}
+
+/**
  * True when connection `c` stays inside one host: its source and a target
  * run in one workerd. It is then a service binding in that host's config,
  * with no address, and no placement lowers it (ADR-0089 §4).
@@ -106,8 +132,8 @@ export const argsOf = (bundle) => bundle?.kind?.external?.args ?? bundle?.args ?
  * clause about the host, or null when all of it is.
  *
  * A host's `args` are workerd's arguments: every placement starts the
- * process with them, and compose appends its connections' addresses to them
- * (ADR-0075 §14). `workerd serve` takes options that open the process beside
+ * process with them, and appends to them only the addresses of the bindings
+ * that leave it (`hostFlags`, ADR-0075 §14, §15). `workerd serve` takes options that open the process beside
  * its config: `--debug-port` "exposes a privileged interface that allows
  * access to all services in the process", and `--socket-addr` moves a
  * listener. Those are not listed here. One shape is read,
@@ -181,6 +207,70 @@ export function insideHostHold(host, target) {
   return {
     strength: "capability",
     why: `the workerd config written for "${host.name}" from this declaration names "${target.name}"'s Worker only where a connection declared to it is bound, and no socket serves it (lint:bundle-isolation Inv 19 holds the config those bindings are written into). "${host.name}" starts workerd with nothing that opens another way in. So in an image built from this declaration, a Worker with no connection to "${target.name}" has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
+  };
+}
+
+/**
+ * What the process that dials an edge adds to the edge's strength, when that
+ * process is a host's workerd (ADR-0089 §4, "Ends in two hosts", amended
+ * 2026-12-08). The placement gives the edge between the two processes its
+ * strength, as it gives any edge. A host's process runs more than one Worker
+ * and dials for each, so that strength is the declaring Worker's edge only
+ * when nothing else in the process reaches the target through the address
+ * it dials. Each part of that is held where it can be read:
+ *
+ *   - the external service the edge leaves through is bound under one name,
+ *     the declaring Worker's binding: the workerd driver generates it from
+ *     the connection, and `lint:bundle-isolation` Inv 16 holds the config;
+ *   - every other Worker in the process has no way out of its isolate but its
+ *     own bindings: a cluster-tier Worker, which Inv 1 and Inv 17 hold to
+ *     that. No rail holds a Worker of another tier to it;
+ *   - the process opens nothing beside its config: the host's command line,
+ *     read here (`hostStartProblem`). workerd's --debug-port reaches every
+ *     service in the process, the one the edge leaves through among them.
+ *
+ * Null when the process runs no workerd, and when all of it holds and the
+ * declaring Worker is the only one in the process: the placement's reading
+ * is then the whole of it. Otherwise `capped` is true when the edge is
+ * `none`, and `why` says, in sentences, what holds it or what does not.
+ *
+ * Like `insideHostHold`, a statement about the config the workerd driver
+ * writes from this declaration, read from the declaration. The graph and the
+ * parser's `minStrength` check read it.
+ *
+ * @param {string} from the bundle that declares the connection
+ * @param {Map<string, object>} byName every bundle as declared (the zod shape: it reads `tier` and `workerdServiceName`), by name
+ * @returns {null | {capped: boolean, why: string}}
+ */
+export function leavingHostHold(from, byName) {
+  const host = hostOf(byName.get(from), byName);
+  if (host === null || isHosted(host) || text(host.workerdServiceName) === "") return null;
+  const dials = `"${host.name}"'s process dials it for ${from === host.name ? "its own Worker" : `the Worker "${from}"`}`;
+  const alone = `so nothing shows the process carries the edge for "${from}" alone (ADR-0089 §4)`;
+  const unread = hostStartProblem(host);
+  if (unread !== null) {
+    return {
+      capped: true,
+      why: `${dials}, and ${unread}. What the process opens beside its config is then not known (workerd's --debug-port, for one, reaches every service in it, the one this edge leaves through among them), ${alone}`,
+    };
+  }
+  const said = (b) => (b === host ? `"${host.name}"'s own Worker` : `the Worker "${b.name}"`);
+  const others = [...byName.values()].filter((b) => b.name !== from && hostOf(b, byName) === host);
+  const open = others.filter((b) => b.tier !== "cluster");
+  if (open.length > 0) {
+    return {
+      capped: true,
+      why: `${dials}, and ${open.map((b) => `${said(b)} is ${b.tier}-tier`).join(", and ")}. No rail holds a Worker that is not ` +
+        `cluster-tier to no way out of its isolate (Inv 1 and Inv 17 hold a cluster-tier Worker's): it can reach what the process reaches, ${alone}`,
+    };
+  }
+  if (others.length === 0) return null;
+  const one = others.length === 1;
+  return {
+    capped: false,
+    why: `${dials}. Only "${from}"'s binding names the external service the edge leaves through (Inv 16), and ${others.map(said).join(" and ")}, ` +
+      `in the same process, ${one ? "is" : "are"} cluster-tier, with no way out of ${one ? "its isolate" : "their isolates"} but ${one ? "its" : "their"} own ` +
+      `bindings (Inv 1, Inv 17). So the process carries the edge for "${from}" alone (ADR-0089 §4)`,
   };
 }
 

@@ -34,6 +34,7 @@ import {
   DEFAULT_CHANNEL_DIR,
   checkableBundle,
   URL_SCHEMES,
+  connectionKey,
   lowerBridgedConnections,
   lowerChannels,
 } from "../lib/cluster/connections.mjs";
@@ -215,10 +216,11 @@ export function buildLaunchPlan(cluster, lock, options) {
   // binding in the image's workerd config. One inside the workerd has no
   // address, and no grant presents it. One that leaves it is dialled at the
   // guest port its grant presents, which workerd is given on its command
-  // line, after the bundle's args (`hostFlags`, ADR-0075 §14).
+  // line, after the bundle's args (`hostFlags`, ADR-0075 §14), whichever
+  // Worker of the workerd reads it (ADR-0089 §4).
   const environment = lowerEnvironment(bundle.name, placedEnvRows(bundle), dials);
   const flags = hostFlags(cluster, bundle, (r) => {
-    const dial = dials.get(r.connection);
+    const dial = dials.get(connectionKey(r.bundle, r.connection));
     if (!dial) {
       throw new Error(`bundle ${JSON.stringify(r.bundle)} reads connection ${JSON.stringify(r.connection)} as binding ${JSON.stringify(r.name)}, which this bundle does not declare for this environment, so no grant presents it`);
     }
@@ -314,7 +316,7 @@ export function lowerEnvironment(bundleName, env, dials = new Map()) {
     }
     if (typeof entry?.connection === "string" && entry.connection !== "") {
       const where = `bundle ${bundleText} environment variable ${JSON.stringify(name)}`;
-      const dial = dials.get(entry.connection);
+      const dial = dials.get(connectionKey(bundleName, entry.connection));
       if (!dial) {
         throw new Error(`${where} is bound to connection ${JSON.stringify(entry.connection)}, which this bundle does not declare for this environment, so no grant presents it`);
       }

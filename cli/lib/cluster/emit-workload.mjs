@@ -40,7 +40,7 @@ import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isSer
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
-import { placedConnections, placedEnvRows } from "./hosts.mjs";
+import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
 import { hostFlags, workerConnections } from "./worker-connections.mjs";
 
 
@@ -249,8 +249,9 @@ function started(external, flags = []) {
  * the operator's to write in the manifest (ADR-0070 §2), and this says so.
  *
  * @param {string} name
- * @param {string[]} callers every bundle a connection into this one is from
- * @param {Array<{from: string, port: string}>} bridges the bridged edges into it (`bridgedConnections`)
+ * @param {string[]} callers every bundle whose pods dial this one, for a
+ *   connection into it
+ * @param {Array<{dialer: string, port: string}>} bridges the bridged edges into it (`bridgedConnections`)
  * @returns {string[]} the header's last lines
  */
 function admitted(name, callers, bridges) {
@@ -258,7 +259,7 @@ function admitted(name, callers, bridges) {
   const list = (items) => items.map((x) => `"${x}"`).join(", ");
   const ports = [...new Set(bridges.map((e) => e.port))];
   const port = `${ports.length === 1 ? "port" : "ports"} ${list(ports)}`;
-  const sources = [...new Set(bridges.map((e) => e.from))];
+  const sources = [...new Set(bridges.map((e) => e.dialer))];
   return [
     `\`cloister cluster k8s\` admits its declared callers: ${callers.join(", ")}, and on ${port} every source.`,
     `${list(sources)} dial${sources.length === 1 ? "s" : ""} it from the host, through the node port its Service publishes, and a caller`,
@@ -327,7 +328,14 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
   }
 
   // A Worker inside this bundle's workerd is in its pod: no policy admits it.
-  const callers = placedConnections({ bundles, connections }).filter((c) => c.targets.some((t) => t.env === env && t.bundle === name)).map((c) => c.from);
+  // A Worker inside another bundle's dials from that bundle's pods, which are
+  // the ones admitted (ADR-0089 §4).
+  const callers = [...new Set(
+    placedConnections({ bundles, connections }).filter((c) => c.targets.some((t) => t.env === env && t.bundle === name)).map((c) => {
+      const dialer = dialerOf(c, byName);
+      return dialer === c.from ? dialer : `${dialer} (for ${c.from}, a Worker inside it)`;
+    }),
+  )];
   const header = headerOf({
     name, env, external, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${ports.length ? " and a Service" : ""}`,

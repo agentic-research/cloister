@@ -52,7 +52,7 @@ import {
 } from "./connections.mjs";
 import { connectionEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { hostOf, insideHostHold } from "./hosts.mjs";
+import { dialerOf, hostOf, insideHostHold, leavingHostHold } from "./hosts.mjs";
 import { bundleServices, connectionSocketExposure, socketPlan } from "./socket-dirs.mjs";
 
 const quoted = (names) => names.map((name) => `"${name}"`).join(" and ");
@@ -129,13 +129,13 @@ function composeConnection(c, nets, plan, services) {
   if (edge.kind === "socket") {
     const over = `socket ${edge.path}`;
     const reach = connectionSocketExposure(edge.from, edge.connection, plan);
-    if (reach?.path !== edge.path) return { over, strength: "none", why: `compose mounts no directory for ${edge.path} into "${edge.from}"` };
+    if (reach?.path !== edge.path) return { over, strength: "none", why: `compose mounts no directory for ${edge.path} into "${edge.dialer}"` };
     if (reach.bound.length === 0) return { over, strength: "none", why: `nothing binds ${edge.path}, so a dial there reaches no one` };
     return { over, ...socketHeld(reach) };
   }
   const over = edge.address || edge.hostPort || "";
   if (edge.kind === "namespace") {
-    return { over, strength: "none", why: `"${edge.to}" runs inside "${edge.from}"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "${edge.from}" is on can` };
+    return { over, strength: "none", why: `"${edge.to}" runs inside "${edge.dialer}"'s network namespace. Who else reaches it depends on the address it listens on, and compose does not constrain that: on any address but loopback, every container on a network "${edge.dialer}" is on can` };
   }
   if (edge.kind !== "network") return { over, strength: "none", why: `${edge.reason}, so compose cannot carry it` };
   const { network, undeclared } = networkExposure(edge, nets, services);
@@ -145,7 +145,7 @@ function composeConnection(c, nets, plan, services) {
   return {
     over,
     strength: "capability",
-    why: `only "${edge.from}" and "${edge.to}" are on network ${network}, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "${edge.to}" can reach "${edge.from}"'s ports too`,
+    why: `only "${edge.dialer}" and "${edge.to}" are on network ${network}, and no container is on a shared one, so a bundle with no connection has no route to the port. The network joins them both ways: "${edge.to}" can reach "${edge.dialer}"'s ports too`,
   };
 }
 
@@ -210,18 +210,22 @@ export function clusterGraph(cluster, env) {
       elsewhere.push({ from: c.from, name: c.name, envs: c.targets.map((t) => t.env) });
       continue;
     }
+    // A Worker inside a host dials through its host's process, so the edge is
+    // the host's (`dialerOf`, ADR-0089 §4), and its source is still named.
+    const dialer = dialerOf(c, declared);
+    const through = dialer === c.from ? "" : ` (through "${dialer}")`;
     // A Service cloister does not place. The parser lets only a bundle placed
     // kubernetes or knative name one, and nothing cloister writes holds the
     // edge (ADR-0069 §1, ADR-0070 §3, amendments of 2026-12-08).
     if (isServiceTarget(target)) {
       const s = target.kubernetesService;
-      const fromKind = placementFor(bundles.get(c.from), env);
+      const fromKind = placementFor(bundles.get(dialer), env);
       edges.push({
         from: c.from,
         to: "",
         declaredAs: "connection",
         name: c.name,
-        carrier: `${fromKind ?? "unplaced"} → ${serviceLabel(s)}, port ${s.port}, at its cluster DNS name ${serviceHost(s)}`,
+        carrier: `${fromKind ?? "unplaced"}${through} → ${serviceLabel(s)}, port ${s.port}, at its cluster DNS name ${serviceHost(s)}`,
         strength: "none",
         minStrength: c.minStrength || "none",
         meetsMinimum: STRENGTHS.indexOf("none") >= STRENGTHS.indexOf(c.minStrength || "none"),
@@ -250,11 +254,11 @@ export function clusterGraph(cluster, env) {
       });
       continue;
     }
-    const fromKind = placementFor(bundles.get(c.from), env);
+    const fromKind = placementFor(bundles.get(dialer), env);
     const toKind = placementFor(bundles.get(target.bundle), env);
     // An end whose placement reads a manifest, and names none, is described
     // somewhere else (a plan). cloister writes nothing for it.
-    const unwritten = [[c.from, fromKind], [target.bundle, toKind]]
+    const unwritten = [[dialer, fromKind], [target.bundle, toKind]]
       .filter(([name, kind]) => MANIFEST_KINDS.includes(kind) && placementManifest(bundles.get(name), env) === "")
       .map(([name]) => name);
     // A bridged edge is lowered on both sides: `runtime plan` writes the
@@ -265,23 +269,31 @@ export function clusterGraph(cluster, env) {
     // read from the network plan the emitter attaches services from.
     const composed = fromKind === "compose" && toKind === "compose" ? composeConnection(c, nets, plan, services) : null;
     const held = !composed && lowered ? strengthIn(fromKind, toKind, target.bundle) : null;
-    const strength = composed ? composed.strength : held ? held.strength : "none";
+    const placed = composed ? composed.strength : held ? held.strength : "none";
+    // The process that dials, when it is a host's workerd, dials for each of
+    // its Workers: what holds the address to the declaring one is read too,
+    // and caps the edge when it does not hold (ADR-0089 §4).
+    const leaving = leavingHostHold(c.from, declared);
+    const strength = leaving?.capped ? "none" : placed;
     const over = composed?.over ? `, ${composed.over}` : bridged ? ", from the host to the target Service's node port, through LLO's broker" : "";
     edges.push({
       from: c.from,
       to: target.bundle,
       declaredAs: "connection",
       name: c.name,
-      carrier: `${fromKind ?? "unplaced"} → ${toKind ?? "unplaced"}, port "${target.port}"${over}`,
+      carrier: `${fromKind ?? "unplaced"}${through} → ${toKind ?? "unplaced"}, port "${target.port}"${over}`,
       strength,
       // "none" when cluster.toml asks for no minimum: every edge meets it.
       minStrength: c.minStrength || "none",
       meetsMinimum: STRENGTHS.indexOf(strength) >= STRENGTHS.indexOf(c.minStrength || "none"),
-      why: composed
-        ? composed.why
-        : held?.bridges.length
-          ? bridgedWhy(target.bundle, target.port, held.bridges)
-          : connectionWhy([[c.from, fromKind], [target.bundle, toKind]], fromKind, toKind, strength, unwritten),
+      why: [
+        composed
+          ? composed.why
+          : held?.bridges.length
+            ? bridgedWhy(target.bundle, target.port, held.bridges)
+            : connectionWhy([[dialer, fromKind], [target.bundle, toKind]], fromKind, toKind, placed, unwritten),
+        leaving?.why,
+      ].filter(Boolean).join(". "),
       role: edgeRole(c.from, target.bundle, declared),
       service: NO_SERVICE,
     });

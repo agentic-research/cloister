@@ -24,7 +24,7 @@
 // binding cannot carry. The workerd driver writes them into the emitted
 // config (cli/lib/cluster/workerd-bindings.mjs, through
 // gen/emit-workerd-config.mjs); every placement that starts a host writes the
-// external ones' addresses, through `hostArgs`; the rails read the config
+// external ones' addresses, through `hostFlags`; the rails read the config
 // with them added. All of them take the rows from here.
 //
 // The parser holds every Worker's rows to these refusals when the file is
@@ -71,11 +71,14 @@ function bindingNameProblem(name) {
  * placement can give it), a name that is not an identifier or is read twice
  * on one Worker, a connection that targets a bundle in the same workerd
  * together with any other bundle (the image's config is one for every env, so
- * the binding has one target), a connection from a hosted Worker out of its
- * host (no placement gives that binding an address yet), a Worker whose
- * binding leaves its host and whose name holds "=" (workerd reads
- * `--external-addr=<service>=<address>` up to its first "="), and a binding
- * whose external service's name is a Worker's in the same workerd.
+ * the binding has one target), a Worker whose binding leaves its host and
+ * whose name holds "=" (workerd reads `--external-addr=<service>=<address>`
+ * up to its first "="), and a binding whose external service's name is a
+ * Worker's in the same workerd.
+ *
+ * A binding of a Worker inside a host leaves it as one of the host's own
+ * does: through an external service, which the host's process dials
+ * (`dialerOf`, ADR-0089 §4).
  *
  * `host` is the bundle whose workerd the Worker runs in. `service` is the
  * config service the binding targets: the target's Worker, or, when
@@ -150,12 +153,6 @@ export function workerConnections(cluster, of = () => true) {
             `a connection inside a host targets that bundle alone (ADR-0089 §4)`,
         );
       }
-      if (inside.length === 0 && host !== b.name) {
-        throw new Error(
-          `${where}, which leaves its host "${host}". The host's process would dial that address, and no placement ` +
-            `gives a hosted Worker's binding one yet (ADR-0089, "Built": a hosted Worker's connection out of its host)`,
-        );
-      }
       if (inside.length === 0 && worker.includes("=")) {
         throw new Error(
           `${where}, which leaves its host, so a placement gives its address as --external-addr=<service>=<address>, ` +
@@ -188,9 +185,10 @@ export function workerConnections(cluster, of = () => true) {
  */
 function hostArgsProblem(host, rows) {
   if (rows.length === 0 || argsOf(host).length > 0) return null;
-  const which = rows.length === 1 ? `binding "${rows[0].name}" leaves` : `bindings ${rows.map((r) => `"${r.name}"`).join(", ")} leave`;
+  // Named by service: a binding is the Worker's, and the host may run several.
+  const which = rows.length === 1 ? `binding "${rows[0].service}" leaves` : `bindings ${rows.map((r) => `"${r.service}"`).join(", ")} leave`;
   return (
-    `bundle "${host.name}" runs the Worker "${text(host.workerdServiceName)}", and ${which} its workerd, so every placement ` +
+    `bundle "${host.name}" runs workerd, and ${which} it, so every placement ` +
     `gives the address on workerd's command line, after the bundle's args. A placement's arguments replace the image's ` +
     `command, so declare that command in args (for the gateway's image: serve --experimental ` +
     `/usr/share/cloister/dist/config.capnp) (ADR-0075 §14)`

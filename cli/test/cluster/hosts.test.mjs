@@ -25,7 +25,8 @@ import { parseAllDocuments } from "yaml";
 
 import { emitK8sDir, lowerDir } from "../../commands/cluster.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
-import { PLACEMENT_KINDS, checkableBundle, placementFor } from "../../lib/cluster/connections.mjs";
+import { PLACEMENT_KINDS, checkableBundle, lowerBridgedConnections, placementFor } from "../../lib/cluster/connections.mjs";
+import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import {
   BINDING_PROTOCOLS,
@@ -88,13 +89,14 @@ ${row.includes("=") ? row : `connection = "${row}"`}
  * @param {string} [o.mode] executionMode
  * @param {string} [o.extra] more TOML, in the bundle's table
  * @param {string[] | null} [o.args] what it starts workerd with; null declares none
+ * @param {string} [o.tier]
  */
-function host({ name = "edge", worker = name, env = [], placed = [], mode = "", extra = "", args = ["serve", "/etc/workerd/config.capnp"] } = {}) {
+function host({ name = "edge", worker = name, env = [], placed = [], mode = "", extra = "", args = ["serve", "/etc/workerd/config.capnp"], tier = "cluster" } = {}) {
   return `
 [[bundles]]
 name = "${name}"
 kind = "external"
-tier = "cluster"${worker === "" ? "" : `\nworkerdServiceName = "${worker}"`}
+tier = "${tier}"${worker === "" ? "" : `\nworkerdServiceName = "${worker}"`}
 ${extra}
 [bundles.external]
 image = "example.com/${name}:1"
@@ -120,6 +122,7 @@ ${placements(placed)}`;
  * @param {string} [o.table] more keys under `[bundles.workerd]`
  * @param {string} [o.extra] more TOML, in the bundle's table
  * @param {string} [o.after] more TOML, after the bundle's ports
+ * @param {string} [o.tier]
  */
 const FETCH_PORT = `
 [[bundles.ports]]
@@ -127,12 +130,12 @@ name = "fetch"
 appProtocol = "art.http"
 expose = "cluster"
 `;
-function hosted({ name = "tool", worker = name, inside = "edge", env = [], port = FETCH_PORT, table = "", extra = "", after = "" } = {}) {
+function hosted({ name = "tool", worker = name, inside = "edge", env = [], port = FETCH_PORT, table = "", extra = "", after = "", tier = "cluster" } = {}) {
   return `
 [[bundles]]
 name = "${name}"
 kind = "workerd"
-tier = "cluster"${worker === null ? "" : `\nworkerdServiceName = "${worker}"`}
+tier = "${tier}"${worker === null ? "" : `\nworkerdServiceName = "${worker}"`}
 ${extra}
 [bundles.workerd]${inside === null ? "" : `\nhost = "${inside}"`}
 ${table}${envRows("workerd", env)}${port}${after}`;
@@ -462,7 +465,7 @@ test("a host with a binding that leaves its workerd declares the command it star
   // would start with nothing but the address flags.
   await assert.rejects(
     parse(host({ env: [["API", "api"]], args: null }), api(), connection("edge", "api", [["compose", "api", "http"]])),
-    literal('bundle "edge" runs the Worker "edge", and binding "API" leaves its workerd, so every placement gives the address on workerd\'s command line, after the bundle\'s args.'),
+    literal('bundle "edge" runs workerd, and binding "edge.API" leaves it, so every placement gives the address on workerd\'s command line, after the bundle\'s args.'),
   );
   // A binding inside it is given no address, so a host whose bindings all
   // stay inside declares no command of its own.
@@ -693,19 +696,26 @@ test("a hosted Worker is reached only from inside its host: a caller outside is 
   );
 });
 
-test("a hosted Worker's connection out of its host is refused by name: no placement gives its binding an address yet", async () => {
+test("a hosted Worker's connection out of its host is its host's process's, and the host is the end placed", async () => {
+  // To another process, and to another host's: the host's process dials each
+  // (ADR-0089 §4, "Ends in two hosts"), and the Worker names the edge.
+  const out = await parse(host(), hosted({ env: [["API", "api"]] }), api(), connection("tool", "api", [["compose", "api", "http"]]));
+  assert.deepEqual(out.connections.map((c) => [c.from, c.name]), [["tool", "api"]]);
+  await parse(host(), hosted({ env: [["EDGE_B", "edge-b"]] }), host({ name: "edge-b" }), connection("tool", "edge-b", [["compose", "edge-b", "http"]]));
+  // The host is the end placed in each environment the edge names.
   await assert.rejects(
-    parse(host(), hosted(), api(), connection("tool", "api", [["compose", "api", "http"]])),
-    literal(
-      'connection "api" (from "tool") env "compose": "tool" is a Worker inside "edge"\'s workerd, and "api" runs outside it. ' +
-        "The host's process would dial that address, and no placement gives a hosted Worker's binding one yet " +
-        '(ADR-0089, "Built": a hosted Worker\'s connection out of its host)',
+    parse(
+      host({ placed: [["prod", "kubernetes", "edge.yaml"]] }),
+      hosted(),
+      api({ placed: [["prod", "kubernetes", "api.yaml"], ["staging", "kubernetes", "api.yaml"]] }),
+      connection("tool", "api", [["staging", "api", "http"]]),
     ),
+    literal('bundle "edge" runs the Worker "tool", which is the from of connection "api", but has no placement for env "staging"'),
   );
-  // To another host's process as well: it is another workerd.
+  // The Worker still names the edge, so its name is held as an end's is.
   await assert.rejects(
-    parse(host(), hosted(), host({ name: "edge-b" }), connection("tool", "edge-b", [["compose", "edge-b", "http"]])),
-    /"tool" is a Worker inside "edge"'s workerd, and "edge-b" runs outside it\. The host's process would dial that address/,
+    parse(host(), hosted({ name: "Tool", env: [["API", "api"]] }), api(), connection("Tool", "api", [["compose", "api", "http"]])),
+    literal('bundle "Tool" is the from of connection "api", so its name must be a DNS label'),
   );
 });
 
@@ -904,4 +914,216 @@ test("cluster up: a Worker is not started, starts no ordering, and is listed wit
   // It is none: neither end of it is started on its own.
   const cycle = await parse(host({ mode: "microvm" }), hosted(), BOTH_WAYS("local"));
   assert.deepEqual(startOrder(cycle, "local").order, ["edge"]);
+});
+
+// ── §4, "Ends in two hosts": a Worker's edge out of its host ─────────────
+//
+// For each placement: cluster A, where the Worker `tool` inside `edge`
+// declares the connection to `api`, and cluster B, where `edge` declares it.
+// `edge`'s process dials it in both, so what a placement writes for A is what
+// it writes for B, but for the names that say who declared the edge: the
+// Worker's binding, the policy named for the connection, and the words that
+// say whose it is.
+
+/** The two clusters, with `edge` and `api` placed by `placed`. */
+function outPair({ edgePlaced, apiPlaced, env, edgeMode = "", apiMode = "" }) {
+  const reach = (from) => connection(from, "api", [[env, "api", "http"]]);
+  return {
+    worker: [HEAD, host({ placed: edgePlaced, mode: edgeMode }), hosted({ env: [["API", "api"]] }), api({ placed: apiPlaced, mode: apiMode }), reach("tool")].join(""),
+    host: [HEAD, host({ placed: edgePlaced, mode: edgeMode, env: [["API", "api"]] }), hosted(), api({ placed: apiPlaced, mode: apiMode }), reach("edge")].join(""),
+  };
+}
+
+/**
+ * What a placement writes for cluster A, with each name that says the Worker
+ * declared the edge replaced by what it writes for B. Each must be written:
+ * a name A does not write is not a difference the comparison holds.
+ */
+function asHostDeclared(text, names) {
+  let out = text;
+  for (const [worker, host] of names) {
+    assert.ok(out.includes(worker), `expected ${JSON.stringify(worker)} in:\n${text}`);
+    out = out.replaceAll(worker, host);
+  }
+  return out;
+}
+/** The binding is the Worker's, and its external service is named for it. */
+const BINDING = ["tool.API", "edge.API"];
+/** The target's workload lists each caller by the process that dials. */
+const CALLER = ["edge (for tool, a Worker inside it).", "edge."];
+/** A policy is named for the connection it admits, which the Worker declares. */
+const POLICY = ["cloister-allow-tool-api", "cloister-allow-edge-api"];
+
+test("compose: a Worker's edge out of its host is its host's, and only the binding's name says whose", async () => {
+  const both = outPair({ env: "compose", edgePlaced: [], apiPlaced: [] });
+  const emitted = {};
+  for (const [which, toml] of Object.entries(both)) {
+    const warnings = [];
+    emitted[which] = { yaml: emitCompose(await parseTomlToCluster(toml), new Map(), { warn: (m) => warnings.push(m) }), warnings };
+  }
+  assert.equal(asHostDeclared(emitted.worker.yaml, [BINDING]), emitted.host.yaml);
+  assert.deepEqual(emitted.worker.warnings, emitted.host.warnings);
+  // The host's container is on the network to the target, and is given the address.
+  const { edge } = objectsOf(emitted.worker.yaml)[0].services;
+  assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["edge-edge-api"]]);
+});
+
+for (const kind of ["kubernetes", "knative"]) {
+  test(`cluster lower (${kind}): a Worker's edge out of its host is written into its host's workload, by the Worker's binding`, async () => {
+    const both = outPair({ env: "prod", edgePlaced: [["prod", kind, "edge.yaml"]], apiPlaced: [["prod", "kubernetes", "api.yaml"]] });
+    const lowered = {};
+    for (const [which, toml] of Object.entries(both)) {
+      await inDir(toml, async (dir) => {
+        const { written } = await lowerDir({ root: dir, env: "prod" });
+        assert.deepEqual(written, ["edge.yaml", "api.yaml"], which);
+        lowered[which] = Object.fromEntries(written.map((file) => [file, readFileSync(join(dir, file), "utf8")]));
+      });
+    }
+    assert.equal(asHostDeclared(lowered.worker["edge.yaml"], [BINDING]), lowered.host["edge.yaml"]);
+    assert.equal(asHostDeclared(lowered.worker["api.yaml"], [CALLER]), lowered.host["api.yaml"]);
+    const [container] = objectsOf(lowered.worker["edge.yaml"])[0].spec.template.spec.containers;
+    assert.deepEqual(container.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api.api.svc.cluster.local:9000"]);
+  });
+}
+
+test("cluster k8s: a Worker's edge out of its host admits its host's pods, by a policy named for the connection", async () => {
+  const both = outPair({ env: "prod", edgePlaced: [["prod", "kubernetes", "edge.yaml"]], apiPlaced: [["prod", "kubernetes", "api.yaml"]] });
+  const emitted = {};
+  for (const [which, toml] of Object.entries(both)) {
+    await inDir(toml, async (dir) => {
+      await lowerDir({ root: dir, env: "prod" });
+      const out = join(dir, "k8s");
+      const written = await emitK8sDir({ root: dir, env: "prod", out });
+      emitted[which] = { files: Object.fromEntries(written.files.map((f) => [f, readFileSync(join(out, f), "utf8")])), references: written.references, unreferenced: written.unreferenced };
+    });
+  }
+  const all = (files) => Object.entries(files).map(([file, text]) => `--- ${file}\n${text}`).join("");
+  assert.equal(asHostDeclared(all(emitted.worker.files), [BINDING, CALLER, POLICY]), all(emitted.host.files));
+  // The policy admits the pods that run the Worker, which are its host's, at
+  // the port the edge reaches.
+  const allow = objectsOf(emitted.worker.files["api/20-networkpolicy.yaml"]).find((o) => o.metadata.name === "cloister-allow-tool-api");
+  assert.deepEqual(allow.spec.ingress, [{
+    from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "edge" } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "edge" } } }],
+    ports: [{ protocol: "TCP", port: 9000 }],
+  }]);
+  // The address the host's container holds is the Worker's connection's, and says so.
+  assert.deepEqual(emitted.worker.references.map((r) => [r.bundle, r.where, r.to, r.connections, r.worker]), [["edge", "args", "api", ["api"], "tool"]]);
+  assert.deepEqual(emitted.worker.references.map(({ worker, ...r }) => r), emitted.host.references);
+  assert.deepEqual([emitted.worker.unreferenced, emitted.host.unreferenced], [[], []]);
+});
+
+test("runtime plan (microvm): a Worker's edge out of its host is granted to its host's guest, at the port its flag gives", async () => {
+  const both = outPair({ env: "local", edgePlaced: [], apiPlaced: [], edgeMode: "microvm", apiMode: "microvm" });
+  assert.equal(asHostDeclared(JSON.stringify(await plan(both.worker, "edge")), [BINDING]), JSON.stringify(await plan(both.host, "edge")));
+  assert.deepEqual(await plan(both.worker, "api"), await plan(both.host, "api"));
+  const edge = await plan(both.worker, "edge");
+  assert.deepEqual(edge.artifact.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=127.0.0.1:9000"]);
+  assert.deepEqual(edge.confinement.unixSocket.allow.filter((g) => g.mode !== "bind").map((g) => g.guestPort), [9000]);
+  await assert.rejects(plan(both.worker, "tool"), literal('bundle "tool" is not an external bundle'));
+});
+
+test("runtime plan (microvm): a host and a Worker inside it that reach one port share its grant, and each binding is given that port", async () => {
+  const toml = [
+    HEAD,
+    host({ mode: "microvm", env: [["API", "api"]] }),
+    hosted({ env: [["API", "api"]] }),
+    api({ mode: "microvm" }),
+    connection("edge", "api", [["local", "api", "http"]]),
+    connection("tool", "api", [["local", "api", "http"]]),
+  ].join("");
+  const edge = await plan(toml, "edge");
+  assert.deepEqual(edge.artifact.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=edge.API=127.0.0.1:9000", "--external-addr=tool.API=127.0.0.1:9000"]);
+  assert.deepEqual(edge.confinement.unixSocket.allow.filter((g) => g.mode !== "bind").map((g) => g.guestPort), [9000]);
+});
+
+/** What the graph adds for the process that dials, when it runs another Worker than the one that declares the edge. */
+const LEAVING = {
+  worker: '"edge"\'s process dials it for the Worker "tool". Only "tool"\'s binding names the external service the edge leaves through (Inv 16), and "edge"\'s own Worker, ' +
+    'in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). So the process carries the edge for "tool" alone (ADR-0089 §4)',
+  host: '"edge"\'s process dials it for its own Worker. Only "edge"\'s binding names the external service the edge leaves through (Inv 16), and the Worker "tool", ' +
+    'in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). So the process carries the edge for "edge" alone (ADR-0089 §4)',
+};
+
+test("cluster graph: a Worker's edge out of its host is as strong as its host's, carried through the host, and says what holds it inside the process", async () => {
+  for (const [env, edgePlaced, apiPlaced, mode, strength] of [
+    ["compose", [], [], "", "capability"],
+    ["prod", [["prod", "kubernetes", "edge.yaml"]], [["prod", "kubernetes", "api.yaml"]], "", "policy"],
+    ["local", [], [], "microvm", "capability"],
+  ]) {
+    const both = outPair({ env, edgePlaced, apiPlaced, edgeMode: mode, apiMode: mode });
+    const [byWorker] = clusterGraph(await parseTomlToCluster(both.worker), env).edges;
+    const [byHost] = clusterGraph(await parseTomlToCluster(both.host), env).edges;
+    assert.deepEqual([byWorker.from, byHost.from, byWorker.strength, byHost.strength], ["tool", "edge", strength, strength], env);
+    assert.equal(byWorker.carrier, byHost.carrier.replace(/^(\w+)/, '$1 (through "edge")'), env);
+    // What the placement holds is the same sentence; what the process holds names who it dials for.
+    for (const [which, e] of [["worker", byWorker], ["host", byHost]]) assert.ok(e.why.endsWith(`. ${LEAVING[which]}`), `${env} ${which}: ${e.why}`);
+    assert.equal(byWorker.why.slice(0, -LEAVING.worker.length), byHost.why.slice(0, -LEAVING.host.length), env);
+  }
+});
+
+test("cluster up: a Worker's edge out of its host starts its host after the target, as the host's own edge does", async () => {
+  const both = outPair({ env: "local", edgePlaced: [], apiPlaced: [], edgeMode: "microvm", apiMode: "microvm" });
+  const byWorker = startOrder(await parseTomlToCluster(both.worker), "local");
+  assert.deepEqual(byWorker, startOrder(await parseTomlToCluster(both.host), "local"));
+  assert.deepEqual(byWorker.order, ["api", "edge"]);
+});
+
+test("a host and a Worker inside it may not both be bridged under one name or to one endpoint: LLO's broker names each entry once", async () => {
+  const bridged = (workerConnection) => parse(
+    host({ mode: "microvm", env: [["API", "api"]] }),
+    hosted({ env: [["API", workerConnection]] }),
+    api({ placed: [["local", "kubernetes", "api.yaml"]] }),
+    connection("edge", "api", [["local", "api", "http"]]),
+    connection("tool", workerConnection, [["local", "api", "http"]]),
+  );
+  const lower = async (workerConnection) => {
+    const cluster = await bridged(workerConnection);
+    return () => lowerBridgedConnections(cluster.bundles.map(checkableBundle), cluster.connections, { bundle: "edge", env: "local", channelDir: "/tmp/ch", hostPort: () => 30900 });
+  };
+  assert.throws(
+    await lower("api"),
+    literal('connection "api" (from "tool", a Worker inside "edge") and connection "api" (from "edge") are both bridged: "edge"\'s process dials both, and LLO\'s broker names each entry once, after its connection. Rename one of them'),
+  );
+  assert.throws(
+    await lower("api-b"),
+    /^Error: connection "api-b" \(from "tool", a Worker inside "edge"\) and connection "api" \(from "edge"\) both reach "api\.http" bridged: "edge"'s process dials both, and LLO's broker listens on each endpoint once \(\/tmp\/ch\/\S+\), and an entry is named after one connection\. One connection of the process may reach it$/,
+  );
+});
+
+// ── What the process that dials holds (ADR-0089 §4, amended 2026-12-08) ──
+
+const RATIONALE = 'hypervisorRationale = "mediates trust for the Workers it runs"';
+
+test("an edge out of a host is none when another Worker in its process is not cluster-tier, and its minStrength is refused when the file is read", async () => {
+  const placed = [["prod", "kubernetes", "edge.yaml"]];
+  const target = api({ placed: [["prod", "kubernetes", "api.yaml"]] });
+  const reach = (from, minStrength = "") => connection(from, "api", [["prod", "api", "http"]], { minStrength });
+  const NETWORK_POLICY = "a NetworkPolicy on the target admits the declared callers and refuses the rest";
+  // The Worker's edge, from a host whose own Worker is hypervisor-tier.
+  const OPEN = '"edge"\'s process dials it for the Worker "tool", and "edge"\'s own Worker is hypervisor-tier. No rail holds a Worker that is not cluster-tier to no way ' +
+    'out of its isolate (Inv 1 and Inv 17 hold a cluster-tier Worker\'s): it can reach what the process reaches, so nothing shows the process carries the edge for "tool" alone (ADR-0089 §4)';
+  const open = [host({ placed, tier: "hypervisor", extra: RATIONALE }), hosted({ env: [["API", "api"]] }), target];
+  const [edge] = clusterGraph(await parse(...open, reach("tool")), "prod").edges;
+  assert.deepEqual([edge.strength, edge.why], ["none", `${NETWORK_POLICY}. ${OPEN}`]);
+  await assert.rejects(parse(...open, reach("tool", "policy")), literal(`connection "api" (from "tool") env "prod": minStrength "policy" is not met — the edge's strength is "none": ${OPEN}`));
+  // The host's own edge is its own Worker's: that Worker's tier is the declared caller's, and caps nothing.
+  const own = await parse(host({ placed, tier: "hypervisor", extra: RATIONALE, env: [["API", "api"]] }), hosted(), target, reach("edge", "policy"));
+  assert.equal(clusterGraph(own, "prod").edges[0].strength, "policy");
+  // A Worker of another tier inside the host caps the host's own edge as well.
+  await assert.rejects(
+    parse(host({ placed, env: [["API", "api"]] }), hosted({ tier: "hypervisor", extra: RATIONALE }), target, reach("edge", "policy")),
+    literal('the edge\'s strength is "none": "edge"\'s process dials it for its own Worker, and the Worker "tool" is hypervisor-tier.'),
+  );
+});
+
+test("an edge out of a host whose command line is not read is none: --debug-port reaches every service in the process", async () => {
+  const UNREAD_OUT = '"edge"\'s process dials it for its own Worker, and "edge" starts workerd with "--debug-port=127.0.0.1:9229", an option not read here. ' +
+    "What the process opens beside its config is then not known (workerd's --debug-port, for one, reaches every service in it, the one this edge leaves through among them), " +
+    'so nothing shows the process carries the edge for "edge" alone (ADR-0089 §4)';
+  const declare = (minStrength) => parse(host({ args: DEBUG_PORT, env: [["API", "api"]] }), api(), connection("edge", "api", [["compose", "api", "http"]], { minStrength }));
+  const [edge] = clusterGraph(await declare(""), "compose").edges;
+  assert.equal(edge.strength, "none");
+  assert.ok(edge.why.endsWith(`. ${UNREAD_OUT}`), edge.why);
+  // compose's own edges are held when the file is lowered; this one is a fact of the declaration, so it is refused when it is read.
+  await assert.rejects(declare("capability"), literal(`minStrength "capability" is not met — the edge's strength is "none": ${UNREAD_OUT}`));
 });

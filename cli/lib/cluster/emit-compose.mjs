@@ -142,8 +142,9 @@ function assertConnectionsLowered(netPlan, udsPlan, view, services) {
       const gone = view.skipped.find((s) => s.name === edge.missing);
       const broker = "An edge across two placements needs a broker that nothing lowers yet";
       if (!gone) {
-        // The parser refuses this edge: a hosted Worker's connection that
-        // leaves its host, or an end that is no bundle.
+        // The parser refuses this edge: a target that is a Worker inside
+        // another host, which has no listener, or an end that is no bundle.
+        // A Worker's own connection out of its host is its host's here.
         const end = view.cluster.bundles.find((b) => b.name === edge.missing);
         const why = end ? `is a Worker inside "${hostNameOf(end)}"'s workerd and has no container of its own` : "is not a declared bundle";
         throw new Error(`${where} has an end compose does not run: "${edge.missing}" ${why}`);

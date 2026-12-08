@@ -3267,6 +3267,32 @@ test("Inv 18 holds on the SHIPPED tree, and held the gateway's Worker", () => {
   assert.ok(m && Number(m[1]) > 0, `Inv 18 held no Worker on the shipped tree:\n${r.stdout}`);
 });
 
+test("Inv 16 — a Worker inside the host whose connection leaves it is given an external service named for it, as the host's own Worker is (ADR-0089 §4)", () => {
+  // The host's process dials the edge, through the external service the
+  // generator writes for the Worker's binding (cli/lib/cluster/worker-connections.mjs).
+  const cluster = {
+    bundles: [GATEWAY, HOSTED_TOOL, { name: "mache", tier: "cluster" }],
+    connections: [{ from: "tool", to: "mache", binding: "MACHE_MCP" }],
+  };
+  const config = { workers: [{ name: "cloister", bindings: [] }, TOOL_WORKER] };
+  const generated = lintScenario({ cluster, config });
+  assert.equal(generated.status, 0, generated.stderr);
+  assert.match(generated.stdout, /1 connection binding\(s\) generated onto a Worker, none declared by hand/);
+  assert.match(generated.stdout, /1 external service\(s\) in the image, each unwired/);
+
+  // Named for the Worker that binds it: one config.capnp declares under that
+  // name is refused, and the binding written by hand on that Worker too.
+  const service = lintScenario({ cluster, config: { ...config, services: [{ name: "tool.MACHE_MCP", external: true }] } });
+  assert.equal(service.status, 1, service.stderr);
+  assert.match(service.stderr, /config\.capnp declares a service named "tool\.MACHE_MCP", and bundle "tool" reads connection "mache-mcp" as "MACHE_MCP", which generates that service \(Inv 16 \(a\), ADR-0075 §14\)/);
+  const binding = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [] }, { ...TOOL_WORKER, bindings: [{ name: "MACHE_MCP", service: "mache-mcp" }] }],
+    services: [{ name: "mache-mcp", external: true }],
+  } });
+  assert.equal(binding.status, 1, binding.stderr);
+  assert.match(binding.stderr, /Worker "tool" in config\.capnp declares a binding named "MACHE_MCP", and bundle "tool" reads connection "mache-mcp" as "MACHE_MCP", which generates that binding \(Inv 16 \(a\), ADR-0075 §14\)/);
+});
+
 test("a hosted Worker takes its tier from its own bundle, joined through its host", () => {
   // The Worker "tool" is the cluster-tier bundle's, though the config's host
   // is hypervisor-tier: it is held to the no-network Worker, and the host's

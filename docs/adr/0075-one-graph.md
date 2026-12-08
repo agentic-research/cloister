@@ -1009,6 +1009,10 @@ plans what it wrote, and requires every finding of the host to be
   binding has a name of its own and `hostFlags` would write its flag, but
   nothing reads the edge as the host's yet: its strength, the host's
   networks under compose, its NetworkPolicy, its grant.
+  *Done 2026-12-08: it may, and every placement reads the edge as the
+  host's ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)
+  §4, amended 2026-12-08). The edge is `none` where the host's process is
+  not shown to carry it for that Worker alone.*
 - No CI job runs a host lowered for Kubernetes, Knative or a microVM. The
   flags are held by tests of what each placement writes, and by the check
   above on a plan of it.
