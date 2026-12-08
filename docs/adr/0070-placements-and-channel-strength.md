@@ -649,6 +649,97 @@ source is a Worker is a service binding in its host's config, wherever the
 host is placed. What the binding targets, and what holds the edge, is that
 ADR's §4.*
 
+**Amendment (2026-12-08): `cluster k8s` writes how its directories are run.**
+It printed one `kubectl apply -n <namespace> -f <directory>` line for each
+bundle, and left the rest to the reader: which cluster, and that each
+directory goes in the namespace its line names. The kind job restated that
+in a loop of its own, which applied each directory in a namespace named after
+it. That is true of a kubernetes bundle, and not of a Knative Service in a
+namespace of another name. Two files are now written at the root of `--out`,
+and cloister runs neither (forwarded means forwarded, Out of scope).
+
+1. **`apply.sh` applies every directory, each in the namespace its printed
+   line names**, in the order the lines are printed, and stops at the first
+   apply that fails. It is POSIX sh, and finds the directories beside itself
+   from any working directory. Its arguments are given to every
+   `kubectl apply`, ahead of the script's own `-n`
+   (`sh apply.sh --context kind-cloister`). So a namespace written for a
+   directory stands against a `-n` among them: `-n` is a pflag string flag
+   (`StringVarP` in `config_flags.go` of `k8s.io/cli-runtime`, read at
+   v0.37.3), pflag sets a flag again each time it is given, and a string
+   flag's new value replaces the old (`FlagSet.Set` and `stringValue.Set`,
+   read at pflag v1.0.10, the version cli-runtime v0.37.3 requires). A
+   Knative Service whose manifest states no namespace keeps a line with none,
+   and goes in the namespace kubectl is using. Every path and namespace is
+   written as a shell word.
+2. **`kind.conf` is a kind cluster the directories can be applied to.** It
+   has one control-plane node, and one `extraPortMappings` entry for each node
+   port a microvm bundle dials across the bridge
+   ([ADR-0072](0072-placements-are-realizers.md) §4), published at
+   `127.0.0.1` on the same port, TCP. That is what the line printed for a
+   bridged edge already said the cluster must do. kind reads an empty
+   `listenAddress` as `0.0.0.0`, so the address is written. The file holds
+   kind's own fields and no others. kind v0.33.0 reads only
+   `kind.x-k8s.io/v1alpha4` `Cluster`, decodes it with unknown fields refused
+   (`KnownFields(true)`, `pkg/internal/apis/config/encoding/load.go`), and
+   refuses a port mapped twice for one address and protocol
+   (`validatePortMappings`), so a port two connections reach is written once.
+   Comments list the connections each port serves. A name is written there as
+   a JSON string with every character outside printable ASCII escaped. kind's
+   YAML parser ends a line, and the comment with it, at NEL, LS and PS as well
+   as CR and LF (`is_break` in `go.yaml.in/yaml/v3`, read at v3.0.4), and JSON
+   escapes none of those three.
+3. **The cluster is named on the command line, not in the file.** The printed
+   lines are `kind create cluster --name cloister --config <out>/kind.conf`
+   and `sh <out>/apply.sh --context kind-cloister`. kind takes a cluster's
+   name from `--name`, else from `KIND_CLUSTER_NAME`, else from the config
+   (`OverrideDefaultName`, `pkg/internal/cli/override.go`), and writes the
+   context `kind-<name>`. A name in the file would give way to an environment
+   variable that the context on the second line knows nothing of.
+4. **Neither file has a name kubectl reads in a directory.**
+   `kubectl apply -f <out>` would read a `kind.yaml` as a manifest and refuse
+   it, and so would a tool that applies every YAML file under a directory.
+   kind reads `--config` from any path, whatever its extension (`os.ReadFile`
+   in the same `load.go`).
+5. **What cloister cannot know is printed, not written.** Which images the
+   cluster must be given: `dolt-grpc-demo:dev` is a local build and
+   `dolthub/dolt-sql-server` is pulled from Docker Hub, and neither names a
+   registry, so a `kind load` line would be a guess. Knative Serving, which is
+   installed after the cluster is created and before anything is applied, gets
+   a line that names the knative bundles. When a NetworkPolicy is written, the
+   lines say it is enforced from kind 0.24 with kind's own node image: kind's
+   default network plugin is granted list and watch on `networkpolicies` from
+   v0.24.0, not in v0.23.0 (`pkg/build/nodeimage/const_cni.go`), and its
+   manifest is built into the node image.
+6. **A bundle placed `kubernetes` or `knative` is named with a DNS label.**
+   Its name is a directory under `--out`, a line of `apply.sh`, and the name
+   `cluster lower` gives its workload. It was held to a DNS label only as a
+   channel end, so a bundle with no port and no connection could be named
+   `../x`, and its directory was written outside `--out`. `toml-to-cluster`
+   now refuses the name, and the writer refuses any path outside `--out`
+   before it writes anything.
+
+Not done, and why. A `kustomization.yaml` in each directory:
+`kubectl apply -f <directory>` reads every `.json`, `.yaml` and `.yml` file
+there as a manifest, that one too, and only `-k` runs Kustomize
+(`ExpandPathsToFileVisitors`, cli-runtime v0.37.3). One script that also
+creates the cluster: Knative is installed in between, and the operator may
+already have a cluster. A cluster named after `cluster.toml`: point 3.
+
+`cli/test/cluster/k8s-run.test.mjs` runs `apply.sh` under sh against a
+kubectl that records its arguments, started four ways and through a path with
+a space and a quote, and parses `kind.conf` with names that hold each of those
+line breaks. The kind job creates the cluster of each scenario from
+`kind.conf` and applies with `apply.sh`, and
+`cli/test/cluster/lower.test.mjs` holds `dev/lowered-kind.sh` to both.
+
+Still open. No scenario has a bridged edge, so the port mapping has not run
+on a cluster. That run belongs with deciding what admits a bridged edge on the
+cluster side, where the NetworkPolicy admits every source on the port. A
+Knative manifest whose objects state several namespaces gets one apply line,
+which kubectl refuses. A bundle's name is held to a DNS label, and a Service's
+name must also start with a letter.
+
 ## Rails shipped with the implementation
 
 - Every bundle resolves a placement for every declared environment.
@@ -718,11 +809,19 @@ ADR's §4.*
     Service selector on the Service's `targetPort`, TCP.
 
   The operator's objects carry no namespace, so each bundle directory is
-  applied with `kubectl apply -n <bundle>`. The demo is
+  applied with `kubectl apply -n <bundle>`. Beside the directories it writes
+  `apply.sh`, which applies each one so, and `kind.conf`, a kind cluster to
+  apply them to (§4 amendment of 2026-12-08). The demo is
   `tools/dolt-grpc-demo/k8s/`.
-- Edges across placements (microvm ↔ kubernetes) are legal in the graph and
-  refused by both emitters, which name LLO's broker (`ley-line-open-e2c5ce`).
-  A `workerd` row is refused by the parser
+- Across placements, a microvm bundle may dial a kubernetes bundle
+  ([ADR-0072](0072-placements-are-realizers.md) §4, `cloister-55424e`).
+  `runtime plan` lowers the edge to a `connections/v1` entry and a connect
+  grant. `cluster k8s` lowers it to a NetworkPolicy admitting the target
+  Service's node port, and `kind.conf` publishes that port on host loopback.
+  `cluster up` refuses the edge by name until the host runtime starts a run
+  with LLO's broker (`cloister-f40a86`). Any other edge across placements
+  is refused by name, except kubernetes with knative, which share a cluster
+  network (§2 amendment). A `workerd` row is refused by the parser
   ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §1). A
   `cloudRun` row parses, and every emitter refuses it as not lowered yet. A
   `knative` placement is checked by `cluster k8s` and never lowered (§2
@@ -761,8 +860,9 @@ ADR's §4.*
   `127.0.0.1:<port>` and relayed to the bundle's bind socket, for as long as
   `up` runs (ADR-0069 §2 defines the three values). A busy host port is
   refused by name before anything starts. `cluster k8s` refuses `edge` by
-  name; its lowering (a NodePort plus kind `extraPortMappings`) is tracked
-  with the broker work, `cloister-55424e`. The relay is interim; replaced by
+  name; its lowering (a NodePort plus a kind `extraPortMappings` entry, as
+  `kind.conf` already writes for a bridged edge's node port) is tracked with
+  the broker work, `cloister-55424e`. The relay is interim; replaced by
   LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`).
 - Not built: the `cloudRun` lowering, `cloudSql` / `cloudRun` targets, and the
   "no `cluster.toml` field duplicates a forwarded spec field" rail beyond the

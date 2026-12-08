@@ -187,7 +187,7 @@ missing a concept, and the change has to say which one.
 | §1 the grant set as a type | not built. The two lowerings read the graph directly. |
 | §2 realizer tables, §2a the realizer tree | not built. The strengths for microvm and kubernetes are hard-coded in `connections.mjs`. |
 | §3 generic strength rail | channels only (ADR-0070, #284) |
-| §4 bridge realizer | partly (`cloister-55424e`): a microvm → kubernetes edge lowers to a `connections/v1` entry plus the §6 connect grant in the plan, and to a NetworkPolicy admitting the node port on the kubernetes side. The host port is read from the operator's Service (`nodePort`). LLO's broker shipped in ley-line-open 0.32.0; running the edge waits on cloister's host runtime starting a run with it (`cloister-f40a86`), and `cluster up` refuses it by name until then. |
+| §4 bridge realizer | partly (`cloister-55424e`): a microvm → kubernetes edge lowers to a `connections/v1` entry plus the §6 connect grant in the plan, and to a NetworkPolicy admitting the node port on the kubernetes side. The host port is read from the operator's Service (`nodePort`), and the kind cluster config `cluster k8s` writes publishes it on host loopback (ADR-0070 §4, amendment of 2026-12-08). LLO's broker shipped in ley-line-open 0.32.0; running the edge waits on cloister's host runtime starting a run with it (`cloister-f40a86`), and `cluster up` refuses it by name until then. |
 | §6 the test | not run yet. The cross-placement demo (`cloister-2af831`) is its first application. |
 
 ## Order of work

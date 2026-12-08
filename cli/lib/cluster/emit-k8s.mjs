@@ -16,7 +16,11 @@
 //   - per declared connection INTO the bundle from another kubernetes-placed
 //     bundle: a NetworkPolicy admitting the source's pods (namespace + the
 //     source Service's selector) to the target's pods (the target Service's
-//     selector) on that port, TCP.
+//     selector) on that port, TCP. A knative-placed source is selected by the
+//     label Knative puts on its pods;
+//   - per declared connection into the bundle from a microvm-placed bundle: a
+//     NetworkPolicy admitting that port from every source, because the dial
+//     arrives through the node port and has no pod to select (`allowBridge`).
 //
 // That is the `policy` strength of ADR-0070 §3: a reachable peer is refused
 // unless an edge was declared. It holds only where the CNI enforces
@@ -29,9 +33,14 @@
 // with a kind, and `--fail-on` refuses the kinds a caller names
 // (addressNotes).
 //
-// A `knative` placement is CHECKED here and never lowered (ADR-0070 §2–3,
-// issue #311). Its strength is "none": the declared port and appProtocol are
-// held to the Knative Service, and no file, namespace or policy is written.
+// A `knative` placement is CHECKED here (ADR-0070 §2–3, issue #311). Its
+// strength is "none": the declared port and appProtocol are held to the
+// Knative Service, and no policy is written. Its manifest is copied, and the
+// Namespace its Service names is written when the manifest does not declare
+// it, so every bundle has a directory to apply.
+//
+// How the directories are run is written beside them, by k8s-run.mjs: the
+// script that applies each one, and a kind cluster they can be applied to.
 
 import { basename } from "node:path";
 import { parseAllDocuments, stringify } from "yaml";

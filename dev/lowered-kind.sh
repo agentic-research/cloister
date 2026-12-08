@@ -11,8 +11,12 @@
 #   2. `cluster k8s --locked --fail-on undeclared,unknown` checks them, with
 #      every file a placement row lists beside its manifest, each image pinned
 #      by digest and every address accounted for, and writes the
-#      NetworkPolicies and a copy of each file, named in the order to apply it
-#   3. `kubectl apply` puts all of it on a kind cluster
+#      NetworkPolicies and a copy of each file, named in the order to apply it.
+#      Beside them it writes how they are run: a kind cluster config and the
+#      script that applies every directory
+#   3. the kind cluster is created from that config, and that script puts all
+#      of it on the cluster. Nothing here says again which namespace a
+#      directory goes in
 #   4. then the graph is observed, not assumed
 #
 # Three scenarios, chosen by the first argument:
@@ -228,9 +232,11 @@ say "check the manifests, every image pinned by digest, and write the NetworkPol
 # the check, and nothing is applied.
 node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/k8s" --locked --fail-on undeclared,unknown
 
-say "create kind cluster \"$CLUSTER_NAME\""
+say "create kind cluster \"$CLUSTER_NAME\" from the kind.conf cluster k8s wrote"
+# kind.conf is what a kind cluster must be given when it is created. kind
+# decodes it strictly, so a field it does not define stops the run here.
 kind delete cluster --name "$CLUSTER_NAME" >/dev/null 2>&1 || true
-kind create cluster --name "$CLUSTER_NAME" --wait 120s
+kind create cluster --name "$CLUSTER_NAME" --config "$WORK/k8s/kind.conf" --wait 120s
 
 if [ "$SCENARIO" = "knative" ]; then
   say "install Knative Serving and Kourier ($KNATIVE_VERSION)"
@@ -255,14 +261,13 @@ if [ "$SCENARIO" = "knative" ]; then
     --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}' >/dev/null
 fi
 
-say "apply"
-# One directory for each bundle, applied whole. kubectl reads a directory's
-# files in name order, and `cluster k8s` named them for it: a Namespace before
-# what goes in it, and a ConfigMap or Secret before the workload that reads it.
-for dir in "$WORK"/k8s/*/; do
-  bundle="$(basename "$dir")"
-  k apply -n "$bundle" -f "$dir"
-done
+say "apply, with the apply.sh cluster k8s wrote"
+# One directory for each bundle, applied whole, each in the namespace the
+# script gives it. kubectl reads a directory's files in name order, and
+# `cluster k8s` named them for it: a Namespace before what goes in it, and a
+# ConfigMap or Secret before the workload that reads it. The script is given
+# only the cluster to talk to.
+sh "$WORK/k8s/apply.sh" --context "$CONTEXT"
 
 if [ "$SCENARIO" != "knative" ]; then
   say "wait for the workloads"

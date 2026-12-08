@@ -135,7 +135,21 @@ cloister cluster k8s --env local --out ./out --fail-on undeclared,unknown
 
 It prints each one, exits 3 and writes nothing.
 
-A Knative Service is checked the same way, and nothing is written for it.
+A Knative Service is checked the same way. Its manifest is copied, and no
+policy is written for it.
+
+Beside the directories it writes `apply.sh`, which applies each one in its
+namespace, and `kind.conf`, a kind cluster to apply them to. It prints how to
+run them, and runs neither:
+
+```sh
+kind create cluster --name cloister --config ./out/kind.conf
+sh ./out/apply.sh --context kind-cloister
+```
+
+The script gives its arguments to every `kubectl apply`, so it applies to any
+cluster you name. Loading a locally built image into the cluster, and
+installing Knative Serving, are yours.
 
 ### Run the same services on a local cluster
 
@@ -148,8 +162,9 @@ cloister cluster k8s --env local --out k8s
 1. **Draft.** `cluster.toml` now describes each service once: its image, args
    and environment, placed `cloudRun` for `prod` and `kubernetes` for `local`.
 2. **Lower.** Writes one Kubernetes manifest per service from `cluster.toml`.
-3. **Check.** Holds those manifests to the declared connections and adds the
-   network policies. Then `kubectl apply` each directory under `k8s/`.
+3. **Check.** Holds those manifests to the declared connections, adds the
+   network policies, and writes `k8s/kind.conf` and `k8s/apply.sh`. Create
+   the cluster from the one and apply with the other, as it prints.
 
 `cluster.toml` is the only thing step 2 reads, so it works the same on a file
 you wrote by hand.

@@ -122,20 +122,28 @@ slice (ADR-0069 §2).
 From the repository root:
 
 ```sh
-kind create cluster --name cloister-demo            # kind >= v0.24
-docker build -t dolt-grpc-demo:dev tools/dolt-grpc-demo
-kind load docker-image dolt-grpc-demo:dev --name cloister-demo
-
 rm -rf /tmp/cloister-k8s-out    # --out refuses files this run would not write
 cloister cluster k8s --dir tools/dolt-grpc-demo/k8s --env local --out /tmp/cloister-k8s-out
-kubectl apply -n dolt   -f /tmp/cloister-k8s-out/dolt
-kubectl apply -n orders -f /tmp/cloister-k8s-out/orders
+
+kind create cluster --name cloister --config /tmp/cloister-k8s-out/kind.conf   # kind >= v0.24
+docker build -t dolt-grpc-demo:dev tools/dolt-grpc-demo
+kind load docker-image dolt-grpc-demo:dev --name cloister
+
+sh /tmp/cloister-k8s-out/apply.sh --context kind-cloister
 kubectl -n dolt   rollout status deploy/dolt   --timeout=180s
 kubectl -n orders rollout status deploy/orders --timeout=180s
 ```
 
-Each directory is applied with `-n <bundle>` because the operator's objects
-declare no namespace, and cloister does not edit them to add one.
+`cluster k8s` writes `kind.conf` and `apply.sh` beside the two directories,
+and prints the `kind create cluster` and `sh` lines above. It runs neither
+(ADR-0070 §4, amendment of 2026-12-08). The script applies each directory with
+`-n <bundle>`, because the operator's objects declare no namespace and
+cloister does not edit them to add one. Its arguments go to every
+`kubectl apply`.
+
+Loading the image is yours. `orders` runs a local build, which kind must be
+given, and `dolt` runs an image Docker Hub serves. Neither name says which it
+is, so cloister does not guess.
 
 Positive check: the declared edge works. `orders` seeded its row through it.
 
@@ -163,7 +171,7 @@ kubectl run probe -n orders --labels app=orders --rm -i --restart=Never --image=
   nc -z -w3 dolt.dolt.svc.cluster.local 3306
 ```
 
-Clean up with `kind delete cluster --name cloister-demo`.
+Clean up with `kind delete cluster --name cloister`.
 
 ### What was observed on kind
 

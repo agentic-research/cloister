@@ -364,12 +364,17 @@ export const COMMANDS = [
       "the placement row names and each file the row lists in extraManifests: they " +
       "are read as one manifest, and each is copied unchanged under a name that " +
       "keeps the order they are applied in, which is a file that declares a " +
-      "Namespace, then the listed files as written, then the manifest. Apply each bundle's " +
-      "directory with `kubectl apply -n <bundle> -f <out>/<bundle>`. For each bundle " +
+      "Namespace, then the listed files as written, then the manifest. For each bundle " +
       "placed \"knative\", checks its Knative Service, copies its manifest unchanged and adds " +
       "the Namespace the Service names when the manifest does not declare it. No " +
       "NetworkPolicy is written for it. Each printed apply line names the namespace: the " +
-      "bundle's own for kubernetes, the Service's for knative. The checks: the " +
+      "bundle's own for kubernetes, the Service's for knative. Beside the directories it " +
+      "writes apply.sh, which applies each directory in that namespace and gives its own " +
+      "arguments to every kubectl apply (sh <out>/apply.sh --context <context>), and " +
+      "kind.conf, the config of a kind cluster to apply them to, which publishes on host " +
+      "loopback each node port a microvm bundle dials. It prints how to create that " +
+      "cluster and apply to it, and runs neither. A bundle placed \"kubernetes\" or " +
+      "\"knative\" names its directory, so its name must be a DNS label. The checks: the " +
       "port must be dialled on 80 (set with [[bundles.placements.ports]] when the " +
       "workload listens elsewhere), the appProtocol must match the http1 or h2c wire, " +
       "and `expose` must agree with the Service's route visibility. expose = " +
@@ -379,7 +384,10 @@ export const COMMANDS = [
       "target's NetworkPolicy (strength \"policy\"), and a kubernetes caller reaches a " +
       "knative target that nothing fences from in-cluster callers (strength \"none\"). " +
       "A connection that sets a higher minStrength than its edge has fails the build. " +
-      "Edges to any other placement are refused (they need LLO's broker). " +
+      "Across other placements, a microvm bundle may dial a kubernetes one through the " +
+      "node port its Service sets: a NetworkPolicy admits that port from every source, " +
+      "since the dial has no pod to select, and `cluster up` refuses the edge until the " +
+      "host runtime runs LLO's broker. Any other edge to another placement is refused. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +

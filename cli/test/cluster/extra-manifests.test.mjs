@@ -526,8 +526,14 @@ test("`cluster k8s --fail-on unknown` refuses the ConfigMap it cannot read, and 
       "cloister cluster k8s: wrote <dir>/out/web/10-1-web-config.yaml",
       "cloister cluster k8s: wrote <dir>/out/web/10-2-web.yaml",
       "cloister cluster k8s: wrote <dir>/out/web/20-networkpolicy.yaml",
+      "cloister cluster k8s: wrote <dir>/out/apply.sh",
+      "cloister cluster k8s: wrote <dir>/out/kind.conf",
       "  kubectl apply -n api -f <dir>/out/api",
       "  kubectl apply -n web -f <dir>/out/web",
+      "  all of them, in that order: sh <dir>/out/apply.sh [arguments for each kubectl apply]",
+      "  on a new kind cluster (kind 0.24 or newer, with its own node image, enforces the NetworkPolicies):",
+      "    kind create cluster --name cloister --config <dir>/out/kind.conf",
+      "    sh <dir>/out/apply.sh --context kind-cloister",
       'cloister cluster k8s: evidenced: "web" container "web" env API_URL (ConfigMap "web-config" key "api-url") names api.api.svc.cluster.local:8080: connection "api"',
     ]);
     assert.deepEqual(readdirSync(join(root, "out/web")).sort(), ["00-namespace.yaml", "10-1-web-config.yaml", "10-2-web.yaml", "20-networkpolicy.yaml"]);
@@ -565,7 +571,8 @@ test("`cluster lower` writes `manifest` and never an extra file, which `cluster 
     err.length = 0;
     assert.equal(await k8s("--fail-on", "undeclared,unknown"), 0);
     assert.deepEqual(err, []);
-    assert.deepEqual(out.filter((l) => !l.includes("wrote") && !l.includes("kubectl apply")), [
+    // Past the files it wrote and the indented lines on how to apply them.
+    assert.deepEqual(out.filter((l) => !l.startsWith("cloister cluster k8s: wrote ") && !l.startsWith("  ")), [
       'cloister cluster k8s: evidenced: "web" container "web" env API_URL (Secret "web-env" key "api-url") names api.api.svc.cluster.local:8080: connection "api"',
     ]);
     // Lowering again leaves both files alone.
