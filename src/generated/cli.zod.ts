@@ -16,8 +16,8 @@ export const EdgeDeclarationSchema = z.enum(["connection", "wire"]);
 export type EdgeDeclaration = "connection" | "wire";
 
 /** What the edge is, from the tiers of its two ends (ADR-0075 §9, §10). */
-export const EdgeRoleSchema = z.enum(["wire", "peer", "upward"]);
-export type EdgeRole = "wire" | "peer" | "upward";
+export const EdgeRoleSchema = z.enum(["wire", "peer", "upward", "unplaced"]);
+export type EdgeRole = "wire" | "peer" | "upward" | "unplaced";
 
 /** What the inputs say about something declared (an edge, or a field of what a workload runs), or something cluster.toml does not declare. */
 export const FindingKindSchema = z.enum(["evidenced", "unknown", "undeclared", "contradicted"]);
@@ -38,12 +38,29 @@ export type BindingSource = "terraform" | "wrangler" | "both";
 export const StorageKindSchema = z.enum(["kv", "d1", "r2"]);
 export type StorageKind = "kv" | "d1" | "r2";
 
+/** A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is a bundle. */
+export const ServiceRefSchema: z.ZodType<ServiceRef> = z.lazy(() =>
+  z.object({
+    /** The Service's name. */
+    name: z.string().default(""),
+    /** The Service's namespace. */
+    namespace: z.string().default(""),
+    /** The Service port a caller dials. */
+    port: z.number().int().nonnegative().default(0),
+  }).strict());
+
+export interface ServiceRef {
+  name: string;
+  namespace: string;
+  port: number;
+}
+
 /** One edge: what carries it where it runs, and what holds it. */
 export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
   z.object({
     /** The calling bundle. */
     from: z.string().default(""),
-    /** The bundle called. */
+    /** The bundle called; empty when the target is a Service cloister does not place (service). */
     to: z.string().default(""),
     /** How cluster.toml declares it. */
     declaredAs: EdgeDeclarationSchema.default("connection"),
@@ -61,6 +78,8 @@ export const GraphEdgeSchema: z.ZodType<GraphEdge> = z.lazy(() =>
     why: z.string().default(""),
     /** What the edge is, from the tiers of its two ends. Not declared, derived. */
     role: EdgeRoleSchema.default("wire"),
+    /** The Service called, when the target is one cloister does not place. */
+    service: ServiceRefSchema,
   }).strict());
 
 export interface GraphEdge {
@@ -74,6 +93,7 @@ export interface GraphEdge {
   meetsMinimum: boolean;
   why: string;
   role: EdgeRole;
+  service: ServiceRef;
 }
 
 /** A connection with no target in this environment. */
@@ -147,32 +167,38 @@ export interface Dial {
   where: string;
 }
 
-/** A name a bundle reads through a connection: an env row bound to a connection, with one bundle the connection targets. */
+/** A name a bundle reads through a connection: an env row bound to a connection, with one target the connection has. */
 export const WireRefSchema: z.ZodType<WireRef> = z.lazy(() =>
   z.object({
     /** The bundle with the env row. */
     from: z.string().default(""),
-    /** A bundle the connection targets. */
+    /** A bundle the connection targets; empty when the target is a Service cloister does not place (service). */
     to: z.string().default(""),
     /** The env row's name: the binding name a Worker reads. */
     binding: z.string().default(""),
+    /** The Service the connection targets, when it is one cloister does not place. */
+    service: ServiceRefSchema,
   }).strict());
 
 export interface WireRef {
   from: string;
   to: string;
   binding: string;
+  service: ServiceRef;
 }
 
 /** A [[connections]] row's target in one environment. */
 export const ConnectionRefSchema: z.ZodType<ConnectionRef> = z.lazy(() =>
   z.object({
     from: z.string().default(""),
+    /** The bundle the connection targets; empty when it targets a Service cloister does not place (service). */
     to: z.string().default(""),
     /** The connection's name. */
     name: z.string().default(""),
     /** The environment of the target. */
     env: z.string().default(""),
+    /** The Service the connection targets, when it is one cloister does not place. */
+    service: ServiceRefSchema,
   }).strict());
 
 export interface ConnectionRef {
@@ -180,6 +206,7 @@ export interface ConnectionRef {
   to: string;
   name: string;
   env: string;
+  service: ServiceRef;
 }
 
 /** A declared connection, beside the access rows that admit its caller. */
@@ -258,10 +285,13 @@ export interface BindingRef {
 export const DialRefSchema: z.ZodType<DialRef> = z.lazy(() =>
   z.object({
     from: z.string().default(""),
+    /** The workload dialled; empty when it is a Service cloister does not place (service). */
     to: z.string().default(""),
     section: z.string().default(""),
     by: DialBasisSchema.default("address"),
     where: z.string().default(""),
+    /** The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none. */
+    service: ServiceRefSchema,
   }).strict());
 
 export interface DialRef {
@@ -270,6 +300,7 @@ export interface DialRef {
   section: string;
   by: DialBasis;
   where: string;
+  service: ServiceRef;
 }
 
 /** A bundle placed in the environment checked (--env), and the name it is looked for by there. */

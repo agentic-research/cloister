@@ -707,14 +707,26 @@ type BodyFieldSpec struct {
 	Path string `json:"path"`
 }
 
-// The bundle port that answers a connection in one environment.
+// What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.
 type ConnectionTarget struct {
 	// The environment, for example 'local'. Unique within a connection.
 	Env string `json:"env"`
-	// The target bundle. Never the connection's own from bundle.
+	// The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService.
 	Bundle string `json:"bundle"`
-	// The name of a port on the target bundle whose expose is not 'none'.
+	// The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService.
 	Port string `json:"port"`
+	// A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.
+	KubernetesService KubernetesServiceTarget `json:"kubernetesService"`
+}
+
+// A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials.
+type KubernetesServiceTarget struct {
+	// The Service's name, a DNS-1123 label.
+	Name string `json:"name"`
+	// The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service.
+	Namespace string `json:"namespace"`
+	// The Service port a caller dials (its spec.ports[].port), 1-65535.
+	Port uint16 `json:"port"`
 }
 
 // A CRD file, the environment it is for, and the kinds it replaces.

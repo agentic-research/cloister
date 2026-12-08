@@ -264,6 +264,9 @@ export function containerStrings(objects, { namespace: appliedIn, sources = conf
 /** The port a scheme means when the address states none. Others have no default here. */
 const SCHEME_PORTS = Object.freeze({ http: 80, ws: 80, https: 443, wss: 443 });
 
+/** The port `scheme` means when an address states none, or null. */
+export const schemePort = (scheme) => (Object.hasOwn(SCHEME_PORTS, scheme) ? SCHEME_PORTS[scheme] : null);
+
 const HOST = /[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?/g;
 const PORT_AFTER = /^:(\d{1,5})(?![\d@])/;
 const USERINFO_AFTER = /^(?::[^/\s@]*)?@/;
@@ -295,10 +298,10 @@ export function addressesIn(value) {
     if (USERINFO_AFTER.test(after)) continue;
     const stated = PORT_AFTER.exec(after);
     const scheme = SCHEME_BEFORE.exec(before);
-    const schemePort = scheme && Object.hasOwn(SCHEME_PORTS, scheme[1]) ? SCHEME_PORTS[scheme[1]] : null;
+    const implied = scheme ? schemePort(scheme[1]) : null;
     out.push({
       host,
-      port: stated ? Number(stated[1]) : schemePort,
+      port: stated ? Number(stated[1]) : implied,
       scheme: scheme ? scheme[1] : null,
       // `user@tcp(host:3306)`: the word before "(" is a transport, not a host.
       hostPosition: Boolean(stated || scheme || (before.endsWith("@") && !after.startsWith("("))),

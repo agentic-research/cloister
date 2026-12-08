@@ -23,9 +23,26 @@
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
 
-import { FORWARDED_KINDS, checkableBundle, envSource, environmentsOf, isExposed, isSocketPort, placementName, portsFor, secretBorne, secretIn, startOf } from "../cluster/connections.mjs";
+import {
+  FORWARDED_KINDS,
+  checkableBundle,
+  envSource,
+  environmentsOf,
+  isExposed,
+  isServiceTarget,
+  isSocketPort,
+  placementName,
+  portsFor,
+  secretBorne,
+  secretIn,
+  serviceHost,
+  serviceLabel,
+  serviceOf,
+  startOf,
+  toLabel,
+} from "../cluster/connections.mjs";
 import { envRowsOf, hostNameOf, hostOf, isHosted } from "../cluster/hosts.mjs";
-import { addressesIn } from "../cluster/manifest-addresses.mjs";
+import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
@@ -68,6 +85,19 @@ function addressHost(value) {
  * A host that is the address of two resources resolves to neither. Values are
  * never returned: only the target, and where the string was (an env var's
  * name, or "args").
+ *
+ * `services` is every Kubernetes Service the resource names by a cluster DNS
+ * name, whether or not that Service is among the inputs: the name says which
+ * Service it is, its name and namespace (`clusterService`), and the text gives
+ * the port or its scheme implies one, else the port is null. In a plan, a
+ * reference to a resource its mapping gives cluster DNS names (`hosts`) names
+ * that Service too, at no known port, unless the value names it as well.
+ *
+ * `onlyThrough` holds the dials made only through such names: for each, by
+ * its section and target, the Services it was made through. A dial made only
+ * through Services the declaration names as targets cloister does not place
+ * is judged as those Services (ADR-0069 §1, amendment of 2026-12-08), not as
+ * the workload behind one. A dial also made another way is not in it.
  */
 /**
  * The resource a named one stands for.
@@ -106,16 +136,41 @@ function fillHost(template, fact) {
   return missing ? null : host;
 }
 
+/** The Services `fact` is, by the cluster DNS names its mapping builds for it (`hosts`): `{service, namespace}` each. */
+function clusterNames(fact) {
+  const out = [];
+  for (const template of entryOf(fact)?.report?.hosts ?? []) {
+    const host = fillHost(template, fact);
+    const named = host === null ? null : clusterService(host);
+    if (named && !out.some((n) => n.service === named.service && n.namespace === named.namespace)) out.push(named);
+  }
+  return out;
+}
+
 function dialsOf(fact, entry, facts, kind, addressed) {
   const out = [];
-  const add = (named, by, where) => {
+  const serviceKey = (named) => `${named.service}\u0000${named.namespace}`;
+  const add = (named, by, where, through) => {
     // What was named may stand for the workload that answers there.
     const target = named ? standsFor(named, facts) : null;
     if (!target || target.address === fact.address) return;
+    const keys = through.map(serviceKey);
     const existing = out.find((d) => d.address === target.address);
-    // The value itself is better evidence than the reference it was built from.
-    if (existing) { if (existing.by === "configuration" && by === "address") Object.assign(existing, { by, where }); return; }
-    out.push({ address: target.address, to: target.name, section: entryOf(target)?.report?.section ?? "", by, where });
+    if (existing) {
+      // The value itself is better evidence than the reference it was built from.
+      if (existing.by === "configuration" && by === "address") Object.assign(existing, { by, where });
+      existing.through = [...new Set([...existing.through, ...keys])];
+      existing.plain ||= keys.length === 0;
+      return;
+    }
+    out.push({ address: target.address, to: target.name, section: entryOf(target)?.report?.section ?? "", by, where, through: keys, plain: keys.length === 0 });
+  };
+  // A Service by its cluster DNS name, once for each port it is named at.
+  const byAddress = [];
+  const byConfiguration = [];
+  const addService = (list, named, port, by, where) => {
+    if (list.some((s) => s.name === named.service && s.namespace === named.namespace && s.port === port)) return;
+    list.push({ name: named.service, namespace: named.namespace, port, section: "", by, where });
   };
   for (const dial of entry.report.dials ?? []) {
     for (const row of fact.attrs[dial.list] ?? []) {
@@ -123,9 +178,11 @@ function dialsOf(fact, entry, facts, kind, addressed) {
       const where = dial.label && typeof row[dial.label] === "string" ? `${dial.prefix} ${row[dial.label]}` : dial.prefix;
       for (const value of strings) {
         if (typeof value !== "string") continue;
-        for (const { host } of addressesIn(value)) {
+        for (const { host, port } of addressesIn(value)) {
+          const named = clusterService(host);
+          if (named) addService(byAddress, named, port, "address", where);
           const targets = addressed.get(host) ?? [];
-          if (targets.length === 1) add(targets[0], "address", where);
+          if (targets.length === 1) add(targets[0], "address", where, named ? [named] : []);
         }
       }
     }
@@ -136,11 +193,30 @@ function dialsOf(fact, entry, facts, kind, addressed) {
         const target = facts.find((f) => f.address === address);
         // Where in the block the reference is written, when the configuration says.
         const site = (fact.attrs.referenceSites?.[attr] ?? []).find((s) => s.address === address);
-        if (target && entryOf(target)?.report) add(target, "configuration", site?.where ?? attr);
+        if (!target || !entryOf(target)?.report) continue;
+        const where = site?.where ?? attr;
+        const names = clusterNames(target);
+        for (const named of names) addService(byConfiguration, named, null, "configuration", where);
+        add(target, "configuration", where, names);
       }
     }
   }
-  return out.map(({ address: _address, ...dial }) => dial);
+  // The value itself is better evidence than the reference it was built from:
+  // where the value names a Service, a reference to it says nothing more.
+  const services = [
+    ...byAddress,
+    ...byConfiguration.filter((c) => !byAddress.some((a) => a.name === c.name && a.namespace === c.namespace)),
+  ];
+  // Two targets of one name in one section are one entry: it is only
+  // through Services when each of them is.
+  const onlyThrough = new Map();
+  const plainly = new Set();
+  for (const d of out) {
+    const key = `${d.section}\u0000${d.to}`;
+    if (d.plain) { plainly.add(key); onlyThrough.delete(key); continue; }
+    if (!plainly.has(key)) onlyThrough.set(key, [...new Set([...(onlyThrough.get(key) ?? []), ...d.through])]);
+  }
+  return { dials: out.map(({ address: _address, through: _through, plain: _plain, ...dial }) => dial), services, onlyThrough };
 }
 
 /** A workload's own principal, as an access row would write it, or "". */
@@ -371,15 +447,36 @@ function exposureOf(fact, rule) {
  * exactly one workload. Anything else is not an address this can carry.
  */
 function addressedBy(value, fact, facts, addressed) {
-  let url;
-  try { url = new URL(value); } catch { return null; }
-  const targets = addressed.get(url.hostname) ?? [];
+  const whole = wholeUrl(value);
+  if (!whole) return null;
+  const targets = addressed.get(whole.url.hostname) ?? [];
   if (targets.length !== 1) return null;
   const target = standsFor(targets[0], facts);
   if (!target || target.address === fact.address || !entryOf(target)?.report?.bundle) return null;
+  return { target, path: whole.path };
+}
+
+/** `text` as one URL that holds no user or password, with the path and query after its host; else null. */
+function wholeUrl(text) {
+  let url;
+  try { url = new URL(text); } catch { return null; }
   if (url.username || url.password) return null;
-  const path = `${url.pathname === "/" && !value.endsWith("/") ? "" : url.pathname}${url.search}`;
-  return { target, path };
+  return { url, path: `${url.pathname === "/" && !text.endsWith("/") ? "" : url.pathname}${url.search}` };
+}
+
+/**
+ * The Service a whole address names (ADR-0069 §1, amendment of 2026-12-08):
+ * `{ service, namespace, port, path }`, where the port is the one the URL
+ * states or its scheme implies, and null when neither gives one. Null when
+ * `text` is not one URL whose host is a cluster DNS name (`clusterService`).
+ * The Service need not be among the inputs: the name says which one it is.
+ */
+function serviceAddressed(text) {
+  const whole = wholeUrl(text);
+  const named = whole ? clusterService(whole.url.hostname) : null;
+  if (!named) return null;
+  const { url, path } = whole;
+  return { ...named, port: url.port !== "" ? Number(url.port) : schemePort(url.protocol.slice(0, -1)), path };
 }
 
 /** What a configured expression is taken from, in words. */
@@ -677,11 +774,16 @@ function declaredSections(facts, kind, { withRun = false, registry = SHIPPED, co
         // Whether the check is off is not known, so neither is who may call it.
         access.push({ label: unchecked.label, principal: "", public: false, unread: unchecked.attr, unreadReason: pathWithheld(fact, unchecked.attr), setting: true });
       }
+      const { dials, services, onlyThrough } = dialsOf(fact, entry, facts, kind, addressed);
       return {
         name: fact.name,
         attrs: Object.fromEntries(entry.report.show.map((attr) => [attr, fact.attrs[attr] ?? ""])),
         access,
-        dials: dialsOf(fact, entry, facts, kind, addressed),
+        dials,
+        // The Services it names by a cluster DNS name, among the inputs or not,
+        // and the dials it makes only through such names.
+        services,
+        onlyThrough,
         // A type that declares what it dials is a workload: it can be the
         // source of a connection.
         dialer: Boolean(entry.report.dials),
@@ -810,7 +912,8 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
   const declared = [];
   for (const c of cluster?.connections ?? []) {
     for (const t of c.targets ?? []) {
-      if (env === undefined || t.env === env) declared.push({ from: c.from, name: c.name, to: t.bundle, env: t.env });
+      // A target is a bundle (`to`), or a Service cloister does not place (`service`).
+      if (env === undefined || t.env === env) declared.push({ from: c.from, name: c.name, to: t.bundle ?? "", env: t.env, ...(isServiceTarget(t) ? { service: serviceOf(t) } : {}) });
     }
   }
   const inSecret = secretBorne(cluster?.bundles, env);
@@ -863,7 +966,11 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       findings.push({ kind: "unknown", connection, reason: `"${connection.from}" is joined to no Worker: ${unjoined.get(connection.from)}, so no Worker's bindings were read for it` });
       continue;
     }
-    const shared = sharedHost(cluster, connection.from, connection.to);
+    // A Service cloister does not place is named by its cluster DNS name,
+    // which says which Service it is whatever the inputs hold: it need not be
+    // among them, and no host has it inside.
+    const service = connection.service ?? null;
+    const shared = service ? null : sharedHost(cluster, connection.from, connection.to);
     if (shared !== null) {
       // No workload dials this edge: it does not leave the process. The
       // source always names a Worker, and is not one in these inputs.
@@ -877,7 +984,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       continue;
     }
     const sources = named(connection.from).filter((r) => r.dialer);
-    const missing = sources.length === 0 ? connection.from : named(connection.to).length === 0 ? connection.to : null;
+    const missing = sources.length === 0 ? connection.from : !service && named(connection.to).length === 0 ? connection.to : null;
     if (missing) {
       // A source that declares the Worker it runs as is checked by that
       // Worker's bindings when the Worker is in the inputs. It is not, so say
@@ -892,9 +999,21 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       continue;
     }
     const [source] = sources;
-    const dial = source.dials.find((d) => d.bundleName === connection.to);
+    // A Service is evidenced by a dial at its port, or at no port the text
+    // gives. A dial to it at another port is not this connection.
+    const atService = service ? (source.services ?? []).filter((d) => d.name === service.name && d.namespace === service.namespace) : [];
+    const dial = service
+      ? atService.find((d) => d.port === null || d.port === service.port)
+      : source.dials.find((d) => d.bundleName === connection.to);
     if (dial) {
       findings.push({ kind: "evidenced", connection, dial: { section: dial.section, by: dial.by, where: dial.where } });
+    } else if (atService.length) {
+      const ports = [...new Set(atService.map((d) => d.port))].join(" and ");
+      findings.push({
+        kind: "unknown",
+        connection,
+        reason: `"${connection.from}" names ${serviceLabel(service)} at port ${ports} (${atService.map(dialHow).join(", ")}), and the connection reaches port ${service.port}`,
+      });
     } else {
       const withheld = notReadClause(source.dialsUnread[SENSITIVE], SENSITIVE) + notReadClause(source.dialsUnread[AFTER_APPLY], AFTER_APPLY);
       const declaredIn = inSecret.get(`${connection.from}\u0000${connection.name}`);
@@ -903,19 +1022,43 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
         // where the address is, and that is why nothing could be.
         findings.push({ kind: "unknown", connection, declaredIn, reason: `cluster.toml says its address is in secret "${declaredIn.secret}" (env ${declaredIn.env}). A secret's value is never read, so this edge is declared, not observed` });
       } else {
-        findings.push({ kind: "unknown", connection, reason: `nothing "${connection.from}" is started with names "${connection.to}" in these inputs${withheld}` });
+        const target = service ? `${serviceLabel(service)} (${serviceHost(service)})` : `"${connection.to}"`;
+        findings.push({ kind: "unknown", connection, reason: `nothing "${connection.from}" is started with names ${target} in these inputs${withheld}` });
       }
     }
   }
+  // The Services the declaration names as targets cloister does not place. A
+  // cluster DNS name of one is known to be no bundle's. Any other may be a
+  // bundle's Service, by a name these inputs do not join, so it is not judged.
+  const serviceKey = (name, namespace) => `${name}\u0000${namespace}`;
+  const unplaced = new Set(declared.filter((c) => c.service).map((c) => serviceKey(c.service.name, c.service.namespace)));
   for (const resource of resources) {
     if (!resource.dialer || resource.bundleName === null) continue;
     for (const dial of resource.dials) {
       if (declared.some((c) => c.from === resource.bundleName && c.to === dial.bundleName)) continue;
+      // Made only through such Services: judged as them, below, and not as
+      // the workload behind one.
+      const through = resource.onlyThrough?.get(`${dial.section}\u0000${dial.to}`) ?? [];
+      if (dial.bundleName === null && through.length > 0 && through.every((k) => unplaced.has(k))) continue;
       findings.push({
         kind: "undeclared",
         from: resource.bundleName,
         dial: { to: dial.bundleName ?? dial.to, section: dial.section, by: dial.by, where: dial.where },
         reason: dial.bundleName !== null ? "declares no such connection" : noBundle(dial.to),
+      });
+    }
+    for (const dial of resource.services ?? []) {
+      const key = serviceKey(dial.name, dial.namespace);
+      if (!unplaced.has(key)) continue;
+      const mine = declared.filter((c) => c.from === resource.bundleName && c.service && serviceKey(c.service.name, c.service.namespace) === key);
+      if (mine.some((c) => dial.port === null || c.service.port === dial.port)) continue;
+      findings.push({
+        kind: "undeclared",
+        from: resource.bundleName,
+        dial: { to: "", section: "", by: dial.by, where: dial.where, service: { name: dial.name, namespace: dial.namespace, port: dial.port ?? 0 } },
+        reason: mine.length
+          ? `declares no connection to it at port ${dial.port}: ${mine.map((c) => `connection "${c.name}" reaches port ${c.service.port}`).join(" and ")}`
+          : "declares no such connection",
       });
     }
   }
@@ -1313,6 +1456,28 @@ function compareEnv(b, external, shown, join, cluster, env, say) {
     const connection = (cluster.connections ?? []).find((c) => c.from === b.name && c.name === row.connection);
     const target = connection?.targets?.find((t) => t.env === env);
     if (!target) { one("unknown", { reason: `connection "${row.connection}" has no target in "${env}", so the bundle holds no address for it there` }); continue; }
+    // A Service cloister does not place: its address is its cluster DNS name
+    // at the declared port, whatever the inputs hold, and the text is read by
+    // the URL parser, exactly. A short name may reach it too, through the
+    // pod's DNS search path, which these inputs do not state.
+    if (isServiceTarget(target)) {
+      const s = serviceOf(target);
+      const at = serviceAddressed(variable.text);
+      if (at === null) {
+        one("unknown", { reason: `its text is not one URL whose host is a cluster DNS name, so whether it reaches ${serviceLabel(s)}, which connection "${row.connection}" reaches in "${env}", is not shown` });
+      } else if (at.service !== s.name || at.namespace !== s.namespace) {
+        one("contradicted", { reason: `it is the address of ${serviceLabel({ name: at.service, namespace: at.namespace })}, and the bundle binds it to connection "${row.connection}", which reaches ${serviceLabel(s)} in "${env}"` });
+      } else if (at.port === null) {
+        one("unknown", { reason: `it states no port, and its scheme implies none, so whether it reaches port ${s.port}, which connection "${row.connection}" reaches, is not shown` });
+      } else if (at.port !== s.port) {
+        one("contradicted", { reason: `it reaches port ${at.port} of ${serviceLabel(s)}, and connection "${row.connection}" reaches port ${s.port}` });
+      } else if (at.path !== (row.path ?? "")) {
+        one("contradicted", { reason: "the path after the address differs" });
+      } else {
+        one("evidenced", { matched: `the address of ${serviceLabel(s)} at port ${s.port}, the target of connection "${row.connection}", with the same path` });
+      }
+      continue;
+    }
     if (variable.address === null) { one("unknown", { reason: `its text is not the whole address of one workload in these inputs, so whether it reaches "${target.bundle}" is not shown` }); continue; }
     const reaches = join.bundleCalled(variable.address.to);
     // A target no workload here is named for has no address in these inputs
@@ -1459,9 +1624,11 @@ function joinWorkers(workers, bundles) {
 
 /**
  * Every name a bundle reads through a connection, as `{from, to, binding}`:
- * an env row bound to a connection (ADR-0075 §9), once for each bundle the
- * connection targets in `env`, or in any env when `env` is undefined. This is
- * what a `[[wires]]` row declared, and what a Worker's binding is held to.
+ * an env row bound to a connection (ADR-0075 §9), once for each target the
+ * connection has in `env`, or in any env when `env` is undefined. A target is
+ * a bundle (`to`), or a Service cloister does not place, which the ref names
+ * in `service` (ADR-0069 §1, amendment of 2026-12-08). This is what a
+ * `[[wires]]` row declared, and what a Worker's binding is held to.
  */
 function connectionRefs(cluster, env) {
   const refs = [];
@@ -1473,10 +1640,11 @@ function connectionRefs(cluster, env) {
       const c = (cluster.connections ?? []).find((x) => x.from === b.name && x.name === row.connection);
       for (const t of c?.targets ?? []) {
         if (env !== undefined && t.env !== env) continue;
-        const key = `${b.name}\u0000${t.bundle}\u0000${row.name}`;
+        const service = isServiceTarget(t) ? serviceOf(t) : null;
+        const key = [b.name, t.bundle ?? "", service?.name ?? "", service?.namespace ?? "", service?.port ?? 0, row.name].join("\u0000");
         if (seen.has(key)) continue;
         seen.add(key);
-        refs.push({ from: b.name, to: t.bundle, binding: row.name });
+        refs.push({ from: b.name, to: t.bundle ?? "", binding: row.name, ...(service ? { service } : {}) });
       }
     }
   }
@@ -1765,11 +1933,11 @@ export function renderReport(report) {
 
   section("Declared bindings (cluster.toml env rows bound to a connection):");
   if (report.declared.length === 0) lines.push("  (none, or no cluster.toml given)");
-  for (const d of report.declared) lines.push(`  ${d.from} → ${d.to}  as ${d.binding}`);
+  for (const d of report.declared) lines.push(`  ${d.from} → ${toLabel(d)}  as ${d.binding}`);
 
   if (report.declaredConnections.length) {
     section("Declared connections (cluster.toml):");
-    for (const c of report.declaredConnections) lines.push(`  ${c.from} → ${c.to}  as ${c.name}  (env ${c.env})`);
+    for (const c of report.declaredConnections) lines.push(`  ${c.from} → ${toLabel(c)}  as ${c.name}  (env ${c.env})`);
   }
   if (report.unlisted.length) {
     section("In these inputs, with no bundle in cluster.toml:");
@@ -1808,16 +1976,16 @@ export function renderReport(report) {
     } else if (f.placement) {
       lines.push(`  unknown     ${f.placement.bundle} in env ${f.placement.env}: ${f.reason}`);
     } else if (f.connection) {
-      const edge = `${f.connection.from} → ${f.connection.to} (connection "${f.connection.name}", env ${f.connection.env})`;
+      const edge = `${f.connection.from} → ${toLabel(f.connection)} (connection "${f.connection.name}", env ${f.connection.env})`;
       lines.push(f.kind === "evidenced" ? `  evidenced   ${edge}: ${dialHow(f.dial)}` : `  unknown     ${edge}: ${f.reason}`);
     } else if (f.kind === "undeclared" && f.dial) {
-      lines.push(`  undeclared  ${f.from} dials ${f.dial.to} (${[f.dial.section, dialHow(f.dial)].filter(Boolean).join("; ")}), and cluster.toml ${f.reason}`);
+      lines.push(`  undeclared  ${f.from} dials ${toLabel(f.dial)} (${[f.dial.section, dialHow(f.dial)].filter(Boolean).join("; ")}), and cluster.toml ${f.reason}`);
     } else if (f.kind === "evidenced") {
-      lines.push(`  evidenced   ${f.wire.from} → ${f.wire.to} (${f.wire.binding}): bound as ${f.binding.type}${f.binding.target ? ` → ${f.binding.target}` : ""}`);
+      lines.push(`  evidenced   ${f.wire.from} → ${toLabel(f.wire)} (${f.wire.binding}): bound as ${f.binding.type}${f.binding.target ? ` → ${f.binding.target}` : ""}`);
     } else if (f.kind === "unknown" && f.unchecked) {
       lines.push(`  unknown: ${f.reason}`);
     } else if (f.kind === "unknown") {
-      lines.push(`  unknown     ${f.wire.from} → ${f.wire.to} (${f.wire.binding}): ${f.reason}`);
+      lines.push(`  unknown     ${f.wire.from} → ${toLabel(f.wire)} (${f.wire.binding}): ${f.reason}`);
     } else {
       lines.push(`  undeclared  ${f.from} binds ${f.binding.name} (${f.binding.type}${f.binding.target ? ` → ${f.binding.target}` : ""}), and cluster.toml ${f.reason}`);
     }

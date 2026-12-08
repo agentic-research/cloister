@@ -701,7 +701,12 @@ export const cluster: Cluster = {
         {
           "env": "compose",
           "bundle": "mache",
-          "port": "mcp"
+          "port": "mcp",
+          "kubernetesService": {
+            "name": "",
+            "namespace": "",
+            "port": 0
+          }
         }
       ],
       "minStrength": ""
@@ -714,7 +719,12 @@ export const cluster: Cluster = {
         {
           "env": "compose",
           "bundle": "rosary",
-          "port": "mcp"
+          "port": "mcp",
+          "kubernetesService": {
+            "name": "",
+            "namespace": "",
+            "port": 0
+          }
         }
       ],
       "minStrength": ""
@@ -727,7 +737,12 @@ export const cluster: Cluster = {
         {
           "env": "compose",
           "bundle": "notme-identity",
-          "port": "http"
+          "port": "http",
+          "kubernetesService": {
+            "name": "",
+            "namespace": "",
+            "port": 0
+          }
         }
       ],
       "minStrength": ""
@@ -740,7 +755,12 @@ export const cluster: Cluster = {
         {
           "env": "compose",
           "bundle": "notme-proxy",
-          "port": "ipc"
+          "port": "ipc",
+          "kubernetesService": {
+            "name": "",
+            "namespace": "",
+            "port": 0
+          }
         }
       ],
       "minStrength": ""
@@ -753,7 +773,12 @@ export const cluster: Cluster = {
         {
           "env": "compose",
           "bundle": "rosary",
-          "port": "mcp"
+          "port": "mcp",
+          "kubernetesService": {
+            "name": "",
+            "namespace": "",
+            "port": 0
+          }
         }
       ],
       "minStrength": ""

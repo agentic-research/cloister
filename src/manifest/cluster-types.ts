@@ -133,16 +133,44 @@ export interface ConnectionSpec {
 }
 
 /**
- * One environment's answer to a connection. Only the bundle target kind
- * exists in this slice; cloudRun / cloudSql targets arrive as appended fields.
+ * One environment's answer to a connection: a bundle's port, or a Kubernetes
+ * Service cloister does not place, exactly one of the two (ADR-0069 §1,
+ * amendment of 2026-12-08). cloudRun / cloudSql targets arrive as appended
+ * fields.
  */
 export interface ConnectionTarget {
   /** Environment name, e.g. `"local"`; selected by `runtime plan --env`. */
   env: string;
-  /** A declared bundle other than the connection's `from`. */
+  /** A declared bundle other than the connection's `from`. Empty for a Service target. */
   bundle: string;
-  /** A port NAME on `bundle` whose `expose` is not `"none"`. */
+  /** A port NAME on `bundle` whose `expose` is not `"none"`. Empty for a Service target. */
   port: string;
+  /**
+   * A Service in the cluster that is no bundle, in place of `bundle` and
+   * `port`. Every field is empty when the target is a bundle. Only a bundle
+   * placed kubernetes or knative in this env may name one, and its strength
+   * is "none" (ADR-0070 §3).
+   */
+  kubernetesService: KubernetesServiceTarget;
+}
+
+/**
+ * A Service in the cluster, as the cluster names it: its name and namespace,
+ * which its DNS name is made of, and the port number a caller dials. A
+ * number, not the port's name: cloister does not read the Service, and an
+ * address states the number.
+ */
+export interface KubernetesServiceTarget {
+  /**
+   * A DNS-1123 label: the widest name the API gives a Service. Without
+   * KEP-5311's relaxed validation it also starts with a letter (DNS-1035), and
+   * the Service exists already, so that is the cluster's to hold, not cloister's.
+   */
+  name: string;
+  /** A DNS-1123 label. Never the namespace of a bundle placed kubernetes. */
+  namespace: string;
+  /** The Service port a caller dials (`spec.ports[].port`), 1-65535. */
+  port: number;
 }
 
 /**

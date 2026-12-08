@@ -28,7 +28,7 @@
 // reachable from every container through the host's address, whatever
 // network it is on, so the emitter publishes on 127.0.0.1 only.
 
-import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, normalizeConnections, portsFor } from "./connections.mjs";
+import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isServiceTarget, normalizeConnections, portsFor } from "./connections.mjs";
 import { namespaceHosts } from "./compose-placement.mjs";
 import { bundleServices, connectionDial } from "./socket-dirs.mjs";
 
@@ -70,12 +70,14 @@ export function edgePortsOf(bundle) {
  *                one container per tenant and the connection reaches no one
  *                of them
  *
- * Null when the connection has no target in the compose env: it is another
- * placement's to lower.
+ * Null when the connection has no target in the compose env, or its target
+ * there is a Service cloister does not place: it is another placement's to
+ * lower. Only a bundle placed kubernetes or knative may dial one, which the
+ * parser holds (ADR-0069 §1, amendment of 2026-12-08).
  */
 function connectionEdge(c, env, cluster, bundles, services, hosts) {
   const target = c.targets.find((t) => t.env === env);
-  if (!target) return null;
+  if (!target || isServiceTarget(target)) return null;
   const base = { from: c.from, to: target.bundle, connection: c.name, appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
   const missing = [c.from, target.bundle].find((name) => !services.has(name));
   if (missing) return { ...base, kind: "unjoined", missing, reason: `"${missing}" is not a compose service` };

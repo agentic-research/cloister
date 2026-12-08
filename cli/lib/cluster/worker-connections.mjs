@@ -32,6 +32,7 @@
 // (ADR-0089 §3). A host's own rows are held where its config is written.
 
 import { BINDING_PROTOCOLS, envRowsOf, hostNameIn, hostOf } from "./hosts.mjs";
+import { isServiceTarget, targetLabel } from "./connections.mjs";
 
 const text = (v) => (typeof v === "string" ? v : "");
 
@@ -126,11 +127,13 @@ export function workerConnections(cluster, of = () => true) {
       seen.set(key, b.name);
       // Inside is the same host, and never a Worker's name alone: a bundle
       // that names a Worker and runs its own image is another workerd.
-      const targets = [...new Set((c.targets ?? []).map((t) => t.bundle))];
-      const inside = targets.filter((t) => hostOf(byName.get(t), byName)?.name === host);
+      // A Service cloister does not place is no bundle, and so is in no host.
+      const targets = [...new Set((c.targets ?? []).map(targetLabel))];
+      const bundles = [...new Set((c.targets ?? []).filter((t) => !isServiceTarget(t)).map((t) => t.bundle))];
+      const inside = bundles.filter((t) => hostOf(byName.get(t), byName)?.name === host);
       if (inside.length > 0 && targets.length > 1) {
         throw new Error(
-          `${where}, which targets ${targets.map((t) => `"${t}"`).join(", ")}; ${inside.map((t) => `"${t}"`).join(", ")} ` +
+          `${where}, which targets ${targets.join(", ")}; ${inside.map((t) => `"${t}"`).join(", ")} ` +
             `runs in the same workerd, "${host}"'s. The image's config is one for every env, so its binding has one target: ` +
             `a connection inside a host targets that bundle alone (ADR-0089 §4)`,
         );

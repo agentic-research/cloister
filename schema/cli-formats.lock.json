@@ -2,7 +2,7 @@
   "$comment": "The format version of each JSON output the cloister CLI prints, and the shape it was recorded at (ADR-0077). Written by `node gen/cli-schema.mjs --bump <Output>`; checked by `task cli:schema:check`. Do not edit by hand.",
   "outputs": {
     "Graph": {
-      "formatVersion": "1.1",
+      "formatVersion": "1.2",
       "shape": {
         "EdgeDeclaration": {
           "enum": [
@@ -13,6 +13,7 @@
         "EdgeRole": {
           "enum": [
             "peer",
+            "unplaced",
             "upward",
             "wire"
           ]
@@ -37,7 +38,8 @@
             "minStrength": "Strength",
             "meetsMinimum": "boolean",
             "why": "string",
-            "role": "EdgeRole"
+            "role": "EdgeRole",
+            "service": "ServiceRef"
           }
         },
         "GraphElsewhere": {
@@ -45,6 +47,13 @@
             "from": "string",
             "name": "string",
             "envs": "string[]"
+          }
+        },
+        "ServiceRef": {
+          "fields": {
+            "name": "string",
+            "namespace": "string",
+            "port": "integer"
           }
         },
         "Strength": {
@@ -64,7 +73,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.6",
+      "formatVersion": "1.7",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -164,7 +173,8 @@
             "from": "string",
             "to": "string",
             "name": "string",
-            "env": "string"
+            "env": "string",
+            "service": "ServiceRef"
           }
         },
         "Dial": {
@@ -186,7 +196,8 @@
             "to": "string",
             "section": "string",
             "by": "DialBasis",
-            "where": "string"
+            "where": "string",
+            "service": "ServiceRef"
           }
         },
         "DnsRecord": {
@@ -328,6 +339,13 @@
             "variable": "string"
           }
         },
+        "ServiceRef": {
+          "fields": {
+            "name": "string",
+            "namespace": "string",
+            "port": "integer"
+          }
+        },
         "SkippedType": {
           "fields": {
             "type": "string",
@@ -386,7 +404,8 @@
           "fields": {
             "from": "string",
             "to": "string",
-            "binding": "string"
+            "binding": "string",
+            "service": "ServiceRef"
           }
         },
         "WorkerBinding": {

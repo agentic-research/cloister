@@ -40,6 +40,10 @@ schema cannot:
 - names that must be unique, or must match a name declared elsewhere;
 - a connection's port existing on its target bundle, with the same
   `appProtocol`;
+- a target naming exactly one of a bundle's port and a `kubernetesService`,
+  whose name and namespace are DNS labels and whose port is 1 to 65535, from
+  a bundle placed kubernetes or knative in that env (ADR-0069 §1, amendment of
+  2026-12-08);
 - a `minStrength` that what holds the edge can meet: its two placements, or
   its host for an edge inside one workerd. Every edge into a bundle a microvm
   bundle dials is `none` (ADR-0070 §3, amendment of 2026-12-08);

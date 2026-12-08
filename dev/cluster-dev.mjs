@@ -68,7 +68,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isSocketPort, normalizeConnections, portsFor } from "../cli/lib/cluster/connections.mjs";
+import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isServiceTarget, isSocketPort, normalizeConnections, portsFor, targetLabel } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 
@@ -109,13 +109,15 @@ const connections = normalizeConnections(cluster.connections ?? []);
  * env `task cluster:up` starts. A port served on a unix socket is the socket,
  * relocated as every socket here is. A port on a number is on loopback, where
  * every bundle here listens. A protocol with no URL form is refused, as
- * emit-compose refuses it.
+ * emit-compose refuses it, and so is a Service cloister does not place: only
+ * a pod of its cluster resolves its name (ADR-0069 §1, amendment of 2026-12-08).
  */
 function devAddress(bundle, row) {
   const where = `cluster-dev: bundle "${bundle.name}" env "${row.name}"`;
   const c = connections.find((x) => x.from === bundle.name && x.name === row.connection);
   const target = c?.targets.find((t) => t.env === COMPOSE_ENV);
   if (!target) throw new Error(`${where} is bound to connection "${row.connection}", which has no target for env "${COMPOSE_ENV}", the one this launcher runs`);
+  if (isServiceTarget(target)) throw new Error(`${where} is bound to connection "${row.connection}", which reaches ${targetLabel(target)} in env "${COMPOSE_ENV}". Only a pod of that cluster resolves its name, and this launcher runs bundles on this host`);
   const port = portsFor(checkableBundle(cluster.bundles.find((x) => x.name === target.bundle)), COMPOSE_ENV).find((x) => x.name === target.port);
   if (isSocketPort(port)) return relocateSocket(port.socket);
   const scheme = URL_SCHEMES[c.appProtocol] ?? "";

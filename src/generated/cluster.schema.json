@@ -597,13 +597,25 @@
     },
     "ConnectionTarget": {
       "type": "object",
-      "description": "The bundle port that answers a connection in one environment.",
+      "description": "What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.",
       "properties": {
         "env": { "type": "string", "description": "The environment, for example 'local'. Unique within a connection." },
-        "bundle": { "type": "string", "description": "The target bundle. Never the connection's own from bundle." },
-        "port": { "type": "string", "description": "The name of a port on the target bundle whose expose is not 'none'." }
+        "bundle": { "type": "string", "description": "The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService." },
+        "port": { "type": "string", "description": "The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService." },
+        "kubernetesService": { "$ref": "#/$defs/KubernetesServiceTarget", "description": "A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.", "default": { "name": "", "namespace": "", "port": 0 } }
       },
-      "required": ["env", "bundle", "port"],
+      "required": ["env", "bundle", "port", "kubernetesService"],
+      "additionalProperties": false
+    },
+    "KubernetesServiceTarget": {
+      "type": "object",
+      "description": "A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials.",
+      "properties": {
+        "name": { "type": "string", "description": "The Service's name, a DNS-1123 label." },
+        "namespace": { "type": "string", "description": "The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service." },
+        "port": { "type": "integer", "minimum": 0, "description": "The Service port a caller dials (its spec.ports[].port), 1-65535." }
+      },
+      "required": ["name", "namespace", "port"],
       "additionalProperties": false
     },
     "InspectCrd": {
