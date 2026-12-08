@@ -471,6 +471,16 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     for (const name of operators) assert.equal(readFileSync(join(dir, name), "utf8"), before[name], `cluster lower changed ${name}`);
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     assert.ok(smokeScript().includes(SMOKE_K8S_FLAGS), `dev/lowered-kind.sh does not run cluster k8s with ${SMOKE_K8S_FLAGS}`);
+    // The smoke runs what `cluster k8s` says to run: its cluster is created
+    // from the kind config written beside the directories, and the script
+    // written there applies each one. The smoke names no namespace itself.
+    assert.deepEqual(checked.run, ["apply.sh", "kind.conf"]);
+    assert.ok(
+      smokeScript().includes('kind create cluster --name "$CLUSTER_NAME" --config "$WORK/k8s/kind.conf"'),
+      "dev/lowered-kind.sh does not create its cluster from the kind.conf cluster k8s writes",
+    );
+    assert.ok(smokeScript().includes('sh "$WORK/k8s/apply.sh" --context "$CONTEXT"'), "dev/lowered-kind.sh does not apply with the apply.sh cluster k8s writes");
+    assert.ok(!/apply -n/.test(smokeScript()), "dev/lowered-kind.sh applies a directory in a namespace it chose");
     // caller by an env binding, probe by a literal address in an argument, and
     // reader by the value of a Secret that is in a file of its own.
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]), [

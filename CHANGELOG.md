@@ -8,6 +8,31 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `cluster k8s` writes how its output is run (ADR-0070 §4)
+
+- Beside the bundle directories, `cluster k8s` writes `apply.sh`, which
+  applies each directory in the namespace its printed line names, and
+  `kind.conf`, a kind cluster to apply them to. It prints how to use them:
+
+  ```sh
+  kind create cluster --name cloister --config <out>/kind.conf
+  sh <out>/apply.sh --context kind-cloister
+  ```
+
+  It runs neither. The script gives its arguments to every `kubectl apply`,
+  so it applies to any cluster you name, and a namespace it writes for a
+  directory stands against a `-n` you give it.
+- `kind.conf` publishes each node port a microvm bundle dials on
+  `127.0.0.1`, which the bridged line already said the cluster must do.
+  Nothing in it names the cluster, an image or Knative: load a locally built
+  image and install Knative Serving yourself.
+- **A bundle placed `kubernetes` or `knative` must be named with a DNS
+  label**, because its name is a directory under `--out`. A bundle with no
+  port and no connection was held to nothing, and one named `../x` had its
+  directory written outside `--out`.
+- The kind job in CI creates each cluster from `kind.conf` and applies with
+  `apply.sh`.
+
 ### 2026-12 — a placement's manifest may be several files (ADR-0070 §2)
 
 - A `kubernetes` or `knative` placement row may list more files of its

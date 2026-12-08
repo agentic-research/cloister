@@ -335,6 +335,23 @@ function assertPlacements(b) {
           `(the bundle declares ${JSON.stringify(b.executionMode)}) — the two must agree`,
       );
     }
+    // `cluster k8s` writes each of these a directory named after the bundle,
+    // `cluster lower` names its workload after it, and a kubernetes one runs
+    // in a namespace of that name, which Kubernetes holds to a DNS label. A
+    // bundle that holds a channel end is held to one already (assertEndName).
+    // One that holds none, a job that dials nothing declared, was held to
+    // nothing: a name with a "/" in it was written as a path, out of the
+    // directory the command was given.
+    if (MANIFEST_KINDS.includes(p.kind)) {
+      const nameProblem = dnsLabelProblem(b.name);
+      if (nameProblem) {
+        throw new Error(
+          `${where}: \`cluster k8s\` writes a "${p.kind}" placement to a directory named after the bundle, and ` +
+            `\`cluster lower\` names its workload after the bundle${p.kind === "kubernetes" ? ", in a namespace of that name" : ""}, ` +
+            `so the bundle's name must be a DNS label, but it ${nameProblem}`,
+        );
+      }
+    }
     if (CONSTRUCTED_KINDS.includes(p.kind) && (p.name ?? "") !== "") {
       throw new Error(
         `${where}: kind "${p.kind}" is constructed by cloister and named after the bundle; it takes no \`name\` ` +

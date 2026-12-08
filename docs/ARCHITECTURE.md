@@ -611,9 +611,10 @@ graph TB
 
 Two CI jobs apply the lowered output to a real cluster (kind, and kind with
 Knative) and observe the result: a declared caller connects, an undeclared
-pod is refused. One scenario starts further back, from a rendered Terraform
-plan: `inspect --draft` writes the `cluster.toml`, and it is lowered and
-applied with no edit.
+pod is refused. Each creates its cluster from the `kind.conf` `cluster k8s`
+writes, and applies with the `apply.sh` it writes beside it. One scenario
+starts further back, from a rendered Terraform plan: `inspect --draft` writes
+the `cluster.toml`, and it is lowered and applied with no edit.
 
 ## Bead store per repo
 

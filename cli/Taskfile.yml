@@ -181,6 +181,11 @@ tasks:
       - lint/**/*.mjs
       - gen/**/*.mjs
       - dev/**/*.mjs
+      # The smoke scripts, and the inputs CI runs them on. The lowering, facts
+      # and generator tests read both (dev/lowered-kind.sh, test/e2e/<scenario>),
+      # so a change to either alone runs this suite again.
+      - dev/**/*.sh
+      - test/e2e/**
       - test/fixtures/**
       - tools/harness-sandbox/test/**/*.mjs
       # The demo's cluster.toml + committed cluster.lock.toml (cloister-2af014),

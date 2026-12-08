@@ -28,7 +28,7 @@
 
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, resolve, isAbsolute, join } from "node:path";
+import { dirname, resolve, isAbsolute, join, relative, sep } from "node:path";
 import { EXIT_FINDINGS, FailOnError, failingCounts, parseFailOn } from "../lib/fail-on.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 
@@ -217,6 +217,36 @@ export class FindingsRefusal extends Error {
 const noteLines = (note) => [`cloister cluster k8s: ${note.kind}: ${note.text}`, ...(note.more ? [`  ${note.more}`] : [])];
 
 /**
+ * Write `files` under the directory `out`, and nowhere else. A path that is
+ * not a file under it (an absolute one, or one that climbs out with `..`) is
+ * refused before anything is written. The names written here come from
+ * cluster.toml, and what holds them to a directory's name is a rule of the
+ * parser. This holds the command to its `--out` whatever that rule is.
+ *
+ * A file's `mode` is used when the file is created, less what the process's
+ * umask takes away: a script is executable for whoever may read it, and one
+ * that is already there keeps the mode it has.
+ *
+ * @param {string} out
+ * @param {Array<{path: string, content: string, mode?: number}>} files
+ */
+export function writeUnder(out, files) {
+  const root = resolve(out);
+  const placed = files.map((file) => {
+    const dest = resolve(root, file.path);
+    const inside = relative(root, dest);
+    if (inside === "" || inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+      throw new Error(`${JSON.stringify(file.path)} is not a file under ${root}; nothing was written`);
+    }
+    return { ...file, dest };
+  });
+  for (const { dest, content, mode } of placed) {
+    mkdirSync(dirname(dest), { recursive: true });
+    writeFileSync(dest, content, mode === undefined ? {} : { mode });
+  }
+}
+
+/**
  * @param {object} opts
  * @param {string[]} [opts.failOn] the kinds of address note to refuse (`ADDRESS_FAIL_ON`)
  */
@@ -278,7 +308,13 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   if (files.length === 0 && checked.length === 0) {
     throw new ClusterUsageError(`no bundle is placed "kubernetes" or "knative" for env "${env}"`);
   }
-  const expected = new Set(files.map((f) => f.path));
+  // How what is written is run, beside it: the script that applies every
+  // directory, and a kind cluster they can be applied to (ADR-0070 §4,
+  // amendment of 2026-12-08).
+  const { runFiles } = await import("../lib/cluster/k8s-run.mjs");
+  const run = runFiles({ applies, bridged });
+  const writes = [...files, ...run];
+  const expected = new Set(writes.map((f) => f.path));
   const stale = existsSync(out)
     ? readdirSync(out, { recursive: true, withFileTypes: true })
       .filter((d) => d.isFile())
@@ -292,12 +328,8 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
         `kubectl would apply them too. Remove them or choose an empty --out.`,
     );
   }
-  for (const f of files) {
-    const dest = join(out, f.path);
-    mkdirSync(dirname(dest), { recursive: true });
-    writeFileSync(dest, f.content);
-  }
-  return { bridged, files: files.map((f) => f.path), applies, checked, ...found, notes };
+  writeUnder(out, writes);
+  return { bridged, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes };
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -410,8 +442,12 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       const { ADDRESS_FAIL_ON } = await import("../lib/cluster/emit-k8s.mjs");
       const failOn = args.failOn === undefined ? [] : parseFailOn(args.failOn, ADDRESS_FAIL_ON);
       const written = await emitK8sDir({ root: selectedRoot, env: args.env, out: resolve(process.cwd(), outDir), locked: args.locked, failOn });
-      for (const f of written.files) log(`cloister cluster k8s: wrote ${join(outDir, f)}`);
-      for (const a of written.applies) log(`  kubectl apply ${a.namespace ? `-n ${a.namespace} ` : ""}-f ${join(outDir, a.bundle)}`);
+      for (const f of [...written.files, ...written.run]) log(`cloister cluster k8s: wrote ${join(outDir, f)}`);
+      // How it is run: each directory's apply, the script that is all of
+      // them, and a kind cluster to run it on.
+      const { runLines, KIND_CONFIG } = await import("../lib/cluster/k8s-run.mjs");
+      const pathOf = (file) => join(outDir, file);
+      for (const line of runLines({ applies: written.applies, pathOf, knative: written.checked.map((k) => k.bundle) })) log(line);
       for (const k of written.checked) {
         const address = `${k.service}${k.namespace ? `.${k.namespace}.svc` : ""}:${k.port}`;
         log(`cloister cluster k8s: checked "${k.bundle}" (knative, strength "none"): reached at ${address} (${k.wire}); its manifest is copied, and no policy is written`);
@@ -423,8 +459,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         log(
           `cloister cluster k8s: bridged: ${e.from} → ${e.to}.${e.port} through host 127.0.0.1:${e.hostPort} ` +
             `(node port ${e.hostPort}; reachable by any local user or process on this host). ` +
-            `The cluster must publish that node port on host loopback, e.g. kind extraPortMappings ` +
-            `containerPort ${e.hostPort} hostPort ${e.hostPort} listenAddress 127.0.0.1.`,
+            `The cluster must publish that node port on host loopback. A kind cluster created from ` +
+            `${pathOf(KIND_CONFIG)} does.`,
         );
       }
       return 0;
