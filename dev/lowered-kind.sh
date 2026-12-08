@@ -8,8 +8,9 @@
 #
 #   1. `cluster resolve` pins each image by its registry digest, and
 #      `cluster lower` writes the manifests from a hand-written cluster.toml
-#   2. `cluster k8s --locked` checks them, each image pinned by digest, and
-#      writes the NetworkPolicies
+#   2. `cluster k8s --locked --fail-on undeclared,unknown` checks them, each
+#      image pinned by digest and every address accounted for, and writes
+#      the NetworkPolicies
 #   3. `kubectl apply` puts all of it on a kind cluster
 #   4. then the graph is observed, not assumed
 #
@@ -207,7 +208,12 @@ say "lower cluster.toml to manifests ($SCENARIO)"
 node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
 
 say "check the manifests, every image pinned by digest, and write the NetworkPolicies"
-node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/k8s" --locked
+# `--fail-on` makes the address check's notes refusals (ADR-0070 §2): no
+# value may name a cluster address that is no bundle placed here, and no
+# connection or reference may be left unread. What lowering writes leaves
+# neither, so a note of either kind here is a regression in lowering or in
+# the check, and nothing is applied.
+node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/k8s" --locked --fail-on undeclared,unknown
 
 say "create kind cluster \"$CLUSTER_NAME\""
 kind delete cluster --name "$CLUSTER_NAME" >/dev/null 2>&1 || true

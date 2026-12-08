@@ -12,12 +12,14 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
 
-import { emitK8sDir, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
+import { emitK8sDir, FindingsRefusal, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { secretIn } from "../../lib/cluster/connections.mjs";
+import { ADDRESS_FAIL_ON } from "../../lib/cluster/emit-k8s.mjs";
+import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { CPU_PERIOD_US, cpuQuotaUs, limitValue } from "../../lib/cluster/limits.mjs";
 import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
@@ -127,6 +129,12 @@ function inDir(toml, run) {
   return Promise.resolve(run(dir)).finally(() => rmSync(dir, { recursive: true, force: true }));
 }
 
+// Every kind `cluster k8s --fail-on` may name, as the kind smoke passes them
+// (dev/lowered-kind.sh): what lowering writes leaves nothing for a note.
+const STRICT = [...ADDRESS_FAIL_ON];
+const SMOKE_K8S_FLAGS = `--locked --fail-on ${STRICT.join(",")}`;
+const smokeScript = () => readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
+
 test("a hand-written bundle is lowered: Deployment and Service, or a Job, at the path its placement names", async () => {
   await inDir(HAND, async (dir) => {
     const { written, kept } = await lowerDir({ root: dir, env: "local" });
@@ -172,6 +180,57 @@ test("what lower writes is accepted by cluster k8s, which ties each written addr
     assert.deepEqual(written.unreferenced, []);
     assert.ok(written.files.includes("payments/20-networkpolicy.yaml"));
   });
+});
+
+// A secret's value is not in a manifest that is safe to keep, so a reference
+// to one resolves to nothing. That is not something the check failed to read
+// when cluster.toml says the variable reads exactly that secret: it is the
+// declaration, lowered. Anything else that resolves to nothing is unknown.
+test("a variable that reads the secret cluster.toml declares for it is declared, and --fail-on unknown accepts it", async () => {
+  await inDir(HAND, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const written = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
+    assert.deepEqual(written.unread, [
+      { bundle: "orders", container: "orders", where: "env DB_PASSWORD", kind: "Secret", name: "orders-db", variable: "DB_PASSWORD", key: "latest", namespace: "orders", declared: true },
+    ]);
+    assert.deepEqual(written.notes.filter((n) => n.kind !== "evidenced"), [
+      { kind: "declared", text: '"orders" container "orders" env DB_PASSWORD comes from key "latest" of Secret "orders-db", as cluster.toml declares. A secret\'s value is never read' },
+    ]);
+  });
+});
+
+test("a secret reference that is not the declared one is unknown: another name, another key, a whole Secret", async () => {
+  const declared = "name: orders-db\n                  key: latest";
+  // What cluster.toml declares for the variable, said under a reference that is not it.
+  const pointer = 'cluster.toml declares key "latest" of secret "orders-db" for DB_PASSWORD';
+  for (const [what, from, to, note, more] of [
+    ["another Secret", declared, "name: other-db\n                  key: latest", '"orders" container "orders" env DB_PASSWORD comes from key "latest" of Secret "other-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["another key", declared, "name: orders-db\n                  key: previous", '"orders" container "orders" env DB_PASSWORD comes from key "previous" of Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["a ConfigMap of that name", "secretKeyRef:\n                  " + declared, "configMapKeyRef:\n                  " + declared, '"orders" container "orders" env DB_PASSWORD comes from key "latest" of ConfigMap "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["a whole Secret", "          env:\n", "          envFrom:\n            - secretRef:\n                name: orders-db\n          env:\n", '"orders" container "orders" envFrom comes from Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', undefined],
+  ]) {
+    await inDir(HAND, async (dir) => {
+      await lowerDir({ root: dir, env: "local" });
+      const before = readFileSync(join(dir, "orders.yaml"), "utf8");
+      const after = before.replace(from, to);
+      assert.notEqual(after, before, `${what}: the lowered manifest is not written the way this test rewrites`);
+      writeFileSync(join(dir, "orders.yaml"), after);
+      const lenient = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
+      const expected = { kind: "unknown", text: note, ...(more ? { more } : {}) };
+      assert.deepEqual(lenient.notes.filter((n) => n.text === note), [expected], `${what}: ${JSON.stringify(lenient.notes)}`);
+      await assert.rejects(emitK8sDir({ root: dir, env: "local", out: join(dir, "strict"), failOn: ["unknown"] }), (error) => {
+        assert.ok(error instanceof FindingsRefusal, what);
+        assert.deepEqual(error.findings.filter((f) => f.text === note), [expected], what);
+        return true;
+      });
+      // And the command says the same two lines, the pointer under its note.
+      const err = [];
+      assert.equal(await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", join(dir, "cli"), "--fail-on", "unknown"], { log: () => {}, errLog: (l) => err.push(l) }), EXIT_FINDINGS, what);
+      const at = err.indexOf(`cloister cluster k8s: unknown: ${note}`);
+      assert.notEqual(at, -1, `${what}: ${err.join("\n")}`);
+      if (more) assert.equal(err[at + 1], `  ${more}`, what);
+    });
+  }
 });
 
 test("a manifest that exists is never overwritten", async () => {
@@ -395,7 +454,8 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
   await inDir(input, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "stranger.yaml"]);
-    const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
+    const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
+    assert.ok(smokeScript().includes(SMOKE_K8S_FLAGS), `dev/lowered-kind.sh does not run cluster k8s with ${SMOKE_K8S_FLAGS}`);
     // caller by an env binding, probe by a literal address in an argument.
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]), [["caller", "env SERVER_URL", "server"], ["probe", "args", "server"]]);
     // The smoke's two claims, as policy: caller and probe are admitted, and stranger is not.
@@ -407,6 +467,24 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // And the script names the same bundles this file declares.
     const script = readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
     for (const bundle of ["server", "caller", "stranger", "probe"]) assert.ok(script.includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
+  });
+});
+
+// stranger exposes no port, so its namespace holds no Service at all. A name
+// in it is refused the same way as one beside a bundle's Service.
+test("a cluster name in the namespace of a bundle that exposes no port is refused: nothing answers there", async () => {
+  const input = readFileSync(fileURLToPath(new URL("../../../test/e2e/lowered-kind/cluster.toml", import.meta.url)), "utf8");
+  await inDir(input, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    assert.ok(!readFileSync(join(dir, "stranger.yaml"), "utf8").includes("kind: Service"), "stranger was lowered with a Service");
+    const before = readFileSync(join(dir, "caller.yaml"), "utf8");
+    const after = before.replace("http://server.server.svc.cluster.local:8080", "http://stranger.stranger.svc.cluster.local:8080");
+    assert.notEqual(after, before);
+    writeFileSync(join(dir, "caller.yaml"), after);
+    await assert.rejects(
+      emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") }),
+      /bundle "caller" manifest caller\.yaml: container "caller" env SERVER_URL names stranger\.stranger\.svc\.cluster\.local:8080\. Namespace "stranger" is bundle "stranger"'s own, and it holds no Service: "stranger" exposes no port\. A kubernetes bundle is reached only through its one Service/,
+    );
   });
 });
 
@@ -466,7 +544,7 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
   await inDir(draft.toml, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual([...written].sort(), ["batch.yaml", "caller.yaml", "probe.yaml", "server.yaml", "stranger.yaml"]);
-    const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
+    const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     // Every edge is an env binding the lowering wrote: nothing is typed by hand.
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]).sort(), [["batch", "env SERVER_URL", "server"], ["caller", "env SERVER_URL", "server"], ["probe", "env SERVER_URL", "server"]]);
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
@@ -668,7 +746,7 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     // The two addresses the smoke reads back: kubernetes → knative on 80, knative → kubernetes on 8080.
     assert.equal(containerOf(readFileSync(join(dir, "client.yaml"), "utf8")).env[0].value, "http://web.web.svc.cluster.local");
     assert.equal(web.spec.template.spec.containers[0].env[0].value, "http://api.api.svc.cluster.local:8080");
-    const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
+    const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.to]).sort(), [["client", "web"], ["web", "api"]]);
     // api admits web's Knative pods and nothing else. web gets a directory to apply, with no policy in it.
     const policy = readFileSync(join(dir, "k8s/api/20-networkpolicy.yaml"), "utf8");
@@ -726,7 +804,30 @@ test("`cluster k8s` says so in words", async () => {
     await lowerDir({ root: dir, env: "local" });
     const lines = [];
     assert.equal(await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", join(dir, "k8s")], { log: (l) => lines.push(l), errLog: (l) => lines.push(l) }), 0);
-    assert.match(lines.join("\n"), /connection "payments" from "orders" to "payments": cluster\.toml says its address is in secret "payments-url" \(env PAYMENTS_URL\)\. A secret's value is never read, so this edge is declared, not observed/);
+    assert.match(lines.join("\n"), /^cloister cluster k8s: unknown: connection "payments" from "orders" to "payments": cluster\.toml says its address is in secret "payments-url" \(env PAYMENTS_URL\)\. A secret's value is never read, so this edge is declared, not observed$/m);
+    // The variable that carries it reads the declared secret, and is printed as that.
+    assert.ok(lines.includes('cloister cluster k8s: declared: "orders" container "orders" env PAYMENTS_URL comes from key "latest" of Secret "payments-url", as cluster.toml declares. A secret\'s value is never read'), lines.join("\n"));
+  });
+});
+
+// The variable reads the secret cluster.toml declares, so the reference is
+// accounted for. The edge it carries was still not observed, which is what
+// `unknown` means here and in `inspect`. A caller that refuses unknown
+// refuses this one, and is told why nothing could be seen.
+test("an edge whose address is in a secret is unknown to --fail-on, as it is to inspect", async () => {
+  await inDir(IN_SECRET, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const out = [];
+    const err = [];
+    const code = await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", join(dir, "k8s"), "--fail-on", "unknown"], { log: (l) => out.push(l), errLog: (l) => err.push(l) });
+    assert.equal(code, EXIT_FINDINGS, err.join("\n"));
+    assert.deepEqual(err, [
+      'cloister cluster k8s: unknown: connection "payments" from "orders" to "payments": cluster.toml says its address is in secret "payments-url" (env PAYMENTS_URL). A secret\'s value is never read, so this edge is declared, not observed',
+      "cloister cluster k8s: 1 unknown (--fail-on unknown); nothing was written",
+    ]);
+    assert.deepEqual(readdirSync(dir).filter((f) => f === "k8s"), []);
+    // The reference itself is the declaration, lowered: undeclared has nothing to refuse.
+    assert.equal(await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", join(dir, "k8s"), "--fail-on", "undeclared"], { log: () => {}, errLog: (l) => err.push(l) }), 0);
   });
 });
 
@@ -788,6 +889,20 @@ test("a secret named differently in this environment is lowered as its placement
     await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(containerOf(readFileSync(join(dir, "orders.yaml"), "utf8")).env.find((e) => e.name === "DB_PASSWORD").valueFrom, { secretKeyRef: { name: "orders-db", key: "3" } });
   });
+});
+
+// The address check asks the same question lowering answers: which Secret,
+// and which key, this environment's placement gives the variable.
+test("the secret a variable is declared to read is the one its placement names in this environment", async () => {
+  for (const [label, toml] of [["kubernetes", HAND], ["knative", KNATIVE]]) {
+    await inDir(renamed(toml), async (dir) => {
+      await lowerDir({ root: dir, env: "local" });
+      const written = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
+      assert.deepEqual(written.notes.filter((n) => n.text.includes("DB_PASSWORD")), [
+        { kind: "declared", text: '"orders" container "orders" env DB_PASSWORD comes from key "password" of Secret "orders-db", as cluster.toml declares. A secret\'s value is never read' },
+      ], label);
+    });
+  }
 });
 
 test("a secret no Kubernetes Secret can be named is refused, and the refusal says where to name it", async () => {
