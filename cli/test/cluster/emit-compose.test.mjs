@@ -623,9 +623,9 @@ test("emitCompose: per-tenant binding shape → the gateway's address flag names
   const routerIdx = yaml.indexOf("cloister-router:");
   const firstTenantIdx = yaml.indexOf("\n  tenant-app-", routerIdx);
   const routerBlock = yaml.slice(routerIdx, firstTenantIdx);
-  assert.ok(routerBlock.includes('"--external-addr=T_APP_ALICE=unix:/run/cloister-uds/alice/tenant.sock"'),
+  assert.ok(routerBlock.includes('"--external-addr=cloister.T_APP_ALICE=unix:/run/cloister-uds/alice/tenant.sock"'),
     `T_APP_ALICE should resolve to alice's socket:\n${routerBlock}`);
-  assert.ok(routerBlock.includes('"--external-addr=T_APP_BOB=unix:/run/cloister-uds/bob/tenant.sock"'),
+  assert.ok(routerBlock.includes('"--external-addr=cloister.T_APP_BOB=unix:/run/cloister-uds/bob/tenant.sock"'),
     `T_APP_BOB should resolve to bob's socket:\n${routerBlock}`);
   assert.doesNotMatch(routerBlock, /    environment:/, "the gateway's connections are bindings, not variables");
 });
@@ -689,7 +689,7 @@ test("emitCompose: a tenant's socket keeps the bundle's file name, whatever that
   app.kind.external.ipcSocket = "/run/cloister-uds/bare";
   app.ports[0].socket = "/run/cloister-uds/bare";
   const yaml = emitCompose(cluster);
-  assert.ok(yaml.includes('"--external-addr=T_APP_ALICE=unix:/run/cloister-uds/alice/bare"'), yaml);
+  assert.ok(yaml.includes('"--external-addr=cloister.T_APP_ALICE=unix:/run/cloister-uds/alice/bare"'), yaml);
   assert.ok(yaml.includes('"TENANT_SOCKET=/run/cloister-uds/alice/bare"'), "TENANT_SOCKET is the path the gateway's flag names");
 });
 
@@ -945,20 +945,21 @@ const commandOf = (yaml, service) => [...(/^    command:\n((?:      - .*\n)*)/m.
 
 test("emitCompose: the gateway's connection to a network peer is an address flag after its command, not a variable", () => {
   const yaml = emitCompose(asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw"));
-  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080"]);
+  // The service is named for the Worker and the binding (ADR-0075 §14).
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.WEB_URL=web:8080"]);
   assert.doesNotMatch(serviceBlock(yaml, "gw"), /WEB_URL=http|    environment:/);
   assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-web"], "the flag names the peer on the network the connection is");
 });
 
 test("emitCompose: the gateway's connection to a socket is a unix: address", () => {
   const yaml = emitCompose(asGateway(socketCluster({ gw: "/run/s/gw/gw.sock", target: "/run/s/target/t.sock" }, [["gw", "target"]]), "gw"));
-  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=TARGET_SOCK=unix:/run/s/target/t.sock"]);
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.TARGET_SOCK=unix:/run/s/target/t.sock"]);
   assert.deepEqual(mountsOf(yaml, "gw"), ["uds-run-s-gw:/run/s/gw", "uds-run-s-target:/run/s/target"]);
 });
 
 test("emitCompose: a peer inside the gateway's namespace is given at loopback", () => {
   const yaml = emitCompose(asGateway(httpCluster({ "cloister-router": 8787, mache: 7532 }, [["cloister-router", "mache"]]), "cloister-router"));
-  assert.deepEqual(commandOf(yaml, "cloister-router"), [...GATEWAY_ARGS, "--external-addr=MACHE_URL=127.0.0.1:7532"]);
+  assert.deepEqual(commandOf(yaml, "cloister-router"), [...GATEWAY_ARGS, "--external-addr=cloister.MACHE_URL=127.0.0.1:7532"]);
 });
 
 /** `cluster` with bundle `name` made a Worker inside `host`'s workerd (ADR-0089 §3): no image, and one port with no number. */
@@ -974,7 +975,7 @@ test("emitCompose: a Worker inside the gateway's workerd has no service, and the
   const edges = [["gw", "web"], ["gw", "inner"]];
   const cluster = asHosted(asGateway(httpCluster({ gw: 8787, web: 8080, inner: 9000 }, edges), "gw"), "inner", "gw");
   const yaml = emitCompose(cluster);
-  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080"]);
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.WEB_URL=web:8080"]);
   assert.doesNotMatch(yaml, /INNER_URL|^  inner:/m);
   assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-web"]);
   // The file is the one compose writes for the cluster without the Worker
@@ -990,7 +991,7 @@ test("emitCompose: a peer that names a Worker and runs its own image is another 
   const cluster = asGateway(httpCluster({ gw: 8787, web: 8080, inner: 9000 }, [["gw", "web"], ["gw", "inner"]]), "gw");
   cluster.bundles.find((b) => b.name === "inner").workerdServiceName = "inner";
   const yaml = emitCompose(cluster);
-  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=WEB_URL=web:8080", "--external-addr=INNER_URL=inner:9000"]);
+  assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.WEB_URL=web:8080", "--external-addr=cloister.INNER_URL=inner:9000"]);
   assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-inner", "edge-gw-web"]);
 });
 
@@ -1006,7 +1007,7 @@ test("emitCompose: an edge inside a host is compose's to say nothing about when 
 test("emitCompose: a gateway with connections and no command is refused: compose's command replaces the image's", () => {
   assert.throws(
     () => emitCompose(asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw", [])),
-    /emit-compose: bundle "gw" is the Worker "cloister", and compose gives its connections' addresses on workerd's command line\. compose's command replaces the image's, so declare the image's command in its args/,
+    /bundle "gw" runs the Worker "cloister", and binding "WEB_URL" leaves its workerd, so every placement gives the address on workerd's command line, after the bundle's args\. A placement's arguments replace the image's command, so declare that command in args/,
   );
   // With no connection there is nothing to give, and the image's own command runs.
   assert.deepEqual(commandOf(emitCompose(asGateway(httpCluster({ gw: 8787 }, []), "gw", [])), "gw"), []);

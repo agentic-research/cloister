@@ -229,7 +229,7 @@ test("envRowsOf reads a bundle's rows where its kind keeps them", async () => {
   assert.deepEqual(envRowsOf(undefined), []);
 });
 
-test("insideHost, placedConnections, placedEnvRows: an edge inside a host is no placement's", async () => {
+test("insideHost, placedConnections, placedEnvRows: an edge inside a host is no placement's, and a Worker reads no variable", async () => {
   const cluster = await parse(
     host({ env: [["TOOL", "tool"], ["API", "api"]] }),
     hosted({ env: [["EDGE", "edge"]] }),
@@ -246,14 +246,16 @@ test("insideHost, placedConnections, placedEnvRows: an edge inside a host is no 
   for (const bundles of [cluster.bundles, cluster.bundles.map(checkableBundle)]) {
     assert.deepEqual(placedConnections({ bundles, connections: cluster.connections }).map((c) => c.name), ["api"]);
   }
-  const [edge, tool, other] = cluster.bundles;
-  assert.deepEqual(placedEnvRows(edge, cluster).map((r) => r.name), ["API"]);
-  assert.deepEqual(placedEnvRows(tool, cluster), []);
-  assert.deepEqual(placedEnvRows(other, cluster), []);
-  // A cluster with no hosted Worker loses nothing.
+  // Each row of a bundle that names a Worker is a binding, which the
+  // placement gives on workerd's command line, never as a variable
+  // (ADR-0075 §14): the one that leaves the host as much as the one inside it.
+  for (const b of cluster.bundles) assert.deepEqual(placedEnvRows(b), [], b.name);
+  // A cluster with no hosted Worker loses no connection.
   const plain = await parse(host({ env: [["API", "api"]] }), api(), connection("edge", "api", [["compose", "api", "http"]]));
   assert.deepEqual(placedConnections(plain), plain.connections);
-  assert.deepEqual(placedEnvRows(plain.bundles[0], plain), envRowsOf(plain.bundles[0]));
+  // A process that names no Worker keeps every row as a variable.
+  const process = await parse(host({ worker: "", env: [["API", "api"], ["LEVEL", 'value = "debug"']] }), api(), connection("edge", "api", [["compose", "api", "http"]]));
+  assert.deepEqual(placedEnvRows(process.bundles[0]).map((r) => r.name), ["API", "LEVEL"]);
 });
 
 test("two bundles that each name a Worker are two workerds: only a shared host is inside", async () => {
@@ -439,15 +441,42 @@ for (const [what, row, message] of ROW_REFUSALS) {
   });
 }
 
-test("a host's own rows are held where its config is written, not when the file is read", async () => {
-  // What a host's process reads from its environment is its image's to say,
-  // so the parser keeps a literal on it. The commands that write a workerd
-  // config refuse it there (ADR-0075 §14).
-  const cluster = await parse(host({ env: [["LEVEL", 'value = "debug"']] }), hosted());
-  assert.deepEqual(envRowsOf(cluster.bundles[0]).map((r) => [r.name, r.value]), [["LEVEL", "debug"]]);
-  assert.throws(() => workerConnections(cluster), literal('bundle "edge" (the Worker "edge" in "edge"\'s workerd) declares env row "LEVEL" bound to no connection.'));
-  // The parser's reading of a hosted Worker's rows is the same function, over hosted Workers alone.
-  assert.deepEqual(workerConnections(cluster, (b) => b.name === "tool"), []);
+test("a host's own row that is no binding is refused when the file is read, as a hosted Worker's is (ADR-0075 §14)", async () => {
+  // A bundle that names a Worker has its rows read as that Worker's
+  // bindings, and every placement gives their addresses on workerd's command
+  // line, so a literal on it is read by nothing in any placement. Before,
+  // the commands that write a workerd config refused it, and `cluster lower`
+  // and `runtime plan` wrote it as a variable workerd never reads.
+  await assert.rejects(
+    parse(host({ env: [["LEVEL", 'value = "debug"']] }), hosted()),
+    literal('bundle "edge" (the Worker "edge" in "edge"\'s workerd) declares env row "LEVEL" bound to no connection.'),
+  );
+  // The parser's reading is the function every placement reads the bindings through.
+  const cluster = await parse(host({ env: [["API", "api"]] }), hosted(), api(), connection("edge", "api", [["compose", "api", "http"]]));
+  assert.deepEqual(workerConnections(cluster).map((r) => [r.bundle, r.name, r.service, r.external]), [["edge", "API", "edge.API", true]]);
+});
+
+test("a host with a binding that leaves its workerd declares the command it starts workerd with", async () => {
+  // Every placement appends the binding's address to the host's args, and
+  // a placement's arguments replace the image's command, so a host with none
+  // would start with nothing but the address flags.
+  await assert.rejects(
+    parse(host({ env: [["API", "api"]], args: null }), api(), connection("edge", "api", [["compose", "api", "http"]])),
+    literal('bundle "edge" runs the Worker "edge", and binding "API" leaves its workerd, so every placement gives the address on workerd\'s command line, after the bundle\'s args.'),
+  );
+  // A binding inside it is given no address, so a host whose bindings all
+  // stay inside declares no command of its own.
+  await parse(host({ env: [["TOOL", "tool"]], args: null }), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]]));
+});
+
+test("a Worker whose binding leaves its workerd is named without \"=\", which ends the service's name in workerd's flag", async () => {
+  // workerd reads --external-addr=<service>=<address> up to its first "=".
+  await assert.rejects(
+    parse(host({ worker: "edge=1", env: [["API", "api"]] }), api(), connection("edge", "api", [["compose", "api", "http"]])),
+    literal('bundle "edge" (the Worker "edge=1" in "edge"\'s workerd) reads connection "api" as "API", which leaves its host'),
+  );
+  // A Worker whose bindings all stay inside its host is given no address.
+  await parse(host({ worker: "edge=1", env: [["TOOL", "tool"]] }), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]]));
 });
 
 // ── §3: a hosted Worker's port is its default entrypoint ────────────────
@@ -782,6 +811,12 @@ for (const kind of ["kubernetes", "knative"]) {
     assert.ok(lowered.with["edge.yaml"].includes(INSIDE_SECTION), headerOf(lowered.with["edge.yaml"]));
     assert.equal(lowered.with["edge.yaml"].replace(INSIDE_SECTION, ""), lowered.without["edge.yaml"]);
     assert.doesNotMatch(lowered.with["edge.yaml"], /name: TOOL|name: EDGE/);
+    // The binding that leaves the host is given to workerd after its args, at
+    // the address of the connection's target, and no variable holds it
+    // (ADR-0075 §14). Before, it was a variable, which workerd never reads.
+    const [container] = objectsOf(lowered.with["edge.yaml"])[0].spec.template.spec.containers;
+    assert.deepEqual(container.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=edge.API=api.api.svc.cluster.local:9000"]);
+    assert.equal(container.env, undefined);
   });
 }
 
@@ -812,8 +847,9 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
   assert.deepEqual(objectsOf(emitted.with.files["edge/20-networkpolicy.yaml"]).map((o) => [o.metadata.name, o.spec.policyTypes, o.spec.ingress]), [
     ["cloister-default-deny-ingress", ["Ingress"], undefined],
   ]);
-  // The one address the host's container holds is its connection to `api`.
-  assert.deepEqual(emitted.with.references.map((r) => [r.bundle, r.where, r.to, r.connections]), [["edge", "env API", "api", ["api"]]]);
+  // The one address the host's container holds is its connection to `api`,
+  // in the flag after its args.
+  assert.deepEqual(emitted.with.references.map((r) => [r.bundle, r.where, r.to, r.connections]), [["edge", "args", "api", ["api"]]]);
   assert.deepEqual(emitted.with.references, emitted.without.references);
   assert.deepEqual([emitted.with.unreferenced, emitted.without.unreferenced], [[], []]);
   // Nothing else names the Worker, as a caller or as a target.
@@ -845,9 +881,13 @@ test("runtime plan (microvm): the host's plan is the one written without the Wor
   for (const bundle of ["edge", "api"]) {
     assert.deepEqual(await plan(both.with, bundle), await plan(both.without, bundle), bundle);
   }
-  // No grant presents a binding, and no variable holds one.
+  // No grant presents the binding inside the host, and no variable holds a
+  // binding: the one that leaves it is given to workerd on its command line,
+  // at the guest port its grant presents (ADR-0075 §14).
   const edge = await plan(both.with, "edge");
-  assert.deepEqual(edge.environment.map((row) => row.name), ["API"]);
+  assert.equal(edge.environment, undefined);
+  assert.deepEqual(edge.artifact.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=edge.API=127.0.0.1:9000"]);
+  assert.deepEqual(edge.confinement.unixSocket.allow.filter((g) => g.mode !== "bind").map((g) => g.guestPort), [9000]);
   assert.equal(JSON.stringify(edge).includes("tool"), false);
   await assert.rejects(plan(both.with, "tool"), literal('bundle "tool" is not an external bundle'));
 });

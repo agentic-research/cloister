@@ -50,14 +50,17 @@ const config :Workerd.Config = (
     # No address here is a placement's (ADR-0075 §14). Each is 127.0.0.1:0,
     # where nothing can listen, so a service no placement wired fails at the
     # dial. The placement that runs this config gives the real address on
-    # workerd's command line, `--external-addr=<service>=<address>`: compose
-    # writes one per connection (cluster.compose.yaml), and `task serve:local`
-    # gives the host addresses (dev/serve-local.mjs). Inv 16 (e) holds every
+    # workerd's command line, `--external-addr=<service>=<address>`: every
+    # placement writes one per connection (cluster.compose.yaml, `cloister
+    # cluster lower`, `cloister runtime plan`), and `task serve:local` gives
+    # the host addresses (dev/serve-local.mjs). Inv 16 (e) holds every
     # external service here to it.
     #
     # Each connection cloister-router declares in cluster.toml, to a bundle
-    # that does not run in this workerd, is an external service named as its
-    # env row. gen/emit-workerd-config.mjs writes them at the marker below
+    # that does not run in this workerd, is an external service named for the
+    # Worker and its env row, `cloister.<row>` (`cloister.NOTME`), so that two
+    # Workers of one config can each read a binding of one name.
+    # gen/emit-workerd-config.mjs writes them at the marker below
     # into dist/config.capnp, the config the image ships. A connection to a
     # bundle that is a Worker here binds that Worker, and has no service of
     # its own. Do not declare one here: Inv 16 (a) refuses it.
@@ -230,8 +233,9 @@ const cloisterWorker :Workerd.Worker = (
     # A binding to a connection is not declared here (ADR-0075 §14). Each env
     # row of cloister-router bound to a connection in cluster.toml is written
     # at the marker below by gen/emit-workerd-config.mjs, as a binding of the
-    # row's name: to the external service of that name, or to the target's
-    # Worker when the target runs in this workerd. A binding to a peer that is
+    # row's name: to the external service named for the Worker and the row
+    # (`cloister.<row>`), or to the target's Worker when the target runs in
+    # this workerd. A binding to a peer that is
     # not a bundle has the name its input's `serviceBinding` declares (the LLO
     # daemon: LSP_MCP). Inv 16 (lint/bundle-isolation.mjs) holds both.
     # @cloister:connection-bindings cloister

@@ -48,7 +48,7 @@ stateless per request; no `Mcp-Session-Id` lifecycle.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the image ships: a binding to an external service of that name. The placement gives its address: compose `unix:/run/cloister-uds/rosary/rosary.sock`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14](../adr/0075-one-graph.md)) | The workerd path |
+| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the image ships: a binding to the external service `cloister.ROSARY_BUNDLE`. Every placement gives its address on workerd's command line: compose `unix:/run/cloister-uds/rosary/rosary.sock`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14, §15](../adr/0075-one-graph.md)) | The workerd path |
 | `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Local-dev fallback for `wrangler dev` (no compose, no UDS forwarder) |
 
 When a backend has both, the binding wins over the URL var

@@ -393,8 +393,9 @@ test("each connection is written at the markers: an unwired external service and
   try {
     runScript(dir);
     const emitted = readFileSync(join(dir, "dist", "config.capnp"), "utf8");
-    assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): bundle "gateway", connection "peer"\.\n\s*\( name = "PEER", external = \( address = "127\.0\.0\.1:0", http = \(\) \) \),/);
-    assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): connection "peer"\.\n\s*\( name = "PEER", service = "PEER" \),/);
+    // The external service is named for the Worker and the binding.
+    assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): bundle "gateway", connection "peer"\.\n\s*\( name = "cloister-worker\.PEER", external = \( address = "127\.0\.0\.1:0", http = \(\) \) \),/);
+    assert.match(emitted, /# Generated from cluster\.toml \(ADR-0075 §14\): connection "peer"\.\n\s*\( name = "PEER", service = "cloister-worker\.PEER" \),/);
     assert.doesNotMatch(emitted, /@cloister:/, "a marker survived into the emitted config");
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -738,13 +739,14 @@ test("the graph's edges of a host are what the emitters write: a binding inside 
     assert.deepEqual(Object.keys(compose.services).sort(), ["edge", "peer"]);
     assert.equal(JSON.stringify(compose).includes("TOOL"), false, "compose names the binding of an edge inside a host");
 
-    // Out of the host. The config holds an unwired external service of the
-    // row's name and a binding to it, and compose gives workerd its address:
-    // the one the graph says carries the edge, on a network of the two ends.
+    // Out of the host. The config holds an unwired external service named
+    // for the Worker and the row, and a binding of the row's name to it, and
+    // compose gives workerd its address: the one the graph says carries the
+    // edge, on a network of the two ends.
     assert.equal(outside.carrier, 'compose → compose, port "http", http://peer:9000');
-    assert.deepEqual(emitted.services[at("PEER")], { name: "PEER", external: { address: "127.0.0.1:0", http: { style: "host" } } });
-    assert.deepEqual(bindings.find((b) => b.name === "PEER"), { name: "PEER", service: { name: "PEER", props: { empty: null } } });
-    assert.deepEqual(compose.services.edge.command, [...HOST_ARGS, `--external-addr=PEER=${new URL("http://peer:9000").host}`]);
+    assert.deepEqual(emitted.services[at("edge.PEER")], { name: "edge.PEER", external: { address: "127.0.0.1:0", http: { style: "host" } } });
+    assert.deepEqual(bindings.find((b) => b.name === "PEER"), { name: "PEER", service: { name: "edge.PEER", props: { empty: null } } });
+    assert.deepEqual(compose.services.edge.command, [...HOST_ARGS, `--external-addr=edge.PEER=${new URL("http://peer:9000").host}`]);
     assert.match(outside.why, /^only "edge" and "peer" are on network edge-edge-peer, /);
     assert.deepEqual(compose.services.edge.networks, ["edge-edge-peer"]);
     assert.deepEqual(compose.services.peer.networks, ["edge-edge-peer"]);
@@ -796,7 +798,7 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
     runScript(dir, { CLOISTER_DO_PATH: join(dir, "do") });
     const config = join(dir, "dist", "config.capnp");
     const socket = join(dir, "edge.sock");
-    const args = [...HOST_ARGS.map((arg) => (arg === HOST_CONFIG ? config : arg)), `--socket-addr=http=unix:${socket}`, `--external-addr=PEER=127.0.0.1:${listener.port}`];
+    const args = [...HOST_ARGS.map((arg) => (arg === HOST_CONFIG ? config : arg)), `--socket-addr=http=unix:${socket}`, `--external-addr=edge.PEER=127.0.0.1:${listener.port}`];
     workerd = await startWorkerd(args, [socket]);
 
     // The edge out of the host. The host's Worker reaches the peer at the

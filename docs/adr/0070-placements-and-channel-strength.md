@@ -881,10 +881,13 @@ bridged edge on the cluster side.)
   the bundle's env row. The binding targets the target's Worker when the two
   bundles have the same host (`hostOf`, `cli/lib/cluster/hosts.mjs`), and no
   placement writes anything for that edge. Otherwise it targets an external
-  service, whose address the placement gives on workerd's command line:
-  compose writes it from the edge, and `task serve:local` gives where each
-  peer listens on the host. No other placement writes that address yet, and
-  a hosted Worker's connection out of its host is refused by name.
+  service, whose address the placement gives on workerd's command line.
+  Every placement writes it, through one function (`hostFlags`,
+  [ADR-0075 §15](0075-one-graph.md)): compose from the edge, the Kubernetes
+  and Knative lowering as the target's Service DNS name and port, the
+  microVM plan as the guest-loopback address its grant presents, and
+  `task serve:local` as where each peer listens on the host. A hosted
+  Worker's connection out of its host is refused by name.
 - The emitter lowering from `cluster.toml` for the `microvm` row of §4 is
   built (`cloister-991e65`). `cluster.toml` declares `[[bundles.ports]]` and
   `[[connections]]` with per-env `[[connections.targets]]` rows: a

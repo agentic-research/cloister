@@ -248,6 +248,8 @@ things the first bullet leaves out.
   read either. Every placement starts a host with the `args` it declares.
   Compose alone adds to them, and adds only the addresses of the host's
   connections, which a test holds on every rendered compose file.
+  *Since [ADR-0075](0075-one-graph.md) §15 (2026-12-08) every placement
+  adds them, and only them, through one function (`hostFlags`).*
 - *What the reading rests on.* `cloister cluster graph` reads
   `cluster.toml` only (ADR-0075 §3), so the strength is a function of the
   declaration: the host link, whether the target is the host's own Worker,
@@ -378,6 +380,7 @@ Not decided here:
 | §1 `workerd` refused as a placement kind | built: the parser refuses the row and says what to place |
 | §2, §3 `host`, `hostOf`, the parser's refusals, `entryPoint` retired | built: `cli/lib/cluster/hosts.mjs`. `cli/test/cluster/hosts.test.mjs` holds each refusal by name |
 | §3 a hosted Worker as a connection end | built for an edge inside its host: the workerd driver writes it into the host's config as a service binding, and the parser refuses a row of a hosted Worker that is not a binding to a connection (a literal, a secret, a path). Not built: a hosted Worker's connection out of its host. The parser refuses it by name, because no placement gives that binding an address yet |
+| §4 a host's own Worker's connection out of its host, in every placement | built ([ADR-0075](0075-one-graph.md) §15): compose, the Kubernetes and Knative lowering and the microVM plan each give the binding its address on workerd's command line, after the host's args, through one function (`hostFlags`), and none writes a variable for a Worker. `inspect --env` holds each flag to the connection's target in that environment. Not run in a cluster or a microVM in CI |
 | §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that |
 | Rails: a Worker in a config joined to a bundle by host and name | built: `lint:bundle-isolation` holds the host link by the parser's rule, joins by host and name, and refuses a config whose Workers two hosts claim. Inv 18 holds each bundle of the config's host that names a Worker to a Worker service the config declares |
 | §4 strength of an edge inside a host, and its rail | built, as §4's amendment says: `insideHostHold` reads the strength from the declaration, for the graph and for the parser's `minStrength` check, and `lint:bundle-isolation` Inv 19 holds the config to it. No committed cluster has such an edge. Inv 19 holds the gateway's one socket to its declared port on the shipped tree |
@@ -395,12 +398,6 @@ What the built parts do not reach yet:
   it is. A Worker in the inputs is joined to a bundle only when exactly one
   bundle matches it, and a hosted Worker is never matched to a workload of
   its name.
-- A host's own Worker reaches a bundle outside its host through an external
-  service whose address the placement gives on workerd's command line
-  (ADR-0075 §14). Only compose and `task serve:local` write that flag. The
-  Kubernetes and Knative lowering and the microVM plan write the row as an
-  environment variable, which a Worker does not read, so the dial fails at
-  the address no placement wired.
 - The rails read one config, this repository's gateway's. A Worker in
   another bundle's workerd is reported as not read, and an edge inside that
   workerd is refused (Inv 19), because nothing would hold what the graph

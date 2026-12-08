@@ -8,6 +8,36 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — every placement gives a Worker's bindings their addresses (ADR-0075 §15)
+
+- **`cluster lower` and `runtime plan` give a bundle that runs workerd the
+  address of each binding that leaves it, on workerd's command line**,
+  after the bundle's args, as compose did:
+  `--external-addr=<worker>.<binding>=<address>`. They wrote each as an
+  environment variable, which a Worker does not read, so every such binding
+  dialled `127.0.0.1:0` and failed. One function writes the flags for
+  every placement (`hostFlags`), and such a bundle has no variables in any
+  placement.
+- **Breaking: the external service is named `<worker>.<binding>`.** The
+  gateway's are `cloister.MACHE_MCP`, `cloister.ROSARY_BUNDLE`,
+  `cloister.NOTME` and `cloister.COMPANION`. A flag written for the old
+  name (`--external-addr=NOTME=…`) stops workerd, which defines no service
+  of that name. `task serve:local -- --external-addr=cloister.MACHE_MCP=…`
+  is the spelling now. `LSP_MCP` and `KEK_HELPER` keep their names.
+- **Breaking: the parser refuses**, when `cluster.toml` is read, a bundle
+  that runs workerd with a binding that leaves it and no `args` (every
+  placement's arguments replace the image's command), such a Worker whose
+  name holds `=`, an external service whose name is a Worker's in the same
+  workerd, and a row of the host's own Worker that is no binding. Compose's
+  emitter refused the first, and the emitters the last, only when a file was
+  written.
+- **`inspect --env` holds those flags**, binding by binding, under the new
+  field `binding` (`InspectReport` 1.8): each to the workload or Service
+  its connection reaches there. A binding with no flag is `contradicted`,
+  and so is another argument after the bundle's args. A flag for a service
+  no binding declares is `undeclared`, and so is a variable of a binding's
+  name. A finding names the binding, never the address.
+
 ### 2026-12 — a connection can name a Service cloister does not place (ADR-0069 §1)
 
 - **A connection's target may be a Kubernetes Service cloister does not

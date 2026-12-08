@@ -240,10 +240,10 @@ try {
   let bound = 0;
   for (const b of cluster.bundles) {
     // A container's variables: a Worker inside another bundle's workerd has
-    // no container, and a row bound to an edge inside one workerd is a
-    // binding in that image's config, not a variable (ADR-0089 §4).
+    // no container, and a bundle that names a Worker has no variable, since
+    // each of its rows is a binding in its image's config (ADR-0075 §14).
     if (!b.kind.external) continue;
-    for (const row of placedEnvRows(b, declared)) {
+    for (const row of placedEnvRows(b)) {
       if (!row.connection) continue;
       bound += 1;
       const run = spawnSync("docker", ["compose", "-f", file, "exec", "-T", b.name, "python3", "-c", `import os\nprint(os.environ.get(${JSON.stringify(row.name)}, ""))`], { encoding: "utf8" });

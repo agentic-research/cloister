@@ -217,10 +217,13 @@ test("workerd, serving the emitted config, reaches each peer at the address its 
     servers.push(tcp);
     const gateway = join(dir, "gateway.sock");
 
-    // TCP is given twice: workerd takes the last, which is how
+    // Each external service is named for the gateway's Worker and the
+    // binding, and workerd reads the flag's service up to its first "=", so
+    // the "." in the name is the binary's to accept (ADR-0075 §14). TCP is
+    // given twice: workerd takes the last, which is how
     // `task serve:local -- --external-addr=…` moves one peer for a run.
-    const addresses = { SOCK: `unix:${join(dir, "peer.sock")}`, TCP: `unix:${join(dir, "nothing-here.sock")}` };
-    const args = serveArgs(config, addresses, [`--external-addr=TCP=127.0.0.1:${tcp.address().port}`, `--socket-addr=http=unix:${gateway}`]);
+    const addresses = { "gateway-worker.SOCK": `unix:${join(dir, "peer.sock")}`, "gateway-worker.TCP": `unix:${join(dir, "nothing-here.sock")}` };
+    const args = serveArgs(config, addresses, [`--external-addr=gateway-worker.TCP=127.0.0.1:${tcp.address().port}`, `--socket-addr=http=unix:${gateway}`]);
     workerd = await startWorkerd(args, [gateway], { binary });
 
     assert.deepEqual(await get(gateway, "/SOCK"), { status: 200, body: "over a unix socket" });
@@ -247,8 +250,10 @@ test("a flag naming a service the config does not define stops workerd before it
     const config = emit(dir);
     const gateway = join(dir, "gateway.sock");
     await assert.rejects(
-      startWorkerd(serveArgs(config, { SOCK: "127.0.0.1:1", NOPE: "127.0.0.1:1" }, [`--socket-addr=http=unix:${gateway}`]), [gateway], { binary }),
-      /workerd exited \(\{"code":1,"signal":null\}\) before it served:[\s\S]*did not define any external service named "NOPE"/,
+      // The binding's name alone, as a flag written before the service was
+      // named for its Worker would give it, is such a service.
+      startWorkerd(serveArgs(config, { "gateway-worker.SOCK": "127.0.0.1:1", SOCK: "127.0.0.1:1" }, [`--socket-addr=http=unix:${gateway}`]), [gateway], { binary }),
+      /workerd exited \(\{"code":1,"signal":null\}\) before it served:[\s\S]*did not define any external service named "SOCK"/,
     );
   } finally {
     rmSync(dir, { recursive: true, force: true });

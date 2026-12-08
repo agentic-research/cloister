@@ -29,6 +29,7 @@ import { lazyRootfsInCas } from "../lib/runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../lib/runtime/guest-platform.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { placedEnvRows } from "../lib/cluster/hosts.mjs";
+import { hostFlags } from "../lib/cluster/worker-connections.mjs";
 import {
   DEFAULT_CHANNEL_DIR,
   checkableBundle,
@@ -210,9 +211,19 @@ export function buildLaunchPlan(cluster, lock, options) {
     ? { ...baseConfinement, unixSocket: { allow: grants } }
     : baseConfinement;
 
-  // A row bound to a connection inside this bundle's workerd is a binding in
-  // the image's config: no grant presents it, and no variable holds it.
-  const environment = lowerEnvironment(bundle.name, placedEnvRows(bundle, cluster), dials);
+  // A bundle that names a Worker has no variable: each of its rows is a
+  // binding in the image's workerd config. One inside the workerd has no
+  // address, and no grant presents it. One that leaves it is dialled at the
+  // guest port its grant presents, which workerd is given on its command
+  // line, after the bundle's args (`hostFlags`, ADR-0075 §14).
+  const environment = lowerEnvironment(bundle.name, placedEnvRows(bundle), dials);
+  const flags = hostFlags(cluster, bundle, (r) => {
+    const dial = dials.get(r.connection);
+    if (!dial) {
+      throw new Error(`bundle ${JSON.stringify(r.bundle)} reads connection ${JSON.stringify(r.connection)} as binding ${JSON.stringify(r.name)}, which this bundle does not declare for this environment, so no grant presents it`);
+    }
+    return `127.0.0.1:${dial.guestPort}`;
+  });
   const limits = planLimits(bundle);
 
   return {
@@ -223,7 +234,7 @@ export function buildLaunchPlan(cluster, lock, options) {
       image: oci.identifier,
       digest,
       entrypoint: external.entryPoint,
-      args: Array.isArray(external.args) ? external.args : [],
+      args: [...(Array.isArray(external.args) ? external.args : []), ...flags],
     },
     confinement,
     // Added only when a bridged edge exists, so every other plan is

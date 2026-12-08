@@ -270,11 +270,13 @@ its two ends run. Inside the pod it is plain, with no AEAD, per the
 **How cloister-router reaches a unix socket.** A Worker's JavaScript
 cannot dial `AF_UNIX`, and for a socket `cluster.toml` fixes it does not
 need to. The connection's binding (`ROSARY_BUNDLE`, for `rosary-bundle`)
-is generated into the config the image ships as an external service, and
-compose gives its address on workerd's command line,
-`--external-addr=ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock`.
+is generated into the config the image ships, bound to an external service
+named for the Worker and the binding, `cloister.ROSARY_BUNDLE`. Every
+placement gives that service its address on workerd's command line, and
+compose writes
+`--external-addr=cloister.ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock`.
 workerd dials the socket itself
-([ADR-0075 §14](../adr/0075-one-graph.md)).
+([ADR-0075 §14, §15](../adr/0075-one-graph.md)).
 
 A socket a request names is reached through **cloister-companion**
 (`notme-proxy`; ADR-0005). `UdsForwardToolBackend` POSTs the capnp

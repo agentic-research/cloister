@@ -908,6 +908,111 @@ namespace (§8).
   declaration states. The item above this one about the image's tag is what
   still bounds it.*
 
+### 15. Amendment (2026-12-08): every placement gives a Worker's bindings their addresses
+
+§14 gave the gateway's connections their addresses under compose, and only
+there. The Kubernetes and Knative lowering (`cluster lower`) and the microVM
+plan (`runtime plan`) wrote each connection of a bundle that names a Worker
+as an environment variable. workerd gives a Worker only the bindings its
+config declares, and the gateway's config binds no variable. So in those
+placements every binding that leaves the host kept the image's
+`127.0.0.1:0` and failed at its dial. Each placement's test read the
+variables it wrote, so nothing reported it.
+
+**One function writes the flags.** `hostFlags`
+(`cli/lib/cluster/worker-connections.mjs`, core) takes a host and a function
+that gives a connection's address in one placement. It returns one
+`--external-addr=<service>=<address>` for each binding of the host's
+Workers whose connection leaves the host, and every placement appends them
+to the host's `args`:
+
+| Placement | The address it gives |
+|---|---|
+| compose | the edge's (§14): `unix:<path>` for a socket port, `127.0.0.1:<port>` inside the gateway's namespace, `<bundle>:<port>` on a network |
+| Kubernetes, Knative | the DNS name of the Service in front of the target and the port a peer dials there, `<name>.<namespace>.svc.cluster.local:<port>`, with no scheme |
+| microVM | the guest-loopback address its connect grant presents, `127.0.0.1:<guestPort>` |
+| `task serve:local` | where each peer listens on the host (`dev/serve-local.mjs`) |
+
+A bundle that names a Worker has no variables in any placement now: each of
+its env rows is a binding. `cluster k8s` reads an address in a container's
+arguments as it reads one in a variable, so it finds the target of each flag
+a lowered host carries, and a test holds that.
+
+**The external service is named for its Worker and its binding.** It was
+named by the binding alone. Once a Worker inside a host may leave it
+(ADR-0089, "Built"), two Workers of one config may each read a binding of
+one name, and one service would give both one address. It is now
+`<worker>.<binding>`: the gateway's are `cloister.MACHE_MCP`,
+`cloister.ROSARY_BUNDLE`, `cloister.NOTME` and `cloister.COMPANION`. A
+binding's name is an identifier, so the generated name holds a dot and an
+identifier after it. No service `config.capnp` declares by hand has a dot
+(`LSP_MCP`, `KEK_HELPER`, `no-network`), so the two sets cannot meet.
+workerd splits a flag at its first `=`. The pinned workerd serves a config
+with dotted names and moves each by its flag:
+`dev/test/serve-local.test.mjs` and `gen/test/emit-workerd-config.test.mjs`
+run it.
+
+A flag written for the old name stops workerd: `--external-addr=NOTME=…`
+names a service the config no longer defines, which workerd refuses before
+it serves (§14). `task serve:local -- --external-addr=cloister.NOTME=…` is
+the spelling now.
+
+**What the parser refuses, by name,** when `cluster.toml` is read:
+
+- a host whose Worker has a binding that leaves it, and no `args`. Every
+  placement's arguments replace the image's command, so the host declares
+  it. Compose's emitter refused this (§14); every placement needs it now;
+- a Worker with such a binding whose name holds `=`;
+- a binding whose external service's name is a Worker's in the same
+  workerd: a config names each service once;
+- a row of the host's own Worker that is no binding, which §14 refused only
+  when a config or a compose file was written.
+
+**`cloister inspect` holds the flags.** With `--env`, a workload that is a
+host is held to the addresses on its command line, binding by binding,
+under the field `binding` (`InspectReport` 1.8):
+
+- its arguments begin with the bundle's `args`, and its start is compared
+  as `command` up to there. Arguments that do not begin with them are
+  compared whole, and each binding is `unknown`, since which argument gives
+  which address is not read;
+- each argument after them gives an address to an external service, in a
+  spelling workerd takes (`--external-addr=<s>=<a>`, `--external-addr <s>=<a>`,
+  `-e <s>=<a>`, `-e<s>=<a>`). Any other argument there is `contradicted`,
+  since a placement appends only addresses;
+- each binding is held to the last flag for its service, which is the one
+  workerd keeps. It is held as a variable bound to the connection is
+  ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4,
+  decision 3): a host and port that is the address of the workload, or of
+  the Service, its connection reaches in that environment. A binding with
+  no flag is `contradicted`: it dials `127.0.0.1:0`;
+- a flag for a service no binding declares is `undeclared`: workerd stops
+  at it before it serves;
+- a variable of a binding's name is `undeclared`, and the reason says that
+  a Worker reads none.
+
+Arguments the plan withholds leave every binding `unknown`, and are not
+read for flags. A finding names the binding, or the service an address is
+given to, never the address. A test lowers a host with `cluster lower`,
+plans what it wrote, and requires every finding of the host to be
+`evidenced`, its command and its binding among them.
+
+**Not done.**
+
+- `inspect --draft` writes a workload's arguments as the plan gives them,
+  its address flags included. Which workload is a Worker's host is the
+  operator's to declare (`workerdServiceName`), and telling a flag from
+  another argument by its text is a reading the draft does not make. A host
+  declared from such a draft keeps the flags in its `args`, and each
+  placement writes its own after them, so workerd keeps the placement's.
+- A Worker inside a host still may not leave it (ADR-0089, "Built"). Its
+  binding has a name of its own and `hostFlags` would write its flag, but
+  nothing reads the edge as the host's yet: its strength, the host's
+  networks under compose, its NetworkPolicy, its grant.
+- No CI job runs a host lowered for Kubernetes, Knative or a microVM. The
+  flags are held by tests of what each placement writes, and by the check
+  above on a plan of it.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -924,6 +1029,9 @@ namespace (§8).
   nothing else. A cluster whose gateway reads a connection now declares the
   gateway's command in `args`, because compose's command replaces the
   image's.
+- Since §15 every placement addresses them, the same way, and every
+  placement's arguments replace the image's command. A flag written by
+  hand names the service as the config does, `cloister.<binding>`.
 
 ## Status
 
@@ -936,6 +1044,7 @@ namespace (§8).
 | Holding this repository's own two HTTP wires | not done: mache binds `127.0.0.1`, so it is reachable only inside the gateway's namespace, which it joins (§8, §14) |
 | Joining a network namespace, declared | implemented (§8); the rail against `config.capnp` is retired, since compose gives `127.0.0.1` only for a `namespace` edge (§14) |
 | How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Not run under compose in CI |
+| How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
 | The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the config the image ships, with no address in the image; Inv 16 reads that config. `task cluster:dev` does not use it yet |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |

@@ -107,6 +107,6 @@ tasks:
       - pnpm-workspace.yaml
 
   serve:local:
-    desc: "Run dist/config.capnp on workerd directly, on this host (requires build:local first). Gives each external service the address its peer listens at on this host (dev/serve-local.mjs, ADR-0075 §14); `task serve:local -- --external-addr=NAME=ADDR` moves one for the run."
+    desc: "Run dist/config.capnp on workerd directly, on this host (requires build:local first). Gives each external service the address its peer listens at on this host (dev/serve-local.mjs, ADR-0075 §14); `task serve:local -- --external-addr=SERVICE=ADDR` moves one for the run, where a connection's SERVICE is `cloister.<BINDING>` (ADR-0075 §15)."
     cmds:
       - node dev/serve-local.mjs {{.CLI_ARGS}}

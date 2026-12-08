@@ -8,7 +8,7 @@
     "EdgeRole": { "type": "string", "description": "What the edge is, from the tiers of its two ends (ADR-0075 §9, §10).", "enum": ["wire", "peer", "upward", "unplaced"] },
     "FindingKind": { "type": "string", "description": "What the inputs say about something declared (an edge, or a field of what a workload runs), or something cluster.toml does not declare.", "enum": ["evidenced", "unknown", "undeclared", "contradicted"] },
     "DialBasis": { "type": "string", "description": "How an address was found.", "enum": ["address", "configuration"] },
-    "ValueField": { "type": "string", "description": "A field of what a workload runs, held to its bundle.", "enum": ["workload", "placement", "runs", "container", "image", "command", "env", "port", "limit"] },
+    "ValueField": { "type": "string", "description": "A field of what a workload runs, held to its bundle.", "enum": ["workload", "placement", "runs", "container", "image", "command", "env", "port", "limit", "binding"] },
     "BindingSource": { "type": "string", "description": "Where a Worker's bindings were read.", "enum": ["terraform", "wrangler", "both"] },
     "StorageKind": { "type": "string", "enum": ["kv", "d1", "r2"] },
     "ServiceRef": {
@@ -193,7 +193,7 @@
         "workload": { "type": "string", "description": "The resource in the inputs, by the name the bundle goes by in the environment checked." },
         "env": { "type": "string", "description": "The environment checked (--env)." },
         "field": { "$ref": "#/$defs/ValueField" },
-        "name": { "type": "string", "description": "The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container; cpu or memory for limit. Empty for the others." },
+        "name": { "type": "string", "description": "The variable's name for env; the binding's for binding, or the service an address is given to when no binding declares it; the port's name for a port the bundle declares, or the number of one it does not; the container's for container; cpu or memory for limit. Empty for the others." },
         "section": { "type": "string", "description": "The report section of the resource read; empty for workload." }
       },
       "required": ["bundle", "workload", "env", "field", "name", "section"],

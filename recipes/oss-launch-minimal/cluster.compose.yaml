@@ -28,7 +28,7 @@ services:
       - "serve"
       - "--experimental"
       - "/usr/share/cloister/dist/config.capnp"
-      - "--external-addr=MACHE_MCP=127.0.0.1:7532"
+      - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
     networks:
       - solo-cloister-router
     ports:

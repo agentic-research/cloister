@@ -11,7 +11,7 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
 import { BINDING_PROTOCOLS } from "../../lib/cluster/hosts.mjs";
-import { workerConnections } from "../../lib/cluster/worker-connections.mjs";
+import { assertWorkerHosts, externalServiceName, hostBindings, hostFlags, workerConnections } from "../../lib/cluster/worker-connections.mjs";
 
 /** A bundle that runs its own image; `worker` makes it a host, with that Worker as its own. */
 function bundle(name, { worker = "", env = [] } = {}) {
@@ -47,11 +47,14 @@ function cluster(over = {}) {
   };
 }
 
-test("each env row of a Worker's bundle is a binding of its name, to an external service of that name", () => {
+test("each env row of a Worker's bundle is a binding of its name, to an external service named for the Worker and the binding", () => {
   assert.deepEqual(workerConnections(cluster()), [
-    { worker: "cloister", bundle: "cloister-router", host: "cloister-router", name: "MACHE_MCP", connection: "mache-bundle", appProtocol: "art.http", service: "MACHE_MCP", external: true },
-    { worker: "cloister", bundle: "cloister-router", host: "cloister-router", name: "NOTME", connection: "notme", appProtocol: "art.http", service: "NOTME", external: true },
+    { worker: "cloister", bundle: "cloister-router", host: "cloister-router", name: "MACHE_MCP", connection: "mache-bundle", appProtocol: "art.http", service: "cloister.MACHE_MCP", external: true },
+    { worker: "cloister", bundle: "cloister-router", host: "cloister-router", name: "NOTME", connection: "notme", appProtocol: "art.http", service: "cloister.NOTME", external: true },
   ]);
+  // The binding is an identifier, so the name holds one "." and no "=", and
+  // no service a config declares by hand without a "." is ever taken by it.
+  assert.equal(externalServiceName("cloister", "NOTME"), "cloister.NOTME");
 });
 
 test("a bundle that is not a Worker has none, whatever it reads", () => {
@@ -77,7 +80,7 @@ test("a target that names a Worker and runs its own image is another workerd, re
   const c = cluster();
   c.bundles[2] = bundle("notme-identity", { worker: "notme" });
   const [, notme] = workerConnections(c);
-  assert.equal(notme.service, "NOTME");
+  assert.equal(notme.service, "cloister.NOTME");
   assert.equal(notme.external, true);
 });
 
@@ -160,5 +163,73 @@ test("a Worker's name is private to its host: two hosts each read a binding of o
   c.bundles.push(bundle("sidecar", { worker: "cloister", env: [{ name: "NOTME", connection: "notme" }] }));
   c.connections.push(connection("sidecar", "notme", "notme-identity"));
   const rows = workerConnections(c).filter((r) => r.name === "NOTME");
-  assert.deepEqual(rows.map((r) => [r.host, r.worker, r.external]), [["cloister-router", "cloister", true], ["sidecar", "cloister", true]]);
+  // Each host's config is its own, so one external service name in each is no clash.
+  assert.deepEqual(rows.map((r) => [r.host, r.worker, r.service, r.external]), [["cloister-router", "cloister", "cloister.NOTME", true], ["sidecar", "cloister", "cloister.NOTME", true]]);
+});
+
+// ── A host's bindings that leave its workerd, and the flags that address them (ADR-0075 §14) ──
+
+test("a Worker whose binding leaves its workerd is named without \"=\": workerd's flag ends the service's name at the first one", () => {
+  const c = cluster();
+  c.bundles[0] = bundle("cloister-router", { worker: "cloister=1", env: GATEWAY_ROWS });
+  assert.throws(
+    () => workerConnections(c),
+    /bundle "cloister-router" \(the Worker "cloister=1" in "cloister-router"'s workerd\) reads connection "mache-bundle" as "MACHE_MCP", which leaves its host, so a placement gives its address as --external-addr=<service>=<address>, and workerd reads that up to its first "="\. Name the Worker without one/,
+  );
+  // A binding inside its host is given no address on the command line.
+  c.bundles[0] = bundle("cloister-router", { worker: "cloister=1", env: [{ name: "NOTME", connection: "notme" }] });
+  c.bundles[2] = hosted("notme-identity", "cloister-router", { worker: "notme" });
+  c.connections = [c.connections[1]];
+  assert.deepEqual(workerConnections(c).map((r) => [r.name, r.service, r.external]), [["NOTME", "notme", false]]);
+});
+
+test("a binding's external service is named by no Worker of the same workerd: a config names each service once", () => {
+  const c = cluster();
+  c.bundles.push(hosted("odd", "cloister-router", { worker: "cloister.NOTME" }));
+  assert.throws(
+    () => workerConnections(c),
+    /reads connection "notme" as "NOTME", which leaves its host, so its external service is named "cloister\.NOTME", and bundle "odd" is the Worker of that name in the same workerd\. A config names each service once/,
+  );
+  // A Worker of that name in another bundle's workerd is in another config.
+  c.bundles[c.bundles.length - 1] = bundle("odd", { worker: "cloister.NOTME" });
+  assert.equal(workerConnections(c).length, 2);
+});
+
+test("hostBindings: a host's bindings that leave its workerd; none for a Worker inside one or for a process", () => {
+  const c = cluster();
+  c.bundles[2] = hosted("notme-identity", "cloister-router", { worker: "notme" });
+  const [router, mache, notme] = c.bundles;
+  // NOTME stays inside the host, so it is no flag's.
+  assert.deepEqual(hostBindings(c, router).map((r) => [r.name, r.service]), [["MACHE_MCP", "cloister.MACHE_MCP"]]);
+  assert.deepEqual(hostBindings(c, mache), []);
+  assert.deepEqual(hostBindings(c, notme), []);
+  assert.deepEqual(hostBindings(c, undefined), []);
+});
+
+test("hostFlags: one --external-addr per binding that leaves, in row order, after which the placement's address", () => {
+  const c = cluster();
+  c.bundles[0].kind.external.args = ["serve", "/etc/config.capnp"];
+  const addresses = { "mache-bundle": "mache:7532", notme: "unix:/run/notme.sock" };
+  assert.deepEqual(hostFlags(c, c.bundles[0], (r) => addresses[r.connection]), [
+    "--external-addr=cloister.MACHE_MCP=mache:7532",
+    "--external-addr=cloister.NOTME=unix:/run/notme.sock",
+  ]);
+  // A bundle with no binding out of a workerd is given none, args or not.
+  assert.deepEqual(hostFlags(c, c.bundles[1], () => assert.fail("no binding to address")), []);
+});
+
+test("a host with a binding that leaves its workerd and no args is refused: a placement's arguments replace the image's command", () => {
+  const c = cluster();
+  const refusal = /bundle "cloister-router" runs the Worker "cloister", and bindings "MACHE_MCP", "NOTME" leave its workerd, so every placement gives the address on workerd's command line, after the bundle's args\. A placement's arguments replace the image's command, so declare that command in args/;
+  assert.throws(() => assertWorkerHosts(c), refusal);
+  assert.throws(() => hostFlags(c, c.bundles[0], () => "x:1"), refusal);
+  c.bundles[0].kind.external.args = ["serve", "/etc/config.capnp"];
+  assertWorkerHosts(c);
+});
+
+test("assertWorkerHosts holds every Worker's rows, a host's own as much as a hosted one's", () => {
+  const c = cluster();
+  c.bundles[0].kind.external.args = ["serve", "/etc/config.capnp"];
+  c.bundles[0].kind.external.env = [...GATEWAY_ROWS, { name: "LEVEL", value: "debug" }];
+  assert.throws(() => assertWorkerHosts(c), /bundle "cloister-router" \(the Worker "cloister" in "cloister-router"'s workerd\) declares env row "LEVEL" bound to no connection/);
 });

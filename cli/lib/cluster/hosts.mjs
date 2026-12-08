@@ -83,19 +83,23 @@ export function placedConnections(cluster) {
 }
 
 /**
- * The env rows of `bundle` a placement gives a value to: all but the rows
- * bound to a connection that stays inside its host. Such a row is a service
- * binding in the image's config, so there is nothing for a placement to give
- * it (ADR-0089 §4).
+ * The env rows of `bundle` a placement writes as variables of the process it
+ * starts: none for a bundle that names a Worker, and every row of any other.
+ *
+ * A Worker reads no variable. Each row of its bundle is a service binding in
+ * its workerd config, and the parser refuses any other (`assertWorkerHosts`).
+ * A binding to a Worker in the same host has no address, and one whose
+ * connection leaves the host has its address on workerd's command line, which
+ * the placement writes (`hostFlags`) (ADR-0075 §14, ADR-0089 §4). Only a
+ * bundle that names a Worker has a connection that stays inside a host: a
+ * host names its own (`assertHosts`), and no connection targets its source.
  */
-export function placedEnvRows(bundle, cluster) {
-  const byName = new Map((cluster?.bundles ?? []).map((b) => [b.name, b]));
-  const inside = new Set((cluster?.connections ?? []).filter((c) => c.from === bundle?.name && insideHost(c, byName)).map((c) => c.name));
-  return envRowsOf(bundle).filter((row) => !inside.has(text(row?.connection)));
+export function placedEnvRows(bundle) {
+  return text(bundle?.workerdServiceName) !== "" ? [] : envRowsOf(bundle);
 }
 
 /** The arguments a bundle starts with, on a validated bundle or a checkable one. */
-const argsOf = (bundle) => bundle?.kind?.external?.args ?? bundle?.args ?? [];
+export const argsOf = (bundle) => bundle?.kind?.external?.args ?? bundle?.args ?? [];
 
 /**
  * What in the command line `host` starts workerd with is not read, as a

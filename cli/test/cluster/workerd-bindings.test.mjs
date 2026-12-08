@@ -69,7 +69,7 @@ test("each marker is replaced, at its indent, with the cluster's services and bi
     '    ( name = "cloister", worker = .cloisterWorker ),',
     '    ( name = "notme", worker = .notmeWorker ),',
     '    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "mache-bundle".',
-    `    ( name = "MACHE_MCP", external = ( address = "${UNWIRED_ADDRESS}", http = () ) ),`,
+    `    ( name = "cloister.MACHE_MCP", external = ( address = "${UNWIRED_ADDRESS}", http = () ) ),`,
     ...noNetworkServiceLines("    "),
     "  ],",
     ");",
@@ -77,7 +77,7 @@ test("each marker is replaced, at its indent, with the cluster's services and bi
     "  bindings = [",
     '    ( name = "LSP_MCP", service = "LSP_MCP" ),',
     '      # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".',
-    '      ( name = "MACHE_MCP", service = "MACHE_MCP" ),',
+    '      ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),',
     '      # Generated from cluster.toml (ADR-0075 §14): connection "notme".',
     '      ( name = "NOTME", service = "notme" ),',
     "  ],",
@@ -127,12 +127,14 @@ test("the evaluated config gains the same entries, and the input is left as it w
   assert.deepEqual(EVALUATED, before);
   assert.deepEqual(out.services.find((s) => s.name === "cloister").worker.bindings.map((b) => [b.name, b.service.name]), [
     ["LSP_MCP", "LSP_MCP"],
-    ["MACHE_MCP", "MACHE_MCP"],
+    ["MACHE_MCP", "cloister.MACHE_MCP"],
     ["NOTME", "notme"],
   ]);
+  // The generated external service is named for the Worker and the binding,
+  // and the one config.capnp declares by hand keeps its own name.
   assert.deepEqual(out.services.filter((s) => s.external).map((s) => [s.name, s.external.address]), [
     ["LSP_MCP", UNWIRED_ADDRESS],
-    ["MACHE_MCP", UNWIRED_ADDRESS],
+    ["cloister.MACHE_MCP", UNWIRED_ADDRESS],
   ]);
   // The no-network Worker is the last service, as the text has it.
   assert.equal(out.services.at(-1), NO_NETWORK);
