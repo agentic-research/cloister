@@ -17,6 +17,7 @@ import { DraftChoiceError, draftCluster } from "../lib/facts/draft.mjs";
 import { importFacts } from "../lib/facts/import.mjs";
 import { buildReport, renderReport } from "../lib/facts/report.mjs";
 import { importWrangler } from "../lib/facts/wrangler.mjs";
+import { EXIT_FINDINGS, FailOnError, failingCounts, parseFailOn } from "../lib/fail-on.mjs";
 import { lockedImages } from "../lib/oci-artifact.mjs";
 
 export class InspectUsageError extends Error {}
@@ -27,12 +28,7 @@ export class InspectUsageError extends Error {}
  */
 export const FAIL_ON_KINDS = ["undeclared", "contradicted", "unknown"];
 
-/**
- * The exit code when a finding of a `--fail-on` kind is reported. Distinct
- * from 1 (the check could not run) and 2 (it was called wrongly), so a CI job
- * can tell "the plan disagrees" from "the checker broke".
- */
-export const EXIT_FINDINGS = 3;
+export { EXIT_FINDINGS };
 
 export function parseArgs(argv) {
   const opts = { json: false, wrangler: [], crd: [], mapping: [], containers: new Map(), bundles: new Map() };
@@ -57,7 +53,7 @@ export function parseArgs(argv) {
     else if (arg === "--local-kind") opts.localKind = value();
     else if (arg === "--container") parseContainer(value(), opts.containers);
     else if (arg === "--bundle") parseBundle(value(), opts.bundles);
-    else if (arg === "--fail-on") opts.failOn = parseFailOn(value());
+    else if (arg === "--fail-on") opts.failOn = failOnKinds(value());
     else if (arg === "--help" || arg === "-h") opts.help = true;
     else throw new InspectUsageError(`unknown argument: ${arg}`);
   }
@@ -110,13 +106,13 @@ function parseBundle(text, bundles) {
   bundles.set(workload, bundle);
 }
 
-function parseFailOn(text) {
-  const kinds = text.split(",").map((k) => k.trim()).filter(Boolean);
-  if (kinds.length === 0) throw new InspectUsageError(`--fail-on needs one or more of ${FAIL_ON_KINDS.join(", ")}`);
-  for (const kind of kinds) {
-    if (!FAIL_ON_KINDS.includes(kind)) throw new InspectUsageError(`--fail-on "${kind}" is not one of ${FAIL_ON_KINDS.join(", ")}`);
+function failOnKinds(text) {
+  try {
+    return parseFailOn(text, FAIL_ON_KINDS);
+  } catch (error) {
+    if (error instanceof FailOnError) throw new InspectUsageError(error.message);
+    throw error;
   }
-  return [...new Set(kinds)];
 }
 
 /**
@@ -255,11 +251,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (opts.failOn) {
       const failing = report.findings.filter((f) => opts.failOn.includes(f.kind));
       if (failing.length) {
-        const counts = opts.failOn
-          .map((kind) => [kind, failing.filter((f) => f.kind === kind).length])
-          .filter(([, n]) => n > 0)
-          .map(([kind, n]) => `${n} ${kind}`);
-        errLog(`cloister inspect: ${counts.join(", ")} (--fail-on ${opts.failOn.join(",")})`);
+        errLog(`cloister inspect: ${failingCounts(failing, opts.failOn)} (--fail-on ${opts.failOn.join(",")})`);
         return EXIT_FINDINGS;
       }
     }

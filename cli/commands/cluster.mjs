@@ -29,6 +29,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, resolve, isAbsolute, join } from "node:path";
+import { EXIT_FINDINGS, FailOnError, failingCounts, parseFailOn } from "../lib/fail-on.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 
 /** The `cluster` subcommands, each parsed from its declaration in cli/surface.mjs. */
@@ -196,9 +197,32 @@ export class LockedRefusal extends Error {
   }
 }
 
-export async function emitK8sDir({ root, env, out, locked = false }) {
+/**
+ * `--fail-on` named a kind the address check reported (ADR-0070 §2, amendment
+ * of 2026-12-08); nothing was written.
+ */
+export class FindingsRefusal extends Error {
+  constructor(findings, failOn) {
+    super(findings.map((f) => `${f.kind}: ${f.text}`).join("\n"));
+    this.findings = findings;
+    this.failOn = failOn;
+  }
+}
+
+/**
+ * A note of the address check as `cluster k8s` prints it, in a run that is
+ * refused and in one that is not: its kind first, which is the word
+ * `--fail-on` takes, and what more it says on a line under it.
+ */
+const noteLines = (note) => [`cloister cluster k8s: ${note.kind}: ${note.text}`, ...(note.more ? [`  ${note.more}`] : [])];
+
+/**
+ * @param {object} opts
+ * @param {string[]} [opts.failOn] the kinds of address note to refuse (`ADDRESS_FAIL_ON`)
+ */
+export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }) {
   const { parseTomlToCluster, checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
-  const { lowerK8s, bridgedEdges } = await import("../lib/cluster/emit-k8s.mjs");
+  const { lowerK8s, bridgedEdges, addressNotes } = await import("../lib/cluster/emit-k8s.mjs");
   const cluster = await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8"));
   const lowering = {
     bundles: cluster.bundles.map(checkableBundle),
@@ -221,6 +245,36 @@ export async function emitK8sDir({ root, env, out, locked = false }) {
     const problems = lockedManifestProblems({ manifests, declared, images });
     if (problems.length > 0) throw new LockedRefusal(problems);
   }
+  // What the containers' own strings say about the graph, and what could not
+  // be read. cluster.toml may already account for two of them: a connection
+  // whose address it says is in a secret, and a variable it says reads one.
+  const { secretBorne, secretReads } = await import("../lib/cluster/connections.mjs");
+  const inSecret = secretBorne(cluster.bundles, env);
+  const reads = secretReads(cluster.bundles, env);
+  const found = {
+    references,
+    unreferenced: unreferenced.map((c) => {
+      const declared = inSecret.get(`${c.from}\u0000${c.name}`);
+      return declared ? { ...c, declaredIn: declared } : c;
+    }),
+    unread: unread.map((u) => {
+      // Only a `valueFrom` reference fills one variable, which is what an
+      // env row declares. The declaration accounts for it when the two name
+      // the same key of the same Secret; when they differ, the note says what
+      // cluster.toml declares.
+      const declared = u.variable === undefined ? undefined : reads.get(`${u.bundle}\u0000${u.variable}`);
+      if (!declared) return u;
+      const same = u.kind === "Secret" && declared.secret === u.name && declared.key === u.key;
+      if (!same) return { ...u, declaredAs: declared };
+      // Defined twice with different values is not read, declared or not.
+      return u.definedIn ? u : { ...u, declared: true };
+    }),
+  };
+  const notes = addressNotes(found);
+  // Before anything is written, as for --locked: a refused run leaves no
+  // directory behind that looks ready to apply.
+  const failing = notes.filter((n) => failOn.includes(n.kind));
+  if (failing.length > 0) throw new FindingsRefusal(failing, failOn);
   if (files.length === 0 && checked.length === 0) {
     throw new ClusterUsageError(`no bundle is placed "kubernetes" or "knative" for env "${env}"`);
   }
@@ -243,21 +297,7 @@ export async function emitK8sDir({ root, env, out, locked = false }) {
     mkdirSync(dirname(dest), { recursive: true });
     writeFileSync(dest, f.content);
   }
-  // A connection no value names may be one the bundle keeps in a secret.
-  const { secretBorne } = await import("../lib/cluster/connections.mjs");
-  const inSecret = secretBorne(cluster.bundles, env);
-  return {
-    bridged,
-    files: files.map((f) => f.path),
-    applies,
-    checked,
-    references,
-    unreferenced: unreferenced.map((c) => {
-      const declared = inSecret.get(`${c.from}\u0000${c.name}`);
-      return declared ? { ...c, declaredIn: declared } : c;
-    }),
-    unread,
-  };
+  return { bridged, files: files.map((f) => f.path), applies, checked, ...found, notes };
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -367,7 +407,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     try {
       // --out is required and --env defaults to local, both by the declaration.
       const outDir = args.out;
-      const written = await emitK8sDir({ root: selectedRoot, env: args.env, out: resolve(process.cwd(), outDir), locked: args.locked });
+      const { ADDRESS_FAIL_ON } = await import("../lib/cluster/emit-k8s.mjs");
+      const failOn = args.failOn === undefined ? [] : parseFailOn(args.failOn, ADDRESS_FAIL_ON);
+      const written = await emitK8sDir({ root: selectedRoot, env: args.env, out: resolve(process.cwd(), outDir), locked: args.locked, failOn });
       for (const f of written.files) log(`cloister cluster k8s: wrote ${join(outDir, f)}`);
       for (const a of written.applies) log(`  kubectl apply ${a.namespace ? `-n ${a.namespace} ` : ""}-f ${join(outDir, a.bundle)}`);
       for (const k of written.checked) {
@@ -376,24 +418,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         for (const c of k.connectionsIn) log(`  connection "${c.name}" from "${c.from}": checked, not enforced`);
       }
       // What the containers' own env, args and command say about the graph.
-      for (const r of written.references) {
-        const from = `"${r.bundle}" container ${JSON.stringify(r.container)} ${r.where}`;
-        if (r.to) {
-          log(`cloister cluster k8s: ${from} names ${r.address}: ${r.connections.map((c) => `connection "${c}"`).join(", ")}`);
-          if (r.overTls) log(`  it is dialled over TLS on port 443. A Knative Service answers there only where the cluster's Knative has internal encryption turned on, which no manifest shows: check the cluster`);
-        }
-        else log(`cloister cluster k8s: ${from} names ${r.address}, which is no bundle placed here; not checked`);
-      }
-      for (const u of written.unread) {
-        log(`cloister cluster k8s: "${u.bundle}" container ${JSON.stringify(u.container)} ${u.where} comes from ${u.kind} ${JSON.stringify(u.name)}, which is not in this manifest; not read`);
-      }
-      for (const c of written.unreferenced) {
-        if (c.declaredIn) {
-          log(`cloister cluster k8s: connection "${c.name}" from "${c.from}" to "${c.to}": cluster.toml says its address is in secret "${c.declaredIn.secret}" (env ${c.declaredIn.env}). A secret's value is never read, so this edge is declared, not observed`);
-        } else {
-          log(`cloister cluster k8s: connection "${c.name}" from "${c.from}" to "${c.to}": no env, args or command value names it`);
-        }
-      }
+      for (const note of written.notes) for (const line of noteLines(note)) log(line);
       for (const e of written.bridged) {
         log(
           `cloister cluster k8s: bridged: ${e.from} → ${e.to}.${e.port} through host 127.0.0.1:${e.hostPort} ` +
@@ -409,8 +434,13 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         errLog("cloister cluster k8s: nothing was written");
         return 1;
       }
+      if (error instanceof FindingsRefusal) {
+        for (const finding of error.findings) for (const line of noteLines(finding)) errLog(line);
+        errLog(`cloister cluster k8s: ${failingCounts(error.findings, error.failOn)} (--fail-on ${error.failOn.join(",")}); nothing was written`);
+        return EXIT_FINDINGS;
+      }
       errLog(`cloister cluster k8s: ${error.message}`);
-      return error instanceof ClusterUsageError ? 2 : 1;
+      return error instanceof ClusterUsageError || error instanceof FailOnError ? 2 : 1;
     }
   }
 

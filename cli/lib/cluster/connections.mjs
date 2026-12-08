@@ -978,6 +978,26 @@ export function secretBorne(bundles, env) {
   return out;
 }
 
+/**
+ * The secret each env row that reads one reads in `env`, by the name and key
+ * that environment's placement gives it (`secretIn`).
+ *
+ * @param {Array} bundles validated bundles (the zod shape)
+ * @param {string} [env]
+ * @returns {Map<string, {secret: string, key: string}>} keyed `bundle\0variable`
+ */
+export function secretReads(bundles, env) {
+  const out = new Map();
+  for (const b of bundles ?? []) {
+    for (const row of b?.kind?.external?.env ?? []) {
+      if (envSource(row) !== "secret") continue;
+      const { secret, key } = secretIn(row, b, env);
+      out.set(`${b.name}\u0000${row.name}`, { secret, key });
+    }
+  }
+  return out;
+}
+
 export const RUNS = Object.freeze(["service", "job"]);
 
 /**

@@ -20,9 +20,12 @@
 // unless an edge was declared. It holds only where the CNI enforces
 // NetworkPolicy (kind >= v0.24 does).
 //
-// No env vars are emitted. Env lowering is a later slice; until then the
-// operator's manifest carries the address itself, and the addresses it
-// carries are held to the declared connections (checkAddresses).
+// No env vars are emitted here. The manifest carries each address itself,
+// written by hand or by `cluster lower` (emit-workload.mjs), and the
+// addresses it carries are held to the declared connections
+// (checkAddresses). What that check could not hold is reported as notes, each
+// with a kind, and `--fail-on` refuses the kinds a caller names
+// (addressNotes).
 //
 // A `knative` placement is CHECKED here and never lowered (ADR-0070 §2–3,
 // issue #311). Its strength is "none": the declared port and appProtocol are
@@ -31,7 +34,7 @@
 import { basename } from "node:path";
 import { parseAllDocuments, stringify } from "yaml";
 
-import { addressesIn, clusterService, containerImages, containerStrings, isObject } from "./manifest-addresses.mjs";
+import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject } from "./manifest-addresses.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import {
   isExposed,
@@ -333,38 +336,54 @@ export function inspectKnative(bundle, objects, label) {
  *
  * An address is resolved to a bundle only by exact match on that bundle's
  * Service name and namespace: the cluster DNS name, with or without
- * `.cluster.local`, anywhere in a value; `<service>.<namespace>` or the bare
+ * `.cluster.local`, anywhere in a value, and a name under it (a pod of the
+ * Service, a port's SRV record); `<service>.<namespace>` or the bare
  * `<service>` (same namespace only) where the value puts it in host position.
  *
  * - An address that resolves to another handled bundle needs a declared
  *   connection to it in this env, and its port, when stated, must be one a
  *   declared connection reaches. Otherwise the build fails by name: this is a
  *   manifest that dials something `cluster.toml` does not say it dials.
- * - A cluster DNS name that resolves to no handled bundle is reported and not
- *   checked: it may be a typo, or a service cloister does not place.
+ * - A cluster DNS name in a kubernetes bundle's namespace that is not that
+ *   bundle's Service fails the build too. The namespace is the bundle's own,
+ *   and its manifest holds at most one Service, so no object this run applies
+ *   answers at that name.
+ * - Any other cluster DNS name that resolves to no handled bundle is reported
+ *   and not checked: it may be a typo, or a service cloister does not place.
+ *   `--fail-on undeclared` refuses it (see `addressNotes`).
  * - A declared connection no value names is reported, not refused: the
- *   address may come from a ConfigMap or Secret outside the manifest (those
- *   references are returned in `unread`) or from a file.
+ *   address may come from a ConfigMap or Secret no manifest read here holds
+ *   (those references are returned in `unread`) or from a file.
+ *   `--fail-on unknown` refuses both.
  *
- * @param {Array<{name, service, namespace, label, objects, ports}>} nodes
+ * A ConfigMap or Secret reference is resolved among every manifest this run
+ * reads, in the pod's own namespace, which is where the cluster looks.
+ *
+ * @param {Array<{name, service, namespace, label, path, objects, ports, knative?}>} nodes
  * @param {Array<{name, from, to, port}>} edges this env's handled connections
  */
 function checkAddresses(nodes, edges, env) {
   const references = [];
   const unread = [];
   const seen = new Set();
+  // Where each bundle's manifest is applied: a kubernetes bundle in the
+  // namespace named after it, a knative one in the namespace its Service
+  // states. With none stated it is kubectl's current namespace, which nothing
+  // here knows: a symbol stands for it, and equals only itself.
+  const appliedIn = new Map(nodes.map((n) => [n.name, n.namespace !== "" ? n.namespace : Symbol(n.name)]));
+  const sources = nodes.flatMap((n) => configSources(n.objects, appliedIn.get(n.name), n.path));
   const resolve = (source, address) => {
     const named = clusterService(address.host);
     const wanted = named ?? (address.hostPosition ? shortName(source, address.host) : null);
-    if (!wanted) return { cluster: false, targets: [] };
-    return { cluster: Boolean(named), targets: nodes.filter((n) => n.service === wanted.service && n.namespace === wanted.namespace) };
+    if (!wanted) return { named: null, targets: [] };
+    return { named, targets: nodes.filter((n) => n.service === wanted.service && n.namespace === wanted.namespace) };
   };
   for (const source of nodes) {
-    const resolved = containerStrings(source.objects);
+    const resolved = containerStrings(source.objects, { namespace: appliedIn.get(source.name), sources });
     for (const u of resolved.unread) unread.push({ bundle: source.name, ...u });
     for (const { container, where, value } of resolved.strings) {
       for (const address of addressesIn(value)) {
-        const { cluster, targets } = resolve(source, address);
+        const { named, targets } = resolve(source, address);
         const shown = `${address.host}${address.port === null ? "" : `:${address.port}`}`;
         const from = `${source.label}: container ${JSON.stringify(container)} ${where} names ${shown}`;
         if (targets.length > 1) {
@@ -374,7 +393,20 @@ function checkAddresses(nodes, edges, env) {
         if (target?.name === source.name) continue;
         const key = [source.name, container, where, shown].join("\u0000");
         if (!target) {
-          if (cluster && !seen.has(key)) references.push({ bundle: source.name, container, where, address: shown, to: null, connections: [] });
+          // A short name that matches nothing may be a public host, and is not
+          // read as anything. A cluster DNS name is in the cluster by its form.
+          if (named) {
+            const owner = nodes.find((n) => !n.knative && n.namespace === named.namespace);
+            if (owner) {
+              throw new Error(
+                `${from}. Namespace "${named.namespace}" is bundle "${owner.name}"'s own, and ` +
+                  (owner.service ? `the one Service in it is "${owner.service}"` : `it holds no Service: "${owner.name}" exposes no port`) +
+                  `. A kubernetes bundle is reached only through its one Service (one namespace per bundle). ` +
+                  `Correct the name, or make what it names a bundle of its own`,
+              );
+            }
+            if (!seen.has(key)) references.push({ bundle: source.name, container, where, address: shown, to: null, connections: [] });
+          }
           seen.add(key);
           continue;
         }
@@ -527,14 +559,18 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  * @param {Array} opts.connections normalized connections
  * @param {string} opts.env
  * @param {(path: string) => string} opts.readManifest reads a cluster-dir-relative path
- * @returns {{files: Array<{path: string, content: string}>, checked: Array, references: Array, unreferenced: Array}}
+ * @returns {{files: Array<{path: string, content: string}>, applies: Array, checked: Array,
+ *            references: Array, unreferenced: Array, unread: Array, images: Array}}
  *   `files` is deterministic: kubernetes bundles in declaration order, files
  *   `<bundle>/00-namespace.yaml` (when needed), `<bundle>/10-<manifest
  *   basename>`, `<bundle>/20-networkpolicy.yaml`. A knative bundle gets the
  *   first two and no policy. `applies` says which namespace each directory is
  *   applied in. `checked` lists each knative bundle with what a peer dials and
- *   the connections into and out of it. `references` and `unreferenced` are what the
- *   containers' own strings say about the graph (see checkAddresses).
+ *   the connections into and out of it. `references`, `unreferenced` and
+ *   `unread` are what the containers' own strings say about the graph, and
+ *   what of it could not be read (see checkAddresses; `addressNotes` turns
+ *   them into the notes `cluster k8s` prints). `images` is every image a
+ *   container runs, for `--locked`.
  */
 export function lowerK8s({ bundles: declared, connections: all, env, readManifest }) {
   // An edge inside one host is a binding in that host's workerd config: it
@@ -604,6 +640,38 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   for (const b of placed) {
     const { label, objects } = manifests.get(b.name);
     inspected.set(b.name, { name: b.name, ...inspectManifest(b, objects, label) });
+  }
+
+  // A kubernetes bundle's namespace is its own: `inspectManifest` keeps its
+  // manifest inside it, and this keeps every other bundle's out. So what runs
+  // in that namespace, what answers there and what its pods read there is
+  // that one manifest, which the address check relies on (checkAddresses).
+  // The policies written there are for that bundle's pods: the default-deny
+  // one selects every pod in the namespace, so a Knative Service placed in it
+  // would be cut off from Knative's ingress and activator, the path each
+  // request to it takes.
+  for (const b of knative) {
+    const { label, objects } = manifests.get(b.name);
+    for (const obj of objects) {
+      const declares = isObject(obj, NAMESPACE);
+      const ns = declares ? obj.metadata?.name : obj.metadata?.namespace;
+      if (typeof ns !== "string" || !inspected.has(ns)) continue;
+      const own = `kubernetes bundle "${ns}"'s own (one namespace per bundle, named after it)`;
+      if (declares) throw new Error(`${label}: declares Namespace "${ns}", which is ${own}. Only that bundle's manifest declares it`);
+      const name = obj.metadata?.name ?? "<unnamed>";
+      if (isObject(obj, KNATIVE_SERVICE)) {
+        throw new Error(
+          `${label}: Knative Service "${name}" is in namespace "${ns}", which is ${own}. The default-deny ` +
+            `NetworkPolicy written there selects every pod in the namespace, so Knative's ingress and activator ` +
+            `could not reach this Service's pods. Give the Service another namespace`,
+        );
+      }
+      throw new Error(
+        `${label}: ${obj.kind} "${name}" is in namespace "${ns}", which is ${own}. Only that bundle's manifest puts ` +
+          `objects there: the policies written there are for its pods, and its pods read their ConfigMaps and ` +
+          `Secrets there. Give the object another namespace, or move it to that bundle's manifest`,
+      );
+    }
   }
 
   const node = (b, info) => ({
@@ -681,6 +749,84 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   // Each manifest's container images, for `--locked` (ADR-0083 §5).
   const images = [...manifests].map(([bundle, m]) => ({ bundle, path: m.path, images: containerImages(m.objects) }));
   return { files, applies, checked, references, unreferenced, unread, images };
+}
+
+/**
+ * The kinds of note `cluster k8s --fail-on` may name. They are `inspect`'s
+ * words for the same two things. There is no `contradicted` here: what
+ * contradicts a declaration (an undeclared edge between two placed bundles, a
+ * port no connection reaches) fails the build without being asked.
+ */
+export const ADDRESS_FAIL_ON = Object.freeze(["undeclared", "unknown"]);
+
+/**
+ * What the address check found (`checkAddresses`), one note each, in the
+ * order `cluster k8s` prints them. A note's `kind` says what it is, and is
+ * printed first:
+ *
+ *   evidenced   a value names a declared connection's target
+ *   undeclared  a cluster DNS name that is no bundle placed here
+ *   unknown     what could not be read: a reference to a ConfigMap or Secret
+ *               that resolved to nothing, or to definitions that differ, and
+ *               a declared connection no value names
+ *   declared    a variable that reads the secret cluster.toml says it reads.
+ *               A secret's value is never in a manifest that is safe to keep,
+ *               so there is nothing here to read
+ *
+ * `--fail-on` may name the two in `ADDRESS_FAIL_ON`. A value is never part
+ * of a note: only the host and port that were recognised.
+ *
+ * @param {object} found
+ * @param {Array} found.references
+ * @param {Array} found.unread each with `declared: true` where cluster.toml
+ *   declares that variable reads that secret in this env, or `declaredAs`
+ *   (`{secret, key}`) where it declares another one for the variable
+ * @param {Array} found.unreferenced each with `declaredIn` where cluster.toml
+ *   says a secret holds the connection's address
+ * @returns {Array<{kind: "evidenced" | "undeclared" | "unknown" | "declared", text: string, more?: string}>}
+ */
+export function addressNotes({ references, unread, unreferenced }) {
+  const notes = [];
+  for (const r of references) {
+    const from = `"${r.bundle}" container ${JSON.stringify(r.container)} ${r.where} names ${r.address}`;
+    if (r.to === null) {
+      notes.push({ kind: "undeclared", text: `${from}, which is no bundle placed here; not checked` });
+      continue;
+    }
+    notes.push({
+      kind: "evidenced",
+      text: `${from}: ${r.connections.map((c) => `connection "${c}"`).join(", ")}`,
+      ...(r.overTls ? { more: "it is dialled over TLS on port 443. A Knative Service answers there only where the cluster's Knative has internal encryption turned on, which no manifest shows: check the cluster" } : {}),
+    });
+  }
+  for (const u of unread) {
+    // A `valueFrom` reference reads one key. `envFrom` takes every key.
+    const read = `${u.variable === undefined ? "" : `key ${JSON.stringify(u.key)} of `}${u.kind} ${JSON.stringify(u.name)}`;
+    const from = `"${u.bundle}" container ${JSON.stringify(u.container)} ${u.where} comes from ${read}`;
+    if (u.declared) {
+      notes.push({ kind: "declared", text: `${from}, as cluster.toml declares. A secret's value is never read` });
+      continue;
+    }
+    const files = (u.definedIn ?? []).filter((f) => f !== "");
+    const why = u.definedIn
+      ? `which is defined more than once with different values${files.length ? ` (${files.join(", ")})` : ""}`
+      : `which no manifest read here defines${u.namespace === undefined ? "" : ` in namespace "${u.namespace}"`}`;
+    notes.push({
+      kind: "unknown",
+      text: `${from}, ${why}; not read`,
+      ...(u.declaredAs ? { more: `cluster.toml declares key ${JSON.stringify(u.declaredAs.key)} of secret ${JSON.stringify(u.declaredAs.secret)} for ${u.variable}` } : {}),
+    });
+  }
+  for (const c of unreferenced) {
+    const edge = `connection "${c.name}" from "${c.from}" to "${c.to}"`;
+    notes.push({
+      kind: "unknown",
+      text: c.declaredIn
+        ? `${edge}: cluster.toml says its address is in secret "${c.declaredIn.secret}" (env ${c.declaredIn.env}). A secret's value is never read, so this edge is declared, not observed`
+        : `${edge}: no env, args or command value names it`,
+    });
+  }
+  return notes;
 }
 
 /**

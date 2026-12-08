@@ -105,7 +105,19 @@ with a default-deny `NetworkPolicy` and one policy per declared connection.
 It also reads the addresses each container is started with: environment
 (through `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An
 address that names another service with no declared connection fails the
-build.
+build. So does a cluster address in a service's own namespace that is not
+that service.
+
+What the check could not hold is printed as a note that starts with its
+kind, and the run still exits 0. `undeclared` is a cluster address that is no
+service placed here. `unknown` is a ConfigMap or Secret no manifest defines,
+or a connection no value names. To refuse them in CI:
+
+```sh
+cloister cluster k8s --env local --out ./out --fail-on undeclared,unknown
+```
+
+It prints each one, exits 3 and writes nothing.
 
 A Knative Service is checked the same way, and nothing is written for it.
 

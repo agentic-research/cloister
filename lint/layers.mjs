@@ -238,6 +238,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/dev/": "feature/cli",
   "cli/lib/cluster/graph.mjs": "feature/cli",
   "cli/lib/flags.mjs": "feature/cli",
+  "cli/lib/fail-on.mjs": "feature/cli",
   "cli/lib/global-options.mjs": "feature/cli",
   "cli/lib/output.mjs": "feature/cli",
   "cli/lib/output-format.mjs": "feature/cli",

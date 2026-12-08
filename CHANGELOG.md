@@ -19,6 +19,53 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 - `dompurify` moves from 3.4.18 to 3.5.1, past GHSA-hrxw-jjj6-2g2j. It was
   inside mermaid's range already, and the lockfile held it back.
 
+### 2026-12 — `cluster k8s` holds more names, and `--fail-on` refuses what it could not hold (ADR-0070 §2)
+
+- **`cluster k8s` refuses three manifests it accepted.** Each is named, with
+  what to change:
+  - An address written with a name under a bundle's Service, with no
+    connection declared to that bundle. A pod of a headless Service
+    (`db-0.db.shop.svc`) and a port's SRV record
+    (`_http._tcp.orders.shop.svc`) were not read at all. Both are now the
+    Service they sit under, and held like its own name.
+  - A cluster DNS name in a `kubernetes` bundle's namespace that is not that
+    bundle's Service. The namespace is the bundle's own and holds at most
+    one Service, so nothing the run applies answers there. It was a note.
+  - An object a `knative` bundle's manifest puts in a `kubernetes` bundle's
+    namespace, or that Namespace declared there. A Knative Service there
+    would be cut off from Knative's ingress by the default-deny policy, and
+    a ConfigMap there would be read by another bundle's pods.
+- `cluster k8s --fail-on undeclared,unknown` exits 3, with nothing written,
+  when the address check reports a note of a named kind. The words and the
+  exit code are `inspect --fail-on`'s. `undeclared` is a cluster DNS name
+  that is no bundle placed here. `unknown` is what could not be read: a
+  ConfigMap or Secret reference that resolved to nothing, and a declared
+  connection no value names. Without the flag both are notes, as before.
+- A variable that reads the key of the Secret `cluster.toml` declares for it
+  is `declared`, and `--fail-on` does not refuse it: a secret's value is
+  never in a manifest, so there is nothing to read. A reference to another
+  Secret or key is `unknown`, and the note says what `cluster.toml`
+  declares for the variable.
+- A ConfigMap or Secret reference is resolved in the pod's namespace, among
+  every manifest the run reads, where it was only looked for in the pod's own
+  manifest. Two definitions that differ are not read, and both files are
+  named. This helps `knative` bundles that share a namespace. A
+  `kubernetes` bundle's namespace holds only its own manifest, so a
+  ConfigMap kept in a file beside one is still not read.
+- Each note is printed with its kind first, whether or not the run is
+  refused: `cloister cluster k8s: undeclared: "web" container "app" env
+  METRICS names …`. A note about an unread reference now reads `comes from
+  key "k" of Secret "s", which no manifest read here defines in namespace
+  "n"; not read`, where it said `which is not in this manifest`. A script
+  that matched either line needs the new text.
+- The kind smoke runs `cluster k8s --locked --fail-on undeclared,unknown` in
+  all three scenarios. What `cluster lower` writes leaves no note of either
+  kind.
+- Still open: a connection cannot name a target that is not a bundle, which
+  is why an `undeclared` name is refused only when asked. A placement names
+  one manifest file. And `cluster k8s` does not write what a kind run needs
+  beyond the manifests.
+
 ### 2026-12 — pnpm 12, and its version written once
 
 - pnpm moves from 10.30.3 to 12.26.0. **A checkout needs a pnpm 10 or newer
