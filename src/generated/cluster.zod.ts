@@ -396,6 +396,8 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
     container: z.string().default(""),
     /** Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only. */
     secrets: z.array(PlacementSecretSchema).readonly().default([]),
+    /** More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name. */
+    extraManifests: z.array(z.string()).readonly().default([]),
   }).strict());
 
 export interface PlacementSpec {
@@ -407,6 +409,7 @@ export interface PlacementSpec {
   sharesNetworkOf: string;
   container: string;
   secrets: readonly PlacementSecret[];
+  extraManifests: readonly string[];
 }
 
 /** Filesystem paths the bundle may use. */

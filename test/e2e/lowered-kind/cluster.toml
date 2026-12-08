@@ -1,13 +1,16 @@
 # The input to `task smoke:lowered-kind` (dev/lowered-kind.sh): a small graph
 # that is lowered, applied to a real kind cluster, and then exercised.
 #
-# Hand-written on purpose. Lowering reads only cluster.toml, so this is the
-# whole input: no plan, no rendered manifest. Every image is one public test
-# image from the Kubernetes project that can serve HTTP, open a TCP connection,
-# or do nothing, depending on its arguments.
+# Hand-written on purpose. Lowering reads only cluster.toml: no plan, and no
+# rendered workload. The two YAML files beside it are the operator's own, for
+# `reader`: what a lowered manifest refers to and never holds. Its placement
+# row lists them. Every image is one public test image from the Kubernetes
+# project that can serve HTTP, open a TCP connection, or do nothing, depending
+# on its arguments.
 #
 #   caller   ──▶ server     declared: must work
 #   probe    ──▶ server     declared: a Job that must run to completion
+#   reader   ──▶ server     declared: its address is in a Secret, in a file of its own
 #   stranger  ✗  server     NOT declared: must be refused by the cluster
 
 [metadata]
@@ -76,6 +79,35 @@ kind = "kubernetes"
 manifest = "probe.yaml"
 
 [[bundles]]
+name = "reader"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+entryPoint = "/agnhost"
+args = ["pause"]
+
+# The address arrives in a Secret, and this row says which connection it is
+# the address of. Lowering writes the reference to the Secret, never the Secret.
+[[bundles.external.env]]
+name = "SERVER_URL"
+connection = "server"
+secret = "reader-env"
+secretKey = "server-url"
+
+# The Secret is the operator's, in a file of its own beside the lowered
+# manifest. So is the Namespace, which carries a label of theirs. The row lists
+# both, so `cluster k8s` reads them with reader.yaml: the address in the Secret
+# is held to the connection, and each file is copied in the order it must be
+# applied. The Namespace is listed last here on purpose. It is applied first.
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "reader.yaml"
+extraManifests = ["reader-secret.yaml", "reader-namespace.yaml"]
+
+[[bundles]]
 name = "stranger"
 kind = "external"
 tier = "cluster"
@@ -103,6 +135,17 @@ port = "http"
 
 [[connections]]
 from = "probe"
+name = "server"
+appProtocol = "art.http"
+minStrength = "policy"
+
+[[connections.targets]]
+env = "local"
+bundle = "server"
+port = "http"
+
+[[connections]]
+from = "reader"
 name = "server"
 appProtocol = "art.http"
 minStrength = "policy"

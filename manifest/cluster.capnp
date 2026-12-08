@@ -368,6 +368,19 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # kinds only: a constructed placement lowers no secret.
   # Append-only ordinal per ADR-0004.
   secrets @7 :List(PlacementSecret) $Traits.doc("Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only.");
+  # More files of this placement's manifest, each a path relative to the
+  # cluster directory (ADR-0070 §2, amendment of 2026-12-08). Objects a
+  # workload needs are often kept in files of their own: a ConfigMap, a
+  # Secret, a ServiceAccount, or the Service beside its Deployment. A manifest
+  # `cluster lower` writes holds only what cloister writes, so what the
+  # operator adds to it goes in a file beside it. The placement's manifest is
+  # then `manifest` and these files together: every rule that reads a
+  # manifest reads all of them as one, each is copied unchanged, and
+  # `kubectl apply` of the bundle's directory applies them all.
+  # `cluster lower` writes `manifest` and never one of these. A list of
+  # files, not a directory or a pattern: what is read is what is written here.
+  # Append-only ordinal per ADR-0004.
+  extraManifests @8 :List(Text) $Traits.doc("More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name.");
 }
 
 struct PlacementSecret $Traits.doc("What one secret the bundle reads is called in one placement, and the key or version read there.") {

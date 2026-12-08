@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { clusterGraph, renderGraph } from "../../cli/lib/cluster/graph.mjs";
 import { tomlSchema } from "../../cli/lib/cluster/toml-schema.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
-import { fenced, render, renderRepository } from "../topology-docs.mjs";
+import { fenced, PLACEMENT_FACTS, render, renderRepository, unwordedPlacementFields } from "../topology-docs.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const PAGE = resolve(ROOT, "docs/reference/bundle-topology.md");
@@ -152,6 +152,65 @@ test("each environment cluster.toml names is a column, and every placement row i
   assert.ok(
     page.includes("| `gateway` | `compose` (no placement row) | `compose` (no placement row) | `compose` (no placement row) |"),
     "a bundle with no row is placed as the graph reads it, and says it has no row",
+  );
+});
+
+// One row that sets every field of PlacementSpec, each to a value no other
+// field holds, so a field the cell leaves out is seen.
+const FULL_ROW = Object.freeze({
+  env: "prod",
+  kind: "kubernetes",
+  manifest: "k8s/tool.yaml",
+  extraManifests: ["k8s/tool-config.yaml", "k8s/tool-secret.yaml"],
+  name: "tool-prod",
+  sharesNetworkOf: "gateway",
+  container: "serve",
+  ports: [{ name: "http", port: 80, expose: "edge" }, { name: "admin", port: 0, expose: "cluster" }],
+  secrets: [
+    { variable: "TOKEN", secret: "tool-token-prod", secretKey: "" },
+    { variable: "KEY", secret: "", secretKey: "3" },
+    { variable: "BOTH", secret: "both-prod", secretKey: "latest" },
+  ],
+});
+
+function withRow(row) {
+  const cluster = fixture();
+  cluster.bundles[1].placements = [row];
+  return render(cluster);
+}
+
+test("a placement row's cell states every field the row sets", () => {
+  // The fixture's connection targets env "compose", where this bundle has no row.
+  assert.ok(withRow(FULL_ROW).includes(
+    "| `tool` | not placed | `kubernetes`, named `tool-prod` there, in `gateway`'s network namespace, manifest `k8s/tool.yaml`, " +
+    "extra manifests `k8s/tool-config.yaml` and `k8s/tool-secret.yaml`, its container is `serve`, " +
+    "port `http` dialled on 80 and exposed `edge`, port `admin` exposed `cluster`, " +
+    "`TOKEN` reads secret `tool-token-prod`, `KEY` reads key `3`, `BOTH` reads secret `both-prod`, key `latest` |",
+  ));
+});
+
+test("every field of the schema's PlacementSpec changes the cell of a row that sets it", () => {
+  const fields = Object.keys(tomlSchema().$defs.PlacementSpec.properties);
+  assert.deepEqual([...fields].sort(), Object.keys(FULL_ROW).sort(), "FULL_ROW sets every field the schema declares, and no other");
+  assert.deepEqual(Object.keys(PLACEMENT_FACTS).sort(), [...fields].sort(), "PLACEMENT_FACTS words every field the schema declares, and no other");
+  // `env` is the column, and `kind` is what a cell with no other fact still says.
+  const unset = { manifest: "", extraManifests: [], name: "", sharesNetworkOf: "", container: "", ports: [], secrets: [] };
+  for (const field of fields.filter((f) => f !== "env" && f !== "kind")) {
+    assert.ok(Object.hasOwn(unset, field), `this test knows what an unset "${field}" is`);
+    assert.notEqual(withRow({ ...FULL_ROW, [field]: unset[field] }), withRow(FULL_ROW), `a row's "${field}" is on the page`);
+  }
+  assert.notEqual(withRow({ ...FULL_ROW, kind: "knative" }), withRow(FULL_ROW), 'a row\'s "kind" is on the page');
+});
+
+test("a placement field the schema gains is worded before the page is built", () => {
+  assert.deepEqual(unwordedPlacementFields(tomlSchema()), []);
+  const grown = structuredClone(tomlSchema());
+  grown.$defs.PlacementSpec.properties.region = { type: "string" };
+  grown.$defs.PlacementSpec.properties.zone = { type: "string" };
+  assert.deepEqual(unwordedPlacementFields(grown), ["region", "zone"]);
+  assert.throws(
+    () => render(fixture(), grown),
+    /a placement row's "region", "zone" has no wording, so the page would show a row without it\. Add it to PLACEMENT_FACTS/,
   );
 });
 

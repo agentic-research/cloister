@@ -745,6 +745,15 @@ things follow.
   see a secret's value, and say so in those words. The finding stays
   `unknown`. It is not `evidenced`, because nothing was.
 
+*Amended 2026-12-08: `cluster k8s` reads a Secret that is in a file the
+placement row lists.* A Secret that holds only an address may be kept in a
+file. When the row lists that file in `extraManifests`
+([ADR-0070](0070-placements-and-channel-strength.md) §2, amendment of
+2026-12-08), the address in it is read, held to the connection and never
+printed, and the edge is `evidenced`. The header of the lowered manifest
+says so beside the Secret it asks for. A secret that is in no file read stays
+as this section leaves it, and so does every secret in a plan.
+
 A microVM is still given no secret (above), whatever the secret holds.
 
 #### What it does not do
@@ -772,7 +781,8 @@ A microVM is still given no secret (above), whatever the secret holds.
 - A probe, a resource limit, a volume, a service account: not in the bundle,
   so not written.
 - The Kubernetes lowering is run on a real cluster in CI (`lowered-kind`):
-  a declared caller reaches the server, a declared Job completes, and an
+  a declared caller reaches the server, a declared Job completes, a bundle
+  whose address is in a Secret kept in a file of its own reaches it too, and an
   undeclared pod is refused. The Knative lowering is too (`lowered-knative`), on a
   cluster with Knative Serving and Kourier: the Service has no outside route,
   a kubernetes pod reaches it over HTTP, its pod reaches a kubernetes
@@ -826,7 +836,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |
-| Edges that arrive by a secret reference | never read. An operator may DECLARE one: an env row with `secret` and `connection`. Reports show it as declared, not observed |
+| Edges that arrive by a secret reference | not read from a plan. From a manifest, read when a file the placement row names holds the Secret (amendment of 2026-12-08). An operator may DECLARE one that is not read: an env row with `secret` and `connection`. Reports show it as declared, not observed |
 
 ## Open questions
 

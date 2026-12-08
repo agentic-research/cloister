@@ -387,6 +387,8 @@ type PlacementSpec struct {
 	Container string `json:"container"`
 	// Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only.
 	Secrets []PlacementSecret `json:"secrets"`
+	// More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name.
+	ExtraManifests []string `json:"extraManifests"`
 }
 
 // Filesystem paths the bundle may use.

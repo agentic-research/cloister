@@ -432,8 +432,8 @@ export interface PlacementSpec {
   /** Environment name; unique per bundle. */
   env: string;
   /**
-   * `"microvm"` | `"workerd"` (constructed) or `"kubernetes"` | `"knative"` |
-   * `"cloudRun"` (forwarded). Only microvm and kubernetes are lowered today;
+   * `"microvm"` | `"compose"` (constructed) or `"kubernetes"` | `"knative"` |
+   * `"cloudRun"` (forwarded). `"workerd"` is not a placement (ADR-0089 §1).
    * knative is checked and never lowered (its strength is "none").
    */
   kind: string;
@@ -474,6 +474,15 @@ export interface PlacementSpec {
    * Forwarded kinds only.
    */
   secrets: readonly PlacementSecret[];
+  /**
+   * More files of this placement's manifest, each a cluster-dir-relative
+   * path (ADR-0070 §2, amendment of 2026-12-08): objects kept in files of
+   * their own, such as a ConfigMap or a Secret the workload reads. The
+   * manifest is then `manifest` and these together: read as one, each copied
+   * unchanged. `cluster lower` writes `manifest` and never one of these.
+   * Needs `manifest`.
+   */
+  extraManifests: readonly string[];
 }
 
 /** What one secret the bundle reads is called in one placement. */

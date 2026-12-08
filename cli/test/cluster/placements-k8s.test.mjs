@@ -94,7 +94,7 @@ test("meetStrength is the weaker of the two ends", () => {
 test("the demo (kubernetes ↔ kubernetes, minStrength policy) builds", async () => {
   const c = await parseTomlToCluster(DEMO_TOML);
   assert.equal(c.connections[0].minStrength, "policy");
-  assert.deepEqual(c.bundles[0].placements, [{ env: "local", kind: "kubernetes", manifest: "dolt.yaml", ports: [], name: "", sharesNetworkOf: "", container: "", secrets: [] }]);
+  assert.deepEqual(c.bundles[0].placements, [{ env: "local", kind: "kubernetes", manifest: "dolt.yaml", ports: [], name: "", sharesNetworkOf: "", container: "", secrets: [], extraManifests: [] }]);
 });
 
 test("kubernetes ↔ kubernetes does not meet minStrength capability, naming both placements", async () => {
@@ -377,7 +377,7 @@ function svcObjects(servicePatch) {
   );
 }
 const DOLT_BUNDLE = { name: "dolt", ports: [] };
-const publish = (objects, port = "mysql") => publishedHostPort(DOLT_BUNDLE, objects, "dolt.yaml", port);
+const publish = (objects, port = "mysql") => publishedHostPort(DOLT_BUNDLE, [{ path: "dolt.yaml", label: "dolt.yaml", objects }], port);
 
 test("publishedHostPort reads the nodePort of the named Service port", () => {
   assert.equal(publish(parseManifest(NODEPORT_DOLT, "x")), 30306);

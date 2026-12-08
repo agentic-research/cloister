@@ -453,12 +453,14 @@ function pruneBundleScalarDefaults(scalars) {
   if (!Array.isArray(flat.placements) || flat.placements.length === 0) {
     delete flat.placements;
   } else {
-    // A placement states only what differs in it. A list with no rows
-    // (dialled ports, secrets) is not written, and a row in one states only
-    // what it changes: an unset number, expose, name or key is not written.
+    // A placement states only what differs in it. A list with nothing in it
+    // (dialled ports, secrets, more manifest files) is not written, and a row
+    // in one states only what it changes: an unset number, expose, name or
+    // key is not written. A list of strings is written as it is.
+    const pruneRow = (v) => (v !== null && typeof v === "object" ? pruneEmptyScalars(v) : v);
     flat.placements = flat.placements.map(pruneEmptyScalars).map((row) =>
       Object.fromEntries(
-        Object.entries(row).flatMap(([k, v]) => (!Array.isArray(v) ? [[k, v]] : v.length === 0 ? [] : [[k, v.map(pruneEmptyScalars)]])),
+        Object.entries(row).flatMap(([k, v]) => (!Array.isArray(v) ? [[k, v]] : v.length === 0 ? [] : [[k, v.map(pruneRow)]])),
       ),
     );
   }

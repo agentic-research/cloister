@@ -6,8 +6,10 @@
 // Forwarded means forwarded. The operator's rendered manifest is the workload
 // spec; cloister parses it ONLY to check the edges it declares (does the
 // Service carry each declared port, by name, number and appProtocol?) and
-// copies it byte-for-byte. Everything cloister adds is an overlay of its own
-// objects, one namespace per bundle:
+// copies it byte-for-byte. A manifest is one file or several: a placement
+// row's `manifest` and the files its `extraManifests` lists are read as one,
+// and each is copied (ADR-0070 §2, amendment of 2026-12-08). Everything
+// cloister adds is an overlay of its own objects, one namespace per bundle:
 //
 //   - the Namespace, unless the manifest declares it;
 //   - a default-deny-ingress NetworkPolicy for that namespace;
@@ -41,8 +43,8 @@ import {
   placementFor,
   joinable,
   KNATIVE_POD_LABEL,
-  placementManifest,
-  requireManifest,
+  manifestFiles,
+  placementManifests,
   portsFor,
   refuseCrossPlacement,
 } from "./connections.mjs";
@@ -118,20 +120,94 @@ function collect(obj, objects, label) {
   for (const item of obj.items) collect(item, objects, label);
 }
 
+/**
+ * Read and parse each file of a bundle's manifest, and return them in the
+ * order they are applied.
+ *
+ * `kubectl apply -f <directory>` applies a directory file by file, in name
+ * order, and refuses an object whose namespace does not exist yet. So a file
+ * that declares a Namespace goes before the others. Apart from that the
+ * order is the one `paths` has: the extra files as written, then `manifest`,
+ * so what a workload reads is applied before the workload.
+ *
+ * A file that cannot be read is refused with the bundle that names it: with
+ * several files to a bundle, a bare path does not say whose row to correct.
+ *
+ * @param {string} bundleName
+ * @param {string[]} paths see `placementManifests`
+ * @param {(path: string) => string} readManifest
+ * @returns {Array<{path: string, label: string, text: string, objects: object[]}>}
+ */
+function readFiles(bundleName, paths, readManifest) {
+  const files = paths.map((path) => {
+    const label = `bundle "${bundleName}" manifest ${path}`;
+    let text;
+    try {
+      text = readManifest(path);
+    } catch (error) {
+      throw new Error(`${label} cannot be read: ${error.message}`, { cause: error });
+    }
+    return { path, label, text, objects: parseManifest(text, label) };
+  });
+  const declares = (file) => file.objects.some((obj) => isObject(obj, NAMESPACE));
+  return [...files.filter(declares), ...files.filter((file) => !declares(file))];
+}
+
+/** A bundle's manifest as a message names it when it is about all of its files. */
+const wholeLabel = (bundleName, files) => `bundle "${bundleName}" manifest ${files.map((f) => f.path).join(", ")}`;
+
+/**
+ * What `kubectl apply -f <directory>` reads in the directory: the files whose
+ * names end in one of these, exactly, in name order. A file under any other
+ * name is skipped, and nothing says so (`FileExtensions` and
+ * `ExpandPathsToFileVisitors` in k8s.io/cli-runtime's `pkg/resource`, read at
+ * v0.37.3; the order is Go's `filepath.Walk`). What is in the file is decoded
+ * as YAML or JSON whichever its name says.
+ */
+export const KUBECTL_READS = Object.freeze([".json", ".yaml", ".yml"]);
+
+/** `name`, or `name` with `.yaml` added when kubectl would skip a file called that in a directory. */
+const readByKubectl = (name) => (KUBECTL_READS.some((suffix) => name.endsWith(suffix)) ? name : `${name}.yaml`);
+
+/**
+ * The name each file is copied under in its bundle's directory, in the order
+ * given. One file keeps the name it always had. Several are numbered, so
+ * that the order `kubectl apply` takes them in is the order they are in.
+ *
+ * The directory is cloister's, and it is written to be applied whole. So a
+ * copy's name is one kubectl reads there: a file the operator calls
+ * `rendered` or `web.yaml.out` is copied unchanged under a name that ends
+ * `.yaml`, where its own name would have left it out of the apply.
+ */
+function copyNames(files) {
+  if (files.length === 1) return [readByKubectl(`10-${basename(files[0].path)}`)];
+  const width = String(files.length).length;
+  return files.map((file, i) => readByKubectl(`10-${String(i + 1).padStart(width, "0")}-${basename(file.path)}`));
+}
+
 function isLabelMap(v) {
   return v && typeof v === "object" && !Array.isArray(v) && Object.keys(v).length > 0
     && Object.values(v).every((x) => typeof x === "string");
 }
 
-/** The bundle's one core v1 Service, or a refusal by name. */
-function singleService(objects, ns, label) {
-  const services = objects.filter((o) => isObject(o, SERVICE));
-  if (services.length !== 1) {
-    throw new Error(
-      `${label}: bundle "${ns}" must declare exactly one core v1 Service (found ${services.length}); ` +
-        `a microvm caller dials its node port`,
-    );
-  }
+/** Every core v1 Service among a bundle's files, each with the file it is in. */
+const servicesIn = (files) => files.flatMap((f) => f.objects.filter((o) => isObject(o, SERVICE)).map((svc) => ({ svc, label: f.label, path: f.path })));
+
+/**
+ * The refusal for a bundle whose files hold some number of Services other
+ * than one. With several files it says which file each Service is in.
+ */
+function serviceCountError(ns, files, services, why) {
+  const where = services.length > 1 && files.length > 1 ? `, in ${services.map((s) => s.path).join(" and ")}` : "";
+  return new Error(
+    `${wholeLabel(ns, files)}: bundle "${ns}" must declare exactly one core v1 Service (found ${services.length}${where}); ${why}`,
+  );
+}
+
+/** The bundle's one core v1 Service and the label of its file, or a refusal by name. */
+function singleService(files, ns) {
+  const services = servicesIn(files);
+  if (services.length !== 1) throw serviceCountError(ns, files, services, "a microvm caller dials its node port");
   return services[0];
 }
 
@@ -139,12 +215,14 @@ function singleService(objects, ns, label) {
  * Check one kubernetes-placed bundle's manifest against its declarations, and
  * return what the overlay needs: whether it declares its own Namespace, the
  * Service selector, and each declared port's pod-side port.
+ *
+ * @param {object} bundle
+ * @param {ReturnType<typeof readFiles>} files the manifest, every file of it
  */
-export function inspectManifest(bundle, objects, label) {
+export function inspectManifest(bundle, files) {
   const ns = bundle.name;
   let declaresNamespace = false;
-  const services = [];
-  for (const obj of objects) {
+  for (const { label, objects } of files) for (const obj of objects) {
     const name = obj.metadata?.name ?? "<unnamed>";
     if (isObject(obj, KNATIVE_SERVICE)) {
       // Never read as a core Service, and never fenced with policies written
@@ -174,22 +252,17 @@ export function inspectManifest(bundle, objects, label) {
           `objects must be in namespace "${ns}" or declare none`,
       );
     }
-    if (isObject(obj, SERVICE)) services.push(obj);
   }
 
   // A bundle that exposes no port (a job, a worker that only calls out) is
   // reached by nothing, so it needs no Service. Its pods are every pod in its
   // namespace: one namespace per bundle, so the empty selector means the same.
+  const services = servicesIn(files);
   if (services.length === 0 && !bundle.ports.some(isExposed)) {
     return { declaresNamespace, selector: {}, podPorts: new Map(), service: null, namespace: ns };
   }
-  if (services.length !== 1) {
-    throw new Error(
-      `${label}: bundle "${ns}" must declare exactly one core v1 Service (found ${services.length}); ` +
-        `its selector is what the NetworkPolicies select`,
-    );
-  }
-  const svc = services[0];
+  if (services.length !== 1) throw serviceCountError(ns, files, services, "its selector is what the NetworkPolicies select");
+  const { svc, label } = services[0];
   const svcName = svc.metadata?.name ?? "<unnamed>";
   const selector = svc.spec?.selector;
   if (!isLabelMap(selector)) {
@@ -233,9 +306,15 @@ export function inspectManifest(bundle, objects, label) {
  * Check one knative-placed bundle's manifest against its declarations. Nothing
  * is lowered for it: a knative placement has strength "none" (ADR-0070 §3), so
  * there is no policy to write and no namespace this command owns. Returns what
- * a peer dials, for the report.
+ * a peer dials, for the report, and the bundle's files with only its own
+ * objects in them.
+ *
+ * @param {object} bundle
+ * @param {ReturnType<typeof readFiles>} files the manifest, every file of it
  */
-export function inspectKnative(bundle, objects, label) {
+export function inspectKnative(bundle, files) {
+  const objects = files.flatMap((f) => f.objects);
+  const label = wholeLabel(bundle.name, files);
   const all = objects.filter((obj) => isObject(obj, KNATIVE_SERVICE));
   // One Knative Service is the bundle's, whatever it is called. A file with
   // several is one export of a whole stack, shared by the bundles in it: the
@@ -254,7 +333,7 @@ export function inspectKnative(bundle, objects, label) {
   }
   const svc = services[0];
   const name = svc.metadata?.name ?? "<unnamed>";
-  const where = `${label}: Knative Service "${name}"`;
+  const where = `${files.find((f) => f.objects.includes(svc)).label}: Knative Service "${name}"`;
 
   const containers = svc.spec?.template?.spec?.containers;
   const ports = (Array.isArray(containers) ? containers : []).flatMap((c) => (Array.isArray(c?.ports) ? c.ports : []));
@@ -326,8 +405,8 @@ export function inspectKnative(bundle, objects, label) {
   const namespace = typeof svc.metadata?.namespace === "string" ? svc.metadata.namespace : "";
   // The other Knative Services in a shared file are other bundles: their
   // containers are not this bundle's, so their strings are not read as its own.
-  const own = objects.filter((obj) => obj === svc || !isObject(obj, KNATIVE_SERVICE));
-  return { service: name, namespace, wire, port: KNATIVE_PORT, objects: own };
+  const own = files.map((f) => ({ ...f, objects: f.objects.filter((obj) => obj === svc || !isObject(obj, KNATIVE_SERVICE)) }));
+  return { service: name, namespace, wire, port: KNATIVE_PORT, files: own };
 }
 
 /**
@@ -346,8 +425,8 @@ export function inspectKnative(bundle, objects, label) {
  *   manifest that dials something `cluster.toml` does not say it dials.
  * - A cluster DNS name in a kubernetes bundle's namespace that is not that
  *   bundle's Service fails the build too. The namespace is the bundle's own,
- *   and its manifest holds at most one Service, so no object this run applies
- *   answers at that name.
+ *   and its manifest, every file of it, holds at most one Service, so no
+ *   object this run applies answers at that name.
  * - Any other cluster DNS name that resolves to no handled bundle is reported
  *   and not checked: it may be a typo, or a service cloister does not place.
  *   `--fail-on undeclared` refuses it (see `addressNotes`).
@@ -356,10 +435,13 @@ export function inspectKnative(bundle, objects, label) {
  *   (those references are returned in `unread`) or from a file.
  *   `--fail-on unknown` refuses both.
  *
- * A ConfigMap or Secret reference is resolved among every manifest this run
- * reads, in the pod's own namespace, which is where the cluster looks.
+ * A ConfigMap or Secret reference is resolved among every file this run
+ * reads, in the pod's own namespace, which is where the cluster looks. A
+ * placement names the files of its manifest, so one kept in a file of its
+ * own is read when the row lists that file (`extraManifests`).
  *
- * @param {Array<{name, service, namespace, label, path, objects, ports, knative?}>} nodes
+ * @param {Array<{name, service, namespace, files, ports, knative?}>} nodes
+ *   `files` is the bundle's manifest, every file of it (`readFiles`)
  * @param {Array<{name, from, to, port}>} edges this env's handled connections
  */
 function checkAddresses(nodes, edges, env) {
@@ -371,21 +453,22 @@ function checkAddresses(nodes, edges, env) {
   // states. With none stated it is kubectl's current namespace, which nothing
   // here knows: a symbol stands for it, and equals only itself.
   const appliedIn = new Map(nodes.map((n) => [n.name, n.namespace !== "" ? n.namespace : Symbol(n.name)]));
-  const sources = nodes.flatMap((n) => configSources(n.objects, appliedIn.get(n.name), n.path));
+  const sources = nodes.flatMap((n) => n.files.flatMap((f) => configSources(f.objects, appliedIn.get(n.name), f.path)));
   const resolve = (source, address) => {
     const named = clusterService(address.host);
     const wanted = named ?? (address.hostPosition ? shortName(source, address.host) : null);
     if (!wanted) return { named: null, targets: [] };
     return { named, targets: nodes.filter((n) => n.service === wanted.service && n.namespace === wanted.namespace) };
   };
-  for (const source of nodes) {
-    const resolved = containerStrings(source.objects, { namespace: appliedIn.get(source.name), sources });
+  // Each file is read by itself, so a message names the file a container is in.
+  for (const { source, file } of nodes.flatMap((n) => n.files.map((f) => ({ source: n, file: f })))) {
+    const resolved = containerStrings(file.objects, { namespace: appliedIn.get(source.name), sources });
     for (const u of resolved.unread) unread.push({ bundle: source.name, ...u });
     for (const { container, where, value } of resolved.strings) {
       for (const address of addressesIn(value)) {
         const { named, targets } = resolve(source, address);
         const shown = `${address.host}${address.port === null ? "" : `:${address.port}`}`;
-        const from = `${source.label}: container ${JSON.stringify(container)} ${where} names ${shown}`;
+        const from = `${file.label}: container ${JSON.stringify(container)} ${where} names ${shown}`;
         if (targets.length > 1) {
           throw new Error(`${from}, which is the Service of more than one bundle (${targets.map((t) => `"${t.name}"`).join(", ")})`);
         }
@@ -454,9 +537,13 @@ function shortName(source, host) {
  * The host port a microvm → kubernetes edge dials: the `nodePort` of the
  * bundle's Service port `portName`. Cloister reads it from the operator's
  * manifest; it does not choose it.
+ *
+ * @param {object} bundle
+ * @param {Array<{path: string, label: string, objects: object[]}>} files the manifest, every file of it
+ * @param {string} portName
  */
-export function publishedHostPort(bundle, objects, label, portName) {
-  const svc = singleService(objects, bundle.name, label);
+export function publishedHostPort(bundle, files, portName) {
+  const { svc, label } = singleService(files, bundle.name);
   const svcName = svc.metadata?.name ?? "<unnamed>";
   const where = `${label}: Service "${svcName}" port "${portName}"`;
   const sp = (Array.isArray(svc.spec?.ports) ? svc.spec.ports : []).find((x) => x?.name === portName);
@@ -563,9 +650,11 @@ const HANDLED = Object.freeze(["kubernetes", "knative"]);
  *            references: Array, unreferenced: Array, unread: Array, images: Array}}
  *   `files` is deterministic: kubernetes bundles in declaration order, files
  *   `<bundle>/00-namespace.yaml` (when needed), `<bundle>/10-<manifest
- *   basename>`, `<bundle>/20-networkpolicy.yaml`. A knative bundle gets the
- *   first two and no policy. `applies` says which namespace each directory is
- *   applied in. `checked` lists each knative bundle with what a peer dials and
+ *   basename>`, `<bundle>/20-networkpolicy.yaml`. A bundle whose manifest is
+ *   several files has each copied, numbered in the order they are applied,
+ *   and every copy has a name kubectl reads in a directory (`copyNames`). A
+ *   knative bundle gets the Namespace and the copies, and no policy.
+ *   `applies` says which namespace each directory is applied in. `checked` lists each knative bundle with what a peer dials and
  *   the connections into and out of it. `references`, `unreferenced` and
  *   `unread` are what the containers' own strings say about the graph, and
  *   what of it could not be read (see checkAddresses; `addressNotes` turns
@@ -614,20 +703,17 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
     edges.push({ name: c.name, from: c.from, to: target.bundle, port: target.port });
   }
 
-  // Each manifest is read and parsed once.
+  // Each bundle's manifest: every file its placement row names, read and
+  // parsed once, in the order they are applied.
   const manifests = new Map();
   for (const b of [...placed, ...knative]) {
-    const path = requireManifest(b, env, "cloister cluster k8s");
-    const label = `bundle "${b.name}" manifest ${path}`;
-    const text = readManifest(path);
-    manifests.set(b.name, { path, label, text, objects: parseManifest(text, label) });
+    manifests.set(b.name, readFiles(b.name, manifestFiles(b, env, "cloister cluster k8s"), readManifest));
   }
 
-  const ownObjects = new Map();
+  const ownFiles = new Map();
   const checked = knative.map((b) => {
-    const { label, objects } = manifests.get(b.name);
-    const { objects: own, ...found } = inspectKnative(b, objects, label);
-    ownObjects.set(b.name, own);
+    const { files: own, ...found } = inspectKnative(b, manifests.get(b.name));
+    ownFiles.set(b.name, own);
     return {
       bundle: b.name,
       ...found,
@@ -637,10 +723,7 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   });
 
   const inspected = new Map();
-  for (const b of placed) {
-    const { label, objects } = manifests.get(b.name);
-    inspected.set(b.name, { name: b.name, ...inspectManifest(b, objects, label) });
-  }
+  for (const b of placed) inspected.set(b.name, { name: b.name, ...inspectManifest(b, manifests.get(b.name)) });
 
   // A kubernetes bundle's namespace is its own: `inspectManifest` keeps its
   // manifest inside it, and this keeps every other bundle's out. So what runs
@@ -651,8 +734,7 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   // would be cut off from Knative's ingress and activator, the path each
   // request to it takes.
   for (const b of knative) {
-    const { label, objects } = manifests.get(b.name);
-    for (const obj of objects) {
+    for (const { label, objects } of manifests.get(b.name)) for (const obj of objects) {
       const declares = isObject(obj, NAMESPACE);
       const ns = declares ? obj.metadata?.name : obj.metadata?.namespace;
       if (typeof ns !== "string" || !inspected.has(ns)) continue;
@@ -676,8 +758,7 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
 
   const node = (b, info) => ({
     name: b.name, service: info.service, namespace: info.namespace, ports: b.ports,
-    ...manifests.get(b.name),
-    ...(ownObjects.has(b.name) ? { objects: ownObjects.get(b.name) } : {}),
+    files: ownFiles.get(b.name) ?? manifests.get(b.name),
   });
   const { references, unreferenced, unread } = checkAddresses(
     [...placed.map((b) => node(b, inspected.get(b.name))), ...knative.map((b) => ({ ...node(b, checked.find((k) => k.bundle === b.name)), knative: true }))],
@@ -686,13 +767,19 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   );
 
   const files = [];
+  // Each file of a bundle's manifest, copied unchanged under a name that
+  // keeps the order they are applied in.
+  const copies = (b) => {
+    const own = manifests.get(b.name);
+    const names = copyNames(own);
+    return own.map((file, i) => ({ path: `${b.name}/${names[i]}`, content: file.text }));
+  };
   for (const b of placed) {
     const info = inspected.get(b.name);
-    const { path, text } = manifests.get(b.name);
     if (!info.declaresNamespace) {
       files.push({ path: `${b.name}/00-namespace.yaml`, content: yamlDocs([namespaceObject(b.name)]) });
     }
-    files.push({ path: `${b.name}/10-${basename(path)}`, content: text });
+    files.push(...copies(b));
 
     const policies = [defaultDeny(b.name)];
     for (const c of connections) {
@@ -732,12 +819,11 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   // ones, and nothing created the namespace their Service lives in.
   for (const b of knative) {
     const info = checked.find((k) => k.bundle === b.name);
-    const { path, text, objects } = manifests.get(b.name);
-    const declared = objects.some((obj) => isObject(obj, NAMESPACE) && obj.metadata?.name === info.namespace);
+    const declared = manifests.get(b.name).some((f) => f.objects.some((obj) => isObject(obj, NAMESPACE) && obj.metadata?.name === info.namespace));
     if (info.namespace !== "" && !declared) {
       files.push({ path: `${b.name}/00-namespace.yaml`, content: yamlDocs([namespaceObject(info.namespace)]) });
     }
-    files.push({ path: `${b.name}/10-${basename(path)}`, content: text });
+    files.push(...copies(b));
   }
   // Where each written directory is applied: a kubernetes bundle in the
   // namespace named after it, a knative one in the namespace its Service
@@ -746,8 +832,8 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
     ...placed.map((b) => ({ bundle: b.name, namespace: b.name })),
     ...knative.map((b) => ({ bundle: b.name, namespace: checked.find((k) => k.bundle === b.name).namespace })),
   ];
-  // Each manifest's container images, for `--locked` (ADR-0083 §5).
-  const images = [...manifests].map(([bundle, m]) => ({ bundle, path: m.path, images: containerImages(m.objects) }));
+  // Each file's container images, for `--locked` (ADR-0083 §5).
+  const images = [...manifests].flatMap(([bundle, own]) => own.map((f) => ({ bundle, path: f.path, images: containerImages(f.objects) })));
   return { files, applies, checked, references, unreferenced, unread, images };
 }
 
@@ -769,9 +855,12 @@ export const ADDRESS_FAIL_ON = Object.freeze(["undeclared", "unknown"]);
  *   unknown     what could not be read: a reference to a ConfigMap or Secret
  *               that resolved to nothing, or to definitions that differ, and
  *               a declared connection no value names
- *   declared    a variable that reads the secret cluster.toml says it reads.
- *               A secret's value is never in a manifest that is safe to keep,
- *               so there is nothing here to read
+ *   declared    a variable that reads the secret cluster.toml says it
+ *               reads, which no manifest read here defines. A real secret is
+ *               not kept in a file, so this is where such a reference ends,
+ *               and the declaration accounts for it. A Secret that is in a
+ *               file the placement row lists is read like any other value,
+ *               and is not one of these
  *
  * `--fail-on` may name the two in `ADDRESS_FAIL_ON`. A value is never part
  * of a note: only the host and port that were recognised.
@@ -804,7 +893,7 @@ export function addressNotes({ references, unread, unreferenced }) {
     const read = `${u.variable === undefined ? "" : `key ${JSON.stringify(u.key)} of `}${u.kind} ${JSON.stringify(u.name)}`;
     const from = `"${u.bundle}" container ${JSON.stringify(u.container)} ${u.where} comes from ${read}`;
     if (u.declared) {
-      notes.push({ kind: "declared", text: `${from}, as cluster.toml declares. A secret's value is never read` });
+      notes.push({ kind: "declared", text: `${from}, as cluster.toml declares. No manifest read here defines it, so its value is not read` });
       continue;
     }
     const files = (u.definedIn ?? []).filter((f) => f !== "");
@@ -822,7 +911,7 @@ export function addressNotes({ references, unread, unreferenced }) {
     notes.push({
       kind: "unknown",
       text: c.declaredIn
-        ? `${edge}: cluster.toml says its address is in secret "${c.declaredIn.secret}" (env ${c.declaredIn.env}). A secret's value is never read, so this edge is declared, not observed`
+        ? `${edge}: cluster.toml says its address is in secret "${c.declaredIn.secret}" (env ${c.declaredIn.env}), and no value read here names it, so this edge is declared, not observed`
         : `${edge}: no env, args or command value names it`,
     });
   }
@@ -883,9 +972,14 @@ export function emitK8s(opts) {
 export function nodePortReader({ bundles, env, readManifest }) {
   return (targetName, portName) => {
     const target = bundles.find((b) => b.name === targetName);
-    const path = placementManifest(target, env);
-    const label = `bundle "${targetName}" manifest ${path}`;
-    return publishedHostPort(target, parseManifest(readManifest(path), label), label, portName);
+    const paths = placementManifests(target, env);
+    if (paths.length === 0) {
+      throw new Error(
+        `bundle "${targetName}" is placed "${placementFor(target, env)}" for env "${env}" and names no manifest, so the node port a ` +
+          `microvm bundle dials it on cannot be read. Add \`manifest = "${targetName}.yaml"\` to that placement row`,
+      );
+    }
+    return publishedHostPort(target, readFiles(targetName, paths, readManifest), portName);
   };
 }
 
