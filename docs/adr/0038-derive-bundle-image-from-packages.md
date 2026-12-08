@@ -84,6 +84,17 @@ cross-reference, only a new *field* populated across the one that exists.
 The substrate-isolation lint's Inv 10 uses the same resolver so warning
 behavior matches compose emission, including the gateway fallback path.
 
+**Amended 2026-12-08
+([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §5,
+amended):** the link is one function, `inputHosts` in
+`cli/lib/cluster/hosts.mjs`, and rung 3 is removed. `workerdId` is written
+`host`. An input with no `host` and no bundle of its name runs outside the
+cluster and backs no bundle, so the gateway no longer takes an image from
+the inputs it reaches. A bundle that several inputs run in derives an image
+only when they name one (`linkedImages`, `cli/lib/oci-artifact.mjs`). Two
+images derive neither, and the warning names both; before, the first input
+declared won.
+
 ### Producer contract (`packages[]`)
 
 A tool opts in by adding an `oci` entry to its `server.json`:

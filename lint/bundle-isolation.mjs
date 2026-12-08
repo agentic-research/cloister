@@ -185,9 +185,8 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
-import { resolveTenancy } from "../cli/lib/cluster/emit-compose.mjs";
-import { ociPins } from "../cli/lib/oci-artifact.mjs";
-import { assertHosts, envRowsOf, hostNameIn, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
+import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
+import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
@@ -806,157 +805,71 @@ function checkInvariant3(cluster, violations) {
 }
 
 /**
- * Invariant 6 (ADR-0030 §"Substrate-property lint gains a property" /
- * cloister-104199): tenancy.workerdId on every `[inputs.*]` MUST resolve
- * to a bundle declared in `cluster.bundles[]`, AND the bundle's tier
- * MUST align with the operator's trustedTier hint:
+ * Invariant 6 (ADR-0030 §A5, ADR-0089 §5): every input's host is read by
+ * the parser's own function, `inputHosts`: the bundle its `tenancy.host`
+ * names, or else the bundle of its own name. An input with neither runs
+ * outside the cluster, and nothing places it on the gateway (§5, amended
+ * 2026-12-08). This rail reads the cluster as given, so what that function
+ * refuses (a retired key with a value, a host that is no bundle, inputs that
+ * say they share a host and do not run in one) is a violation here too.
  *
- *   - tenancy.trustedTier = true   → bundle.tier MUST be "hypervisor"
- *                                    (trusted-tier bundles carry
+ * An input's trusted tier is its host's:
+ *
+ *   - tenancy.trustedTier = true   → the input runs in a hypervisor-tier
+ *                                    bundle (trusted-tier bundles carry
  *                                    hypervisor-layer bindings per
- *                                    ADR-0013).
- *   - tenancy.trustedTier = false  → bundle.tier MUST be "cluster"
- *                                    (tool-bundle workers are sandboxed
- *                                    per the slice-grant model).
+ *                                    ADR-0013). An input that runs in no
+ *                                    bundle of the cluster has no tier to be
+ *                                    trusted with.
+ *   - tenancy.trustedTier = false  → the input does not run in a
+ *                                    hypervisor-tier bundle (tool-bundle
+ *                                    workers are sandboxed per the
+ *                                    slice-grant model).
  *
- * Same-name fallback (rung 2 of emit-compose's resolveTenancy):
- * empty `tenancy.workerdId` + a bundle named like the input → that
- * bundle hosts it. Gateway fallback (rung 3): empty `workerdId` + no
- * same-name → the hypervisor-tier bundle hosts it. Same three rungs
- * the compose-emitter uses, so the lint matches what's actually
- * generated.
+ * Every input is held to it however its host was read: declared, by name,
+ * or shared with another input. None is exempt.
  *
- * `tenancy.sharesWorkerdWith` consistency: each named co-tenant must
- * exist as another `[inputs.*]` entry, and must resolve to the SAME
- * workerdId. Asymmetric: A declaring shares-with-B is enough — B
- * doesn't have to declare it back, but if it does, the resolved
- * workerdIds must agree.
- *
- * Skipped (no-op) when the cluster has no inputs declared (pre-ADR-0030
- * cluster.toml is back-compat by construction).
+ * Skipped (no-op) when the cluster has no inputs declared.
  */
 function checkInvariant6(cluster, violations) {
   const bundles = cluster.bundles ?? [];
   const bundleByName = new Map(bundles.map((b) => [b.name, b]));
-  const gateway = bundles.find((b) => b.tier === "hypervisor");
-  const inputs = cluster.inputs ?? [];
+  const { hosts, problems } = inputHosts(cluster.inputs ?? [], bundles);
+  for (const p of problems) violations.push(`lint-bundle-isolation: ${p}. Inv 6, ADR-0030 §A5.`);
 
-  // Index inputs by name for sharesWorkerdWith cross-checks.
-  const inputByName = new Map(inputs.map((i) => [i.name, i]));
-  const resolvedWorkerdId = new Map(); // input name → resolved workerd_id
-
-  for (const input of inputs) {
-    const t = input.tenancy ?? {};
-    const declared = typeof t.workerdId === "string" ? t.workerdId : "";
-    let workerdId;
-    if (declared !== "") {
-      // Rung 1: explicit declaration. Must resolve.
-      workerdId = declared;
-      if (!bundleByName.has(workerdId)) {
+  for (const input of cluster.inputs ?? []) {
+    const trustedTier = input.tenancy?.trustedTier === true;
+    const host = hosts.get(input.name);
+    if (host === undefined) {
+      if (trustedTier) {
         violations.push(
           `lint-bundle-isolation: input "${input.name}" declares ` +
-          `tenancy.workerdId="${workerdId}" but no bundle of that name ` +
-          `exists in cluster.bundles[] — Inv 6, ADR-0030 §A5.`,
+          `tenancy.trustedTier=true but runs in no bundle of the cluster ` +
+          `(no tenancy.host, and no bundle named "${input.name}"). The tier ` +
+          `is its host's: name a hypervisor-tier host, or remove trustedTier. ` +
+          `Inv 6, ADR-0030 §A5.`,
         );
-        continue;
       }
-    } else if (bundleByName.has(input.name)) {
-      // Rung 2: same-name bundle exists.
-      workerdId = input.name;
-    } else if (gateway) {
-      // Rung 3: back-compat fallback to the gateway / hypervisor-tier
-      // bundle. The compose-emitter does the same fallback; the lint
-      // matches the emitter's behavior.
-      workerdId = gateway.name;
-    } else {
-      violations.push(
-        `lint-bundle-isolation: input "${input.name}" has no resolvable ` +
-        `workerd_id — no explicit tenancy.workerdId, no same-name bundle, ` +
-        `and no hypervisor-tier bundle to fall back on. Declare a ` +
-        `tenancy.workerdId or add a [[bundles]] entry. Inv 6, ADR-0030 §A5.`,
-      );
       continue;
     }
-    resolvedWorkerdId.set(input.name, workerdId);
-
-    // Trusted-tier alignment check.
-    const trustedTier = t.trustedTier === true;
-    const bundle = bundleByName.get(workerdId);
-    if (!bundle) continue; // already flagged above
-    if (trustedTier && bundle.tier !== "hypervisor") {
+    const tier = bundleByName.get(host)?.tier;
+    if (trustedTier && tier !== "hypervisor") {
       violations.push(
         `lint-bundle-isolation: input "${input.name}" declares ` +
-        `tenancy.trustedTier=true but its workerd_id "${workerdId}" ` +
-        `is bundle.tier="${bundle.tier}". Trusted-tier inputs MUST be ` +
-        `hosted on a hypervisor-tier bundle per ADR-0013 / threat-model ` +
-        `§13.7.4. Inv 6, ADR-0030 §A5.`,
+        `tenancy.trustedTier=true but runs in "${host}", whose tier is ` +
+        `"${tier}". Trusted-tier inputs MUST run in a hypervisor-tier ` +
+        `bundle per ADR-0013 / threat-model §13.7.4. Inv 6, ADR-0030 §A5.`,
       );
     }
-    if (!trustedTier && bundle.tier === "hypervisor") {
-      // Non-trusted-tier input lands on hypervisor bundle. RESOLVED-
-      // workerdId-aware check per cloister-93132f (C2) — fires
-      // regardless of how the input resolved (explicit, same-name,
-      // gateway-fallback, sharesWorkerdWith-transitive). Previously
-      // the check fired only on explicit declaration, which allowed
-      // an operator to bypass via sharesWorkerdWith or the rung-3
-      // back-compat gateway fallback.
-      //
-      // To preserve back-compat for pre-ADR-0030 cluster.toml (which
-      // typically has [inputs.llo] etc. that implicitly land on the
-      // gateway), the rung-3 gateway fallback is EXEMPTED — but ONLY
-      // when input.name doesn't suggest a trusted-tier shape and the
-      // operator hasn't declared workerdId/sharesWorkerdWith. That
-      // narrow exemption matches the historical shape (llo composed
-      // into the router with no explicit tenancy) without admitting
-      // the sharesWorkerdWith bypass.
-      const isPureRung3Fallback =
-        declared === "" &&
-        !bundleByName.has(input.name) &&
-        (!Array.isArray(t.sharesWorkerdWith) || t.sharesWorkerdWith.length === 0);
-      if (!isPureRung3Fallback) {
-        violations.push(
-          `lint-bundle-isolation: input "${input.name}" resolves to ` +
-          `workerd_id "${workerdId}" (a hypervisor-tier bundle) but ` +
-          `tenancy.trustedTier is not true. Either flip trustedTier ` +
-          `to acknowledge the trust grant, or move the input to a ` +
-          `cluster-tier bundle. Resolution rung: ${
-            declared !== "" ? "explicit" :
-            bundleByName.has(input.name) ? "same-name" :
-            (Array.isArray(t.sharesWorkerdWith) && t.sharesWorkerdWith.length > 0) ? "sharesWorkerdWith-transitive" :
-            "gateway-fallback"
-          }. Inv 6, ADR-0030 §A5.`,
-        );
-      }
-    }
-  }
-
-  // sharesWorkerdWith cross-checks. Asymmetric — A→B is enforced; B
-  // need not declare A. But if both declare each other, resolved
-  // workerd_ids must agree.
-  for (const input of inputs) {
-    const sharesWith = Array.isArray(input.tenancy?.sharesWorkerdWith)
-      ? input.tenancy.sharesWorkerdWith
-      : [];
-    for (const partner of sharesWith) {
-      const partnerInput = inputByName.get(partner);
-      if (!partnerInput) {
-        violations.push(
-          `lint-bundle-isolation: input "${input.name}" declares ` +
-          `tenancy.sharesWorkerdWith="${partner}" but no input of that ` +
-          `name exists in cluster.inputs[]. Inv 6, ADR-0030 §A5.`,
-        );
-        continue;
-      }
-      const myWid = resolvedWorkerdId.get(input.name);
-      const partnerWid = resolvedWorkerdId.get(partner);
-      if (myWid && partnerWid && myWid !== partnerWid) {
-        violations.push(
-          `lint-bundle-isolation: input "${input.name}" declares ` +
-          `sharesWorkerdWith="${partner}" but their resolved workerd_ids ` +
-          `differ ("${myWid}" vs "${partnerWid}"). Co-tenants must share ` +
-          `a workerd. Inv 6, ADR-0030 §A5.`,
-        );
-      }
+    if (!trustedTier && tier === "hypervisor") {
+      violations.push(
+        `lint-bundle-isolation: input "${input.name}" runs in "${host}" ` +
+        `(a hypervisor-tier bundle) but tenancy.trustedTier is not true. ` +
+        `Either flip trustedTier to acknowledge the trust grant, or move ` +
+        `the input to a cluster-tier bundle. Its host is ${
+          (input.tenancy?.host ?? "") !== "" ? "declared (tenancy.host)" : "the bundle of its name"
+        }. Inv 6, ADR-0030 §A5.`,
+      );
     }
   }
 }
@@ -1014,16 +927,16 @@ function bindingRemedy(cluster, bundleName, binding, target) {
  * Invariant 7 (ADR-0034 / cloister-ce936e): every `TenantDispatchRow`
  * in a `tenantDispatch` route MUST resolve, through an env row of its
  * `binding`'s name bound to a connection, to the bundles the connection
- * targets, and each such bundle must host inputs sharing the same
- * `workerdId` as the row's `name`. This is the tenant-dispatch ↔
- * workerd-alignment invariant — without it, an operator can declare
- * routing to a tenant that has no actual workerd to receive it.
+ * targets, and each such bundle must be the host of an input, under the
+ * row's `name` (tenant name == bundle name == host). This is the
+ * tenant-dispatch ↔ host alignment invariant — without it, an operator can
+ * declare routing to a tenant that has no bundle running its input.
  *
  * Per `docs/reference/tenancy-model.md`. The substrate's two tenancy
  * primitives (`InputSpec.tenancy` per-input + `TenantDispatchRow`
  * per-route) compose via this invariant: the row's `binding` resolves
- * a connection to a bundle; that bundle hosts inputs; those inputs declare a
- * `workerdId` that MUST match the row's `name`.
+ * a connection to a bundle; inputs run in that bundle (`inputHosts`, ADR-0089
+ * §5); and the bundle's name MUST be the row's `name`.
  *
  * A wire's binding was unique across the cluster; an env row's name is
  * unique only within its bundle. So a binding may resolve to more than one
@@ -1048,22 +961,9 @@ function checkInvariant7(cluster, bindings, violations) {
     for (const to of x.to) set.add(to);
     bindingToBundles.set(x.binding, set);
   }
-  // Index: bundle name → set of workerdIds hosted (from inputs declaring
-  // this bundle as their workerdId resolution target). Per ADR-0030 §A5
-  // resolution rules: explicit input.tenancy.workerdId wins; same-name
-  // bundle is fallback rung 2; gateway is rung 3.
-  const gateway = bundles.find((b) => b.tier === "hypervisor");
-  const workerdIdByInput = new Map();
-  for (const inp of inputs) {
-    const t = inp.tenancy ?? {};
-    const declared = typeof t.workerdId === "string" ? t.workerdId : "";
-    let workerdId;
-    if (declared !== "") workerdId = declared;
-    else if (bundles.some((b) => b.name === inp.name)) workerdId = inp.name;
-    else if (gateway) workerdId = gateway.name;
-    else continue;
-    workerdIdByInput.set(inp.name, workerdId);
-  }
+  // The bundles inputs run in, read as the parser reads them (`inputHosts`,
+  // ADR-0089 §5). Inv 6 reports what that reading refuses.
+  const { byHost } = inputHosts(inputs, bundles);
 
   for (const route of tenantDispatchRoutes) {
     const tenants = route.kind.tenantDispatch.tenants ?? [];
@@ -1085,31 +985,19 @@ function checkInvariant7(cluster, bindings, violations) {
       // primitive without requiring a full inputs declaration.
       if (inputs.length === 0) continue;
       for (const targetBundle of targetBundles) {
-      // Find the set of workerdIds that inputs assign to this bundle.
-      // Phase 1 acceptance: if ANY input resolves to targetBundle with
-      // workerdId == row.name, the row aligns. Stricter checks (every
-      // input assigns the same workerdId) are deferred to a future Inv 8
-      // when per-bundle tenancy lands (cloister-cedcf3).
-      const aligned = Array.from(workerdIdByInput.entries()).some(
-        ([inputName, wid]) => {
-          // Input's workerdId resolution lands on this bundle: either
-          // input.name == bundle (rung 2) OR input.tenancy.workerdId
-          // names the bundle (rung 1).
-          if (wid !== targetBundle && inputName !== targetBundle) return false;
-          // And the workerdId matches the row's tenant name.
-          return wid === row.name;
-        },
-      );
-      if (!aligned) {
+        // The row aligns when the bundle it reaches is named for it and an
+        // input runs there. Phase 1: one such input is enough; every input
+        // of the bundle agreeing waits for per-bundle tenancy (cloister-cedcf3).
+        if (targetBundle === row.name && byHost.has(targetBundle)) continue;
+        const via = `tenantDispatch row "${row.name}" routes to bundle "${targetBundle}" (via binding ${JSON.stringify(row.binding)})`;
         violations.push(
-          `lint-bundle-isolation: tenantDispatch row "${row.name}" routes to ` +
-          `bundle "${targetBundle}" (via binding ${JSON.stringify(row.binding)}) ` +
-          `but no input declares tenancy.workerdId="${row.name}" against ` +
-          `that bundle — Inv 7, ADR-0034. Add an [inputs.X].tenancy with ` +
-          `workerdId="${row.name}" OR rename the tenant row to match an ` +
-          `existing input's workerdId.`,
+          targetBundle !== row.name
+            ? `lint-bundle-isolation: ${via}, and a tenant row is named for the bundle it reaches ` +
+              `(inputs in "${targetBundle}": ${(byHost.get(targetBundle) ?? []).join(", ") || "none"}). ` +
+              `Rename the row "${targetBundle}", or bind it to a connection to a bundle named "${row.name}" — Inv 7, ADR-0034.`
+            : `lint-bundle-isolation: ${via}, and no input runs there. A tenant's input runs in its ` +
+              `bundle: set tenancy.host = "${row.name}" on it, or name the input "${row.name}" (ADR-0089 §5) — Inv 7, ADR-0034.`,
         );
-      }
       }
     }
   }
@@ -1556,56 +1444,45 @@ function loadOci(warnings) {
 
 /**
  * Inv 10 (ADR-0038, WARN-level) — an external bundle should have a
- * resolvable container image: a non-empty operator `ext.image`, OR a linked
- * input whose server.json declares a packages[].oci (recorded in
+ * resolvable container image: a non-empty operator `ext.image`, OR the one
+ * image the inputs that run in it declare as packages[].oci (recorded in
  * cluster.lock.toml). Neither → warn. Fail-loud, NOT fail-closed: an
  * operator mid-migration who dropped the hand-set image before the producer
  * ships its oci is legitimate, so this must never block.
  */
 function checkInvariant10(cluster, ociByInput, warnings, ociByBundle = new Map()) {
-  // bundle name → linked input names, using the same three-rung tenancy
-  // resolution as emit-compose. If tenancy has violations, Inv 6 reports
-  // them; Inv 10 remains warn-level and uses the valid partial colocation.
-  const { colocation: inputsByBundle } = resolveTenancy(cluster);
+  // bundle name → the inputs that run in it, read as the parser reads them
+  // (`inputHosts`, ADR-0089 §5). Inv 6 reports what that reading refuses;
+  // Inv 10 stays warn-level and uses the hosts it could read.
+  const { byHost: inputsByBundle } = inputHosts(cluster.inputs ?? [], cluster.bundles ?? []);
   for (const b of cluster.bundles ?? []) {
     if (!("external" in b.kind)) continue;
     const linked = inputsByBundle.get(b.name) ?? [];
 
-    // Colocation means "this bundle ROUTES this input", not "this bundle IS
-    // this input's container" — and the agreement check below is only
-    // meaningful for the second relationship.
+    // The two halves of Inv 10 read different inputs:
     //
-    // The first draft conflated them and produced a false positive on
-    // `cloister-router`: it hand-sets `cloister:0.1.0` (correctly — it is
-    // cloister's own router) and has llo + canonical-hours colocated, so the
-    // check demanded its image be ley-line-open's. That is the same shape as
-    // the line-anchored TOML regex that produced four phantom binding-parity
-    // violations: a relation read one rung too loosely.
+    //   DERIVABILITY (no image set) — the inputs that run in the bundle, by
+    //     their host. A bundle runs one image, so they derive it only when
+    //     their oci packages name one (`linkedImages`): two images derive
+    //     neither, and the warning names both, rather than the first declared
+    //     winning. An input that names no host and has no bundle of its name
+    //     runs outside the cluster, and lends no bundle an image: the gateway
+    //     no longer takes one from the inputs it reaches (ADR-0089 §5,
+    //     amended 2026-12-08).
+    //   AGREEMENT (image set) — ONLY the input of the bundle's own name. An
+    //     input another bundle's host names may run inside that bundle's
+    //     process (a Worker in its workerd), whose image is the host's own.
+    //     The convention mache and rosary follow: a bundle that IS an input's
+    //     container carries that input's NAME.
     //
-    // The discriminator is the repo's own convention, which mache and rosary
-    // both follow: a bundle that IS an input's container carries that input's
-    // NAME. A router does not.
-    //
-    // The two halves of Inv 10 need DIFFERENT relations, and conflating them
-    // broke a passing test ("image-less gateway bundle can derive oci from
-    // fallback-colocated input"):
-    //
-    //   DERIVABILITY (no image set) — ANY linked input with an oci will do.
-    //     An image-less gateway legitimately derives from a fallback-colocated
-    //     input that does not share its name. Narrowing this to same-name made
-    //     a derivable bundle report as un-derivable.
-    //   AGREEMENT (image set) — ONLY the same-name input. Anything looser asks
-    //     a router to claim the image of something it merely routes.
     // A producer's explicit bundle→image declaration outranks BOTH relations
     // below: it is the one statement of the mapping that is not an inference.
     // notme publishes two images and names them per bundle — `notme-identity`
-    // shares no name with input `notme`, so the same-name rung below could
+    // shares no name with input `notme`, so the same-name rule below could
     // never have found it (cloister-370eac).
     const declaredForBundle = ociByBundle.get(b.name);
-    const derivableOci =
-      declaredForBundle?.identifier
-        ? declaredForBundle
-        : linked.map((n) => ociByInput.get(n)).find((o) => o?.identifier);
+    const images = linkedImages(linked, ociByInput);
+    const derivable = Boolean(declaredForBundle?.identifier) || images.size === 1;
     const ownInput = linked.find((n) => n === b.name);
     const ownOci = declaredForBundle?.identifier
       ? declaredForBundle
@@ -1656,11 +1533,15 @@ function checkInvariant10(cluster, ociByInput, warnings, ociByBundle = new Map()
       continue;
     }
 
-    if (!derivableOci) {
+    if (!derivable) {
       warnings.push(
-        `bundle "${b.name}" (external) has no image — no operator ext.image and no ` +
-        `packages[].oci from a linked input (${linked.join(", ") || "none"}). Set image in ` +
-        `cluster.toml or add an oci package to the input's server.json (Inv 10, ADR-0038).`,
+        images.size > 1
+          ? `bundle "${b.name}" (external) has no image — no operator ext.image, and the inputs ` +
+            `that run in it name ${images.size} images (${[...images].map(([ref, names]) => `${names.join(", ")}: ${ref}`).join("; ")}). ` +
+            `A bundle runs one image: set image in cluster.toml (Inv 10, ADR-0038, ADR-0089 §5).`
+          : `bundle "${b.name}" (external) has no image — no operator ext.image and no ` +
+            `packages[].oci from an input that runs in it (${linked.join(", ") || "none"}). Set image in ` +
+            `cluster.toml or add an oci package to the input's server.json (Inv 10, ADR-0038).`,
       );
     }
   }
@@ -1787,7 +1668,7 @@ function checkInvariant11(cluster, violations) {
  * Object — but until this rail, nothing checked that a binding naming a DO
  * class actually had that class declared anywhere. Grep for `durableObject`
  * in this file used to return nothing; the chain `tenantDispatch
- * row.binding → connection → bundle ← input.workerdId` (Inv 6-9) was enforced,
+ * row.binding → connection → bundle ← input.tenancy.host` (Inv 6-9) was enforced,
  * but the parallel chain `bundle DO binding → durableObjectNamespaces
  * entry` was not. A binding whose class isn't declared resolves at
  * config-eval time (capnp doesn't cross-check this) but fails — or
@@ -2164,7 +2045,7 @@ console.log(`  ${heldToNoNetwork} cluster-tier Worker(s) held to the no-network 
 console.log(`  ${flagsByDate.size} compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1`);
 console.log(`  ${clusterBindingsRead} binding(s) of cluster-tier Worker(s), each of a kind an invariant reads, for Inv 17`);
 const inputCount = (cluster.inputs ?? []).length;
-console.log(`  ${inputCount} input(s) walked for tenancy resolution`);
+console.log(`  ${inputCount} input(s) whose host was read (inputHosts), for Inv 6, 7 and 10`);
 const tenantDispatchCount = (cluster.routes ?? []).filter((r) => r.kind?.tenantDispatch).length;
 console.log(`  ${tenantDispatchCount} tenantDispatch route(s) walked for Inv 7`);
 const perTenantCount = (cluster.bundles ?? []).filter((b) => b.perTenant === true).length;

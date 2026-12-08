@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// cli/lib/cluster/hosts.mjs — the host link (ADR-0089 §2 to §4).
+// cli/lib/cluster/hosts.mjs — the host link (ADR-0089 §2 to §5).
 //
 // A bundle whose image runs workerd is a host: an external bundle that names
 // its own Worker in `workerdServiceName`. A bundle of kind `workerd` is a
@@ -8,6 +8,10 @@
 // `[bundles.workerd] host`. That is the one place "inside" is written, and
 // `hostOf` is the one function that reads it. Two bundles are in one workerd
 // when they have the same host, never because each names a Worker.
+//
+// An input's host is written the same way (§5): `[inputs.X.tenancy] host`
+// names the bundle the input runs in, and `inputHosts` is the one function
+// that reads it.
 
 import { declaredDimensions } from "./confinement.mjs";
 
@@ -341,4 +345,75 @@ export function assertHosts(bundles) {
     }
     claimed.set(key, b.name);
   }
+}
+
+const list = (v) => (Array.isArray(v) ? v : []);
+
+/**
+ * The bundle each input runs in (ADR-0089 §5, amended 2026-12-08): the
+ * bundle its `tenancy.host` names, or else the bundle that has the input's
+ * own name. An input with neither runs outside the cluster, reached by a
+ * connection or a URL, and has no host in it. Nothing is read from a
+ * bundle's tier or from the order bundles are declared in.
+ *
+ * The one reading of an input's host, for the parser, the compose emitter
+ * and lint Inv 6, 7 and 10. `problems` says, by input and key, what a
+ * declaration cannot mean: a key §5 retired, a host that is no bundle, and
+ * inputs that say they share a host and do not run in one.
+ *
+ * @param {Array<object>} inputs validated inputs (the zod shape)
+ * @param {Array<object>} bundles validated bundles
+ * @returns {{hosts: Map<string, string>, byHost: Map<string, string[]>, problems: string[]}}
+ *   `hosts` maps each input that runs in a bundle of the cluster to that
+ *   bundle, and `byHost` each such bundle to its inputs, in declared order
+ */
+export function inputHosts(inputs, bundles) {
+  const declaredBundles = new Set(bundles.map((b) => b.name));
+  const names = new Set(inputs.map((i) => i.name));
+  const hosts = new Map();
+  const unread = new Set();
+  const problems = [];
+  const at = (input) => `[inputs.${input.name}.tenancy]`;
+  for (const input of inputs) {
+    const t = input.tenancy ?? {};
+    const retired = text(t.workerdId);
+    if (retired !== "") {
+      problems.push(`${at(input)} sets workerdId, which is retired: it named the bundle the input runs in, and that bundle need not run workerd. Write host = ${JSON.stringify(retired)} (ADR-0089 §5)`);
+    }
+    if (list(t.sharesWorkerdWith).length > 0) {
+      problems.push(`${at(input)} sets sharesWorkerdWith, which is retired. Write sharesHostWith = ${JSON.stringify(list(t.sharesWorkerdWith))} (ADR-0089 §5)`);
+    }
+    const declared = text(t.host);
+    if (declared === "") {
+      if (declaredBundles.has(input.name)) hosts.set(input.name, input.name);
+    } else if (declaredBundles.has(declared)) {
+      hosts.set(input.name, declared);
+    } else {
+      unread.add(input.name);
+      problems.push(
+        `${at(input)} host = ${JSON.stringify(declared)}, which is not a declared bundle (declared: ${[...declaredBundles].join(", ") || "none"}). ` +
+          `Name the bundle the input runs in, or remove host when it runs outside the cluster (ADR-0089 §5)`,
+      );
+    }
+  }
+  const runsIn = (name) => (hosts.has(name) ? `runs in "${hosts.get(name)}"` : "runs in no bundle of the cluster");
+  for (const input of inputs) {
+    for (const partner of list(input.tenancy?.sharesHostWith)) {
+      if (partner === input.name) {
+        problems.push(`${at(input)} sharesHostWith names the input itself (ADR-0089 §5)`);
+      } else if (!names.has(partner)) {
+        problems.push(`${at(input)} sharesHostWith names "${partner}", which is not an input (declared: ${[...names].join(", ")}) (ADR-0089 §5)`);
+      } else if (unread.has(input.name) || unread.has(partner)) {
+        continue; // its host is refused above, by name
+      } else if (!hosts.has(input.name) || hosts.get(input.name) !== hosts.get(partner)) {
+        problems.push(
+          `${at(input)} sharesHostWith names "${partner}", but "${input.name}" ${runsIn(input.name)} and "${partner}" ${runsIn(partner)}. ` +
+            `Inputs that share a host run in one bundle: give both the same host (ADR-0089 §5)`,
+        );
+      }
+    }
+  }
+  const byHost = new Map();
+  for (const [input, host] of hosts) byHost.set(host, [...(byHost.get(host) ?? []), input]);
+  return { hosts, byHost, problems };
 }

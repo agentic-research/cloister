@@ -7,6 +7,7 @@ tracking-bead: cloister-ca2582
 relates_to:
   - 0013-slice-grant-enforcement.md
   - 0030-multi-workerd-tenant-isolation.md
+  - 0038-derive-bundle-image-from-packages.md
   - 0070-placements-and-channel-strength.md
   - 0075-one-graph.md
   - 0080-the-host-runs-the-platform-every-bundle-is-a-guest.md
@@ -25,8 +26,9 @@ where it belongs.
 It amends [ADR-0070](0070-placements-and-channel-strength.md) §2 to §4,
 [ADR-0075](0075-one-graph.md) §4 and §14,
 [ADR-0081](0081-cloister-is-a-core-drivers-and-features.md) §1 and
-[ADR-0030](0030-multi-workerd-tenant-isolation.md) §A5. The table at the end
-says what is built.
+[ADR-0030](0030-multi-workerd-tenant-isolation.md) §A5. §5's amendment of
+2026-12-08 amends [ADR-0038](0038-derive-bundle-image-from-packages.md)'s link
+from a bundle to its inputs. The table at the end says what is built.
 
 ## Context
 
@@ -365,6 +367,57 @@ A host means one thing in both places: the bundle something runs inside. A
 Worker's host runs workerd. An input's host is the bundle that serves it,
 whatever that bundle runs.
 
+#### Amended 2026-12-08: one reading of an input's host, and no inference
+
+Building §5 found an input's host read in four places: the compose
+emitter's `resolveTenancy`, which Inv 10 imported, and two copies in
+`lint:bundle-isolation`, in Inv 6 and Inv 7. Each read three rungs: the
+declared `workerdId`, else the bundle of the input's name, else the first
+hypervisor-tier bundle declared. The third rung assumed the gateway, the
+inference §3 retired for Workers, and it read the order bundles are
+declared in. The root `cluster.toml` declares three hypervisor-tier
+bundles; declaring `notme-identity` above `cloister-router` would have
+moved three inputs into it. It also placed inputs where they do not run.
+`llo` and `canonical-hours` are reached by URL, and `notme`'s images run in
+`notme-identity` and `notme-proxy`, which the lock states per bundle. The
+third rung put all three in the gateway, as inputs without a trusted tier
+in a hypervisor-tier bundle, and Inv 6 exempted exactly that case from the
+rule it broke.
+
+Decided:
+
+- One function reads an input's host: `inputHosts`, in
+  `cli/lib/cluster/hosts.mjs`, for the parser, the compose emitter and
+  Inv 6, 7 and 10. An input runs in the bundle its `tenancy.host` names,
+  or else in the bundle of its own name. An input with neither runs
+  outside the cluster, reached by a connection or a URL, and has no host
+  in it. Nothing is read from a bundle's tier or from the order bundles
+  are declared in.
+- The parser refuses a `host` that is no declared bundle, and a retired key
+  with a value, naming the key to write. It refuses `sharesHostWith` that
+  names the input itself, a name that is no input, or an input that runs
+  in another bundle. `sharesHostWith` places no input: it is a claim about
+  the hosts the inputs declare, held to them.
+- Inv 6 has no exemption. Its tier rule reads every input that runs in a
+  bundle, however the host was read, and it refuses
+  `trustedTier = true` on an input that runs in no bundle: the tier is
+  its host's.
+- Inv 7 aligns a tenant row when the bundle it reaches has the row's name
+  and an input runs there. Its message says which of the two failed.
+- A bundle with no image of its own derives one from the inputs that run
+  in it only when they name one image (`linkedImages`,
+  `cli/lib/oci-artifact.mjs`). Two images derive neither, and Inv 10 and
+  the compose emitter name both. Before, the first input declared won.
+  This amends [ADR-0038](0038-derive-bundle-image-from-packages.md)'s link
+  from a bundle to its inputs.
+
+What it changes in the committed clusters: `cloister-router`'s compose
+service no longer carries a label naming `llo`, `notme` and
+`canonical-hours`, in the root and `recipes/rosary-dev` clusters, and the
+header line of each compose file says how inputs are read. Nothing read
+that label. No image changes, because the gateway sets its own. No
+committed `cluster.toml` writes a `tenancy` table, so none is rewritten.
+
 ### 6. The workerd driver runs inside another driver's node
 
 ADR-0081 §1 says drivers "come one per placement" and lists workerd first.
@@ -382,6 +435,7 @@ or refuse it by name.
 | bundle `kind = "workerd"`, host assumed | kept, with `host` required (§3) |
 | `workerdServiceName`, presence read as "inside the gateway" | the Worker's name in its host's config, and nothing more (§2) |
 | `tenancy.workerdId`, `tenancy.sharesWorkerdWith` | `tenancy.host`, `tenancy.sharesHostWith` (§5) |
+| an input with no host and no bundle of its name, placed in the first hypervisor-tier bundle declared | runs outside the cluster (§5, amended 2026-12-08) |
 | `[bundles.workerd] entryPoint` | retired: the host's config declares the code (§3) |
 
 ## Rails
@@ -463,7 +517,7 @@ Not decided here:
 | §4 a cluster-tier Worker inside a host has no way out but its bindings | built: the emitter writes the no-network Worker into every config, and Inv 1 holds a cluster-tier Worker to it and to setting no compatibility flag ([ADR-0013](0013-slice-grant-enforcement.md), 2026-12-06 amendment). `gen/test/emit-workerd-config.test.mjs` takes one declaration of a host and a cluster-tier Worker inside it: the rail accepts it, the build writes its config, and the pinned workerd runs it. The host's binding reaches the Worker, and the Worker's `fetch()` and `connect()` reach nothing. Its compatibility date is read by the flags workerd turns on at it, and admitted when each has been read (the same ADR's second amendment of that date). That amendment found that a binding to a hosted Worker reaches every method of its entrypoint, which no declaration narrows |
 | §4 strength of an edge between two hosts, with a hosted Worker at one end | built, as §4's amendment of 2026-12-08 says: the edge is its hosts', and `leavingHostHold` makes it `none` where the host's process is not shown to carry it for the declaring Worker alone, for the graph and for the parser's `minStrength` check. The same reading holds the host's own edges. A connection from outside still targets the host |
 | Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | built. `gen/test/emit-workerd-config.test.mjs` writes a host's config and its compose file from one declaration and requires what the graph says of both edges to be in them. `cli/test/cluster/graph.test.mjs` requires, on every rendered compose file, that a host runs the command it declares followed by one address per connection, where the graph says that edge is carried |
-| §5 `tenancy.host`, `tenancy.sharesHostWith` | not built |
+| §5 `tenancy.host`, `tenancy.sharesHostWith` | built, as §5's amendment of 2026-12-08 says: `inputHosts` (`cli/lib/cluster/hosts.mjs`) is the one reading, for the parser, the compose emitter and `lint:bundle-isolation` Inv 6, 7 and 10. `cli/test/cluster/hosts.test.mjs` holds each refusal by name, and `lint/test/bundle-isolation.test.mjs` the rail's |
 | §6 the notes in ADR-0070, ADR-0075, ADR-0081, ADR-0030 and `CLAUDE.md` | written with this ADR |
 
 What the built parts do not reach yet:

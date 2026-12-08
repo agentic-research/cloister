@@ -35,6 +35,7 @@ import {
   hostNameOf,
   hostOf,
   hostStartProblem,
+  inputHosts,
   insideHost,
   insideHostHold,
   isHosted,
@@ -1126,4 +1127,100 @@ test("an edge out of a host whose command line is not read is none: --debug-port
   assert.ok(edge.why.endsWith(`. ${UNREAD_OUT}`), edge.why);
   // compose's own edges are held when the file is lowered; this one is a fact of the declaration, so it is refused when it is read.
   await assert.rejects(declare("capability"), literal(`minStrength "capability" is not met — the edge's strength is "none": ${UNREAD_OUT}`));
+});
+
+// ── §5: where an input runs ──────────────────────────────────────────────
+//
+// An input runs in the bundle its `tenancy.host` names, or else in the
+// bundle of its own name; with neither, outside the cluster. One function
+// reads it (`inputHosts`), for the parser, compose and lint Inv 6, 7 and 10.
+
+/** An `[inputs.<name>]` table, with `tenancy` keys when given. */
+function input(name, tenancy = "") {
+  return `
+[inputs.${name}]
+ref = "github://example/${name}/server.json@0000000000000000000000000000000000000000"
+version = "0.1.0"
+${tenancy === "" ? "" : `
+[inputs.${name}.tenancy]
+${tenancy}
+`}`;
+}
+
+test("an input runs in the bundle its host names, or the bundle of its name, and otherwise outside the cluster (ADR-0089 §5)", async () => {
+  const cluster = await parse(host(), api(), input("api"), input("named", 'host = "edge"'), input("elsewhere"));
+  const { hosts, byHost, problems } = inputHosts(cluster.inputs, cluster.bundles);
+  assert.deepEqual(problems, []);
+  assert.deepEqual([...hosts], [["api", "api"], ["named", "edge"]]);
+  assert.deepEqual([...byHost], [["api", ["api"]], ["edge", ["named"]]]);
+  // A declared host wins over the bundle of the input's name.
+  const moved = await parse(host(), api(), input("api", 'host = "edge"'));
+  assert.deepEqual([...inputHosts(moved.inputs, moved.bundles).hosts], [["api", "edge"]]);
+});
+
+test("an input that names no host is not placed on a hypervisor-tier bundle, whichever is declared first (ADR-0089 §5, amended 2026-12-08)", async () => {
+  // The four readers each fell back to the first hypervisor-tier bundle, so
+  // the input's host turned on the order of [[bundles]] tables.
+  const gateway = host({ tier: "hypervisor", extra: RATIONALE });
+  const other = host({ name: "edge-b", tier: "hypervisor", extra: RATIONALE });
+  for (const order of [[gateway, other], [other, gateway]]) {
+    const cluster = await parse(...order, input("elsewhere"));
+    const { hosts, problems } = inputHosts(cluster.inputs, cluster.bundles);
+    assert.deepEqual(problems, []);
+    assert.deepEqual([...hosts], []);
+  }
+});
+
+test("inputs that share a host run in one bundle, and sharesHostWith is read as written", async () => {
+  const cluster = await parse(host(), input("a", 'host = "edge"\nsharesHostWith = ["b"]'), input("b", 'host = "edge"'));
+  assert.deepEqual(inputHosts(cluster.inputs, cluster.bundles).problems, []);
+  assert.deepEqual(cluster.inputs.map((i) => [i.name, i.tenancy.host, i.tenancy.sharesHostWith]), [["a", "edge", ["b"]], ["b", "edge", []]]);
+});
+
+const INPUT_REFUSALS = [
+  [
+    "the retired workerdId",
+    () => parse(host(), input("a", 'workerdId = "edge"')),
+    '[inputs.a.tenancy] sets workerdId, which is retired: it named the bundle the input runs in, and that bundle need not run workerd. Write host = "edge" (ADR-0089 §5)',
+  ],
+  [
+    "the retired sharesWorkerdWith",
+    () => parse(host(), input("a", 'host = "edge"\nsharesWorkerdWith = ["b"]'), input("b", 'host = "edge"')),
+    '[inputs.a.tenancy] sets sharesWorkerdWith, which is retired. Write sharesHostWith = ["b"] (ADR-0089 §5)',
+  ],
+  [
+    "a host that is no bundle",
+    () => parse(host(), input("a", 'host = "edg"')),
+    '[inputs.a.tenancy] host = "edg", which is not a declared bundle (declared: edge). Name the bundle the input runs in, or remove host when it runs outside the cluster (ADR-0089 §5)',
+  ],
+  [
+    "itself as a co-tenant",
+    () => parse(host(), input("a", 'host = "edge"\nsharesHostWith = ["a"]')),
+    "[inputs.a.tenancy] sharesHostWith names the input itself (ADR-0089 §5)",
+  ],
+  [
+    "a co-tenant that is no input",
+    () => parse(host(), input("a", 'host = "edge"\nsharesHostWith = ["c"]')),
+    '[inputs.a.tenancy] sharesHostWith names "c", which is not an input (declared: a) (ADR-0089 §5)',
+  ],
+  [
+    "a co-tenant that runs in another bundle",
+    () => parse(host(), api(), input("a", 'host = "edge"\nsharesHostWith = ["api"]'), input("api")),
+    '[inputs.a.tenancy] sharesHostWith names "api", but "a" runs in "edge" and "api" runs in "api". Inputs that share a host run in one bundle: give both the same host (ADR-0089 §5)',
+  ],
+  [
+    "a co-tenant when it runs in no bundle",
+    () => parse(host(), input("a", 'sharesHostWith = ["b"]'), input("b", 'host = "edge"')),
+    '[inputs.a.tenancy] sharesHostWith names "b", but "a" runs in no bundle of the cluster and "b" runs in "edge". Inputs that share a host run in one bundle: give both the same host (ADR-0089 §5)',
+  ],
+];
+
+for (const [what, run, message] of INPUT_REFUSALS) {
+  test(`an input that declares ${what} is refused by name (ADR-0089 §5)`, async () => {
+    await assert.rejects(run(), literal(message));
+  });
+}
+
+test("a tenancy key the schema does not define is refused, not dropped", async () => {
+  await assert.rejects(parse(host(), input("a", 'hots = "edge"')), /cluster\.toml declares .*hots.*which the cluster\.toml schema does not define/);
 });

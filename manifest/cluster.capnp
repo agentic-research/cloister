@@ -937,51 +937,63 @@ struct Connection {
 
 # ── TenancySpec (ADR-0030 §A5 / cloister-0e3004) ─────────────────────────
 #
-# Composable tenancy declaration for an InputSpec. Operator-set fields
-# override the input's server.json `_meta.art.cloister/v1.tenancy`
-# defaults; empty fields inherit those defaults.
+# Composable tenancy declaration for an InputSpec. ADR-0030 §A5 describes
+# a server.json `_meta.art.cloister/v1.tenancy` block whose values an empty
+# field would inherit. Nothing reads that block yet, so an empty field is
+# empty.
 #
-# Per ADR-0030's hybrid model: not every input gets its own workerd.
-# Operators declare per-input which workerd hosts it, and the resolver
-# composes those declarations into the workerd-config emitter.
+# Per ADR-0030's hybrid model: not every input gets its own process.
+# An input runs in the bundle `host` names, or else in the bundle of its
+# own name; an input with neither runs outside the cluster
+# (ADR-0089 §5, amended 2026-12-08).
 
-struct TenancySpec {
+struct TenancySpec $Traits.doc("Where an input runs in the cluster, and with which inputs.") {
   # Tenancy mode under ADR-0030's composition model:
   #
-  #   "co-located"  — input shares a workerd process with sibling
-  #                   inputs declaring the same workerdId. OSS-launch
-  #                   default; matches today's single-workerd shape.
+  #   "co-located"  — input shares a process with sibling inputs
+  #                   that run in the same host. OSS-launch default;
+  #                   matches today's single-workerd shape.
   #   "external"    — input runs in its own process / container,
   #                   reached over an inter-process wire (UDS /
   #                   loopback HTTP / CF tunnel). Current behavior
   #                   for Go-native / non-V8 inputs (e.g. mache).
   #   "per-tenant"  — input gets its own workerd process per declared
   #                   tenant; strongest isolation under ADR-0030 §D1.
-  #   ""            — empty defaults to the input's server.json
-  #                   `_meta.art.cloister/v1.tenancy.default_mode`
-  #                   (or "co-located" if absent). Validated at
-  #                   resolve time, not compile time.
+  #   ""            — none declared. ADR-0030 §A5 would take it from
+  #                   the input's server.json
+  #                   `_meta.art.cloister/v1.tenancy.default_mode`.
+  #
+  # Nothing reads mode yet: it round-trips through cluster.toml, and where
+  # an input runs is `host`.
   mode @0 :Text;
 
-  # Workerd process name. When mode = "co-located", multiple inputs
-  # sharing this value collapse into one workerd in the emitted
-  # compose YAML. Empty string = emitter assigns a default based on
-  # the input's `name`.
-  workerdId @1 :Text;
+  # Retired (ADR-0089 §5): it named the bundle the input runs in, and that
+  # bundle need not run workerd. The ordinal is kept (ADR-0004); the parser
+  # refuses a value and says to write `host`.
+  workerdId @1 :Text $Traits.doc("Retired: a value is refused. Write host.");
 
   # Trusted-tier hint. True = input may carry hypervisor-layer
-  # bindings (e.g. notme, TrustStore) and co-locate with the cloister-
-  # router workerd. False = tool-bundle Worker subject to ADR-0013
-  # substrate-property lint (cloister-ac30e7).
+  # bindings (e.g. notme, TrustStore), and runs in a hypervisor-tier
+  # host. False = tool-bundle Worker subject to ADR-0013
+  # substrate-property lint (cloister-ac30e7). The tier is its host's,
+  # so lint Inv 6 refuses true on an input that runs in no bundle.
   #
   # Empty cluster.toml override OR explicit false = NOT trusted tier.
   # The substrate fails closed: only explicit true grants the tier.
   trustedTier @2 :Bool;
 
-  # Explicit co-tenancy edges. Non-empty list asserts these inputs
-  # are deployed in the same workerd as this one (resolver enforces).
-  # Empty = no explicit co-tenancy constraint beyond `workerdId`.
-  sharesWorkerdWith @3 :List(Text);
+  # Retired (ADR-0089 §5), as `workerdId` is: write `sharesHostWith`.
+  sharesWorkerdWith @3 :List(Text) $Traits.doc("Retired: a value is refused. Write sharesHostWith.");
+
+  # The bundle this input runs in (ADR-0089 §5). Empty means the bundle of
+  # the input's own name, when one is declared, and otherwise none: the
+  # input runs outside the cluster and is reached by a connection or a URL.
+  # Nothing is read from a bundle's tier or declaration order.
+  host @4 :Text $Traits.doc("The bundle this input runs in. Empty: the bundle of the input's name, if one is declared; otherwise the input runs outside the cluster.");
+
+  # Explicit co-tenancy edges. A non-empty list asserts these inputs run
+  # in the same bundle as this one; the parser refuses it when they do not.
+  sharesHostWith @5 :List(Text) $Traits.doc("Inputs that run in the same bundle as this one. Each must be an input whose host is this input's host.");
 }
 
 # ── EdgeSpec (ADR-0030 §A2 + §A4 / cloister-0e3004) ──────────────────────
@@ -992,8 +1004,8 @@ struct TenancySpec {
 # transport-agnostic — see ADR-0030 §A4 "raptorq is out of scope").
 
 struct EdgeSpec {
-  # Source tenant. References either a TenancySpec.workerdId or the
-  # name of an InputSpec whose resolved tenancy.workerdId matches.
+  # Source tenant. References either a TenancySpec.host or the
+  # name of an InputSpec whose host matches.
   from @0 :Text;
 
   # Destination tenant. Same resolution rules as `from`.

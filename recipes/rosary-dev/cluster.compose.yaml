@@ -3,7 +3,7 @@
 #
 # Cluster: art-default v0.1.0
 # 4 bundle(s), 3 connection(s) for env "compose"
-# 1 input(s); tenancy resolved per ADR-0030 §A5
+# 1 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)
 #
 # No bundle declares a placement, so every external bundle is run here.
 # Once one does, only bundles placed "compose" for env "compose" are.
@@ -27,7 +27,6 @@ services:
       - "cloister.bundle=cloister-router"
       - "cloister.tier=hypervisor"
       - "cloister.description=cloister:0.1.0 — Gateway + Durable Object state (BeadStore, TrustStore, BlobStore)"
-      - "cloister.colocated-inputs=llo"
     command:
       - "serve"
       - "--experimental"

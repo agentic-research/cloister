@@ -1108,7 +1108,7 @@ test("inputs: zod strict-mode ACCEPTS urlBinding + serviceBinding (P5 follow-up 
       urlBinding: "LLO_MCP_URL", serviceBinding: "LSP_MCP",
       // Retired ordinal, name-only change (cloister-553c39 / ADR-0004).
       requiresSessionRetired: false,
-      tenancy: { mode: "", workerdId: "", trustedTier: false, sharesWorkerdWith: [] },
+      tenancy: { mode: "", workerdId: "", trustedTier: false, sharesWorkerdWith: [], host: "", sharesHostWith: [] },
       // ADR-0051. This fixture hand-builds a CURRENT-shape cluster object and
       // feeds it straight to zod, so it carries every field the schema has.
       // Backward compatibility for OLD documents lives one layer up, in
@@ -1144,10 +1144,10 @@ version = "0.0.1"
 [[bundles]]
 name                = "router"
 description         = "self-loop"
-tier                = "cluster"
+tier                = "hypervisor"
 holdsCredential     = []
 workerdServiceName  = ""
-hypervisorRationale = ""
+hypervisorRationale = "fixture: a host that inputs run in"
 kind                = "external"
   [bundles.external]
   image     = "router:0.1"
@@ -1163,10 +1163,17 @@ doStoragePath = "/data/do"
 ref     = "github://agentic-research/notme"
 version = "^0.1"
   [inputs.notme.tenancy]
-  mode              = "co-located"
-  workerdId         = "cloister-router"
-  trustedTier       = true
-  sharesWorkerdWith = ["router"]
+  mode           = "co-located"
+  host           = "router"
+  trustedTier    = true
+  sharesHostWith = ["signet"]
+
+[inputs.signet]
+ref     = "github://agentic-research/signet"
+version = "^0.1"
+  [inputs.signet.tenancy]
+  host        = "router"
+  trustedTier = true
 
 [inputs.mache]
 ref     = "github://agentic-research/mache"
@@ -1178,15 +1185,18 @@ version = "^0.8"
   // notme tenancy: full populate
   const notme = parsed.inputs.find((i) => i.name === "notme");
   assert.equal(notme.tenancy.mode, "co-located");
-  assert.equal(notme.tenancy.workerdId, "cloister-router");
+  assert.equal(notme.tenancy.host, "router");
   assert.equal(notme.tenancy.trustedTier, true);
-  assert.deepEqual(notme.tenancy.sharesWorkerdWith, ["router"]);
+  assert.deepEqual(notme.tenancy.sharesHostWith, ["signet"]);
   // mache tenancy: partial — mode set, others default
   const mache = parsed.inputs.find((i) => i.name === "mache");
   assert.equal(mache.tenancy.mode, "external");
-  assert.equal(mache.tenancy.workerdId, "");
+  assert.equal(mache.tenancy.host, "");
   assert.equal(mache.tenancy.trustedTier, false);
-  assert.deepEqual(mache.tenancy.sharesWorkerdWith, []);
+  assert.deepEqual(mache.tenancy.sharesHostWith, []);
+  // The retired keys parse to their empty defaults and are written by no one.
+  assert.equal(notme.tenancy.workerdId, "");
+  assert.deepEqual(notme.tenancy.sharesWorkerdWith, []);
   // Roundtrip preserves the populated tenancy declarations.
   const t1 = clusterToToml(parsed);
   const reparsed = await parseTomlToCluster(t1);
@@ -1234,6 +1244,8 @@ version = "^0.1"
     workerdId: "",
     trustedTier: false,
     sharesWorkerdWith: [],
+    host: "",
+    sharesHostWith: [],
   });
 });
 

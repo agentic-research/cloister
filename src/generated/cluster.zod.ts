@@ -536,12 +536,19 @@ export interface BundleLimits {
   memory: string;
 }
 
+/** Where an input runs in the cluster, and with which inputs. */
 export const TenancySpecSchema: z.ZodType<TenancySpec> = z.lazy(() =>
   z.object({
     mode: z.string().default(""),
+    /** Retired: a value is refused. Write host. */
     workerdId: z.string().default(""),
     trustedTier: z.boolean().default(false),
+    /** Retired: a value is refused. Write sharesHostWith. */
     sharesWorkerdWith: z.array(z.string()).readonly().default([]),
+    /** The bundle this input runs in. Empty: the bundle of the input's name, if one is declared; otherwise the input runs outside the cluster. */
+    host: z.string().default(""),
+    /** Inputs that run in the same bundle as this one. Each must be an input whose host is this input's host. */
+    sharesHostWith: z.array(z.string()).readonly().default([]),
   }).strict());
 
 export interface TenancySpec {
@@ -549,6 +556,8 @@ export interface TenancySpec {
   workerdId: string;
   trustedTier: boolean;
   sharesWorkerdWith: readonly string[];
+  host: string;
+  sharesHostWith: readonly string[];
 }
 
 export const ConnectionSchema: z.ZodType<Connection> = z.lazy(() =>

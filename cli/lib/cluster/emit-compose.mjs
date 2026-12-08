@@ -7,17 +7,14 @@
  * Pipeline:
  *   src/generated/cluster.ts → this script → cluster.compose.yaml
  *
- * Tenancy resolution (ADR-0030 §A5):
- *   - Each `cluster.inputs[]` carries a `tenancy` declaration.
- *   - `tenancy.workerdId` MUST resolve to a `cluster.bundles[].name`
- *     (else the emitter fails — operator must declare the bundle that
- *     hosts this input).
- *   - Empty `workerdId` defaults to the bundle whose name matches the
- *     input's `name` (single-tenant convention).
- *   - Empty `workerdId` with no same-name bundle falls back to the first
- *     hypervisor/gateway bundle (back-compat all-in-one convention).
- *   - The emitter annotates each compose service with the co-located
- *     input names via `cloister.colocated-inputs` labels.
+ * Where inputs run (ADR-0030 §A5, ADR-0089 §5):
+ *   - An input runs in the bundle its `tenancy.host` names, or else in
+ *     the bundle of its own name; with neither, it runs outside the
+ *     cluster. `inputHosts` (hosts.mjs) is the one reading, and refuses
+ *     a host that is no bundle.
+ *   - The emitter labels each compose service with the inputs that run in
+ *     it (`cloister.colocated-inputs`), and derives an image-less
+ *     bundle's image from them (ADR-0038).
  *   - Multi-instantiation (one workerd per declared tenant under
  *     `mode = "per-tenant"`) is deferred to vault-1 (cloister-0ffb3f)
  *     which lands the first concrete per-tenant Worker.
@@ -39,11 +36,11 @@ import { parse as parseToml } from "smol-toml";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { tsImport } from "tsx/esm/api";
-import { ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
+import { linkedImages, ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
 import { STRENGTHS, envSource, startOf, tenantInstances } from "./connections.mjs";
-import { hostNameOf, placedEnvRows } from "./hosts.mjs";
+import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostFlags } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
@@ -53,82 +50,6 @@ import { startedAsScript } from "../started-as-script.mjs";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const REPO = resolve(__dirname, "../../..");
-
-// ── Tenancy resolution ───────────────────────────────────────────────────
-
-/**
- * Resolve every input's tenancy.workerdId to a bundle name. Three
- * fallback rungs:
- *
- *   1. Explicit `tenancy.workerdId` set → that bundle hosts it.
- *      Violation if the named bundle doesn't exist.
- *   2. Empty `tenancy.workerdId` + a bundle exists with the SAME NAME
- *      as the input → that bundle hosts it (the "external" convention:
- *      `[inputs.mache]` matches the `[[bundles]] name="mache"` entry).
- *   3. Empty `tenancy.workerdId` + no same-name bundle → fall back to
- *      the gateway / hypervisor-tier bundle. This is the back-compat
- *      "all in one" path per ADR-0030 §"NOT a forced-multi-workerd
- *      substrate" — pre-ADR-0030 cluster.toml has inputs that compose
- *      into the router workerd implicitly, and that remains valid.
- *
- * If rung 3 finds NO hypervisor-tier bundle either, the operator's
- * cluster is genuinely incomplete — surface as a violation.
- *
- * Returns a `{workerdId → [inputName, ...]}` map for co-location labels,
- * plus a list of violations (operator errors).
- *
- * Exported for tests.
- */
-export function resolveTenancy(cluster) {
-  const bundles = cluster.bundles ?? [];
-  const bundleNames = new Set(bundles.map((b) => b.name));
-  // Identify the gateway bundle for rung-3 back-compat fallback. The
-  // hypervisor-tier bundle is the conventional gateway/router host;
-  // there's typically only one per deployment. If multiple exist, pick
-  // the first declared (operators can override via explicit workerdId).
-  const gateway = bundles.find((b) => b.tier === "hypervisor");
-  const gatewayName = gateway?.name ?? null;
-
-  const violations = [];
-  const colocation = new Map(); // workerdId → [inputName, ...]
-
-  for (const input of cluster.inputs ?? []) {
-    const declaredWorkerdId = input.tenancy?.workerdId ?? "";
-    let workerdId;
-    if (declaredWorkerdId !== "") {
-      // Rung 1: explicit declaration.
-      workerdId = declaredWorkerdId;
-      if (!bundleNames.has(workerdId)) {
-        violations.push({
-          input: input.name,
-          declaredWorkerdId,
-          resolvedWorkerdId: workerdId,
-          problem: `tenancy.workerdId "${workerdId}" does not match any bundle name — operator must declare the bundle that hosts this input`,
-        });
-        continue;
-      }
-    } else if (bundleNames.has(input.name)) {
-      // Rung 2: same-name bundle exists.
-      workerdId = input.name;
-    } else if (gatewayName !== null) {
-      // Rung 3: back-compat fallback to the gateway bundle.
-      workerdId = gatewayName;
-    } else {
-      // No fallback path — operator's cluster is genuinely incomplete.
-      violations.push({
-        input: input.name,
-        declaredWorkerdId,
-        resolvedWorkerdId: "",
-        problem: `no bundle hosts this input — declare a [[bundles]] entry with tier="hypervisor" (the gateway) or set tenancy.workerdId on the input`,
-      });
-      continue;
-    }
-    if (!colocation.has(workerdId)) colocation.set(workerdId, []);
-    colocation.get(workerdId).push(input.name);
-  }
-
-  return { colocation, violations };
-}
 
 /**
  * Every connection with a target in the compose env is one this emitter
@@ -190,7 +111,8 @@ function assertConnectionsLowered(netPlan, udsPlan, view, services) {
 
 /**
  * Emit the cluster.compose.yaml body as a string. Pure function — no
- * I/O, no process.exit. Throws if tenancy resolution finds violations.
+ * I/O, no process.exit. Throws when an input's host cannot be read
+ * (`inputHosts`).
  *
  * Exported for tests.
  */
@@ -210,16 +132,11 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // volumes — making the cluster's data an owned, backup-able, dev:securevol-
   // encryptable file tree on the host. Unset → named volumes (default).
   const doBindPath = opts.doBindPath || "";
-  // Tenancy is a statement about the whole cluster: an input may be hosted by
-  // a bundle that compose does not run.
-  const { colocation, violations } = resolveTenancy(declared);
-  if (violations.length > 0) {
-    const msg = violations
-      .map((v) => `  - input "${v.input}": ${v.problem}`)
-      .join("\n");
-    throw new Error(
-      `emit-compose: ${violations.length} tenancy violation(s):\n${msg}`,
-    );
+  // Where each input runs is a statement about the whole cluster: an input
+  // may run in a bundle that compose does not run (ADR-0089 §5).
+  const { byHost: colocation, problems } = inputHosts(declared.inputs ?? [], declared.bundles ?? []);
+  if (problems.length > 0) {
+    throw new Error(`emit-compose: ${problems.length} input host problem(s):\n${problems.map((p) => `  - ${p}`).join("\n")}`);
   }
 
   // One volume per socket directory, mounted only into the bundles that bind
@@ -238,7 +155,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   lines.push(`# Cluster: ${cluster.metadata.name} v${cluster.metadata.version}`);
   lines.push(`# ${cluster.bundles.length} bundle(s), ${netPlan.edges.length} connection(s) for env "${view.env}"`);
   if ((cluster.inputs ?? []).length > 0) {
-    lines.push(`# ${cluster.inputs.length} input(s); tenancy resolved per ADR-0030 §A5`);
+    lines.push(`# ${cluster.inputs.length} input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)`);
   }
   if (view.legacy) {
     lines.push(`#`);
@@ -349,19 +266,26 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
 /**
  * Resolve a bundle's container image (ADR-0038 precedence):
  *   1. non-empty operator `ext.image` wins (mirror, fork, pinned digest);
- *   2. else derive from the first linked input's self-declared oci package
- *      — `<identifier>@<digest>` when digest-pinned, else
- *      `<identifier>:<version>`, else bare `<identifier>` (registry default);
- *   3. else warn loudly and return the (empty) `ext.image` — `compose up`
+ *   2. else a multi-image producer's image for this bundle, by name;
+ *   3. else derive from the inputs that run in it (their host, ADR-0089 §5),
+ *      when their oci packages name one image — `<identifier>@<digest>`
+ *      when digest-pinned, else `<identifier>:<version>`, else bare
+ *      `<identifier>` (registry default). Two images derive neither;
+ *   4. else warn loudly and return the (empty) `ext.image` — `compose up`
  *      fails, not this emitter, and a blank image is never shipped silently.
  */
 function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, ociByBundle = new Map(), warn = console.warn, images = new Map()) {
   const image = resolveBundleImage(ext.image, colocatedInputs, ociByInput, bundleName, ociByBundle, images);
   if (image) return image;
+  const linked = linkedImages(colocatedInputs, ociByInput);
   warn(
-    `emit-compose: bundle "${bundleName}" has no image — no operator ext.image ` +
-    `and no packages[].oci from a linked input (${colocatedInputs.join(", ") || "none"}). ` +
-    `Set image in cluster.toml or add an oci package to the input's server.json (ADR-0038).`,
+    linked.size > 1
+      ? `emit-compose: bundle "${bundleName}" has no image — no operator ext.image, and the inputs that run in it ` +
+        `name ${linked.size} images (${[...linked].map(([ref, names]) => `${names.join(", ")}: ${ref}`).join("; ")}). ` +
+        `A bundle runs one image: set image in cluster.toml (ADR-0038, ADR-0089 §5).`
+      : `emit-compose: bundle "${bundleName}" has no image — no operator ext.image ` +
+        `and no packages[].oci from an input that runs in it (${colocatedInputs.join(", ") || "none"}). ` +
+        `Set image in cluster.toml or add an oci package to the input's server.json (ADR-0038).`,
   );
   return ext.image;
 }
@@ -683,9 +607,10 @@ export async function main(_argv = process.argv.slice(2), deps = {}) {
   log(`emit-compose: wrote ${rel}`);
   const externalCount = cluster.bundles.filter((b) => "external" in b.kind).length;
   const inputCount = (cluster.inputs ?? []).length;
+  const inBundle = inputHosts(cluster.inputs ?? [], cluster.bundles ?? []).hosts.size;
   log(
     `emit-compose:   ${externalCount} external bundle(s)` +
-      (inputCount > 0 ? `, ${inputCount} input(s) co-located by tenancy` : ""),
+      (inputCount > 0 ? `, ${inBundle} of ${inputCount} input(s) run in a bundle (ADR-0089 §5)` : ""),
   );
   return 0;
 }

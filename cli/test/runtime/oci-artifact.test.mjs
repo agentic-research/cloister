@@ -7,6 +7,7 @@ import {
   isSha256Digest,
   ociBundleClaims,
   ociImageRef,
+  linkedImages,
   ociPins,
   resolveBundleImage,
 } from "../../lib/oci-artifact.mjs";
@@ -34,7 +35,7 @@ test("isSha256Digest accepts only a complete sha256 content address", () => {
   assert.equal(isSha256Digest(`sha512:${"0".repeat(64)}`), false);
 });
 
-test("resolveBundleImage preserves operator override then linked-input order", () => {
+test("resolveBundleImage: the operator's image, else the one image the inputs that run in the bundle name", () => {
   const images = new Map([
     ["mache", {
       identifier: "ghcr.io/art/mache",
@@ -51,6 +52,25 @@ test("resolveBundleImage preserves operator override then linked-input order", (
     `ghcr.io/art/mache@sha256:${"b".repeat(64)}`,
   );
   assert.equal(resolveBundleImage("", ["missing"], images), null);
+});
+
+test("resolveBundleImage: inputs that name two images derive neither, in either order (ADR-0089 §5)", () => {
+  // A bundle runs one image. The first input declared used to win, so
+  // reordering [inputs.*] changed what ran.
+  const images = new Map([
+    ["mache", { identifier: "ghcr.io/art/mache", version: "0.17.0" }],
+    ["rosary", { identifier: "ghcr.io/art/rosary", version: "0.8.1" }],
+    ["mache-twin", { identifier: "ghcr.io/art/mache", version: "0.17.0" }],
+  ]);
+  assert.equal(resolveBundleImage("", ["mache", "rosary"], images), null);
+  assert.equal(resolveBundleImage("", ["rosary", "mache"], images), null);
+  // Two inputs that name one image derive it.
+  assert.equal(resolveBundleImage("", ["mache", "mache-twin"], images), "ghcr.io/art/mache:0.17.0");
+  // What the warning names: each image, with the inputs that name it.
+  assert.deepEqual(
+    [...linkedImages(["mache", "rosary", "mache-twin", "missing"], images)],
+    [["ghcr.io/art/mache:0.17.0", ["mache", "mache-twin"]], ["ghcr.io/art/rosary:0.8.1", ["rosary"]]],
+  );
 });
 
 test("resolveBundleImage: a per-bundle declaration outranks the input-level pin", () => {

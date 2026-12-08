@@ -228,9 +228,10 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       targets: [{ env: "compose", bundle: to, port: "rpc" }],
     })),
     storage: { doStoragePath: "/data/do" },
-    // ADR-0030 §A5 inputs with optional tenancy. Pass tenancy = {} to
-    // exercise the rung-2 / rung-3 fallbacks; pass {workerdId: "..."} to
-    // pin explicit declarations.
+    // ADR-0030 §A5 inputs with optional tenancy. Pass {host: "..."} to name
+    // the bundle an input runs in (ADR-0089 §5); without it the input runs in
+    // the bundle of its name, or outside the cluster. workerdId and
+    // sharesWorkerdWith are retired, and passed through only to be refused.
     inputs: inputs.map((i) => ({
       name: i.name,
       ref: i.ref ?? `github://test/${i.name}@main`,
@@ -246,6 +247,8 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
         workerdId: i.workerdId ?? "",
         trustedTier: i.trustedTier ?? false,
         sharesWorkerdWith: i.sharesWorkerdWith ?? [],
+        host: i.host ?? "",
+        sharesHostWith: i.sharesHostWith ?? [],
       },
     })),
   };
@@ -1178,7 +1181,7 @@ test("Inv 4 — cluster-tier worker with external-server-backed binding passes (
     clusterTs: clusterTs({
       bundles: [{ name: "tool-w", tier: "cluster", workerdServiceName: "tool-w" }],
       connections: [],
-      inputs: [{ name: "mache", workerdId: "tool-w", serviceBinding: "MACHE_MCP" }],
+      inputs: [{ name: "mache", host: "tool-w", serviceBinding: "MACHE_MCP" }],
     }),
     configCapnp: configCapnp({
       workers: [{
@@ -1432,11 +1435,11 @@ test("Inv 6 — clusters with no inputs trivially pass (back-compat)", () => {
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — input with explicit workerdId pointing at non-existent bundle fails", () => {
+test("Inv 6 — an input whose host is no declared bundle fails", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
-      inputs: [{ name: "ghost", workerdId: "phantom-bundle" }],
+      inputs: [{ name: "ghost", host: "phantom-bundle" }],
     }),
     configCapnp: configCapnp({
       workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
@@ -1447,18 +1450,18 @@ test("Inv 6 — input with explicit workerdId pointing at non-existent bundle fa
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /Inv 6/);
-    assert.match(r.stderr, /phantom-bundle/);
+    assert.match(r.stderr, /\[inputs\.ghost\.tenancy\] host = "phantom-bundle", which is not a declared bundle \(declared: cloister-router\)/);
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — input with same-name bundle resolves cleanly (rung 2)", () => {
+test("Inv 6 — an input that names no host runs in the bundle of its name", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "mache", tier: "cluster" },
       ],
-      inputs: [{ name: "mache" }], // empty workerdId → same-name bundle
+      inputs: [{ name: "mache" }], // no host → the bundle named "mache"
     }),
     configCapnp: configCapnp({
       workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
@@ -1471,11 +1474,15 @@ test("Inv 6 — input with same-name bundle resolves cleanly (rung 2)", () => {
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — input with empty workerdId + no same-name bundle falls back to gateway (rung 3)", () => {
+test("Inv 6 — an input with no host and no bundle of its name runs outside the cluster, and the gateway does not take it", () => {
+  // Until ADR-0089 §5's amendment (2026-12-08) such an input was placed on the
+  // first hypervisor-tier bundle declared, and Inv 6 then exempted it from the
+  // tier rule it would have broken. It runs in no bundle: it is reached by a
+  // connection or a URL, and the tier rule has nothing to read.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
-      inputs: [{ name: "llo" }], // empty workerdId, no llo bundle → gateway fallback
+      inputs: [{ name: "llo" }],
     }),
     configCapnp: configCapnp({
       workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
@@ -1484,28 +1491,49 @@ test("Inv 6 — input with empty workerdId + no same-name bundle falls back to g
   });
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 0, `expected pass via gateway fallback; got: ${r.stderr}`);
+    assert.equal(r.status, 0, `expected pass; got: ${r.stderr}`);
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — input with empty workerdId + no gateway + no same-name fails", () => {
+test("Inv 6 — trustedTier=true on an input that runs in no bundle is rejected", () => {
+  // The tier is its host's. An input with none has no tier to be trusted
+  // with, and a hypervisor-tier gateway in the cluster lends it none.
   const scenario = makeScenario({
     clusterTs: clusterTs({
-      bundles: [{ name: "tool-only", tier: "cluster", workerdServiceName: "tool-only" }],
-      inputs: [{ name: "orphan" }],
+      bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
+      inputs: [{ name: "llo", trustedTier: true }],
     }),
     configCapnp: configCapnp({
-      workers: [{ name: "tool-only", bindings: [], globalOutbound: "internet" }],
+      workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
       services: [{ name: "internet", network: { allow: ["public"] } }],
     }),
   });
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    // Other invariants may fire too (tool-only has internet globalOutbound),
-    // but Inv 6 must surface in the error list.
     assert.equal(r.status, 1);
-    assert.match(r.stderr, /Inv 6/);
-    assert.match(r.stderr, /orphan/);
+    assert.match(r.stderr, /input "llo" declares tenancy\.trustedTier=true but runs in no bundle of the cluster \(no tenancy\.host, and no bundle named "llo"\)/);
+  } finally { scenario.cleanup(); }
+});
+
+test("Inv 6 — a retired tenancy key with a value is refused by name", () => {
+  const scenario = makeScenario({
+    clusterTs: clusterTs({
+      bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
+      inputs: [
+        { name: "notme", workerdId: "cloister-router", trustedTier: true },
+        { name: "signet", sharesWorkerdWith: ["notme"] },
+      ],
+    }),
+    configCapnp: configCapnp({
+      workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
+      services: [{ name: "internet", network: { allow: ["public"] } }],
+    }),
+  });
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1);
+    assert.match(r.stderr, /\[inputs\.notme\.tenancy\] sets workerdId, which is retired.*Write host = "cloister-router"/);
+    assert.match(r.stderr, /\[inputs\.signet\.tenancy\] sets sharesWorkerdWith, which is retired\. Write sharesHostWith = \["notme"\]/);
   } finally { scenario.cleanup(); }
 });
 
@@ -1516,7 +1544,7 @@ test("Inv 6 — trustedTier=true on non-hypervisor bundle is rejected", () => {
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "mache", tier: "cluster" },
       ],
-      inputs: [{ name: "evil", workerdId: "mache", trustedTier: true }],
+      inputs: [{ name: "evil", host: "mache", trustedTier: true }],
     }),
     configCapnp: configCapnp({
       workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
@@ -1531,12 +1559,12 @@ test("Inv 6 — trustedTier=true on non-hypervisor bundle is rejected", () => {
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — explicit workerdId pointing at hypervisor bundle without trustedTier is rejected", () => {
+test("Inv 6 — a host that is a hypervisor-tier bundle without trustedTier is rejected", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
-      // explicit workerdId="cloister-router" (hypervisor) but trustedTier not declared
-      inputs: [{ name: "sneaky", workerdId: "cloister-router" }],
+      // host = "cloister-router" (hypervisor) but trustedTier not declared
+      inputs: [{ name: "sneaky", host: "cloister-router" }],
     }),
     configCapnp: configCapnp({
       workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
@@ -1547,7 +1575,8 @@ test("Inv 6 — explicit workerdId pointing at hypervisor bundle without trusted
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /Inv 6/);
-    assert.match(r.stderr, /trustedTier/);
+    assert.match(r.stderr, /input "sneaky" runs in "cloister-router" \(a hypervisor-tier bundle\) but tenancy\.trustedTier is not true/);
+    assert.match(r.stderr, /Its host is declared \(tenancy\.host\)/);
   } finally { scenario.cleanup(); }
 });
 
@@ -1555,7 +1584,7 @@ test("Inv 6 — trustedTier=true on hypervisor bundle passes", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
-      inputs: [{ name: "notme", workerdId: "cloister-router", trustedTier: true }],
+      inputs: [{ name: "notme", host: "cloister-router", trustedTier: true }],
     }),
     configCapnp: configCapnp({
       workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
@@ -1568,12 +1597,12 @@ test("Inv 6 — trustedTier=true on hypervisor bundle passes", () => {
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — sharesWorkerdWith with non-existent partner is rejected", () => {
+test("Inv 6 — sharesHostWith naming no input is rejected", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
       inputs: [
-        { name: "a", workerdId: "cloister-router", trustedTier: true, sharesWorkerdWith: ["b"] },
+        { name: "a", host: "cloister-router", trustedTier: true, sharesHostWith: ["b"] },
         // input "b" never declared
       ],
     }),
@@ -1586,11 +1615,11 @@ test("Inv 6 — sharesWorkerdWith with non-existent partner is rejected", () => 
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /Inv 6/);
-    assert.match(r.stderr, /sharesWorkerdWith="b"/);
+    assert.match(r.stderr, /\[inputs\.a\.tenancy\] sharesHostWith names "b", which is not an input \(declared: a\)/);
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — sharesWorkerdWith with disagreeing partner workerdId is rejected", () => {
+test("Inv 6 — sharesHostWith naming an input that runs in another bundle is rejected", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
@@ -1598,8 +1627,8 @@ test("Inv 6 — sharesWorkerdWith with disagreeing partner workerdId is rejected
         { name: "side-workerd", tier: "cluster" },
       ],
       inputs: [
-        { name: "a", workerdId: "cloister-router", trustedTier: true, sharesWorkerdWith: ["b"] },
-        { name: "b", workerdId: "side-workerd" }, // disagrees with a's expectation
+        { name: "a", host: "cloister-router", trustedTier: true, sharesHostWith: ["b"] },
+        { name: "b", host: "side-workerd" }, // runs elsewhere than a says
       ],
     }),
     configCapnp: configCapnp({
@@ -1611,28 +1640,26 @@ test("Inv 6 — sharesWorkerdWith with disagreeing partner workerdId is rejected
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /Inv 6/);
-    assert.match(r.stderr, /Co-tenants must share a workerd/);
+    assert.match(r.stderr, /sharesHostWith names "b", but "a" runs in "cloister-router" and "b" runs in "side-workerd"/);
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 (cloister-93132f / C2) — sharesWorkerdWith cluster-tier-on-hypervisor bypass is rejected", () => {
-  // Adversarial cycle 2026-06-22 caught: operator declares
-  // `sharesWorkerdWith=["notme"]` (notme is on the hypervisor bundle)
-  // without explicit workerdId + without trustedTier=true. Pre-fix:
-  // the explicit-workerdId-on-hypervisor check only fired when
-  // workerdId was explicitly declared, so this bypass passed silently
-  // → cluster-tier tool code lands inside the hypervisor workerd.
-  // Post-fix: the resolved-workerdId check fires regardless of which
-  // rung resolved the binding (here: sharesWorkerdWith-transitive).
+test("Inv 6 (cloister-93132f / C2) — sharesHostWith places nothing, so it cannot carry a cluster-tier input into a hypervisor host", () => {
+  // Adversarial cycle 2026-06-22 caught: an operator declared
+  // `sharesWorkerdWith=["notme"]` (notme on the hypervisor bundle) with no
+  // workerdId and no trustedTier, and the input was placed where notme was,
+  // past the tier check. The check was then made to fire however the host
+  // was resolved. Since ADR-0089 §5's amendment (2026-12-08) nothing is
+  // resolved through a co-tenant: sharesHostWith is a claim about the host
+  // each input declares, held to it, and it places no input anywhere.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
       inputs: [
-        { name: "notme", workerdId: "cloister-router", trustedTier: true },
-        // The attack: evil-tool wants in to the trusted workerd, but
-        // declares cluster-tier (trustedTier=false), no explicit
-        // workerdId. Uses sharesWorkerdWith=["notme"] to ride along.
-        { name: "evil-tool", sharesWorkerdWith: ["notme"], trustedTier: false },
+        { name: "notme", host: "cloister-router", trustedTier: true },
+        // The attack: evil-tool wants in to the trusted host without
+        // declaring a host or trustedTier, and names notme to ride along.
+        { name: "evil-tool", sharesHostWith: ["notme"], trustedTier: false },
       ],
     }),
     configCapnp: configCapnp({
@@ -1644,20 +1671,19 @@ test("Inv 6 (cloister-93132f / C2) — sharesWorkerdWith cluster-tier-on-hypervi
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 1);
     assert.match(r.stderr, /Inv 6/);
-    assert.match(r.stderr, /evil-tool/);
-    // Resolution rung tag in the error message helps the operator
-    // see which lookup path led to the trust grant.
-    assert.match(r.stderr, /sharesWorkerdWith-transitive|gateway-fallback|same-name/);
+    assert.match(r.stderr, /\[inputs\.evil-tool\.tenancy\] sharesHostWith names "notme", but "evil-tool" runs in no bundle of the cluster and "notme" runs in "cloister-router"/);
+    // And the input was placed nowhere: no tier rule fired for it.
+    assert.doesNotMatch(r.stderr, /input "evil-tool" runs in/);
   } finally { scenario.cleanup(); }
 });
 
-test("Inv 6 — sharesWorkerdWith with matching partner workerdId passes", () => {
+test("Inv 6 — sharesHostWith naming an input with the same host passes", () => {
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" }],
       inputs: [
-        { name: "notme", workerdId: "cloister-router", trustedTier: true, sharesWorkerdWith: ["identity-bridge"] },
-        { name: "identity-bridge", workerdId: "cloister-router", trustedTier: true },
+        { name: "notme", host: "cloister-router", trustedTier: true, sharesHostWith: ["identity-bridge"] },
+        { name: "identity-bridge", host: "cloister-router", trustedTier: true },
       ],
     }),
     configCapnp: configCapnp({
@@ -1752,12 +1778,11 @@ test("Inv 7 — tenantDispatch row whose binding names no env row bound to a con
   }
 });
 
-test("Inv 7 — tenantDispatch row with matching input.tenancy.workerdId is accepted", () => {
+test("Inv 7 — tenantDispatch row whose bundle an input runs in is accepted", () => {
   // alice's binding is an env row bound to a connection to a bundle named
-  // "alice"; an input declares tenancy.workerdId="alice" (must match a
-  // bundle name per Inv 6). The chain is well-formed: row.name "alice"
-  // matches the input's workerdId, the connection's target is "alice", and
-  // Inv 6's bundle-existence check is satisfied.
+  // "alice", and an input of another name declares tenancy.host = "alice"
+  // (a declared bundle, per Inv 6). The chain is well-formed: the row is
+  // named for the bundle it reaches, and an input runs there.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
@@ -1768,7 +1793,7 @@ test("Inv 7 — tenantDispatch row with matching input.tenancy.workerdId is acce
         { from: "cloister-router", to: "alice", binding: "T_ALICE" },
       ],
       inputs: [
-        { name: "alice", workerdId: "alice", trustedTier: false },
+        { name: "alice-mcp", host: "alice", trustedTier: false },
       ],
       routes: [
         {
@@ -1799,11 +1824,10 @@ test("Inv 7 — tenantDispatch row with matching input.tenancy.workerdId is acce
   }
 });
 
-test("Inv 7 — tenant name mismatched against input workerdId is rejected (with inputs declared)", () => {
-  // Operator binds alice's binding to a connection to bundle "bob", but the dispatch
-  // row says binding T_ALICE for tenant "alice". The bundle's hosted
-  // input declares workerdId="bob" (per Inv 6 requirement). Row name
-  // "alice" doesn't match any input's workerdId on the target bundle.
+test("Inv 7 — a tenant row named for another bundle than the one it reaches is rejected", () => {
+  // Operator binds alice's binding to a connection to bundle "bob", but the
+  // dispatch row says binding T_ALICE for tenant "alice". An input runs in
+  // "bob"; the row is named "alice", not for the bundle it reaches.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
@@ -1814,8 +1838,8 @@ test("Inv 7 — tenant name mismatched against input workerdId is rejected (with
         { from: "cloister-router", to: "bob", binding: "T_ALICE" },
       ],
       inputs: [
-        // Input on bundle "bob" declares workerdId="bob".
-        { name: "bob", workerdId: "bob", trustedTier: false },
+        // An input runs in "bob".
+        { name: "bob", host: "bob", trustedTier: false },
       ],
       routes: [
         {
@@ -1840,10 +1864,50 @@ test("Inv 7 — tenant name mismatched against input workerdId is rejected (with
   });
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 1, "mismatched tenant↔workerdId chain should fail");
+    assert.equal(r.status, 1, "a row named for another bundle should fail");
     assert.match(r.stderr, /Inv 7/);
-    assert.match(r.stderr, /alice/);
-    assert.match(r.stderr, /workerdId="alice"/);
+    assert.match(r.stderr, /tenantDispatch row "alice" routes to bundle "bob" \(via binding "T_ALICE"\), and a tenant row is named for the bundle it reaches \(inputs in "bob": bob\)\. Rename the row "bob", or bind it to a connection to a bundle named "alice"/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 7 — a tenant row whose bundle no input runs in is rejected", () => {
+  // The row is named for the bundle it reaches, but the cluster's one input
+  // names no host and has no bundle of its name: it runs outside the
+  // cluster, and no tenant runs in "alice".
+  const scenario = makeScenario({
+    clusterTs: clusterTs({
+      bundles: [
+        { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
+        { name: "alice",           tier: "cluster" },
+      ],
+      connections: [
+        { from: "cloister-router", to: "alice", binding: "T_ALICE" },
+      ],
+      inputs: [{ name: "elsewhere" }],
+      routes: [
+        {
+          path: "/",
+          kind: {
+            tenantDispatch: {
+              tenants: [
+                { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_ALICE" },
+              ],
+            },
+          },
+        },
+      ],
+    }),
+    configCapnp: configCapnp({
+      workers: [{ name: "cloister", bindings: [] }],
+      services: [{ name: "internet", network: { allow: ["public"] } }],
+    }),
+  });
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, "a tenant row with no input in its bundle should fail");
+    assert.match(r.stderr, /tenantDispatch row "alice" routes to bundle "alice" \(via binding "T_ALICE"\), and no input runs there\. A tenant's input runs in its bundle: set tenancy\.host = "alice" on it, or name the input "alice"/);
   } finally {
     scenario.cleanup();
   }
@@ -2324,7 +2388,7 @@ test("Inv 10 — image-less external bundle with a linked input's oci is clean (
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "mache", tier: "cluster", image: "" },
       ],
-      inputs: [{ name: "mache" }], // empty workerdId → same-name rung → colocates to "mache"
+      inputs: [{ name: "mache" }], // no host → runs in the bundle named "mache"
     }),
     configCapnp: configCapnp(INV10_CONFIG),
   });
@@ -2421,7 +2485,7 @@ test("Inv 10 — a ROUTER's own image is not compared against the inputs it rout
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
         { name: "some-router", tier: "cluster", image: "cloister:0.1.0" },
       ],
-      inputs: [{ name: "llo", workerdId: "some-router" }],
+      inputs: [{ name: "llo", host: "some-router" }],
     }),
     configCapnp: configCapnp(INV10_CONFIG),
   });
@@ -2441,14 +2505,16 @@ test("Inv 10 — a ROUTER's own image is not compared against the inputs it rout
   }
 });
 
-test("Inv 10 — image-less gateway bundle can derive oci from fallback-colocated input", () => {
+test("Inv 10 — an image-less gateway takes no image from an input that runs outside the cluster", () => {
+  // Until ADR-0089 §5's amendment (2026-12-08) an input with no host and no
+  // bundle of its name was placed on the first hypervisor-tier bundle, and
+  // that bundle then ran the input's image: here, the gateway would have run
+  // mache's. The input runs in no bundle, so it lends none an image.
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [
         { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister", image: "" },
       ],
-      // Empty workerdId + no same-name bundle exercises resolveTenancy rung 3:
-      // emit-compose colocates the input on the first hypervisor/gateway.
       inputs: [{ name: "mache" }],
     }),
     configCapnp: configCapnp(INV10_CONFIG),
@@ -2462,8 +2528,42 @@ test("Inv 10 — image-less gateway bundle can derive oci from fallback-colocate
       '[inputs.mache.oci]\nidentifier = "ghcr.io/agentic-research/mache"\nversion = "0.13.0"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
-    assert.equal(r.status, 0, `expected clean; got ${r.status}\n${r.stderr}`);
-    assert.doesNotMatch(r.stderr, /Inv 10/, "gateway fallback-colocated oci must not warn");
+    assert.equal(r.status, 0, `Inv 10 is warn-level (non-fatal); got ${r.status}\n${r.stderr}`);
+    assert.match(r.stderr, /bundle "cloister-router" \(external\) has no image — no operator ext\.image and no packages\[\]\.oci from an input that runs in it \(none\)/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 10 — inputs that run in one image-less bundle and name two images derive neither", () => {
+  // A bundle runs one image. Two inputs that name different ones used to
+  // derive the first declared, so reordering inputs changed what ran.
+  const scenario = makeScenario({
+    clusterTs: clusterTs({
+      bundles: [
+        { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
+        { name: "tools", tier: "cluster", image: "" },
+      ],
+      inputs: [{ name: "mache", host: "tools" }, { name: "rosary", host: "tools" }],
+    }),
+    configCapnp: configCapnp(INV10_CONFIG),
+  });
+  try {
+    const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
+    const input = (name, version) =>
+      `[inputs.${name}]\nref = "github://test/${name}@main"\nresolved = "${version}"\n` +
+      `sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n` +
+      `[inputs.${name}.oci]\nidentifier = "ghcr.io/agentic-research/${name}"\nversion = "${version}"\n`;
+    writeFileSync(lockfile,
+      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      input("mache", "0.13.0") + input("rosary", "0.8.1"),
+    );
+    const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
+    assert.equal(r.status, 0, `Inv 10 is warn-level (non-fatal); got ${r.status}\n${r.stderr}`);
+    assert.match(
+      r.stderr,
+      /bundle "tools" \(external\) has no image — no operator ext\.image, and the inputs that run in it name 2 images \(mache: ghcr\.io\/agentic-research\/mache:0\.13\.0; rosary: ghcr\.io\/agentic-research\/rosary:0\.8\.1\)\. A bundle runs one image/,
+    );
   } finally {
     scenario.cleanup();
   }

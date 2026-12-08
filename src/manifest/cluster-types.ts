@@ -272,27 +272,16 @@ export interface InputSpec {
    */
   mutableTagReason?: string;
   /**
-   * Composable tenancy declaration (ADR-0030 §A5 / cloister-0e3004).
-   * Operator-set fields override the input's server.json
-   * `_meta.art.cloister/v1.tenancy` defaults. All-empty value = inherit
-   * server.json defaults (or "co-located" if the server.json doesn't
-   * declare tenancy either).
+   * Composable tenancy declaration (ADR-0030 §A5 / cloister-0e3004): where
+   * the input runs in the cluster, and with which inputs (ADR-0089 §5).
    *
    * Optional in the TS mirror so pre-ADR-0030 cluster.toml continues to
-   * parse + type-check. When absent, downstream emitters treat it as
-   * an all-empty TenancySpec (the inherit-defaults shape).
+   * parse + type-check. When absent, downstream readers treat it as an
+   * all-empty TenancySpec.
    */
   tenancy?: TenancySpec;
 }
 
-/**
- * Composable tenancy declaration (ADR-0030 §A5 / cloister-0e3004).
- * Mirrors `manifest/cluster.capnp` `TenancySpec` struct.
- *
- * Operator's `cluster.toml [inputs.*].tenancy.*` block OVERRIDES the
- * input's server.json `_meta.art.cloister/v1.tenancy` defaults. Empty
- * fields inherit from server.json (or substrate defaults if absent).
- */
 /**
  * How an input is reached (ADR-0051). A `uds` transport means the input is a
  * same-host server with NO listening TCP port — exposure scoped by filesystem
@@ -310,29 +299,45 @@ export type ConnectionTransport =
   | { unset: null }   // no connection declared — mcpProxy via urlBinding
   | { uds:   null };  // capnp ToolCall over UDS via the companion dial
 
+/**
+ * Composable tenancy declaration (ADR-0030 §A5 / cloister-0e3004).
+ * Mirrors `manifest/cluster.capnp` `TenancySpec` struct.
+ *
+ * ADR-0030 describes server.json `_meta.art.cloister/v1.tenancy` defaults
+ * for empty fields. Nothing reads them yet, so an empty field is empty.
+ */
 export interface TenancySpec {
   /**
    * Tenancy mode:
-   *   - `"co-located"` — share workerd with siblings of same workerdId
+   *   - `"co-located"` — share a process with siblings of the same host
    *   - `"external"`   — own process/container, reached over wire
    *   - `"per-tenant"` — own workerd per declared tenant (strongest)
-   *   - `""`           — inherit server.json default
+   *   - `""`           — none declared
+   *
+   * Nothing reads mode yet: where an input runs is `host`.
    */
   mode?: string;
-  /** Workerd process name. Empty = emitter assigns from input name. */
+  /** Retired (ADR-0089 §5): the parser refuses a value. Write `host`. */
   workerdId?: string;
   /**
-   * Trusted-tier hint. True = may carry hypervisor-layer bindings +
-   * co-locate with router workerd. False (or absent) = tool-bundle.
+   * Trusted-tier hint. True = may carry hypervisor-layer bindings, and
+   * runs in a hypervisor-tier host. False (or absent) = tool-bundle.
    * Substrate fails closed: only explicit true grants the tier.
    */
   trustedTier?: boolean;
-  /**
-   * Explicit co-tenancy edges. Non-empty asserts these inputs share
-   * a workerd with this one (resolver enforces). Empty = no explicit
-   * co-tenancy beyond `workerdId`.
-   */
+  /** Retired (ADR-0089 §5): the parser refuses a value. Write `sharesHostWith`. */
   sharesWorkerdWith?: readonly string[];
+  /**
+   * The bundle this input runs in (ADR-0089 §5). Empty = the bundle of the
+   * input's own name, when one is declared; otherwise the input runs outside
+   * the cluster. Read through `inputHosts` (cli/lib/cluster/hosts.mjs).
+   */
+  host?: string;
+  /**
+   * Explicit co-tenancy edges. Non-empty asserts these inputs run in the
+   * same bundle as this one; the parser refuses it when they do not.
+   */
+  sharesHostWith?: readonly string[];
 }
 
 /**
@@ -345,7 +350,7 @@ export interface TenancySpec {
  * §A4 / "What this is NOT").
  */
 export interface EdgeSpec {
-  /** Source tenant — references TenancySpec.workerdId or InputSpec.name. */
+  /** Source tenant — references TenancySpec.host or InputSpec.name. */
   from: string;
   /** Destination tenant — same resolution rules. */
   to: string;

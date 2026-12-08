@@ -1120,12 +1120,23 @@ property) had a bypass: it only checked the explicit-workerdId-on-
 hypervisor case, not the transitively-resolved case via
 `sharesWorkerdWith` or the rung-3 gateway fallback.
 
+**Amended 2026-12-08
+([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)
+§5, amended).** Nothing resolves an input's host through a co-tenant or
+the gateway any more, so there is no resolution to bypass. One function,
+`inputHosts`, reads it: the bundle `tenancy.host` names, or else the
+bundle of the input's name, or else none. `sharesHostWith` places no
+input; it is a claim about the hosts both inputs declare, and the parser
+refuses it when they differ. The rung-3 exemption went with the rung.
+Inv 6 runs the tier check on every input that runs in a bundle, and
+refuses `trustedTier = true` on an input that runs in none.
+
 | Aspect | Detail |
 |---|---|
 | **Attack** | Operator declares `sharesWorkerdWith=["notme"]` (notme resolves to hypervisor) without explicit `workerdId` + without `trustedTier=true`. Pre-fix: Inv 6 passed because the explicit-workerdId branch was skipped. Cluster-tier tool code lands inside the trusted hypervisor workerd via the back-compat rung. |
-| **Mitigation (shipped)** | Inv 6 now runs the trustedTier-alignment check against the RESOLVED `workerd_id` from the three-rung resolver (explicit / same-name / sharesWorkerdWith-transitive). The narrow back-compat exemption is preserved ONLY for pure rung-3 gateway-fallback (empty workerdId + no same-name bundle + no sharesWorkerdWith) — that's the path pre-ADR-0030 cluster.toml used legitimately. Error message names the resolution rung so operators see WHICH lookup path led to the trust grant. Closed in `1d03ed9`. |
+| **Mitigation (shipped)** | Inv 6 now runs the trustedTier-alignment check against the RESOLVED `workerd_id` from the three-rung resolver (explicit / same-name / sharesWorkerdWith-transitive). The narrow back-compat exemption is preserved ONLY for pure rung-3 gateway-fallback (empty workerdId + no same-name bundle + no sharesWorkerdWith) — that's the path pre-ADR-0030 cluster.toml used legitimately. Error message names the resolution rung so operators see WHICH lookup path led to the trust grant. Closed in `1d03ed9`. **Superseded 2026-12-08:** one reading of an input's host (`inputHosts`), with no rung through a co-tenant or the gateway and no exemption; the message says whether the host was declared or is the bundle of the input's name. |
 | **Residual risk** | Pre-ADR-0030 deployments with empty `inputs[]` get no Inv 6 protection — acceptable, no cross-workerd dispatch is present in that shape, so there's no resolution-rung to bypass in the first place. **Made explicit per cloister-93d674 / C7-c:** the lint is a NO-OP on `cluster.inputs == []`, which is the correct behavior (nothing to check), but operators migrating an existing zero-input cluster.toml to ADR-0030 multi-workerd MUST re-run Inv 6 after adding the first `[inputs.*]` row. CI tracks this implicitly via `task lint` running on every PR; there is no manual reminder. |
-| **Test ref** | `lint/test/bundle-isolation.test.mjs` "Inv 6 (cloister-93132f / C2) — sharesWorkerdWith cluster-tier-on-hypervisor bypass is rejected" |
+| **Test ref** | `lint/test/bundle-isolation.test.mjs` "Inv 6 (cloister-93132f / C2) — sharesHostWith places nothing, so it cannot carry a cluster-tier input into a hypervisor host" |
 
 ### 13.7.8 Boot-time operator-config error channel (SNI dup-name + similar)
 
@@ -1155,7 +1166,7 @@ in plaintext.
 | §13.7.4 supervisor = catastrophic | All tenants on that supervisor | Supervisor compromise | Explicit non-defense; operator opsec |
 | §13.7.5 app_protocol ≠ auth | Cross-tenant access control | Operator misconfiguration | Signet leases + per-tenant scopes (ADR-0007) |
 | §13.7.6 pre-auth pipeline | Tenant enumeration + body-bytes DoS | Pre-lease-verify dispatch surface | Byte-equivalent 404 + full-walk path-prefix scan + match/handle WeakMap dedup (cloister-92e846) + unwired-binding warn throttle/redact (cloister-9339c0); body-bytes DoS explicit residual |
-| §13.7.7 hybrid-tier alignment | Cluster-tier-on-hypervisor escalation | Lint resolution-rung bypass | Inv 6 runs against resolved workerd_id (cloister-93132f); no-op on empty `inputs[]` by design |
+| §13.7.7 hybrid-tier alignment | Cluster-tier-on-hypervisor escalation | Lint resolution-rung bypass | Inv 6 runs on every input's host, read by one function with no inference (cloister-93132f, ADR-0089 §5); no-op on empty `inputs[]` by design |
 | §13.7.8 boot-time config errors | Tenant-name leak via supervisor stderr | Log-aggregator-tier observer reading boot logs | Explicit non-mitigation; operator scrubs at log-supervisor layer |
 
 **Related:**

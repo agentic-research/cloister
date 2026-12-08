@@ -3,7 +3,7 @@
 #
 # Cluster: art-default v0.1.0
 # 5 bundle(s), 5 connection(s) for env "compose"
-# 5 input(s); tenancy resolved per ADR-0030 §A5
+# 5 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)
 #
 # Runs the bundles placed "compose" for env "compose".
 #
@@ -23,7 +23,6 @@ services:
       - "cloister.bundle=cloister-router"
       - "cloister.tier=hypervisor"
       - "cloister.description=cloister:0.1.0 — Gateway: the MCP edge, and the Durable Objects that hold its state"
-      - "cloister.colocated-inputs=llo,notme,canonical-hours"
     command:
       - "serve"
       - "--experimental"

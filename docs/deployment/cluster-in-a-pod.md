@@ -83,41 +83,44 @@ self-hosters don't want. The schema permits adding `scripts/emit-pod.mjs`
 later without touching anything else; file a follow-up bead if you
 need it.
 
-## Tenancy modes (ADR-0030 §A5)
+## Where inputs run (ADR-0030 §A5, ADR-0089 §5)
 
 Per ADR-0030, `cluster.toml [inputs.*]` blocks carry an optional
-`tenancy` sub-table that classifies how each input is hosted. The
-compose emitter (`cli/lib/cluster/emit-compose.mjs`) walks resolved tenancy
-declarations and annotates each service with a
-`cloister.colocated-inputs=<name>,<name>,...` label so operators can
-see at a glance which inputs share a workerd process.
+`tenancy` sub-table. Its `host` names the bundle the input runs in. The
+compose emitter (`cli/lib/cluster/emit-compose.mjs`) labels each bundle's
+service `cloister.colocated-inputs=<name>,<name>,...` with the inputs that
+run in it, so operators can see at a glance which inputs share it.
 
-Three modes are first-class:
+### How an input's host is read
+
+One function, `inputHosts` in `cli/lib/cluster/hosts.mjs`, reads it for
+the parser, the compose emitter and `lint:bundle-isolation`:
+
+1. **`tenancy.host`**: the bundle it names. The parser refuses a name
+   that is no declared bundle.
+2. **No `host`, and a bundle of the input's name**: that bundle (e.g.
+   `[inputs.mache]` runs in `[[bundles]] name="mache"`).
+3. **Neither**: the input runs outside the cluster, reached by a
+   connection or a URL, and labels no bundle.
+
+Nothing is read from a bundle's tier or from the order bundles are
+declared in. Until 2026-12-08 the third case was placed in the first
+hypervisor-tier bundle declared, and a cluster with none was refused
+([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)
+§5, amended). `workerdId` and `sharesWorkerdWith` are retired: the
+parser refuses a value in either and names the key to write (`host`,
+`sharesHostWith`).
+
+### Modes
+
+`tenancy.mode` names one of three shapes. Nothing reads it yet: where an
+input runs is `host`.
 
 | `tenancy.mode` | Shape | When it fits |
 |---|---|---|
-| **co-located** | Input shares a workerd process with the bundle named by `tenancy.workerdId` (default: the gateway). OSS-launch default; matches today's single-workerd shape. | Trusted-tier identity (notme), in-process tool bundles, OSS "docker run cloister" deployments. |
+| **co-located** | Input runs in the process of the bundle `tenancy.host` names. OSS-launch default; matches today's single-workerd shape. | Trusted-tier identity (notme), in-process tool bundles, OSS "docker run cloister" deployments. |
 | **external** | Input runs in its own process / container (its own `[[bundles]]` entry, reached over an IPC wire — UDS / loopback HTTP / CF tunnel). | Go-native or non-V8 servers like mache (per cloister-18f456 disposition); existing sidecar deployments. |
-| **per-tenant** | Input gets its own workerd process per declared tenant. The substrate provides the primitive; the operator instantiates by declaring multiple `workerdId` values for distinct tenants. Strongest isolation under ADR-0030 §D1. | Multi-tenant production where peers MUST be process-isolated (vault, future hosted-multi-org). |
-
-### Resolution order
-
-`emit-compose.mjs` resolves each input's `workerdId` via three rungs:
-
-1. **Explicit `tenancy.workerdId`** — the named bundle hosts it.
-   Violation if the bundle doesn't exist.
-2. **Empty `workerdId` + same-name bundle exists** — the bundle whose
-   `name` matches the input's `name` hosts it (e.g.
-   `[inputs.mache]` matches `[[bundles]] name="mache"`).
-3. **Empty `workerdId` + no same-name bundle** — falls back to the
-   gateway / hypervisor-tier bundle. **Back-compat path**: pre-
-   ADR-0030 cluster.toml has inputs that composed into the router
-   workerd implicitly, and that remains valid per ADR-0030 §"NOT a
-   forced-multi-workerd substrate."
-
-A cluster with NO hypervisor-tier bundle has nowhere for rung-3
-inputs to land; emit-compose surfaces this as a violation rather
-than silently dropping the input.
+| **per-tenant** | Input gets its own workerd process per declared tenant. The substrate provides the primitive; the operator instantiates by declaring a host per tenant. Strongest isolation under ADR-0030 §D1. | Multi-tenant production where peers MUST be process-isolated (vault, future hosted-multi-org). |
 
 ### Example: notme as a tenant of the gateway
 
@@ -127,10 +130,10 @@ ref     = "github://agentic-research/notme@<SHA>"
 version = "^0.1"
 
   [inputs.notme.tenancy]
-  mode              = "co-located"
-  workerdId         = "cloister-router"
-  trustedTier       = true
-  sharesWorkerdWith = []
+  mode           = "co-located"
+  host           = "cloister-router"
+  trustedTier    = true
+  sharesHostWith = []
 ```
 
 The emitted compose service gains
@@ -148,7 +151,7 @@ version = "^0.8"
 
   [inputs.mache.tenancy]
   mode = "external"
-  # workerdId defaults to "mache" — must match a [[bundles]] entry
+  # no host: it runs in the bundle named "mache", a [[bundles]] entry
 ```
 
 This matches the existing topology: a `[[bundles]] name="mache"`
@@ -157,14 +160,14 @@ upstream tool surface. Mache is world-3 (Go-native cgo through
 tree-sitter, per cloister-18f456); a workerd-bundle co-location is
 the WRONG direction regardless of ADR-0030.
 
-### Substrate-property lint will gate this
+### What the lint holds
 
-`cloister-ac30e7` (extended by `cloister-104199`) will assert that the
-generated workerd config's process boundary matches the declared
-`tenancy.workerdId` for every input — operators get a fail-closed
-gate on tenant boundary drift. The lint blocks on vault-1
-(`cloister-0ffb3f`) landing the first concrete `Bundle.kind.workerd`
-Worker.
+`lint:bundle-isolation` Inv 6 holds each input's host to a declared
+bundle and its `trustedTier` to that bundle's tier, and refuses
+`trustedTier = true` on an input that runs in no bundle. Inv 7 holds a
+tenant row to the bundle it reaches. An input is held to its host, not to
+a Worker inside it: nothing joins an input to a Worker in a workerd
+config.
 
 ## Verifying your deployment
 

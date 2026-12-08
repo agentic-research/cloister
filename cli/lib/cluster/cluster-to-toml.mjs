@@ -402,10 +402,10 @@ function canonicalizeInputs(arr) {
     if (inp.tenancy && typeof inp.tenancy === "object" && !Array.isArray(inp.tenancy)) {
       const tBody = {};
       if (typeof inp.tenancy.mode      === "string" && inp.tenancy.mode      !== "") tBody.mode      = inp.tenancy.mode;
-      if (typeof inp.tenancy.workerdId === "string" && inp.tenancy.workerdId !== "") tBody.workerdId = inp.tenancy.workerdId;
+      if (typeof inp.tenancy.host === "string" && inp.tenancy.host !== "") tBody.host = inp.tenancy.host;
       if (inp.tenancy.trustedTier === true) tBody.trustedTier = true;
-      if (Array.isArray(inp.tenancy.sharesWorkerdWith) && inp.tenancy.sharesWorkerdWith.length > 0) {
-        tBody.sharesWorkerdWith = [...inp.tenancy.sharesWorkerdWith];
+      if (Array.isArray(inp.tenancy.sharesHostWith) && inp.tenancy.sharesHostWith.length > 0) {
+        tBody.sharesHostWith = [...inp.tenancy.sharesHostWith];
       }
       if (Object.keys(tBody).length > 0) body.tenancy = tBody;
     }
