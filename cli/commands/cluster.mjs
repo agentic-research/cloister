@@ -458,7 +458,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       for (const e of written.bridged) {
         log(
           `cloister cluster k8s: bridged: ${e.from} → ${e.to}.${e.port} through host 127.0.0.1:${e.hostPort} ` +
-            `(node port ${e.hostPort}; reachable by any local user or process on this host). ` +
+            `(node port ${e.hostPort}). Any local user or process on this host reaches it there, and any pod in the ` +
+            `cluster reaches port "${e.port}" of "${e.to}", so every edge into "${e.to}" is "none". ` +
             `The cluster must publish that node port on host loopback. A kind cluster created from ` +
             `${pathOf(KIND_CONFIG)} does.`,
         );

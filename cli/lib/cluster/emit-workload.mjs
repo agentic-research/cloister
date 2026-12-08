@@ -29,7 +29,7 @@
 
 import { stringify as stringifyYaml } from "yaml";
 
-import { URL_SCHEMES as SCHEMES, envSource, isExposed, joinable, placementFor, portsFor, secretIn, startOf } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, joinable, placementFor, portsFor, secretIn, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
@@ -151,7 +151,7 @@ function headerOf({ name, env, what, external, literal, bound, secrets, inside, 
     ...section("Nothing written here:", inside),
     ...section("For you to provide:", secrets),
     "#",
-    ...tail.map((line) => `# ${line}`),
+    ...tail.map((line) => (line === "" ? "#" : `# ${line}`)),
     "",
   ].join("\n");
 }
@@ -189,6 +189,35 @@ function resourcesOf(bundle) {
 function started(external) {
   const { command, args } = startOf(external);
   return { ...(command.length ? { command } : {}), ...(args.length ? { args } : {}) };
+}
+
+/**
+ * What `cluster k8s` admits to a kubernetes bundle, for its manifest's header.
+ * A port a microvm bundle dials is reached through the node port its Service
+ * publishes, so every source is admitted there, and every edge into the
+ * bundle is "none" (ADR-0070 §3, amendment of 2026-12-08). Which node port is
+ * the operator's to write in the manifest (ADR-0070 §2), and this says so.
+ *
+ * @param {string} name
+ * @param {string[]} callers every bundle a connection into this one is from
+ * @param {Array<{from: string, port: string}>} bridges the bridged edges into it (`bridgedConnections`)
+ * @returns {string[]} the header's last lines
+ */
+function admitted(name, callers, bridges) {
+  if (bridges.length === 0) return [`\`cloister cluster k8s\` admits only its declared callers: ${callers.length ? callers.join(", ") : "none"}.`];
+  const list = (items) => items.map((x) => `"${x}"`).join(", ");
+  const ports = [...new Set(bridges.map((e) => e.port))];
+  const port = `${ports.length === 1 ? "port" : "ports"} ${list(ports)}`;
+  const sources = [...new Set(bridges.map((e) => e.from))];
+  return [
+    `\`cloister cluster k8s\` admits its declared callers: ${callers.join(", ")}, and on ${port} every source.`,
+    `${list(sources)} dial${sources.length === 1 ? "s" : ""} it from the host, through the node port its Service publishes, and a caller`,
+    `through a node port has no pod to select. So every edge into "${name}" is "none" (ADR-0070 §3).`,
+    "",
+    "The node port is yours to choose, in this file (ADR-0070 §2): give the Service `type: NodePort`",
+    `and a \`nodePort\` on ${port}. \`cloister cluster k8s\` reads it here, and refuses the Service`,
+    "until it has one.",
+  ];
 }
 
 /**
@@ -252,7 +281,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
   const header = headerOf({
     name, env, external, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${ports.length ? " and a Service" : ""}`,
-    tail: [`\`cloister cluster k8s\` admits only its declared callers: ${callers.length ? callers.join(", ") : "none"}.`],
+    tail: admitted(name, callers, bridgedConnections(bundles, connections, env).filter((e) => e.to === name)),
   });
   return `${header}\n${objects.map((o) => stringifyYaml(o)).join("---\n")}`;
 }

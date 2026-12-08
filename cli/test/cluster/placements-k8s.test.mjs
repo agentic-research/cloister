@@ -22,7 +22,8 @@ import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { ADDRESS_FAIL_ON, addressNotes, bridgedEdges, emitK8s, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
-import { assertPortsAndConnections, edgeStrength, meetStrength, strengthOf } from "../../lib/cluster/connections.mjs";
+import { assertPortsAndConnections, meetStrength, strengthOf, strengthsIn } from "../../lib/cluster/connections.mjs";
+import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { emitK8sDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
@@ -117,16 +118,18 @@ test("microvm ↔ microvm meets minStrength capability", async () => {
   assert.equal(c.connections[0].minStrength, "capability");
 });
 
-test("microvm ↔ kubernetes does not meet capability (the meet is policy)", async () => {
+test("microvm → kubernetes is bridged: the edge is none, and minStrength policy is refused, saying why", async () => {
   let t = asMicrovm(DEMO_TOML, "orders", "dolt-grpc-demo:dev");
   t = placeAs(t, "orders.yaml", MICROVM());
-  t = t.replace('minStrength = "policy"', 'minStrength = "capability"');
+  // The demo asks orders-db for "policy". The meet of the two kinds would be
+  // policy, but the dial arrives through dolt's node port (ADR-0070 §3,
+  // amendment of 2026-12-08).
   await assert.rejects(
     parseTomlToCluster(t),
-    /"orders" is placed "microvm" and "dolt" is placed "kubernetes", so the edge's strength is "policy" \(the meet of capability and policy\)/,
+    /connection "orders-db" \(from "orders"\) env "local": minStrength "policy" is not met — the edge's strength is "none": port "mysql" of "dolt" is dialled from the host through its node port, for "orders"'s connection "orders-db"\. A caller through a node port has no pod to select, so the NetworkPolicy that lets it in admits every source on that port \(ADR-0070 §3\)/,
   );
-  // At "policy" the same cross-tier edge is legal in the graph…
-  await parseTomlToCluster(t.replace('minStrength = "capability"', 'minStrength = "policy"'));
+  // With no minimum, the same edge is legal in the graph.
+  await parseTomlToCluster(t.replace('minStrength = "policy"', 'minStrength = ""'));
 });
 
 test("an unknown minStrength is refused", async () => {
@@ -363,10 +366,15 @@ const NODEPORT_DOLT = MANIFESTS["dolt.yaml"].replace(
 );
 assert.ok(NODEPORT_DOLT.includes("nodePort: 30306"), "fixture lost its Service");
 
-/** orders is a microvm bundle dialing dolt, which stays kubernetes. */
+/**
+ * orders is a microvm bundle dialing dolt, which stays kubernetes. The edge is
+ * "none" (ADR-0070 §3), so the connection asks for no minimum.
+ */
 function bridgedToml() {
   let t = asMicrovm(DEMO_TOML, "orders", "dolt-grpc-demo:dev");
-  return placeAs(t, "orders.yaml", MICROVM());
+  t = placeAs(t, "orders.yaml", MICROVM());
+  assert.ok(t.includes('minStrength = "policy"'), "fixture lost its minStrength");
+  return t.replace('minStrength = "policy"', 'minStrength = ""');
 }
 const bridgedManifests = { ...MANIFESTS, "dolt.yaml": NODEPORT_DOLT };
 
@@ -444,6 +452,124 @@ test("an all-kubernetes fixture emits no bridge policy and no bridged edge", asy
     bridgedEdges({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => MANIFESTS[p] }),
     [],
   );
+});
+
+// ── what a bridged edge does to every other edge into its target ─────────
+//
+// The target is reached from outside the cluster's network, so every edge
+// into it is "none" (ADR-0070 §3, amendment of 2026-12-08). The parser, the
+// graph and the emitter read that from one function, `strengthsIn`.
+
+/** A kubernetes bundle "reports" dialling dolt's port `port`, asking for `minStrength`. */
+const reports = (port, minStrength, appProtocol = "art.mysql") => `
+[[bundles]]
+name = "reports"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "reports:dev"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "reports.yaml"
+
+[[connections]]
+from = "reports"
+name = "reports-db"
+appProtocol = "${appProtocol}"
+minStrength = "${minStrength}"
+
+[[connections.targets]]
+env = "local"
+bundle = "dolt"
+port = "${port}"
+`;
+
+const MYSQL_PORT = '[[bundles.ports]]\nname = "mysql"\nport = 3306\nappProtocol = "art.mysql"\nexpose = "cluster"\n';
+/** dolt with a second port, "admin". */
+function withAdmin(toml) {
+  assert.ok(toml.includes(MYSQL_PORT), "fixture lost dolt's port");
+  return toml.replace(MYSQL_PORT, `${MYSQL_PORT}\n[[bundles.ports]]\nname = "admin"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\n`);
+}
+
+test("an in-cluster edge into the port a microvm bundle dials is none, and minStrength policy is refused, saying why", async () => {
+  await assert.rejects(
+    parseTomlToCluster(bridgedToml() + reports("mysql", "policy")),
+    /connection "reports-db" \(from "reports"\) env "local": minStrength "policy" is not met — the edge's strength is "none": port "mysql" of "dolt" is dialled from the host through its node port, for "orders"'s connection "orders-db"\. A caller through a node port has no pod to select, so the NetworkPolicy that lets it in admits every source on that port \(ADR-0070 §3\)/,
+  );
+  // With no microvm caller, the NetworkPolicies hold the same edge.
+  await parseTomlToCluster(DEMO_TOML + reports("mysql", "policy"));
+});
+
+test("an in-cluster edge into another port of that bundle is none too: its one Service publishes every port", async () => {
+  await assert.rejects(
+    parseTomlToCluster(withAdmin(bridgedToml()) + reports("admin", "policy", "art.http")),
+    /connection "reports-db" \(from "reports"\) env "local": minStrength "policy" is not met — the edge's strength is "none": "dolt" publishes a node port for "orders"'s connection "orders-db", so its Service publishes port "admin" outside the cluster's network too, and a caller through a node port may reach the pod as its node, which NetworkPolicy always admits \(ADR-0070 §3\)/,
+  );
+  await parseTomlToCluster(withAdmin(DEMO_TOML) + reports("admin", "policy", "art.http"));
+});
+
+test("cluster graph reports the same strength as the build: every edge into dolt is none while a microvm bundle dials it", async () => {
+  const graph = clusterGraph(await parseTomlToCluster(bridgedToml() + reports("mysql", "")), "local");
+  assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.strength, e.carrier]), [
+    ["orders", "dolt", "none", 'microvm → kubernetes, port "mysql", from the host to the target Service\'s node port, through LLO\'s broker'],
+    ["reports", "dolt", "none", 'kubernetes → kubernetes, port "mysql"'],
+  ]);
+  for (const e of graph.edges) {
+    assert.match(e.why, /^port "mysql" of "dolt" is dialled from the host through its node port, for "orders"'s connection "orders-db"\./);
+  }
+  const held = clusterGraph(await parseTomlToCluster(DEMO_TOML + reports("mysql", "")), "local");
+  assert.deepEqual(held.edges.map((e) => [e.from, e.to, e.strength]), [["orders", "dolt", "policy"], ["reports", "dolt", "policy"]]);
+});
+
+/** dolt.yaml with `head` written at the top of its Service's spec. */
+function doltService(head) {
+  const from = "spec:\n  selector:\n    app: dolt\n";
+  assert.ok(MANIFESTS["dolt.yaml"].includes(from), "fixture lost its Service");
+  return { ...MANIFESTS, "dolt.yaml": MANIFESTS["dolt.yaml"].replace(from, `spec:\n${head}  selector:\n    app: dolt\n`) };
+}
+
+const publishing = [
+  ["a NodePort Service", "  type: NodePort\n", /bundle "dolt" manifest dolt\.yaml: Service "dolt" has type "NodePort", "exposed on one port of every node" \(ServiceType, core\/v1\), so it publishes its ports outside the cluster's network\. No microvm bundle dials "dolt" through a node port, and a caller from outside may reach the pod as its node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\)\. An edge into "dolt" would then not be held at "policy" \(ADR-0070 §3\)\. Remove `type`, so the Service is ClusterIP\. Or, if a microvm bundle dials "dolt", declare that connection: every edge into "dolt" is then "none"/],
+  ["a LoadBalancer Service", "  type: LoadBalancer\n", /Service "dolt" has type "LoadBalancer", which "builds on NodePort" \(ServiceSpec\.type, core\/v1\), so it publishes its ports outside the cluster's network\..*Remove `type`, so the Service is ClusterIP/s],
+  ["a ClusterIP Service with externalIPs", "  externalIPs:\n    - 192.0.2.10\n", /Service "dolt" lists externalIPs, addresses "for which nodes in the cluster will also accept traffic for this service" \(ServiceSpec\.externalIPs, core\/v1\), so it publishes its ports outside the cluster's network\..*Remove externalIPs\./s],
+];
+for (const [label, head, re] of publishing) {
+  test(`cluster k8s refuses ${label} when no microvm bundle dials the bundle, saying why`, async () => {
+    await assert.rejects(emit(DEMO_TOML, doltService(head)), re);
+  });
+}
+
+test("cluster k8s refuses an ExternalName Service, and a Service type the API does not define", async () => {
+  await assert.rejects(
+    emit(DEMO_TOML, doltService("  type: ExternalName\n  externalName: db.example.com\n")),
+    /Service "dolt" has type "ExternalName", which "consists of only a reference to an external name" with "no exposing or proxying of any pods involved" \(ServiceType, core\/v1\), so a caller that dials it does not reach bundle "dolt"'s pods\. Give "dolt" a Service that selects them/,
+  );
+  // Refused before the selector is read: an ExternalName Service has none to read.
+  await assert.rejects(
+    emit(bridgedToml(), { ...bridgedManifests, "dolt.yaml": NODEPORT_DOLT.replace("  type: NodePort\n", "  type: ExternalName\n") }),
+    /Service "dolt" has type "ExternalName"/,
+  );
+  await assert.rejects(
+    emit(DEMO_TOML, doltService("  type: Nodeport\n")),
+    /Service "dolt" has type "Nodeport", which is not a type the API defines \(ClusterIP, NodePort, LoadBalancer, ExternalName: ServiceType, core\/v1\)/,
+  );
+});
+
+test("a ClusterIP Service is accepted, its type stated or not, and so is an empty externalIPs list", async () => {
+  for (const head of ["", "  type: ClusterIP\n", "  type: ClusterIP\n  clusterIP: None\n", "  externalIPs: []\n"]) {
+    const files = await emit(DEMO_TOML, doltService(head));
+    assert.ok(files.some((f) => f.path === "dolt/20-networkpolicy.yaml"), JSON.stringify(head));
+  }
+});
+
+test("the Service of a bundle a microvm bundle dials may publish more than its node port: every edge into it is none already", async () => {
+  const more = NODEPORT_DOLT.replace("  type: NodePort\n", "  type: NodePort\n  externalIPs:\n    - 192.0.2.10\n");
+  assert.notEqual(more, NODEPORT_DOLT);
+  const files = await emit(bridgedToml(), { ...bridgedManifests, "dolt.yaml": more });
+  assert.ok(files.some((f) => f.path === "dolt/20-networkpolicy.yaml"));
 });
 
 // ── runtime plan sees placements too ─────────────────────────────────────
@@ -703,7 +829,8 @@ test("knative → kubernetes: the target's policy admits the caller's Knative po
   const out = await lowerKn(mixed, { ...KN_MANIFESTS, "reconciler.yaml": CORE_RECONCILER });
   const policy = out.files.find((f) => f.path === "reconciler/20-networkpolicy.yaml").content;
   assert.match(policy, /namespaceSelector:\n\s+matchLabels:\n\s+kubernetes\.io\/metadata\.name: platform\n\s+podSelector:\n\s+matchLabels:\n\s+serving\.knative\.dev\/service: workqueue/);
-  assert.equal(edgeStrength("knative", "kubernetes"), "policy");
+  // What the two kinds give, with no bridged edge into the target.
+  assert.equal(strengthsIn([], [], "local")("knative", "kubernetes", "reconciler").strength, "policy");
   // A Knative caller with no namespace cannot be named in a policy.
   await assert.rejects(
     lowerKn(mixed, { ...KN_MANIFESTS, "workqueue.yaml": ksvc("workqueue", { namespace: "" }), "reconciler.yaml": CORE_RECONCILER }),
@@ -712,7 +839,7 @@ test("knative → kubernetes: the target's policy admits the caller's Knative po
 });
 
 test("kubernetes → knative: lowered, and worth nothing, because nothing fences a Knative Service from in-cluster callers", async () => {
-  assert.equal(edgeStrength("kubernetes", "knative"), "none");
+  assert.equal(strengthsIn([], [], "local")("kubernetes", "knative", "reconciler").strength, "none");
   const core = (name) => `apiVersion: v1\nkind: Service\nmetadata:\n  name: ${name}\nspec:\n  selector:\n    app: ${name}\n  ports:\n    - name: http\n      port: 80\n      appProtocol: art.http\n`;
   const mixed = KN_HEAD + knBundle("workqueue", { kind: "kubernetes" }) + knBundle("reconciler") + knConnection("none");
   const out = await lowerKn(mixed, { ...KN_MANIFESTS, "workqueue.yaml": core("workqueue") });

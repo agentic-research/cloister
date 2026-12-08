@@ -316,11 +316,11 @@ port = 3306
 appProtocol = "art.mysql"
 expose = "cluster"
 
+# A bridged edge is "none" (ADR-0070 §3): the connection asks for no minimum.
 [[connections]]
 from = "mache"
 name = "mache-db"
 appProtocol = "art.mysql"
-minStrength = "policy"
 
 [[connections.targets]]
 env = "local"

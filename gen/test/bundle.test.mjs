@@ -27,6 +27,7 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { bundleCli } from "../bundle.mjs";
 import { COMMANDS, STANDALONE, renderCommandHelp } from "../../cli/surface.mjs";
+import { asTheKindSmokeEdits } from "../../dev/lowered-kind-edits.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SAMPLE = resolve(ROOT, "test/fixtures/terraform/kubernetes-plan.show.json");
@@ -197,7 +198,8 @@ const source = (args, cwd) => spawnSync(process.execPath, [resolve(ROOT, "bin/cl
 
 /**
  * Run each of `steps` in turn in two copies of `fixture`, one with the one
- * file and one with the source CLI. Returns the last step's results.
+ * file and one with the source CLI. A step is a command's arguments, or a
+ * function given each copy's directory. Returns the last command's results.
  */
 function bothIn(fixture, steps) {
   const make = (tag) => {
@@ -211,6 +213,12 @@ function bothIn(fixture, steps) {
   let bundled;
   let fromSource;
   for (const args of steps) {
+    // A step that is not a command is an edit the user makes between two.
+    if (typeof args === "function") {
+      args(a);
+      args(b);
+      continue;
+    }
     bundled = cli(args, a);
     fromSource = source(args, b);
     assert.equal(fromSource.status, 0, `${args.join(" ")}: ${fromSource.stderr}`);
@@ -224,8 +232,10 @@ const RUNS = {
   "inspect": ["test/fixtures/terraform", [["inspect", "--terraform", "kubernetes-plan.show.json", "--json"]]],
   "cluster graph": ["test/e2e/lowered-kind", [["cluster", "graph", "--env", "local"]]],
   "cluster lower": ["test/e2e/lowered-kind", [LOWER]],
-  // k8s works from the manifests lower writes, as it does for a user.
-  "cluster k8s": ["test/e2e/lowered-kind", [LOWER, ["cluster", "k8s", "--env", "local", "--out", "k8s"]]],
+  // k8s works from the manifests lower writes, as it does for a user, with
+  // the one edit the scenario's operator makes to them: the node port a
+  // microvm bundle dials, which cluster.toml does not state (ADR-0070 §2).
+  "cluster k8s": ["test/e2e/lowered-kind", [LOWER, asTheKindSmokeEdits, ["cluster", "k8s", "--env", "local", "--out", "k8s"]]],
 };
 
 test("every standalone command has a run here, and inspect is one of them", () => {

@@ -315,6 +315,14 @@ A connection is only as strong as the weaker of its two ends. If you set
 | `knative` | Knative's own label keeps it off outside routes. Which in-cluster caller may reach it is not enforced | `none` |
 | `cloudRun` | Checked against a plan by `inspect`; nothing enforces it | `none` |
 
+A `NetworkPolicy` holds for callers inside the cluster's network. A microVM
+dials a Kubernetes service from the host, through a node port its Service
+publishes, and a policy cannot tell that caller from any other. So every
+connection into a service a microVM dials reads `none`. Any other service's
+Service must keep its ports inside the cluster: `cluster k8s` refuses
+`NodePort`, `LoadBalancer` and `externalIPs` there
+([ADR-0070 §3](docs/adr/0070-placements-and-channel-strength.md)).
+
 `workerd` is not a placement. It is a program that a placed bundle's process
 runs: the gateway is such a bundle. A bundle of kind `workerd` is a Worker
 inside another bundle's workerd. It names that bundle in

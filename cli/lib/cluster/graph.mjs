@@ -32,12 +32,14 @@
 import {
   MANIFEST_KINDS,
   STRENGTHS,
+  bridgedWhy,
   checkableBundle,
-  edgeStrength,
+  isBridged,
   joinable,
   normalizeConnections,
   placementFor,
   placementManifest,
+  strengthsIn,
 } from "./connections.mjs";
 import { connectionEdgeOf, networkExposure, networkPlan } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
@@ -186,8 +188,12 @@ export function clusterGraph(cluster, env) {
   const services = bundleServices(view.cluster, view.env);
   const edges = [];
   const elsewhere = [];
+  const connections = normalizeConnections(cluster.connections ?? []);
+  // What holds an edge between two placed bundles: the same function the
+  // minStrength rail reads.
+  const strengthIn = strengthsIn([...bundles.values()], connections, env);
 
-  for (const c of normalizeConnections(cluster.connections ?? [])) {
+  for (const c of connections) {
     const target = c.targets.find((t) => t.env === env);
     if (!target) {
       elsewhere.push({ from: c.from, name: c.name, envs: c.targets.map((t) => t.env) });
@@ -218,22 +224,31 @@ export function clusterGraph(cluster, env) {
     const unwritten = [[c.from, fromKind], [target.bundle, toKind]]
       .filter(([name, kind]) => MANIFEST_KINDS.includes(kind) && placementManifest(bundles.get(name), env) === "")
       .map(([name]) => name);
-    const lowered = fromKind !== null && toKind !== null && joinable(fromKind, toKind) && unwritten.length === 0;
+    // A bridged edge is lowered on both sides: `runtime plan` writes the
+    // guest's half, and `cluster k8s` the cluster's (ADR-0072 §4).
+    const bridged = isBridged(fromKind, toKind);
+    const lowered = fromKind !== null && toKind !== null && (joinable(fromKind, toKind) || bridged) && unwritten.length === 0;
     // Between two compose bundles the strength is a fact about this edge,
     // read from the network plan the emitter attaches services from.
     const composed = fromKind === "compose" && toKind === "compose" ? composeConnection(c, nets, plan, services) : null;
-    const strength = composed ? composed.strength : lowered ? edgeStrength(fromKind, toKind) : "none";
+    const held = !composed && lowered ? strengthIn(fromKind, toKind, target.bundle) : null;
+    const strength = composed ? composed.strength : held ? held.strength : "none";
+    const over = composed?.over ? `, ${composed.over}` : bridged ? ", from the host to the target Service's node port, through LLO's broker" : "";
     edges.push({
       from: c.from,
       to: target.bundle,
       declaredAs: "connection",
       name: c.name,
-      carrier: `${fromKind ?? "unplaced"} → ${toKind ?? "unplaced"}, port "${target.port}"${composed?.over ? `, ${composed.over}` : ""}`,
+      carrier: `${fromKind ?? "unplaced"} → ${toKind ?? "unplaced"}, port "${target.port}"${over}`,
       strength,
       // "none" when cluster.toml asks for no minimum: every edge meets it.
       minStrength: c.minStrength || "none",
       meetsMinimum: STRENGTHS.indexOf(strength) >= STRENGTHS.indexOf(c.minStrength || "none"),
-      why: composed ? composed.why : connectionWhy([[c.from, fromKind], [target.bundle, toKind]], fromKind, toKind, strength, unwritten),
+      why: composed
+        ? composed.why
+        : held?.bridges.length
+          ? bridgedWhy(target.bundle, target.port, held.bridges)
+          : connectionWhy([[c.from, fromKind], [target.bundle, toKind]], fromKind, toKind, strength, unwritten),
       role: edgeRole(c.from, target.bundle, declared),
     });
   }

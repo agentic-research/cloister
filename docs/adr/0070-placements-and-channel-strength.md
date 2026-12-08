@@ -633,6 +633,56 @@ microVM from `capability` to `policy`, because the guest then uses the host
 network filtered by a port map. It stays off by default, as LLO agreed, and it
 is an operator decision outside the plan (the host runtime's existing rule).
 
+**Amendment (2026-12-08): every edge into a bundle a microvm bundle dials is
+`none`.** A microvm bundle reaches a kubernetes bundle from the host, through
+LLO's broker, at the node port the target's Service publishes (§4,
+[ADR-0072](0072-placements-are-realizers.md) §4). The rail read that edge as
+the meet of its ends, `policy`, and every other edge into the target as
+`policy` too. Neither held:
+
+- **On the bridged port, every source is admitted.** A caller through a node
+  port has no pod to select, so the NetworkPolicy `cluster k8s` writes for the
+  bridge has no `from`, and an ingress rule with none "matches all sources"
+  (`NetworkPolicyIngressRule`, `networking/v1` in `k8s.io/api`, read at
+  v0.37.3). Any pod in the cluster reaches that port.
+- **The target's other ports are published as well.** It has one Service, and
+  each port of a NodePort Service has a node port, "the port on each node on
+  which this service is exposed" (`ServicePort`, `core/v1`). NetworkPolicy
+  admits what comes from "the pod's local node" (`NetworkPolicySpec.ingress`),
+  and the API promises a caller through a node port its own address only under
+  `externalTrafficPolicy: Local` (`ServiceSpec`), which `cluster.toml` does not
+  state.
+
+So every edge into such a bundle is `none`, and a `minStrength` above that
+fails the build with this reason. One function gives each edge between two
+placed bundles its strength, `strengthsIn` (`cli/lib/cluster/connections.mjs`),
+and the parser's floor, `cluster graph` and `cluster k8s` all read it. The
+header `cluster lower` writes on the bundle's manifest says so, and says the
+node port is the operator's to write there (§2: no `cluster.toml` field states
+it).
+
+The same bound is what `policy` rests on for every other kubernetes bundle: it
+holds for a caller inside the cluster's network. So on a bundle no microvm
+bundle dials, `cluster k8s` refuses a Service that publishes its ports outside
+it: type `NodePort`, "exposed on one port of every node" (`ServiceType`,
+`core/v1`); type `LoadBalancer`, which "builds on NodePort"
+(`ServiceSpec.type`); and any `externalIPs`, addresses "for which nodes in the
+cluster will also accept traffic for this service" (`ServiceSpec`). On every
+kubernetes bundle it refuses type `ExternalName`, which "consists of only a
+reference to an external name", with "no exposing or proxying of any pods
+involved" (`ServiceType`), so a caller that dials it never reaches the
+bundle's pods, and a type the API does not define.
+
+The kind job runs one bridged edge (`test/e2e/lowered-kind/cluster.toml`). Its
+microvm end is declared and not started, and a dial from the host stands in
+for the broker. The node port the operator wrote is published on `127.0.0.1`
+by `kind.conf`, the dial through it reaches the pod, and a pod with no
+declared connection reaches the bundle too, as `none` says.
+
+Not read yet: a pod on the node's network (`hostNetwork`), or a container
+port published on the node (`hostPort`). Either is reached from outside the
+cluster's network as a node port is, and `cluster k8s` does not read them.
+
 ### 4. Each placement lowers edges to its native mechanism
 
 | Placement | An edge becomes |
@@ -733,12 +783,11 @@ line breaks. The kind job creates the cluster of each scenario from
 `kind.conf` and applies with `apply.sh`, and
 `cli/test/cluster/lower.test.mjs` holds `dev/lowered-kind.sh` to both.
 
-Still open. No scenario has a bridged edge, so the port mapping has not run
-on a cluster. That run belongs with deciding what admits a bridged edge on the
-cluster side, where the NetworkPolicy admits every source on the port. A
-Knative manifest whose objects state several namespaces gets one apply line,
-which kubectl refuses. A bundle's name is held to a DNS label, and a Service's
-name must also start with a letter.
+Still open. A Knative manifest whose objects state several namespaces gets
+one apply line, which kubectl refuses. A bundle's name is held to a DNS label,
+and a Service's name must also start with a letter. (The port mapping has run
+on a cluster since the §3 amendment of 2026-12-08, which decides what admits a
+bridged edge on the cluster side.)
 
 ## Rails shipped with the implementation
 
@@ -806,7 +855,11 @@ name must also start with a letter.
   - adds a default-deny-ingress NetworkPolicy;
   - adds one NetworkPolicy per declared kubernetes ↔ kubernetes connection,
     admitting the source namespace + source Service selector to the target
-    Service selector on the Service's `targetPort`, TCP.
+    Service selector on the Service's `targetPort`, TCP;
+  - refuses a Service that publishes its ports outside the cluster (type
+    `NodePort` or `LoadBalancer`, or `externalIPs`) on a bundle no microvm
+    bundle dials, and type `ExternalName` or a type the API does not define on
+    any (§3 amendment of 2026-12-08).
 
   The operator's objects carry no namespace, so each bundle directory is
   applied with `kubectl apply -n <bundle>`. Beside the directories it writes
@@ -818,6 +871,8 @@ name must also start with a letter.
   `runtime plan` lowers the edge to a `connections/v1` entry and a connect
   grant. `cluster k8s` lowers it to a NetworkPolicy admitting the target
   Service's node port, and `kind.conf` publishes that port on host loopback.
+  Every edge into the target is `none` (§3 amendment of 2026-12-08), and the
+  kind job runs one such edge, with a dial from the host in the broker's place.
   `cluster up` refuses the edge by name until the host runtime starts a run
   with LLO's broker (`cloister-f40a86`). Any other edge across placements
   is refused by name, except kubernetes with knative, which share a cluster

@@ -28,6 +28,12 @@
 #         file of its own, reaches the server at the address the cluster gave
 #         it, in the Namespace the operator wrote (ADR-0070 §2, extraManifests)
 #       - an undeclared pod is REFUSED by the cluster
+#       - the port a microvm bundle dials (a bridged edge, ADR-0072 §4) is
+#         published on the host's loopback, and nowhere else, by the kind.conf
+#         the cluster was created from, and answers there
+#       - and, as `cluster graph` says ("none"), an undeclared pod reaches
+#         that port too: the NetworkPolicy that admits a dial through a node
+#         port cannot tell its sources apart (ADR-0070 §3)
 #
 #   knative                test/e2e/lowered-knative/cluster.toml
 #       Knative Serving and Kourier are installed first.
@@ -64,8 +70,8 @@
 # cluster that enforces nothing, and "strength: policy" would be a word.
 #
 # Needs: kind (>= 0.24, whose network plugin enforces NetworkPolicy), kubectl,
-# docker, node, and curl for the knative scenario. Run from the repository
-# root: `task smoke:lowered-kind` or `task smoke:lowered-knative`.
+# docker, node, and curl for the kubernetes and knative scenarios. Run from
+# the repository root: `task smoke:lowered-kind` or `task smoke:lowered-knative`.
 #
 #   KEEP_CLUSTER=1   leave the kind cluster up afterwards, to look around
 #   CLUSTER_NAME     kind cluster name (default: cloister-lowered-<scenario>)
@@ -101,6 +107,7 @@ k() { kubectl --context "$CONTEXT" "$@"; }
 
 TOOLS=(kind kubectl docker node)
 [ "$SCENARIO" = "knative" ] && TOOLS+=(curl sha256sum) # to fetch and verify the Knative release
+[ "$SCENARIO" = "kubernetes" ] && TOOLS+=(curl) # to dial a node port from the host
 for tool in "${TOOLS[@]}"; do
   command -v "$tool" >/dev/null 2>&1 || fail "$tool is not installed; the $SCENARIO scenario needs: ${TOOLS[*]}"
 done
@@ -224,6 +231,16 @@ node "$ROOT/bin/cloister.mjs" cluster resolve --dir "$WORK"
 say "lower cluster.toml to manifests ($SCENARIO)"
 node "$ROOT/bin/cloister.mjs" cluster lower --dir "$WORK" --env "$ENV_NAME"
 
+if [ "$SCENARIO" = "kubernetes" ]; then
+  say "publish the node port the microvm bundle dials, as an operator would"
+  # vm dials published from the host, through the node port its Service
+  # publishes (ADR-0072 §4). Which port is the operator's to write in the
+  # manifest, and never cloister's (ADR-0070 §2): lowering wrote a ClusterIP
+  # Service and says so in the file's header, and `cluster k8s` refuses the
+  # edge until the Service publishes one. This is that edit, and nothing else.
+  node "$ROOT/dev/publish-node-port.mjs" "$WORK/published.yaml" http 30080
+fi
+
 say "check the manifests, every image pinned by digest, and write the NetworkPolicies"
 # `--fail-on` makes the address check's notes refusals (ADR-0070 §2): no
 # value may name a cluster address that is no bundle placed here, and no
@@ -271,7 +288,9 @@ sh "$WORK/k8s/apply.sh" --context "$CONTEXT"
 
 if [ "$SCENARIO" != "knative" ]; then
   say "wait for the workloads"
-  for bundle in server caller stranger; do
+  bundles=(server caller stranger)
+  [ "$SCENARIO" = "kubernetes" ] && bundles+=(published)
+  for bundle in "${bundles[@]}"; do
     k rollout status "deployment/$bundle" -n "$bundle" --timeout=180s
   done
   hostport="$(given_hostport caller deployment/caller SERVER_URL .spec.template.spec)"
@@ -320,6 +339,43 @@ if [ "$SCENARIO" != "knative" ]; then
     purpose="$(k get namespace reader -o jsonpath='{.metadata.labels.purpose}')"
     [ "$purpose" = "lowered-kind-smoke" ] || fail "namespace reader carries purpose=\"$purpose\", not the label the operator's own Namespace gives it"
     echo "ok: reader runs in the Namespace its operator wrote"
+
+    say "the port a microvm bundle dials is published on the host's loopback, and answers there"
+    # kind.conf, which `cluster k8s` wrote from the node port in published's
+    # manifest, publishes it on 127.0.0.1 and nowhere else. docker says where
+    # the node's port is bound.
+    bound="$(docker port "${CLUSTER_NAME}-control-plane" 30080/tcp)" \
+      || fail "the kind node publishes no port 30080: the cluster was not created with the mapping kind.conf holds"
+    [ "$bound" = "127.0.0.1:30080" ] || fail "node port 30080 is bound at \"$bound\", not at 127.0.0.1:30080 alone: kind.conf did not publish it on loopback"
+    echo "ok: node port 30080 is bound at $bound only"
+    # No microVM runs here. LLO's broker dials this address from the host for
+    # vm's guest (ADR-0072 §4), and so does this. The answer is the hostname
+    # of the pod that served it, so it is published that answered.
+    served=""
+    for _ in $(seq 1 30); do
+      served="$(curl -fsS --max-time 5 http://127.0.0.1:30080/hostname 2>/dev/null || true)"
+      case "$served" in published-*) break ;; esac
+      sleep 2
+    done
+    case "$served" in
+      published-*) echo "ok: host → published at 127.0.0.1:30080, answered by $served" ;;
+      *) fail "nothing answered at 127.0.0.1:30080, the node port vm dials: ${served:-no response}" ;;
+    esac
+
+    say "an undeclared pod reaches the port a microvm bundle dials, as cluster graph says"
+    # The NetworkPolicy that admits vm's dial cannot name its source: a dial
+    # through a node port has no pod to select. So it admits every source on
+    # that port, and `cluster graph` calls every edge into published "none"
+    # (ADR-0070 §3). stranger declares no connection to published and gets
+    # in, while the server's policy refuses it below: the difference is the
+    # bridge, not a cluster that enforces nothing.
+    reached=0
+    for _ in $(seq 1 30); do
+      if connects stranger deployment/stranger published.published.svc.cluster.local:8080; then reached=1; break; fi
+      sleep 2
+    done
+    [ "$reached" = "1" ] || fail "stranger could not reach published, though cluster graph says every edge into it is \"none\": the NetworkPolicy that admits vm's dial admits every source on that port"
+    echo "ok: stranger → published, with no declared connection: none, as cluster graph says"
   fi
 
   if [ "$SCENARIO" = "drafted" ]; then

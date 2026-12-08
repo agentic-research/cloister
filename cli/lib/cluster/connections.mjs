@@ -129,7 +129,7 @@ export function meetStrength(a, b) {
 }
 
 /**
- * The strength of one edge, from the kinds of its two ends.
+ * The strength the kinds of an edge's two ends give it.
  *
  * It is the weaker end's, with one exception that is a fact about direction.
  * Strength is about the TARGET: can something that is not a declared caller
@@ -138,10 +138,115 @@ export function meetStrength(a, b) {
  * refuses the rest: `policy`. The other way round the request goes through
  * Knative's ingress and activator, the target has no policy, and the edge is
  * `none` like any into a knative bundle (ADR-0070 §3 amendment).
+ *
+ * Not exported. What reaches the target matters as well as the two kinds, so
+ * an edge's strength is read from `strengthsIn`.
  */
-export function edgeStrength(fromKind, toKind) {
+function kindStrength(fromKind, toKind) {
   if (fromKind === "knative" && toKind === "kubernetes") return "policy";
   return meetStrength(strengthOf(fromKind), strengthOf(toKind));
+}
+
+/**
+ * Whether an edge between two placements is bridged: a microvm bundle dialling
+ * a kubernetes one. Of the edges across placements, it is the one carried
+ * through the host. LLO's broker takes it from the guest's socket to the node
+ * port the target's Service publishes (ADR-0072 §4, `cloister-55424e`). Every
+ * lowering and every report asks this, so they agree on which edges are
+ * bridged.
+ */
+export const isBridged = (fromKind, toKind) => fromKind === "microvm" && toKind === "kubernetes";
+
+/**
+ * The bridged edges in `env`, in the order cluster.toml declares them. An
+ * edge is read through the hosts of its two ends, as the parser reads it
+ * (ADR-0089 §4).
+ *
+ * @param {Array<object>} bundles every bundle the cluster declares, checkable or validated
+ * @param {Array<object>} connections normalized connections
+ * @param {string} env
+ * @returns {Array<{connection: string, from: string, to: string, port: string}>}
+ */
+export function bridgedConnections(bundles, connections, env) {
+  const byName = new Map(bundles.map((b) => [b.name, b]));
+  const kindOf = (name) => placementFor(hostOf(byName.get(name), byName), env);
+  const out = [];
+  for (const c of placedConnections({ bundles, connections })) {
+    const t = c.targets.find((x) => x.env === env);
+    if (t && isBridged(kindOf(c.from), kindOf(t.bundle))) out.push({ connection: c.name, from: c.from, to: t.bundle, port: t.port });
+  }
+  return out;
+}
+
+/**
+ * The bundles a bridged edge reaches in `env`, each with the bridged edges
+ * into it (`bridgedConnections`).
+ *
+ * @returns {Map<string, Array<{connection: string, from: string, to: string, port: string}>>}
+ */
+export function bridgedTargets(bundles, connections, env) {
+  const out = new Map();
+  for (const e of bridgedConnections(bundles, connections, env)) {
+    if (!out.has(e.to)) out.set(e.to, []);
+    out.get(e.to).push(e);
+  }
+  return out;
+}
+
+/**
+ * The strength of every edge between two placed bundles in `env`, from the
+ * declaration (ADR-0070 §3). The minStrength rail and `cluster graph` both read
+ * it, so they say the same of every edge.
+ *
+ * It is what the kinds of the edge's two ends give, except into a bundle a
+ * bridged edge reaches. That bundle is reached from outside its cluster's
+ * network, so every edge into it is "none", whatever its ends are (ADR-0070
+ * §3, amendment of 2026-12-08):
+ *
+ * - On a bridged port, the NetworkPolicy `cluster k8s` writes admits every
+ *   source. A caller through a node port has no pod to select, and an ingress
+ *   rule with no `from` "matches all sources" (`NetworkPolicyIngressRule`,
+ *   `networking/v1` in `k8s.io/api`, read at v0.37.3).
+ * - On any other port, the target's one Service publishes that port as well.
+ *   Each port of a NodePort or LoadBalancer Service has a `nodePort`, "the
+ *   port on each node on which this service is exposed" (`ServicePort`,
+ *   `core/v1`). NetworkPolicy admits whatever comes from the pod's own node
+ *   (`NetworkPolicySpec.ingress`), and the API promises a caller through a
+ *   node port its own address only under `externalTrafficPolicy: Local`
+ *   (`ServiceSpec`). So nothing the declaration states refuses a caller there.
+ *
+ * @param {Array<object>} bundles every bundle the cluster declares, checkable or validated
+ * @param {Array<object>} connections normalized connections
+ * @param {string} env
+ * @returns {(fromKind: string, toKind: string, target: string) => {strength: string, bridges: Array<{connection: string, from: string, to: string, port: string}>}}
+ *   `bridges` is empty unless a bridged edge reaches the target
+ */
+export function strengthsIn(bundles, connections, env) {
+  const bridged = bridgedTargets(bundles, connections, env);
+  return (fromKind, toKind, target) => {
+    const bridges = bridged.get(target) ?? [];
+    return { strength: bridges.length > 0 ? "none" : kindStrength(fromKind, toKind), bridges };
+  };
+}
+
+/**
+ * Why an edge into port `port` of `target`, which a bridged edge reaches, is
+ * "none" (`strengthsIn`). One sentence, so the build's refusal and
+ * `cluster graph` give the same reason.
+ *
+ * @param {string} target
+ * @param {string} port
+ * @param {Array<{connection: string, from: string, to: string, port: string}>} bridges
+ */
+export function bridgedWhy(target, port, bridges) {
+  const by = (list) => list.map((b) => `"${b.from}"'s connection "${b.connection}"`).join(" and ");
+  const here = bridges.filter((b) => b.port === port);
+  if (here.length > 0) {
+    return `port "${port}" of "${target}" is dialled from the host through its node port, for ${by(here)}. A caller ` +
+      `through a node port has no pod to select, so the NetworkPolicy that lets it in admits every source on that port`;
+  }
+  return `"${target}" publishes a node port for ${by(bridges)}, so its Service publishes port "${port}" outside the ` +
+    `cluster's network too, and a caller through a node port may reach the pod as its node, which NetworkPolicy always admits`;
 }
 
 /** The label Knative puts on every pod of a Service; its value is the Service's name. */
@@ -795,6 +900,10 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
 
   const seen = new Set();
   const edges = new Map();
+  // Edges between two placed bundles, each held to its minStrength once every
+  // connection is read: a bridged edge into a bundle decides what every other
+  // edge into it is (`strengthsIn`).
+  const floors = [];
   for (const c of connections) {
     const where = `connection "${c.name}" (from "${c.from}")`;
     if (c.name === "") throw new Error(`a connection from "${c.from}" has an empty name`);
@@ -915,22 +1024,13 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       if (!inside && isSocketPort(port) && fromKind !== "compose") {
         throw new Error(`${tw}: port "${t.bundle}.${t.port}" is a unix socket, which only compose carries, and "${c.from}" is placed "${fromKind}" for env "${t.env}" (ADR-0075 §11)`);
       }
-      // ADR-0070 §3: the edge is as strong as its weaker end. Not for an edge
-      // between two compose bundles: its strength is a fact about THAT edge
-      // (who else is on its network), not about the kind, so `emit-compose`
-      // holds it to its minStrength when it lowers it (ADR-0075 §7).
+      // ADR-0070 §3: the edge is held to its minStrength below, by
+      // `strengthsIn`. Not an edge between two compose bundles: its strength
+      // is a fact about THAT edge (who else is on its network), not about the
+      // kind, so `emit-compose` holds it to its minStrength when it lowers it
+      // (ADR-0075 §7).
       const composeEdge = fromKind === "compose" && toKind === "compose";
-      if (c.minStrength !== "" && !composeEdge && !inside) {
-        const strength = edgeStrength(fromKind, toKind);
-        if (STRENGTHS.indexOf(strength) < STRENGTHS.indexOf(c.minStrength)) {
-          throw new Error(
-            `${tw}: minStrength "${c.minStrength}" is not met — "${c.from}" is placed ` +
-              `"${fromKind}" and "${t.bundle}" is placed "${toKind}", ` +
-              `so the edge's strength is "${strength}" (the meet of ` +
-              `${strengthOf(fromKind)} and ${strengthOf(toKind)})`,
-          );
-        }
-      }
+      if (c.minStrength !== "" && !composeEdge && !inside) floors.push({ tw, c, t, fromKind, toKind });
       // Two connections from one bundle to the same port in one env are one
       // edge declared twice. Refused here, by name, rather than surfacing
       // later as a guestPort collision that names neither connection. A
@@ -952,6 +1052,24 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       }
       edges.set(edge, c.name);
     }
+  }
+
+  const strengths = new Map();
+  for (const { tw, c, t, fromKind, toKind } of floors) {
+    if (!strengths.has(t.env)) strengths.set(t.env, strengthsIn(bundles, connections, t.env));
+    const { strength, bridges } = strengths.get(t.env)(fromKind, toKind, t.bundle);
+    if (STRENGTHS.indexOf(strength) >= STRENGTHS.indexOf(c.minStrength)) continue;
+    if (bridges.length > 0) {
+      throw new Error(`${tw}: minStrength "${c.minStrength}" is not met — the edge's strength is "none": ${bridgedWhy(t.bundle, t.port, bridges)} (ADR-0070 §3)`);
+    }
+    const meet = meetStrength(strengthOf(fromKind), strengthOf(toKind));
+    throw new Error(
+      `${tw}: minStrength "${c.minStrength}" is not met — "${c.from}" is placed ` +
+        `"${fromKind}" and "${t.bundle}" is placed "${toKind}", ` +
+        `so the edge's strength is "${strength}" (${strength === meet
+          ? `the meet of ${strengthOf(fromKind)} and ${strengthOf(toKind)}`
+          : "a knative caller reaches the kubernetes pod directly, so the target's NetworkPolicy holds it"})`,
+    );
   }
 }
 
@@ -1329,7 +1447,7 @@ function lowerGrants(bundles, connections, options, dials) {
     }
     const tb = bundles.find((b) => b.name === target.bundle);
     const targetKind = placementFor(tb, env);
-    if (targetKind !== "microvm" && targetKind !== "kubernetes") {
+    if (targetKind !== "microvm" && !isBridged(selfKind, targetKind)) {
       // The other end would never bind the socket: any other placement is not
       // joined by this lowering (ADR-0070 §4).
       refuseCrossPlacement(c, name, "microvm", target.bundle, targetKind, env);
@@ -1406,7 +1524,7 @@ export function lowerBridgedConnections(bundles, connections, options) {
     const target = c.targets.find((t) => t.env === env);
     if (!target) continue;
     const tb = bundles.find((b) => b.name === target.bundle);
-    if (placementFor(tb, env) !== "kubernetes") continue;
+    if (!isBridged("microvm", placementFor(tb, env))) continue;
     const where = `connection "${c.name}" (from "${name}")`;
     const nameProblem = dnsLabelProblem(c.name);
     if (nameProblem) {
