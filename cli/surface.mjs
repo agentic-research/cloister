@@ -390,8 +390,10 @@ export const COMMANDS = [
       "\"none\", and `cluster up` refuses the edge until the host runtime runs LLO's " +
       "broker. Any other edge to another placement is refused. The Service of a " +
       "kubernetes bundle no microvm bundle dials keeps its ports inside the cluster: type " +
-      "NodePort or LoadBalancer, or externalIPs, is refused there. Type ExternalName, which " +
-      "reaches no pod, and a type the API does not define are refused for every bundle. " +
+      "NodePort or LoadBalancer, or externalIPs, is refused there, and so is a container " +
+      "hostPort. Type ExternalName, which reaches no pod, and a type the API does not define " +
+      "are refused for every bundle, and so is a pod with hostNetwork, kubernetes or knative: " +
+      "what it sends comes from its node, which every NetworkPolicy admits. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +

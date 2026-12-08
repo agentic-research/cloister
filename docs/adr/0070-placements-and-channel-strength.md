@@ -679,9 +679,26 @@ for the broker. The node port the operator wrote is published on `127.0.0.1`
 by `kind.conf`, the dial through it reaches the pod, and a pod with no
 declared connection reaches the bundle too, as `none` says.
 
-Not read yet: a pod on the node's network (`hostNetwork`), or a container
-port published on the node (`hostPort`). Either is reached from outside the
-cluster's network as a node port is, and `cluster k8s` does not read them.
+**A pod on its node's network is refused too.** `cluster k8s` reads the pod
+template of each workload in a bundle's manifest, of the kinds it knows
+(`WORKLOADS`, `cli/lib/cluster/manifest-addresses.mjs`):
+
+- A pod with `hostNetwork` uses "the host's network namespace" (`PodSpec`,
+  `core/v1`). What it sends comes from its node, which every NetworkPolicy
+  admits, so it reaches every pod on that node, whatever was declared, and it
+  serves on the node's addresses. It is refused in every bundle, kubernetes or
+  knative, whether a microvm bundle dials it or not. Knative admits one behind
+  its `kubernetes.podspec-hostnetwork` flag.
+- A container port with a `hostPort`, a port "to expose on the host"
+  (`ContainerPort`), is refused where a node port is: on a kubernetes bundle
+  no microvm bundle dials. Knative refuses one itself (`ContainerPortMask` in
+  knative/serving's `pkg/apis/serving/fieldmask.go`, read at
+  knative-v1.24.0).
+
+`policy` still rests on two things `cluster k8s` does not read. Only the
+platform runs in a node's network namespace (the network plugin's and
+kube-proxy's own pods do), because a pod there is the node to NetworkPolicy.
+And a workload of a kind it does not know has pods it does not read.
 
 ### 4. Each placement lowers edges to its native mechanism
 
@@ -859,7 +876,9 @@ bridged edge on the cluster side.)
   - refuses a Service that publishes its ports outside the cluster (type
     `NodePort` or `LoadBalancer`, or `externalIPs`) on a bundle no microvm
     bundle dials, and type `ExternalName` or a type the API does not define on
-    any (§3 amendment of 2026-12-08).
+    any (§3 amendment of 2026-12-08);
+  - refuses a pod with `hostNetwork` in any bundle, and a container
+    `hostPort` where it refuses a node port (the same amendment).
 
   The operator's objects carry no namespace, so each bundle directory is
   applied with `kubectl apply -n <bundle>`. Beside the directories it writes

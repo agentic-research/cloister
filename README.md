@@ -318,9 +318,11 @@ A connection is only as strong as the weaker of its two ends. If you set
 A `NetworkPolicy` holds for callers inside the cluster's network. A microVM
 dials a Kubernetes service from the host, through a node port its Service
 publishes, and a policy cannot tell that caller from any other. So every
-connection into a service a microVM dials reads `none`. Any other service's
-Service must keep its ports inside the cluster: `cluster k8s` refuses
-`NodePort`, `LoadBalancer` and `externalIPs` there
+connection into a service a microVM dials reads `none`. Any other service
+must keep its ports inside the cluster: `cluster k8s` refuses `NodePort`,
+`LoadBalancer`, `externalIPs` and a container `hostPort` there. A pod with
+`hostNetwork` is refused in every service, because what it sends comes from
+its node, and a policy admits the node
 ([ADR-0070 §3](docs/adr/0070-placements-and-channel-strength.md)).
 
 `workerd` is not a placement. It is a program that a placed bundle's process

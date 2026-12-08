@@ -68,6 +68,42 @@ export function containerImages(objects) {
   return images;
 }
 
+/**
+ * What a manifest's workloads open on their node's network, from the pod spec
+ * (`PodSpec` and `ContainerPort`, `core/v1` in `k8s.io/api`, read at
+ * v0.37.3): a pod that uses "the host's network namespace" (`hostNetwork`),
+ * and a container port "to expose on the host" (`hostPort`), of an init or
+ * app container.
+ *
+ * A field is reported when it is present and is not the API's "not set":
+ * `false` for hostNetwork, `0` for hostPort, or null. So a value the API
+ * would refuse is reported, never read as unset. An unknown workload kind is
+ * not read, as everywhere in this module.
+ *
+ * @returns {Array<{workload: string, field: "hostNetwork" | "hostPort", container?: string, value: unknown}>}
+ */
+export function nodeNetworking(objects) {
+  const found = [];
+  const set = (value, unset) => value !== undefined && value !== null && value !== unset;
+  for (const obj of objects) {
+    const workload = WORKLOADS.find((id) => isObject(obj, id));
+    if (!workload) continue;
+    const pod = at(obj, workload.path);
+    if (!isTable(pod)) continue;
+    const name = `${obj.kind} "${obj.metadata?.name ?? "<unnamed>"}"`;
+    if (set(pod.hostNetwork, false)) found.push({ workload: name, field: "hostNetwork", value: pod.hostNetwork });
+    for (const c of [...list(pod.initContainers), ...list(pod.containers)]) {
+      if (!isTable(c)) continue;
+      for (const p of list(c.ports)) {
+        if (isTable(p) && set(p.hostPort, 0)) {
+          found.push({ workload: name, field: "hostPort", container: typeof c.name === "string" ? c.name : "", value: p.hostPort });
+        }
+      }
+    }
+  }
+  return found;
+}
+
 const CONFIG_MAP = Object.freeze({ group: "", kind: "ConfigMap" });
 const SECRET = Object.freeze({ group: "", kind: "Secret" });
 const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
