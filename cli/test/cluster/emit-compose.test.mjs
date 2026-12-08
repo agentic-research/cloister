@@ -11,7 +11,7 @@ import { strict as assert } from "node:assert";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { resolveTenancy, emitCompose } from "../../lib/cluster/emit-compose.mjs";
+import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -78,6 +78,8 @@ function inputWithTenancy(name, tenancy = {}) {
       workerdId: "",
       trustedTier: false,
       sharesWorkerdWith: [],
+      host: "",
+      sharesHostWith: [],
       ...tenancy,
     },
   };
@@ -98,113 +100,29 @@ test("emitCompose: doBindPath → host bind-mount, no named cloister-do volume",
   assert.doesNotMatch(out, /^ {2}cloister-do:/m);                 // no top-level named volume
 });
 
-// ── resolveTenancy: validation paths ─────────────────────────────────────
+// ── Where inputs run ─────────────────────────────────────────────────────
+//
+// One function reads an input's host for every reader (`inputHosts`, ADR-0089
+// §5), and `cli/test/cluster/hosts.test.mjs` holds each of its readings. These
+// hold what compose writes from it.
 
-test("resolveTenancy: empty inputs → empty colocation + no violations", () => {
-  const { colocation, violations } = resolveTenancy(baseCluster());
-  assert.equal(colocation.size, 0);
-  assert.deepEqual(violations, []);
-});
-
-test("resolveTenancy: input with explicit workerdId matching a bundle resolves cleanly", () => {
-  const cluster = baseCluster({
-    inputs: [inputWithTenancy("notme", { mode: "co-located", workerdId: "cloister-router" })],
-  });
-  const { colocation, violations } = resolveTenancy(cluster);
-  assert.deepEqual(violations, []);
-  assert.deepEqual([...colocation.entries()], [["cloister-router", ["notme"]]]);
-});
-
-test("resolveTenancy: empty workerdId falls back to input.name (when a bundle of that name exists)", () => {
-  const cluster = baseCluster({
-    bundles: [
-      ...baseCluster().bundles,
-      {
-        name: "mache",
-        description: "Mache",
-        tier: "cluster",
-        holdsCredential: [],
-        workerdServiceName: "",
-        hypervisorRationale: "",
-        kind: { external: { image: "mache:0.8", ipcSocket: "", httpPort: 0, args: [], env: [] } },
-      },
-    ],
-    inputs: [inputWithTenancy("mache", { mode: "external" })],
-  });
-  const { colocation, violations } = resolveTenancy(cluster);
-  assert.deepEqual(violations, []);
-  assert.deepEqual([...colocation.entries()], [["mache", ["mache"]]]);
-});
-
-test("resolveTenancy: explicit workerdId pointing at NO bundle → violation", () => {
-  const cluster = baseCluster({
-    inputs: [inputWithTenancy("ghost", { workerdId: "phantom-workerd" })],
-  });
-  const { violations } = resolveTenancy(cluster);
-  assert.equal(violations.length, 1);
-  assert.equal(violations[0].input, "ghost");
-  assert.equal(violations[0].declaredWorkerdId, "phantom-workerd");
-  assert.equal(violations[0].resolvedWorkerdId, "phantom-workerd");
-  assert.ok(violations[0].problem.includes("does not match any bundle name"));
-});
-
-test("resolveTenancy: empty workerdId + input.name has no matching bundle → fall back to gateway (back-compat)", () => {
-  // The baseCluster has one hypervisor-tier bundle (cloister-router).
-  // An input without explicit tenancy + no same-name bundle falls back
-  // to the gateway. This preserves pre-ADR-0030 behavior: inputs that
-  // didn't declare tenancy composed into the router implicitly.
-  const cluster = baseCluster({
-    inputs: [inputWithTenancy("orphan", {})],
-  });
-  const { colocation, violations } = resolveTenancy(cluster);
-  assert.deepEqual(violations, []);
-  assert.deepEqual([...colocation.entries()], [["cloister-router", ["orphan"]]]);
-});
-
-test("resolveTenancy: empty workerdId + no gateway + no same-name bundle → violation", () => {
-  // A cluster with no hypervisor-tier bundle has nowhere for an orphan
-  // input to land. Real operator misconfig.
-  const cluster = {
-    ...baseCluster(),
-    bundles: [
-      {
-        name: "tool-only",
-        description: "no gateway here",
-        tier: "cluster",
-        holdsCredential: [],
-        workerdServiceName: "",
-        hypervisorRationale: "",
-        kind: { external: { image: "x:0.1", ipcSocket: "", httpPort: 0, args: [], env: [] } },
-      },
-    ],
-    inputs: [inputWithTenancy("orphan", {})],
-  };
-  const { violations } = resolveTenancy(cluster);
-  assert.equal(violations.length, 1);
-  assert.ok(violations[0].problem.includes("no bundle hosts this input"));
-});
-
-test("resolveTenancy: multiple inputs sharing a workerdId co-locate under it", () => {
-  const cluster = baseCluster({
-    inputs: [
-      inputWithTenancy("notme", { mode: "co-located", workerdId: "cloister-router" }),
-      inputWithTenancy("identity-bridge", { mode: "co-located", workerdId: "cloister-router" }),
-    ],
-  });
-  const { colocation, violations } = resolveTenancy(cluster);
-  assert.deepEqual(violations, []);
-  assert.deepEqual(colocation.get("cloister-router"), ["notme", "identity-bridge"]);
+test("emitCompose: an input that names no host and has no bundle of its name labels no bundle", () => {
+  // It runs outside the cluster. The gateway reaches it, and does not run it:
+  // nothing places it there, whatever the gateway's tier (ADR-0089 §5,
+  // amended 2026-12-08).
+  const yaml = emitCompose(baseCluster({ inputs: [inputWithTenancy("orphan", {})] }));
+  assert.doesNotMatch(yaml, /cloister\.colocated-inputs/);
 });
 
 // ── emitCompose: throws on tenancy violations ────────────────────────────
 
-test("emitCompose: throws when an input's workerdId doesn't resolve", () => {
+test("emitCompose: throws when an input's host is no bundle", () => {
   const cluster = baseCluster({
-    inputs: [inputWithTenancy("ghost", { workerdId: "phantom-workerd" })],
+    inputs: [inputWithTenancy("ghost", { host: "phantom-bundle" })],
   });
   assert.throws(
     () => emitCompose(cluster),
-    /tenancy violation.*phantom-workerd/s,
+    /input host problem.*\[inputs\.ghost\.tenancy\] host = "phantom-bundle", which is not a declared bundle/s,
   );
 });
 
@@ -314,7 +232,7 @@ test("emitCompose: with no socket and a bind-mounted store there is no `volumes:
   assert.doesNotMatch(yaml, /^volumes:/m);
 });
 
-// ── emitCompose: ADR-0030 §A5 — co-location labels ───────────────────────
+// ── emitCompose: the inputs that run in a bundle label it ────────────────
 
 test("emitCompose: no inputs → no cloister.colocated-inputs label", () => {
   const yaml = emitCompose(baseCluster());
@@ -323,7 +241,7 @@ test("emitCompose: no inputs → no cloister.colocated-inputs label", () => {
 
 test("emitCompose: single co-located input → emits one-name label", () => {
   const cluster = baseCluster({
-    inputs: [inputWithTenancy("notme", { mode: "co-located", workerdId: "cloister-router" })],
+    inputs: [inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" })],
   });
   const yaml = emitCompose(cluster);
   assert.ok(yaml.includes('"cloister.colocated-inputs=notme"'));
@@ -332,8 +250,8 @@ test("emitCompose: single co-located input → emits one-name label", () => {
 test("emitCompose: multiple co-located inputs → comma-joined label", () => {
   const cluster = baseCluster({
     inputs: [
-      inputWithTenancy("notme", { mode: "co-located", workerdId: "cloister-router" }),
-      inputWithTenancy("identity-bridge", { mode: "co-located", workerdId: "cloister-router" }),
+      inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" }),
+      inputWithTenancy("identity-bridge", { mode: "co-located", host: "cloister-router" }),
     ],
   });
   const yaml = emitCompose(cluster);
@@ -355,7 +273,7 @@ test("emitCompose: co-located inputs only appear in the bundle they're declared 
         kind: { external: { image: "mache:0.8", ipcSocket: "", httpPort: 0, args: [], env: [] } },
       },
     ],
-    inputs: [inputWithTenancy("notme", { mode: "co-located", workerdId: "cloister-router" })],
+    inputs: [inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" })],
   });
   const yaml = emitCompose(cluster);
   // Find the mache block + assert no cloister.colocated-inputs in it.
@@ -374,10 +292,10 @@ test("emitCompose: header omits input-count line when no inputs", () => {
 
 test("emitCompose: header includes input-count line when inputs declared", () => {
   const cluster = baseCluster({
-    inputs: [inputWithTenancy("notme", { workerdId: "cloister-router" })],
+    inputs: [inputWithTenancy("notme", { host: "cloister-router" })],
   });
   const yaml = emitCompose(cluster);
-  assert.ok(yaml.includes("1 input(s); tenancy resolved per ADR-0030 §A5"));
+  assert.ok(yaml.includes("1 input(s); each runs in its tenancy host, in the bundle of its name, or outside the cluster (ADR-0089 §5)"));
 });
 
 // ── Regression: pre-ADR-0030 single-tenant cluster.toml still emits ──────
@@ -451,7 +369,7 @@ test("emitCompose: bundle without perTenant (or false) emits NO per-tenant label
 test("emitCompose: deterministic — two emits produce byte-identical output", () => {
   const cluster = baseCluster({
     inputs: [
-      inputWithTenancy("notme", { mode: "co-located", workerdId: "cloister-router" }),
+      inputWithTenancy("notme", { mode: "co-located", host: "cloister-router" }),
     ],
   });
   const a = emitCompose(cluster);
@@ -723,7 +641,7 @@ function ociCluster(image, inputName = "mache") {
       holdsCredential: [], workerdServiceName: "", hypervisorRationale: "",
       kind: { external: { image, ipcSocket: "", httpPort: 7532, args: [], env: [] } },
     }],
-    // empty workerdId → resolveTenancy rung 2: colocates to the same-name bundle
+    // no host → the bundle of the input's own name (inputHosts, ADR-0089 §5)
     inputs: [inputWithTenancy(inputName, {})],
   });
 }
@@ -750,6 +668,31 @@ test("emitCompose: empty ext.image + digest-pinned oci derives identifier@digest
 test("emitCompose: empty ext.image + no oci → blank image (loud warn, no silent default)", () => {
   const yaml = emitCompose(ociCluster(""), new Map());
   assert.ok(/^ {4}image:\s*$/m.test(yaml), "image line present but blank — compose up fails, not the emitter");
+});
+
+test("emitCompose: two inputs that run in an image-less bundle and name two images derive neither, and the warning names both", () => {
+  // A bundle runs one image. Taking the first input declared would make the
+  // image depend on the order of [inputs.*] tables (ADR-0089 §5, amended
+  // 2026-12-08).
+  const cluster = ociCluster("");
+  cluster.inputs = [inputWithTenancy("mache", {}), inputWithTenancy("helper", { host: "mache" })];
+  const oci = new Map([
+    ["mache", { identifier: "ghcr.io/org/mache", version: "0.13.0" }],
+    ["helper", { identifier: "ghcr.io/org/helper", version: "1.0.0" }],
+  ]);
+  const warned = [];
+  const yaml = emitCompose(cluster, oci, { warn: (m) => warned.push(m) });
+  assert.ok(/^ {4}image:\s*$/m.test(yaml), "neither image is chosen");
+  assert.equal(warned.length, 1);
+  assert.match(warned[0], /the inputs that run in it name 2 images \(mache: ghcr\.io\/org\/mache:0\.13\.0; helper: ghcr\.io\/org\/helper:1\.0\.0\)/);
+});
+
+test("emitCompose: two inputs that run in a bundle and name one image derive it", () => {
+  const cluster = ociCluster("");
+  cluster.inputs = [inputWithTenancy("mache", {}), inputWithTenancy("helper", { host: "mache" })];
+  const same = { identifier: "ghcr.io/org/mache", version: "0.13.0" };
+  const yaml = emitCompose(cluster, new Map([["mache", same], ["helper", { ...same }]]));
+  assert.ok(yaml.includes("image: ghcr.io/org/mache:0.13.0"));
 });
 
 test("emitCompose: no ociByInput arg → operator image verbatim (back-compat)", () => {

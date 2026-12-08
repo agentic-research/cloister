@@ -373,7 +373,9 @@ export const cluster: Cluster = {
         "mode": "",
         "workerdId": "",
         "trustedTier": false,
-        "sharesWorkerdWith": []
+        "sharesWorkerdWith": [],
+        "host": "",
+        "sharesHostWith": []
       },
       "requiresSessionRetired": false,
       "connection": {
@@ -399,7 +401,9 @@ export const cluster: Cluster = {
         "mode": "",
         "workerdId": "",
         "trustedTier": false,
-        "sharesWorkerdWith": []
+        "sharesWorkerdWith": [],
+        "host": "",
+        "sharesHostWith": []
       },
       "requiresSessionRetired": false,
       "connection": {
@@ -425,7 +429,9 @@ export const cluster: Cluster = {
         "mode": "",
         "workerdId": "",
         "trustedTier": false,
-        "sharesWorkerdWith": []
+        "sharesWorkerdWith": [],
+        "host": "",
+        "sharesHostWith": []
       },
       "requiresSessionRetired": false,
       "connection": {
@@ -451,7 +457,9 @@ export const cluster: Cluster = {
         "mode": "",
         "workerdId": "",
         "trustedTier": false,
-        "sharesWorkerdWith": []
+        "sharesWorkerdWith": [],
+        "host": "",
+        "sharesHostWith": []
       },
       "requiresSessionRetired": false,
       "connection": {
@@ -477,7 +485,9 @@ export const cluster: Cluster = {
         "mode": "",
         "workerdId": "",
         "trustedTier": false,
-        "sharesWorkerdWith": []
+        "sharesWorkerdWith": [],
+        "host": "",
+        "sharesHostWith": []
       },
       "requiresSessionRetired": false,
       "connection": {

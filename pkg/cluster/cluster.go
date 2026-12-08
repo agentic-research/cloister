@@ -463,11 +463,18 @@ type BundleLimits struct {
 	Memory string `json:"memory"`
 }
 
+// Where an input runs in the cluster, and with which inputs.
 type TenancySpec struct {
-	Mode              string   `json:"mode"`
-	WorkerdId         string   `json:"workerdId"`
-	TrustedTier       bool     `json:"trustedTier"`
+	Mode string `json:"mode"`
+	// Retired: a value is refused. Write host.
+	WorkerdId   string `json:"workerdId"`
+	TrustedTier bool   `json:"trustedTier"`
+	// Retired: a value is refused. Write sharesHostWith.
 	SharesWorkerdWith []string `json:"sharesWorkerdWith"`
+	// The bundle this input runs in. Empty: the bundle of the input's name, if one is declared; otherwise the input runs outside the cluster.
+	Host string `json:"host"`
+	// Inputs that run in the same bundle as this one. Each must be an input whose host is this input's host.
+	SharesHostWith []string `json:"sharesHostWith"`
 }
 
 type ConnectionTransportUnion struct {

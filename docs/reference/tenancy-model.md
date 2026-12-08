@@ -15,9 +15,9 @@ uses both.
 
 ### 1. `InputSpec.tenancy` — per-input tenancy (ADR-0030 §A5)
 
-Each `[inputs.X]` in `cluster.toml` carries a `tenancy` field. This
-binds an input (a composable tool / skill / agent def — per ADR-0026)
-to a workerd process via the `workerdId` field.
+Each `[inputs.X]` in `cluster.toml` may carry a `tenancy` table. Its
+`host` names the bundle the input (a composable tool / skill / agent def,
+per ADR-0026) runs in ([ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §5).
 
 ```toml
 [inputs.llo]
@@ -27,24 +27,41 @@ urlBinding = "LLO_MCP_URL"
 serviceBinding = "LSP_MCP"
 
   [inputs.llo.tenancy]
-  mode = "co-located"      # share workerd with siblings of same workerdId
-  workerdId = "alice"      # this input runs in alice's workerd
-  trustedTier = false      # cluster-tier (not hypervisor-tier)
-  sharesWorkerdWith = []   # explicit co-tenancy edges (optional)
+  host = "alice"           # the bundle this input runs in
+  trustedTier = false      # alice is cluster-tier (not hypervisor-tier)
+  sharesHostWith = []      # inputs that run in the same bundle (optional)
 ```
 
-Per-input tenancy is the operator's primary mechanism for declaring
-"which workerd hosts what". Multiple inputs sharing a `workerdId`
-collapse into one workerd process (ADR-0030 §A1).
+An input's host is read one way, by `inputHosts`
+(`cli/lib/cluster/hosts.mjs`), for the parser, the compose emitter and
+`lint:bundle-isolation`:
 
-`mode` values:
-- `"co-located"` — share workerd with siblings of same workerdId
-  (OSS-launch default; matches today's single-workerd shape)
+1. the bundle `tenancy.host` names, which must be a declared bundle;
+2. otherwise the bundle of the input's own name, when one is declared;
+3. otherwise none: the input runs outside the cluster, reached by a
+   connection or a URL.
+
+Nothing is read from a bundle's tier or from the order bundles are
+declared in. Until 2026-12-08 an input with neither was placed in the
+first hypervisor-tier bundle declared (ADR-0089 §5, amended).
+`workerdId` and `sharesWorkerdWith` are retired: the parser refuses a
+value in either and names the key to write.
+
+`sharesHostWith` places no input. It says that each input it names runs
+in the same bundle as this one, and the parser refuses it when one does
+not. `trustedTier` is its host's tier: lint Inv 6 refuses `true` on an
+input whose host is not hypervisor-tier or that runs in no bundle, and
+refuses an input in a hypervisor-tier bundle that does not declare it.
+
+`mode` values (ADR-0030 §A5). Nothing reads `mode` yet: it round-trips
+through `cluster.toml`, and where an input runs is `host`.
+- `"co-located"` — share a process with the inputs of the same host
 - `"external"` — runs in its own process / container (mache today)
 - `"per-tenant"` — its own workerd per declared tenant (strongest
   isolation under ADR-0030 §D1)
-- `""` — empty → defaults to input's server.json
-  `_meta.art.cloister/v1.tenancy.default_mode`
+- `""` — none declared. ADR-0030 §A5 would take it from the input's
+  server.json `_meta.art.cloister/v1.tenancy.default_mode`, which
+  nothing reads yet
 
 ### 2. `TenantDispatchRow` — per-tenant routing (ADR-0030 §A2)
 
@@ -80,13 +97,12 @@ tenant's workerd; that's the per-input tenancy above.
 Per ADR-0034, the substrate's tenancy model is the COMPOSITION of
 the two primitives:
 
-1. `InputSpec.tenancy.workerdId` declares **which workerd** an input
-   lives in.
+1. `InputSpec.tenancy.host` declares **which bundle** an input runs
+   in.
 2. `TenantDispatchRow` declares **how external traffic reaches** a
-   workerd via its service binding.
-3. The two pair via a naming convention: every `TenantDispatchRow.name`
-   in the dispatch table SHOULD correspond to a `workerdId` value
-   that appears on at least one `InputSpec.tenancy`. The
+   tenant's bundle, through its binding.
+3. The two pair by name: a `TenantDispatchRow.name` is the name of the
+   bundle its binding reaches, and an input runs in that bundle. The
    `binding` names an env row bound to a `[[connections]]` row whose
    target is the tenant's bundle (ADR-0075 §12).
 
@@ -94,9 +110,10 @@ The substrate enforces this composition via `lint:bundle-isolation`
 **Invariant 7** (added by cloister-ce936e):
 
 > Every `TenantDispatchRow.binding` MUST name an env row bound to a
-> connection, and every bundle such a connection targets MUST host
-> inputs sharing the same `workerdId` as the row's `name`. Mismatches
-> surface at lint time, not at request time.
+> connection, and every bundle such a connection targets MUST have the
+> row's `name` and be the host of at least one input. Mismatches
+> surface at lint time, not at request time, and the message says which
+> half failed.
 
 An env row's name is unique only within its bundle, so a binding can
 name env rows on more than one bundle. Inv 7 then holds every bundle
@@ -111,9 +128,9 @@ introducing a new concept.)
 ## What a multi-tenant deployment looks like
 
 A minimal two-tenant cluster.toml (the router's own fields and each
-bundle's `executionMode` are left out). Per Inv 6, `tenancy.workerdId`
-MUST match a bundle's `name`, so tenants name their bundles after their
-tenant identity:
+bundle's `executionMode` are left out). Per Inv 7, a tenant row is
+named for the bundle it reaches, and an input runs there, so tenants name
+their bundles after their tenant identity:
 
 ```toml
 [metadata]
@@ -135,7 +152,7 @@ kind = "external"
   connection = "t-bob"
 
 [[bundles]]
-name = "alice"                # bundle name MATCHES workerdId per Inv 6
+name = "alice"                # the tenant row's name (Inv 7)
 tier = "cluster"
 kind = "external"
 
@@ -194,12 +211,12 @@ appProtocol = "art.http"
   bundle = "bob"
   port = "mcp"
 
-[inputs.alice]                # input name == bundle name == workerdId
+[inputs.alice]
 ref = "io.github.org/agentic-research/rosary@main"
 version = "0.2.0"
 serviceBinding = "T_ALICE"
   [inputs.alice.tenancy]
-  workerdId = "alice"         # MUST match a bundle.name (Inv 6)
+  host = "alice"              # MUST be a declared bundle (Inv 6)
   trustedTier = false
 
 [inputs.bob]
@@ -207,14 +224,14 @@ ref = "io.github.org/agentic-research/rosary@main"
 version = "0.2.0"
 serviceBinding = "T_BOB"
   [inputs.bob.tenancy]
-  workerdId = "bob"
+  host = "bob"
   trustedTier = false
 
 [[routes]]
 kind = "tenantDispatch"
 path = "/"
   [[routes.tenantDispatch.tenants]]
-  name = "alice"              # row.name aligns with workerdId
+  name = "alice"              # the bundle T_ALICE reaches
   mode = "sni"
   matchValue = "alice.cluster.example"
   binding = "T_ALICE"
@@ -227,18 +244,20 @@ path = "/"
 
 The substrate's invariant chain:
 
-- `TenantDispatchRow.name = "alice"` ⇔ `[inputs.alice].tenancy.workerdId = "alice"`
+- `TenantDispatchRow.name = "alice"` ⇔ the bundle its binding reaches is named `alice`, and `[inputs.alice]` runs there (`tenancy.host = "alice"`)
 - The binding `T_ALICE` ↔ the router's env row `T_ALICE` ↔ its connection `t-alice` ↔ that connection's target, the bundle named `alice`
-- Inv 6 verifies `workerdId == "alice"` matches a bundle named `"alice"`
-- Inv 7 verifies the dispatch row aligns: routing to T_ALICE reaches a bundle hosting an input with workerdId == "alice"
+- Inv 6 verifies `host = "alice"` names a declared bundle, and that the input's `trustedTier` agrees with that bundle's tier
+- Inv 7 verifies the dispatch row aligns: T_ALICE reaches the bundle named `alice`, and an input runs there
 - Inv 8 verifies that any bundle with `perTenant = true` has a `tenantDispatch` route declared (existence check)
 - Inv 9 verifies that a perTenant bundle is the target of a connection bound to an env row that a tenantDispatch row names as its binding (binding-correlation check)
 
-The naming convention (`tenant_name == bundle_name == workerdId`) is
-the only way to satisfy both Inv 6 and Inv 7. Operators who want
-more flexibility (e.g. a rosary bundle named `rsry-alice` running
-in alice's workerd) need to wait for the per-bundle tenancy field
-(`perTenant: Bool`) tracked in `cloister-cedcf3`.
+The naming rule (a tenant row's name is the name of the bundle it
+reaches) is what Inv 7 holds. An input's own name is free:
+`[inputs.rsry-alice.tenancy] host = "alice"` runs it in alice's bundle.
+A bundle named for something else (`rsry-alice` serving tenant
+`alice`) fails Inv 7; one bundle that runs an instance per tenant is
+the per-bundle tenancy field below (`perTenant: Bool`,
+`cloister-cedcf3`).
 
 Same chain for bob. Cross-tenant isolation = no naming collision +
 no shared storage + no shared workerd binding.
@@ -308,7 +327,7 @@ Without every link, Inv 8 OR Inv 9 fails at lint time:
 |---|---|
 | No `tenantDispatch` route exists | Inv 8 — "NO tenantDispatch route" |
 | Route exists, but its bindings don't reach the perTenant bundle | Inv 9 — "is the target of no connection bound to an env row named by a tenantDispatch row's binding" |
-| Route + connection exist, but workerdId on inputs disagrees | Inv 7 (separate chain, for the per-input tenancy primitive) |
+| Route + connection exist, but the bundle reached is not named for the row, or no input runs in it | Inv 7 (separate chain, for the per-input tenancy primitive) |
 
 ### Reaching one tenant (ADR-0075 §12)
 

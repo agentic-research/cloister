@@ -110,7 +110,7 @@ plane** as the compute-substrate lands.
   *only* through a declared service binding; cluster-tier bundles can't hold vault
   bindings they didn't declare. `lint` Inv 1, 2, 4, 5.
 - **Multi-tenant chain** (ADR-0034) — `tenantDispatch row.binding → env row →
-  connection → bundle ← input.workerdId` for per-tenant deployments. `lint` Inv 6–9.
+  connection → bundle ← input.tenancy.host` for per-tenant deployments. `lint` Inv 6–9.
 - **Process/container separation** — `deployment/cluster-in-a-pod.md` runs each
   service as its own container with its own bindings; peers reach each other only
   over declared connections.

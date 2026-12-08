@@ -8,6 +8,35 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — an input's host is `tenancy.host`, read one way (ADR-0089 §5)
+
+- **Breaking: `[inputs.X.tenancy] workerdId` and `sharesWorkerdWith` are
+  retired.** The parser refuses a value in either and says what to write:
+  `host` names the bundle the input runs in, and `sharesHostWith` the
+  inputs that run in it too. The bundle need not run workerd. The schema
+  keeps both ordinals.
+- **Breaking: an input with no `host` and no bundle of its name runs
+  outside the cluster.** It was placed in the first hypervisor-tier bundle
+  declared, so the order of `[[bundles]]` decided where it ran, and a
+  cluster with none was refused. Nothing is read from a bundle's tier or
+  declaration order now. One function, `inputHosts`, reads an input's host
+  for the parser, the compose emitter and `lint:bundle-isolation`; there
+  were four.
+- **The parser refuses a `host` that is no declared bundle, and a
+  `sharesHostWith` that names the input itself, a name that is no input,
+  or an input that runs in another bundle.** `sharesHostWith` places no
+  input.
+- **`lint:bundle-isolation` Inv 6 has no exemption.** It refused an input
+  without a trusted tier in a hypervisor-tier bundle except when the
+  third rung put it there. It now refuses `trustedTier = true` on an input
+  that runs in no bundle. Inv 7 says whether a tenant row's bundle is not
+  named for the row or has no input in it.
+- **Breaking: a bundle with no image takes one from the inputs that run in
+  it only when they name one.** Two images derive neither, and the warning
+  names both; the first input declared won before.
+- The committed compose files lose `cloister-router`'s label naming `llo`,
+  `notme` and `canonical-hours`, which nothing read. No image changes.
+
 ### 2026-12 — a Worker inside a host may leave it, through its host (ADR-0089 §4)
 
 - **A Worker inside a host may declare a connection out of it.** The parser

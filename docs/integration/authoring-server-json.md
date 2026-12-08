@@ -138,6 +138,12 @@ declare — this is a default, not a mandate.
 - `shares_workerd_with`: names of other inputs this one must co-locate
   with.
 
+Nothing in cloister reads this block yet. Where an input runs is what the
+operator writes in `cluster.toml`: `[inputs.<name>.tenancy] host` and
+`sharesHostWith`, the names
+[ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §5
+gives `workerdId` and `sharesWorkerdWith`.
+
 Full semantics: [`leyline-schema-spec/mcp-tool/v1/wire/meta-groups.md`](https://github.com/agentic-research/ley-line-open/blob/main/rs/ll-core/schema-spec/mcp-tool/v1/wire/meta-groups.md).
 The framing is ADR-0030 §A5 (composable tenancy).
 

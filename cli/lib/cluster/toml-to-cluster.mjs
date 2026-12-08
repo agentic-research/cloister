@@ -44,7 +44,7 @@ import { loadClusterSchema } from "./cluster-schema.mjs";
 import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
 import { assertLimits } from "./limits.mjs";
-import { assertHosts } from "./hosts.mjs";
+import { assertHosts, inputHosts } from "./hosts.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNamespaces,
@@ -172,6 +172,13 @@ export async function parseTomlToCluster(tomlString) {
   //        declares nothing only a process has. The checks below read every
   //        connection through its ends' hosts, so this runs first.
   assertHosts(validated.bundles);
+
+  //    4b-2. Where each input runs (ADR-0089 §5): the bundle its
+  //        `tenancy.host` names, or the bundle of its own name. A retired
+  //        key with a value, a host that is no bundle, and inputs that say
+  //        they share a host and do not run in one are refused, by input.
+  const inputHostProblems = inputHosts(validated.inputs ?? [], validated.bundles).problems;
+  if (inputHostProblems.length > 0) throw new Error(inputHostProblems.join("\n"));
 
   //    4c-1. Declared ports, placements + connections resolve (ADR-0069 §1–2,
   //        cloister-991e65). Port names / numbers unique per bundle, every
@@ -761,9 +768,9 @@ function normalizeInputDefaults(spec) {
   // thread through to the [[generated_backends]] rows the resolver
   // writes — see cli/lib/cluster/resolve-inputs.mjs.
   // `tenancy` (ADR-0030 §A5, cloister-0e3004) defaults to all-empty
-  // when absent → resolver inherits the input's server.json
-  // `_meta.art.cloister/v1.tenancy` defaults (or "co-located" if the
-  // server.json declares no tenancy either).
+  // when absent: the input runs in the bundle of its own name, if one is
+  // declared (ADR-0089 §5). The retired keys are carried so that
+  // `inputHosts` can refuse a value by name.
   const rawTenancy = (spec.tenancy && typeof spec.tenancy === "object" && !Array.isArray(spec.tenancy))
     ? spec.tenancy
     : {};
@@ -789,6 +796,8 @@ function normalizeInputDefaults(spec) {
       workerdId:         typeof rawTenancy.workerdId === "string" ? rawTenancy.workerdId : "",
       trustedTier:       typeof rawTenancy.trustedTier === "boolean" ? rawTenancy.trustedTier : false,
       sharesWorkerdWith: Array.isArray(rawTenancy.sharesWorkerdWith) ? rawTenancy.sharesWorkerdWith : [],
+      host:              typeof rawTenancy.host === "string" ? rawTenancy.host : "",
+      sharesHostWith:    Array.isArray(rawTenancy.sharesHostWith) ? rawTenancy.sharesHostWith : [],
     },
   };
 }

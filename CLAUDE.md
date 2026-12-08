@@ -112,11 +112,11 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 3 | Every bundle has a tier + non-empty hypervisorRationale if hypervisor | ADR-0011 |
 | 4 | Cluster-tier service bindings resolve to an env row bound to a connection OR an `external` service | ADR-0013 / ADR-0075 §12 |
 | 5 | Hypervisor-to-hypervisor service bindings are env rows bound to connections | ADR-0018 gap 5 / ADR-0075 §12 |
-| 6 | Input tenancy.workerdId resolves to a bundle; trustedTier alignment | ADR-0030 §A5 |
-| 7 | tenantDispatch row.binding ↔ workerd alignment via input.workerdId | ADR-0034 / cloister-ce936e |
+| 6 | An input's host is read by one function (`inputHosts`): `tenancy.host` is a declared bundle, `sharesHostWith` names inputs with that host, a retired key has no value, and `trustedTier` agrees with the host's tier (an input that runs in no bundle declares none) | ADR-0030 §A5 / ADR-0089 §5 |
+| 7 | A tenantDispatch row's binding reaches a bundle of the row's name that an input runs in | ADR-0034 / cloister-ce936e / ADR-0089 §5 |
 | 8 | perTenant=true bundle has a tenantDispatch route declared | ADR-0034 / cloister-cedcf3 |
 | 9 | perTenant bundle wired by at least one tenantDispatch binding | ADR-0034 / cloister-cedcf3 |
-| 10 | External bundle image derivable (operator `ext.image` OR a linked input's `packages[].oci`); WARN-level | ADR-0038 |
+| 10 | External bundle image derivable (operator `ext.image` OR the one `packages[].oci` the inputs that run in it name; two images derive neither); WARN-level | ADR-0038 / ADR-0089 §5 |
 | 11 | Confinement facet (fs.allow / allowHosts / port.bind) is valid + fail-closed | cloister-a34edc |
 | 12 | Every `durableObjectNamespace` binding on a bundle's Worker resolves to a declared `durableObjectNamespaces` entry (same-Worker or named cross-worker `serviceName`) | cloister-f9d473 |
 | 13 | Every external bundle declares an `executionMode` the host runtime implements (`microvm` \| `process`), and `process` — a bundle not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
@@ -143,7 +143,7 @@ dials for every Worker in it, so the edge is `none` unless its command line
 is read and every other Worker in it is cluster-tier, which Inv 1 and Inv 17
 hold to no way out.
 
-Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
+Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.tenancy.host` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 
 ### Trust-surface rails
 

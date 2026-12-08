@@ -488,6 +488,16 @@ need not run workerd. It is to be written `tenancy.host`, and
 stand: a process per tenant outside, an isolate per bundle inside a tenant
 whose process is workerd.
 
+**Amended 2026-12-08 (ADR-0089 §5, amended):** it is written
+`tenancy.host`, and the parser refuses a value in either retired key. An
+input with no `host` and no bundle of its name used to be placed in the
+first hypervisor-tier bundle declared; it now runs outside the cluster, and
+nothing is read from a bundle's tier or declaration order. Of the four steps
+above, step 2 is built, as `[inputs.X.tenancy]` in `cluster.toml`. Nothing
+reads the server.json `tenancy` block of step 1, so `tenancy.mode` and an
+empty field inherit nothing; the lockfile records no tenancy (step 3); and
+nothing emits a workerd config per input host (step 4).
+
 ### Cross-cutting amendment: doc state-of-the-aspiration
 
 Per session feedback, every reference in this ADR to current

@@ -332,13 +332,16 @@
     },
     "TenancySpec": {
       "type": "object",
+      "description": "Where an input runs in the cluster, and with which inputs.",
       "properties": {
         "mode": { "type": "string" },
-        "workerdId": { "type": "string" },
+        "workerdId": { "type": "string", "description": "Retired: a value is refused. Write host." },
         "trustedTier": { "type": "boolean" },
-        "sharesWorkerdWith": { "type": "array", "items": { "type": "string" } }
+        "sharesWorkerdWith": { "type": "array", "items": { "type": "string" }, "description": "Retired: a value is refused. Write sharesHostWith." },
+        "host": { "type": "string", "description": "The bundle this input runs in. Empty: the bundle of the input's name, if one is declared; otherwise the input runs outside the cluster." },
+        "sharesHostWith": { "type": "array", "items": { "type": "string" }, "description": "Inputs that run in the same bundle as this one. Each must be an input whose host is this input's host." }
       },
-      "required": ["mode", "workerdId", "trustedTier", "sharesWorkerdWith"],
+      "required": ["mode", "workerdId", "trustedTier", "sharesWorkerdWith", "host", "sharesHostWith"],
       "additionalProperties": false
     },
     "Connection": {

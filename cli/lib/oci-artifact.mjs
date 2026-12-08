@@ -97,6 +97,24 @@ export function ociImageRef(oci) {
   return identifier;
 }
 
+/**
+ * The images the inputs that run in a bundle name (ADR-0038, read through
+ * the host ADR-0089 §5 defines): Map(reference → the inputs naming it), in
+ * declared order. A bundle runs one image, so its image is derived from them
+ * only when this holds exactly one, never from whichever is declared first.
+ *
+ * @param {string[]} inputNames the inputs whose host is the bundle
+ * @param {Map<string, object>} ociByInput each input's locked `oci` row
+ */
+export function linkedImages(inputNames, ociByInput) {
+  const refs = new Map();
+  for (const name of inputNames) {
+    const ref = ociImageRef(ociByInput.get(name));
+    if (ref) refs.set(ref, [...(refs.get(ref) ?? []), name]);
+  }
+  return refs;
+}
+
 export function resolveBundleImage(operatorImage, colocatedInputs, ociByInput, bundleName = "", ociByBundle = new Map(), images = new Map()) {
   const override = typeof operatorImage === "string" ? operatorImage.trim() : "";
   // The operator's image wins, run by the lock's digest when the lock pins it
@@ -112,11 +130,8 @@ export function resolveBundleImage(operatorImage, colocatedInputs, ociByInput, b
     const byBundle = ociImageRef(ociByBundle.get(bundleName));
     if (byBundle) return byBundle;
   }
-  for (const inputName of colocatedInputs) {
-    const ref = ociImageRef(ociByInput.get(inputName));
-    if (ref) return ref;
-  }
-  return null;
+  const linked = linkedImages(colocatedInputs, ociByInput);
+  return linked.size === 1 ? [...linked.keys()][0] : null;
 }
 
 /**
