@@ -444,7 +444,10 @@ struct ConnectionSpec $Traits.doc("One declared outbound connection from a bundl
   # capability, kubernetes = policy, knative and all else = none). An edge
   # between two bundles of one host leaves no process, and is read from the
   # host instead: `capability` to a Worker it runs for another bundle, `none`
-  # to its own (ADR-0089 §4). Below this floor the build fails by name.
+  # to its own (ADR-0089 §4). An edge out of a host is its host's, and `none`
+  # where the host's process is not shown to carry it for the declaring
+  # Worker alone (ADR-0089 §4, amended 2026-12-08). Below this floor the
+  # build fails by name.
   # Append-only ordinal per ADR-0004.
   minStrength @4 :Text $Traits.doc("The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if what holds the edge delivers less: the two ends' placements, or their host for an edge inside one workerd. Empty means no floor.");
 }

@@ -621,7 +621,9 @@ host is `capability` where the rail that ADR names holds the host's config
 to it (`lint:bundle-isolation` Inv 19) and the host's command line opens
 nothing beside the config. An edge to the host's own Worker is `none`: its
 sockets serve it. Any other edge with a Worker end has the strength of its
-hosts' placements.*
+hosts' placements, and is `none` where what the host's process runs and
+opens does not show it carries the edge for the declaring Worker alone (§4,
+amended 2026-12-08).*
 
 The strength of an edge is the **meet** of its two ends' placements, in the
 same lattice style as [ADR-0068](0068-confinement-is-a-lattice.md). A bundle
@@ -886,8 +888,11 @@ bridged edge on the cluster side.)
   [ADR-0075 §15](0075-one-graph.md)): compose from the edge, the Kubernetes
   and Knative lowering as the target's Service DNS name and port, the
   microVM plan as the guest-loopback address its grant presents, and
-  `task serve:local` as where each peer listens on the host. A hosted
-  Worker's connection out of its host is refused by name.
+  `task serve:local` as where each peer listens on the host. A Worker's
+  connection out of its host is its host's: each placement writes for it
+  what it writes for the host's own, and reads the edge as the host's
+  ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4,
+  amended 2026-12-08).
 - The emitter lowering from `cluster.toml` for the `microvm` row of §4 is
   built (`cloister-991e65`). `cluster.toml` declares `[[bundles.ports]]` and
   `[[connections]]` with per-env `[[connections.targets]]` rows: a

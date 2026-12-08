@@ -45,7 +45,7 @@ import {
   startOf,
   toLabel,
 } from "../cluster/connections.mjs";
-import { envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from "../cluster/hosts.mjs";
+import { dialerOf, envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from "../cluster/hosts.mjs";
 import { hostBindings } from "../cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
@@ -969,6 +969,13 @@ function joinByName(sections, cluster, env) {
 
 function compareConnections(join, cluster, env, workerBundles = new Set(), unjoined = new Map()) {
   const { resources, renamed, named, lookedFor, noBundle } = join;
+  // The bundle whose workload dials a connection: the one that declares it,
+  // or the host of a Worker inside one, whose process dials it (ADR-0089 §4).
+  // A connection is named by what declares it, and looked for in the
+  // workload that dials it.
+  const byName = new Map((cluster?.bundles ?? []).map((b) => [b.name, b]));
+  const dialerFor = (c) => dialerOf(c, byName);
+  const inside = (c, dialer) => (dialer === c.from ? "" : `, whose workerd runs the Worker "${c.from}",`);
   const declared = [];
   for (const c of cluster?.connections ?? []) {
     for (const t of c.targets ?? []) {
@@ -1043,19 +1050,22 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       });
       continue;
     }
-    const sources = named(connection.from).filter((r) => r.dialer);
-    const missing = sources.length === 0 ? connection.from : !service && named(connection.to).length === 0 ? connection.to : null;
+    const from = dialerFor(connection);
+    const sources = named(from).filter((r) => r.dialer);
+    const missing = sources.length === 0 ? from : !service && named(connection.to).length === 0 ? connection.to : null;
     if (missing) {
       // A source that declares the Worker it runs as is checked by that
       // Worker's bindings when the Worker is in the inputs. It is not, so say
       // which Worker was looked for as well, by the name the bundle declares.
-      const worker = missing === connection.from ? declaredBundle(cluster, missing)?.workerdServiceName ?? "" : "";
-      const alsoWorker = worker === "" ? "" : `, and no Worker "${worker}", the one it runs as (pass --wrangler <file>)`;
-      findings.push({ kind: "unknown", connection, reason: `no resource named ${lookedFor(missing)} in these inputs${alsoWorker}` });
+      const worker = missing === from ? declaredBundle(cluster, connection.from)?.workerdServiceName ?? "" : "";
+      const runs = from === connection.from ? "it" : `"${connection.from}"`;
+      const alsoWorker = worker === "" ? "" : `, and no Worker "${worker}", the one ${runs} runs as (pass --wrangler <file>)`;
+      const where = missing === from && from !== connection.from ? `, the workload the Worker "${connection.from}" runs inside` : "";
+      findings.push({ kind: "unknown", connection, reason: `no resource named ${lookedFor(missing)} in these inputs${where}${alsoWorker}` });
       continue;
     }
     if (sources.length > 1) {
-      findings.push({ kind: "unknown", connection, reason: `more than one resource named ${lookedFor(connection.from)} in these inputs (${sources.map((r) => r.section).join(", ")})` });
+      findings.push({ kind: "unknown", connection, reason: `more than one resource named ${lookedFor(from)} in these inputs (${sources.map((r) => r.section).join(", ")})` });
       continue;
     }
     const [source] = sources;
@@ -1072,7 +1082,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       findings.push({
         kind: "unknown",
         connection,
-        reason: `"${connection.from}" names ${serviceLabel(service)} at port ${ports} (${atService.map(dialHow).join(", ")}), and the connection reaches port ${service.port}`,
+        reason: `"${from}"${inside(connection, from)} names ${serviceLabel(service)} at port ${ports} (${atService.map(dialHow).join(", ")}), and the connection reaches port ${service.port}`,
       });
     } else {
       const withheld = notReadClause(source.dialsUnread[SENSITIVE], SENSITIVE) + notReadClause(source.dialsUnread[AFTER_APPLY], AFTER_APPLY);
@@ -1083,7 +1093,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
         findings.push({ kind: "unknown", connection, declaredIn, reason: `cluster.toml says its address is in secret "${declaredIn.secret}" (env ${declaredIn.env}). A secret's value is never read, so this edge is declared, not observed` });
       } else {
         const target = service ? `${serviceLabel(service)} (${serviceHost(service)})` : `"${connection.to}"`;
-        findings.push({ kind: "unknown", connection, reason: `nothing "${connection.from}" is started with names ${target} in these inputs${withheld}` });
+        findings.push({ kind: "unknown", connection, reason: `nothing "${from}"${inside(connection, from)} is started with names ${target} in these inputs${withheld}` });
       }
     }
   }
@@ -1095,7 +1105,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
   for (const resource of resources) {
     if (!resource.dialer || resource.bundleName === null) continue;
     for (const dial of resource.dials) {
-      if (declared.some((c) => c.from === resource.bundleName && c.to === dial.bundleName)) continue;
+      if (declared.some((c) => dialerFor(c) === resource.bundleName && c.to === dial.bundleName)) continue;
       // Made only through such Services: judged as them, below, and not as
       // the workload behind one.
       const through = resource.onlyThrough?.get(`${dial.section}\u0000${dial.to}`) ?? [];
@@ -1110,14 +1120,14 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
     for (const dial of resource.services ?? []) {
       const key = serviceKey(dial.name, dial.namespace);
       if (!unplaced.has(key)) continue;
-      const mine = declared.filter((c) => c.from === resource.bundleName && c.service && serviceKey(c.service.name, c.service.namespace) === key);
+      const mine = declared.filter((c) => dialerFor(c) === resource.bundleName && c.service && serviceKey(c.service.name, c.service.namespace) === key);
       if (mine.some((c) => dial.port === null || c.service.port === dial.port)) continue;
       findings.push({
         kind: "undeclared",
         from: resource.bundleName,
         dial: { to: "", section: "", by: dial.by, where: dial.where, service: { name: dial.name, namespace: dial.namespace, port: dial.port ?? 0 } },
         reason: mine.length
-          ? `declares no connection to it at port ${dial.port}: ${mine.map((c) => `connection "${c.name}" reaches port ${c.service.port}`).join(" and ")}`
+          ? `declares no connection to it at port ${dial.port}: ${mine.map((c) => `connection "${c.name}"${c.from === resource.bundleName ? "" : ` of the Worker "${c.from}"`} reaches port ${c.service.port}`).join(" and ")}`
           : "declares no such connection",
       });
     }
@@ -1141,11 +1151,14 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       const unread = (target.access ?? []).filter((a) => a.unread && (a.label === label || a.label === ""));
       for (const connection of callers) {
         const access = { from: connection.from, to: connection.to, name: connection.name, env: connection.env, label };
-        const sources = named(connection.from);
+        // Who calls is the workload that dials, and it runs as one principal
+        // for every Worker inside it.
+        const caller = dialerFor(connection);
+        const sources = named(caller);
         const identity = sources.length === 1 ? sources[0].identity : "";
         const granted = (a) => `${a.principal}${a.conditional ? " (under a condition)" : ""}`;
         if (open.length) {
-          findings.push({ kind: "contradicted", access, reason: `${label} is granted to ${open.map(granted).join(", ")}, so it is not only "${connection.from}" that may call it` });
+          findings.push({ kind: "contradicted", access, reason: `${label} is granted to ${open.map(granted).join(", ")}, so it is not only "${caller}" that may call it` });
         } else if (unread.length) {
           findings.push({ kind: "unknown", access, reason: `${unread.map(unreadRow).join("; ")}, so who may call it is not known from these inputs` });
         } else if (identity !== "" && rows.some((a) => a.principal === identity && !a.conditional)) {
@@ -1154,7 +1167,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
           findings.push({ kind: "unknown", access, reason: `${label} is granted to ${identity} only under a condition, which cloister does not evaluate` });
         } else if (identity === "") {
           const why = sources.length === 1 ? sources[0].identityWithheld : "";
-          findings.push({ kind: "unknown", access, reason: why ? `who "${connection.from}" runs as is ${why}, so it was not read` : `these inputs do not state who "${connection.from}" runs as` });
+          findings.push({ kind: "unknown", access, reason: why ? `who "${caller}" runs as is ${why}, so it was not read` : `these inputs do not state who "${caller}" runs as` });
         } else {
           findings.push({ kind: "unknown", access, reason: `no ${label} row in these inputs names ${identity}; a row made elsewhere is not visible here` });
         }
@@ -1163,7 +1176,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       for (const row of rows.filter((a) => !a.public && !a.unread)) {
         const holder = resources.filter((r) => r.identity === row.principal);
         if (holder.length !== 1 || holder[0].bundleName === target.bundleName) continue;
-        if (callers.some((c) => c.from === holder[0].bundleName)) continue;
+        if (callers.some((c) => dialerFor(c) === holder[0].bundleName)) continue;
         const from = holder[0].bundleName ?? holder[0].name;
         findings.push({ kind: "undeclared", access: { from, to: target.bundleName, label }, reason: holder[0].bundleName !== null ? "declares no such connection" : noBundle(holder[0].name) });
       }
@@ -1626,7 +1639,11 @@ function compareHostStart(external, run, say) {
  */
 function compareBindings(bindings, start, join, cluster, env, say) {
   for (const r of bindings) {
-    const one = (kind, basis) => say(r.name, kind, basis);
+    // A Worker inside the host is named by its external service: the host may
+    // read a binding of the same name, and the flag names the service.
+    const hosted = r.bundle !== r.host;
+    const one = (kind, basis) => say(hosted ? r.service : r.name, kind, basis);
+    const binds = hosted ? `the Worker "${r.bundle}" inside it binds` : "the bundle binds";
     if (start.unread) { one("unknown", { reason: start.unread }); continue; }
     const c = (cluster.connections ?? []).find((x) => x.from === r.bundle && x.name === r.connection);
     const target = c?.targets?.find((t) => t.env === env);
@@ -1643,7 +1660,7 @@ function compareBindings(bindings, start, join, cluster, env, say) {
       const s = serviceOf(target);
       const at = serviceAddressed(url);
       if (at === null) one("unknown", { reason: `its host is not a cluster DNS name, so whether it reaches ${serviceLabel(s)}, which connection "${r.connection}" reaches in "${env}", is not shown` });
-      else if (at.service !== s.name || at.namespace !== s.namespace) one("contradicted", { reason: `it is the address of ${serviceLabel({ name: at.service, namespace: at.namespace })}, and the bundle binds it to connection "${r.connection}", which reaches ${serviceLabel(s)} in "${env}"` });
+      else if (at.service !== s.name || at.namespace !== s.namespace) one("contradicted", { reason: `it is the address of ${serviceLabel({ name: at.service, namespace: at.namespace })}, and ${binds} it to connection "${r.connection}", which reaches ${serviceLabel(s)} in "${env}"` });
       else if (at.port !== s.port) one("contradicted", { reason: `it reaches port ${at.port} of ${serviceLabel(s)}, and connection "${r.connection}" reaches port ${s.port}` });
       else one("evidenced", { matched: `the address of ${serviceLabel(s)} at port ${s.port}, the target of connection "${r.connection}"` });
       continue;
@@ -1655,7 +1672,7 @@ function compareBindings(bindings, start, join, cluster, env, say) {
       continue;
     }
     if (reaches !== target.bundle) {
-      one("contradicted", { reason: `it is the address of "${to}"${reaches === null ? "" : ` (the bundle "${reaches}")`}, and the bundle binds it to connection "${r.connection}", which reaches "${target.bundle}" in "${env}"` });
+      one("contradicted", { reason: `it is the address of "${to}"${reaches === null ? "" : ` (the bundle "${reaches}")`}, and ${binds} it to connection "${r.connection}", which reaches "${target.bundle}" in "${env}"` });
       continue;
     }
     one("evidenced", { matched: `the address of ${join.lookedFor(target.bundle)}, the target of connection "${r.connection}"` });

@@ -19,7 +19,7 @@
 import { posix } from "node:path";
 
 import { validateAppProtocol } from "../app-protocol.mjs";
-import { BINDING_PROTOCOLS, envRowsOf, hostNameIn, hostNameOf, hostOf, hostedPortProblem, insideHostHold, placedConnections } from "./hosts.mjs";
+import { BINDING_PROTOCOLS, dialerOf, envRowsOf, hostNameIn, hostNameOf, hostOf, hostedPortProblem, insideHostHold, leavingHostHold, placedConnections } from "./hosts.mjs";
 
 /** `expose` values. "" is accepted and means "none". */
 export const EXPOSE_VALUES = Object.freeze(["none", "cluster", "edge"]);
@@ -165,12 +165,13 @@ export const isBridged = (fromKind, toKind) => fromKind === "microvm" && toKind 
 /**
  * The bridged edges in `env`, in the order cluster.toml declares them. An
  * edge is read through the hosts of its two ends, as the parser reads it
- * (ADR-0089 §4).
+ * (ADR-0089 §4): `from` declares the connection, and `dialer` is the bundle
+ * whose process dials it, `from` or the host of a Worker inside one.
  *
  * @param {Array<object>} bundles every bundle the cluster declares, checkable or validated
  * @param {Array<object>} connections normalized connections
  * @param {string} env
- * @returns {Array<{connection: string, from: string, to: string, port: string}>}
+ * @returns {Array<{connection: string, from: string, dialer: string, to: string, port: string}>}
  */
 export function bridgedConnections(bundles, connections, env) {
   const byName = new Map(bundles.map((b) => [b.name, b]));
@@ -179,7 +180,9 @@ export function bridgedConnections(bundles, connections, env) {
   for (const c of placedConnections({ bundles, connections })) {
     const t = c.targets.find((x) => x.env === env);
     // A Service cloister does not place is no bundle, and has no node port.
-    if (t && !isServiceTarget(t) && isBridged(kindOf(c.from), kindOf(t.bundle))) out.push({ connection: c.name, from: c.from, to: t.bundle, port: t.port });
+    if (t && !isServiceTarget(t) && isBridged(kindOf(c.from), kindOf(t.bundle))) {
+      out.push({ connection: c.name, from: c.from, dialer: dialerOf(c, byName), to: t.bundle, port: t.port });
+    }
   }
   return out;
 }
@@ -728,6 +731,25 @@ function assertEndpoint(b, role, env) {
   assertEndName(b, role);
 }
 
+/**
+ * The bundle whose process dials connection `c` in `env`, held as an end
+ * there: the bundle that declares it, or that bundle's host when it is a
+ * Worker inside one (`dialerOf`, ADR-0089 §4). The Worker still names the
+ * edge, so its name is held as an end's is. Throws by name.
+ */
+function assertDialer(c, byName, env) {
+  const from = byName.get(c.from);
+  const dialer = hostOf(from, byName);
+  const role = `is the from of connection "${c.name}"`;
+  if (dialer === from) {
+    assertEndpoint(from, role, env);
+  } else {
+    assertEndName(from, role);
+    assertEndpoint(dialer, `runs the Worker "${c.from}", which ${role},`, env);
+  }
+  return dialer;
+}
+
 const externalOf = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
 
 // ── A target that is no bundle (ADR-0069 §1, amendment of 2026-12-08) ─────
@@ -814,21 +836,14 @@ function assertServiceTarget(c, t, tw, bundles, byName) {
   if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) {
     throw new Error(`${tw}: kubernetesService port must be 1-65535, the Service port a caller dials (got ${s.port})`);
   }
-  const from = byName.get(c.from);
-  if (from.kind === "workerd") {
-    throw new Error(
-      `${tw}: "${c.from}" is a Worker inside "${hostNameIn(from, byName)}"'s workerd, and ${serviceLabel(s)} is outside it. ` +
-        `The host's process would dial that address, and no placement gives a hosted Worker's binding one yet ` +
-        `(ADR-0089, "Built": a hosted Worker's connection out of its host)`,
-    );
-  }
-  assertEndpoint(from, `is the from of connection "${c.name}"`, t.env);
+  // A Worker inside a host dials through its host's process (ADR-0089 §4).
+  const from = assertDialer(c, byName, t.env);
   // The placements that run a bundle as pods in a cluster: the ones with a manifest.
   const kind = placementFor(from, t.env);
   if (!MANIFEST_KINDS.includes(kind)) {
     throw new Error(
       `${tw}: ${serviceLabel(s)} is dialled at its cluster DNS name, which is answered inside the cluster, and ` +
-        `"${c.from}" is placed "${kind}" for env "${t.env}". Only a bundle placed ${MANIFEST_KINDS.join(" or ")} may ` +
+        `"${from.name}"${from.name === c.from ? "" : `, whose workerd "${c.from}" runs in,`} is placed "${kind}" for env "${t.env}". Only a bundle placed ${MANIFEST_KINDS.join(" or ")} may ` +
         `dial a Service cloister does not place (ADR-0069 §1, amendment of 2026-12-08)`,
     );
   }
@@ -855,7 +870,7 @@ function assertServiceTarget(c, t, tw, bundles, byName) {
  * @param {Map<string, object>} bundles validated bundles (the zod shape), by name
  */
 export function boundRowNames(c, bundles) {
-  return (externalOf(bundles.get(c.from))?.env ?? []).filter((row) => (row.connection ?? "") === c.name).map((row) => row.name);
+  return envRowsOf(bundles.get(c.from)).filter((row) => (row.connection ?? "") === c.name).map((row) => row.name);
 }
 
 /**
@@ -1026,6 +1041,10 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
   // connection is read: a bridged edge into a bundle decides what every other
   // edge into it is (`strengthsIn`).
   const floors = [];
+  // What a host's process holds for the edges it dials is read from each
+  // bundle as declared, which has its tier and its Worker's name
+  // (`leavingHostHold`).
+  const declared = new Map(cluster.bundles.map((b) => [b.name, b]));
   for (const c of connections) {
     const where = `connection "${c.name}" (from "${c.from}")`;
     if (c.name === "") throw new Error(`a connection from "${c.from}" has an empty name`);
@@ -1117,13 +1136,6 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
             `reached only from inside its host: target "${toHost.name}", whose ports are what a caller outside dials (ADR-0089 §4)`,
         );
       }
-      if (!inside && from.kind === "workerd") {
-        throw new Error(
-          `${tw}: "${c.from}" is a Worker inside "${fromHost.name}"'s workerd, and "${t.bundle}" runs outside it. ` +
-            `The host's process would dial that address, and no placement gives a hosted Worker's binding one yet ` +
-            `(ADR-0089, "Built": a hosted Worker's connection out of its host)`,
-        );
-      }
       if (inside) {
         // The edge does not leave the process: it is a service binding in the
         // host's workerd config, the same in every environment, so no
@@ -1151,7 +1163,9 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       } else {
         // Both ends must be channel ends placed in this env (ADR-0070: every
         // bundle a connection touches resolves a placement for the env it names).
-        assertEndpoint(from, `is the from of connection "${c.name}"`, t.env);
+        // A Worker inside a host leaves it through its host's process, so the
+        // edge is the host's (ADR-0089 §4, "Ends in two hosts").
+        assertDialer(c, byName, t.env);
         assertEndpoint(target, `is the target of connection "${c.name}"`, t.env);
       }
       const fromKind = placementFor(fromHost, t.env);
@@ -1161,7 +1175,8 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       // wherever it runs (checked with its ports above), and so must the
       // caller be here.
       if (!inside && isSocketPort(port) && fromKind !== "compose") {
-        throw new Error(`${tw}: port "${t.bundle}.${t.port}" is a unix socket, which only compose carries, and "${c.from}" is placed "${fromKind}" for env "${t.env}" (ADR-0075 §11)`);
+        const caller = fromHost.name === c.from ? `"${c.from}"` : `"${fromHost.name}", whose workerd "${c.from}" runs in,`;
+        throw new Error(`${tw}: port "${t.bundle}.${t.port}" is a unix socket, which only compose carries, and ${caller} is placed "${fromKind}" for env "${t.env}" (ADR-0075 §11)`);
       }
       // ADR-0070 §3: the edge is held to its minStrength below, by
       // `strengthsIn`. Not an edge between two compose bundles: its strength
@@ -1170,6 +1185,14 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       // (ADR-0075 §7).
       const composeEdge = fromKind === "compose" && toKind === "compose";
       if (c.minStrength !== "" && !composeEdge && !inside) floors.push({ tw, c, t, fromKind, toKind });
+      // A host's workerd dials for each of its Workers, so an edge out of it
+      // is held by what holds the address to the declaring one too. That is
+      // a fact of the declaration, so it is read here for every placement,
+      // compose included (`leavingHostHold`, ADR-0089 §4).
+      if (!inside && STRENGTHS.indexOf(c.minStrength || "none") > 0) {
+        const leaving = leavingHostHold(c.from, declared);
+        if (leaving?.capped) throw new Error(`${tw}: minStrength "${c.minStrength}" is not met — the edge's strength is "none": ${leaving.why}`);
+      }
       // Two connections from one bundle to the same port in one env are one
       // edge declared twice. Refused here, by name, rather than surfacing
       // later as a guestPort collision that names neither connection. A
@@ -1476,22 +1499,43 @@ export function refuseNonMicrovm(label, kind, env) {
  * (ADR-0070 §2 amendment). Everything else is refused here, by name: an edge
  * into a microvm bundle from another placement, and any edge touching a
  * `cloudRun` bundle.
+ *
+ * `dialer` is the bundle whose process dials `c` (`dialerOf`): the edge
+ * joins its placement, and the message names the connection by the bundle
+ * that declares it.
  */
-export function refuseCrossPlacement(c, fromName, fromKind, toName, toKind, env) {
-  for (const [end, kind] of [[fromName, fromKind], [toName, toKind]]) {
+export function refuseCrossPlacement(c, dialer, fromKind, toName, toKind, env) {
+  const where = `${connectionLabel(c, dialer)} env "${env}"`;
+  for (const [end, kind] of [[dialer, fromKind], [toName, toKind]]) {
     if (kind === "cloudRun") {
-      throw new Error(
-        `connection "${c.name}" (from "${fromName}") env "${env}": "${end}" is ` +
-          `placed "${kind}", which is not lowered yet (ADR-0070 §4)`,
-      );
+      throw new Error(`${where}: "${end}" is placed "${kind}", which is not lowered yet (ADR-0070 §4)`);
     }
   }
   throw new Error(
-    `connection "${c.name}" (from "${fromName}") env "${env}" joins "${fromName}" ` +
+    `${where} joins "${dialer}" ` +
       `(${fromKind}) to "${toName}" (${toKind}), and no lowering joins those two placements. ` +
       `Across placements, a microvm bundle may dial a kubernetes one, through LLO's broker (cloister-55424e)`,
   );
 }
+
+/**
+ * How a message names connection `c`, which bundle `dialer`'s process
+ * dials: by the bundle that declares it, and by `dialer` too when that is a
+ * Worker's host, since a host and a Worker inside it may each declare a
+ * connection of one name (ADR-0089 §4).
+ */
+export function connectionLabel(c, dialer) {
+  const from = c.from === dialer ? `"${c.from}"` : `"${c.from}", a Worker inside "${dialer}"`;
+  return `connection "${c.name}" (from ${from})`;
+}
+
+/**
+ * The key a connection is found by in a map of them: the bundle that declares
+ * it and its name, which the parser holds unique together. A name alone is
+ * not: a host and a Worker inside it may each declare one, and the host's
+ * process dials both (ADR-0089 §4).
+ */
+export const connectionKey = (from, name) => `${from}\u0000${name}`;
 
 /** The one socket path a (bundle, port) pair lowers to. Both ends use it. */
 export function channelSocketPath(channelDir, bundle, portName) {
@@ -1532,11 +1576,16 @@ export const URL_SCHEMES = Object.freeze({ "art.http": "http", "art.http2": "htt
  * The grants of `lowerChannelGrants`, and with them what each outbound
  * connection is dialled at from inside the guest.
  *
- * `dials` maps a connection's name to the guest port its grant presents
- * (confinement/v1 §6: the workload connects to 127.0.0.1:<guestPort>) and its
- * app protocol. It is built in the same pass as the grants, from the same
- * number, so an address written into the workload's environment cannot name
- * a port no grant presents.
+ * `dials` maps a connection (`connectionKey`) to the guest port its grant
+ * presents (confinement/v1 §6: the workload connects to 127.0.0.1:<guestPort>)
+ * and its app protocol. It is built in the same pass as the grants, from the
+ * same number, so an address written into the workload's environment, or on
+ * workerd's command line, cannot name a port no grant presents.
+ *
+ * The connections presented are the ones the bundle's process dials: its own,
+ * and those of each Worker inside its workerd that leave it (`dialerOf`,
+ * ADR-0089 §4). One process dials a port once, so when a host and a Worker
+ * inside it both reach one, one grant presents it to both.
  */
 export function lowerChannels(bundles, connections, options) {
   const dials = new Map();
@@ -1547,9 +1596,11 @@ export function lowerChannels(bundles, connections, options) {
 function lowerGrants(bundles, connections, options, dials) {
   const { bundle: name, env, channelDir } = options;
   const self = bundles.find((b) => b.name === name);
+  const byName = new Map(bundles.map((b) => [b.name, b]));
   // An edge to a Worker inside this bundle's workerd is no channel: it is a
-  // binding in the image's config, and no grant presents it (ADR-0089 §4).
-  const outbound = placedConnections({ bundles, connections }).filter((c) => c.from === name);
+  // binding in the image's config, and no grant presents it. An edge out of
+  // it from a Worker inside is this bundle's process's (ADR-0089 §4).
+  const outbound = placedConnections({ bundles, connections }).filter((c) => dialerOf(c, byName) === name);
   const ports = self?.ports ?? [];
   const exposed = ports.filter(isExposed);
   if (ports.length === 0 && outbound.length === 0) return [];
@@ -1577,10 +1628,11 @@ function lowerGrants(bundles, connections, options, dials) {
     grants.push({ path: channelSocketPath(channelDir, name, p.name), mode: "bind", guestPort: p.port });
   }
   for (const c of outbound) {
+    const where = connectionLabel(c, name);
     const target = c.targets.find((t) => t.env === env);
     if (!target) {
       throw new Error(
-        `connection "${c.name}" (from "${name}") declares no target for env "${env}" ` +
+        `${where} declares no target for env "${env}" ` +
           `(declared: ${c.targets.map((t) => t.env).join(", ")})`,
       );
     }
@@ -1588,7 +1640,7 @@ function lowerGrants(bundles, connections, options, dials) {
     // rather than as an edge into a bundle called "".
     if (isServiceTarget(target)) {
       throw new Error(
-        `connection "${c.name}" (from "${name}") reaches ${serviceLabel(target.kubernetesService)}, which only a bundle ` +
+        `${where} reaches ${serviceLabel(target.kubernetesService)}, which only a bundle ` +
           `placed ${MANIFEST_KINDS.join(" or ")} may dial (ADR-0069 §1, amendment of 2026-12-08)`,
       );
     }
@@ -1604,10 +1656,14 @@ function lowerGrants(bundles, connections, options, dials) {
     // connect grant a microvm peer gets.
     const port = tb.ports.find((p) => p.name === target.port);
     if (isSocketPort(port)) {
-      throw new Error(`connection "${c.name}" (from "${name}") reaches "${target.bundle}.${port.name}", a unix socket, which only compose carries (ADR-0075 §11)`);
+      throw new Error(`${where} reaches "${target.bundle}.${port.name}", a unix socket, which only compose carries (ADR-0075 §11)`);
     }
-    grants.push({ path: channelSocketPath(channelDir, target.bundle, port.name), guestPort: port.port });
-    dials.set(c.name, { guestPort: port.port, appProtocol: c.appProtocol, to: target.bundle });
+    // A grant is a function of the port it reaches, so a second connection
+    // to that port, from a Worker inside this bundle's workerd, is presented
+    // by the grant already written. The parser refuses two from one bundle.
+    const path = channelSocketPath(channelDir, target.bundle, port.name);
+    if (!grants.some((g) => g.path === path)) grants.push({ path, guestPort: port.port });
+    dials.set(connectionKey(c.from, c.name), { guestPort: port.port, appProtocol: c.appProtocol, to: target.bundle });
   }
 
   // No auto-shift on a collision. An env row bound to the connection would be
@@ -1656,6 +1712,11 @@ function connectionsStringProblem(v) {
  * `options.hostPort(targetBundle, portName)` supplies the published host port
  * and is not called when there is no bridged connection.
  *
+ * The connections are the ones the bundle's process dials: its own, and those
+ * of each Worker inside its workerd that leave it (`dialerOf`, ADR-0089 §4).
+ * An entry is named after its connection, and the broker listens on each
+ * endpoint once, so two connections the process dials may share neither.
+ *
  * @param {Array} bundles normalized bundles
  * @param {Array} connections normalized connections
  * @param {{bundle: string, env: string, channelDir: string, hostPort: Function}} options
@@ -1664,15 +1725,16 @@ export function lowerBridgedConnections(bundles, connections, options) {
   const { bundle: name, env, channelDir, hostPort } = options;
   const self = bundles.find((b) => b.name === name);
   if (placementFor(self, env) !== "microvm") return [];
+  const byName = new Map(bundles.map((b) => [b.name, b]));
   const entries = [];
-  const names = new Set();
-  const paths = new Set();
-  for (const c of connections.filter((x) => x.from === name)) {
+  const names = new Map();
+  const paths = new Map();
+  for (const c of placedConnections({ bundles, connections }).filter((x) => dialerOf(x, byName) === name)) {
     const target = c.targets.find((t) => t.env === env);
     if (!target) continue;
     const tb = bundles.find((b) => b.name === target.bundle);
     if (!isBridged("microvm", placementFor(tb, env))) continue;
-    const where = `connection "${c.name}" (from "${name}")`;
+    const where = connectionLabel(c, name);
     const nameProblem = dnsLabelProblem(c.name);
     if (nameProblem) {
       throw new Error(`${where}: a bridged connection's name must be a DNS label (it names a broker entry) but it ${nameProblem}`);
@@ -1688,16 +1750,29 @@ export function lowerBridgedConnections(bundles, connections, options) {
     }
     const pathProblem = connectionsStringProblem(path);
     if (pathProblem) throw new Error(`${where}: endpoint path ${pathProblem}: ${JSON.stringify(path)}`);
-    if (names.has(c.name)) throw new Error(`${where}: two bridged connections from "${name}" are named "${c.name}"`);
-    if (paths.has(path)) {
-      throw new Error(`${where}: two bridged connections from "${name}" share the endpoint path ${path}`);
+    // The parser holds one bundle's connection names unique, and its edges.
+    // Two bundles' meet here when they are a host and a Worker inside it,
+    // whose process dials both.
+    const broker = `"${name}"'s process dials both, and LLO's broker`;
+    const named = names.get(c.name);
+    if (named) {
+      throw new Error(named.from === c.from
+        ? `${where}: two bridged connections from "${c.from}" are named "${c.name}"`
+        : `${where} and ${named.where} are both bridged: ${broker} names each entry once, after its connection. Rename one of them`);
+    }
+    const shared = paths.get(path);
+    if (shared) {
+      throw new Error(shared.from === c.from
+        ? `${where}: two bridged connections from "${c.from}" share the endpoint path ${path}`
+        : `${where} and ${shared.where} both reach "${target.bundle}.${port.name}" bridged: ${broker} listens on each ` +
+          `endpoint once (${path}), and an entry is named after one connection. One connection of the process may reach it`);
     }
     const hp = hostPort(target.bundle, port.name);
     if (!Number.isInteger(hp) || hp < 1 || hp > 65535) {
       throw new Error(`${where}: host port for "${target.bundle}.${port.name}" must be an integer 1-65535 (got ${JSON.stringify(hp)})`);
     }
-    names.add(c.name);
-    paths.add(path);
+    names.set(c.name, { from: c.from, where });
+    paths.set(path, { from: c.from, where });
     entries.push({
       name: c.name,
       appProtocol: "art.tcp",

@@ -31,6 +31,7 @@
 import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isServiceTarget, normalizeConnections, portsFor } from "./connections.mjs";
 import { namespaceHosts } from "./compose-placement.mjs";
 import { bundleServices, connectionDial } from "./socket-dirs.mjs";
+import { dialerOf } from "./hosts.mjs";
 
 /** The host address every published port is bound to. */
 export const PUBLISH_ADDRESS = "127.0.0.1";
@@ -74,12 +75,17 @@ export function edgePortsOf(bundle) {
  * there is a Service cloister does not place: it is another placement's to
  * lower. Only a bundle placed kubernetes or knative may dial one, which the
  * parser holds (ADR-0069 §1, amendment of 2026-12-08).
+ *
+ * The edge is named by the bundle that declares the connection (`from`) and
+ * carried for the process that dials it (`dialer`): that bundle, or its host
+ * when it is a Worker inside one (`dialerOf`, ADR-0089 §4).
  */
 function connectionEdge(c, env, cluster, bundles, services, hosts) {
   const target = c.targets.find((t) => t.env === env);
   if (!target || isServiceTarget(target)) return null;
-  const base = { from: c.from, to: target.bundle, connection: c.name, appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
-  const missing = [c.from, target.bundle].find((name) => !services.has(name));
+  const dialer = dialerOf(c, bundles);
+  const base = { from: c.from, dialer, to: target.bundle, connection: c.name, appProtocol: c.appProtocol, minStrength: c.minStrength, portName: target.port };
+  const missing = [dialer, target.bundle].find((name) => !services.has(name));
   if (missing) return { ...base, kind: "unjoined", missing, reason: `"${missing}" is not a compose service` };
   // A socket is reached through the filesystem, so sharing a network
   // namespace has no bearing on it. A per-tenant target is reached at the
@@ -91,7 +97,7 @@ function connectionEdge(c, env, cluster, bundles, services, hosts) {
   }
   const port = portsFor(checkableBundle(bundles.get(target.bundle)), env).find((p) => p.name === target.port)?.port;
   const scheme = URL_SCHEMES[c.appProtocol] ?? "";
-  if ((hosts.get(target.bundle) ?? "") === c.from) {
+  if ((hosts.get(target.bundle) ?? "") === dialer) {
     return { ...base, kind: "namespace", port, hostPort: `127.0.0.1:${port}`, address: scheme ? `${scheme}://127.0.0.1:${port}` : "" };
   }
   const edge = { ...base, port, hostPort: `${target.bundle}:${port}`, address: scheme ? `${scheme}://${target.bundle}:${port}` : "" };
@@ -138,9 +144,9 @@ export function networkPlan(cluster, env = COMPOSE_ENV) {
     if (!edge) continue;
     edges.push(edge);
     if (edge.kind !== "network") continue;
-    // Two connections between one pair of bundles share the one network.
-    const key = JSON.stringify([edge.from, edge.to]);
-    if (!pairs.has(key)) pairs.set(key, { from: edge.from, to: edge.to, members: [...new Set([...attachPoints(edge.from), edge.to])] });
+    // Two connections between one pair of processes share the one network.
+    const key = JSON.stringify([edge.dialer, edge.to]);
+    if (!pairs.has(key)) pairs.set(key, { from: edge.dialer, to: edge.to, members: [...new Set([...attachPoints(edge.dialer), edge.to])] });
   }
 
   // Readable names, unique per pair: "a-b" + "c" and "a" + "b-c" would
@@ -156,7 +162,7 @@ export function networkPlan(cluster, env = COMPOSE_ENV) {
     networks.push({ name: pair.name, members: pair.members, for: `${pair.from} → ${pair.to}` });
   }
   for (const edge of edges) {
-    if (edge.kind === "network") edge.network = pairs.get(JSON.stringify([edge.from, edge.to])).name;
+    if (edge.kind === "network") edge.network = pairs.get(JSON.stringify([edge.dialer, edge.to])).name;
   }
 
   // A service on no connection's network still needs one, or compose puts it
@@ -192,7 +198,7 @@ export function connectionEdgeOf(from, name, plan) {
  */
 export function networkExposure(edge, plan, services) {
   const network = plan.networks.find((n) => n.name === edge.network);
-  const ends = new Set([...(services.get(edge.from) ?? []), ...(services.get(edge.to) ?? [])]);
+  const ends = new Set([...(services.get(edge.dialer) ?? []), ...(services.get(edge.to) ?? [])]);
   const undeclared = [...plan.sharing].filter(([service, host]) => network.members.includes(host) && !ends.has(service)).map(([service]) => service);
   return { network: network.name, members: network.members, undeclared };
 }

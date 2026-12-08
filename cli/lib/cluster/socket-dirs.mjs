@@ -34,6 +34,7 @@
 
 import { posix } from "node:path";
 import { COMPOSE_ENV, connectionTenant, isSocketPort, normalizeConnections, socketPathProblem, tenantInstances } from "./connections.mjs";
+import { dialerOf } from "./hosts.mjs";
 
 const external = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
 
@@ -222,13 +223,16 @@ export function socketPlan(cluster, env = COMPOSE_ENV) {
   // A connection to a socket port hands its source the port's path, or the
   // path of the one tenant it names. One that names no one tenant dials
   // nothing here: the network plan calls it unaddressed, and emit-compose
-  // refuses it for that reason.
+  // refuses it for that reason. The directory is mounted where the process
+  // that dials runs: the source's, or its host's when the source is a Worker
+  // inside one (`dialerOf`, ADR-0089 §4).
   const dials = [];
   for (const c of normalizeConnections(cluster.connections ?? [])) {
-    if (!external(bundles.get(c.from))) continue;
+    const dialer = dialerOf(c, bundles);
+    if (!external(bundles.get(dialer))) continue;
     const dial = connectionDial(c, env, cluster, bundles);
     if (!dial || dial.unaddressed || !external(bundles.get(dial.to))) continue;
-    for (const service of servicesOf(c.from)) {
+    for (const service of servicesOf(dialer)) {
       dials.push({ service, from: c.from, to: dial.to, connection: c.name, tenant: dial.tenant, path: dial.path, dir: socketDir(dial.path, dial.to, dial.field) });
     }
   }

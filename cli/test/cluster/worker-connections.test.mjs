@@ -97,14 +97,31 @@ test("a hosted Worker's env rows are its bindings, to a Worker of the same host"
   ]);
 });
 
-test("a hosted Worker's connection out of its host is refused: no placement gives its binding an address yet", () => {
+test("a hosted Worker's connection out of its host is an external service named for the Worker, which its host's process dials", () => {
   const c = cluster();
   c.bundles.push(hosted("tool", "cloister-router", { env: [{ name: "MACHE", connection: "mache" }] }));
   c.connections.push(connection("tool", "mache", "mache"));
-  assert.throws(
-    () => workerConnections(c),
-    /bundle "tool" \(the Worker "tool" in "cloister-router"'s workerd\) reads connection "mache" as "MACHE", which leaves its host "cloister-router"\. .*no placement gives a hosted Worker's binding one yet \(ADR-0089, "Built": a hosted Worker's connection out of its host\)/,
-  );
+  assert.deepEqual(workerConnections(c).filter((r) => r.bundle === "tool"), [
+    { worker: "tool", bundle: "tool", host: "cloister-router", name: "MACHE", connection: "mache", appProtocol: "art.http", service: "tool.MACHE", external: true },
+  ]);
+  // A placement that starts the host gives its address after the host's own
+  // (ADR-0089 §4, "Ends in two hosts"). The Worker is started by its host,
+  // and given nothing of its own.
+  const router = c.bundles[0];
+  router.kind.external.args = ["serve", "/etc/config.capnp"];
+  assert.deepEqual(hostFlags(c, router, (r) => `${r.connection}:1`), [
+    "--external-addr=cloister.MACHE_MCP=mache-bundle:1",
+    "--external-addr=cloister.NOTME=notme:1",
+    "--external-addr=tool.MACHE=mache:1",
+  ]);
+  assert.deepEqual(hostBindings(c, c.bundles.at(-1)), []);
+  // A host whose one binding that leaves is a Worker's still declares the
+  // command it starts workerd with: the address follows it.
+  const bare = {
+    bundles: [bundle("edge", { worker: "edge" }), bundle("mache"), hosted("tool", "edge", { env: [{ name: "MACHE", connection: "mache" }] })],
+    connections: [connection("tool", "mache", "mache")],
+  };
+  assert.throws(() => assertWorkerHosts(bare), /bundle "edge" runs workerd, and binding "tool\.MACHE" leaves it, so every placement gives the address on workerd's command line/);
 });
 
 test("a hosted Worker whose host is not declared is refused, not skipped", () => {
@@ -220,7 +237,7 @@ test("hostFlags: one --external-addr per binding that leaves, in row order, afte
 
 test("a host with a binding that leaves its workerd and no args is refused: a placement's arguments replace the image's command", () => {
   const c = cluster();
-  const refusal = /bundle "cloister-router" runs the Worker "cloister", and bindings "MACHE_MCP", "NOTME" leave its workerd, so every placement gives the address on workerd's command line, after the bundle's args\. A placement's arguments replace the image's command, so declare that command in args/;
+  const refusal = /bundle "cloister-router" runs workerd, and bindings "cloister\.MACHE_MCP", "cloister\.NOTME" leave it, so every placement gives the address on workerd's command line, after the bundle's args\. A placement's arguments replace the image's command, so declare that command in args/;
   assert.throws(() => assertWorkerHosts(c), refusal);
   assert.throws(() => hostFlags(c, c.bundles[0], () => "x:1"), refusal);
   c.bundles[0].kind.external.args = ["serve", "/etc/config.capnp"];

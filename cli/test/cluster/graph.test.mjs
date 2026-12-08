@@ -282,14 +282,23 @@ test("a connection over HTTP: held on a network of its own, and not when a names
   assert.equal(edge(stranger, "a", "mache").strength, "none");
   assert.match(edge(stranger, "a", "mache").why, /has no name of its own on any network/);
 
-  // A Worker inside another bundle's workerd has no placement, and so no
-  // container, of its own. cluster.toml cannot declare this edge (the parser
-  // refuses a hosted Worker's connection out of its host, hosts.test.mjs);
-  // handed one anyway, the graph does not credit it.
-  const inProcess = { bundles: [{ name: "w", tier: "cluster", kind: { workerd: {} } }, ext("web", { httpPort: 80 })], connections: [connection("w", "web")] };
-  assert.equal(edge(inProcess, "w", "web").strength, "none");
-  assert.equal(edge(inProcess, "w", "web").carrier, `unplaced → compose, port "http"`);
-  assert.equal(edge(inProcess, "w", "web").why, `"w" has no placement in this environment, so nothing lowers the edge`);
+  // A Worker inside another bundle's workerd has no container of its own: its
+  // connection out of the host is the host's edge, on the host's network
+  // (ADR-0089 §4), and is still named by the Worker.
+  const host = { ...ext("h"), workerdServiceName: "h", kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
+  const worker = { name: "w", tier: "cluster", workerdServiceName: "w", kind: { workerd: { host: "h", env: [{ name: "WEB_URL", connection: "web" }] } }, ports: [] };
+  const inside = { bundles: [host, worker, ext("web", { httpPort: 80 })], connections: [connection("w", "web")] };
+  assert.equal(edge(inside, "w", "web").strength, "capability");
+  assert.equal(edge(inside, "w", "web").carrier, `compose (through "h") → compose, port "http", http://web:80`);
+  // The same edge declared on the host is held the same way, and the
+  // Worker's says what holds the address to it inside the host's process.
+  const own = { bundles: [{ ...host, kind: { external: { ...host.kind.external, env: [{ name: "WEB_URL", connection: "web" }] } } }, ext("web", { httpPort: 80 })], connections: [connection("h", "web")] };
+  assert.match(edge(own, "h", "web").why, /^only "h" and "web" are on network edge-h-web,/);
+  assert.equal(
+    edge(inside, "w", "web").why,
+    `${edge(own, "h", "web").why}. "h"'s process dials it for the Worker "w". Only "w"'s binding names the external service the edge leaves through (Inv 16), ` +
+      `and "h"'s own Worker, in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). So the process carries the edge for "w" alone (ADR-0089 §4)`,
+  );
 });
 
 test("a connection to a socket is not held when someone else is in the directory, when tenants share its binding, or when the source has no container", () => {
@@ -344,11 +353,16 @@ test("a connection to a socket is not held when someone else is in the directory
   assert.equal(edge(sharedBinding, "c", "t").strength, "none");
   assert.match(edge(sharedBinding, "c", "t").why, /connection "t-any" names no one tenant: its env row "T_ANY" is the binding of 2 tenantDispatch rows \(alice, bob\)\. Give each tenant a binding of its own, so compose cannot carry it/);
 
-  // A hosted Worker's connection out of its host (see the HTTP test above).
-  const inProcess = { bundles: [ext("a", "/run/s/a/a.sock"), { name: "w", tier: "cluster", kind: { workerd: {} } }], connections: [connection("w", "a")] };
-  assert.equal(edge(inProcess, "w", "a").strength, "none");
-  assert.equal(edge(inProcess, "w", "a").carrier, `unplaced → compose, port "rpc"`);
-  assert.equal(edge(inProcess, "w", "a").why, `"w" has no placement in this environment, so nothing lowers the edge`);
+  // A hosted Worker's connection out of its host is its host's: the socket's
+  // directory is mounted into the host's container (see the HTTP test above).
+  // A binding carries HTTP, so the socket serves it.
+  const http = { ...ext("a", "/run/s/a/a.sock"), ports: [{ name: "rpc", port: 0, socket: "/run/s/a/a.sock", appProtocol: "art.http", expose: "cluster" }] };
+  const host = { ...ext("h", ""), workerdServiceName: "h", kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
+  const worker = { name: "w", tier: "cluster", workerdServiceName: "w", kind: { workerd: { host: "h", env: [{ name: "A", connection: "a" }] } }, ports: [] };
+  const inside = { bundles: [http, host, worker], connections: [{ ...connection("w", "a"), appProtocol: "art.http" }] };
+  assert.equal(edge(inside, "w", "a").strength, "capability");
+  assert.equal(edge(inside, "w", "a").carrier, `compose (through "h") → compose, port "rpc", socket /run/s/a/a.sock`);
+  assert.match(edge(inside, "w", "a").why, /\/run\/s\/a is mounted only into "a" and its declared caller "h"/);
 });
 
 test("a connection's strength is what its two placements deliver, with the mechanism named", async () => {

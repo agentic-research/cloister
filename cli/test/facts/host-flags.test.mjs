@@ -298,3 +298,47 @@ test("what `cluster lower` writes for a host is what inspect holds it to: its ar
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("a Worker inside the host that dials out is held as the host's own binding is: by its flag, named for the Worker, on the host's command line", async () => {
+  // LOWERED, with the connection to api declared by a Worker inside "edge"
+  // (ADR-0089 §4, "Ends in two hosts"): the host's process dials it.
+  const file = parseToml(LOWERED);
+  delete file.bundles.find((b) => b.name === "edge").external.env;
+  file.bundles.push({ name: "tool", kind: "workerd", tier: "cluster", workerdServiceName: "tool", workerd: { host: "edge", env: [{ name: "API", connection: "api" }] } });
+  file.connections[0].from = "tool";
+  // A third workload, whose address the Worker's flag is given below.
+  file.bundles.push({
+    name: "ledger", kind: "external", tier: "cluster",
+    external: { image: "example.com/ledger:1", entryPoint: "/bin/ledger" },
+    ports: [{ name: "http", port: 7000, appProtocol: "art.http", expose: "cluster" }],
+    placements: [{ env: "prod", kind: "kubernetes", manifest: "ledger.yaml" }],
+  });
+  const toml = stringifyToml(file);
+  const dir = mkdtempSync(join(tmpdir(), "host-flags-"));
+  try {
+    writeFileSync(join(dir, "cluster.toml"), toml);
+    const { written } = await lowerDir({ root: dir, env: "prod" });
+    assert.deepEqual(written, ["edge.yaml", "api.yaml", "ledger.yaml"]);
+    const objects = written.flatMap((f) => parseAllDocuments(readFileSync(join(dir, f), "utf8")).map((d) => d.toJS()));
+    const [edge] = objects.filter((o) => o.kind === "Deployment" && o.metadata.name === "edge");
+    assert.deepEqual(edge.spec.template.spec.containers[0].args, ["serve", "--experimental", "/etc/workerd/config.capnp", "--external-addr=tool.API=api.api.svc.cluster.local:9000"]);
+    const report = buildReport(importFacts(manifestPlan(objects)), await parseTomlToCluster(toml), { env: "prod" });
+    assert.deepEqual(report.findings.filter((f) => f.value?.bundle === "edge" && f.kind !== "evidenced"), []);
+    // Named by its external service: the host may read a binding of that name too.
+    assert.deepEqual(report.findings.filter((f) => f.value?.bundle === "edge" && ["command", "binding"].includes(f.value.field)).map((f) => [f.value.field, f.value.name, f.matched]), [
+      ["command", "", "the same command and arguments"],
+      ["binding", "tool.API", 'the address of "api", the target of connection "api"'],
+    ]);
+    // The edge itself is dialled by the host's container, which these inputs show.
+    assert.deepEqual(report.findings.filter((f) => f.kind !== "evidenced" && (f.connection || f.dial)), []);
+    // Given another workload's address, it says which Worker binds it.
+    const elsewhere = objects.map((o) => (o === edge ? structuredClone(o) : o));
+    elsewhere.find((o) => o.kind === "Deployment" && o.metadata.name === "edge").spec.template.spec.containers[0].args[3] = "--external-addr=tool.API=ledger.ledger.svc.cluster.local:7000";
+    const wrong = buildReport(importFacts(manifestPlan(elsewhere)), await parseTomlToCluster(toml), { env: "prod" });
+    assert.deepEqual(wrong.findings.filter((f) => f.value?.field === "binding").map((f) => [f.kind, f.value.name, f.reason]), [
+      ["contradicted", "tool.API", 'it is the address of "ledger" (the bundle "ledger"), and the Worker "tool" inside it binds it to connection "api", which reaches "api" in "prod"'],
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

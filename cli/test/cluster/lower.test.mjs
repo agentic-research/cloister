@@ -17,7 +17,7 @@ import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { secretIn, toLabel } from "../../lib/cluster/connections.mjs";
+import { connectionKey, secretIn, toLabel } from "../../lib/cluster/connections.mjs";
 import { ADDRESS_FAIL_ON } from "../../lib/cluster/emit-k8s.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { KIND_SMOKE_NODE_PORT, asTheKindSmokeEdits } from "../../../dev/lowered-kind-edits.mjs";
@@ -316,8 +316,14 @@ test("a microVM env row: a secret is refused, an unknown connection is refused, 
     () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }]),
     /is bound to connection "payments", which this bundle does not declare for this environment, so no grant presents it/,
   );
-  const dials = new Map([["payments", { guestPort: 8443, appProtocol: "art.http", to: "payments" }]]);
+  const dials = new Map([[connectionKey("orders", "payments"), { guestPort: 8443, appProtocol: "art.http", to: "payments" }]]);
   assert.deepEqual(lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", connection: "payments", path: "/v1" }], dials), [{ name: "PAYMENTS_URL", value: "http://127.0.0.1:8443/v1" }]);
+  // A connection is found by the bundle that declares it and its name: another
+  // bundle's connection of that name presents nothing to this one.
+  assert.throws(
+    () => lowerEnvironment("billing", [{ name: "PAYMENTS_URL", value: "", connection: "payments" }], dials),
+    /bundle "billing" environment variable "PAYMENTS_URL" is bound to connection "payments", which this bundle does not declare/,
+  );
   // A literal row, with the new fields empty as the parser leaves them, is unchanged.
   assert.deepEqual(lowerEnvironment("orders", [{ name: "A", value: "1", connection: "", path: "", secret: "", secretKey: "" }]), [{ name: "A", value: "1" }]);
 });
@@ -543,7 +549,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // The bridged edge: kind.conf publishes the node port vm dials on the
     // host's loopback, where the smoke looks for it and dials it.
     const { nodePort } = KIND_SMOKE_NODE_PORT;
-    assert.deepEqual(checked.bridged, [{ connection: "published", from: "vm", to: "published", port: "http", hostPort: nodePort }]);
+    assert.deepEqual(checked.bridged, [{ connection: "published", from: "vm", dialer: "vm", to: "published", port: "http", hostPort: nodePort }]);
     const [kind] = objectsOf(readFileSync(join(dir, "k8s/kind.conf"), "utf8"));
     assert.deepEqual(kind.nodes.map((n) => n.extraPortMappings), [[{ containerPort: nodePort, hostPort: nodePort, listenAddress: "127.0.0.1", protocol: "TCP" }]]);
     assert.ok(smokeScript().includes(`docker port "\${CLUSTER_NAME}-control-plane" ${nodePort}/tcp`), "dev/lowered-kind.sh does not look where the node port is bound");
@@ -1020,7 +1026,7 @@ for (const [what, edit, message] of [
 
 test("a microVM is given no secret, whatever the secret holds", () => {
   assert.throws(
-    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", secret: "payments-url", connection: "payments" }], new Map([["payments", { guestPort: 8080, appProtocol: "art.http", to: "payments" }]])),
+    () => lowerEnvironment("orders", [{ name: "PAYMENTS_URL", value: "", secret: "payments-url", connection: "payments" }], new Map([[connectionKey("orders", "payments"), { guestPort: 8080, appProtocol: "art.http", to: "payments" }]])),
     /is bound to secret "payments-url"; a launch plan carries no secret/,
   );
 });

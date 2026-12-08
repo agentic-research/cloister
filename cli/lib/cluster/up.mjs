@@ -37,7 +37,7 @@ import { parse as parseToml } from "smol-toml";
 
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 import { checkableBundle, isExposed, placementFor } from "./connections.mjs";
-import { hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
+import { dialerOf, hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
 import { buildLaunchPlan, parsePlanArgs } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platform.mjs";
@@ -83,10 +83,14 @@ export function startOrder(cluster, env) {
   const deps = new Map(started.map((n) => [n, []]));
   // Only an edge between two started bundles orders them. One inside a host
   // is between a process and a Worker in it, and a Worker is never started.
+  // One out of a host from a Worker inside it is the host's process's, so the
+  // host starts after its target (ADR-0089 §4).
+  const byName = new Map(bundles.map((b) => [b.name, b]));
   for (const c of placedConnections(cluster)) {
     const t = c.targets.find((x) => x.env === env);
-    if (!t || !inSet.has(c.from) || !inSet.has(t.bundle)) continue;
-    if (!deps.get(c.from).includes(t.bundle)) deps.get(c.from).push(t.bundle);
+    const dialer = dialerOf(c, byName);
+    if (!t || !inSet.has(dialer) || !inSet.has(t.bundle)) continue;
+    if (!deps.get(dialer).includes(t.bundle)) deps.get(dialer).push(t.bundle);
   }
 
   // Depth-first, visiting in declaration order, so the order is deterministic

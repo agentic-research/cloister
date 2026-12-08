@@ -1007,7 +1007,7 @@ test("emitCompose: an edge inside a host is compose's to say nothing about when 
 test("emitCompose: a gateway with connections and no command is refused: compose's command replaces the image's", () => {
   assert.throws(
     () => emitCompose(asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw", [])),
-    /bundle "gw" runs the Worker "cloister", and binding "WEB_URL" leaves its workerd, so every placement gives the address on workerd's command line, after the bundle's args\. A placement's arguments replace the image's command, so declare that command in args/,
+    /bundle "gw" runs workerd, and binding "cloister\.WEB_URL" leaves it, so every placement gives the address on workerd's command line, after the bundle's args\. A placement's arguments replace the image's command, so declare that command in args/,
   );
   // With no connection there is nothing to give, and the image's own command runs.
   assert.deepEqual(commandOf(emitCompose(asGateway(httpCluster({ gw: 8787 }, []), "gw", [])), "gw"), []);

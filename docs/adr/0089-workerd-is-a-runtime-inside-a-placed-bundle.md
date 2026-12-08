@@ -218,7 +218,9 @@ process, so the host's bound every Worker in it together.
   [ADR-0013](0013-slice-grant-enforcement.md)'s 2026-12-05 amendment
   corrected the first and added the second). It does not strengthen it
   either: the host's process dials the address, so what holds the edge is
-  what holds the host's.
+  what holds the host's. *That holds where the host's process carries the
+  edge for that Worker alone, which three things show (amended 2026-12-08,
+  below).*
 - *A hosted Worker is reached only from inside its host.* It has no
   listener. A caller outside the host dials a port, and the ports are the
   host's, so a connection from outside targets the host.
@@ -278,6 +280,77 @@ things the first bullet leaves out.
   `notme-identity` is one, names no Worker, and is read as any other
   process.
 
+**Amended 2026-12-08, when a Worker's connection out of its host was
+built.** A Worker inside a host may now declare a connection out of it
+([ADR-0075](0075-one-graph.md) §15). The second bullet decides that the edge
+is its host's, and every reader takes it so through one function,
+`dialerOf` (`cli/lib/cluster/hosts.mjs`):
+
+- *Where the edge runs is the host's.* Its placement is the edge's. Compose
+  puts the host on the edge's network and mounts a socket's directory into
+  it. The Kubernetes and Knative lowering admit the host's pods to the
+  target. The microVM plan gives the host the connect grant, one per port,
+  so a host and a Worker inside it that reach one port share it.
+  `cluster up` starts the host after the target. `cluster k8s` and
+  `inspect --env` read the address in the host's containers. The parser
+  refuses what the host's placement cannot carry, naming the Worker and its
+  host: a socket port unless the host is placed compose, and a Service
+  cloister does not place unless it is placed kubernetes or knative.
+- *What names the edge is the declaration's.* A connection is its `from`
+  and its `name`, and the Worker is its `from`. Its binding's external
+  service is `<worker>.<binding>`, and the NetworkPolicy that admits the
+  host's pods is `cloister-allow-<worker>-<connection>`. Every message
+  names the Worker, and the host that dials for it.
+
+Building it showed that the second bullet's argument rests on more than it
+states. "A Worker end does not weaken it" holds when the host's process
+carries the edge for the declaring Worker alone. Three things show that, and
+the declaration states each:
+
+1. *One binding names the address.* The external service is the declaring
+   Worker's, and Inv 16 holds that no two bindings reach one external
+   service.
+2. *Every other Worker in the process is cluster-tier.* Inv 1 and Inv 17
+   hold a cluster-tier Worker to no way out of its isolate but its own
+   bindings. No rail holds a Worker of another tier so. It can reach what
+   the process reaches, the address this edge leaves through among them.
+3. *The host's command line is read*, as for an edge inside a host.
+   `--debug-port` reaches every service in the process, the external
+   service this edge leaves through among them.
+
+`leavingHostHold` (`cli/lib/cluster/hosts.mjs`) reads the three. When one
+fails, the edge is `none`, and the reason says which. The parser refuses a
+`minStrength` above `none` on such an edge in every placement, compose
+included, since it is a fact of the declaration and not of a lowering. When
+all three hold and the process runs other Workers, the graph's reason says
+why they do not weaken the edge.
+
+The process dials for every Worker in it, so the host's own edges rest on
+the same three things, and this changes them too. An edge out of a host
+whose command line is not read is `none`, whatever Workers the host runs,
+and so is one out of a host that runs a Worker of another tier beside the
+one that declares the edge. Both read the placement's strength before. The
+declaring Worker's own tier does not cap its edges: it is the declared
+caller. So a cluster-tier Worker inside the gateway would leave it at
+`none`, because the gateway's own Worker is hypervisor-tier.
+
+No committed `cluster.toml` changes meaning. None has a Worker inside a
+host, and no edge in one leaves a host this reading caps. `cloister cluster
+graph` prints the same for each of them, in every environment.
+
+Two limits stay:
+
+- *LLO's broker names an entry after its connection*, and listens on each
+  endpoint once. A host and a Worker inside it that each bridge a
+  connection of one name, or reach one bridged port, would be two entries
+  it cannot tell apart, so `runtime plan` refuses both, by name
+  (`lowerBridgedConnections`). The broker carries no edge yet: `cluster up`
+  refuses a bridged edge until the host runtime starts a run with it
+  (`cloister-f40a86`).
+- *No CI job runs a Worker's edge out of its host*, in any placement. Tests
+  hold what each placement writes for one against what it writes for the
+  host's own edge, from one declaration.
+
 ### 5. An input's host is written the same way
 
 An input's `tenancy.workerdId` names the bundle that hosts the input. Inv 6
@@ -321,6 +394,9 @@ or refuse it by name.
   is Inv 19 (§4, amended).
 - A test holds `cloister cluster graph` to the emitters for an edge inside
   a host and for an edge that leaves one, as ADR-0075 §3 does for compose.
+- One function, `leavingHostHold`, reads an edge out of a host for the
+  graph and for the parser's `minStrength` check (§4, amended 2026-12-08).
+  Inv 1, Inv 16 and Inv 17 hold what it reads of the config.
 
 ## Consequences
 
@@ -379,13 +455,13 @@ Not decided here:
 |---|---|
 | §1 `workerd` refused as a placement kind | built: the parser refuses the row and says what to place |
 | §2, §3 `host`, `hostOf`, the parser's refusals, `entryPoint` retired | built: `cli/lib/cluster/hosts.mjs`. `cli/test/cluster/hosts.test.mjs` holds each refusal by name |
-| §3 a hosted Worker as a connection end | built for an edge inside its host: the workerd driver writes it into the host's config as a service binding, and the parser refuses a row of a hosted Worker that is not a binding to a connection (a literal, a secret, a path). Not built: a hosted Worker's connection out of its host. The parser refuses it by name, because no placement gives that binding an address yet |
-| §4 a host's own Worker's connection out of its host, in every placement | built ([ADR-0075](0075-one-graph.md) §15): compose, the Kubernetes and Knative lowering and the microVM plan each give the binding its address on workerd's command line, after the host's args, through one function (`hostFlags`), and none writes a variable for a Worker. `inspect --env` holds each flag to the connection's target in that environment. Not run in a cluster or a microVM in CI |
-| §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that |
+| §3 a hosted Worker as a connection end | built: an edge inside its host is a service binding the workerd driver writes into the host's config, and one out of it is its host's, given its address on the host's command line in every placement (§4, amended 2026-12-08). The parser refuses a row of a hosted Worker that is not a binding to a connection (a literal, a secret, a path) |
+| §4 a Worker's connection out of its host, in every placement | built, for the host's own Worker ([ADR-0075](0075-one-graph.md) §15) and for a Worker inside it (§4, amended 2026-12-08): compose, the Kubernetes and Knative lowering and the microVM plan each give the binding its address on workerd's command line, after the host's args, through one function (`hostFlags`), and none writes a variable for a Worker. `inspect --env` holds each flag to the connection's target in that environment. Not run in a cluster or a microVM in CI |
+| §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that. Each lowers a Worker's edge out of its host as the host's own (`dialerOf`), and a test holds each to what it writes for the host's |
 | Rails: a Worker in a config joined to a bundle by host and name | built: `lint:bundle-isolation` holds the host link by the parser's rule, joins by host and name, and refuses a config whose Workers two hosts claim. Inv 18 holds each bundle of the config's host that names a Worker to a Worker service the config declares |
 | §4 strength of an edge inside a host, and its rail | built, as §4's amendment says: `insideHostHold` reads the strength from the declaration, for the graph and for the parser's `minStrength` check, and `lint:bundle-isolation` Inv 19 holds the config to it. No committed cluster has such an edge. Inv 19 holds the gateway's one socket to its declared port on the shipped tree |
 | §4 a cluster-tier Worker inside a host has no way out but its bindings | built: the emitter writes the no-network Worker into every config, and Inv 1 holds a cluster-tier Worker to it and to setting no compatibility flag ([ADR-0013](0013-slice-grant-enforcement.md), 2026-12-06 amendment). `gen/test/emit-workerd-config.test.mjs` takes one declaration of a host and a cluster-tier Worker inside it: the rail accepts it, the build writes its config, and the pinned workerd runs it. The host's binding reaches the Worker, and the Worker's `fetch()` and `connect()` reach nothing. Its compatibility date is read by the flags workerd turns on at it, and admitted when each has been read (the same ADR's second amendment of that date). That amendment found that a binding to a hosted Worker reaches every method of its entrypoint, which no declaration narrows |
-| §4 strength of an edge between two hosts, with a hosted Worker at one end | not built, because no such edge can be declared yet: the parser refuses a hosted Worker's connection out of its host (third row), and a connection from outside targets the host |
+| §4 strength of an edge between two hosts, with a hosted Worker at one end | built, as §4's amendment of 2026-12-08 says: the edge is its hosts', and `leavingHostHold` makes it `none` where the host's process is not shown to carry it for the declaring Worker alone, for the graph and for the parser's `minStrength` check. The same reading holds the host's own edges. A connection from outside still targets the host |
 | Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | built. `gen/test/emit-workerd-config.test.mjs` writes a host's config and its compose file from one declaration and requires what the graph says of both edges to be in them. `cli/test/cluster/graph.test.mjs` requires, on every rendered compose file, that a host runs the command it declares followed by one address per connection, where the graph says that edge is carried |
 | §5 `tenancy.host`, `tenancy.sharesHostWith` | not built |
 | §6 the notes in ADR-0070, ADR-0075, ADR-0081, ADR-0030 and `CLAUDE.md` | written with this ADR |

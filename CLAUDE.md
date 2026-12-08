@@ -137,7 +137,11 @@ inside a host is a function of the declaration (`insideHostHold`,
 `cli/lib/cluster/hosts.mjs`), and Inv 19 is what holds the config to it. The
 function also reads the host's `args`: workerd's `--debug-port` reaches every
 service in the process, so only `serve [--experimental] <config-file>` is read
-as opening nothing. Change one of the two and change the other.
+as opening nothing. Change one of the two and change the other. An edge out
+of a host is read through it too (`leavingHostHold`): the host's process
+dials for every Worker in it, so the edge is `none` unless its command line
+is read and every other Worker in it is cluster-tier, which Inv 1 and Inv 17
+hold to no way out.
 
 Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.workerdId` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 
