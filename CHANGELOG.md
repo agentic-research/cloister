@@ -8,6 +8,28 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — every edge into a bundle a microvm dials is `none` (ADR-0070 §3)
+
+- **A microvm → kubernetes edge, and every other edge into its target, now
+  reads `none`**, in `cluster graph` and in the build's `minStrength`
+  check. They read `policy`, which did not hold. The bridge reaches the
+  target through a node port, so its NetworkPolicy admits every source on that
+  port, and the target's one Service publishes its other ports the same way,
+  where NetworkPolicy admits whatever arrives from the node. **A bridged
+  connection with `minStrength = "policy"` now fails the build**, and so does
+  any edge into its target that asks for more than `none`.
+- **`cluster k8s` refuses a Service that publishes its ports outside the
+  cluster** (type `NodePort` or `LoadBalancer`, or `externalIPs`) on a
+  kubernetes bundle no microvm bundle dials, since `policy` holds only for a
+  caller inside the cluster's network. It refuses type `ExternalName`, which
+  reaches no pod, and a type the API does not define, on every bundle.
+- `cluster lower` writes on a bridged bundle's manifest that the node port
+  is yours to set there, and `cluster k8s` refuses the Service until it has
+  one.
+- The kind job runs a bridged edge: the node port published on `127.0.0.1`,
+  a dial from the host through it, and a pod with no declared connection
+  reaching the same bundle.
+
 ### 2026-12 — `cluster k8s` writes how its output is run (ADR-0070 §4)
 
 - Beside the bundle directories, `cluster k8s` writes `apply.sh`, which

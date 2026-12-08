@@ -12,6 +12,10 @@
 #   probe    ──▶ server     declared: a Job that must run to completion
 #   reader   ──▶ server     declared: its address is in a Secret, in a file of its own
 #   stranger  ✗  server     NOT declared: must be refused by the cluster
+#   vm       ──▶ published  declared, from a microvm bundle: dialled from the host,
+#                           at the node port published's Service publishes
+#   stranger ──▶ published  NOT declared, and admitted: a bridged edge reaches
+#                           published, so every edge into it is "none"
 
 [metadata]
 name = "lowered-kind"
@@ -122,6 +126,52 @@ env = "local"
 kind = "kubernetes"
 manifest = "stranger.yaml"
 
+[[bundles]]
+name = "published"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+entryPoint = "/agnhost"
+args = ["netexec", "--http-port=8080"]
+
+# vm dials this port through the node port the Service publishes. Which node
+# port is the operator's to write in the manifest (ADR-0070 §2), and nothing
+# here says it: `cluster lower` writes a ClusterIP Service, and the smoke
+# gives it the node port as an operator would (dev/publish-node-port.mjs).
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "cluster"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "published.yaml"
+
+# A microvm bundle. Nothing starts it here: the kind run has no microVM
+# runtime. It is declared so that its edge is lowered on the cluster's side,
+# which is all `cluster k8s` writes: kind.conf publishes the node port it
+# dials on the host's loopback, and a NetworkPolicy admits the dial. LLO's
+# broker dials that port from the host for the guest (ADR-0072 §4), and the
+# smoke dials the same address from the host.
+[[bundles]]
+name = "vm"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+entryPoint = "/agnhost"
+args = ["pause"]
+executionMode = "microvm"
+
+[[bundles.placements]]
+env = "local"
+kind = "microvm"
+
 [[connections]]
 from = "caller"
 name = "server"
@@ -153,4 +203,16 @@ minStrength = "policy"
 [[connections.targets]]
 env = "local"
 bundle = "server"
+port = "http"
+
+# No minStrength: the edge is "none" (ADR-0070 §3), and asking for more fails
+# the build.
+[[connections]]
+from = "vm"
+name = "published"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "local"
+bundle = "published"
 port = "http"

@@ -352,8 +352,15 @@ test("a connection to a socket is not held when someone else is in the directory
 
 test("a connection's strength is what its two placements deliver, with the mechanism named", async () => {
   const kind = clusterGraph(await cluster("test/e2e/lowered-kind/cluster.toml"), "local");
-  assert.deepEqual(kind.edges.map((e) => [e.from, e.to, e.strength]), [["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"]]);
+  assert.deepEqual(kind.edges.map((e) => [e.from, e.to, e.strength]), [
+    ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["vm", "published", "none"],
+  ]);
   for (const e of kind.edges) assert.match(e.why, /NetworkPolicy/);
+  // A microvm bundle's dial arrives through a node port: the policy that
+  // admits it cannot name a source (ADR-0070 §3, amendment of 2026-12-08).
+  const bridged = kind.edges.find((e) => e.from === "vm");
+  assert.equal(bridged.carrier, 'microvm → kubernetes, port "http", from the host to the target Service\'s node port, through LLO\'s broker');
+  assert.match(bridged.why, /^port "http" of "published" is dialled from the host through its node port, for "vm"'s connection "published"\. A caller through a node port has no pod to select/);
 
   const knative = clusterGraph(await cluster("test/e2e/lowered-knative/cluster.toml"), "local");
   const into = knative.edges.find((e) => e.to === "web");
@@ -468,5 +475,5 @@ test("`cloister cluster graph` prints the graph, and --json prints it as data", 
   assert.match(lines.join("\n"), /caller → server {3}\[policy\] {3}connection "server"\n {2}role: {4}peer, both ends in one tier\n/);
   lines.length = 0;
   assert.equal(await clusterMain(["graph", "--dir", resolve(ROOT, "test/e2e/lowered-kind"), "--json"], deps), 0);
-  assert.deepEqual(JSON.parse(lines.join("\n")).edges.map((e) => e.role), ["peer", "peer", "peer"]);
+  assert.deepEqual(JSON.parse(lines.join("\n")).edges.map((e) => e.role), ["peer", "peer", "peer", "peer"]);
 });

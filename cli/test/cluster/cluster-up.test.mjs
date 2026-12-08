@@ -1117,8 +1117,10 @@ test("cluster up refuses a microvm → kubernetes edge by name, exit 1, and star
   const toml = DEMO_TOML
     .replace('expose = "edge"     # published on host 127.0.0.1 by `cluster up` (ADR-0069 §2)\n\n[[bundles]]\nname = "orders"',
       'expose = "cluster"\n\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "dolt.yaml"\n\n[[bundles]]\nname = "orders"')
-    .replace('minStrength = "capability"', 'minStrength = "policy"');
+    // A bridged edge is "none" (ADR-0070 §3), so the connection asks for no minimum.
+    .replace('minStrength = "capability"\n', "");
   assert.ok(toml.includes('manifest = "dolt.yaml"'), "fixture edit applied");
+  assert.ok(!toml.includes("minStrength"), "fixture edit applied");
   const root = mkdtempSync(join(tmpdir(), "cloister-up-test-"));
   try {
     writeFileSync(join(root, "cluster.toml"), toml);

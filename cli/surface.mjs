@@ -386,8 +386,12 @@ export const COMMANDS = [
       "A connection that sets a higher minStrength than its edge has fails the build. " +
       "Across other placements, a microvm bundle may dial a kubernetes one through the " +
       "node port its Service sets: a NetworkPolicy admits that port from every source, " +
-      "since the dial has no pod to select, and `cluster up` refuses the edge until the " +
-      "host runtime runs LLO's broker. Any other edge to another placement is refused. " +
+      "since the dial has no pod to select, so every edge into that bundle has strength " +
+      "\"none\", and `cluster up` refuses the edge until the host runtime runs LLO's " +
+      "broker. Any other edge to another placement is refused. The Service of a " +
+      "kubernetes bundle no microvm bundle dials keeps its ports inside the cluster: type " +
+      "NodePort or LoadBalancer, or externalIPs, is refused there. Type ExternalName, which " +
+      "reaches no pod, and a type the API does not define are refused for every bundle. " +
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +

@@ -19,6 +19,8 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { secretIn } from "../../lib/cluster/connections.mjs";
 import { ADDRESS_FAIL_ON } from "../../lib/cluster/emit-k8s.mjs";
+import { clusterGraph } from "../../lib/cluster/graph.mjs";
+import { KIND_SMOKE_NODE_PORT, asTheKindSmokeEdits } from "../../../dev/lowered-kind-edits.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { CPU_PERIOD_US, cpuQuotaUs, limitValue } from "../../lib/cluster/limits.mjs";
 import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
@@ -144,6 +146,9 @@ const SMOKE_K8S_FLAGS = `--locked --fail-on ${STRICT.join(",")}`;
 const smokeScript = () => readFileSync(fileURLToPath(new URL("../../../dev/lowered-kind.sh", import.meta.url)), "utf8");
 // The cluster directory of the kind smoke's `kubernetes` scenario.
 const KIND_SMOKE = "test/e2e/lowered-kind";
+// The smoke's one edit to what lowering writes, as an operator would make it
+// (dev/lowered-kind-edits.mjs). The smoke makes it with the same function.
+const SMOKE_NODE_PORT_LINE = `node "$ROOT/dev/publish-node-port.mjs" "$WORK/${KIND_SMOKE_NODE_PORT.file}" ${KIND_SMOKE_NODE_PORT.port} ${KIND_SMOKE_NODE_PORT.nodePort}`;
 
 test("a hand-written bundle is lowered: Deployment and Service, or a Job, at the path its placement names", async () => {
   await inDir(HAND, async (dir) => {
@@ -467,8 +472,19 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.deepEqual(operators, ["reader-namespace.yaml", "reader-secret.yaml"]);
     const before = Object.fromEntries(operators.map((name) => [name, readFileSync(join(dir, name), "utf8")]));
     const { written } = await lowerDir({ root: dir, env: "local" });
-    assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "reader.yaml", "stranger.yaml"]);
+    // vm is a microvm bundle: nothing is lowered for it here.
+    assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "reader.yaml", "stranger.yaml", "published.yaml"]);
     for (const name of operators) assert.equal(readFileSync(join(dir, name), "utf8"), before[name], `cluster lower changed ${name}`);
+    // Lowering writes a ClusterIP Service for published, and its header says
+    // the node port is the operator's to give it. Until it is given one,
+    // cluster k8s refuses the bridged edge and writes nothing.
+    assert.match(readFileSync(join(dir, "published.yaml"), "utf8"), /# The node port is yours to choose, in this file \(ADR-0070 §2\): give the Service `type: NodePort`\n# and a `nodePort` on port "http"\./);
+    await assert.rejects(
+      emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT }),
+      /Service "published" port "http": Service type is "ClusterIP"; an edge from a microvm needs the port published on the host/,
+    );
+    asTheKindSmokeEdits(dir);
+    assert.ok(smokeScript().includes(SMOKE_NODE_PORT_LINE), `dev/lowered-kind.sh does not make the edit: ${SMOKE_NODE_PORT_LINE}`);
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
     assert.ok(smokeScript().includes(SMOKE_K8S_FLAGS), `dev/lowered-kind.sh does not run cluster k8s with ${SMOKE_K8S_FLAGS}`);
     // The smoke runs what `cluster k8s` says to run: its cluster is created
@@ -508,8 +524,27 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     const [namespace] = objectsOf(before["reader-namespace.yaml"]);
     assert.deepEqual([namespace.kind, namespace.metadata.name, namespace.metadata.labels], ["Namespace", "reader", { purpose: "lowered-kind-smoke" }]);
     assert.ok(smokeScript().includes('"lowered-kind-smoke"'), "dev/lowered-kind.sh does not look for the label the operator's Namespace carries");
+    // The bridged edge: kind.conf publishes the node port vm dials on the
+    // host's loopback, where the smoke looks for it and dials it.
+    const { nodePort } = KIND_SMOKE_NODE_PORT;
+    assert.deepEqual(checked.bridged, [{ connection: "published", from: "vm", to: "published", port: "http", hostPort: nodePort }]);
+    const [kind] = objectsOf(readFileSync(join(dir, "k8s/kind.conf"), "utf8"));
+    assert.deepEqual(kind.nodes.map((n) => n.extraPortMappings), [[{ containerPort: nodePort, hostPort: nodePort, listenAddress: "127.0.0.1", protocol: "TCP" }]]);
+    assert.ok(smokeScript().includes(`docker port "\${CLUSTER_NAME}-control-plane" ${nodePort}/tcp`), "dev/lowered-kind.sh does not look where the node port is bound");
+    assert.ok(smokeScript().includes(`[ "$bound" = "127.0.0.1:${nodePort}" ]`), "dev/lowered-kind.sh does not hold the node port to loopback");
+    assert.ok(smokeScript().includes(`http://127.0.0.1:${nodePort}/hostname`), "dev/lowered-kind.sh does not dial the node port from the host");
+    // What the smoke observes there, as policy: published's policy admits
+    // every source on the port vm dials, so stranger gets in, and the graph
+    // says "none" of every edge into published and "policy" of those into server.
+    const bridge = objectsOf(readFileSync(join(dir, "k8s/published/20-networkpolicy.yaml"), "utf8")).find((p) => p.metadata.name === "cloister-bridge-vm-published");
+    assert.deepEqual(bridge.spec.ingress, [{ ports: [{ protocol: "TCP", port: 8080 }] }]);
+    assert.ok(smokeScript().includes("connects stranger deployment/stranger published.published.svc.cluster.local:8080"), "dev/lowered-kind.sh does not try stranger → published");
+    const graph = clusterGraph(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "local");
+    assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.strength]), [
+      ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["vm", "published", "none"],
+    ]);
     // And the script names the same bundles this file declares.
-    for (const bundle of ["server", "caller", "stranger", "probe", "reader"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
+    for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
   });
 });
 
@@ -523,6 +558,7 @@ test("the kind smoke's reader is evidenced only because its placement row lists 
     assert.notEqual(unlisted, toml);
     writeFileSync(join(dir, "cluster.toml"), unlisted);
     await lowerDir({ root: dir, env: "local" });
+    asTheKindSmokeEdits(dir);
     const lenient = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
     assert.deepEqual(lenient.references.map((r) => r.bundle), ["caller", "probe"]);
     assert.deepEqual(lenient.notes.filter((n) => n.kind === "unknown").map((n) => n.text), [

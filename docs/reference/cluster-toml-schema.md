@@ -41,7 +41,8 @@ schema cannot:
 - a connection's port existing on its target bundle, with the same
   `appProtocol`;
 - a `minStrength` that what holds the edge can meet: its two placements, or
-  its host for an edge inside one workerd;
+  its host for an edge inside one workerd. Every edge into a bundle a microvm
+  bundle dials is `none` (ADR-0070 §3, amendment of 2026-12-08);
 - a port setting exactly one of `port` and `socket`, and a socket port being
   exposed only by a bundle placed compose (ADR-0075 §11);
 - an `appProtocol` being a blessed `art.*` label or a vendor `x-` label;
