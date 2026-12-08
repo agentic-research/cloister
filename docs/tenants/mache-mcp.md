@@ -114,16 +114,21 @@ the bundle.
 
 ## Version pin
 
-`mache:0.13.0` per the `[[bundles]]` entry in
-[`cluster.toml`](../../cluster.toml) (name `mache`) and
-[`cluster.compose.yaml`](../../cluster.compose.yaml) (service
-`mache`). Unlike `llo` (which has no `[[bundles]]` entry — it's not
+The `[inputs.mache]` row of [`cluster.toml`](../../cluster.toml) pins
+mache's `server.json` at a commit, and the `[[bundles]]` entry named
+`mache` runs the image it names, pinned by digest in
+[`cluster.lock.toml`](../../cluster.lock.toml)
+([ADR-0083](../adr/0083-every-placement-runs-images-by-digest-resolved-for-you.md));
+[`cluster.compose.yaml`](../../cluster.compose.yaml) runs it as service
+`mache`. Unlike `llo` (which has no `[[bundles]]` entry — it's not
 compose-managed), mache's bundle is what actually runs the container;
 it was kept when the hand-written `[[routes.mcp.backends]]` mache
-shell was retired in favor of the resolver-generated backends. The
-compose service binds `localhost:7532` and shares the cloister-router's
-network namespace (`network_mode: service:cloister-router`) so the
-Service binding resolves to loopback inside the pod.
+shell was retired in favor of the resolver-generated backends. mache
+serves only on loopback (`mache serve` refuses any other listen address),
+so its compose placement joins the gateway's network namespace
+(`sharesNetworkOf = "cloister-router"`), and compose gives the gateway's
+binding `127.0.0.1:7532` ([ADR-0075](../adr/0075-one-graph.md) §8, §14,
+§16).
 
 ## Upstream project
 
@@ -137,9 +142,13 @@ Service binding resolves to loopback inside the pod.
 
 Same lease-gating posture as every MCP tenant — the gate is on
 cloister's `/mcp` endpoint, not mache's. mache itself trusts whoever
-can reach `localhost:7532` (the cluster's shared network namespace
-makes that "any in-cluster bundle" today; ADR-0013's V8-isolate +
-Service-binding-as-syscall is what keeps that safe).
+can reach its port. It serves only on loopback, so under compose that is
+whatever runs in the gateway's network namespace, which mache joins, and
+in a microVM it is whoever its served grant admits; `cloister cluster
+graph` says which for each environment
+([ADR-0075](../adr/0075-one-graph.md) §16). Inside the gateway,
+ADR-0013's V8-isolate + Service-binding-as-syscall decides which Worker
+reaches it.
 
 ## Cross-references
 

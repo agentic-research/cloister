@@ -67,6 +67,7 @@ expose = "cluster"
 from = "cloister-router"
 name = "t-alice"
 appProtocol = "art.http"
+minStrength = "capability"
 
 [[connections.targets]]
 env = "compose"
@@ -77,6 +78,7 @@ port = "http"
 from = "cloister-router"
 name = "t-bob"
 appProtocol = "art.http"
+minStrength = "capability"
 
 [[connections.targets]]
 env = "compose"

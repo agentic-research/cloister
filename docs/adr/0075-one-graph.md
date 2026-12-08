@@ -229,6 +229,7 @@ to replace nothing and report success.
   own cluster is held: mache is reached at loopback, and being in the
   gateway's namespace puts it on the network the gateway shares with
   notme-identity.
+  *Still so. Since §16 the reason is mache's: it serves only on loopback.*
 
 **What this takes away.** A bundle that reached another over HTTP with no
 wire between them no longer can. That is the point, and it is the change an
@@ -316,6 +317,9 @@ gateway's image dials mache at a fixed address, `127.0.0.1:7532`, written in
 reachable only if it is in the gateway's namespace. Sharing the namespace is
 how an image that dials its backends at loopback is run under compose. It is
 a property of the image, and the declaration says so.
+*Since §14 the image dials only what its placement gives it. What keeps
+mache in the gateway's namespace is mache's own listener, which serves only
+on loopback (§16).*
 
 **Refused, by name.** `sharesNetworkOf` on a placement that is not `compose`;
 naming the bundle itself, a bundle that is not declared, one that is not a
@@ -327,6 +331,8 @@ anything.
 always was (ADR-0070 §2), and that includes mache joining the gateway by
 name. Once a cluster declares placements, a bundle named mache is not
 special.
+*Retired by §16: no bundle joins a namespace by its name, and a cluster this
+applied to is refused when it is parsed, with the row to write.*
 
 **What it does to strength.** Nothing new. A wire that touches the host is
 `none`, with the bundle that joins named, as §6 already said. The reason is
@@ -882,6 +888,9 @@ namespace (§8).
 - mache's arguments bind `127.0.0.1`, so it is reachable only from inside
   the namespace it joins. Nothing declares a bundle's listen address, so
   nothing checks that its edge can reach it.
+  *§16: mache's `serve` refuses any other address, so the edge stays
+  `none` under compose until mache serves on a unix socket or cloister
+  presents its loopback port on one.*
 - The LLO daemon has no connection: it is a host process, and under compose
   `LSP_MCP` is unwired.
 - Every gateway image is tagged `cloister:0.1.0`, whatever cluster it was
@@ -1017,12 +1026,96 @@ plans what it wrote, and requires every finding of the host to be
   flags are held by tests of what each placement writes, and by the check
   above on a plan of it.
 
+### 16. Amendment (2026-12-08): no bundle joins a namespace by its name, and mache's reason is its own
+
+**What was wrong.** A cluster with no placement row ran mache inside the
+gateway's network namespace because of its name (§8, "Compatibility"). Three
+recipes (`agent-cluster`, `oss-launch-minimal`, `rosary-dev`) relied on
+it: nothing they declared said where mache ran. And the reason §8 gave for
+the namespace, that the gateway's image dials mache at loopback, has not been
+true since §14: the image dials only what its placement gives it.
+
+**The reason now is mache's.** mache serves only on loopback. Its `serve`
+command refuses any other listen address before it starts
+(`validateHTTPAddr`, `mache:cmd/serve.go` at the commit `[inputs.mache]`
+pins), which it reads the MCP specification to require. A container on a
+network of its own is not reached at its loopback, so under compose the
+gateway reaches mache only from inside one namespace. A microVM is not
+limited this way: confinement/v1 §6
+(`leyline-schema-spec/confinement/v1/README.md`, `guestPort`) presents a
+served grant at the workload's listener on `127.0.0.1:<guestPort>`, which is
+where mache listens.
+
+**What changes.**
+
+- No bundle joins a namespace by its name. `namespaceHosts` reads
+  `sharesNetworkOf` and nothing else, in a cluster with placement rows or
+  none.
+- A cluster the retired rule applied to is refused when it is parsed
+  (`assertNoNamespaceByName`): no placement row anywhere, and external
+  bundles named `mache` and `cloister-router`. The message gives the row
+  that keeps mache where it ran, `sharesNetworkOf = "cloister-router"` on
+  its compose placement, and says that without it mache gets a network of
+  its own, where it is reached only if it listens on an address that is not
+  loopback. Its predicate is the rule's own: the two names, and no placement
+  row anywhere.
+- The three recipes declare that row, as this repository's cluster did
+  already. Declaring a placement ends their legacy reading (ADR-0070 §2), and
+  the same bundles run under compose.
+- Every connection a cluster this repository ships holds declares
+  `minStrength = "capability"`. The compose emitter refuses an edge below its
+  floor, so `cluster generate` refuses a change that weakens one, and
+  `task lint` runs it (`cluster:emit:check-drift`). A connection that is not
+  held declares no floor, and `cluster graph` says why.
+
+**Why a refusal, not a move.** Moving mache onto a network of its own is
+right only if mache listens on an address that network reaches, and its
+`serve` refuses every such address. Nothing here declares a bundle's listen
+address, and reading one from `args` would be reading a program's flags by
+their text. A cluster the rule applied to would start, and the gateway's dial
+would find nothing. The refusal names the row that keeps it running as it
+ran.
+
+**What it does to strength.** Nothing. The gateway's edges to mache and to
+notme-identity are `none` under compose, as they were: mache is in the
+gateway's namespace, so it is on every network the gateway is on (§6), and
+who else reaches mache depends on the address it listens on, which compose
+does not constrain. The namespace is now one the operator wrote, and the
+reason behind it is mache's.
+
+**Not done: holding those two edges under compose.** mache has to leave the
+gateway's namespace, so the gateway needs a way to it that is not mache's
+loopback. Either of two would do:
+
+- mache serves on a unix socket. Compose holds a socket in a directory of its
+  own (§5), as it holds rosary's, and mache then listens on no network at
+  all. A port served on a socket is compose's alone (§11), so in a microVM
+  mache keeps its loopback port, and its listen address differs by
+  placement: each placement has to give it, which nothing does yet. This is
+  mache's change, and the one this ADR prefers: it adds no process, and it
+  keeps the posture mache chose.
+- cloister presents mache's loopback port on a socket, as LLO's runner does
+  for a guest (confinement/v1 §6, `bind` with `guestPort`): a relay in
+  mache's namespace serves a socket in a directory of its own and dials
+  `127.0.0.1:<port>`. It is cloister's change alone, and adds a process and
+  an image, pinned by digest (ADR-0083), to every bundle that uses it, so it
+  needs an ADR of its own.
+
+Either one takes mache off every network of the gateway's, which also holds
+the edge to notme-identity. Crediting the namespace edge as it stands is a
+third, narrower route: with mache listening on loopback and only the gateway
+in its namespace, nothing else reaches it, but the listen address would have
+to be declared for the emitter to read it, and the edge to notme-identity
+would still not be held.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
   written that graph was four edges, all `none`, which was the honest reading
   and was not visible. Since §5 it is five: three sockets held, two HTTP
-  targets not, for the reason in §6.
+  targets not, for the reason in §6. Since §16 each held edge declares that
+  it must be (`minStrength`), and the reason the other two are not is
+  mache's.
 - A reader can no longer take "declared" for "enforced". The command says
   which is which.
 - No schema field is added. Until §5 nothing an operator runs changed. §5
@@ -1045,8 +1138,8 @@ plans what it wrote, and requires every finding of the host to be
 | Strength and reason for a wire under compose | implemented, read from every committed compose file by a test |
 | Holding a wire to a socket under compose | implemented (§5), checked against running containers in CI |
 | Holding a wire to an HTTP target under compose | implemented (§6), checked against running containers in CI |
-| Holding this repository's own two HTTP wires | not done: mache binds `127.0.0.1`, so it is reachable only inside the gateway's namespace, which it joins (§8, §14) |
-| Joining a network namespace, declared | implemented (§8); the rail against `config.capnp` is retired, since compose gives `127.0.0.1` only for a `namespace` edge (§14) |
+| Holding this repository's own two HTTP wires | not done: mache serves only on loopback and refuses any other address, so it runs inside the gateway's namespace, which its compose placement declares (§8, §16). §16 names the two ways to hold them |
+| Joining a network namespace, declared | implemented (§8); the rail against `config.capnp` is retired, since compose gives `127.0.0.1` only for a `namespace` edge (§14). No bundle joins one by its name, and a cluster the name rule applied to is refused when it is parsed (§16) |
 | How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Not run under compose in CI |
 | How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |

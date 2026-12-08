@@ -8,6 +8,23 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — no bundle joins a namespace by its name (ADR-0075 §16)
+
+- **Breaking: a cluster with no placement row that declares external
+  bundles named `mache` and `cloister-router` is refused when it is
+  parsed.** mache ran inside `cloister-router`'s network namespace there
+  because of its name. The message gives the row that keeps it there: a
+  compose placement on mache with `sharesNetworkOf = "cloister-router"`.
+  The `agent-cluster`, `oss-launch-minimal` and `rosary-dev` recipes
+  declare it now, and run the same bundles under compose.
+- mache is in the gateway's namespace because it serves only on loopback:
+  `mache serve` refuses any other listen address. So the gateway's edges to
+  mache, and to each HTTP target it shares a network with, stay `none`
+  under compose. ADR-0075 §16 names the two ways to hold them.
+- Every connection a cluster this repository ships holds declares
+  `minStrength = "capability"`, so `cluster generate` refuses a change
+  that weakens one.
+
 ### 2026-12 — an input's host is `tenancy.host`, read one way (ADR-0089 §5)
 
 - **Breaking: `[inputs.X.tenancy] workerdId` and `sharesWorkerdWith` are

@@ -79,8 +79,10 @@ Stated here because a reader would otherwise find them one at a time
   a directory another bundle binds in is not held. Neither is an HTTP
   connection with an end whose network namespace another container shares,
   which is true of both HTTP connections in this repository's own cluster:
-  mache declares that it joins the gateway's namespace, because the
-  gateway's image dials it at loopback.
+  mache declares that it joins the gateway's namespace, because it serves
+  only on loopback ([ADR-0075](adr/0075-one-graph.md) §16). Each connection
+  that is held declares `minStrength = "capability"`, so
+  `cluster generate` refuses a change that weakens it.
   A caller that relays (the companion) extends its reach to whoever can
   reach it. `cluster graph` says which, and
   `task smoke:compose-hold` tries it against running containers.

@@ -411,6 +411,31 @@ export function assertNamespaces(bundles) {
   }
 }
 
+/**
+ * No bundle joins a network namespace by its name (ADR-0075 §16). The
+ * emitter used to put a bundle named `mache` in `cloister-router`'s, in a
+ * cluster where no bundle declares a placement row (§8, Compatibility). That
+ * cluster is refused, not run another way: the other way gives mache a
+ * network of its own, where a mache that listens on loopback is reached by
+ * nothing, and what a program's arguments listen on is not read here. The
+ * condition is the one the rule applied under, so no other cluster is
+ * refused.
+ *
+ * @param {Array} bundles checkable bundles (see `checkableBundle`)
+ */
+export function assertNoNamespaceByName(bundles) {
+  if (bundles.some((b) => (b.placements ?? []).length > 0)) return;
+  const external = new Set(bundles.filter((b) => b.kind === "external").map((b) => b.name));
+  if (!external.has("mache") || !external.has("cloister-router")) return;
+  throw new Error(
+    `bundle "mache" ran inside "cloister-router"'s network namespace because of its name, in a cluster where no ` +
+      `bundle declares a placement row. No bundle joins a namespace by its name now (ADR-0075 §16), so say where it ` +
+      `runs: \`[[bundles.placements]] env = "compose", kind = "compose", sharesNetworkOf = "cloister-router"\` on ` +
+      `"mache" keeps it there, and the same row without sharesNetworkOf gives it a network of its own, with each ` +
+      `bundle that has a connection to it, where it must listen on an address that is not loopback`,
+  );
+}
+
 /** "a", "a or b", "a, b or c". */
 const oneOf = (items) => (items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} or ${items.at(-1)}`);
 

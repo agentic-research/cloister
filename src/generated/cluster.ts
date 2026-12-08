@@ -737,7 +737,7 @@ export const cluster: Cluster = {
           }
         }
       ],
-      "minStrength": ""
+      "minStrength": "capability"
     },
     {
       "from": "cloister-router",
@@ -773,7 +773,7 @@ export const cluster: Cluster = {
           }
         }
       ],
-      "minStrength": ""
+      "minStrength": "capability"
     },
     {
       "from": "notme-proxy",
@@ -791,7 +791,7 @@ export const cluster: Cluster = {
           }
         }
       ],
-      "minStrength": ""
+      "minStrength": "capability"
     }
   ],
   "inspect": {

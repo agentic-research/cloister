@@ -26,7 +26,7 @@ const cluster = async (path) => parseTomlToCluster(readFileSync(resolve(ROOT, pa
 const bundle = (name, kind) => ({ name, tier: "cluster", kind: { external: {} }, ports: [{ name: "http", port: 8080, appProtocol: "art.http", expose: "cluster" }], placements: [{ env: "local", kind, ...(["kubernetes", "knative"].includes(kind) ? { manifest: `${name}.yaml` } : {}) }] });
 const connection = (from, to, extra = {}) => ({ from, name: to, appProtocol: "art.http", targets: [{ env: "local", bundle: to, port: "http" }], ...extra });
 
-test("this repository's own cluster: every edge is a connection, and a socket in a directory of its own is held", async () => {
+test("this repository's own cluster: every edge is a connection, a socket in a directory of its own is held, and a held edge asks to be", async () => {
   const graph = clusterGraph(await cluster("cluster.toml"), "compose");
   assert.ok(graph.edges.length >= 5, "the gateway's edges are edges of the graph");
   assert.deepEqual([...new Set(graph.edges.map((e) => e.declaredAs))], ["connection"], "the gateway's wires are connections (ADR-0075 §9)");
@@ -44,12 +44,19 @@ test("this repository's own cluster: every edge is a connection, and a socket in
   assert.match(by.rosary.carrier, /socket \/run\/cloister-uds\/rosary\/rosary\.sock/);
   assert.match(by.rosary.why, /mounted only into "rosary" and its declared callers "cloister-router" and "notme-proxy"/);
   // The two HTTP targets are not held, each for the reason that is true of
-  // it: mache runs inside the gateway's namespace, which also puts it on the
-  // network the gateway shares with notme-identity.
+  // it: mache runs inside the gateway's namespace, which its compose
+  // placement declares (it listens only on loopback, ADR-0075 §16), and that
+  // puts it on the network the gateway shares with notme-identity.
   assert.match(by["notme-identity"].carrier, /^compose → compose, port "http", http:\/\/notme-identity:8788$/);
   assert.match(by["notme-identity"].why, /"mache" shares the network namespace of an end of this connection/);
   assert.match(by.mache.carrier, /^compose → compose, port "mcp", http:\/\/127\.0\.0\.1:7532$/);
   assert.match(by.mache.why, /runs inside "cloister-router"'s network namespace/);
+  // A held edge declares that it must be, so `cluster generate` refuses a
+  // change that weakens it: the floor holds it, not this test. One that is
+  // not held declares none, and says why above.
+  const held = graph.edges.filter((e) => e.strength === "capability");
+  assert.deepEqual(held.filter((e) => e.minStrength !== "capability").map((e) => e.connection), []);
+  assert.deepEqual(graph.edges.filter((e) => !e.meetsMinimum).map((e) => e.connection), []);
 });
 
 // What the graph says about an edge is a claim about the compose file. This
@@ -242,12 +249,14 @@ test("a connection between two compose bundles is held by a network of its own, 
   assert.match(held.carrier, /compose → compose, port "main"/);
   assert.match(held.why, /only "api" and "db" are on network edge-api-db/);
 
-  const shared = clusterGraph({ bundles: [ext("cloister-router"), ext("mache"), ext("db", [port])], connections: [store("cloister-router")] }, "compose").edges[0];
+  // mache declares that it joins the gateway's network namespace (ADR-0075 §8).
+  const joined = { ...ext("mache"), placements: [{ env: "compose", kind: "compose", sharesNetworkOf: "cloister-router" }] };
+  const shared = clusterGraph({ bundles: [ext("cloister-router"), joined, ext("db", [port])], connections: [store("cloister-router")] }, "compose").edges[0];
   assert.equal(shared.strength, "none");
   assert.match(shared.why, /"mache" shares the network namespace of an end of this connection/);
 
   // A minStrength the edge does not meet is marked, as for any connection.
-  const below = clusterGraph({ bundles: [ext("cloister-router"), ext("mache"), ext("db", [port])], connections: [{ ...store("cloister-router"), minStrength: "capability" }] }, "compose").edges[0];
+  const below = clusterGraph({ bundles: [ext("cloister-router"), joined, ext("db", [port])], connections: [{ ...store("cloister-router"), minStrength: "capability" }] }, "compose").edges[0];
   assert.equal(below.meetsMinimum, false);
 });
 
@@ -269,16 +278,17 @@ test("a connection over HTTP: held on a network of its own, and not when a names
   assert.match(edge(alone, "a", "web").why, /only "a" and "web" are on network edge-a-web/);
   assert.match(edge(alone, "a", "web").why, /both ways/);
 
-  // The one bundle the emitter places in another's namespace, by name.
+  // A bundle that declares it joins another's namespace (ADR-0075 §8).
+  const joins = (b, host) => ({ ...b, placements: [{ env: "compose", kind: "compose", sharesNetworkOf: host }] });
   const shared = {
-    bundles: [ext("cloister-router", { to: ["web", "mache"] }), ext("mache", { httpPort: 7532 }), ext("web", { httpPort: 80 })],
+    bundles: [ext("cloister-router", { to: ["web", "mache"] }), joins(ext("mache", { httpPort: 7532 }), "cloister-router"), ext("web", { httpPort: 80 })],
     connections: [connection("cloister-router", "web"), connection("cloister-router", "mache")],
   };
   assert.equal(edge(shared, "cloister-router", "web").strength, "none");
   assert.match(edge(shared, "cloister-router", "web").why, /"mache" shares the network namespace/);
   assert.equal(edge(shared, "cloister-router", "mache").strength, "none");
 
-  const stranger = { bundles: [ext("a", { to: ["mache"] }), ext("cloister-router"), ext("mache", { httpPort: 7532 })], connections: [connection("a", "mache")] };
+  const stranger = { bundles: [ext("a", { to: ["mache"] }), ext("cloister-router"), joins(ext("mache", { httpPort: 7532 }), "cloister-router")], connections: [connection("a", "mache")] };
   assert.equal(edge(stranger, "a", "mache").strength, "none");
   assert.match(edge(stranger, "a", "mache").why, /has no name of its own on any network/);
 

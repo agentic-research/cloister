@@ -313,6 +313,7 @@ port = "mcp"
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"
+minStrength = "capability"
 name = "rosary-bundle"
 
 [[connections.targets]]
@@ -333,6 +334,7 @@ port = "http"
 [[connections]]
 appProtocol = "art.http"
 from = "cloister-router"
+minStrength = "capability"
 name = "companion"
 
 [[connections.targets]]
@@ -343,6 +345,7 @@ port = "ipc"
 [[connections]]
 appProtocol = "art.http"
 from = "notme-proxy"
+minStrength = "capability"
 name = "rosary-socket"
 
 [[connections.targets]]
