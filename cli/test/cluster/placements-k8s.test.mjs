@@ -19,8 +19,8 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { ADDRESS_FAIL_ON, addressNotes, bridgedEdges, emitK8s, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
-import { addressesIn, clusterService, containerStrings, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
+import { ADDRESS_FAIL_ON, addressNotes, bridgedEdges, emitK8s, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { addressesIn, clusterService, containerStrings, nodeNetworking, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, meetStrength, strengthOf, strengthsIn } from "../../lib/cluster/connections.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
@@ -572,6 +572,74 @@ test("the Service of a bundle a microvm bundle dials may publish more than its n
   assert.ok(files.some((f) => f.path === "dolt/20-networkpolicy.yaml"));
 });
 
+// ── a pod on its node's network (ADR-0070 §3, amendment of 2026-12-08) ───
+
+const DOLT_POD = "    spec:\n      containers:\n        - name: dolt\n";
+const DOLT_PORT = "            - name: mysql\n              containerPort: 3306\n";
+/** dolt.yaml with `pod` written at the top of its Deployment's pod spec, and `port` under its container port. */
+function doltPod({ pod = "", port = "" }, base = MANIFESTS["dolt.yaml"]) {
+  assert.ok(base.includes(DOLT_POD) && base.includes(DOLT_PORT), "fixture lost its pod spec");
+  return base.replace(DOLT_POD, `    spec:\n${pod}      containers:\n        - name: dolt\n`).replace(DOLT_PORT, `${DOLT_PORT}${port}`);
+}
+const HOST_NETWORK = /bundle "dolt" manifest dolt\.yaml: Deployment "dolt" sets hostNetwork true, so its pods "use the host's network namespace" \(PodSpec, core\/v1\)\. What they send comes from their node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\), so they reach every pod on that node, whatever was declared, and what they serve is on the node's addresses, outside the cluster's network\. No edge into a pod on that node would be held at "policy" \(ADR-0070 §3\)\. Remove hostNetwork from bundle "dolt"'s manifest/;
+
+test("nodeNetworking reads hostNetwork and every container's hostPort, in each workload kind it knows", () => {
+  const objects = parseManifest(
+    [
+      "apiVersion: v1\nkind: Pod\nmetadata:\n  name: p\nspec:\n  hostNetwork: true\n  containers:\n    - name: a\n",
+      "apiVersion: batch/v1\nkind: CronJob\nmetadata:\n  name: c\nspec:\n  jobTemplate:\n    spec:\n      template:\n        spec:\n" +
+        "          initContainers:\n            - name: init\n              ports:\n                - containerPort: 53\n                  hostPort: 53\n" +
+        "          containers:\n            - name: app\n              ports:\n                - containerPort: 80\n",
+      "apiVersion: apps/v1\nkind: Deployment\nmetadata:\n  name: d\nspec:\n  template:\n    spec:\n      hostNetwork: \"true\"\n      containers: []\n",
+      // Not set, in each way the API reads as not set.
+      "apiVersion: apps/v1\nkind: StatefulSet\nmetadata:\n  name: s\nspec:\n  template:\n    spec:\n      hostNetwork: false\n" +
+        "      containers:\n        - name: a\n          ports:\n            - containerPort: 1\n              hostPort: 0\n            - containerPort: 2\n              hostPort: null\n",
+      // A kind it does not know is not read.
+      "apiVersion: example.com/v1\nkind: Rollout\nmetadata:\n  name: r\nspec:\n  template:\n    spec:\n      hostNetwork: true\n",
+    ].join("---\n"),
+    "fixture",
+  );
+  assert.deepEqual(nodeNetworking(objects), [
+    { workload: 'Pod "p"', field: "hostNetwork", value: true },
+    { workload: 'CronJob "c"', field: "hostPort", container: "init", value: 53 },
+    { workload: 'Deployment "d"', field: "hostNetwork", value: "true" },
+  ]);
+});
+
+test("cluster k8s refuses a pod on its node's network, in a bundle a microvm bundle dials too", async () => {
+  await assert.rejects(emit(DEMO_TOML, { ...MANIFESTS, "dolt.yaml": doltPod({ pod: "      hostNetwork: true\n" }) }), HOST_NETWORK);
+  // Every edge into a bridged bundle is "none" already, but what such a pod
+  // sends comes from the node, and reaches every other pod on it.
+  await assert.rejects(
+    emit(bridgedToml(), { ...bridgedManifests, "dolt.yaml": doltPod({ pod: "      hostNetwork: true\n" }, NODEPORT_DOLT) }),
+    HOST_NETWORK,
+  );
+});
+
+test("cluster k8s refuses a pod on its node's network in a bundle that exposes nothing", () => {
+  const job = parseManifest("apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: once\nspec:\n  template:\n    spec:\n      hostNetwork: true\n      containers:\n        - name: once\n", "x");
+  assert.throws(
+    () => inspectManifest({ name: "once", ports: [] }, [{ path: "once.yaml", label: "bundle \"once\" manifest once.yaml", objects: job }]),
+    /bundle "once" manifest once\.yaml: Job "once" sets hostNetwork true.*Remove hostNetwork from bundle "once"'s manifest/s,
+  );
+});
+
+test("cluster k8s refuses a container hostPort where it refuses a node port, and not in a bundle a microvm bundle dials", async () => {
+  await assert.rejects(
+    emit(DEMO_TOML, { ...MANIFESTS, "dolt.yaml": doltPod({ port: "              hostPort: 3306\n" }) }),
+    /bundle "dolt" manifest dolt\.yaml: Deployment "dolt" container "dolt" sets hostPort 3306, a port "to expose on the host" \(ContainerPort, core\/v1\), so it publishes the pod outside the cluster's network\. No microvm bundle dials "dolt" through a node port, and a caller from outside may reach the pod as its node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\)\. An edge into "dolt" would then not be held at "policy" \(ADR-0070 §3\)\. Remove hostPort\. Or, if a microvm bundle dials "dolt", declare that connection: every edge into "dolt" is then "none"/,
+  );
+  const files = await emit(bridgedToml(), { ...bridgedManifests, "dolt.yaml": doltPod({ port: "              hostPort: 3306\n" }, NODEPORT_DOLT) });
+  assert.ok(files.some((f) => f.path === "dolt/20-networkpolicy.yaml"));
+});
+
+test("hostNetwork false, and a hostPort of 0 or null, are not set", async () => {
+  for (const edit of [{ pod: "      hostNetwork: false\n" }, { port: "              hostPort: 0\n" }, { port: "              hostPort: null\n" }]) {
+    const files = await emit(DEMO_TOML, { ...MANIFESTS, "dolt.yaml": doltPod(edit) });
+    assert.ok(files.some((f) => f.path === "dolt/20-networkpolicy.yaml"), JSON.stringify(edit));
+  }
+});
+
 // ── runtime plan sees placements too ─────────────────────────────────────
 
 const lock = {
@@ -747,6 +815,19 @@ test("a knative edge that demands policy fails the BUILD by name", async () => {
     parseTomlToCluster(knToml({ minStrength: "policy" })),
     /connection "reconcile" \(from "workqueue"\) env "local": minStrength "policy" is not met — "workqueue" is placed "knative" and "reconciler" is placed "knative", so the edge's strength is "none"/,
   );
+});
+
+test("a Knative Service on its node's network is refused; its hostPort is left to Knative, which refuses one itself", async () => {
+  const pod = "  template:\n    spec:\n      containers:\n";
+  assert.ok(ksvc("reconciler").includes(pod), "fixture lost its pod spec");
+  // Every edge into a knative bundle is "none" already. What the pod sends
+  // comes from its node, and reaches every pod on it, kubernetes ones too.
+  await assert.rejects(
+    lowerKn(knToml(), { ...KN_MANIFESTS, "reconciler.yaml": ksvc("reconciler").replace(pod, "  template:\n    spec:\n      hostNetwork: true\n      containers:\n") }),
+    /bundle "reconciler" manifest reconciler\.yaml: Service "reconciler" sets hostNetwork true, so its pods "use the host's network namespace".*Remove hostNetwork from bundle "reconciler"'s manifest/s,
+  );
+  const { checked } = await lowerKn(knToml(), { ...KN_MANIFESTS, "reconciler.yaml": ksvc("reconciler", { ports: ["- containerPort: 8080\n              hostPort: 8080"] }) });
+  assert.deepEqual(checked.map((c) => c.bundle), ["workqueue", "reconciler"]);
 });
 
 test("several knative bundles may share a namespace: the one-per-bundle rule is about where policy is written", async () => {

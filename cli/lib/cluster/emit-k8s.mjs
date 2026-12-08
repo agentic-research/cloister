@@ -25,10 +25,11 @@
 // That is the `policy` strength of ADR-0070 §3: a reachable peer is refused
 // unless an edge was declared. It holds only where the CNI enforces
 // NetworkPolicy (kind >= v0.24 does), and only for a caller inside the
-// cluster's network. So the Service of a bundle no microvm bundle dials
-// publishes nothing outside it (`refusePublished`), and every edge into a
-// bundle one does dial is "none" (`strengthsIn`, ADR-0070 §3, amendment of
-// 2026-12-08).
+// cluster's network. So a bundle no microvm bundle dials publishes nothing
+// outside it (`refusePublished`, `refuseNodeNetwork`), no pod runs on its
+// node's network (`refuseNodeNetwork`), and every edge into a bundle a
+// microvm bundle does dial is "none" (`strengthsIn`, ADR-0070 §3, amendment
+// of 2026-12-08).
 //
 // No env vars are emitted here. The manifest carries each address itself,
 // written by hand or by `cluster lower` (emit-workload.mjs), and the
@@ -49,7 +50,7 @@
 import { basename } from "node:path";
 import { parseAllDocuments, stringify } from "yaml";
 
-import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject } from "./manifest-addresses.mjs";
+import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking } from "./manifest-addresses.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import {
   bridgedConnections,
@@ -277,6 +278,7 @@ export function inspectManifest(bundle, files, { bridged = false } = {}) {
       );
     }
   }
+  refuseNodeNetwork(files, ns, { hostPort: !bridged });
 
   // A bundle that exposes no port (a job, a worker that only calls out) is
   // reached by nothing, so it needs no Service. Its pods are every pod in its
@@ -387,13 +389,64 @@ function refusePublished({ svc, label }, type, ns) {
   if (published === null) return;
   const svcName = svc.metadata?.name ?? "<unnamed>";
   const fix = type === "ClusterIP" ? "Remove externalIPs" : "Remove `type`, so the Service is ClusterIP";
-  throw new Error(
-    `${label}: Service "${svcName}" ${published}, so it publishes its ports outside the cluster's network. No microvm ` +
-      `bundle dials "${ns}" through a node port, and a caller from outside may reach the pod as its node, which ` +
-      `NetworkPolicy always admits ("the pod's local node": NetworkPolicySpec.ingress, networking/v1). An edge into ` +
-      `"${ns}" would then not be held at "policy" (ADR-0070 §3). ${fix}. Or, if a microvm bundle dials "${ns}", ` +
-      `declare that connection: every edge into "${ns}" is then "none"`,
-  );
+  throw new Error(`${label}: Service "${svcName}" ${published}, so it publishes its ports outside the cluster's network. ${publishedWhy(ns, fix)}`);
+}
+
+/**
+ * Why a kubernetes bundle no microvm bundle dials publishes nothing outside
+ * the cluster's network, and the two ways out: `fix`, or the connection that
+ * makes every edge into it "none" (`refusePublished`).
+ */
+const publishedWhy = (ns, fix) =>
+  `No microvm bundle dials "${ns}" through a node port, and a caller from outside may reach the pod as its node, which ` +
+  `NetworkPolicy always admits ("the pod's local node": NetworkPolicySpec.ingress, networking/v1). An edge into ` +
+  `"${ns}" would then not be held at "policy" (ADR-0070 §3). ${fix}. Or, if a microvm bundle dials "${ns}", ` +
+  `declare that connection: every edge into "${ns}" is then "none"`;
+
+/**
+ * Refuse a pod on its node's network (`nodeNetworking`) in a bundle's
+ * manifest (ADR-0070 §3, amendment of 2026-12-08).
+ *
+ * `hostNetwork` is refused in every bundle. Such a pod uses "the host's network
+ * namespace" (`PodSpec`, `core/v1`). What it sends comes from its node, and
+ * NetworkPolicy admits whatever comes from "the pod's local node"
+ * (`NetworkPolicySpec.ingress`, `networking/v1`), so it reaches every pod on
+ * that node, whatever was declared. And it listens on the node's addresses,
+ * outside the cluster's network.
+ *
+ * `hostPort` is a port "to expose on the host" (`ContainerPort`), so it is
+ * refused where a node port is (`refusePublished`): when `hostPort` is set,
+ * which is a kubernetes bundle no microvm bundle dials. Knative refuses one
+ * itself (`ContainerPortMask` in knative/serving's
+ * `pkg/apis/serving/fieldmask.go`, read at knative-v1.24.0), so a knative
+ * bundle's is left to Knative. Its `hostNetwork` is not: Knative admits that
+ * behind the feature flag `kubernetes.podspec-hostnetwork`.
+ *
+ * @param {Array<{label: string, objects: Array<object>}>} files the bundle's manifest, its own objects
+ * @param {string} ns the bundle's name
+ * @param {{hostPort: boolean}} read `hostPort`: whether a container's hostPort is refused too
+ */
+function refuseNodeNetwork(files, ns, { hostPort }) {
+  for (const { label, objects } of files) {
+    for (const f of nodeNetworking(objects)) {
+      if (f.field === "hostNetwork") {
+        throw new Error(
+          `${label}: ${f.workload} sets hostNetwork ${JSON.stringify(f.value)}, so its pods "use the host's network namespace" ` +
+            `(PodSpec, core/v1). What they send comes from their node, which NetworkPolicy always admits ("the pod's local ` +
+            `node": NetworkPolicySpec.ingress, networking/v1), so they reach every pod on that node, whatever was ` +
+            `declared, and what they serve is on the node's addresses, outside the cluster's network. No edge into a pod ` +
+            `on that node would be held at "policy" (ADR-0070 §3). Remove hostNetwork from bundle "${ns}"'s manifest`,
+        );
+      }
+      if (hostPort) {
+        throw new Error(
+          `${label}: ${f.workload} container "${f.container}" sets hostPort ${JSON.stringify(f.value)}, a port "to expose on ` +
+            `the host" (ContainerPort, core/v1), so it publishes the pod outside the cluster's network. ` +
+            publishedWhy(ns, "Remove hostPort"),
+        );
+      }
+    }
+  }
 }
 
 /**
@@ -500,6 +553,7 @@ export function inspectKnative(bundle, files) {
   // The other Knative Services in a shared file are other bundles: their
   // containers are not this bundle's, so their strings are not read as its own.
   const own = files.map((f) => ({ ...f, objects: f.objects.filter((obj) => obj === svc || !isObject(obj, KNATIVE_SERVICE)) }));
+  refuseNodeNetwork(own, bundle.name, { hostPort: false });
   return { service: name, namespace, wire, port: KNATIVE_PORT, files: own };
 }
 

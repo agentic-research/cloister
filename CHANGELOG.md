@@ -8,6 +8,18 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a pod on its node's network is refused (ADR-0070 §3)
+
+- **`cluster k8s` refuses a pod with `hostNetwork`** in any kubernetes or
+  knative bundle. What it sends comes from its node, which every
+  NetworkPolicy admits, so it reaches every pod on that node whatever was
+  declared, and it serves on the node's addresses.
+- **It refuses a container `hostPort`** on a kubernetes bundle no microvm
+  bundle dials, where it refuses a `NodePort` Service. Knative refuses a
+  `hostPort` itself.
+- Both are read from the pod template of every workload kind `cluster k8s`
+  reads addresses from, init containers included.
+
 ### 2026-12 — every edge into a bundle a microvm dials is `none` (ADR-0070 §3)
 
 - **A microvm → kubernetes edge, and every other edge into its target, now
