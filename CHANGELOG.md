@@ -8,6 +8,17 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — mermaid 12 for the diagram rail
+
+- `mermaid` moves from 11.17.2 to 12.4.1. Only `task mermaid:lint` uses it:
+  the rail parses each diagram in a tracked markdown file with mermaid's own
+  parser, in Node, and renders nothing. All 34 diagrams parse on the new
+  release.
+- With it `katex` moves from 0.16.47 to 0.18.10, past GHSA-238p-pmpm-9mq7.
+  mermaid 11 holds katex to 0.16, which is why mermaid moves a major.
+- `dompurify` moves from 3.4.18 to 3.5.1, past GHSA-hrxw-jjj6-2g2j. It was
+  inside mermaid's range already, and the lockfile held it back.
+
 ### 2026-12 — `cluster k8s` holds more names, and `--fail-on` refuses what it could not hold (ADR-0070 §2)
 
 - **`cluster k8s` refuses three manifests it accepted.** Each is named, with
