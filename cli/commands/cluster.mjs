@@ -439,8 +439,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     try {
       // --out is required and --env defaults to local, both by the declaration.
       const outDir = args.out;
-      const { ADDRESS_FAIL_ON } = await import("../lib/cluster/emit-k8s.mjs");
-      const failOn = args.failOn === undefined ? [] : parseFailOn(args.failOn, ADDRESS_FAIL_ON);
+      const { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED } = await import("../lib/cluster/emit-k8s.mjs");
+      const failOn = args.failOn === undefined ? [] : parseFailOn(args.failOn, ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED);
       const written = await emitK8sDir({ root: selectedRoot, env: args.env, out: resolve(process.cwd(), outDir), locked: args.locked, failOn });
       for (const f of [...written.files, ...written.run]) log(`cloister cluster k8s: wrote ${join(outDir, f)}`);
       // How it is run: each directory's apply, the script that is all of

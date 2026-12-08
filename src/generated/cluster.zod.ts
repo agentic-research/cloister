@@ -871,21 +871,41 @@ export interface BodyFieldSpec {
   path: string;
 }
 
-/** The bundle port that answers a connection in one environment. */
+/** What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place. */
 export const ConnectionTargetSchema: z.ZodType<ConnectionTarget> = z.lazy(() =>
   z.object({
     /** The environment, for example 'local'. Unique within a connection. */
     env: z.string().default(""),
-    /** The target bundle. Never the connection's own from bundle. */
+    /** The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService. */
     bundle: z.string().default(""),
-    /** The name of a port on the target bundle whose expose is not 'none'. */
+    /** The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService. */
     port: z.string().default(""),
+    /** A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one. */
+    kubernetesService: KubernetesServiceTargetSchema.default({ "name": "", "namespace": "", "port": 0 }),
   }).strict());
 
 export interface ConnectionTarget {
   env: string;
   bundle: string;
   port: string;
+  kubernetesService: KubernetesServiceTarget;
+}
+
+/** A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials. */
+export const KubernetesServiceTargetSchema: z.ZodType<KubernetesServiceTarget> = z.lazy(() =>
+  z.object({
+    /** The Service's name, a DNS-1123 label. */
+    name: z.string().default(""),
+    /** The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service. */
+    namespace: z.string().default(""),
+    /** The Service port a caller dials (its spec.ports[].port), 1-65535. */
+    port: z.number().int().nonnegative().default(0),
+  }).strict());
+
+export interface KubernetesServiceTarget {
+  name: string;
+  namespace: string;
+  port: number;
 }
 
 /** A CRD file, the environment it is for, and the kinds it replaces. */

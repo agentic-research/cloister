@@ -402,15 +402,16 @@ export const COMMANDS = [
       "command are held to the declared connections: an " +
       "address naming another bundle with no declared connection, or on a " +
       "port no declared connection reaches, fails the build. So does a cluster " +
-      "DNS name in a kubernetes bundle's namespace that is not that bundle's " +
-      "Service, and an object another bundle's manifest puts in that " +
-      "namespace. An address is " +
+      "DNS name no connection declares: a connection may target a Service " +
+      "cloister does not place (kubernetesService), and the message says what " +
+      "to declare. So do a cluster DNS name in a kubernetes bundle's namespace " +
+      "that is not that bundle's Service, and an object another bundle's " +
+      "manifest puts in that namespace. An address is " +
       "any host, in a URL, a DSN or a bare host:port; values are never " +
-      "printed. What the check cannot hold is printed as a note that starts with " +
-      "its kind: a cluster DNS name that is no bundle placed here (undeclared), " +
-      "and a ConfigMap or Secret reference that resolves to nothing or a declared " +
-      "connection that no value names (unknown). --fail-on refuses the kinds it " +
-      "names, before anything is written. ADR-0070 §2-4. With --locked, a container whose image has no digest, " +
+      "printed. What the check cannot read is printed as a note that starts with " +
+      "its kind: a ConfigMap or Secret reference that resolves to nothing, or a " +
+      "declared connection that no value names (unknown). --fail-on refuses the " +
+      "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, a container whose image has no digest, " +
       "or runs a digest other than the lock's pin for its bundle, is refused before " +
       "anything is written (ADR-0083 §5).",
     flags: [
@@ -418,7 +419,7 @@ export const COMMANDS = [
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose placements and targets are lowered" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
       { flag: "--locked", summary: "refuse a container image that is not pinned by digest, or is not the lock's pin for its bundle (ADR-0083 §5)" },
-      { flag: "--fail-on", value: "<kinds>", summary: "exit 3, with nothing written, when the address check reports a note of these kinds, a comma list of undeclared, unknown (for CI). Exit 1 means the manifests were refused or could not be read, 2 that it was called wrongly" },
+      { flag: "--fail-on", value: "<kinds>", summary: "exit 3, with nothing written, when the address check reports a note of these kinds: unknown (for CI). Exit 1 means the manifests were refused or could not be read, 2 that it was called wrongly" },
     ],
     seeAlso: "docs/adr/0070-placements-and-channel-strength.md",
   },

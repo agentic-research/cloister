@@ -17,7 +17,7 @@ import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { lowerEnvironment } from "../../commands/runtime-plan.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { secretIn } from "../../lib/cluster/connections.mjs";
+import { secretIn, toLabel } from "../../lib/cluster/connections.mjs";
 import { ADDRESS_FAIL_ON } from "../../lib/cluster/emit-k8s.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { KIND_SMOKE_NODE_PORT, asTheKindSmokeEdits } from "../../../dev/lowered-kind-edits.mjs";
@@ -466,10 +466,11 @@ test("a Knative bundle exposed at the edge is lowered with a route from outside,
 // from rotting where a cluster-less gate can see it.
 test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the graph the smoke observes", async () => {
   // The whole directory, as the smoke copies it: reader's placement row lists
-  // two files of the operator's that lowering never writes.
+  // two files of the operator's that lowering never writes, and ledger.yaml is
+  // a Service cloister does not place, which no row lists.
   await inCopyOf(KIND_SMOKE, async (dir) => {
     const operators = readdirSync(dir).filter((name) => name !== "cluster.toml").sort();
-    assert.deepEqual(operators, ["reader-namespace.yaml", "reader-secret.yaml"]);
+    assert.deepEqual(operators, ["ledger.yaml", "reader-namespace.yaml", "reader-secret.yaml"]);
     const before = Object.fromEntries(operators.map((name) => [name, readFileSync(join(dir, name), "utf8")]));
     const { written } = await lowerDir({ root: dir, env: "local" });
     // vm is a microvm bundle: nothing is lowered for it here.
@@ -498,18 +499,33 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.ok(smokeScript().includes('sh "$WORK/k8s/apply.sh" --context "$CONTEXT"'), "dev/lowered-kind.sh does not apply with the apply.sh cluster k8s writes");
     assert.ok(!/apply -n/.test(smokeScript()), "dev/lowered-kind.sh applies a directory in a namespace it chose");
     // caller by an env binding, probe by a literal address in an argument, and
-    // reader by the value of a Secret that is in a file of its own.
-    assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]), [
-      ["caller", "env SERVER_URL", "server"],
-      ["probe", "args", "server"],
-      ["reader", 'env SERVER_URL (Secret "reader-env" key "server-url")', "server"],
+    // reader by the value of a Secret that is in a file of its own. caller's
+    // second address names a Service cloister does not place, which its
+    // connection "ledger" declares.
+    assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to ?? r.service, r.connections]), [
+      ["caller", "env SERVER_URL", "server", ["server"]],
+      ["caller", "env LEDGER_URL", { name: "ledger", namespace: "ops" }, ["ledger"]],
+      ["probe", "args", "server", ["server"]],
+      ["reader", 'env SERVER_URL (Secret "reader-env" key "server-url")', "server", ["server"]],
     ]);
+    // Nothing is written for that Service: no directory, no policy and no copy
+    // of the operator's file. The smoke applies the file itself.
+    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "kind.conf", "probe", "published", "reader", "server", "stranger"]);
+    assert.ok(smokeScript().includes('k apply -f "$WORK/ledger.yaml"'), "dev/lowered-kind.sh does not apply the Service cloister does not place");
     // The smoke's claims, as policy: caller, probe and reader are admitted, and stranger is not.
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
     assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]), ["caller", "probe", "reader"]);
     assert.ok(!policy.includes("stranger"));
     // The smoke reads the caller's address back from this field.
     assert.equal(containerOf(readFileSync(join(dir, "caller.yaml"), "utf8")).env[0].value, "http://server.server.svc.cluster.local:8080");
+    // And caller's address for ledger: the Service's cluster DNS name, at the
+    // port the connection declares. The smoke holds what it reads back to it.
+    assert.deepEqual(containerOf(readFileSync(join(dir, "caller.yaml"), "utf8")).env[1], { name: "LEDGER_URL", value: "http://ledger.ops.svc.cluster.local:8080" });
+    assert.ok(smokeScript().includes('[ "$ledger_hostport" = "ledger.ops.svc.cluster.local:8080" ]'), "dev/lowered-kind.sh does not hold caller's LEDGER_URL to what lowering writes");
+    // The operator's file holds that Service, in that namespace, at that port.
+    const ledger = objectsOf(before["ledger.yaml"]);
+    assert.deepEqual(ledger.map((o) => [o.kind, o.metadata.name, o.metadata.namespace ?? null]), [["Namespace", "ops", null], ["Deployment", "ledger", "ops"], ["Service", "ledger", "ops"]]);
+    assert.deepEqual(ledger[2].spec.ports.map((p) => p.port), [8080]);
     // reader's manifest holds a reference to the Secret and no address, so the
     // smoke reads reader's from inside its pod.
     assert.deepEqual(containerOf(readFileSync(join(dir, "reader.yaml"), "utf8")).env, [{ name: "SERVER_URL", valueFrom: { secretKeyRef: { name: "reader-env", key: "server-url" } } }]);
@@ -540,9 +556,14 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.deepEqual(bridge.spec.ingress, [{ ports: [{ protocol: "TCP", port: 8080 }] }]);
     assert.ok(smokeScript().includes("connects stranger deployment/stranger published.published.svc.cluster.local:8080"), "dev/lowered-kind.sh does not try stranger → published");
     const graph = clusterGraph(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "local");
-    assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.strength]), [
+    assert.deepEqual(graph.edges.map((e) => [e.from, toLabel(e), e.strength]), [
       ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["vm", "published", "none"],
+      ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
     ]);
+    // What the smoke observes of the edge into ledger: caller gets in, and so
+    // does stranger, which declares nothing, because the edge is "none".
+    assert.ok(smokeScript().includes('must_connect "caller → ledger" caller deployment/caller "$ledger_hostport"'), "dev/lowered-kind.sh does not try caller → ledger");
+    assert.ok(smokeScript().includes('connects stranger deployment/stranger "$ledger_hostport"'), "dev/lowered-kind.sh does not try stranger → ledger");
     // And the script names the same bundles this file declares.
     for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
   });
@@ -560,7 +581,7 @@ test("the kind smoke's reader is evidenced only because its placement row lists 
     await lowerDir({ root: dir, env: "local" });
     asTheKindSmokeEdits(dir);
     const lenient = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
-    assert.deepEqual(lenient.references.map((r) => r.bundle), ["caller", "probe"]);
+    assert.deepEqual(lenient.references.map((r) => [r.bundle, r.where]), [["caller", "env SERVER_URL"], ["caller", "env LEDGER_URL"], ["probe", "args"]]);
     assert.deepEqual(lenient.notes.filter((n) => n.kind === "unknown").map((n) => n.text), [
       'connection "server" from "reader" to "server": cluster.toml says its address is in secret "reader-env" (env SERVER_URL), and no value read here names it, so this edge is declared, not observed',
     ]);
@@ -966,8 +987,21 @@ test("an edge whose address is in a secret is unknown to --fail-on, as it is to 
       "cloister cluster k8s: 1 unknown (--fail-on unknown); nothing was written",
     ]);
     assert.deepEqual(readdirSync(dir).filter((f) => f === "k8s"), []);
-    // The reference itself is the declaration, lowered: undeclared has nothing to refuse.
-    assert.equal(await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", join(dir, "k8s"), "--fail-on", "undeclared"], { log: () => {}, errLog: (l) => err.push(l) }), 0);
+  });
+});
+
+// `undeclared` was a kind of note until a connection could name a Service
+// cloister does not place. A cluster DNS name nothing declares now fails the
+// build without being asked, so the kind is gone, and a caller that still
+// names it is told why, before anything is read or written.
+test("--fail-on undeclared is retired, and the refusal says what took its place", async () => {
+  await inDir(IN_SECRET, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const err = [];
+    const code = await clusterMain(["k8s", "--dir", dir, "--env", "local", "--out", join(dir, "k8s"), "--fail-on", "unknown,undeclared"], { log: () => {}, errLog: (l) => err.push(l) });
+    assert.equal(code, 2, err.join("\n"));
+    assert.match(err.join("\n"), /--fail-on "undeclared" is retired: a cluster DNS name no connection declares fails the build without being asked/);
+    assert.deepEqual(readdirSync(dir).filter((f) => f === "k8s"), []);
   });
 });
 

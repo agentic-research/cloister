@@ -12,22 +12,29 @@
 // the generated schema before it is printed, so a field this file forgets,
 // or adds, fails there rather than reaching a consumer.
 
+/**
+ * A target's Service as the declaration has it (ServiceRef): the one a
+ * connection names that cloister does not place, and every field empty when
+ * the target is a bundle.
+ */
+const serviceRef = (s) => ({ name: s?.name ?? "", namespace: s?.namespace ?? "", port: s?.port ?? 0 });
+
 /** A finding as the declaration has it: its kind, what it is about, and what it rests on. */
 export function declaredFinding(f) {
   const kind = f.kind;
   if (f.unchecked !== undefined) return { kind, subject: { unchecked: null }, basis: { reason: f.reason } };
   if (f.wire) {
-    const { from, to, binding } = f.wire;
-    return { kind, subject: { wire: { from, to, binding } }, basis: f.binding ? { boundAs: { type: f.binding.type, target: f.binding.target ?? "" } } : { reason: f.reason } };
+    const { from, to, binding, service } = f.wire;
+    return { kind, subject: { wire: { from, to, binding, service: serviceRef(service) } }, basis: f.binding ? { boundAs: { type: f.binding.type, target: f.binding.target ?? "" } } : { reason: f.reason } };
   }
   if (f.connection) {
-    const { from, to, name, env } = f.connection;
+    const { from, to, name, env, service } = f.connection;
     const basis = f.dial
       ? { dial: { section: f.dial.section, by: f.dial.by, where: f.dial.where } }
       : f.declaredIn
         ? { secret: { secret: f.declaredIn.secret, variable: f.declaredIn.env } }
         : { reason: f.reason };
-    return { kind, subject: { connection: { from, to, name, env } }, basis };
+    return { kind, subject: { connection: { from, to, name, env, service: serviceRef(service) } }, basis };
   }
   if (f.access) {
     const { from, to, label } = f.access;
@@ -45,8 +52,8 @@ export function declaredFinding(f) {
     return { kind, subject: { placement: { bundle, env, name } }, basis: { reason: f.reason } };
   }
   if (f.kind === "undeclared" && f.dial) {
-    const { to, section, by, where } = f.dial;
-    return { kind, subject: { dial: { from: f.from, to, section, by, where } }, basis: { reason: f.reason } };
+    const { to, section, by, where, service } = f.dial;
+    return { kind, subject: { dial: { from: f.from, to, section, by, where, service: serviceRef(service) } }, basis: { reason: f.reason } };
   }
   if (f.kind === "undeclared" && f.binding) {
     const { name, type, target } = f.binding;
@@ -112,14 +119,14 @@ export function declaredReport(report) {
         })),
         accessLabels: [...(r.accessLabels ?? [])],
         withheld: [...(r.withheld ?? [])],
-        dials: (r.dials ?? []).map(({ to, section, by, where }) => ({ from: r.name, to, section, by, where })),
+        dials: (r.dials ?? []).map(({ to, section, by, where }) => ({ from: r.name, to, section, by, where, service: serviceRef() })),
         knownAfterApply: [...(r.knownAfterApply ?? [])],
         identityWithheld: r.identityWithheld ?? "",
       })),
     })),
     dns: report.dns.map(({ name, type, proxied }) => ({ name, type, proxied })),
-    declaredWires: report.declared.map(({ from, to, binding }) => ({ from, to, binding })),
-    declaredConnections: report.declaredConnections.map(({ from, to, name, env }) => ({ from, to, name, env })),
+    declaredWires: report.declared.map(({ from, to, binding, service }) => ({ from, to, binding, service: serviceRef(service) })),
+    declaredConnections: report.declaredConnections.map(({ from, to, name, env, service }) => ({ from, to, name, env, service: serviceRef(service) })),
     unlisted: report.unlisted.map(({ name, section }) => ({ name, section })),
     findings: report.findings.map(declaredFinding),
     skipped: Object.entries(report.skipped ?? {}).sort(([a], [b]) => a.localeCompare(b)).map(([type, count]) => ({ type, count })),

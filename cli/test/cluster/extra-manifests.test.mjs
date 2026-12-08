@@ -516,7 +516,7 @@ test("`cluster k8s --fail-on unknown` refuses the ConfigMap it cannot read, and 
 
     writeFileSync(join(root, "cluster.toml"), toml());
     err.length = 0;
-    assert.equal(await k8s("--fail-on", "undeclared,unknown"), 0);
+    assert.equal(await k8s("--fail-on", "unknown"), 0);
     assert.deepEqual(err, []);
     assert.deepEqual(out.map((l) => l.replace(root, "<dir>")), [
       "cloister cluster k8s: wrote <dir>/out/api/00-namespace.yaml",
@@ -569,7 +569,7 @@ test("`cluster lower` writes `manifest` and never an extra file, which `cluster 
     // where a Secret outside every file read leaves it only declared.
     writeFileSync(join(root, "web-env.yaml"), yamlOf(secret("web-env", { "api-url": API_URL })));
     err.length = 0;
-    assert.equal(await k8s("--fail-on", "undeclared,unknown"), 0);
+    assert.equal(await k8s("--fail-on", "unknown"), 0);
     assert.deepEqual(err, []);
     // Past the files it wrote and the indented lines on how to apply them.
     assert.deepEqual(out.filter((l) => !l.startsWith("cloister cluster k8s: wrote ") && !l.startsWith("  ")), [

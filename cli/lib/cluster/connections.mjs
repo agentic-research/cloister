@@ -50,6 +50,11 @@ export function normalizeConnections(raw) {
       env: text(t?.env),
       bundle: text(t?.bundle),
       port: text(t?.port),
+      kubernetesService: {
+        name: text(t?.kubernetesService?.name),
+        namespace: text(t?.kubernetesService?.namespace),
+        port: t?.kubernetesService?.port ?? 0,
+      },
     })),
   }));
 }
@@ -173,7 +178,8 @@ export function bridgedConnections(bundles, connections, env) {
   const out = [];
   for (const c of placedConnections({ bundles, connections })) {
     const t = c.targets.find((x) => x.env === env);
-    if (t && isBridged(kindOf(c.from), kindOf(t.bundle))) out.push({ connection: c.name, from: c.from, to: t.bundle, port: t.port });
+    // A Service cloister does not place is no bundle, and has no node port.
+    if (t && !isServiceTarget(t) && isBridged(kindOf(c.from), kindOf(t.bundle))) out.push({ connection: c.name, from: c.from, to: t.bundle, port: t.port });
   }
   return out;
 }
@@ -724,6 +730,122 @@ function assertEndpoint(b, role, env) {
 
 const externalOf = (bundle) => (bundle?.kind && "external" in bundle.kind ? bundle.kind.external : null);
 
+// ── A target that is no bundle (ADR-0069 §1, amendment of 2026-12-08) ─────
+
+/**
+ * True when target row `t` names a Kubernetes Service cloister does not
+ * place, in place of a bundle's port. Any field of it set makes it one, so a
+ * row that names a Service and leaves out its namespace is refused for the
+ * namespace, not read as a bundle target with no bundle.
+ */
+export function isServiceTarget(t) {
+  const s = t?.kubernetesService;
+  return text(s?.name) !== "" || text(s?.namespace) !== "" || (s?.port ?? 0) !== 0;
+}
+
+/**
+ * The name a Service answers to inside its cluster, in the cluster's default
+ * domain. `cluster lower` writes it, and `cluster k8s` reads it back with or
+ * without `.cluster.local` (`clusterService`).
+ */
+export const serviceHost = (s) => `${s.name}.${s.namespace}.svc.cluster.local`;
+
+/** How a message names a Service target. */
+export const serviceLabel = (s) => `Service "${s.name}" in namespace "${s.namespace}"`;
+
+/** How a message names one target of a connection: a bundle, or a Service. */
+export const targetLabel = (t) => (isServiceTarget(t) ? serviceLabel(t.kubernetesService) : `"${t.bundle}"`);
+
+/**
+ * What an output that can name a connection's target carries beside `to` when
+ * the target is a bundle: every field of `ServiceRef` (manifest/cli.capnp)
+ * empty. The outputs are strict, so the field is always there.
+ */
+export const NO_SERVICE = Object.freeze({ name: "", namespace: "", port: 0 });
+
+/** Target row `t`'s Service, as an output carries it, or NO_SERVICE when `t` names a bundle. */
+export const serviceOf = (t) => (isServiceTarget(t)
+  ? { name: text(t.kubernetesService.name), namespace: text(t.kubernetesService.namespace), port: t.kubernetesService.port ?? 0 }
+  : NO_SERVICE);
+
+/**
+ * The far end of an output's edge, `{to, service}`, as a line names it: the
+ * bundle, or the Service with its port where one is known.
+ */
+export const toLabel = (e) => (e.service?.name ? `${serviceLabel(e.service)}${e.service.port ? `, port ${e.service.port}` : ""}` : e.to);
+
+/**
+ * Why an edge to a Service cloister does not place is "none" (ADR-0070 §3).
+ * Strength is about the target: can something that is not a declared caller
+ * reach it? Cloister writes a NetworkPolicy only in the namespace of a bundle
+ * it places, and the parser refuses such a namespace here. One sentence, so
+ * the build's refusal and `cluster graph` give the same reason.
+ */
+export function serviceWhy(s) {
+  return `${serviceLabel(s)} is no bundle, so cloister writes no NetworkPolicy in its namespace, and who else may ` +
+    `reach it is up to policies cluster.toml does not state`;
+}
+
+/**
+ * A target that names a Kubernetes Service (`isServiceTarget`): what it names
+ * is a Service a caller in the cluster can dial, and its caller is a pod in
+ * that cluster. Throws by name.
+ *
+ * The Service's name is held to a DNS-1123 label, not the DNS-1035 label the
+ * API requires by default. The Service exists already, and a cluster with
+ * KEP-5311's relaxed validation (`RelaxedServiceNameValidation`) gives a
+ * Service any DNS-1123 label (`ValidateServiceCreate`, `pkg/apis/core/validation`
+ * in kubernetes/kubernetes). What cloister does not create, it does not hold to
+ * one cluster's settings. A namespace's name is a DNS-1123 label in every
+ * cluster (`ValidateNamespaceName`).
+ */
+function assertServiceTarget(c, t, tw, bundles, byName) {
+  const s = t.kubernetesService;
+  if (t.bundle !== "" || t.port !== "") {
+    throw new Error(
+      `${tw}: the target names bundle ${JSON.stringify(t.bundle)} and port ${JSON.stringify(t.port)} as well as a ` +
+        `kubernetesService. A target is a bundle's port or a Service cloister does not place, exactly one of the two`,
+    );
+  }
+  for (const [field, value] of [["name", s.name], ["namespace", s.namespace]]) {
+    const problem = dnsLabelProblem(value);
+    if (problem) throw new Error(`${tw}: kubernetesService ${field} ${JSON.stringify(value)} ${problem}. A Service's ${field} is a DNS label`);
+  }
+  if (!Number.isInteger(s.port) || s.port < 1 || s.port > 65535) {
+    throw new Error(`${tw}: kubernetesService port must be 1-65535, the Service port a caller dials (got ${s.port})`);
+  }
+  const from = byName.get(c.from);
+  if (from.kind === "workerd") {
+    throw new Error(
+      `${tw}: "${c.from}" is a Worker inside "${hostNameIn(from, byName)}"'s workerd, and ${serviceLabel(s)} is outside it. ` +
+        `The host's process would dial that address, and no placement gives a hosted Worker's binding one yet ` +
+        `(ADR-0089, "Built": a hosted Worker's connection out of its host)`,
+    );
+  }
+  assertEndpoint(from, `is the from of connection "${c.name}"`, t.env);
+  // The placements that run a bundle as pods in a cluster: the ones with a manifest.
+  const kind = placementFor(from, t.env);
+  if (!MANIFEST_KINDS.includes(kind)) {
+    throw new Error(
+      `${tw}: ${serviceLabel(s)} is dialled at its cluster DNS name, which is answered inside the cluster, and ` +
+        `"${c.from}" is placed "${kind}" for env "${t.env}". Only a bundle placed ${MANIFEST_KINDS.join(" or ")} may ` +
+        `dial a Service cloister does not place (ADR-0069 §1, amendment of 2026-12-08)`,
+    );
+  }
+  // `cluster k8s` places a kubernetes bundle in a namespace named after it,
+  // and only that bundle's manifest puts a Service there.
+  const owner = bundles.find((b) => b.name === s.namespace && placementFor(b, t.env) === "kubernetes");
+  if (owner) {
+    throw new Error(
+      `${tw}: namespace "${s.namespace}" is bundle "${owner.name}"'s own: \`cluster k8s\` places a kubernetes bundle in ` +
+        `a namespace named after it, and the one Service there is that bundle's. Target bundle "${owner.name}" and its port`,
+    );
+  }
+  if (c.minStrength !== "" && c.minStrength !== "none") {
+    throw new Error(`${tw}: minStrength "${c.minStrength}" is not met — the edge's strength is "none": ${serviceWhy(s)} (ADR-0070 §3)`);
+  }
+}
+
 /**
  * The names a connection's source reads its address under: the env rows on
  * the source bound to it (ADR-0069 §1). A `tenantDispatch` row names one of
@@ -933,6 +1055,23 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       }
       envs.add(t.env);
       const tw = `${where} env "${t.env}"`;
+      if (isServiceTarget(t)) {
+        assertServiceTarget(c, t, tw, bundles, byName);
+        const s = t.kubernetesService;
+        // A bundle target's key has a bundle name where this one has "".
+        const edge = `${c.from}\u0000${t.env}\u0000\u0000${s.namespace}\u0000${s.name}\u0000${s.port}`;
+        if (edges.has(edge)) {
+          throw new Error(
+            `connections "${edges.get(edge)}" and "${c.name}" (from "${c.from}") both reach ${serviceLabel(s)}, port ${s.port}, ` +
+              `in env "${t.env}" — a duplicate edge; declare it once`,
+          );
+        }
+        edges.set(edge, c.name);
+        continue;
+      }
+      if (t.bundle === "") {
+        throw new Error(`${tw}: the target names no bundle. Name a bundle and its port, or a Service cloister does not place (kubernetesService)`);
+      }
       const target = byName.get(t.bundle);
       if (!target) throw new Error(`${tw}: target bundle "${t.bundle}" is not declared`);
       if (t.bundle === c.from) {
@@ -989,11 +1128,11 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
         // The edge does not leave the process: it is a service binding in the
         // host's workerd config, the same in every environment, so no
         // placement lowers it and it has one target.
-        const others = [...new Set(c.targets.map((x) => x.bundle))].filter((name) => name !== t.bundle);
+        const others = [...new Set(c.targets.filter((x) => x.bundle !== t.bundle).map(targetLabel))];
         if (others.length > 0) {
           throw new Error(
             `${where} targets "${t.bundle}", which runs in the same workerd as "${c.from}" (host "${fromHost.name}"), and also ` +
-              `${others.map((name) => `"${name}"`).join(", ")}. The binding is in the image's config, which is one for every ` +
+              `${others.join(", ")}. The binding is in the image's config, which is one for every ` +
               `environment, so a connection inside a host targets one bundle (ADR-0089 §4)`,
           );
         }
@@ -1443,6 +1582,14 @@ function lowerGrants(bundles, connections, options, dials) {
       throw new Error(
         `connection "${c.name}" (from "${name}") declares no target for env "${env}" ` +
           `(declared: ${c.targets.map((t) => t.env).join(", ")})`,
+      );
+    }
+    // The parser refuses this edge. Refused here too, by what it names,
+    // rather than as an edge into a bundle called "".
+    if (isServiceTarget(target)) {
+      throw new Error(
+        `connection "${c.name}" (from "${name}") reaches ${serviceLabel(target.kubernetesService)}, which only a bundle ` +
+          `placed ${MANIFEST_KINDS.join(" or ")} may dial (ADR-0069 §1, amendment of 2026-12-08)`,
       );
     }
     const tb = bundles.find((b) => b.name === target.bundle);

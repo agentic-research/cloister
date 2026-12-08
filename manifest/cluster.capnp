@@ -449,13 +449,34 @@ struct ConnectionSpec $Traits.doc("One declared outbound connection from a bundl
   minStrength @4 :Text $Traits.doc("The weakest enforcement this edge may have: 'none', 'policy' or 'capability'. The build fails if what holds the edge delivers less: the two ends' placements, or their host for an edge inside one workerd. Empty means no floor.");
 }
 
-# One environment's answer to a connection. This slice declares only the
-# bundle target kind; cloudRun / cloudSql targets (ADR-0069 §1, §3) arrive
-# later as appended fields.
-struct ConnectionTarget $Traits.doc("The bundle port that answers a connection in one environment.") {
+# One environment's answer to a connection: a bundle's port, or a Kubernetes
+# Service cloister does not place (ADR-0069 §1, amendment of 2026-12-08),
+# exactly one of the two. cloudRun / cloudSql targets (ADR-0069 §1, §3)
+# arrive later as appended fields.
+struct ConnectionTarget $Traits.doc("What answers a connection in one environment: a bundle's port, or a Kubernetes Service cloister does not place.") {
   env @0 :Text $Traits.doc("The environment, for example 'local'. Unique within a connection.");      # e.g. "local"; unique within a connection
-  bundle @1 :Text $Traits.doc("The target bundle. Never the connection's own from bundle.");   # a declared bundle, never the connection's `from`
-  port @2 :Text $Traits.doc("The name of a port on the target bundle whose expose is not 'none'.");     # a port NAME on `bundle`, whose expose is not "none"
+  bundle @1 :Text $Traits.doc("The target bundle. Never the connection's own from bundle. Empty when the target is a kubernetesService.");   # a declared bundle, never the connection's `from`
+  port @2 :Text $Traits.doc("The name of a port on the target bundle whose expose is not 'none'. Empty when the target is a kubernetesService.");     # a port NAME on `bundle`, whose expose is not "none"
+  # A Service in the cluster that is no bundle, such as one the operator runs
+  # by hand, named the way the cluster names it. Only a bundle placed
+  # kubernetes or knative in this env may dial one: a cluster DNS name is
+  # answered inside the cluster. Nothing cloister writes holds the edge, so
+  # its strength is "none" (ADR-0070 §3).
+  # Append-only ordinal per ADR-0004.
+  kubernetesService @3 :KubernetesServiceTarget = () $Traits.doc("A Kubernetes Service cloister does not place, in place of bundle and port. Only a bundle placed kubernetes or knative in this env may name one.");
+}
+
+# The cluster's own name for a Service: its name and namespace, which its DNS
+# name is made of, and the port number a caller dials. A number, not the
+# port's name: cloister does not read the Service, and an address states the
+# number (ADR-0069 §1, amendment of 2026-12-08).
+struct KubernetesServiceTarget $Traits.doc("A Service in the cluster that is no bundle: its name, its namespace and the port a caller dials.") {
+  # A DNS-1123 label: the widest name the API gives a Service. Without
+  # KEP-5311's relaxed validation it also starts with a letter (DNS-1035), and
+  # the Service exists already, so that is the cluster's to hold, not cloister's.
+  name @0 :Text $Traits.doc("The Service's name, a DNS-1123 label.");
+  namespace @1 :Text $Traits.doc("The Service's namespace: a DNS-1123 label. Not the namespace of a bundle placed kubernetes, which holds only that bundle's Service.");
+  port @2 :UInt16 $Traits.doc("The Service port a caller dials (its spec.ports[].port), 1-65535.");
 }
 
 enum Tier {

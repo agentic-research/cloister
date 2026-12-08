@@ -142,6 +142,82 @@ In the shipped `cluster.toml` bundles are `[[bundles]]` rows, so ports are
 `[[bundles.ports]]` inside one. The first slice declares only the `bundle`
 target kind; `cloudSql` / `cloudRun` arrive as appended fields.
 
+#### Amendment (2026-12-08): a target may be a Kubernetes Service cloister does not place
+
+A target was a bundle and its port. A workload in a cluster also dials
+Services that are no bundle: one another team runs, a collector, a database an
+operator applies by hand. `cluster.toml` could not say so, so `cluster k8s`
+could not tell such an address from a typo, and let both pass as a note
+([ADR-0070](0070-placements-and-channel-strength.md) §2, the amendment on note
+kinds). A target row may now name the Service instead:
+
+```toml
+[[connections]]
+from        = "orders"
+name        = "ledger"
+appProtocol = "art.http"
+[[connections.targets]]
+env = "local"
+[connections.targets.kubernetesService]
+name      = "ledger"
+namespace = "ops"
+port      = 8080
+```
+
+1. **A row names exactly one of `bundle` with `port`, and
+   `kubernetesService`.** The name and namespace are DNS labels, and the port
+   is a number from 1 to 65535: a Service another team runs has a number, and
+   no port row of cloister's names it. Kubernetes holds a Service's name to
+   the stricter DNS-1035 rule unless the cluster relaxes it to DNS-1123
+   (KEP-5311), and the Service here is one cloister reads and never writes, so
+   the parser takes the wider rule.
+2. **Only a bundle placed `kubernetes` or `knative` in that env may name
+   one.** The address is a cluster DNS name, which only a pod of that cluster
+   resolves. A Worker its host runs, and a bundle placed anywhere else, is
+   refused by name.
+3. **The namespace is not one cloister places a `kubernetes` bundle in.**
+   That namespace holds the bundle's one Service, and a second there would be
+   one the run does not know (ADR-0070 §2). The parser refuses it. A Knative
+   Service states its namespace in its manifest, which the parser does not
+   read, so `cluster k8s` refuses a target in a `knative` bundle's own
+   namespace.
+4. **The edge's strength is `none`.** Cloister writes a NetworkPolicy only in
+   a namespace it places a bundle in. Who else reaches the Service is up to
+   policies `cluster.toml` does not state, and a `minStrength` above
+   `none` fails the build (ADR-0070 §3).
+5. **What reads it.** `cluster lower` writes the variable as
+   `<scheme>://<name>.<namespace>.svc.cluster.local[:<port>]`, leaving out a
+   port the scheme implies. `cluster k8s` holds a manifest's addresses to it
+   (ADR-0070 §2, amendment of this date). `cluster graph` shows the edge with
+   the role `unplaced` and names the Service, and `--json` gives it as
+   `service`, with `to` empty. Compose lowers nothing for it: no bundle it
+   places may name one. `inspect` reads a value as the Service by its full
+   cluster DNS name only, ending `.svc` or `.svc.cluster.local`. A short
+   name may reach it through the pod's DNS search path, which a plan does not
+   state.
+
+Each of these follows prior art that names a Service the platform does not
+run by what the cluster already calls it. Cilium's egress rule `toServices`
+names one by `serviceName` and `namespace`
+([Cilium Layer 3 policies](https://docs.cilium.io/en/stable/security/policy/layer3/),
+[Cilium policy language](https://cilium.readthedocs.io/en/latest/security/policy/language/)).
+Istio's ServiceEntry adds a service its registry does not hold, with hosts,
+ports and `location: MESH_INTERNAL` for one inside the mesh
+([Istio Service Entry](https://istio.io/docs/reference/config/networking/service-entry/)).
+Radius declares a connection from a container by
+`[scheme]://[serviceName]:[port]`, and a resource it does not deploy is
+declared by hand with its host and port
+([Radius container schema](https://docs.radapp.io/reference/resource-schema/core-schema/container-schema/),
+[Radius portable resources](https://docs.radapp.io/guides/author-apps/portable-resources/howto-author-portable-resources)).
+As in Radius, the declaration sits on the connection, so the edge carries the
+name the caller reads.
+
+The kind smoke holds this on a real cluster (`dev/lowered-kind.sh`). The
+operator applies a Service in a namespace nothing of cloister's is in, and
+`caller` reaches it at the address `cluster lower` wrote. A pod with no
+declared connection reaches it too, as `cluster graph` says the edge is
+`none`.
+
 ### 2. Rules
 
 - **`expose` says who may reach a port, and nothing else.** Three values

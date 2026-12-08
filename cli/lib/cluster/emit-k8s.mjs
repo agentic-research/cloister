@@ -34,8 +34,10 @@
 // No env vars are emitted here. The manifest carries each address itself,
 // written by hand or by `cluster lower` (emit-workload.mjs), and the
 // addresses it carries are held to the declared connections
-// (checkAddresses). What that check could not hold is reported as notes, each
-// with a kind, and `--fail-on` refuses the kinds a caller names
+// (checkAddresses): to a bundle, or to a Service cloister does not place
+// (ADR-0069 §1, amendment of 2026-12-08). A cluster DNS name no connection
+// declares fails the build. What the check could not read is reported as
+// notes, each with a kind, and `--fail-on` refuses the kinds a caller names
 // (addressNotes).
 //
 // A `knative` placement is CHECKED here (ADR-0070 §2–3, issue #311). Its
@@ -57,6 +59,7 @@ import {
   bridgedTargets,
   isBridged,
   isExposed,
+  isServiceTarget,
   placementFor,
   joinable,
   KNATIVE_POD_LABEL,
@@ -64,6 +67,7 @@ import {
   placementManifests,
   portsFor,
   refuseCrossPlacement,
+  serviceLabel,
 } from "./connections.mjs";
 import { placedConnections } from "./hosts.mjs";
 
@@ -575,9 +579,15 @@ export function inspectKnative(bundle, files) {
  *   bundle's Service fails the build too. The namespace is the bundle's own,
  *   and its manifest, every file of it, holds at most one Service, so no
  *   object this run applies answers at that name.
- * - Any other cluster DNS name that resolves to no handled bundle is reported
- *   and not checked: it may be a typo, or a service cloister does not place.
- *   `--fail-on undeclared` refuses it (see `addressNotes`).
+ * - A name that resolves to a Service cloister does not place, which a
+ *   connection from the source declares (`kubernetesService`), names that
+ *   connection, and its port, when stated, must be the declared one. A short
+ *   name counts in host position, as it does for a bundle.
+ * - Any other cluster DNS name fails the build. It is in the cluster by its
+ *   form, and nothing declares it: a typo, or a Service the declaration
+ *   leaves out, and the message says what to declare (ADR-0070, amendment of
+ *   2026-12-08). A short name that matches nothing may be a public host, and
+ *   is not read as anything.
  * - A declared connection no value names is reported, not refused: the
  *   address may come from a ConfigMap or Secret no manifest read here holds
  *   (those references are returned in `unread`) or from a file.
@@ -591,8 +601,10 @@ export function inspectKnative(bundle, files) {
  * @param {Array<{name, service, namespace, files, ports, knative?}>} nodes
  *   `files` is the bundle's manifest, every file of it (`readFiles`)
  * @param {Array<{name, from, to, port}>} edges this env's handled connections
+ * @param {Array<{name, from, service: {name, namespace, port}}>} serviceEdges
+ *   this env's connections to a Service cloister does not place
  */
-function checkAddresses(nodes, edges, env) {
+function checkAddresses(nodes, edges, serviceEdges, env) {
   const references = [];
   const unread = [];
   const seen = new Set();
@@ -605,8 +617,8 @@ function checkAddresses(nodes, edges, env) {
   const resolve = (source, address) => {
     const named = clusterService(address.host);
     const wanted = named ?? (address.hostPosition ? shortName(source, address.host) : null);
-    if (!wanted) return { named: null, targets: [] };
-    return { named, targets: nodes.filter((n) => n.service === wanted.service && n.namespace === wanted.namespace) };
+    if (!wanted) return { named: null, wanted: null, targets: [] };
+    return { named, wanted, targets: nodes.filter((n) => n.service === wanted.service && n.namespace === wanted.namespace) };
   };
   // Each file is read by itself, so a message names the file a container is in.
   for (const { source, file } of nodes.flatMap((n) => n.files.map((f) => ({ source: n, file: f })))) {
@@ -614,7 +626,7 @@ function checkAddresses(nodes, edges, env) {
     for (const u of resolved.unread) unread.push({ bundle: source.name, ...u });
     for (const { container, where, value } of resolved.strings) {
       for (const address of addressesIn(value)) {
-        const { named, targets } = resolve(source, address);
+        const { named, wanted, targets } = resolve(source, address);
         const shown = `${address.host}${address.port === null ? "" : `:${address.port}`}`;
         const from = `${file.label}: container ${JSON.stringify(container)} ${where} names ${shown}`;
         if (targets.length > 1) {
@@ -624,8 +636,6 @@ function checkAddresses(nodes, edges, env) {
         if (target?.name === source.name) continue;
         const key = [source.name, container, where, shown].join("\u0000");
         if (!target) {
-          // A short name that matches nothing may be a public host, and is not
-          // read as anything. A cluster DNS name is in the cluster by its form.
           if (named) {
             const owner = nodes.find((n) => !n.knative && n.namespace === named.namespace);
             if (owner) {
@@ -636,7 +646,35 @@ function checkAddresses(nodes, edges, env) {
                   `Correct the name, or make what it names a bundle of its own`,
               );
             }
-            if (!seen.has(key)) references.push({ bundle: source.name, container, where, address: shown, to: null, connections: [] });
+          }
+          // A Service cloister does not place, which a connection from this
+          // source declares (ADR-0069 §1, amendment of 2026-12-08).
+          const declared = wanted === null ? [] : serviceEdges.filter(
+            (e) => e.from === source.name && e.service.name === wanted.service && e.service.namespace === wanted.namespace,
+          );
+          if (declared.length > 0) {
+            const reached = address.port === null ? declared : declared.filter((e) => e.service.port === address.port);
+            if (reached.length === 0) {
+              throw new Error(
+                `${from} (${serviceLabel(declared[0].service)}), but the declared ` +
+                  `${declared.map((e) => `connection "${e.name}" reaches port ${e.service.port}`).join(" and ")}`,
+              );
+            }
+            const service = { name: wanted.service, namespace: wanted.namespace };
+            if (!seen.has(key)) references.push({ bundle: source.name, container, where, address: shown, to: null, service, connections: reached.map((e) => e.name) });
+            seen.add(key);
+            continue;
+          }
+          // A cluster DNS name is in the cluster by its form, and nothing
+          // declares it. A short name that matches nothing may be a public
+          // host, and is not read as anything.
+          if (named) {
+            throw new Error(
+              `${from}, which is no bundle placed here, and cluster.toml declares no connection from "${source.name}" ` +
+                `to it for env "${env}". If it is a Service cloister does not place, declare one, with a target for env ` +
+                `"${env}" of kubernetesService = { name = "${named.service}", namespace = "${named.namespace}", ` +
+                `port = ${address.port ?? "<the port it dials>"} } (ADR-0069 §1, amendment of 2026-12-08)`,
+            );
           }
           seen.add(key);
           continue;
@@ -669,7 +707,10 @@ function checkAddresses(nodes, edges, env) {
     }
   }
   const named = new Set(references.flatMap((r) => r.connections.map((c) => `${r.bundle}\u0000${c}`)));
-  const unreferenced = edges.filter((e) => !named.has(`${e.from}\u0000${e.name}`)).map((e) => ({ name: e.name, from: e.from, to: e.to }));
+  const unreferenced = [
+    ...edges.filter((e) => !named.has(`${e.from}\u0000${e.name}`)).map((e) => ({ name: e.name, from: e.from, to: e.to })),
+    ...serviceEdges.filter((e) => !named.has(`${e.from}\u0000${e.name}`)).map((e) => ({ name: e.name, from: e.from, to: null, service: e.service })),
+  ];
   return { references, unreferenced, unread };
 }
 
@@ -824,6 +865,9 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   // same kind here. An edge into or out of another placement is legal in the
   // graph and refused by every emitter until something joins the two.
   const edges = [];
+  // Edges to a Service cloister does not place: nothing is written for them,
+  // and what the caller's containers dial is held to them (checkAddresses).
+  const serviceEdges = [];
   for (const c of connections) {
     const from = bundles.find((b) => b.name === c.from);
     const fromKind = placementFor(from, env);
@@ -835,6 +879,18 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
             `(declared: ${c.targets.map((t) => t.env).join(", ")})`,
         );
       }
+      continue;
+    }
+    if (isServiceTarget(target)) {
+      // The parser refuses this from any other placement; refused here too,
+      // by what it names, rather than as an edge into a bundle called "".
+      if (!HANDLED.includes(fromKind)) {
+        throw new Error(
+          `connection "${c.name}" (from "${c.from}") env "${env}" reaches ${serviceLabel(target.kubernetesService)}, which only ` +
+            `a bundle placed ${HANDLED.join(" or ")} may dial (ADR-0069 §1, amendment of 2026-12-08)`,
+        );
+      }
+      serviceEdges.push({ name: c.name, from: c.from, service: target.kubernetesService });
       continue;
     }
     const toKind = placementFor(bundles.find((b) => b.name === target.bundle), env);
@@ -869,6 +925,19 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
       connectionsOut: edges.filter((e) => e.from === b.name).map((e) => ({ name: e.name, to: e.to })),
     };
   });
+
+  // A knative bundle's Service is that bundle's: an edge to it is declared to
+  // the bundle, which is what holds its port and protocol. The parser refuses
+  // a kubernetes bundle's namespace; a knative one's is read from its manifest.
+  for (const e of serviceEdges) {
+    const owner = checked.find((k) => k.service === e.service.name && k.namespace === e.service.namespace);
+    if (owner) {
+      throw new Error(
+        `connection "${e.name}" (from "${e.from}") env "${env}" reaches ${serviceLabel(e.service)}, which is the Knative ` +
+          `Service of bundle "${owner.bundle}". Target bundle "${owner.bundle}" and its port`,
+      );
+    }
+  }
 
   const inspected = new Map();
   const bridgedInto = bridgedTargets(declared, all, env);
@@ -914,6 +983,7 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
   const { references, unreferenced, unread } = checkAddresses(
     [...placed.map((b) => node(b, inspected.get(b.name))), ...knative.map((b) => ({ ...node(b, checked.find((k) => k.bundle === b.name)), knative: true }))],
     edges,
+    serviceEdges,
     env,
   );
 
@@ -989,20 +1059,30 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
 }
 
 /**
- * The kinds of note `cluster k8s --fail-on` may name. They are `inspect`'s
- * words for the same two things. There is no `contradicted` here: what
- * contradicts a declaration (an undeclared edge between two placed bundles, a
- * port no connection reaches) fails the build without being asked.
+ * The kinds of note `cluster k8s --fail-on` may name: `unknown`, `inspect`'s
+ * word for the same thing. There is no `contradicted` here: what contradicts
+ * a declaration (an undeclared edge between two placed bundles, a port no
+ * connection reaches) fails the build without being asked.
  */
-export const ADDRESS_FAIL_ON = Object.freeze(["undeclared", "unknown"]);
+export const ADDRESS_FAIL_ON = Object.freeze(["unknown"]);
+
+/**
+ * Kinds `--fail-on` named once and no longer does, each with why. Named, it is
+ * refused with that reason rather than as a word the command never had.
+ */
+export const ADDRESS_FAIL_ON_RETIRED = Object.freeze({
+  undeclared:
+    "a cluster DNS name no connection declares fails the build without being asked, since a connection can name a " +
+    "Service cloister does not place (ADR-0070, amendment of 2026-12-08). Drop it from --fail-on",
+});
 
 /**
  * What the address check found (`checkAddresses`), one note each, in the
  * order `cluster k8s` prints them. A note's `kind` says what it is, and is
  * printed first:
  *
- *   evidenced   a value names a declared connection's target
- *   undeclared  a cluster DNS name that is no bundle placed here
+ *   evidenced   a value names a declared connection's target: a bundle, or a
+ *               Service cloister does not place
  *   unknown     what could not be read: a reference to a ConfigMap or Secret
  *               that resolved to nothing, or to definitions that differ, and
  *               a declared connection no value names
@@ -1013,8 +1093,9 @@ export const ADDRESS_FAIL_ON = Object.freeze(["undeclared", "unknown"]);
  *               file the placement row lists is read like any other value,
  *               and is not one of these
  *
- * `--fail-on` may name the two in `ADDRESS_FAIL_ON`. A value is never part
- * of a note: only the host and port that were recognised.
+ * `--fail-on` may name the kinds in `ADDRESS_FAIL_ON`. A value is never part
+ * of a note: only the host and port that were recognised. A cluster DNS name
+ * nothing declares is no note: it fails the build (`checkAddresses`).
  *
  * @param {object} found
  * @param {Array} found.references
@@ -1023,16 +1104,12 @@ export const ADDRESS_FAIL_ON = Object.freeze(["undeclared", "unknown"]);
  *   (`{secret, key}`) where it declares another one for the variable
  * @param {Array} found.unreferenced each with `declaredIn` where cluster.toml
  *   says a secret holds the connection's address
- * @returns {Array<{kind: "evidenced" | "undeclared" | "unknown" | "declared", text: string, more?: string}>}
+ * @returns {Array<{kind: "evidenced" | "unknown" | "declared", text: string, more?: string}>}
  */
 export function addressNotes({ references, unread, unreferenced }) {
   const notes = [];
   for (const r of references) {
     const from = `"${r.bundle}" container ${JSON.stringify(r.container)} ${r.where} names ${r.address}`;
-    if (r.to === null) {
-      notes.push({ kind: "undeclared", text: `${from}, which is no bundle placed here; not checked` });
-      continue;
-    }
     notes.push({
       kind: "evidenced",
       text: `${from}: ${r.connections.map((c) => `connection "${c}"`).join(", ")}`,
@@ -1058,7 +1135,7 @@ export function addressNotes({ references, unread, unreferenced }) {
     });
   }
   for (const c of unreferenced) {
-    const edge = `connection "${c.name}" from "${c.from}" to "${c.to}"`;
+    const edge = `connection "${c.name}" from "${c.from}" to ${c.service ? `${serviceLabel(c.service)}, port ${c.service.port}` : `"${c.to}"`}`;
     notes.push({
       kind: "unknown",
       text: c.declaredIn

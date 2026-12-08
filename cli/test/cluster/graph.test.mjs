@@ -14,7 +14,7 @@ import { parse as parseYaml } from "yaml";
 
 import { main as clusterMain } from "../../commands/cluster.mjs";
 import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
-import { URL_SCHEMES } from "../../lib/cluster/connections.mjs";
+import { URL_SCHEMES, toLabel } from "../../lib/cluster/connections.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import { hostStartProblem } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
@@ -352,10 +352,16 @@ test("a connection to a socket is not held when someone else is in the directory
 
 test("a connection's strength is what its two placements deliver, with the mechanism named", async () => {
   const kind = clusterGraph(await cluster("test/e2e/lowered-kind/cluster.toml"), "local");
-  assert.deepEqual(kind.edges.map((e) => [e.from, e.to, e.strength]), [
+  // The last edge's far end is a Service cloister does not place: no
+  // placement delivers anything there, so it is "none", and says why
+  // (ADR-0069 §1 and ADR-0070 §3, amendments of 2026-12-08).
+  assert.deepEqual(kind.edges.map((e) => [e.from, toLabel(e), e.strength]), [
     ["caller", "server", "policy"], ["probe", "server", "policy"], ["reader", "server", "policy"], ["vm", "published", "none"],
+    ["caller", 'Service "ledger" in namespace "ops", port 8080', "none"],
   ]);
   for (const e of kind.edges) assert.match(e.why, /NetworkPolicy/);
+  const ledger = kind.edges.find((e) => e.service.name === "ledger");
+  assert.equal(ledger.why, 'Service "ledger" in namespace "ops" is no bundle, so cloister writes no NetworkPolicy in its namespace, and who else may reach it is up to policies cluster.toml does not state');
   // A microvm bundle's dial arrives through a node port: the policy that
   // admits it cannot name a source (ADR-0070 §3, amendment of 2026-12-08).
   const bridged = kind.edges.find((e) => e.from === "vm");
@@ -475,5 +481,10 @@ test("`cloister cluster graph` prints the graph, and --json prints it as data", 
   assert.match(lines.join("\n"), /caller → server {3}\[policy\] {3}connection "server"\n {2}role: {4}peer, both ends in one tier\n/);
   lines.length = 0;
   assert.equal(await clusterMain(["graph", "--dir", resolve(ROOT, "test/e2e/lowered-kind"), "--json"], deps), 0);
-  assert.deepEqual(JSON.parse(lines.join("\n")).edges.map((e) => e.role), ["peer", "peer", "peer", "peer"]);
+  const edges = JSON.parse(lines.join("\n")).edges;
+  assert.deepEqual(edges.map((e) => e.role), ["peer", "peer", "peer", "peer", "unplaced"]);
+  // An edge to a Service names it as data, and a bundle edge names none.
+  assert.deepEqual(edges.map((e) => [e.to, e.service]).slice(-2), [
+    ["published", { name: "", namespace: "", port: 0 }], ["", { name: "ledger", namespace: "ops", port: 8080 }],
+  ]);
 });

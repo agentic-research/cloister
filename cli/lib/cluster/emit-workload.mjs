@@ -14,6 +14,8 @@
 //
 //   kubernetes   <scheme>://<bundle>.<bundle>.svc.cluster.local:<port>
 //   knative      <scheme>://<bundle>.<bundle>.svc.cluster.local   (port 80)
+//   a Service cloister does not place (ADR-0069 §1, amendment of 2026-12-08)
+//                <scheme>://<name>.<namespace>.svc.cluster.local:<port>
 //
 // One namespace per bundle, named after it. `cluster k8s` reads the same form
 // back and holds it to the connection. The port is the one DIALLED in the
@@ -29,7 +31,7 @@
 
 import { stringify as stringifyYaml } from "yaml";
 
-import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, joinable, placementFor, portsFor, secretIn, startOf } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, placementFor, portsFor, secretIn, serviceHost, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
@@ -50,13 +52,18 @@ const IMPLIED = Object.freeze({ http: 80 });
 
 /**
  * The address of connection `c` in `env`, from a bundle placed `fromKind`.
- * The target must be on the same cluster network (kubernetes or knative): an
- * address into any other placement is not one an emitter here can write.
- * Throws by name.
+ * The target must be on the same cluster network: a bundle placed kubernetes
+ * or knative, or a Service cloister does not place, which the parser lets
+ * only such a bundle name. An address into any other placement is not one an
+ * emitter here can write. Throws by name.
  */
 function clusterAddress(c, env, byName, fromKind, where) {
   const target = c.targets.find((t) => t.env === env);
   if (!target) throw new Error(`${where}: connection "${c.name}" has no target for env "${env}"`);
+  if (isServiceTarget(target)) {
+    const s = target.kubernetesService;
+    return urlOf(c, where, serviceHost(s), s.port);
+  }
   const bundle = byName.get(target.bundle);
   const kind = placementFor(bundle, env);
   // kubernetes and knative share a cluster network and one address form.
@@ -67,6 +74,11 @@ function clusterAddress(c, env, byName, fromKind, where) {
     );
   }
   const port = portsFor(bundle, env).find((p) => p.name === target.port);
+  return urlOf(c, where, serviceHost({ name: target.bundle, namespace: target.bundle }), port.port);
+}
+
+/** `<scheme>://<host>[:<port>]` for connection `c`, with the port left out where the scheme implies it. */
+function urlOf(c, where, host, port) {
   const scheme = SCHEMES[c.appProtocol];
   if (!scheme) {
     throw new Error(
@@ -74,8 +86,7 @@ function clusterAddress(c, env, byName, fromKind, where) {
         `Set the variable with a literal value for this placement`,
     );
   }
-  const host = `${target.bundle}.${target.bundle}.svc.cluster.local`;
-  return IMPLIED[scheme] === port.port ? `${scheme}://${host}` : `${scheme}://${host}:${port.port}`;
+  return IMPLIED[scheme] === port ? `${scheme}://${host}` : `${scheme}://${host}:${port}`;
 }
 
 /**

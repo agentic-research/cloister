@@ -22,12 +22,16 @@ export class FailOnError extends Error {}
  *
  * @param {string} text the flag's value
  * @param {readonly string[]} kinds the kinds the command has
+ * @param {Readonly<Record<string, string>>} [retired] kinds the command had
+ *   and no longer has, each with why. One of these is refused with its
+ *   reason, so a caller that names it learns what changed.
  * @returns {string[]} each named kind once, in the order given
  */
-export function parseFailOn(text, kinds) {
+export function parseFailOn(text, kinds, retired = {}) {
   const named = text.split(",").map((k) => k.trim()).filter(Boolean);
   if (named.length === 0) throw new FailOnError(`--fail-on needs one or more of ${kinds.join(", ")}`);
   for (const kind of named) {
+    if (Object.hasOwn(retired, kind)) throw new FailOnError(`--fail-on "${kind}" is retired: ${retired[kind]}`);
     if (!kinds.includes(kind)) throw new FailOnError(`--fail-on "${kind}" is not one of ${kinds.join(", ")}`);
   }
   return [...new Set(named)];

@@ -19,7 +19,7 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { ADDRESS_FAIL_ON, addressNotes, bridgedEdges, emitK8s, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { ADDRESS_FAIL_ON, ADDRESS_FAIL_ON_RETIRED, addressNotes, bridgedEdges, emitK8s, inspectManifest, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, nodeNetworking, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, meetStrength, strengthOf, strengthsIn } from "../../lib/cluster/connections.mjs";
@@ -753,6 +753,22 @@ env = "local"
 bundle = "reconciler"
 port = "http"
 `;
+// A connection to a Service cloister does not place (ADR-0069 §1, amendment of
+// 2026-12-08), from workqueue unless another bundle is named.
+const serviceConnection = (name, { service = "prometheus", namespace = "monitoring", port = 9090, from = "workqueue" } = {}) => `
+[[connections]]
+from = "${from}"
+name = "${name}"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "local"
+
+[connections.targets.kubernetesService]
+name = "${service}"
+namespace = "${namespace}"
+port = ${port}
+`;
 const knToml = ({ minStrength = "none", reconciler = {}, workqueue = {}, appProtocol = "art.http" } = {}) =>
   KN_HEAD + knBundle("workqueue", workqueue) + knBundle("reconciler", { appProtocol, ...reconciler }) + knConnection(minStrength, appProtocol);
 const ksvc = (name, { portName, containerPort = 8080, namespace = "platform", ports, env = [], visibility = "cluster-local" } = {}) => {
@@ -978,6 +994,9 @@ test("cluster k8s on a knative-only cluster writes each bundle's directory and s
 
 const withEnv = (...env) => ({ ...KN_MANIFESTS, "workqueue.yaml": ksvc("workqueue", { env }) });
 const lit = (v) => `value: ${JSON.stringify(v)}`;
+const NAMED = ["RECONCILER_URL", lit("http://reconciler.platform.svc")];
+const METRICS = ["METRICS", lit("http://prometheus.monitoring.svc:9090")];
+const UNREAD = ["TOKEN", "valueFrom:\n                secretKeyRef:\n                  name: vault\n                  key: token"];
 
 test("addressesIn finds a host in a URL, a bare host:port and a DSN, and never a password", () => {
   const hosts = (v) => addressesIn(v).filter((a) => a.hostPosition).map((a) => `${a.host}${a.port === null ? "" : `:${a.port}`}`);
@@ -1351,21 +1370,67 @@ test("an https address to a kubernetes bundle is still held to its declared port
   await assert.rejects(emit(DEMO_TOML, { ...MANIFESTS, "orders.yaml": after }), /names dolt\.dolt\.svc:443 \(bundle "dolt"\), but the declared connection/);
 });
 
-test("a cluster name that is no placed bundle is reported and not refused; a secret reference is not read", async () => {
-  const { references, unreferenced } = await lowerKn(knToml(), withEnv(
-    ["RECONCILER_URL", lit("http://reconcilr.platform.svc")],
+// A cluster DNS name is in the cluster by its form. One that is no bundle
+// placed here is a Service cloister does not place, or a typo, and only a
+// declaration tells the two apart (ADR-0070, amendment of 2026-12-08).
+test("a cluster name that is no placed bundle fails the build, and the refusal says what to declare", async () => {
+  await assert.rejects(
+    lowerKn(knToml(), withEnv(["METRICS", lit("http://prometheus.monitoring.svc:9090")])),
+    /bundle "workqueue" manifest workqueue\.yaml: container "app" env METRICS names prometheus\.monitoring\.svc:9090, which is no bundle placed here, and cluster\.toml declares no connection from "workqueue" to it for env "local"\. If it is a Service cloister does not place, declare one, with a target for env "local" of kubernetesService = \{ name = "prometheus", namespace = "monitoring", port = 9090 \} \(ADR-0069 §1, amendment of 2026-12-08\)$/,
+  );
+  // A misspelt bundle is one too, at the port its scheme implies.
+  await assert.rejects(
+    lowerKn(knToml(), withEnv(["RECONCILER_URL", lit("http://reconcilr.platform.svc")])),
+    /env RECONCILER_URL names reconcilr\.platform\.svc:80, which is no bundle placed here[^]*kubernetesService = \{ name = "reconcilr", namespace = "platform", port = 80 \}/,
+  );
+  // A name with no port says the port is the operator's to write.
+  await assert.rejects(
+    lowerKn(knToml(), withEnv(["CACHE", lit("cache.platform.svc.cluster.local")])),
+    /kubernetesService = \{ name = "cache", namespace = "platform", port = <the port it dials> \}/,
+  );
+});
+
+test("a cluster name a connection declares as a Service cloister does not place is that connection; a secret reference is not read", async () => {
+  const { references, unreferenced } = await lowerKn(knToml() + serviceConnection("metrics"), withEnv(
+    ["RECONCILER_URL", lit("http://reconciler.platform.svc")],
     ["METRICS", lit("http://prometheus.monitoring.svc:9090")],
     ["FROM_SECRET", "valueFrom:\n                secretKeyRef:\n                  name: urls\n                  key: datastore"],
     ["PUBLIC", lit("https://example.com/api")],
     ["SELF", lit("http://workqueue.platform.svc")],
     ["NAME", lit("reconciler")],
   ));
-  assert.deepEqual(references, [
-    { bundle: "workqueue", container: "app", where: "env RECONCILER_URL", address: "reconcilr.platform.svc:80", to: null, connections: [] },
-    { bundle: "workqueue", container: "app", where: "env METRICS", address: "prometheus.monitoring.svc:9090", to: null, connections: [] },
+  assert.deepEqual(references.map((r) => [r.where, r.address, r.to, r.service ?? null, r.connections]), [
+    ["env RECONCILER_URL", "reconciler.platform.svc:80", "reconciler", null, ["reconcile"]],
+    ["env METRICS", "prometheus.monitoring.svc:9090", null, { name: "prometheus", namespace: "monitoring" }, ["metrics"]],
   ]);
-  // The typo means nothing named the declared target: both facts are reported.
-  assert.deepEqual(unreferenced, [{ name: "reconcile", from: "workqueue", to: "reconciler" }]);
+  assert.deepEqual(unreferenced, []);
+  // A name with no port reaches the Service at the port the connection declares.
+  const bare = await lowerKn(knToml() + serviceConnection("metrics"), withEnv(NAMED, ["METRICS", lit("prometheus.monitoring.svc.cluster.local")]));
+  assert.deepEqual(bare.references.map((r) => r.connections), [["reconcile"], ["metrics"]]);
+  // So does a short name in host position, in the source's own namespace.
+  const short = await lowerKn(knToml() + serviceConnection("cache", { service: "cache", namespace: "platform", port: 6379 }), withEnv(NAMED, ["CACHE", lit("redis://cache:6379")]));
+  assert.deepEqual(short.references.map((r) => [r.address, r.connections]), [["reconciler.platform.svc:80", ["reconcile"]], ["cache:6379", ["cache"]]]);
+});
+
+test("an address to a declared Service at a port the connection does not reach fails the build", async () => {
+  await assert.rejects(
+    lowerKn(knToml() + serviceConnection("metrics"), withEnv(NAMED, ["METRICS", lit("http://prometheus.monitoring.svc:9091")])),
+    /container "app" env METRICS names prometheus\.monitoring\.svc:9091 \(Service "prometheus" in namespace "monitoring"\), but the declared connection "metrics" reaches port 9090$/,
+  );
+  // Another source declares nothing to it, so the same name from there is undeclared.
+  await assert.rejects(
+    lowerKn(knToml() + serviceConnection("metrics", { from: "reconciler" }), withEnv(NAMED, ["METRICS", lit("http://prometheus.monitoring.svc:9090")])),
+    /env METRICS names prometheus\.monitoring\.svc:9090, which is no bundle placed here, and cluster\.toml declares no connection from "workqueue" to it/,
+  );
+});
+
+// A Knative bundle's Service is that bundle's: what holds its port and
+// protocol is the bundle, so an edge to it names the bundle.
+test("a connection to the Service a Knative bundle places is refused: target the bundle", async () => {
+  await assert.rejects(
+    lowerKn(knToml() + serviceConnection("direct", { service: "reconciler", namespace: "platform", port: 80 }), withEnv(NAMED)),
+    /connection "direct" \(from "workqueue"\) env "local" reaches Service "reconciler" in namespace "platform", which is the Knative Service of bundle "reconciler"\. Target bundle "reconciler" and its port/,
+  );
 });
 
 // ── a kubernetes bundle's namespace is its own ────────────────────────────
@@ -1436,12 +1501,12 @@ test("no other bundle's manifest puts an object in a kubernetes bundle's namespa
   }
 });
 
-// ── --fail-on: refuse what the check could not hold ──────────────────────
+// ── --fail-on: refuse what the check could not read ───────────────────────
 //
-// A cluster DNS name that is no bundle placed here may be a service cloister
-// does not place, and a connection cannot target one yet. So it is a note by
-// default, and so is what could not be read. A caller that will not accept
-// them names the kinds, in `inspect`'s words, and gets its exit code.
+// A cluster DNS name that is no bundle placed here fails the build unless a
+// connection declares the Service it names (above). What could not be read is
+// a note by default. A caller that will not accept those names the kind, in
+// `inspect`'s words, and gets its exit code.
 
 async function k8sRun(manifests, flags = [], toml = knToml()) {
   const root = mkdtempSync(join(tmpdir(), "cloister-kn-"));
@@ -1457,52 +1522,57 @@ async function k8sRun(manifests, flags = [], toml = knToml()) {
   }
 }
 
-const NAMED = ["RECONCILER_URL", lit("http://reconciler.platform.svc")];
-const METRICS = ["METRICS", lit("http://prometheus.monitoring.svc:9090")];
-const UNREAD = ["TOKEN", "valueFrom:\n                secretKeyRef:\n                  name: vault\n                  key: token"];
-
-test("the kinds --fail-on may name here are two of inspect's, and no other word", () => {
-  assert.deepEqual([...ADDRESS_FAIL_ON], ["undeclared", "unknown"]);
+test("the kind --fail-on may name here is one of inspect's, and the retired one is no longer a kind", () => {
+  assert.deepEqual([...ADDRESS_FAIL_ON], ["unknown"]);
   assert.ok(ADDRESS_FAIL_ON.every((kind) => FAIL_ON_KINDS.includes(kind)));
+  assert.deepEqual(Object.keys(ADDRESS_FAIL_ON_RETIRED), ["undeclared"]);
+  assert.ok(Object.keys(ADDRESS_FAIL_ON_RETIRED).every((kind) => !ADDRESS_FAIL_ON.includes(kind)));
   assert.equal(EXIT_FINDINGS, 3);
 });
 
-test("--fail-on undeclared refuses a cluster name that is no bundle placed here, and writes nothing", async () => {
-  const lenient = await k8sRun(withEnv(NAMED, METRICS));
-  assert.deepEqual([lenient.code, lenient.wrote, lenient.err], [0, true, []]);
-  const strict = await k8sRun(withEnv(NAMED, METRICS), ["--fail-on", "undeclared"]);
-  assert.deepEqual([strict.code, strict.wrote, strict.out], [EXIT_FINDINGS, false, []]);
-  const note = 'cloister cluster k8s: undeclared: "workqueue" container "app" env METRICS names prometheus.monitoring.svc:9090, which is no bundle placed here; not checked';
-  assert.deepEqual(strict.err, [note, "cloister cluster k8s: 1 undeclared (--fail-on undeclared); nothing was written"]);
-  // The run that was not refused printed the same line, kind first: that word is what --fail-on takes.
-  assert.deepEqual(lenient.out.filter((l) => l.includes("prometheus")), [note]);
-  // It asked about one kind. What is unknown is still only a note.
-  const other = await k8sRun(withEnv(NAMED, UNREAD), ["--fail-on", "undeclared"]);
+test("a cluster name nothing declares is refused without --fail-on, and nothing is written", async () => {
+  const run = await k8sRun(withEnv(NAMED, METRICS));
+  assert.deepEqual([run.code, run.wrote, run.out], [1, false, []]);
+  assert.equal(run.err.length, 1, run.err.join("\n"));
+  assert.match(run.err[0], /^cloister cluster k8s: bundle "workqueue" manifest workqueue\.yaml: container "app" env METRICS names prometheus\.monitoring\.svc:9090, which is no bundle placed here/);
+  // Declared, it is evidenced, and printed as that.
+  const declared = await k8sRun(withEnv(NAMED, METRICS), [], knToml() + serviceConnection("metrics"));
+  assert.deepEqual([declared.code, declared.wrote, declared.err], [0, true, []]);
+  assert.deepEqual(declared.out.filter((l) => l.includes("prometheus")), ['cloister cluster k8s: evidenced: "workqueue" container "app" env METRICS names prometheus.monitoring.svc:9090: connection "metrics"']);
+  // What is unknown is still only a note.
+  const other = await k8sRun(withEnv(NAMED, UNREAD));
   assert.deepEqual([other.code, other.wrote], [0, true]);
   assert.ok(other.out.includes('cloister cluster k8s: unknown: "workqueue" container "app" env TOKEN comes from key "token" of Secret "vault", which no manifest read here defines in namespace "platform"; not read'), other.out.join("\n"));
 });
 
 test("--fail-on unknown refuses a reference that resolved to nothing, and a declared connection no value names", async () => {
-  const strict = await k8sRun(withEnv(UNREAD, METRICS), ["--fail-on", "unknown"]);
+  const toml = knToml() + serviceConnection("metrics");
+  const strict = await k8sRun(withEnv(UNREAD, METRICS), ["--fail-on", "unknown"], toml);
   assert.deepEqual([strict.code, strict.wrote], [EXIT_FINDINGS, false]);
   assert.deepEqual(strict.err, [
     'cloister cluster k8s: unknown: "workqueue" container "app" env TOKEN comes from key "token" of Secret "vault", which no manifest read here defines in namespace "platform"; not read',
     'cloister cluster k8s: unknown: connection "reconcile" from "workqueue" to "reconciler": no env, args or command value names it',
     "cloister cluster k8s: 2 unknown (--fail-on unknown); nothing was written",
   ]);
-  const both = await k8sRun(withEnv(UNREAD, METRICS), ["--fail-on", "unknown,undeclared"]);
-  assert.equal(both.code, EXIT_FINDINGS);
-  assert.equal(both.err.at(-1), "cloister cluster k8s: 2 unknown, 1 undeclared (--fail-on unknown,undeclared); nothing was written");
-  // Nothing to refuse: every connection is named, and every name is a bundle.
-  const clean = await k8sRun(withEnv(NAMED), ["--fail-on", "undeclared,unknown"]);
+  // A connection to a Service cloister does not place that no value names is one as well.
+  const unnamed = await k8sRun(withEnv(NAMED), ["--fail-on", "unknown"], toml);
+  assert.deepEqual([unnamed.code, unnamed.wrote], [EXIT_FINDINGS, false]);
+  assert.deepEqual(unnamed.err, [
+    'cloister cluster k8s: unknown: connection "metrics" from "workqueue" to Service "prometheus" in namespace "monitoring", port 9090: no env, args or command value names it',
+    "cloister cluster k8s: 1 unknown (--fail-on unknown); nothing was written",
+  ]);
+  // Nothing to refuse: every connection is named, and every name is declared.
+  const clean = await k8sRun(withEnv(NAMED, METRICS), ["--fail-on", "unknown"], toml);
   assert.deepEqual([clean.code, clean.wrote, clean.err], [0, true, []]);
 });
 
 test("--fail-on is refused by name when it names no kind this command has", async () => {
   for (const [value, message] of [
-    ["contradicted", 'cloister cluster k8s: --fail-on "contradicted" is not one of undeclared, unknown'],
-    ["undeclared,evidenced", 'cloister cluster k8s: --fail-on "evidenced" is not one of undeclared, unknown'],
-    [",", "cloister cluster k8s: --fail-on needs one or more of undeclared, unknown"],
+    ["contradicted", 'cloister cluster k8s: --fail-on "contradicted" is not one of unknown'],
+    ["unknown,evidenced", 'cloister cluster k8s: --fail-on "evidenced" is not one of unknown'],
+    [",", "cloister cluster k8s: --fail-on needs one or more of unknown"],
+    // Retired, it is refused with why, and not as a word the command never had.
+    ["unknown,undeclared", `cloister cluster k8s: --fail-on "undeclared" is retired: ${ADDRESS_FAIL_ON_RETIRED.undeclared}`],
   ]) {
     const run = await k8sRun(withEnv(NAMED), ["--fail-on", value]);
     assert.deepEqual([run.code, run.wrote, run.err], [2, false, [message]], value);
@@ -1510,7 +1580,7 @@ test("--fail-on is refused by name when it names no kind this command has", asyn
 });
 
 test("what the build already refuses is still exit 1 under --fail-on: it is not a note", async () => {
-  const run = await k8sRun(withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc:8080")]), ["--fail-on", "undeclared,unknown"]);
+  const run = await k8sRun(withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc:8080")]), ["--fail-on", "unknown"]);
   assert.equal(run.code, 1);
   assert.match(run.err.join("\n"), /names reconciler\.platform\.svc:8080 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/);
 });
@@ -1544,7 +1614,7 @@ test("the kubernetes demo: its args name the database, which is the declared con
 test("cluster k8s prints what the manifests' addresses say", async () => {
   const root = mkdtempSync(join(tmpdir(), "cloister-kn-"));
   try {
-    writeFileSync(join(root, "cluster.toml"), knToml());
+    writeFileSync(join(root, "cluster.toml"), knToml() + serviceConnection("metrics"));
     const manifests = withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc")], ["METRICS", lit("http://prometheus.monitoring.svc:9090")]);
     for (const [name, text] of Object.entries(manifests)) writeFileSync(join(root, name), text);
     const lines = [];
@@ -1553,7 +1623,7 @@ test("cluster k8s prints what the manifests' addresses say", async () => {
     // After the files written, the apply lines and the two "checked" lines with their connection.
     assert.deepEqual(lines.filter((l) => / names /.test(l)), [
       'cloister cluster k8s: evidenced: "workqueue" container "app" env RECONCILER_URL names reconciler.platform.svc:80: connection "reconcile"',
-      'cloister cluster k8s: undeclared: "workqueue" container "app" env METRICS names prometheus.monitoring.svc:9090, which is no bundle placed here; not checked',
+      'cloister cluster k8s: evidenced: "workqueue" container "app" env METRICS names prometheus.monitoring.svc:9090: connection "metrics"',
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });

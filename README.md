@@ -105,8 +105,30 @@ with a default-deny `NetworkPolicy` and one policy per declared connection.
 It also reads the addresses each container is started with: environment
 (through `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An
 address that names another service with no declared connection fails the
-build. So does a cluster address in a service's own namespace that is not
-that service.
+build. So do a cluster address no connection declares and a cluster
+address in a service's own namespace that is not that service.
+
+A Service cloister does not place, such as one another team runs, is
+declared as a connection's target by its name, namespace and port:
+
+```toml
+[[connections]]
+from = "orders"
+name = "ledger"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "local"
+
+[connections.targets.kubernetesService]
+name = "ledger"
+namespace = "ops"
+port = 8080
+```
+
+Cloister writes no policy in that namespace, so `cluster graph` says the
+edge's strength is `none`: who else may reach that Service is up to policies
+cluster.toml does not state.
 
 A service's manifest may be several files. A ConfigMap or Secret kept in a
 file of its own is read when the placement row lists the file:
@@ -124,13 +146,12 @@ that keeps the order to apply them in: a file that declares a Namespace, then
 the listed files as written, then `manifest`. A value is never printed, only
 the host and port recognised in it.
 
-What the check could not hold is printed as a note that starts with its
-kind, and the run still exits 0. `undeclared` is a cluster address that is no
-service placed here. `unknown` is a ConfigMap or Secret no file read defines,
-or a connection no value names. To refuse them in CI:
+What the check could not read is printed as a note that starts with its
+kind, and the run still exits 0. `unknown` is a ConfigMap or Secret no file
+read defines, or a connection no value names. To refuse them in CI:
 
 ```sh
-cloister cluster k8s --env local --out ./out --fail-on undeclared,unknown
+cloister cluster k8s --env local --out ./out --fail-on unknown
 ```
 
 It prints each one, exits 3 and writes nothing.

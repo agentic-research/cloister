@@ -188,6 +188,7 @@ import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { resolveTenancy } from "../cli/lib/cluster/emit-compose.mjs";
 import { ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, hostNameIn, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
+import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
@@ -985,7 +986,10 @@ function connectionBindings(cluster, violations) {
         );
         continue;
       }
-      out.push({ from: b.name, binding: row.name, connection: c.name, to: [...new Set((c.targets ?? []).map((t) => t.bundle))] });
+      // A Service cloister does not place is no bundle: it hosts no Worker
+      // and no tenant, so it is not one of the bundles a binding reaches.
+      const to = (c.targets ?? []).filter((t) => !isServiceTarget(t)).map((t) => t.bundle);
+      out.push({ from: b.name, binding: row.name, connection: c.name, to: [...new Set(to)] });
     }
   }
   return out;

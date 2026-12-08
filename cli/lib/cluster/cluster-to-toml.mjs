@@ -193,9 +193,26 @@ function canonicalizeConnection(conn) {
   const { targets, ...scalars } = conn ?? {};
   const body = pruneEmptyScalars(scalars);
   if (Array.isArray(targets) && targets.length > 0) {
-    body.targets = targets.map(pruneEmptyScalars);
+    body.targets = targets.map(canonicalizeTarget);
   }
   return body;
+}
+
+/**
+ * A target row, its empty scalars dropped. A table in it (the Service a
+ * target names in place of a bundle, ADR-0069 §1) is held to the same rule
+ * field by field, and is not written when none of its fields is, as a
+ * bundle's limits are. One rule, not a list of tables.
+ */
+function canonicalizeTarget(target) {
+  const row = pruneEmptyScalars(target);
+  for (const [key, value] of Object.entries(row)) {
+    if (value === null || typeof value !== "object" || Array.isArray(value)) continue;
+    const table = pruneEmptyScalars(value);
+    if (Object.keys(table).length === 0) delete row[key];
+    else row[key] = table;
+  }
+  return row;
 }
 
 /**

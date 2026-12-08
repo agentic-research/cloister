@@ -2,11 +2,13 @@
 # that is lowered, applied to a real kind cluster, and then exercised.
 #
 # Hand-written on purpose. Lowering reads only cluster.toml: no plan, and no
-# rendered workload. The two YAML files beside it are the operator's own, for
-# `reader`: what a lowered manifest refers to and never holds. Its placement
-# row lists them. Every image is one public test image from the Kubernetes
-# project that can serve HTTP, open a TCP connection, or do nothing, depending
-# on its arguments.
+# rendered workload. Two of the YAML files beside it are the operator's own,
+# for `reader`: what a lowered manifest refers to and never holds. Its
+# placement row lists them. The third, ledger.yaml, is a Service cloister
+# does not place: no row lists it, and the smoke applies it as its owner
+# would. Every image is one public test image from the Kubernetes project
+# that can serve HTTP, open a TCP connection, or do nothing, depending on its
+# arguments.
 #
 #   caller   ──▶ server     declared: must work
 #   probe    ──▶ server     declared: a Job that must run to completion
@@ -16,6 +18,10 @@
 #                           at the node port published's Service publishes
 #   stranger ──▶ published  NOT declared, and admitted: a bridged edge reaches
 #                           published, so every edge into it is "none"
+#   caller   ──▶ ledger     declared: a Service cloister does not place, at its
+#                           cluster DNS name (ADR-0069 §1, amendment of 2026-12-08)
+#   stranger ──▶ ledger     NOT declared, and admitted: cloister writes no policy
+#                           in its namespace, so the edge is "none"
 
 [metadata]
 name = "lowered-kind"
@@ -58,6 +64,12 @@ args = ["pause"]
 [[bundles.external.env]]
 name = "SERVER_URL"
 connection = "server"
+
+# The same for a Service cloister does not place: lowering writes its cluster
+# DNS name and the port the connection declares.
+[[bundles.external.env]]
+name = "LEDGER_URL"
+connection = "ledger"
 
 [[bundles.placements]]
 env = "local"
@@ -216,3 +228,19 @@ appProtocol = "art.http"
 env = "local"
 bundle = "published"
 port = "http"
+
+# A Service cloister does not place: ledger.yaml is the operator's. No
+# minStrength: cloister writes no NetworkPolicy in "ops", so the edge is
+# "none" (ADR-0070 §3), and asking for more fails the build.
+[[connections]]
+from = "caller"
+name = "ledger"
+appProtocol = "art.http"
+
+[[connections.targets]]
+env = "local"
+
+[connections.targets.kubernetesService]
+name = "ledger"
+namespace = "ops"
+port = 8080

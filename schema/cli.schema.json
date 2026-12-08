@@ -5,18 +5,29 @@
   "$defs": {
     "Strength": { "type": "string", "description": "What stops a bundle that is not the declared caller from reaching the target (ADR-0070 §3).", "enum": ["none", "policy", "capability"] },
     "EdgeDeclaration": { "type": "string", "description": "How cluster.toml declares the edge.", "enum": ["connection", "wire"] },
-    "EdgeRole": { "type": "string", "description": "What the edge is, from the tiers of its two ends (ADR-0075 §9, §10).", "enum": ["wire", "peer", "upward"] },
+    "EdgeRole": { "type": "string", "description": "What the edge is, from the tiers of its two ends (ADR-0075 §9, §10).", "enum": ["wire", "peer", "upward", "unplaced"] },
     "FindingKind": { "type": "string", "description": "What the inputs say about something declared (an edge, or a field of what a workload runs), or something cluster.toml does not declare.", "enum": ["evidenced", "unknown", "undeclared", "contradicted"] },
     "DialBasis": { "type": "string", "description": "How an address was found.", "enum": ["address", "configuration"] },
     "ValueField": { "type": "string", "description": "A field of what a workload runs, held to its bundle.", "enum": ["workload", "placement", "runs", "container", "image", "command", "env", "port", "limit"] },
     "BindingSource": { "type": "string", "description": "Where a Worker's bindings were read.", "enum": ["terraform", "wrangler", "both"] },
     "StorageKind": { "type": "string", "enum": ["kv", "d1", "r2"] },
+    "ServiceRef": {
+      "type": "object",
+      "description": "A Kubernetes Service cloister does not place, as a connection's target names it. Empty when the target is a bundle.",
+      "properties": {
+        "name": { "type": "string", "description": "The Service's name." },
+        "namespace": { "type": "string", "description": "The Service's namespace." },
+        "port": { "type": "integer", "minimum": 0, "description": "The Service port a caller dials." }
+      },
+      "required": ["name", "namespace", "port"],
+      "additionalProperties": false
+    },
     "GraphEdge": {
       "type": "object",
       "description": "One edge: what carries it where it runs, and what holds it.",
       "properties": {
         "from": { "type": "string", "description": "The calling bundle." },
-        "to": { "type": "string", "description": "The bundle called." },
+        "to": { "type": "string", "description": "The bundle called; empty when the target is a Service cloister does not place (service)." },
         "declaredAs": { "$ref": "#/$defs/EdgeDeclaration", "description": "How cluster.toml declares it." },
         "name": { "type": "string", "description": "The connection's name." },
         "carrier": { "type": "string", "description": "What carries it where it runs, in a phrase." },
@@ -24,9 +35,10 @@
         "minStrength": { "$ref": "#/$defs/Strength", "description": "The minimum cluster.toml asks for; none when it asks for no minimum." },
         "meetsMinimum": { "type": "boolean", "description": "False when strength is below minStrength." },
         "why": { "type": "string", "description": "The mechanism, or the absence of one, in a sentence." },
-        "role": { "$ref": "#/$defs/EdgeRole", "description": "What the edge is, from the tiers of its two ends. Not declared, derived." }
+        "role": { "$ref": "#/$defs/EdgeRole", "description": "What the edge is, from the tiers of its two ends. Not declared, derived." },
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service called, when the target is one cloister does not place." }
       },
-      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why", "role"],
+      "required": ["from", "to", "declaredAs", "name", "carrier", "strength", "minStrength", "meetsMinimum", "why", "role", "service"],
       "additionalProperties": false
     },
     "GraphElsewhere": {
@@ -77,13 +89,14 @@
     },
     "WireRef": {
       "type": "object",
-      "description": "A name a bundle reads through a connection: an env row bound to a connection, with one bundle the connection targets.",
+      "description": "A name a bundle reads through a connection: an env row bound to a connection, with one target the connection has.",
       "properties": {
         "from": { "type": "string", "description": "The bundle with the env row." },
-        "to": { "type": "string", "description": "A bundle the connection targets." },
-        "binding": { "type": "string", "description": "The env row's name: the binding name a Worker reads." }
+        "to": { "type": "string", "description": "A bundle the connection targets; empty when the target is a Service cloister does not place (service)." },
+        "binding": { "type": "string", "description": "The env row's name: the binding name a Worker reads." },
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." }
       },
-      "required": ["from", "to", "binding"],
+      "required": ["from", "to", "binding", "service"],
       "additionalProperties": false
     },
     "ConnectionRef": {
@@ -91,11 +104,12 @@
       "description": "A [[connections]] row's target in one environment.",
       "properties": {
         "from": { "type": "string" },
-        "to": { "type": "string" },
+        "to": { "type": "string", "description": "The bundle the connection targets; empty when it targets a Service cloister does not place (service)." },
         "name": { "type": "string", "description": "The connection's name." },
-        "env": { "type": "string", "description": "The environment of the target." }
+        "env": { "type": "string", "description": "The environment of the target." },
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service the connection targets, when it is one cloister does not place." }
       },
-      "required": ["from", "to", "name", "env"],
+      "required": ["from", "to", "name", "env", "service"],
       "additionalProperties": false
     },
     "AccessRef": {
@@ -151,12 +165,13 @@
       "description": "A dial the inputs show.",
       "properties": {
         "from": { "type": "string" },
-        "to": { "type": "string" },
+        "to": { "type": "string", "description": "The workload dialled; empty when it is a Service cloister does not place (service)." },
         "section": { "type": "string" },
         "by": { "$ref": "#/$defs/DialBasis" },
-        "where": { "type": "string" }
+        "where": { "type": "string" },
+        "service": { "$ref": "#/$defs/ServiceRef", "description": "The Service dialled by its cluster DNS name, when cluster.toml names it as a target cloister does not place. Its port is 0 when the text gives none." }
       },
-      "required": ["from", "to", "section", "by", "where"],
+      "required": ["from", "to", "section", "by", "where", "service"],
       "additionalProperties": false
     },
     "PlacementRef": {

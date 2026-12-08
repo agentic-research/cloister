@@ -8,10 +8,10 @@
 #
 #   1. `cluster resolve` pins each image by its registry digest, and
 #      `cluster lower` writes the manifests from a hand-written cluster.toml
-#   2. `cluster k8s --locked --fail-on undeclared,unknown` checks them, with
-#      every file a placement row lists beside its manifest, each image pinned
-#      by digest and every address accounted for, and writes the
-#      NetworkPolicies and a copy of each file, named in the order to apply it.
+#   2. `cluster k8s --locked --fail-on unknown` checks them, with every file a
+#      placement row lists beside its manifest, each image pinned by digest
+#      and every address accounted for, and writes the NetworkPolicies and a
+#      copy of each file, named in the order to apply it.
 #      Beside them it writes how they are run: a kind cluster config and the
 #      script that applies every directory
 #   3. the kind cluster is created from that config, and that script puts all
@@ -34,6 +34,12 @@
 #       - and, as `cluster graph` says ("none"), an undeclared pod reaches
 #         that port too: the NetworkPolicy that admits a dial through a node
 #         port cannot tell its sources apart (ADR-0070 §3)
+#       - the declared caller reaches a Service cloister does not place, the
+#         operator's, at the cluster DNS name lowering wrote for the
+#         connection that names it (ADR-0069 §1)
+#       - and, as `cluster graph` says ("none"), an undeclared pod reaches it
+#         too: cloister writes no NetworkPolicy in a namespace it places
+#         nothing in
 #
 #   knative                test/e2e/lowered-knative/cluster.toml
 #       Knative Serving and Kourier are installed first.
@@ -242,12 +248,12 @@ if [ "$SCENARIO" = "kubernetes" ]; then
 fi
 
 say "check the manifests, every image pinned by digest, and write the NetworkPolicies"
-# `--fail-on` makes the address check's notes refusals (ADR-0070 §2): no
-# value may name a cluster address that is no bundle placed here, and no
-# connection or reference may be left unread. What lowering writes leaves
-# neither, so a note of either kind here is a regression in lowering or in
-# the check, and nothing is applied.
-node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/k8s" --locked --fail-on undeclared,unknown
+# A value that names a cluster address no declared connection reaches is
+# refused whatever the flags say (ADR-0070 §2, amendment of 2026-12-08), and
+# `--fail-on unknown` refuses a connection or reference left unread as well.
+# What lowering writes leaves neither, so a refusal here is a regression in
+# lowering or in the check, and nothing is applied.
+node "$ROOT/bin/cloister.mjs" cluster k8s --dir "$WORK" --env "$ENV_NAME" --out "$WORK/k8s" --locked --fail-on unknown
 
 say "create kind cluster \"$CLUSTER_NAME\" from the kind.conf cluster k8s wrote"
 # kind.conf is what a kind cluster must be given when it is created. kind
@@ -276,6 +282,15 @@ if [ "$SCENARIO" = "knative" ]; then
   # change while it is still starting.
   k patch configmap/config-network -n knative-serving --type merge \
     --patch '{"data":{"ingress-class":"kourier.ingress.networking.knative.dev"}}' >/dev/null
+fi
+
+if [ "$SCENARIO" = "kubernetes" ]; then
+  say "apply the Service cloister does not place, as its owner would"
+  # ledger.yaml is the operator's, and no placement row lists it, so `cluster
+  # k8s` copied none of it and apply.sh does not apply it. It stands for a
+  # Service already in the cluster: caller's connection "ledger" names it, in
+  # namespace ops, and nothing cloister writes goes in that namespace.
+  k apply -f "$WORK/ledger.yaml"
 fi
 
 say "apply, with the apply.sh cluster k8s wrote"
@@ -376,6 +391,31 @@ if [ "$SCENARIO" != "knative" ]; then
     done
     [ "$reached" = "1" ] || fail "stranger could not reach published, though cluster graph says every edge into it is \"none\": the NetworkPolicy that admits vm's dial admits every source on that port"
     echo "ok: stranger → published, with no declared connection: none, as cluster graph says"
+
+    say "the declared caller reaches a Service cloister does not place"
+    # caller's connection "ledger" names Service ledger in namespace ops, which
+    # was applied above. Lowering wrote its cluster DNS name and the port the
+    # connection declares, and `cluster k8s` held that address to the
+    # connection. The address is read back from what was applied.
+    k rollout status deployment/ledger -n ops --timeout=180s
+    ledger_hostport="$(given_hostport caller deployment/caller LEDGER_URL .spec.template.spec)"
+    [ "$ledger_hostport" = "ledger.ops.svc.cluster.local:8080" ] \
+      || fail "caller was given LEDGER_URL at $ledger_hostport, not Service ledger's cluster DNS name at the port the connection declares"
+    must_connect "caller → ledger" caller deployment/caller "$ledger_hostport"
+
+    say "an undeclared pod reaches that Service too, as cluster graph says"
+    # Cloister writes no NetworkPolicy in a namespace it places nothing in, so
+    # nothing on the cluster tells caller's dial from any other, and `cluster
+    # graph` calls the edge "none" (ADR-0070 §3). stranger declares no
+    # connection to ledger and gets in, while the server's policy refuses it
+    # below.
+    reached=0
+    for _ in $(seq 1 30); do
+      if connects stranger deployment/stranger "$ledger_hostport"; then reached=1; break; fi
+      sleep 2
+    done
+    [ "$reached" = "1" ] || fail "stranger could not reach ledger, though cluster graph says the edge into a Service cloister does not place is \"none\""
+    echo "ok: stranger → ledger, with no declared connection: none, as cluster graph says"
   fi
 
   if [ "$SCENARIO" = "drafted" ]; then

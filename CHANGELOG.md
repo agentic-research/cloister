@@ -8,6 +8,36 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a connection can name a Service cloister does not place (ADR-0069 §1)
+
+- **A connection's target may be a Kubernetes Service cloister does not
+  place**, by its name, namespace and port:
+  `[connections.targets.kubernetesService]` with `name`, `namespace` and
+  `port`, in place of `bundle` and `port`. Only a bundle placed
+  kubernetes or knative in that env may name one, and not in the namespace of
+  a bundle cloister places.
+- **The edge's strength is `none`**: cloister writes no NetworkPolicy in
+  that namespace. A `minStrength` above `none` fails the build, and
+  `cluster graph` shows the edge with the role `unplaced`. `--json` gives
+  the Service as `service`, with `to` empty, and a bundle edge's `service`
+  is empty.
+- `cluster lower` writes the address as
+  `<scheme>://<name>.<namespace>.svc.cluster.local[:<port>]`. `inspect`
+  reads a value as the Service by its full cluster DNS name, and holds a
+  variable bound to such a connection to the whole URL: the Service, its port
+  and the path.
+- **Breaking: `cluster k8s` refuses a cluster DNS name no connection
+  declares**, without being asked. It was a note, `undeclared`, and passed
+  unless `--fail-on undeclared` was given. The message names the
+  `kubernetesService` target to declare. **`cluster k8s --fail-on
+  undeclared` is refused** (exit 2), and says what took its place:
+  `--fail-on unknown` is the one kind left. `inspect --fail-on undeclared`
+  is unchanged.
+- The kind smoke applies a Service in a namespace nothing of cloister's is
+  in, as its operator would. The declared caller reaches it at the address
+  `cluster lower` wrote, and a pod with no declared connection reaches it
+  too, as `none` says.
+
 ### 2026-12 — a pod on its node's network is refused (ADR-0070 §3)
 
 - **`cluster k8s` refuses a pod with `hostNetwork`** in any kubernetes or

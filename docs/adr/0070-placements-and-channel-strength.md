@@ -452,11 +452,13 @@ because a connection's target in an env is a bundle
 ([ADR-0069](0069-declared-connections.md) §1). Refusing it by default would
 refuse a correct manifest and offer no declaration that makes it pass. When a
 connection can name a target that is not a bundle, refusal becomes the
-default.
+default. (One can now, and it is: see the amendment below on a cluster DNS
+name no connection declares.)
 
-The kind smoke passes `--fail-on undeclared,unknown` in its three scenarios
-(`dev/lowered-kind.sh`). What `cluster lower` writes leaves no note of
-either kind, and `cli/test/cluster/lower.test.mjs` holds that in `task lint`.
+The kind smoke passed `--fail-on undeclared,unknown` in its three scenarios
+(`dev/lowered-kind.sh`), and passes `--fail-on unknown` since that
+amendment. What `cluster lower` writes leaves no note of either kind, and
+`cli/test/cluster/lower.test.mjs` holds that in `task lint`.
 
 Still not read: a ConfigMap or Secret that no manifest of the run holds, and
 files mounted into a container. A whole Secret taken with `envFrom` names no
@@ -561,6 +563,45 @@ pod, dials it, and finds the operator's label on the Namespace.
 
 Still not read: a ConfigMap or Secret that no listed file holds, which
 something else creates in the cluster, and files mounted into a container.
+
+**Amendment (2026-12-08): a cluster DNS name no connection declares fails the
+build.** The amendment on note kinds left `undeclared` a note, for one reason:
+a connection's target was a bundle, so refusing a name that is no bundle
+would refuse a correct manifest and offer nothing to declare. It said refusal
+becomes the default once a connection can name a target that is not a bundle.
+[ADR-0069](0069-declared-connections.md) §1, amended the same day, gives a
+connection that target: a Kubernetes Service cloister does not place, by its
+name, namespace and port. So:
+
+1. **A cluster DNS name no declared connection reaches fails the build,
+   whatever the flags say.** A name that is a declared Service target of the
+   container's own bundle is held like a bundle's: the address must state the
+   declared port or none, and the reference names the connection. Any other
+   name ending `.svc` or `.svc.cluster.local` is refused, and the message
+   gives the `kubernetesService` target to declare, with the port the
+   address states. A short name that matches nothing (`<service>.<namespace>`,
+   or one word) is still read as nothing: without `.svc` it may be a public
+   host.
+2. **`undeclared` is no longer a note of `cluster k8s`**, and
+   `--fail-on undeclared` is refused as a usage error (exit 2) that says
+   what took its place. It is not accepted and ignored: a CI step that asked
+   for it would then pass believing it asked for something. `unknown` is the
+   one kind left to name. `inspect`'s `undeclared` is a finding about a
+   plan, and is unchanged.
+3. **There is no lenient mode.** One would pass a typo, which is what the
+   check is for, and whether a name is a typo is not read off its form. A
+   Service the cluster runs for its own reasons is declared once, as any
+   other target is.
+
+What an existing cluster sees: a manifest that names a Service cloister does
+not place, and passed with a note, now fails until a connection declares the
+Service. The message names what to write.
+
+`dev/lowered-kind.sh` holds this on a real cluster: `caller` reaches
+`ledger`, a Service its operator applies in a namespace nothing of cloister's
+is in, and `cluster k8s` runs with `--fail-on unknown`.
+`cli/test/cluster/placements-k8s.test.mjs` holds each refusal in
+`task lint`.
 
 ### 3. Channel strength is a property of the placement, and it is ordered
 
@@ -700,6 +741,18 @@ platform runs in a node's network namespace (the network plugin's and
 kube-proxy's own pods do), because a pod there is the node to NetworkPolicy.
 And a workload of a kind it does not know has pods it does not read.
 
+**Amendment (2026-12-08): an edge to a Service cloister does not place is
+`none`.** Strength is a property of the target: can something that is not a
+declared caller reach it? A Service named by a `kubernetesService` target
+([ADR-0069](0069-declared-connections.md) §1, amendment of the same date) is in
+a namespace cloister places nothing in, and cloister writes a NetworkPolicy
+only in a namespace it places a bundle in. What admits a caller there is a
+policy `cluster.toml` does not state, so cloister cannot say the edge is
+`policy`, and it is `none` whatever the cluster holds. A `minStrength`
+above `none` fails the build with that reason, and `cluster graph` gives
+the same one. The kind job holds it: a pod with no declared connection
+reaches the Service.
+
 ### 4. Each placement lowers edges to its native mechanism
 
 | Placement | An edge becomes |
@@ -834,8 +887,9 @@ bridged edge on the cluster side.)
   a hosted Worker's connection out of its host is refused by name.
 - The emitter lowering from `cluster.toml` for the `microvm` row of §4 is
   built (`cloister-991e65`). `cluster.toml` declares `[[bundles.ports]]` and
-  `[[connections]]` with per-env `[[connections.targets]]` rows (bundle
-  targets only). `toml-to-cluster` checks them by name. `cloister runtime plan
+  `[[connections]]` with per-env `[[connections.targets]]` rows: a
+  bundle's port, or a Kubernetes Service cloister does not place
+  ([ADR-0069](0069-declared-connections.md) §1, amendment of 2026-12-08). `toml-to-cluster` checks them by name. `cloister runtime plan
   --env <name> --channel-dir <abs>` lowers a microvm bundle's exposed ports to
   §6 `bind` grants and its connections to connect grants, both with
   `guestPort`, on `<channel-dir>/<bundle>.<port>.sock`. The two ends of an
@@ -878,7 +932,10 @@ bridged edge on the cluster side.)
     bundle dials, and type `ExternalName` or a type the API does not define on
     any (§3 amendment of 2026-12-08);
   - refuses a pod with `hostNetwork` in any bundle, and a container
-    `hostPort` where it refuses a node port (the same amendment).
+    `hostPort` where it refuses a node port (the same amendment);
+  - holds each container's addresses to the declared connections, and
+    refuses a cluster DNS name no connection declares (§2 amendment of
+    2026-12-08).
 
   The operator's objects carry no namespace, so each bundle directory is
   applied with `kubectl apply -n <bundle>`. Beside the directories it writes
@@ -900,11 +957,13 @@ bridged edge on the cluster side.)
   `cloudRun` row parses, and every emitter refuses it as not lowered yet. A
   `knative` placement is checked by `cluster k8s` and never lowered (§2
   amendment).
-- No env lowering. A connection's address does not reach the workload: the
-  operator's manifest carries it by hand (the demo's `orders.yaml` passes
-  `-db dolt.dolt.svc.cluster.local:3306`), and a launch plan carries no
-  workload env. That is also why colliding guest ports are refused rather
-  than shifted.
+- Env lowering is `cluster lower`'s: it writes a connection's address into
+  the manifest it writes for a bundle placed kubernetes or knative (§2
+  amendment of 2026-11-18), the target's Service or a Service cloister does
+  not place. An operator's own manifest carries the address by hand (the
+  demo's `orders.yaml` passes `-db dolt.dolt.svc.cluster.local:3306`), and a
+  launch plan carries no workload env. That is also why colliding guest ports
+  are refused rather than shifted.
 - The constructed `microvm` placement runs end to end from `cluster.toml`
   (`cloister-991e65`).
   - `runtime import --bundle` imports the bundle's pinned image and records
