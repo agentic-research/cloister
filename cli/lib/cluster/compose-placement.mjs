@@ -59,16 +59,12 @@ export function composeView(cluster, env = COMPOSE_ENV) {
 }
 
 /**
- * The one bundle the emitter placed in another's namespace before that could
- * be declared: `mache`, in the gateway's. It applies ONLY to a cluster with
- * no placement row anywhere, which is emitted as it always was. A cluster
- * that declares placements says `sharesNetworkOf`, or the bundle has a
- * network of its own.
- */
-const LEGACY_NAMESPACE = Object.freeze({ mache: "cloister-router" });
-
-/**
- * Which bundle's network namespace each bundle joins under compose.
+ * Which bundle's network namespace each bundle joins under compose: the one
+ * its compose placement names in `sharesNetworkOf` (ADR-0075 §8). No bundle
+ * joins one by its name. The rule that put `mache` in `cloister-router`'s
+ * namespace, in a cluster with no placement row, is retired, and a cluster it
+ * applied to is refused when it is parsed (`assertNoNamespaceByName`,
+ * ADR-0075 §16).
  *
  * @param {object} cluster a parsed cluster (or the view's)
  * @param {string} [env] the compose env
@@ -76,16 +72,8 @@ const LEGACY_NAMESPACE = Object.freeze({ mache: "cloister-router" });
  *   with a network of its own is absent.
  */
 export function namespaceHosts(cluster, env = COMPOSE_ENV) {
-  const bundles = (cluster.bundles ?? []).filter(isExternal);
   const hosts = new Map();
-  const legacy = !(cluster.bundles ?? []).some((b) => (b.placements ?? []).length > 0);
-  for (const b of bundles) {
-    if (legacy) {
-      const host = LEGACY_NAMESPACE[b.name];
-      // The rule was "mache joins the gateway", so it needs the gateway.
-      if (host && bundles.some((x) => x.name === host)) hosts.set(b.name, host);
-      continue;
-    }
+  for (const b of (cluster.bundles ?? []).filter(isExternal)) {
     const host = (b.placements ?? []).find((p) => p.env === env)?.sharesNetworkOf ?? "";
     if (host !== "") hosts.set(b.name, host);
   }

@@ -63,6 +63,11 @@ args = [ "serve", "--http", "localhost:7532" ]
 httpPort = 7532
 image = "mache:0.8.0"
 
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+sharesNetworkOf = "cloister-router"
+
 [[bundles.ports]]
 name = "mcp"
 port = 7532
@@ -100,6 +105,7 @@ port = "mcp"
 from = "cloister-router"
 name = "rosary-bundle"
 appProtocol = "art.http"
+minStrength = "capability"
 
 [[connections.targets]]
 env = "compose"
