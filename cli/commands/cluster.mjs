@@ -164,7 +164,7 @@ export async function lowerDir({ root, env }) {
     const manifest = requireManifest(checkable, env, "cloister cluster lower");
     const dest = resolve(root, manifest);
     if (existsSync(dest)) { kept.push(manifest); continue; }
-    pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, images }) });
+    pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, images, declared: cluster }) });
   }
   // Every manifest is worked out before any is written: a bundle that cannot
   // be lowered stops the run with nothing half-done on disk.

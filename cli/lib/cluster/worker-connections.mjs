@@ -14,27 +14,36 @@
 //
 //   - a bundle with the same host runs in the same workerd, and is reached
 //     through its Worker, in the process, with no address;
-//   - any other bundle is reached through an external service named as the
-//     row, whose address is the placement's to give, on workerd's command line
-//     (`--external-addr=<name>=<address>`). A bundle that names a Worker and
-//     runs an image of its own is one of these: it is another workerd.
+//   - any other bundle is reached through an external service, named
+//     `<worker>.<row>` (`externalServiceName`), whose address the placement
+//     gives on workerd's command line (`--external-addr=<service>=<address>`).
+//     A bundle that names a Worker and runs an image of its own is one of
+//     these: it is another workerd.
 //
 // This module says which rows those are, and refuses the ones a service
 // binding cannot carry. The workerd driver writes them into the emitted
 // config (cli/lib/cluster/workerd-bindings.mjs, through
-// gen/emit-workerd-config.mjs); compose writes the external ones' addresses;
-// the rails read the config with them added. All three take the rows from
-// here.
+// gen/emit-workerd-config.mjs); every placement that starts a host writes the
+// external ones' addresses, through `hostArgs`; the rails read the config
+// with them added. All of them take the rows from here.
 //
-// The parser holds a hosted Worker's rows to the same refusals, when the
-// file is read: a Worker inside another bundle's workerd is no process, so a
-// row of it that is not a binding is read by nothing in any placement
-// (ADR-0089 §3). A host's own rows are held where its config is written.
+// The parser holds every Worker's rows to these refusals when the file is
+// read. A Worker has no environment, so a row of it that is not a binding is
+// read by nothing in any placement (ADR-0075 §14, ADR-0089 §3).
 
-import { BINDING_PROTOCOLS, envRowsOf, hostNameIn, hostOf } from "./hosts.mjs";
+import { BINDING_PROTOCOLS, argsOf, envRowsOf, hostNameIn, hostOf, isHosted } from "./hosts.mjs";
 import { isServiceTarget, targetLabel } from "./connections.mjs";
 
 const text = (v) => (typeof v === "string" ? v : "");
+
+/**
+ * The name of the external service that carries binding `binding` of Worker
+ * `worker` out of its host. One config holds every Worker of its host
+ * (ADR-0089 §3), and two of them may read bindings of one name, so the name
+ * says whose it is. A binding is an identifier (`bindingNameProblem`), with
+ * no "." in it, so the name splits back into the two at its last ".".
+ */
+export const externalServiceName = (worker, binding) => `${worker}.${binding}`;
 
 /** Letters, digits and underscores, not starting with a digit: `env.<NAME>` in the Worker. */
 function bindingNameProblem(name) {
@@ -62,13 +71,16 @@ function bindingNameProblem(name) {
  * placement can give it), a name that is not an identifier or is read twice
  * on one Worker, a connection that targets a bundle in the same workerd
  * together with any other bundle (the image's config is one for every env, so
- * the binding has one target), and a connection from a hosted Worker out of
- * its host (no placement gives that binding an address yet).
+ * the binding has one target), a connection from a hosted Worker out of its
+ * host (no placement gives that binding an address yet), a Worker whose
+ * binding leaves its host and whose name holds "=" (workerd reads
+ * `--external-addr=<service>=<address>` up to its first "="), and a binding
+ * whose external service's name is a Worker's in the same workerd.
  *
  * `host` is the bundle whose workerd the Worker runs in. `service` is the
  * config service the binding targets: the target's Worker, or, when
- * `external`, the external service of the row's name that the generated
- * config declares.
+ * `external`, the external service `externalServiceName` names, which the
+ * generated config declares.
  *
  * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster
  * @param {(bundle: object) => boolean} [of] which of the bundles that name a
@@ -144,9 +156,104 @@ export function workerConnections(cluster, of = () => true) {
             `gives a hosted Worker's binding one yet (ADR-0089, "Built": a hosted Worker's connection out of its host)`,
         );
       }
-      const service = inside.length > 0 ? text(byName.get(inside[0]).workerdServiceName) : row.name;
+      if (inside.length === 0 && worker.includes("=")) {
+        throw new Error(
+          `${where}, which leaves its host, so a placement gives its address as --external-addr=<service>=<address>, ` +
+            `and workerd reads that up to its first "=". Name the Worker without one (ADR-0075 §14)`,
+        );
+      }
+      const service = inside.length > 0 ? text(byName.get(inside[0]).workerdServiceName) : externalServiceName(worker, row.name);
+      // A config names each service once. A generated external service's
+      // name holds a "." and an identifier after it, so only a Worker of the
+      // same workerd named that way can take it.
+      const taken = inside.length > 0 ? undefined : (cluster.bundles ?? []).find((x) => text(x.workerdServiceName) === service && hostOf(x, byName)?.name === host);
+      if (taken) {
+        throw new Error(
+          `${where}, which leaves its host, so its external service is named "${service}", and bundle "${taken.name}" is the ` +
+            `Worker of that name in the same workerd. A config names each service once: rename the Worker (ADR-0075 §14)`,
+        );
+      }
       out.push({ worker, bundle: b.name, host, name: row.name, connection: c.name, appProtocol: c.appProtocol, service, external: inside.length === 0 });
     }
   }
   return out;
+}
+
+/**
+ * Why host bundle `host` cannot be started with a flag for each of `rows`,
+ * the bindings that leave its workerd, or null when it can: it has a flag to
+ * write and declares no args. A placement's arguments replace the image's
+ * command (compose's `command:`, a container's `args`, a microVM's argv),
+ * so workerd would be started with the flags alone.
+ */
+function hostArgsProblem(host, rows) {
+  if (rows.length === 0 || argsOf(host).length > 0) return null;
+  const which = rows.length === 1 ? `binding "${rows[0].name}" leaves` : `bindings ${rows.map((r) => `"${r.name}"`).join(", ")} leave`;
+  return (
+    `bundle "${host.name}" runs the Worker "${text(host.workerdServiceName)}", and ${which} its workerd, so every placement ` +
+    `gives the address on workerd's command line, after the bundle's args. A placement's arguments replace the image's ` +
+    `command, so declare that command in args (for the gateway's image: serve --experimental ` +
+    `/usr/share/cloister/dist/config.capnp) (ADR-0075 §14)`
+  );
+}
+
+/**
+ * What the parser holds every Worker to (ADR-0075 §14, ADR-0089 §3): each
+ * env row of a bundle that names a Worker is a binding `workerConnections`
+ * accepts, and a host with a binding that leaves its workerd declares the
+ * command its image starts workerd with. A Worker reads no variable, so a row
+ * a binding cannot carry is read by nothing in any placement, and a host with
+ * no args would be started with no config. Both are refused when the file is
+ * read, not by whichever placement lowers it first.
+ *
+ * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster
+ */
+export function assertWorkerHosts(cluster) {
+  const rows = workerConnections(cluster);
+  for (const host of cluster.bundles ?? []) {
+    if (isHosted(host) || text(host.workerdServiceName) === "") continue;
+    const problem = hostArgsProblem(host, rows.filter((r) => r.host === host.name && r.external));
+    if (problem) throw new Error(problem);
+  }
+}
+
+/**
+ * The bindings of every Worker in host bundle `host`'s workerd whose
+ * connection leaves it, in `workerConnections` order: the ones a placement
+ * that starts the host gives an address (`hostFlags`), and `inspect` holds
+ * a workload's command line to. Empty for a bundle that is no host: a hosted
+ * Worker is started by its host, and a bundle that names no Worker runs no
+ * workerd.
+ *
+ * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster the cluster as declared
+ * @param {object} host
+ */
+export function hostBindings(cluster, host) {
+  if (isHosted(host) || text(host?.workerdServiceName) === "") return [];
+  const byName = new Map((cluster?.bundles ?? []).map((b) => [b.name, b]));
+  return workerConnections(cluster, (b) => hostOf(b, byName)?.name === host.name).filter((r) => r.external);
+}
+
+/**
+ * The flags a placement appends to the arguments it starts host bundle
+ * `host` with: one `--external-addr=<service>=<address>` for each of its
+ * `hostBindings`. workerd then gives that external service the address, in
+ * place of the `127.0.0.1:0` the generated config writes, which nothing can
+ * answer (ADR-0075 §14). Every placement that starts a host writes them, and
+ * none writes a variable for a binding: a Worker reads none.
+ *
+ * `addressOf(row)` is the placement's: where the row's connection is reached
+ * from where it runs the host, as workerd reads an address (`<host>:<port>`,
+ * or `unix:<path>`). It throws for a connection it has no address for.
+ *
+ * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster the cluster as declared
+ * @param {object} host the bundle the placement starts
+ * @param {(row: {worker: string, bundle: string, host: string, name: string, connection: string, appProtocol: string, service: string}) => string} addressOf
+ * @returns {Array<string>}
+ */
+export function hostFlags(cluster, host, addressOf) {
+  const rows = hostBindings(cluster, host);
+  const problem = hostArgsProblem(host, rows);
+  if (problem) throw new Error(problem);
+  return rows.map((r) => `--external-addr=${r.service}=${addressOf(r)}`);
 }

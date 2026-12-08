@@ -73,7 +73,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.7",
+      "formatVersion": "1.8",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -379,6 +379,7 @@
         },
         "ValueField": {
           "enum": [
+            "binding",
             "command",
             "container",
             "env",

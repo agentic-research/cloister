@@ -27,8 +27,8 @@ services:
       - "serve"
       - "--experimental"
       - "/usr/share/cloister/dist/config.capnp"
-      - "--external-addr=T_ALICE=unix:/run/cloister-uds/alice/alice.sock"
-      - "--external-addr=T_BOB=unix:/run/cloister-uds/bob/bob.sock"
+      - "--external-addr=cloister.T_ALICE=unix:/run/cloister-uds/alice/alice.sock"
+      - "--external-addr=cloister.T_BOB=unix:/run/cloister-uds/bob/bob.sock"
     networks:
       - solo-cloister-router
     ports:

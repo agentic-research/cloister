@@ -1384,9 +1384,11 @@ function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
   }
   for (const row of rows) {
     const reads = `bundle "${row.bundle}" reads connection "${row.connection}" as "${row.name}"`;
-    if (declaredServices.has(row.name)) {
+    // A row inside its host binds a Worker config.capnp declares; one that
+    // leaves it generates an external service, named for its Worker and row.
+    if (row.external && declaredServices.has(row.service)) {
       violations.push(
-        `lint-bundle-isolation: config.capnp declares a service named "${row.name}", and ${reads}, ` +
+        `lint-bundle-isolation: config.capnp declares a service named "${row.service}", and ${reads}, ` +
         `which generates that service (Inv 16 (a), ADR-0075 §14). Remove the one in config.capnp: ` +
         `a connection's external service and binding are written from cluster.toml.`,
       );

@@ -28,10 +28,10 @@ services:
       - "serve"
       - "--experimental"
       - "/usr/share/cloister/dist/config.capnp"
-      - "--external-addr=MACHE_MCP=127.0.0.1:7532"
-      - "--external-addr=ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock"
-      - "--external-addr=NOTME=notme-identity:8788"
-      - "--external-addr=COMPANION=unix:/run/cloister-uds/companion.sock"
+      - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
+      - "--external-addr=cloister.ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock"
+      - "--external-addr=cloister.NOTME=notme-identity:8788"
+      - "--external-addr=cloister.COMPANION=unix:/run/cloister-uds/companion.sock"
     networks:
       - edge-cloister-router-notme-identity
     ports:

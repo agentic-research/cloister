@@ -13,7 +13,11 @@
 //
 // A declared binding is an env row bound to a connection: the name the
 // connection's source reads (ADR-0075 §9). A Worker in the inputs is checked
-// by its bindings; any other source, by what it is started with.
+// by its bindings; any other source, by what it is started with. A bundle
+// that runs a workerd of its own (a host) is started with its args and then
+// the address of each binding that leaves its workerd, on workerd's command
+// line, and each such binding is held to the flag that gives it its address
+// (ADR-0075 §14).
 //
 // A bundle of kind `workerd` is a Worker inside another bundle's workerd
 // (ADR-0089 §3). It is no workload of its own, so no resource is joined to
@@ -41,7 +45,9 @@ import {
   startOf,
   toLabel,
 } from "../cluster/connections.mjs";
-import { envRowsOf, hostNameOf, hostOf, isHosted } from "../cluster/hosts.mjs";
+import { envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from "../cluster/hosts.mjs";
+import { hostBindings } from "../cluster/worker-connections.mjs";
+import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
@@ -367,8 +373,16 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     const configured = rule.env?.configured !== undefined && fact.attrs.configured?.[rule.env.configured] !== undefined;
     // Each variable, read once: as the value check holds it, and as the draft carries it.
     const env = container.chosen ? readEnv(fact, rule.env, container.chosen, unpaired, facts, addressed) : null;
+    const args = strings(rule.args);
+    // Arguments that are there unread are not no arguments.
+    const argsWithheld = unreadStrings(rule.args);
+    const commandWithheld = unreadStrings(rule.command);
     bundle.run = {
-      args: strings(rule.args), command: strings(rule.command), env: env ? env.drafted : null,
+      args, command: strings(rule.command), env: env ? env.drafted : null,
+      // Each address workerd's command line gives an external service, and
+      // the workload whose address it is here, read while the index is at
+      // hand. Arguments withheld are not read for them.
+      flags: argsWithheld ? [] : addressFlags(args).map((f) => ({ ...f, to: flagTarget(f.address, fact, facts, addressed) })),
       // What the mapping reads at all: what it does not read is not shown.
       reads: { image: Boolean(rule.image), command: Boolean(rule.command), args: Boolean(rule.args), ports: Boolean(rule.ports), limits: Boolean(rule.limits) },
       // Whether the platform serves only the ports a container declares.
@@ -376,9 +390,6 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
       shown: env,
     };
     if (unpaired && configured) bundle.run.envUnplaced = true;
-    // Arguments that are there unread are not no arguments.
-    const argsWithheld = unreadStrings(rule.args);
-    const commandWithheld = unreadStrings(rule.command);
     if (argsWithheld) bundle.run.argsWithheld = argsWithheld;
     if (commandWithheld) bundle.run.commandWithheld = commandWithheld;
     // Read from the values and no configuration (a state, an object held
@@ -462,6 +473,55 @@ function wholeUrl(text) {
   try { url = new URL(text); } catch { return null; }
   if (url.username || url.password) return null;
   return { url, path: `${url.pathname === "/" && !text.endsWith("/") ? "" : url.pathname}${url.search}` };
+}
+
+/**
+ * The addresses workerd's command line gives external services in `args`,
+ * in each spelling workerd documents for the option: `--external-addr=<s>=<a>`,
+ * as every placement writes it (ADR-0075 §14), `--external-addr <s>=<a>`,
+ * `-e<s>=<a>` and `-e <s>=<a>`. Each is `{at, length, service, address}`:
+ * where it starts in `args`, how many arguments it is, and the service and
+ * address, split at the first "=" as workerd splits them. A value with no
+ * "=" names no service, and is no address.
+ *
+ * @param {string[]} args
+ */
+export function addressFlags(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (typeof arg !== "string") continue;
+    let value = null;
+    let length = 1;
+    if (arg.startsWith("--external-addr=")) value = arg.slice("--external-addr=".length);
+    else if ((arg === "--external-addr" || arg === "-e") && i + 1 < args.length) [value, length] = [args[i + 1], 2];
+    else if (arg.startsWith("-e") && !arg.startsWith("--") && arg.length > 2) value = arg.slice(2);
+    const eq = typeof value === "string" ? value.indexOf("=") : -1;
+    if (eq <= 0) continue;
+    out.push({ at: i, length, service: value.slice(0, eq), address: value.slice(eq + 1) });
+    i += length - 1;
+  }
+  return out;
+}
+
+/**
+ * A workerd address read as a URL's host and port, `http://<address>`, when
+ * it is exactly `<host>:<port>` or `[<ipv6>]:<port>` and the URL parser reads
+ * it back unchanged. Null for anything else: a socket (`unix:<path>`), an
+ * address with no port, or text the parser would change.
+ */
+function hostAndPort(address) {
+  if (!URL.canParse(`http://${address}`)) return null;
+  const url = new URL(`http://${address}`);
+  // The parser drops a port the scheme implies.
+  const port = url.port === "" ? 80 : Number(url.port);
+  return `${url.hostname}:${port}` === address ? `http://${address}` : null;
+}
+
+/** The workload whose address a workerd address is in these inputs (`addressedBy`), or null. */
+function flagTarget(address, fact, facts, addressed) {
+  const url = hostAndPort(address);
+  return url === null ? null : addressedBy(url, fact, facts, addressed)?.target.name ?? null;
 }
 
 /**
@@ -1226,8 +1286,15 @@ function compareRuns(join, cluster, env, images) {
     }
 
     compareImage(external.image, images, w.bundle, run, (kind, basis) => say("image", "", kind, basis));
-    compareCommand(external, run, (kind, basis) => say("command", "", kind, basis));
-    compareEnv(b, external, run.shown, join, cluster, env, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
+    // A host is started with its args and then the address of each binding
+    // that leaves its workerd (ADR-0075 §14).
+    const bindings = hostBindings(cluster, b);
+    if (bindings.length === 0) compareCommand(external, run, (kind, basis) => say("command", "", kind, basis));
+    else {
+      const start = compareHostStart(external, run, (kind, basis) => say("command", "", kind, basis));
+      compareBindings(bindings, start, join, cluster, env, (fieldName, kind, basis) => say("binding", fieldName, kind, basis));
+    }
+    compareEnv(b, run.shown, join, cluster, env, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
     comparePorts(portsFor(checkable, env).filter(isExposed), w.bundle, run, (fieldName, kind, basis) => say("port", fieldName, kind, basis));
     compareLimits(external, w.bundle, run, (fieldName, kind, basis) => say("limit", fieldName, kind, basis));
   }
@@ -1402,10 +1469,11 @@ function unreadPhrase(parts) {
  * of the workload the join names for that target, with the same path after
  * it. Its scheme and port are the placement's, so they are not compared.
  */
-function compareEnv(b, external, shown, join, cluster, env, say) {
+function compareEnv(b, shown, join, cluster, env, say) {
   if (shown === null) return;
   const declared = new Set();
-  for (const row of external.env ?? []) {
+  // A bundle that names a Worker declares no variable: its rows are bindings.
+  for (const row of placedEnvRows(b)) {
     declared.add(row.name);
     const one = (kind, basis) => say(row.name, kind, basis);
     const variable = shown.rows.get(row.name);
@@ -1493,8 +1561,113 @@ function compareEnv(b, external, shown, join, cluster, env, say) {
     if (variable.address.path !== (row.path ?? "")) { one("contradicted", { reason: "the path after the address differs" }); continue; }
     one("evidenced", { matched: `the address of ${join.lookedFor(target.bundle)}, the target of connection "${row.connection}", with the same path` });
   }
+  // A bundle that names a Worker: each of its rows is a binding of that Worker.
+  const bindings = new Set((b.workerdServiceName ?? "") === "" ? [] : envRowsOf(b).map((row) => row.name));
   for (const name of shown.rows.keys()) {
-    if (!declared.has(name)) say(name, "undeclared", { reason: "the workload sets it, and the bundle declares no such variable" });
+    if (declared.has(name)) continue;
+    say(name, "undeclared", {
+      reason: bindings.has(name)
+        ? `the bundle reads it as a binding of the Worker "${b.workerdServiceName}", which workerd gives it from its config and not from a variable: ` +
+          "a Worker reads none, and a binding's address is on workerd's command line (ADR-0075 §14)"
+        : "the workload sets it, and the bundle declares no such variable",
+    });
+  }
+}
+
+/**
+ * The start of a bundle that runs a workerd of its own: its args, then the
+ * address of each binding that leaves the workerd, which every placement
+ * appends (`hostFlags`, ADR-0075 §14). The command is held to the bundle's as
+ * any bundle's is (`compareCommand`), over the arguments before those
+ * addresses. One more argument there is a start the bundle does not declare.
+ *
+ * Returns `{ flags, after }`, every address its command line gives and the
+ * ones given after the bundle's args, or `{ unread }`, why which arguments
+ * they are is not known.
+ */
+function compareHostStart(external, run, say) {
+  // The addresses are arguments, so a command not read leaves them read.
+  const unread = !run.reads.args ? "the mapping does not read its arguments"
+    : run.argsWithheld ? `its arguments are ${run.argsWithheld}, so the addresses they give are not known` : null;
+  if (unread !== null) {
+    compareCommand(external, run, say);
+    return { unread };
+  }
+  const declared = startOf(external).args;
+  if (declared.length > run.args.length || declared.some((arg, i) => run.args[i] !== arg)) {
+    compareCommand(external, run, say);
+    return { unread: "its arguments do not begin with the bundle's args, so which of them give workerd the addresses is not read" };
+  }
+  const after = run.flags.filter((f) => f.at >= declared.length);
+  const others = run.args.length - declared.length - after.reduce((n, f) => n + f.length, 0);
+  if (others > 0) {
+    say("contradicted", {
+      reason: `after the bundle's args it passes ${others === 1 ? "an argument" : `${others} arguments`} that ${others === 1 ? "is" : "are"} no ` +
+        "address workerd gives an external service, and a placement appends only those (ADR-0075 §14)",
+    });
+  } else {
+    compareCommand(external, { ...run, args: declared }, say);
+  }
+  return { flags: run.flags, after };
+}
+
+/**
+ * Each binding of a Worker in the bundle's workerd whose connection leaves
+ * it, beside the address the workload's command line gives its external
+ * service (workerd takes the last one given, in the bundle's args or after
+ * them). The address is held to the
+ * connection's target in this environment as a variable's is
+ * (`compareEnv`): the address of the workload the join names for it, or the
+ * Service's cluster DNS name at its port. A binding given no address keeps
+ * the one the image's config writes, where nothing answers. An address given
+ * after the bundle's args for a service no binding declares stops workerd
+ * before it serves, since a config generated from cluster.toml defines no
+ * service of that name.
+ */
+function compareBindings(bindings, start, join, cluster, env, say) {
+  for (const r of bindings) {
+    const one = (kind, basis) => say(r.name, kind, basis);
+    if (start.unread) { one("unknown", { reason: start.unread }); continue; }
+    const c = (cluster.connections ?? []).find((x) => x.from === r.bundle && x.name === r.connection);
+    const target = c?.targets?.find((t) => t.env === env);
+    if (!target) { one("unknown", { reason: `connection "${r.connection}" has no target in "${env}", so the bundle holds no address for it there` }); continue; }
+    const given = start.flags.filter((f) => f.service === r.service);
+    if (given.length === 0) {
+      one("contradicted", { reason: `the workload gives workerd no address for its external service "${r.service}", which keeps the image's ${UNWIRED_ADDRESS}, where nothing answers` });
+      continue;
+    }
+    const { address, to } = given[given.length - 1];
+    const url = hostAndPort(address);
+    if (url === null) { one("unknown", { reason: "its address is not a host and a port, so what it reaches is not shown" }); continue; }
+    if (isServiceTarget(target)) {
+      const s = serviceOf(target);
+      const at = serviceAddressed(url);
+      if (at === null) one("unknown", { reason: `its host is not a cluster DNS name, so whether it reaches ${serviceLabel(s)}, which connection "${r.connection}" reaches in "${env}", is not shown` });
+      else if (at.service !== s.name || at.namespace !== s.namespace) one("contradicted", { reason: `it is the address of ${serviceLabel({ name: at.service, namespace: at.namespace })}, and the bundle binds it to connection "${r.connection}", which reaches ${serviceLabel(s)} in "${env}"` });
+      else if (at.port !== s.port) one("contradicted", { reason: `it reaches port ${at.port} of ${serviceLabel(s)}, and connection "${r.connection}" reaches port ${s.port}` });
+      else one("evidenced", { matched: `the address of ${serviceLabel(s)} at port ${s.port}, the target of connection "${r.connection}"` });
+      continue;
+    }
+    if (to === null) { one("unknown", { reason: `its address is not one workload's address in these inputs, so whether it reaches "${target.bundle}" is not shown` }); continue; }
+    const reaches = join.bundleCalled(to);
+    if (reaches === null && !join.named(target.bundle).some((x) => x.bundle)) {
+      one("unknown", { reason: `it is the address of "${to}", which is no bundle's name in "${env}", and no workload in these inputs is named ${join.lookedFor(target.bundle)}, which connection "${r.connection}" reaches there` });
+      continue;
+    }
+    if (reaches !== target.bundle) {
+      one("contradicted", { reason: `it is the address of "${to}"${reaches === null ? "" : ` (the bundle "${reaches}")`}, and the bundle binds it to connection "${r.connection}", which reaches "${target.bundle}" in "${env}"` });
+      continue;
+    }
+    one("evidenced", { matched: `the address of ${join.lookedFor(target.bundle)}, the target of connection "${r.connection}"` });
+  }
+  if (start.unread) return;
+  const services = new Set(bindings.map((r) => r.service));
+  for (const service of new Set(start.after.map((f) => f.service))) {
+    if (services.has(service)) continue;
+    say(service, "undeclared", {
+      reason: `it gives an address to the external service "${service}", which no binding of the bundle's Workers declares. A config generated ` +
+        "from cluster.toml defines no service of that name, and workerd stops at such a flag before it serves (ADR-0075 §14)",
+    });
   }
 }
 

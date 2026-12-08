@@ -187,6 +187,7 @@ enum ValueField $Traits.doc("A field of what a workload runs, held to its bundle
   env       @6 $Traits.doc("One environment variable: its text, the connection and path it is bound to, or its secret and key.");
   port      @7 $Traits.doc("One port it is reached on: its number, and its protocol where the inputs declare one.");
   limit     @8 $Traits.doc("One CPU or memory limit, compared by number: \"0.5\" and \"500m\" are the same limit (ADR-0088 §5).");
+  binding   @9 $Traits.doc("One binding of a Worker in the bundle's workerd whose connection leaves it: the address workerd's command line gives the binding's external service, after the bundle's args (ADR-0075 §14).");
 }
 
 struct ValueRef $Traits.doc("One field of what a workload runs, beside what its bundle declares (ADR-0074 §4). It names the field, never the value.") {
@@ -194,7 +195,7 @@ struct ValueRef $Traits.doc("One field of what a workload runs, beside what its 
   workload @1 :Text       $Traits.doc("The resource in the inputs, by the name the bundle goes by in the environment checked.");
   env      @2 :Text       $Traits.doc("The environment checked (--env).");
   field    @3 :ValueField;
-  name     @4 :Text       $Traits.doc("The variable's name for env; the port's name for a port the bundle declares, or the number of one it does not; the container's for container; cpu or memory for limit. Empty for the others.");
+  name     @4 :Text       $Traits.doc("The variable's name for env; the binding's for binding, or the service an address is given to when no binding declares it; the port's name for a port the bundle declares, or the number of one it does not; the container's for container; cpu or memory for limit. Empty for the others.");
   section  @5 :Text       $Traits.doc("The report section of the resource read; empty for workload.");
 }
 

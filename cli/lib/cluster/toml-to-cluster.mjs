@@ -44,8 +44,8 @@ import { loadClusterSchema } from "./cluster-schema.mjs";
 import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
 import { assertLimits } from "./limits.mjs";
-import { assertHosts, isHosted } from "./hosts.mjs";
-import { workerConnections } from "./worker-connections.mjs";
+import { assertHosts } from "./hosts.mjs";
+import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNamespaces,
 } from "./connections.mjs";
@@ -191,14 +191,15 @@ export async function parseTomlToCluster(tomlString) {
   //        place, and a connection binding names a connection the bundle
   //        declares.
   assertEnvBindings(validated.bundles, validated.connections ?? []);
-  //    4c-1b-i. A Worker inside another bundle's workerd is no process, so it
-  //        has no environment: each of its env rows is a service binding to
-  //        a connection, or the file is refused (ADR-0089 §3). A literal, a
-  //        secret or a path on one would be read by nothing in any
-  //        placement, and only the commands that write a workerd config
-  //        would say so. A host's own rows are held where its config is
-  //        written (ADR-0075 §14).
-  workerConnections(validated, isHosted);
+  //    4c-1b-i. A Worker reads no variable, so each env row of a bundle that
+  //        names one is a service binding to a connection, or the file is
+  //        refused (ADR-0075 §14, ADR-0089 §3): a host's own Worker and a
+  //        Worker inside another bundle's workerd alike. A literal, a secret
+  //        or a path on one would be read by nothing in any placement. A host
+  //        with a binding that leaves it declares the command its image
+  //        starts workerd with, which every placement appends the binding's
+  //        address to.
+  assertWorkerHosts(validated);
   //    4c-1c. A bundle placed "microvm" declares no confinement grant the
   //        microVM tier cannot apply (a path, egress, a raw listener, a
   //        credential source). Such a grant used to pass here, reach the

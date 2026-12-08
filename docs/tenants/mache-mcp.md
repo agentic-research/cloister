@@ -97,7 +97,7 @@ operator/log/disclosure-endpoint-facing); it doesn't affect routing.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `MACHE_MCP` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `mache-bundle`, into the config the image ships: a binding to an external service of that name, whose address the placement gives ([ADR-0075 §14](../adr/0075-one-graph.md)). It bypasses the `internet` ACL | The workerd path |
+| `MACHE_MCP` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `mache-bundle`, into the config the image ships: a binding to the external service `cloister.MACHE_MCP`, whose address every placement gives on workerd's command line ([ADR-0075 §14, §15](../adr/0075-one-graph.md)). It bypasses the `internet` ACL | The workerd path |
 | `MACHE_MCP_URL` | `[vars]` URL (`http://localhost:7532/mcp` for `task dev`) | [`wrangler.toml`](../../wrangler.toml); declared empty in [`config.capnp`](../../config.capnp) | The Cloudflare path (Cloudflare Workers can't declare `external` services) |
 
 When a backend has both, the binding wins over the URL var

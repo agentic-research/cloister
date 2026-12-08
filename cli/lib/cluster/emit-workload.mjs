@@ -23,9 +23,14 @@
 // the workload listens on: a Knative Service is dialled on 80 whatever its
 // container binds.
 //
-// An env row bound to a connection that stays inside the bundle's workerd is
-// not an address: it is a service binding in the image's config, and the
-// header says so (ADR-0089 §4).
+// A bundle that names a Worker has no variable to write: a Worker reads none,
+// and each of its env rows is a service binding in the image's workerd config.
+// One whose connection stays inside the bundle's workerd has no address, and
+// the header says so (ADR-0089 §4). One that leaves it is given its address
+// on workerd's command line, after the bundle's args, as
+// `--external-addr=<service>=<host>:<port>`: the same host and port as above,
+// with no scheme, since workerd's external service speaks HTTP to it
+// (`hostFlags`, ADR-0075 §14).
 //
 // The output is a file for the operator to read and apply. Nothing is applied.
 
@@ -35,7 +40,8 @@ import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isSer
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
-import { envRowsOf, placedConnections, placedEnvRows } from "./hosts.mjs";
+import { placedConnections, placedEnvRows } from "./hosts.mjs";
+import { hostFlags, workerConnections } from "./worker-connections.mjs";
 
 
 /** A Kubernetes Secret name is a DNS subdomain; a key is a short identifier. */
@@ -51,18 +57,21 @@ export const LOWERED_KINDS = Object.freeze(["kubernetes", "knative"]);
 const IMPLIED = Object.freeze({ http: 80 });
 
 /**
- * The address of connection `c` in `env`, from a bundle placed `fromKind`.
- * The target must be on the same cluster network: a bundle placed kubernetes
- * or knative, or a Service cloister does not place, which the parser lets
- * only such a bundle name. An address into any other placement is not one an
- * emitter here can write. Throws by name.
+ * Where connection `c` is reached in `env`, from a bundle placed
+ * `fromKind`: the DNS name of the Service in front of its target, and the
+ * port a peer dials there. The target must be on the same cluster network: a
+ * bundle placed kubernetes or knative, or a Service cloister does not place,
+ * which the parser lets only such a bundle name. An address into any other
+ * placement is not one an emitter here can write. Throws by name.
+ *
+ * @returns {{host: string, port: number}}
  */
-function clusterAddress(c, env, byName, fromKind, where) {
+function clusterEndpoint(c, env, byName, fromKind, where) {
   const target = c.targets.find((t) => t.env === env);
   if (!target) throw new Error(`${where}: connection "${c.name}" has no target for env "${env}"`);
   if (isServiceTarget(target)) {
     const s = target.kubernetesService;
-    return urlOf(c, where, serviceHost(s), s.port);
+    return { host: serviceHost(s), port: s.port };
   }
   const bundle = byName.get(target.bundle);
   const kind = placementFor(bundle, env);
@@ -74,7 +83,13 @@ function clusterAddress(c, env, byName, fromKind, where) {
     );
   }
   const port = portsFor(bundle, env).find((p) => p.name === target.port);
-  return urlOf(c, where, serviceHost({ name: target.bundle, namespace: target.bundle }), port.port);
+  return { host: serviceHost({ name: target.bundle, namespace: target.bundle }), port: port.port };
+}
+
+/** The URL of connection `c` in `env` (`clusterEndpoint`), for a variable. */
+function clusterAddress(c, env, byName, fromKind, where) {
+  const { host, port } = clusterEndpoint(c, env, byName, fromKind, where);
+  return urlOf(c, where, host, port);
 }
 
 /** `<scheme>://<host>[:<port>]` for connection `c`, with the port left out where the scheme implies it. */
@@ -90,21 +105,39 @@ function urlOf(c, where, host, port) {
 }
 
 /**
- * A bundle's env rows as Kubernetes `env` entries, with what each one is.
+ * A bundle's env rows as Kubernetes `env` entries, with what each one is, and
+ * the flags its workerd is started with when it names a Worker (`hostFlags`).
  * Shared by every emitter that writes a pod spec.
+ *
+ * `declared` is the cluster as declared: a Worker's bindings are read from the
+ * env rows of every bundle in its host, which the checkable bundles do not carry.
  */
-function podEnv(bundle, { byName, connections, env, kind }) {
+function podEnv(bundle, { byName, connections, env, kind, declared }) {
   const name = bundle.name;
   const where = `bundle "${name}"`;
   const rows = [];
   const literal = [];
   const bound = [];
   const secrets = [];
+  const worker = typeof bundle.workerdServiceName === "string" && bundle.workerdServiceName !== "";
+  if (worker && !declared) {
+    throw new Error(`${where} names the Worker "${bundle.workerdServiceName}", and lowering it needs the cluster as declared: its bindings are read from the env rows of every bundle in its workerd`);
+  }
   // What a placement gives no value to: a binding inside the bundle's workerd.
-  const placed = placedEnvRows(bundle, { bundles: [...byName.values()], connections });
-  const inside = envRowsOf(bundle).filter((row) => !placed.includes(row))
-    .map((row) => `binding ${row.name}: connection "${row.connection}" stays inside this bundle's workerd, so it is a service binding in the image's config`);
-  for (const row of placed) {
+  const inside = worker
+    ? workerConnections(declared, (b) => b.name === name).filter((r) => !r.external)
+      .map((r) => `binding ${r.name}: connection "${r.connection}" stays inside this bundle's workerd, so it is a service binding in the image's config`)
+    : [];
+  // A binding that leaves it: its address, on workerd's command line.
+  const flags = worker
+    ? hostFlags(declared, bundle, (r) => {
+      const c = connections.find((x) => x.from === r.bundle && x.name === r.connection);
+      const { host, port } = clusterEndpoint(c, env, byName, kind, `${where} binding "${r.name}"`);
+      bound.push(`binding ${r.name}: the address of connection "${r.connection}", on workerd's command line after the args (--external-addr=${r.service}=…)`);
+      return `${host}:${port}`;
+    })
+    : [];
+  for (const row of placedEnvRows(bundle)) {
     const source = envSource(row);
     if (source === "connection") {
       const c = connections.find((x) => x.from === name && x.name === row.connection);
@@ -137,7 +170,7 @@ function podEnv(bundle, { byName, connections, env, kind }) {
       literal.push(`env ${row.name}`);
     }
   }
-  return { rows, literal, bound, secrets, inside };
+  return { rows, literal, bound, secrets, inside, flags };
 }
 
 /** The header every lowered manifest starts with: where each part came from. */
@@ -196,10 +229,16 @@ function resourcesOf(bundle) {
   return Object.keys(limits).length ? { limits } : {};
 }
 
-/** A container's `command` and `args`, from the bundle's start (`startOf`), each only when it has one. */
-function started(external) {
-  const { command, args } = startOf(external);
-  return { ...(command.length ? { command } : {}), ...(args.length ? { args } : {}) };
+/**
+ * A container's `command` and `args`, from the bundle's start (`startOf`),
+ * each only when it has one. `flags` follow the bundle's args: the addresses
+ * of a Worker host's bindings (`hostFlags`), which refuses a host that has
+ * flags and no args.
+ */
+function started(external, flags = []) {
+  const start = startOf(external);
+  const args = [...start.args, ...flags];
+  return { ...(start.command.length ? { command: start.command } : {}), ...(args.length ? { args } : {}) };
 }
 
 /**
@@ -241,20 +280,20 @@ function admitted(name, callers, bridges) {
  *   lock's image pins (`lockedImages`)
  * @returns {string} YAML, with a header saying where each part came from
  */
-export function kubernetesWorkload(bundle, { bundles, connections, env, images = new Map() }) {
+export function kubernetesWorkload(bundle, { bundles, connections, env, images = new Map(), declared }) {
   const external = requireWorkload(bundle);
   const { image, pinnedBy } = workloadImage(external, images);
   const name = bundle.name;
   const byName = new Map(bundles.map((b) => [b.name, b]));
   const ports = portsFor(byName.get(name), env).filter(isExposed);
   const job = external.runs === "job";
-  const { rows, literal, bound, secrets, inside } = podEnv(bundle, { byName, connections, env, kind: "kubernetes" });
+  const { rows, literal, bound, secrets, inside, flags } = podEnv(bundle, { byName, connections, env, kind: "kubernetes", declared });
   const resources = resourcesOf(bundle);
 
   const container = {
     name,
     image,
-    ...started(external),
+    ...started(external, flags),
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
@@ -305,7 +344,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
  * protocol Knative has a wire for. A job is not a Knative Service: it has no
  * requests to scale on.
  */
-export function knativeWorkload(bundle, { bundles, connections, env, images = new Map() }) {
+export function knativeWorkload(bundle, { bundles, connections, env, images = new Map(), declared }) {
   const external = requireWorkload(bundle);
   const { image, pinnedBy } = workloadImage(external, images);
   const name = bundle.name;
@@ -323,12 +362,12 @@ export function knativeWorkload(bundle, { bundles, connections, env, images = ne
   if (wires.length === 0) {
     throw new Error(`${where} port "${port.name}" speaks "${port.appProtocol}", which Knative has no wire for; a Knative Service serves HTTP only`);
   }
-  const { rows, literal, bound, secrets, inside } = podEnv(bundle, { byName, connections, env, kind: "knative" });
+  const { rows, literal, bound, secrets, inside, flags } = podEnv(bundle, { byName, connections, env, kind: "knative", declared });
   const resources = resourcesOf(bundle);
   const container = {
     name,
     image,
-    ...started(external),
+    ...started(external, flags),
     // Knative reads the wire from the port's name, and routes to this number.
     ports: [{ name: wires[0], containerPort: port.listen }],
     ...(rows.length ? { env: rows } : {}),

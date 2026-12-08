@@ -121,9 +121,10 @@ address. `task serve:local` gives each external service the address its peer
 listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
 `127.0.0.1:7532`, rosary `8383`, notme `8788`, the companion `8385`, the LLO
 daemon `8384` and the key helper `8786`. A peer that is not running fails only
-the calls that reach it. To move one for a run, append its flag:
-`task serve:local -- --external-addr=MACHE_MCP=127.0.0.1:9000`
-([ADR-0075 §14](docs/adr/0075-one-graph.md)).
+the calls that reach it. To move one for a run, append its flag. A
+connection's service is named for the Worker and its binding:
+`task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
+([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)).
 
 **Where DO SQLite lands:** Path B writes to `/data/do` by default
 (matches the apko image's mount point per `apko.yaml:50`). On Linux

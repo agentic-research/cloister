@@ -204,10 +204,10 @@ for (const b of cluster.bundles) {
 
   // Build env: an env row bound to a connection holds its target's address
   // here (a relocated socket, or loopback), and any other row its value. A
-  // row bound to an edge inside this bundle's workerd is a service binding in
-  // its config, with no address for a launcher to give (ADR-0089 §4).
+  // bundle that names a Worker gets none: a Worker reads no variable, and each
+  // of its rows is a service binding in its workerd config (ADR-0075 §14).
   const env = {};
-  for (const e of placedEnvRows(b, cluster)) {
+  for (const e of placedEnvRows(b)) {
     try {
       env[e.name] = e.connection ? devAddress(b, e) : e.value;
     } catch (error) {

@@ -139,7 +139,8 @@ function richCluster() {
             ipcSocket: "/run/router.sock",
             httpPort: 8787,
             args: ["--ipc-socket", "/run/router.sock"],
-            env: [{ name: "DEBUG", value: "1" }, { name: "STORE_URL", connection: "store" }, { name: "TOOL", connection: "tool" }],
+            // It names a Worker, so each row is a binding (ADR-0075 §14).
+            env: [{ name: "STORE_URL", connection: "store" }, { name: "TOOL", connection: "tool" }],
             entryPoint: "",
             executionMode: "",
           },
@@ -175,7 +176,7 @@ function richCluster() {
             ipcSocket: "",
             httpPort: 0,
             args: [],
-            env: [],
+            env: [{ name: "DEBUG", value: "1" }],
             entryPoint: "",
             executionMode: "",
           },

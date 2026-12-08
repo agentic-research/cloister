@@ -11,9 +11,11 @@
 // gen/emit-workerd-config.mjs replaces each marker, in the config the image
 // ships (dist/config.capnp), with one binding per connection the bundle that
 // is that Worker declares in cluster.toml, and one external service per
-// connection to a peer outside the workerd (worker-connections.mjs says
-// which). The rails read config.capnp with the same entries added
-// (withConnectionBindings), so they check what the image runs.
+// connection to a peer outside the workerd, named `<worker>.<binding>` so
+// that two Workers of one config can read bindings of one name
+// (worker-connections.mjs says which, and names them). The rails read
+// config.capnp with the same entries added (withConnectionBindings), so they
+// check what the image runs.
 //
 // One config is one process, so it carries the Workers of one host: that
 // bundle's own Worker and the Workers it hosts (ADR-0089). `configHost` says
@@ -21,8 +23,8 @@
 //
 // No address is the image's. Every external service's address in the config
 // is UNWIRED_ADDRESS, and the placement gives the real one on workerd's
-// command line, `--external-addr=<name>=<address>`, which workerd's
-// ExternalServer documents for exactly this. Nothing can listen on port 0, so
+// command line, `--external-addr=<service>=<address>` (`hostFlags`), which
+// workerd's ExternalServer documents for exactly this. Nothing can listen on port 0, so
 // a connection no placement wired fails at the dial, and whatever shares the
 // gateway's loopback cannot answer it.
 //
@@ -60,7 +62,7 @@ function markerLines(lines, marker) {
 function serviceLines(row, indent) {
   return [
     `${indent}# Generated from cluster.toml (${CITE}): bundle "${row.bundle}", connection "${row.connection}".`,
-    `${indent}( name = "${row.name}", external = ( address = "${UNWIRED_ADDRESS}", http = () ) ),`,
+    `${indent}( name = "${row.service}", external = ( address = "${UNWIRED_ADDRESS}", http = () ) ),`,
   ];
 }
 
@@ -236,6 +238,6 @@ export function withConnectionBindings(config, cluster, noNetwork) {
     const added = own.map((r) => ({ name: r.name, service: { name: r.service, props: { empty: null } } }));
     return { ...s, worker: { ...s.worker, bindings: [...(s.worker.bindings ?? []), ...added] } };
   });
-  const external = rows.filter((r) => r.external).map((r) => ({ name: r.name, external: { address: UNWIRED_ADDRESS, http: { style: "host" } } }));
+  const external = rows.filter((r) => r.external).map((r) => ({ name: r.service, external: { address: UNWIRED_ADDRESS, http: { style: "host" } } }));
   return { ...config, services: [...services, ...external, noNetwork] };
 }

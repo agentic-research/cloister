@@ -329,6 +329,12 @@ declares them once, and the check holds each workload to them. A variable the
 platform sets is the platform's, not the bundle's, so it is reported
 `unknown` (decision 3) and not compared.
 
+A bundle that runs workerd is not started with variables for its Workers'
+connections: a Worker reads none. Each binding that leaves the bundle's
+workerd is given its address on workerd's command line, and the check
+holds each address under the field `binding`
+([ADR-0075](0075-one-graph.md) §15, 2026-12-08).
+
 The drafted kind smoke runs all four (`task smoke:lowered-drafted`). GCP
 calls four of its workloads `<name>-prod`, and the fifth what kind calls it.
 The draft names each and names batch's container, and the check joins by
@@ -827,11 +833,11 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §5, §6 One system in GCP and on Kubernetes, held to one `cluster.toml` | run in CI (`task smoke:lowered-drafted`): drafted from a Cloud Run plan, the plan checked against the draft and failing on any `undeclared` or `contradicted` finding (each edge evidenced by its address and by an invoker grant to its source's own account, and each workload running what its bundle declares; the server's URL, known only after apply, is the one `unknown`, pinned in `task lint`), then lowered and applied to kind, where the same graph is observed |
 | §7 A port's dialled number and `expose` per placement (`[[bundles.placements.ports]]`) | built |
 | §7 Lower a bundle to a Knative Service | built; applied to a kind cluster with Knative in CI (`task smoke:lowered-knative`) |
-| §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`. Not run on a live microVM in CI |
+| §7 Lower a connection binding to a microVM | built (`runtime plan`): the address the grant presents in the guest, `127.0.0.1:<guestPort>`, as a variable, or for a Worker's binding on workerd's command line (ADR-0075 §15). Not run on a live microVM in CI |
 | §7 Lower a secret binding to a microVM | refused: a launch plan carries no secret, and the credential path into a guest is the vault |
 | §4 A bundle's name per environment (`[[bundles.placements]] name`) | built: used by `inspect --env`, which reports a bundle placed there under a name no resource has, and an environment `cluster.toml` places nothing in (amendment 2026-12-01). Where a bundle goes by another name, a resource of its own name is not it (amendment 2026-12-04) |
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
-| §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
+| §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |

@@ -2989,12 +2989,20 @@ test("Inv 16 (a) — a connection's binding is generated, and one declared by ha
   assert.equal(binding.status, 1, binding.stderr);
   assert.match(binding.stderr, /Worker "cloister" in config\.capnp declares a binding named "MACHE_MCP", and bundle "cloister-router" reads connection "mache-mcp" as "MACHE_MCP", which generates that binding \(Inv 16 \(a\), ADR-0075 §14\)/);
 
+  // The generated external service is named for the Worker and the
+  // binding, so a service config.capnp declares under that name is refused,
+  // and one under the binding's name alone is not that service.
   const service = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [] }],
+    services: [{ name: "cloister.MACHE_MCP", external: true }],
+  } });
+  assert.equal(service.status, 1, service.stderr);
+  assert.match(service.stderr, /config\.capnp declares a service named "cloister\.MACHE_MCP", and bundle "cloister-router" reads connection "mache-mcp" as "MACHE_MCP", which generates that service \(Inv 16 \(a\), ADR-0075 §14\)/);
+  const bare = lintScenario({ cluster, config: {
     workers: [{ name: "cloister", bindings: [] }],
     services: [{ name: "MACHE_MCP", external: true }],
   } });
-  assert.equal(service.status, 1, service.stderr);
-  assert.match(service.stderr, /config\.capnp declares a service named "MACHE_MCP", and bundle "cloister-router" reads connection "mache-mcp" as "MACHE_MCP", which generates that service \(Inv 16 \(a\), ADR-0075 §14\)/);
+  assert.doesNotMatch(bare.stderr, /which generates that service/);
 });
 
 test("Inv 16 — a connection to a bundle inside the workerd is bound to its Worker, with no address", () => {

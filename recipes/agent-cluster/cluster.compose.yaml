@@ -30,9 +30,9 @@ services:
       - "serve"
       - "--experimental"
       - "/usr/share/cloister/dist/config.capnp"
-      - "--external-addr=MACHE_MCP=127.0.0.1:7532"
-      - "--external-addr=NOTME=notme-identity:8788"
-      - "--external-addr=COMPANION=companion:9091"
+      - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
+      - "--external-addr=cloister.NOTME=notme-identity:8788"
+      - "--external-addr=cloister.COMPANION=companion:9091"
     networks:
       - edge-cloister-router-companion
       - edge-cloister-router-notme-identity

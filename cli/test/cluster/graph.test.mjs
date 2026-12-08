@@ -192,7 +192,8 @@ test("a host's container runs the command it declares and then one address per c
         assert.equal(flags.length, carried.length, `${where}: one address per connection that leaves it, and nothing else: ${JSON.stringify(flags)}`);
         flags.forEach((flag, i) => {
           const { name, over, scheme } = carried[i];
-          const prefix = `--external-addr=${name}=`;
+          // The external service is named for the Worker and the binding.
+          const prefix = `--external-addr=${b.workerdServiceName}.${name}=`;
           assert.ok(flag.startsWith(prefix), `${where}: ${flag} gives the address of "${name}"`);
           const address = flag.slice(prefix.length);
           const dialled = address.startsWith("unix:") ? `socket ${address.slice("unix:".length)}` : `${scheme}://${address}`;

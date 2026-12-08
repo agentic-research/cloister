@@ -221,6 +221,18 @@ that is the bundle there is held to it, field by field:
   does (a row that names none reads `latest`); or, for one bound to a
   connection, the whole address of the workload that connection reaches
   there, with the same path;
+- for a bundle that runs workerd, each binding of its Workers that leaves
+  it. Such a bundle has no variables, since a Worker reads none: the
+  workload gives each binding's external service its address on workerd's
+  command line, after the bundle's arguments
+  (`--external-addr=<worker>.<binding>=<host>:<port>`). The last flag for a
+  service is the one workerd keeps, and it is held as a variable bound to
+  the connection is. The command and arguments are compared up to the end
+  of the bundle's. A binding with no flag is `contradicted`, since workerd
+  then dials `127.0.0.1:0`, where nothing answers, and so is any other
+  argument after the bundle's. A flag for a service no binding declares is
+  `undeclared`: workerd stops at it before it serves
+  ([ADR-0075](adr/0075-one-graph.md) §15);
 - each port, by number, and by protocol where the plan declares one. A port
   the bundle listens on and the workload does not declare is `contradicted`
   on Cloud Run, which serves a container on the one port it declares, and
