@@ -240,9 +240,10 @@
         "name": { "type": "string", "description": "What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only." },
         "sharesNetworkOf": { "type": "string", "description": "The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own." },
         "container": { "type": "string", "description": "Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only." },
-        "secrets": { "type": "array", "items": { "$ref": "#/$defs/PlacementSecret" }, "description": "Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only." }
+        "secrets": { "type": "array", "items": { "$ref": "#/$defs/PlacementSecret" }, "description": "Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only." },
+        "extraManifests": { "type": "array", "items": { "type": "string" }, "description": "More rendered manifest files that are part of this placement, each a path relative to the cluster directory: objects kept in files of their own, such as a ConfigMap or a Secret the workload reads. They are read, checked and copied with 'manifest', which the row must also name." }
       },
-      "required": ["env", "kind", "manifest", "ports", "name", "sharesNetworkOf", "container", "secrets"],
+      "required": ["env", "kind", "manifest", "ports", "name", "sharesNetworkOf", "container", "secrets", "extraManifests"],
       "additionalProperties": false
     },
     "ConfinementFs": {

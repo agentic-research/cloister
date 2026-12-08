@@ -64,19 +64,46 @@ function portText(port, bundle) {
   return `${code(port.name)}: ${facts.join(", ")}`;
 }
 
-/** One placement row, every field it sets. */
-function placementText(row) {
-  const facts = [code(row.kind)];
-  if (row.name) facts.push(`named ${code(row.name)} there`);
-  if (row.sharesNetworkOf) facts.push(`in ${code(row.sharesNetworkOf)}'s network namespace`);
-  if (row.manifest) facts.push(`manifest ${code(row.manifest)}`);
-  for (const p of row.ports ?? []) {
+/**
+ * What each field of a placement row adds to its cell, in the order a cell
+ * states them. A field a row leaves unset adds nothing. `env` is the column
+ * the cell is in.
+ *
+ * Every field of the schema's PlacementSpec is here: `unwordedPlacementFields`
+ * names one that is not, and `render` refuses to build the page while there
+ * is one. A row was once shown without its `container` and its `secrets`,
+ * under a comment that said every field was stated.
+ */
+export const PLACEMENT_FACTS = Object.freeze({
+  env: () => [],
+  kind: (row) => [code(row.kind)],
+  name: (row) => (row.name ? [`named ${code(row.name)} there`] : []),
+  sharesNetworkOf: (row) => (row.sharesNetworkOf ? [`in ${code(row.sharesNetworkOf)}'s network namespace`] : []),
+  manifest: (row) => (row.manifest ? [`manifest ${code(row.manifest)}`] : []),
+  extraManifests: (row) => ((row.extraManifests ?? []).length ? [`extra manifests ${row.extraManifests.map(code).join(" and ")}`] : []),
+  container: (row) => (row.container ? [`its container is ${code(row.container)}`] : []),
+  ports: (row) => (row.ports ?? []).map((p) => {
     const changes = [];
     if (p.port) changes.push(`dialled on ${p.port}`);
     if (p.expose) changes.push(`exposed ${code(p.expose)}`);
-    facts.push(`port ${code(p.name)} ${changes.join(" and ")}`);
-  }
-  return facts.join(", ");
+    return `port ${code(p.name)} ${changes.join(" and ")}`;
+  }),
+  secrets: (row) => (row.secrets ?? []).map((s) => {
+    const reads = [];
+    if (s.secret) reads.push(`secret ${code(s.secret)}`);
+    if (s.secretKey) reads.push(`key ${code(s.secretKey)}`);
+    return `${code(s.variable)} reads ${reads.join(", ")}`;
+  }),
+});
+
+/** The fields of the schema's PlacementSpec that `PLACEMENT_FACTS` does not word. */
+export function unwordedPlacementFields(schema) {
+  return Object.keys(schema.$defs.PlacementSpec.properties).filter((field) => !Object.hasOwn(PLACEMENT_FACTS, field));
+}
+
+/** One placement row, every field it sets. */
+function placementText(row) {
+  return Object.values(PLACEMENT_FACTS).flatMap((facts) => facts(row)).join(", ");
 }
 
 /**
@@ -112,6 +139,13 @@ export function fenced(info, body) {
  * @param {object} [schema] the published cluster.toml schema
  */
 export function render(cluster, schema = tomlSchema()) {
+  const unworded = unwordedPlacementFields(schema);
+  if (unworded.length > 0) {
+    throw new Error(
+      `gen-topology-docs: a placement row's ${unworded.map((f) => JSON.stringify(f)).join(", ")} has no wording, so the page would show a ` +
+      `row without it. Add it to PLACEMENT_FACTS in gen/topology-docs.mjs`,
+    );
+  }
   const bundles = cluster.bundles ?? [];
   const byName = new Map(bundles.map((b) => [b.name, b]));
   const bundleDef = schema.$defs.Bundle;

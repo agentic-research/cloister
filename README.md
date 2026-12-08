@@ -108,9 +108,25 @@ address that names another service with no declared connection fails the
 build. So does a cluster address in a service's own namespace that is not
 that service.
 
+A service's manifest may be several files. A ConfigMap or Secret kept in a
+file of its own is read when the placement row lists the file:
+
+```toml
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "orders.yaml"
+extraManifests = ["orders-config.yaml"]
+```
+
+The files are read as one manifest, and each is copied unchanged under a name
+that keeps the order to apply them in: a file that declares a Namespace, then
+the listed files as written, then `manifest`. A value is never printed, only
+the host and port recognised in it.
+
 What the check could not hold is printed as a note that starts with its
 kind, and the run still exits 0. `undeclared` is a cluster address that is no
-service placed here. `unknown` is a ConfigMap or Secret no manifest defines,
+service placed here. `unknown` is a ConfigMap or Secret no file read defines,
 or a connection no value names. To refuse them in CI:
 
 ```sh

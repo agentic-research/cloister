@@ -360,7 +360,11 @@ export const COMMANDS = [
       "manifest's Service against the ports cluster.toml declares, copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
       "bundle: the Namespace, a default-deny-ingress NetworkPolicy, and one " +
-      "NetworkPolicy per declared connection into it. Apply each bundle's " +
+      "NetworkPolicy per declared connection into it. A manifest is the file " +
+      "the placement row names and each file the row lists in extraManifests: they " +
+      "are read as one manifest, and each is copied unchanged under a name that " +
+      "keeps the order they are applied in, which is a file that declares a " +
+      "Namespace, then the listed files as written, then the manifest. Apply each bundle's " +
       "directory with `kubectl apply -n <bundle> -f <out>/<bundle>`. For each bundle " +
       "placed \"knative\", checks its Knative Service, copies its manifest unchanged and adds " +
       "the Namespace the Service names when the manifest does not declare it. No " +
@@ -379,7 +383,8 @@ export const COMMANDS = [
       "For both kinds, the in-cluster addresses in each container's " +
       "environment (resolved through envFrom, env, valueFrom and variable " +
       "references, for a ConfigMap or Secret that any manifest read in this run " +
-      "applies in the pod's namespace), args and " +
+      "applies in the pod's namespace, so one kept in a file of its own is read " +
+      "when the placement row lists that file), args and " +
       "command are held to the declared connections: an " +
       "address naming another bundle with no declared connection, or on a " +
       "port no declared connection reaches, fails the build. So does a cluster " +
@@ -439,7 +444,8 @@ export const COMMANDS = [
     summary: "Write each kubernetes- or knative-placed bundle's manifest from cluster.toml",
     detail:
       "For each bundle placed \"kubernetes\" or \"knative\" in --env, writes the manifest " +
-      "its placement row names, from the bundle as cluster.toml declares it. On kubernetes: " +
+      "its placement row names, from the bundle as cluster.toml declares it, and never a " +
+      "file the row lists in extraManifests, which is the operator's. On kubernetes: " +
       "a Deployment and a Service, or a Job when the bundle has runs = \"job\". On knative: " +
       "a Knative Service. A port is dialled on the number its placement row gives " +
       "([[bundles.placements.ports]]) and listened on at the bundle's own number, so a " +

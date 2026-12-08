@@ -8,6 +8,53 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — a placement's manifest may be several files (ADR-0070 §2)
+
+- A `kubernetes` or `knative` placement row may list more files of its
+  manifest, beside `manifest`: `extraManifests = ["web-config.yaml"]`. A
+  ConfigMap or Secret kept in a file of its own is then read, and the address
+  in it is held to the declared connections. Before, a reference to one was
+  `unknown`, and `cluster k8s --fail-on unknown` could not pass for a
+  manifest kept that way.
+- The files are one manifest. Every check reads them together. A message
+  about one object names the file it is in, and a message about the manifest
+  as a whole names every file.
+- Each file is copied unchanged into the bundle's directory, named in the
+  order `kubectl apply -f <directory>` must take them: a file that declares a
+  Namespace, then the listed files as the row writes them, then `manifest`. A
+  bundle with one file keeps `10-<file>`. With several they are
+  `10-<position>-<file>`, so **a row that gains a file changes the names in
+  `--out`**, and `cluster k8s` refuses an `--out` that still holds the old
+  ones. Clear it.
+- **A copy is always named so that kubectl reads it.** `kubectl apply -f
+  <directory>` reads only the files named `.json`, `.yaml` or `.yml`, and
+  skips any other without a word. A manifest called `rendered` was copied as
+  `10-rendered`, and applying the directory left the workload out. Such a
+  copy now has `.yaml` added to its name. This was so before, for the one
+  `manifest`.
+- `cluster lower` writes `manifest` and never a listed file. Its header
+  says, beside a Secret it asks for to hold a connection's address, that
+  listing the Secret's file lets `cluster k8s` read the address and hold it.
+- Two notes of `cluster k8s` are reworded, because a Secret in a listed file
+  is read. `…, as cluster.toml declares. No manifest read here defines it, so
+  its value is not read` said `A secret's value is never read`. `…:
+  cluster.toml says its address is in secret "s" (env V), and no value read
+  here names it, so this edge is declared, not observed` said the same. A
+  script that matched either line needs the new text.
+- A manifest file that cannot be read is refused with the bundle that names
+  it (`bundle "web" manifest web-config.yaml cannot be read: …`), where it
+  was the bare error of the read.
+- `docs/reference/bundle-topology.md` left two fields out of a placement
+  row's cell, `container` and `secrets`. The page now takes the fields from
+  the schema, and its build fails on one it has no wording for.
+- The kind smoke runs this on a real cluster: `reader` takes its address
+  from a Secret in a file of its own, in a Namespace its operator wrote in
+  another, and reaches the server.
+- Still open: a ConfigMap or Secret that something else creates in the
+  cluster is not read, and neither is a file mounted into a container.
+  `cluster k8s` does not write what a kind run needs yet. A cluster address
+  that is no bundle placed here is a note unless `--fail-on` names it.
+
 ### 2026-12 — mermaid 12 for the diagram rail
 
 - `mermaid` moves from 11.17.2 to 12.4.1. Only `task mermaid:lint` uses it:

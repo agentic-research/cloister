@@ -424,7 +424,7 @@ enough to refuse without being asked.
    holds only its own manifest, so nothing changes for one: a ConfigMap kept
    in a file beside the manifest is still not read. It helps `knative`
    bundles that share a namespace. A placement that names more than one file
-   is what closes the rest.
+   is what closes the rest, and the amendment below is that.
 5. **Every note has a kind**, in the words `inspect` uses for its findings
    ([ADR-0073](0073-resource-facts-are-imported-never-granted.md) §5):
 
@@ -461,6 +461,106 @@ either kind, and `cli/test/cluster/lower.test.mjs` holds that in `task lint`.
 Still not read: a ConfigMap or Secret that no manifest of the run holds, and
 files mounted into a container. A whole Secret taken with `envFrom` names no
 variable, so no env row can account for it, and it is `unknown`.
+
+**Amendment (2026-12-08): a placement's manifest may be several files.** Point
+4 above ends on what it did not reach. A `kubernetes` bundle's manifest was
+one file, so a ConfigMap or Secret kept in a file beside it was not read, and
+the address in it was held to nothing. It was not copied either, so the
+directory `cluster k8s` wrote for the bundle was not all there was to apply.
+Manifests are often kept this way: a chart rendered to a file for each
+template, a build written out one object to a file, and the manifest
+`cluster lower` writes, which refers to a Secret by name and never holds it.
+
+A placement row may list the rest of its manifest:
+
+```toml
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "web.yaml"
+extraManifests = ["web-config.yaml", "web-secrets.yaml"]
+```
+
+1. **The files are one manifest.** Every rule of this section reads them
+   together. A bundle that exposes a port declares exactly one core Service
+   across them, in whichever file. Each object is held to the bundle's
+   namespace. The address check reads the containers of every file, and
+   resolves a reference among the ConfigMaps and Secrets of every file.
+   `--locked` holds each file's images. The node port a microvm caller dials
+   is read from the file that holds the Service. A message about one object
+   names the file it is in, and a message about the manifest as a whole names
+   every file.
+2. **Each file is named.** The list holds files. It takes no directory and no
+   pattern, so what is read and what is applied is what the row says, and a
+   file that appears in a directory is not applied by a run nobody changed.
+   Kustomize names each file of a build the same way, and lists globs among
+   the features it leaves out on purpose ("Globs in kustomization files",
+   Eschewed Features, in its documentation).
+3. **`manifest` is still one file, and the list is a second field.**
+   `cluster lower` writes the file `manifest` names, and needs one name to
+   write. The listed files are the operator's: lowering never writes one, and
+   `cluster k8s` refuses a row whose listed file cannot be read, by the
+   bundle that names it. The schema is also append-only
+   ([ADR-0004](0004-capnp-manifest.md)), so a field cannot change from one
+   path to several.
+4. **Each file is copied unchanged, under a name that keeps the order to
+   apply them in.** `kubectl apply -f <directory>` reads a directory's files
+   in name order and applies each object as it reads it. It sorts nothing by
+   kind, and it refuses an object whose namespace does not exist yet. So the
+   order is: a file that declares a Namespace, then the listed files in the
+   order the row writes them, then `manifest`. What a workload reads is
+   applied before the workload, and a row that needs another order among its
+   listed files writes them in it. One file keeps the name it had,
+   `10-<file>`. Several are `10-<position>-<file>`, with the position padded
+   to one width. A row that gains a file changes those names, and
+   `cluster k8s` already refuses an `--out` that holds a file the run would
+   not write.
+5. **A copy's name is one kubectl reads.** In a directory kubectl reads only
+   the files whose names end `.json`, `.yaml` or `.yml`, and skips any other
+   without a word (`FileExtensions` and `ExpandPathsToFileVisitors` in
+   `k8s.io/cli-runtime`, read at v0.37.3). A manifest the operator calls
+   `rendered` was copied as `10-rendered`, and applying the directory left
+   the workload out. That was so for the one `manifest` before there was a
+   list. A copy whose name would be skipped now has `.yaml` added. What is in
+   it is unchanged: kubectl decodes a file as YAML or JSON by its content.
+6. **Two files of one manifest that define a ConfigMap or Secret differently
+   are not read**, as two manifests that do are not (point 4 above). The one
+   a pod starts with is the one applied last. Reading that off the order
+   would make what the check found depend on it. The note names both files.
+7. **`toml-to-cluster` refuses**, by name: a list on a constructed kind, a
+   list on a row with no `manifest`, a path that is not relative to the
+   cluster directory or is spelled with `.` or `..`, and a file named more
+   than once in `manifest` and the list together.
+
+**A Secret in a listed file is read.** The 2026-11-18 amendment already says a
+Secret in the manifest is read for the address in it and never printed. A
+Secret kept in a file of its own is in the manifest once the row lists the
+file. That changes what `declared` means in the table above, which says a
+secret's value is never in a manifest that is safe to keep. `declared` is now
+a variable that reads the Secret key `cluster.toml` declares for it, where no
+file read defines that Secret. A secret that holds a credential is not kept in
+a file, and the declaration is where its reference ends. One that holds only
+an address may be. A row that lists its file has the address read and held to
+the connection, and the edge is then `evidenced` where it was `unknown`. The
+header `cluster lower` writes says so beside each Secret it asks the operator
+to create for a connection's address.
+
+The topology page
+([ADR-0087](0087-a-page-that-restates-a-declaration-is-rendered-from-it.md))
+states each field a placement row sets. It left out two, `container` and
+`secrets`. It now takes the fields from the schema, and the build fails on a
+field it has no wording for.
+
+The kind smoke holds this on a real cluster (`dev/lowered-kind.sh`,
+`test/e2e/lowered-kind`). `reader` takes the server's address from a Secret
+in a file of its own, and runs in a Namespace its operator wrote in another.
+The row lists the Namespace's file last. It is applied first, or the Secret
+would be refused for want of it. The smoke reads the address from inside the
+pod, dials it, and finds the operator's label on the Namespace.
+`cli/test/cluster/extra-manifests.test.mjs` holds the rest in `task lint`.
+
+Still not read: a ConfigMap or Secret that no listed file holds, which
+something else creates in the cluster, and files mounted into a container.
 
 ### 3. Channel strength is a property of the placement, and it is ordered
 
@@ -604,10 +704,12 @@ ADR's §4.*
   on.
 - The forwarded `kubernetes` row of §4 is built: `cloister cluster k8s --env
   <name> --out <dir>`. For each bundle placed `kubernetes`, it:
-  - parses the rendered manifest with a YAML parser;
+  - parses the rendered manifest with a YAML parser, every file of it
+    (`manifest` and the row's `extraManifests`, §2 amendment of 2026-12-08);
   - requires exactly one Service, carrying every exposed port with the same
     name, number and `appProtocol`;
-  - copies the manifest byte-for-byte;
+  - copies each file of the manifest byte-for-byte, under a name kubectl
+    reads in a directory, in the order to apply them;
   - adds a Namespace named after the bundle, unless the manifest declares it,
     and refuses objects in any other namespace;
   - adds a default-deny-ingress NetworkPolicy;

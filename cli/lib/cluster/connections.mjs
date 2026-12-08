@@ -241,6 +241,30 @@ export function requireManifest(bundle, env, command) {
 }
 
 /**
+ * Every file of the manifest of a bundle placed in `env`: the files its
+ * placement row lists in `extraManifests`, in the order written, then
+ * `manifest` (ADR-0070 §2, amendment of 2026-12-08). Together they are the
+ * bundle's manifest, and a reader takes them as one. Empty when the row
+ * names no manifest.
+ *
+ * @returns {string[]} cluster-dir-relative paths, no path twice
+ */
+export function placementManifests(bundle, env) {
+  const row = (bundle?.placements ?? []).find((p) => p.env === env);
+  const manifest = row?.manifest ?? "";
+  return manifest === "" ? [] : [...(row.extraManifests ?? []), manifest];
+}
+
+/**
+ * `placementManifests`, for a command that must read a manifest. Throws by
+ * name when the row names none.
+ */
+export function manifestFiles(bundle, env, command) {
+  requireManifest(bundle, env, command);
+  return placementManifests(bundle, env);
+}
+
+/**
  * Every `sharesNetworkOf` names something that can host a namespace: another
  * external bundle, placed `compose` in the same env, that does not itself
  * join one (a chain would leave "whose loopback is this" to be worked out),
@@ -361,6 +385,34 @@ function assertPlacements(b) {
       if (problem) {
         throw new Error(`${where}: manifest ${JSON.stringify(p.manifest)} ${problem}; it must be relative to the cluster directory`);
       }
+    }
+    // More files of the same manifest (ADR-0070 §2, amendment of 2026-12-08).
+    // They add to `manifest`, so a row names that first, and a file is named
+    // once: the path check leaves one spelling of each path, so two entries
+    // that are equal are the same file.
+    const extras = p.extraManifests ?? [];
+    if (CONSTRUCTED_KINDS.includes(p.kind) && extras.length > 0) {
+      throw new Error(
+        `${where}: kind "${p.kind}" is constructed by cloister and takes no extraManifests ` +
+          `(extraManifests is for forwarded kinds: ${FORWARDED_KINDS.join(", ")})`,
+      );
+    }
+    if (extras.length > 0 && p.manifest === "") {
+      throw new Error(
+        `${where}: extraManifests lists files that are part of the placement's manifest, and the row names no \`manifest\`. ` +
+          `Name one of them as \`manifest\`: it is the file \`cluster lower\` writes when it does not exist`,
+      );
+    }
+    const named = new Set([p.manifest]);
+    for (const path of extras) {
+      const problem = relativePathProblem(path);
+      if (problem) {
+        throw new Error(`${where}: extraManifests entry ${JSON.stringify(path)} ${problem}; it must be relative to the cluster directory`);
+      }
+      if (named.has(path)) {
+        throw new Error(`${where}: ${JSON.stringify(path)} is named more than once, in \`manifest\` and extraManifests together. A file is part of a placement's manifest once`);
+      }
+      named.add(path);
     }
     // The number a port is dialled on here, when it is not the one the
     // workload listens on (ADR-0074 §7).

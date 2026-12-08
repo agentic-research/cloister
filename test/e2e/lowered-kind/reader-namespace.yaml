@@ -1,0 +1,11 @@
+# `reader`'s Namespace, declared by the operator so that it carries a label of
+# theirs (dev/lowered-kind.sh reads the label back from the cluster).
+#
+# `cluster k8s` writes a Namespace only for a bundle whose files declare none,
+# and applies a file that declares one before the bundle's other files.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: reader
+  labels:
+    purpose: lowered-kind-smoke

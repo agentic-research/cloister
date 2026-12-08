@@ -109,9 +109,17 @@ function podEnv(bundle, { byName, connections, env, kind }) {
         );
       }
       rows.push({ name: row.name, valueFrom: { secretKeyRef: { name: secret, key } } });
+      // A Secret that holds an address is one `cluster k8s` can hold to the
+      // connection, when it is in a file the placement row lists (ADR-0070 §2,
+      // amendment of 2026-12-08). The header says so where the operator is
+      // told to create it. A secret that holds anything else has no such line.
       secrets.push(
         `env ${row.name}: create Secret "${secret}" with key "${key}" in namespace "${name}". Its value is not in cluster.toml` +
-          (row.connection ? `. cluster.toml says it holds the address of connection "${row.connection}": write the address for this placement into it` : ""),
+          (row.connection
+            ? `. cluster.toml says it holds the address of connection "${row.connection}": write the address for this placement into it. ` +
+              "If you keep that Secret in a file, list the file in this placement row's extraManifests: " +
+              "`cloister cluster k8s` then reads the address and holds it to the connection"
+            : ""),
       );
     } else {
       rows.push({ name: row.name, value: row.value });

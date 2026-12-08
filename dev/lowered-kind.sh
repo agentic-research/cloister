@@ -8,9 +8,10 @@
 #
 #   1. `cluster resolve` pins each image by its registry digest, and
 #      `cluster lower` writes the manifests from a hand-written cluster.toml
-#   2. `cluster k8s --locked --fail-on undeclared,unknown` checks them, each
-#      image pinned by digest and every address accounted for, and writes
-#      the NetworkPolicies
+#   2. `cluster k8s --locked --fail-on undeclared,unknown` checks them, with
+#      every file a placement row lists beside its manifest, each image pinned
+#      by digest and every address accounted for, and writes the
+#      NetworkPolicies and a copy of each file, named in the order to apply it
 #   3. `kubectl apply` puts all of it on a kind cluster
 #   4. then the graph is observed, not assumed
 #
@@ -19,6 +20,9 @@
 #   kubernetes (default)   test/e2e/lowered-kind/cluster.toml
 #       - the declared caller reaches the server at the address lowering wrote
 #       - the declared Job runs to completion
+#       - a bundle whose address is in a Secret, which the operator keeps in a
+#         file of its own, reaches the server at the address the cluster gave
+#         it, in the Namespace the operator wrote (ADR-0070 §2, extraManifests)
 #       - an undeclared pod is REFUSED by the cluster
 #
 #   knative                test/e2e/lowered-knative/cluster.toml
@@ -116,18 +120,23 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# host:port of a URL. One with no port is dialled on its scheme's port.
+hostport_of() { # <url>
+  local hostport="${1#*://}"
+  hostport="${hostport%%/*}"
+  case "$hostport" in *:*) ;; *) hostport="${hostport}:80" ;; esac
+  printf '%s' "$hostport"
+}
+
 # host:port of the address a bundle was GIVEN in an env var, read back from
 # what was applied. Using it, and not a copy typed here, is what makes this a
-# test of the lowering. A URL with no port is dialled on its scheme's port.
+# test of the lowering.
 given_hostport() { # <namespace> <kind/name> <env var> <jsonpath to the pod spec>
   local url
   url="$(k get "$2" -n "$1" -o "jsonpath={$4.containers[0].env[?(@.name==\"$3\")].value}")"
   [ -n "$url" ] || fail "$2 has no $3: lowering did not write the connection's address"
   printf '%s was given %s=%s\n' "$2" "$3" "$url" >&2
-  local hostport="${url#*://}"
-  hostport="${hostport%%/*}"
-  case "$hostport" in *:*) ;; *) hostport="${hostport}:80" ;; esac
-  printf '%s' "$hostport"
+  hostport_of "$url"
 }
 
 # A policy takes a moment to reach the node after it is applied, so each
@@ -195,7 +204,11 @@ if [ "$SCENARIO" = "drafted" ]; then
   node "$ROOT/bin/cloister.mjs" inspect --terraform "$WORK/plan.json" --dir "$WORK" --env prod --fail-on undeclared,contradicted \
     || fail "the plan does not check clean against the drafted cluster.toml: the report above says why"
 else
-  cp "$ROOT/$INPUT" "$WORK/cluster.toml"
+  # The scenario's directory is the cluster directory, copied whole:
+  # cluster.toml, and each file of the operator's that a placement row lists
+  # beside the manifest lowering writes (extraManifests). Lowering writes none
+  # of those.
+  cp -R "$(dirname "$ROOT/$INPUT")"/. "$WORK"/
 fi
 
 say "pin each image cluster.toml names by its registry digest"
@@ -243,6 +256,9 @@ if [ "$SCENARIO" = "knative" ]; then
 fi
 
 say "apply"
+# One directory for each bundle, applied whole. kubectl reads a directory's
+# files in name order, and `cluster k8s` named them for it: a Namespace before
+# what goes in it, and a ConfigMap or Secret before the workload that reads it.
 for dir in "$WORK"/k8s/*/; do
   bundle="$(basename "$dir")"
   k apply -n "$bundle" -f "$dir"
@@ -277,6 +293,29 @@ if [ "$SCENARIO" != "knative" ]; then
   say "the declared Job runs to completion"
   k wait --for=condition=complete job/probe -n probe --timeout=180s || fail "the probe Job did not complete: it could not reach the server"
   echo "ok: probe → server, and the Job finished"
+
+  if [ "$SCENARIO" = "kubernetes" ]; then
+    say "a bundle given its address in a Secret, in a file of its own, reaches the server"
+    # reader's manifest holds a reference to Secret "reader-env" and no
+    # address. The Secret is the operator's, in reader-secret.yaml, and
+    # reader's placement row lists that file. So `cluster k8s` read the address
+    # in it, held it to the declared connection, and copied the file to be
+    # applied before the workload that reads it. The address is read here from
+    # inside the pod: it is what the cluster gave the container.
+    k rollout status deployment/reader -n reader --timeout=180s
+    reader_url="$(k exec -n reader deployment/reader -- sh -c 'printf %s "$SERVER_URL"')"
+    [ -n "$reader_url" ] || fail "reader's container has no SERVER_URL: the Secret its placement row lists did not reach it"
+    printf 'deployment/reader was given SERVER_URL=%s, from Secret "reader-env"\n' "$reader_url"
+    must_connect "reader → server" reader deployment/reader "$(hostport_of "$reader_url")"
+
+    # The Namespace is the operator's as well, in reader-namespace.yaml, the
+    # last file the row lists. It was applied first, or the Secret would have
+    # been refused for want of it. Its label shows the Namespace on the cluster
+    # is the operator's object, and not one cloister wrote in its place.
+    purpose="$(k get namespace reader -o jsonpath='{.metadata.labels.purpose}')"
+    [ "$purpose" = "lowered-kind-smoke" ] || fail "namespace reader carries purpose=\"$purpose\", not the label the operator's own Namespace gives it"
+    echo "ok: reader runs in the Namespace its operator wrote"
+  fi
 
   if [ "$SCENARIO" = "drafted" ]; then
     say "a job that runs two containers runs the one --container named"

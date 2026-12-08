@@ -587,8 +587,10 @@ graph TB
   name. A bundle is matched to a resource by name, and a placement row may
   state the name it goes by in that environment.
 - **What cannot be read is declared, and said to be.** A secret's value is
-  never read. An env row may declare that a secret holds a connection's
-  address; reports then show the edge as declared, not observed.
+  not in a plan, and is in a manifest only when its placement row lists the
+  file that holds it. An env row may declare that a secret holds a
+  connection's address; reports then show the edge as declared, not observed,
+  until a listed file lets `cluster k8s` read the address and hold it.
 - **`cluster.toml` is the one description every placement is lowered from.**
   A bundle's image, arguments and environment are declared once. An env value
   that is another bundle's address is a *binding* to a connection, because the
