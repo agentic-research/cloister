@@ -107,7 +107,8 @@ default-deny-ingress NetworkPolicy, and one NetworkPolicy that admits `orders`
 pods to `dolt` pods on 3306.
 
 The service's address for Dolt (`dolt.dolt.svc.cluster.local:3306`) is written
-in `orders.yaml`. cloister does not emit env vars yet.
+in `orders.yaml`. `cluster k8s` writes no env vars: it holds the address the
+manifest carries to the declared connection.
 
 NetworkPolicy is only enforced when the CNI enforces it. kind's default CNI
 does from v0.24.

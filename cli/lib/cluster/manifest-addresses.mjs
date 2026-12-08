@@ -72,6 +72,22 @@ const CONFIG_MAP = Object.freeze({ group: "", kind: "ConfigMap" });
 const SECRET = Object.freeze({ group: "", kind: "Secret" });
 const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 
+/**
+ * The ConfigMaps and Secrets among `objects`, each with the namespace it is
+ * applied in and the manifest it came from.
+ *
+ * `namespace` is where an object that states none ends up: the namespace its
+ * manifest is applied in. A string when that is known. Anything else stands
+ * for a namespace that is not known, and equals only itself, so two objects
+ * applied together still match each other and nothing else matches them.
+ *
+ * @returns {Array<{object: object, namespace: unknown, path: string | undefined}>}
+ */
+export const configSources = (objects, namespace, path) =>
+  objects
+    .filter((o) => isObject(o, CONFIG_MAP) || isObject(o, SECRET))
+    .map((object) => ({ object, namespace: object.metadata?.namespace ?? namespace, path }));
+
 /** The string entries of a ConfigMap or Secret. A Secret's `stringData` wins over its base64 `data`, as it does in the API. */
 function entriesOf(obj) {
   const out = new Map();
@@ -114,36 +130,64 @@ function expand(text, env) {
  *      defined before it; in `args` and `command` it expands from the whole
  *      result.
  *
- * A ConfigMap or Secret is read only if it is an object in the same manifest.
- * A reference to one that is not there cannot be resolved: it is returned in
- * `unread`, and it still overrides, so an earlier value of that name is
- * dropped, never reported as the one in effect. A `valueFrom` that is not a
- * ConfigMap or Secret key (a field, a resource) holds no address.
+ * A reference is resolved the way the cluster resolves it: to the ConfigMap or
+ * Secret of that name in the pod's own namespace. `sources` is where it is
+ * looked for, and by default that is `objects` themselves. A caller that reads
+ * several manifests passes the ConfigMaps and Secrets of all of them, so one
+ * that another manifest applies into the same namespace is found.
  *
+ * A reference that resolves to nothing there is returned in `unread`. So is
+ * one that resolves to several objects whose entries differ: which of them a
+ * pod reads depends on the order they are applied in, so none is taken
+ * (`definedIn` names their manifests). Either way the reference still
+ * overrides: an earlier value of that name is dropped, never reported as the
+ * one in effect. A `valueFrom` that is not a ConfigMap or Secret key (a
+ * field, a resource) holds no address.
+ *
+ * @param {Array<object>} objects the workloads whose containers are read
+ * @param {object} [scope]
+ * @param {unknown} [scope.namespace] the namespace `objects` are applied in
+ *   (see `configSources`)
+ * @param {ReturnType<typeof configSources>} [scope.sources]
  * @returns {{strings: Array<{container: string, where: string, value: string}>,
- *            unread: Array<{container: string, where: string, kind: string, name: string}>}}
+ *            unread: Array<{container: string, where: string, kind: string, name: string,
+ *                           variable?: string, key?: string, namespace?: string, definedIn?: string[]}>}}
+ *   `variable` and `key` are set for a `valueFrom` reference: the one
+ *   variable it fills, and the key it reads. `namespace` is the pod's, when
+ *   it is known.
  */
-export function containerStrings(objects) {
+export function containerStrings(objects, { namespace: appliedIn, sources = configSources(objects, appliedIn) } = {}) {
   const strings = [];
   const unread = [];
-  const find = (id, name, namespace) =>
-    objects.find((o) => isObject(o, id) && o.metadata?.name === name
-      && (o.metadata?.namespace === undefined || namespace === undefined || o.metadata.namespace === namespace));
 
   for (const obj of objects) {
     const workload = WORKLOADS.find((id) => isObject(obj, id));
     if (!workload) continue;
     const pod = at(obj, workload.path);
-    const namespace = obj.metadata?.namespace;
+    const namespace = obj.metadata?.namespace ?? appliedIn;
     for (const c of [...list(pod?.initContainers), ...list(pod?.containers)]) {
       if (!isTable(c)) continue;
       const container = typeof c.name === "string" ? c.name : "";
       const env = new Map();
-      const source = (ref, where) => {
+      const source = (ref, where, variable) => {
         const id = ref.kind === "Secret" ? SECRET : CONFIG_MAP;
-        const found = typeof ref.name === "string" ? find(id, ref.name, namespace) : undefined;
-        if (!found) unread.push({ container, where, kind: ref.kind, name: String(ref.name ?? "") });
-        return found ? entriesOf(found) : null;
+        const found = typeof ref.name === "string"
+          ? sources.filter((s) => isObject(s.object, id) && s.object.metadata?.name === ref.name && s.namespace === namespace)
+          : [];
+        const entries = found.map((s) => entriesOf(s.object));
+        // The same object read twice (one file shared by two bundles) is one answer.
+        const answers = new Set(entries.map((e) => JSON.stringify([...e].sort())));
+        if (answers.size === 1) return entries[0];
+        unread.push({
+          container,
+          where,
+          kind: ref.kind,
+          name: String(ref.name ?? ""),
+          ...(variable === undefined ? {} : { variable, key: String(ref.key ?? "") }),
+          ...(typeof namespace === "string" ? { namespace } : {}),
+          ...(answers.size > 1 ? { definedIn: [...new Set(found.map((s) => s.path ?? ""))] } : {}),
+        });
+        return null;
       };
 
       for (const from of list(c.envFrom)) {
@@ -166,7 +210,7 @@ export function containerStrings(objects) {
         const keyRef = isTable(e.valueFrom?.secretKeyRef) ? { ...e.valueFrom.secretKeyRef, kind: "Secret" }
           : isTable(e.valueFrom?.configMapKeyRef) ? { ...e.valueFrom.configMapKeyRef, kind: "ConfigMap" } : null;
         if (!keyRef) continue;
-        const value = source(keyRef, `env ${e.name}`)?.get(keyRef.key);
+        const value = source(keyRef, `env ${e.name}`, e.name)?.get(keyRef.key);
         if (typeof value === "string") {
           env.set(e.name, { value, where: `env ${e.name} (${keyRef.kind} ${JSON.stringify(keyRef.name)} key ${JSON.stringify(keyRef.key)})` });
         }
@@ -230,12 +274,22 @@ export function addressesIn(value) {
 const CLUSTER_SUFFIXES = Object.freeze([".svc.cluster.local", ".svc"]);
 
 /**
- * `{service, namespace}` when `host` is a cluster DNS name for a Service
- * (`<service>.<namespace>.svc[.cluster.local]`), else null.
+ * `{service, namespace}` when `host` is a cluster DNS name under a Service
+ * (`[...]<service>.<namespace>.svc[.cluster.local]`), else null.
+ *
+ * Every name the specification of the cluster's DNS defines under `svc` has
+ * the Service and its namespace as the two labels before it. The Service's
+ * own name is those two. A pod of a headless Service is
+ * `<hostname>.<service>.<namespace>.svc`, and a port's SRV record is
+ * `_<port>._<proto>.<service>.<namespace>.svc`. So whatever stands in front
+ * of the two labels names something of that Service, and the Service dialled
+ * is the same (Kubernetes DNS-Based Service Discovery, version 1.1.0,
+ * sections 2.3 to 2.5).
  */
 export function clusterService(host) {
   const suffix = CLUSTER_SUFFIXES.find((s) => host.endsWith(s));
   if (!suffix) return null;
   const labels = host.slice(0, -suffix.length).split(".");
-  return labels.length === 2 && labels.every((l) => l !== "") ? { service: labels[0], namespace: labels[1] } : null;
+  if (labels.length < 2 || labels.some((l) => l === "")) return null;
+  return { service: labels.at(-2), namespace: labels.at(-1) };
 }

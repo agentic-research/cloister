@@ -367,6 +367,101 @@ what makes an edge.
 Not read: a ConfigMap or Secret that is not in the manifest, and files mounted
 into the container.
 
+**Amendment (2026-12-08): what the address check could not hold is a note with
+a kind, and a caller may refuse a kind.** The amendment above reports three
+things and refuses none of them: a cluster DNS name that is no placed bundle,
+a reference to a ConfigMap or Secret that was not read, and a declared
+connection no value names. Each was a line of output in a run that exited 0,
+so nothing in CI could hold a manifest to its declaration. Reading the three
+again also found one kind of name that was never read, and cases certain
+enough to refuse without being asked.
+
+1. **A name under a Service is that Service.** Only
+   `<service>.<namespace>.svc` was recognised. The specification of the
+   cluster's DNS defines more names than that under `svc`, and each has the
+   Service and its namespace as the two labels before it: a pod of a headless
+   Service is `<hostname>.<service>.<namespace>.svc`, and a port's SRV record
+   is `_<port>._<proto>.<service>.<namespace>.svc` (Kubernetes DNS-Based
+   Service Discovery, version 1.1.0, sections 2.3 to 2.5). Such a name was
+   not read at all, so an address written with a pod's name passed with no
+   connection declared. It is now held to the declared connections like the
+   Service's own name.
+2. **A cluster DNS name in a `kubernetes` bundle's namespace that is not its
+   Service fails the build.** That namespace is the bundle's own: its manifest
+   is kept inside it and holds at most one Service, and no other manifest
+   puts an object there (3). So the run knows everything it applies in that
+   namespace, and the name is none of it. Where the cluster enforces
+   NetworkPolicy, something applied there by hand would not answer either:
+   the default-deny policy written in the namespace selects every pod in it,
+   and a policy admits a caller only to the pods the bundle's Service
+   selects. The message names the Service that is there, or says the bundle
+   exposes no port. A short name that matches nothing
+   (`<service>.<namespace>`, or one word) is still read as nothing: without
+   `.svc` it may be a public host.
+3. **No other bundle's manifest puts an object in a `kubernetes` bundle's
+   namespace, or declares that Namespace.** The same ownership, from the
+   other side, and what makes 2 true. A `kubernetes` bundle's own manifest
+   was already kept inside its namespace. A `knative` bundle's manifest
+   could still state that namespace on any object, and was accepted. A
+   Knative Service there would be cut off from Knative's ingress and
+   activator by the default-deny policy, the path every request to it takes.
+   A workload there would run under policies written for another bundle's
+   pods, and a ConfigMap or Secret there would be read by them. Each is
+   refused by name.
+4. **A reference is resolved where the cluster resolves it: in the pod's
+   namespace, whichever manifest holds the object.** The ConfigMaps and
+   Secrets of every manifest the run reads are candidates, each in the
+   namespace it states, or else the one its manifest is applied in. A pod's
+   reference resolves to the one of that name in the pod's namespace. Two
+   definitions with the same entries are one answer: one export shared by two
+   bundles is read twice. Two that differ are not read, because which of them
+   a pod starts with depends on the order they are applied in, and the note
+   names both files. A Knative Service that states no namespace is applied in
+   kubectl's current one, which nothing here knows, so its references resolve
+   only within its own manifest.
+
+   This reaches less far than it reads. A `kubernetes` bundle's namespace
+   holds only its own manifest, so nothing changes for one: a ConfigMap kept
+   in a file beside the manifest is still not read. It helps `knative`
+   bundles that share a namespace. A placement that names more than one file
+   is what closes the rest.
+5. **Every note has a kind**, in the words `inspect` uses for its findings
+   ([ADR-0073](0073-resource-facts-are-imported-never-granted.md) §5):
+
+   | Kind | What it says |
+   |---|---|
+   | `evidenced` | a value names a declared connection's target |
+   | `undeclared` | a cluster DNS name that is no bundle placed here, outside every `kubernetes` bundle's namespace |
+   | `unknown` | what could not be read: a reference that resolved to nothing, or to two definitions that differ, and a declared connection no value names. A connection whose address `cluster.toml` says is in a secret is one of these, as it is in `inspect` |
+   | `declared` | a variable that reads the key of the Secret `cluster.toml` declares for it. A secret's value is never in a manifest that is safe to keep, so there is nothing to read, and the declaration accounts for the reference |
+
+   A note is printed with its kind first
+   (`cloister cluster k8s: undeclared: …`), in a run that is refused and in
+   one that is not. `cluster k8s --fail-on undeclared,unknown` exits 3 when a
+   note of a named kind is reported. It prints each one and writes nothing,
+   as `--locked` writes nothing. The flag, how it is parsed and the exit code
+   are `inspect --fail-on`'s (`cli/lib/fail-on.mjs`). There is no
+   `contradicted` to name here: what contradicts a declaration already fails
+   the build, with exit 1.
+
+**Why `undeclared` is not refused without being asked.** A cluster DNS name
+outside every bundle's namespace may be a typo. It may also be something
+cloister does not place: the cluster's own DNS, a metrics collector, a
+database an operator runs. `cluster.toml` cannot declare such a target today,
+because a connection's target in an env is a bundle
+([ADR-0069](0069-declared-connections.md) §1). Refusing it by default would
+refuse a correct manifest and offer no declaration that makes it pass. When a
+connection can name a target that is not a bundle, refusal becomes the
+default.
+
+The kind smoke passes `--fail-on undeclared,unknown` in its three scenarios
+(`dev/lowered-kind.sh`). What `cluster lower` writes leaves no note of
+either kind, and `cli/test/cluster/lower.test.mjs` holds that in `task lint`.
+
+Still not read: a ConfigMap or Secret that no manifest of the run holds, and
+files mounted into a container. A whole Secret taken with `envFrom` names no
+variable, so no env row can account for it, and it is `unknown`.
+
 ### 3. Channel strength is a property of the placement, and it is ordered
 
 ```

@@ -19,11 +19,13 @@ import { parseAllDocuments } from "yaml";
 
 import { parseTomlToCluster, checkableBundle } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
-import { bridgedEdges, emitK8s, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
+import { ADDRESS_FAIL_ON, addressNotes, bridgedEdges, emitK8s, KNATIVE_WIRES, lowerK8s, nodePortReader, parseManifest, publishedHostPort } from "../../lib/cluster/emit-k8s.mjs";
 import { addressesIn, clusterService, containerStrings, WORKLOADS } from "../../lib/cluster/manifest-addresses.mjs";
 import { BLESSED_LABELS } from "../../lib/app-protocol.mjs";
 import { assertPortsAndConnections, edgeStrength, meetStrength, strengthOf } from "../../lib/cluster/connections.mjs";
 import { emitK8sDir, main as clusterMain } from "../../commands/cluster.mjs";
+import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
+import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
@@ -745,7 +747,7 @@ test("cluster k8s on a knative-only cluster writes each bundle's directory and s
       'cloister cluster k8s: checked "workqueue" (knative, strength "none"): reached at workqueue.platform.svc:80 (http1); its manifest is copied, and no policy is written',
       'cloister cluster k8s: checked "reconciler" (knative, strength "none"): reached at reconciler.platform.svc:80 (http1); its manifest is copied, and no policy is written',
       '  connection "reconcile" from "workqueue": checked, not enforced',
-      'cloister cluster k8s: connection "reconcile" from "workqueue" to "reconciler": no env, args or command value names it',
+      'cloister cluster k8s: unknown: connection "reconcile" from "workqueue" to "reconciler": no env, args or command value names it',
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -777,7 +779,38 @@ test("addressesIn finds a host in a URL, a bare host:port and a DSN, and never a
   assert.deepEqual(hosts("--log-level=debug"), []);
   assert.deepEqual(clusterService("dolt.dolt.svc.cluster.local"), { service: "dolt", namespace: "dolt" });
   assert.deepEqual(clusterService("dolt.dolt.svc"), { service: "dolt", namespace: "dolt" });
-  for (const host of ["dolt.dolt", "dolt.svc", "a.b.c.svc", "example.com", ".dolt.svc"]) assert.equal(clusterService(host), null, host);
+  for (const host of ["dolt.dolt", "dolt.svc", "svc", "example.com", ".dolt.svc", "dolt..svc", "a..dolt.svc"]) assert.equal(clusterService(host), null, host);
+});
+
+// Every name the specification of the cluster's DNS defines under `svc` has
+// the Service and its namespace as the two labels before it (Kubernetes
+// DNS-Based Service Discovery 1.1.0, §2.3 to §2.5). A name with more labels
+// was once read as no Service at all, so a manifest that dialled one pod of a
+// StatefulSet named nothing, and was neither checked nor noted.
+test("a name under a Service is that Service: a pod of it, and a port's SRV record", () => {
+  for (const [host, expected] of [
+    ["dolt-0.dolt.data.svc.cluster.local", { service: "dolt", namespace: "data" }],
+    ["dolt-0.dolt.data.svc", { service: "dolt", namespace: "data" }],
+    ["a.b.c.svc", { service: "b", namespace: "c" }],
+  ]) assert.deepEqual(clusterService(host), expected, host);
+  // The host pattern does not take an underscore, so an SRV name is read from
+  // its first plain label on. The two labels before `svc` are the same.
+  const srv = addressesIn("dns:///_grpc._tcp.orders.shop.svc.cluster.local").map((a) => clusterService(a.host)).filter(Boolean);
+  assert.deepEqual(srv, [{ service: "orders", namespace: "shop" }]);
+});
+
+test("a pod's own name is held to the declared connections like the Service's", async () => {
+  const good = await lowerKn(knToml(), withEnv(["PEER", lit("http://reconciler-0.reconciler.platform.svc.cluster.local")]));
+  assert.deepEqual(good.references.map((r) => [r.address, r.to, r.connections]), [["reconciler-0.reconciler.platform.svc.cluster.local:80", "reconciler", ["reconcile"]]]);
+  assert.deepEqual(good.unreferenced, []);
+  await assert.rejects(
+    lowerKn(knToml(), withEnv(["PEER", lit("reconciler-0.reconciler.platform.svc:9000")])),
+    /env PEER names reconciler-0\.reconciler\.platform\.svc:9000 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/,
+  );
+  await assert.rejects(
+    lowerKn(threeToml(), three(["PEER", lit("http://datastore-0.datastore.platform.svc")])),
+    /names datastore-0\.datastore\.platform\.svc:80 \(bundle "datastore"\), but cluster.toml declares no connection from "workqueue" to "datastore"/,
+  );
 });
 
 test("containerStrings reads literal env, args and command from every workload kind, and nothing from valueFrom", () => {
@@ -791,7 +824,7 @@ test("containerStrings reads literal env, args and command from every workload k
       ["init command sh", "init command -c", "init command wait init.x.svc:1", "app env LIT b.x.svc:3", "app args --to", "app args a.x.svc:2"],
       `${w.group}/${w.kind}`,
     );
-    assert.deepEqual(unread, [{ container: "app", where: "env SECRET", kind: "Secret", name: "s" }], `${w.group}/${w.kind}`);
+    assert.deepEqual(unread, [{ container: "app", where: "env SECRET", kind: "Secret", name: "s", variable: "SECRET", key: "k" }], `${w.group}/${w.kind}`);
   }
   // An object of the same kind in another API group is not a workload.
   assert.deepEqual(containerStrings([{ apiVersion: "example.com/v1", kind: "Deployment", spec: { template: { spec: pod } } }]).strings, []);
@@ -922,8 +955,103 @@ test("an address that arrives through a ConfigMap, a Secret or an expansion is h
 
 test("a reference to a Secret outside the manifest is reported as unread, not as a missing address", async () => {
   const { unread, unreferenced } = await lowerKn(knToml(), withEnv(["RECONCILER_URL", "valueFrom:\n                secretKeyRef:\n                  name: urls\n                  key: reconciler"]));
-  assert.deepEqual(unread, [{ bundle: "workqueue", container: "app", where: "env RECONCILER_URL", kind: "Secret", name: "urls" }]);
+  assert.deepEqual(unread, [{ bundle: "workqueue", container: "app", where: "env RECONCILER_URL", kind: "Secret", name: "urls", variable: "RECONCILER_URL", key: "reconciler", namespace: "platform" }]);
   assert.deepEqual(unreferenced, [{ name: "reconcile", from: "workqueue", to: "reconciler" }]);
+});
+
+// ── a reference resolves where the cluster looks for it ───────────────────
+//
+// A pod's ConfigMap or Secret reference is resolved by the cluster to the
+// object of that name in the pod's own namespace, whichever file applied it.
+// The check once looked only in the pod's own manifest, so a ConfigMap that
+// another bundle's manifest applies into the same namespace went unread, and
+// the address in it was never held to anything.
+
+const FROM_URLS = ["RECONCILER_URL", "valueFrom:\n                configMapKeyRef:\n                  name: urls\n                  key: reconciler"];
+const urlsMap = (value, namespace = "platform") => `apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: urls\n${namespace ? `  namespace: ${namespace}\n` : ""}data:\n  reconciler: ${value}\n`;
+const withDoc = (text, doc) => `${text}---\n${doc}`;
+
+test("a ConfigMap another manifest applies into the pod's namespace is read", async () => {
+  const manifests = { "workqueue.yaml": ksvc("workqueue", { env: [FROM_URLS] }), "reconciler.yaml": withDoc(ksvc("reconciler"), urlsMap("http://reconciler.platform.svc")) };
+  const good = await lowerKn(knToml(), manifests);
+  assert.deepEqual(good.unread, []);
+  assert.deepEqual(good.references.map((r) => [r.bundle, r.where, r.to, r.connections]), [
+    ["workqueue", 'env RECONCILER_URL (ConfigMap "urls" key "reconciler")', "reconciler", ["reconcile"]],
+  ]);
+  assert.deepEqual(good.unreferenced, []);
+  // And what it holds is held to the declarations, as if it were written in the pod.
+  await assert.rejects(
+    lowerKn(knToml(), { ...manifests, "reconciler.yaml": withDoc(ksvc("reconciler"), urlsMap("http://reconciler.platform.svc:8080")) }),
+    /bundle "workqueue" manifest workqueue\.yaml: container "app" env RECONCILER_URL \(ConfigMap "urls" key "reconciler"\) names reconciler\.platform\.svc:8080 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/,
+  );
+});
+
+test("a ConfigMap of that name in another namespace is not the pod's, and is not read", async () => {
+  const { unread, references } = await lowerKn(knToml(), {
+    "workqueue.yaml": ksvc("workqueue", { env: [FROM_URLS] }),
+    "reconciler.yaml": withDoc(ksvc("reconciler"), urlsMap("http://reconciler.platform.svc", "elsewhere")),
+  });
+  assert.deepEqual(unread, [{ bundle: "workqueue", container: "app", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls", variable: "RECONCILER_URL", key: "reconciler", namespace: "platform" }]);
+  assert.deepEqual(references, []);
+});
+
+test("with no namespace stated, a reference resolves in its own manifest and in no other", async () => {
+  // kubectl applies such a manifest in its current namespace, which nothing
+  // here knows. Two objects applied together are in the same one. Whether two
+  // files are applied in the same one is not known, so nothing is assumed.
+  const bare = (name, options) => ksvc(name, { namespace: "", ...options });
+  const own = await lowerKn(knToml(), {
+    "workqueue.yaml": withDoc(bare("workqueue", { env: [FROM_URLS] }), urlsMap("http://example.com", "")),
+    "reconciler.yaml": bare("reconciler"),
+  });
+  assert.deepEqual(own.unread, []);
+  const other = await lowerKn(knToml(), {
+    "workqueue.yaml": bare("workqueue", { env: [FROM_URLS] }),
+    "reconciler.yaml": withDoc(bare("reconciler"), urlsMap("http://example.com", "")),
+  });
+  assert.deepEqual(other.unread, [{ bundle: "workqueue", container: "app", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls", variable: "RECONCILER_URL", key: "reconciler" }]);
+  // A stated namespace is not the unknown one either.
+  const stated = await lowerKn(knToml(), {
+    "workqueue.yaml": withDoc(bare("workqueue", { env: [FROM_URLS] }), urlsMap("http://example.com", "platform")),
+    "reconciler.yaml": bare("reconciler"),
+  });
+  assert.deepEqual(stated.unread.map((u) => [u.kind, u.name, u.namespace]), [["ConfigMap", "urls", undefined]]);
+});
+
+test("a workload that states its own namespace reads from that one, not from the one its manifest is applied in", async () => {
+  const job = `apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  namespace: jobs\nspec:\n  template:\n    spec:\n      restartPolicy: Never\n      containers:\n        - name: migrate\n          image: example.com/migrate:1\n          env:\n            - name: RECONCILER_URL\n              ${FROM_URLS[1]}\n`;
+  // The Service's namespace holds a ConfigMap of that name, with a port no
+  // connection reaches. The Job's pod is not in that namespace, so it is not
+  // what the Job reads: nothing is refused, and the reference is unread.
+  const workqueue = withDoc(withDoc(ksvc("workqueue"), urlsMap("http://reconciler.platform.svc:8080")), job);
+  const apart = await lowerKn(knToml(), { "workqueue.yaml": workqueue, "reconciler.yaml": ksvc("reconciler") });
+  assert.deepEqual(apart.unread, [{ bundle: "workqueue", container: "migrate", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls", variable: "RECONCILER_URL", key: "reconciler", namespace: "jobs" }]);
+  assert.deepEqual(apart.references, []);
+  // One of that name in the Job's own namespace is the one it reads.
+  const together = await lowerKn(knToml(), { "workqueue.yaml": workqueue, "reconciler.yaml": withDoc(ksvc("reconciler"), urlsMap("http://reconciler.platform.svc", "jobs")) });
+  assert.deepEqual(together.unread, []);
+  assert.deepEqual(together.references.map((r) => [r.bundle, r.container, r.to, r.connections]), [["workqueue", "migrate", "reconciler", ["reconcile"]]]);
+});
+
+test("a ConfigMap two manifests define differently is not read, and both are named", async () => {
+  const two = (first, second) => ({
+    "workqueue.yaml": withDoc(ksvc("workqueue", { env: [FROM_URLS] }), urlsMap(first)),
+    "reconciler.yaml": withDoc(ksvc("reconciler"), urlsMap(second)),
+  });
+  // Which one the pod starts with depends on the order they are applied in.
+  const differ = await lowerKn(knToml(), two("http://reconciler.platform.svc", "http://reconciler.platform.svc:8080"));
+  assert.deepEqual(differ.unread, [{
+    bundle: "workqueue", container: "app", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls",
+    variable: "RECONCILER_URL", key: "reconciler", namespace: "platform", definedIn: ["workqueue.yaml", "reconciler.yaml"],
+  }]);
+  assert.deepEqual(differ.references, []);
+  assert.deepEqual(addressNotes(differ).map((n) => [n.kind, n.text]).filter(([, text]) => text.includes("urls")), [
+    ["unknown", '"workqueue" container "app" env RECONCILER_URL comes from key "reconciler" of ConfigMap "urls", which is defined more than once with different values (workqueue.yaml, reconciler.yaml); not read'],
+  ]);
+  // The same entries twice is one answer: one export, shared by two bundles.
+  const same = await lowerKn(knToml(), two("http://reconciler.platform.svc", "http://reconciler.platform.svc"));
+  assert.deepEqual(same.unread, []);
+  assert.deepEqual(same.references.map((r) => r.to), ["reconciler"]);
 });
 
 test("an address that names a declared connection's target is evidence, in any spelling", async () => {
@@ -1024,6 +1152,153 @@ test("a cluster name that is no placed bundle is reported and not refused; a sec
   assert.deepEqual(unreferenced, [{ name: "reconcile", from: "workqueue", to: "reconciler" }]);
 });
 
+// ── a kubernetes bundle's namespace is its own ────────────────────────────
+//
+// One namespace per kubernetes bundle, named after it, and one Service in it.
+// So a cluster DNS name in that namespace that is not that Service names
+// nothing this run applies. It was once a note, and a misspelt Service name in
+// another bundle's namespace passed.
+
+test("a cluster name in a kubernetes bundle's namespace that is not its Service is refused, from another bundle and from itself", async () => {
+  const before = MANIFESTS["orders.yaml"];
+  const misspelt = before.replace("dolt.dolt.svc.cluster.local:3306", "dlt.dolt.svc.cluster.local:3306");
+  assert.notEqual(misspelt, before, "the demo manifest no longer names dolt the way this test rewrites");
+  await assert.rejects(
+    emit(DEMO_TOML, { ...MANIFESTS, "orders.yaml": misspelt }),
+    /bundle "orders" manifest orders\.yaml: container "orders" args names dlt\.dolt\.svc\.cluster\.local:3306\. Namespace "dolt" is bundle "dolt"'s own, and the one Service in it is "dolt"\. A kubernetes bundle is reached only through its one Service \(one namespace per bundle\)\. Correct the name, or make what it names a bundle of its own/,
+  );
+  // A bundle's own namespace holds one Service as well, whoever dials.
+  const own = MANIFESTS["dolt.yaml"].replace('value: "%"', 'value: "replica.dolt.svc:3306"');
+  assert.notEqual(own, MANIFESTS["dolt.yaml"]);
+  await assert.rejects(emit(DEMO_TOML, { ...MANIFESTS, "dolt.yaml": own }), /bundle "dolt" manifest dolt\.yaml: container "dolt" env DOLT_ROOT_HOST names replica\.dolt\.svc:3306\. Namespace "dolt" is bundle "dolt"'s own, and the one Service in it is "dolt"/);
+  // A pod of its own Service is itself, and is not an edge.
+  const pod = MANIFESTS["dolt.yaml"].replace('value: "%"', 'value: "dolt-0.dolt.dolt.svc:3306"');
+  await emit(DEMO_TOML, { ...MANIFESTS, "dolt.yaml": pod });
+});
+
+test("a short name in that namespace that matches nothing is still not read: it may be a public host", async () => {
+  const before = MANIFESTS["orders.yaml"];
+  const short = before.replace("dolt.dolt.svc.cluster.local:3306", "https://status.dolt");
+  assert.notEqual(short, before);
+  const cluster = await parseTomlToCluster(DEMO_TOML);
+  const { references } = lowerK8s({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => ({ ...MANIFESTS, "orders.yaml": short })[p] });
+  assert.deepEqual(references, []);
+});
+
+test("a Knative Service in a kubernetes bundle's namespace is refused: that namespace's default-deny would cut Knative off from it", async () => {
+  const mixed = KN_HEAD + knBundle("workqueue") + knBundle("reconciler", { kind: "kubernetes" }) + knConnection("policy");
+  await assert.rejects(
+    lowerKn(mixed, { "workqueue.yaml": ksvc("workqueue", { namespace: "reconciler" }), "reconciler.yaml": CORE_RECONCILER }),
+    /bundle "workqueue" manifest workqueue\.yaml: Knative Service "workqueue" is in namespace "reconciler", which is kubernetes bundle "reconciler"'s own \(one namespace per bundle, named after it\)\. The default-deny NetworkPolicy written there selects every pod in the namespace, so Knative's ingress and activator could not reach this Service's pods\. Give the Service another namespace/,
+  );
+  // In its own namespace the same pair lowers (the test above this section).
+  await lowerKn(mixed, { ...KN_MANIFESTS, "reconciler.yaml": CORE_RECONCILER });
+});
+
+// The address check reads a kubernetes bundle's namespace as holding that
+// bundle's manifest and nothing else. That is only true if no other manifest
+// may put an object there, so none may: not a ConfigMap its pods would then
+// read, not a workload its policies were not written for, and not the
+// Namespace itself.
+test("no other bundle's manifest puts an object in a kubernetes bundle's namespace, or declares it", async () => {
+  const mixed = KN_HEAD + knBundle("workqueue") + knBundle("reconciler", { kind: "kubernetes" }) + knConnection("policy");
+  const own = `kubernetes bundle "reconciler"'s own \\(one namespace per bundle, named after it\\)`;
+  for (const [what, doc, message] of [
+    ["a ConfigMap", urlsMap("http://example.com", "reconciler"), `ConfigMap "urls" is in namespace "reconciler", which is ${own}\\. Only that bundle's manifest puts objects there: the policies written there are for its pods, and its pods read their ConfigMaps and Secrets there\\. Give the object another namespace, or move it to that bundle's manifest`],
+    ["a core Service", "apiVersion: v1\nkind: Service\nmetadata:\n  name: cache\n  namespace: reconciler\nspec:\n  selector:\n    app: cache\n  ports:\n    - port: 6379\n", `Service "cache" is in namespace "reconciler", which is ${own}`],
+    ["the Namespace", "apiVersion: v1\nkind: Namespace\nmetadata:\n  name: reconciler\n", `declares Namespace "reconciler", which is ${own}\\. Only that bundle's manifest declares it`],
+  ]) {
+    await assert.rejects(
+      lowerKn(mixed, { "workqueue.yaml": withDoc(ksvc("workqueue"), doc), "reconciler.yaml": CORE_RECONCILER }),
+      new RegExp(`bundle "workqueue" manifest workqueue\\.yaml: ${message}`),
+      what,
+    );
+  }
+  // The same objects in the Service's own namespace, or in one no bundle owns, are the manifest's to place.
+  for (const namespace of ["platform", "elsewhere"]) {
+    await lowerKn(mixed, { "workqueue.yaml": withDoc(ksvc("workqueue"), urlsMap("http://example.com", namespace)), "reconciler.yaml": CORE_RECONCILER });
+  }
+});
+
+// ── --fail-on: refuse what the check could not hold ──────────────────────
+//
+// A cluster DNS name that is no bundle placed here may be a service cloister
+// does not place, and a connection cannot target one yet. So it is a note by
+// default, and so is what could not be read. A caller that will not accept
+// them names the kinds, in `inspect`'s words, and gets its exit code.
+
+async function k8sRun(manifests, flags = [], toml = knToml()) {
+  const root = mkdtempSync(join(tmpdir(), "cloister-kn-"));
+  try {
+    writeFileSync(join(root, "cluster.toml"), toml);
+    for (const [name, text] of Object.entries(manifests)) writeFileSync(join(root, name), text);
+    const out = [];
+    const err = [];
+    const code = await clusterMain(["k8s", "--dir", root, "--env", "local", "--out", join(root, "out"), ...flags], { log: (l) => out.push(l), errLog: (l) => err.push(l) });
+    return { code, out, err, wrote: existsSync(join(root, "out")) };
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+const NAMED = ["RECONCILER_URL", lit("http://reconciler.platform.svc")];
+const METRICS = ["METRICS", lit("http://prometheus.monitoring.svc:9090")];
+const UNREAD = ["TOKEN", "valueFrom:\n                secretKeyRef:\n                  name: vault\n                  key: token"];
+
+test("the kinds --fail-on may name here are two of inspect's, and no other word", () => {
+  assert.deepEqual([...ADDRESS_FAIL_ON], ["undeclared", "unknown"]);
+  assert.ok(ADDRESS_FAIL_ON.every((kind) => FAIL_ON_KINDS.includes(kind)));
+  assert.equal(EXIT_FINDINGS, 3);
+});
+
+test("--fail-on undeclared refuses a cluster name that is no bundle placed here, and writes nothing", async () => {
+  const lenient = await k8sRun(withEnv(NAMED, METRICS));
+  assert.deepEqual([lenient.code, lenient.wrote, lenient.err], [0, true, []]);
+  const strict = await k8sRun(withEnv(NAMED, METRICS), ["--fail-on", "undeclared"]);
+  assert.deepEqual([strict.code, strict.wrote, strict.out], [EXIT_FINDINGS, false, []]);
+  const note = 'cloister cluster k8s: undeclared: "workqueue" container "app" env METRICS names prometheus.monitoring.svc:9090, which is no bundle placed here; not checked';
+  assert.deepEqual(strict.err, [note, "cloister cluster k8s: 1 undeclared (--fail-on undeclared); nothing was written"]);
+  // The run that was not refused printed the same line, kind first: that word is what --fail-on takes.
+  assert.deepEqual(lenient.out.filter((l) => l.includes("prometheus")), [note]);
+  // It asked about one kind. What is unknown is still only a note.
+  const other = await k8sRun(withEnv(NAMED, UNREAD), ["--fail-on", "undeclared"]);
+  assert.deepEqual([other.code, other.wrote], [0, true]);
+  assert.ok(other.out.includes('cloister cluster k8s: unknown: "workqueue" container "app" env TOKEN comes from key "token" of Secret "vault", which no manifest read here defines in namespace "platform"; not read'), other.out.join("\n"));
+});
+
+test("--fail-on unknown refuses a reference that resolved to nothing, and a declared connection no value names", async () => {
+  const strict = await k8sRun(withEnv(UNREAD, METRICS), ["--fail-on", "unknown"]);
+  assert.deepEqual([strict.code, strict.wrote], [EXIT_FINDINGS, false]);
+  assert.deepEqual(strict.err, [
+    'cloister cluster k8s: unknown: "workqueue" container "app" env TOKEN comes from key "token" of Secret "vault", which no manifest read here defines in namespace "platform"; not read',
+    'cloister cluster k8s: unknown: connection "reconcile" from "workqueue" to "reconciler": no env, args or command value names it',
+    "cloister cluster k8s: 2 unknown (--fail-on unknown); nothing was written",
+  ]);
+  const both = await k8sRun(withEnv(UNREAD, METRICS), ["--fail-on", "unknown,undeclared"]);
+  assert.equal(both.code, EXIT_FINDINGS);
+  assert.equal(both.err.at(-1), "cloister cluster k8s: 2 unknown, 1 undeclared (--fail-on unknown,undeclared); nothing was written");
+  // Nothing to refuse: every connection is named, and every name is a bundle.
+  const clean = await k8sRun(withEnv(NAMED), ["--fail-on", "undeclared,unknown"]);
+  assert.deepEqual([clean.code, clean.wrote, clean.err], [0, true, []]);
+});
+
+test("--fail-on is refused by name when it names no kind this command has", async () => {
+  for (const [value, message] of [
+    ["contradicted", 'cloister cluster k8s: --fail-on "contradicted" is not one of undeclared, unknown'],
+    ["undeclared,evidenced", 'cloister cluster k8s: --fail-on "evidenced" is not one of undeclared, unknown'],
+    [",", "cloister cluster k8s: --fail-on needs one or more of undeclared, unknown"],
+  ]) {
+    const run = await k8sRun(withEnv(NAMED), ["--fail-on", value]);
+    assert.deepEqual([run.code, run.wrote, run.err], [2, false, [message]], value);
+  }
+});
+
+test("what the build already refuses is still exit 1 under --fail-on: it is not a note", async () => {
+  const run = await k8sRun(withEnv(["RECONCILER_URL", lit("http://reconciler.platform.svc:8080")]), ["--fail-on", "undeclared,unknown"]);
+  assert.equal(run.code, 1);
+  assert.match(run.err.join("\n"), /names reconciler\.platform\.svc:8080 \(bundle "reconciler"\), but the declared connection "reconcile" reaches port 80/);
+});
+
 test("a short name resolves only in the source's own namespace", async () => {
   const elsewhere = { ...withEnv(["URL", lit("http://reconciler")]), "reconciler.yaml": ksvc("reconciler", { namespace: "other" }) };
   const { references } = await lowerKn(knToml(), elsewhere);
@@ -1061,8 +1336,8 @@ test("cluster k8s prints what the manifests' addresses say", async () => {
     assert.equal(code, 0, lines.join("\n"));
     // After the files written, the apply lines and the two "checked" lines with their connection.
     assert.deepEqual(lines.filter((l) => / names /.test(l)), [
-      'cloister cluster k8s: "workqueue" container "app" env RECONCILER_URL names reconciler.platform.svc:80: connection "reconcile"',
-      'cloister cluster k8s: "workqueue" container "app" env METRICS names prometheus.monitoring.svc:9090, which is no bundle placed here; not checked',
+      'cloister cluster k8s: evidenced: "workqueue" container "app" env RECONCILER_URL names reconciler.platform.svc:80: connection "reconcile"',
+      'cloister cluster k8s: undeclared: "workqueue" container "app" env METRICS names prometheus.monitoring.svc:9090, which is no bundle placed here; not checked',
     ]);
   } finally {
     rmSync(root, { recursive: true, force: true });
