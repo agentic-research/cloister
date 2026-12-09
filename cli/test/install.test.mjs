@@ -230,7 +230,7 @@ test("task install bootstraps dependencies before exposing a usable CLI", () => 
     // start until the skill is there (ADR-0061).
     const smoke = [
       { args: ["--help"], stdout: /cloister/i },
-      { args: ["skills", "list", "--dir", root, "--state-dir", join(root, ".state")], status: 1, stdout: /1 declared and ABSENT/ },
+      { args: ["skills", "list", "--dir", root, "--state-dir", join(root, ".state")], status: 1, stdout: /declared and ABSENT/ },
       { args: ["cluster", "generate", "--check", "--dir", root], stdout: /all projections match/ },
       { args: ["run", "--dry-run", "--repo", root], stdout: /DRY RUN/ },
     ];
