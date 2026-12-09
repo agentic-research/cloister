@@ -96,26 +96,77 @@ function statefulCluster(state = "cloister-do") {
 
 // ── The gateway's configuration values (ADR-0090 §5) ──────────────────────
 
-test("emitCompose: the gateway's host gets each literal value of its configuration as a variable, and a secret one is refused", () => {
+const valueRow = (name, fields) => ({ name, value: "", connection: "", path: "", secret: "", secretKey: "", ...fields });
+const SECRET_IN_FILE = "set it to the secret this file's header names";
+
+test("emitCompose: the gateway's host gets each value of its configuration as a variable: a literal as written, a secret from compose's environment", () => {
   const cluster = baseCluster();
-  const row = (name, fields) => ({ name, value: "", connection: "", path: "", secret: "", secretKey: "", ...fields });
+  const row = valueRow;
   cluster.bundles[0].kind.external.env = [row("INTERLACE_ACTOR_FP", { value: "sha256:abc" })];
   const out = emitCompose(cluster);
   assert.match(out, /^ {4}environment:\n {6}- "INTERLACE_ACTOR_FP=sha256:abc"$/m);
-  // Its config takes the value from workerd's environment; a secret has
-  // nowhere to come from under compose, which no store of cloister's serves,
-  // and an overlay cannot give one the config does not read.
-  cluster.bundles[0].kind.external.env = [row("RECEIPT_SIGNING_KEY", { secret: "receipt-key" })];
-  assert.throws(
-    () => emitCompose(cluster),
-    /emit-compose: bundle "cloister-router" env "RECEIPT_SIGNING_KEY" takes its value from secret "receipt-key", and compose has no secret store cloister writes to\. It is a value of the gateway's configuration, which its config reads only when its host declares it, so a compose overlay cannot give it either/,
+  // Its config takes the value from workerd's environment. A secret is the
+  // variable of compose's environment that holds it: the file names the
+  // variable and holds no value, and compose refuses to start while it is
+  // unset or empty (ADR-0074 §4, amended 2026-12-09).
+  cluster.bundles[0].kind.external.env = [row("RECEIPT_SIGNING_KEY", { secret: "RECEIPT_KEY" }), row("INTERLACE_DISCLOSURE_HMAC_KEY", { secret: "HMAC_KEY" })];
+  const secret = emitCompose(cluster);
+  assert.match(secret, new RegExp(`^ {6}- "RECEIPT_SIGNING_KEY=\\$\\{RECEIPT_KEY:\\?${SECRET_IN_FILE}\\}"\\n {6}- "INTERLACE_DISCLOSURE_HMAC_KEY=\\$\\{HMAC_KEY:\\?${SECRET_IN_FILE}\\}"$`, "m"));
+  assert.match(secret, /^# Secrets\. Compose takes each from the environment it runs in, or the \.env file$/m);
+  assert.match(secret, /^# {3}RECEIPT_KEY: secret "RECEIPT_KEY", read as env RECEIPT_SIGNING_KEY of "cloister-router"\n# {3}HMAC_KEY: secret "HMAC_KEY", read as env INTERLACE_DISCLOSURE_HMAC_KEY of "cloister-router"$/m);
+  assert.deepEqual(
+    readCompose(secret, { env: { RECEIPT_KEY: "k$1", HMAC_KEY: "k2" } }).services["cloister-router"].environment,
+    ["RECEIPT_SIGNING_KEY=k$1", "INTERLACE_DISCLOSURE_HMAC_KEY=k2"],
   );
+  for (const env of [{ HMAC_KEY: "k2" }, { RECEIPT_KEY: "", HMAC_KEY: "k2" }]) {
+    assert.throws(() => readCompose(secret, { env }), new RegExp(`^MissingVariable: required variable RECEIPT_KEY is missing a value: ${SECRET_IN_FILE}$`));
+  }
   // A host whose own Worker is not the gateway's reads no variable, and the
   // emitter refuses the row by the parser's rule.
   const other = baseCluster();
   other.bundles[0].workerdServiceName = "edge";
   other.bundles[0].kind.external.env = [row("LEVEL", { value: "debug" })];
   assert.throws(() => emitCompose(other), /declares env row "LEVEL" bound to no connection\. A Worker reads the bindings its workerd config declares/);
+});
+
+test("emitCompose: the variable that holds a secret is the one its compose placement names, one value with no key", () => {
+  const withSecrets = (env, secrets) => {
+    const c = baseCluster();
+    c.bundles[0].kind.external.env = env;
+    if (secrets) c.bundles[0].placements = [{ env: "compose", kind: "compose", manifest: "", ports: [], name: "", secrets }];
+    return c;
+  };
+  const named = (variable, secret) => ({ variable, secret, secretKey: "" });
+  // A variable's name is letters, digits and "_", not starting with a digit,
+  // so a secret named otherwise needs its variable named.
+  assert.throws(
+    () => emitCompose(withSecrets([valueRow("INTERLACE_DISCLOSURE_HMAC_KEY", { secret: "disclosure-hmac" })])),
+    /emit-compose: bundle "cloister-router" env "INTERLACE_DISCLOSURE_HMAC_KEY" reads secret "disclosure-hmac", which compose takes from a variable of the environment it runs in, and "disclosure-hmac" is not a variable's name \(letters, digits and "_", not starting with a digit\)\. If the variable has another name, a \[\[bundles\.placements\.secrets\]\] row on its compose placement for env "compose" names the variable$/,
+  );
+  const renamed = emitCompose(withSecrets([valueRow("INTERLACE_DISCLOSURE_HMAC_KEY", { secret: "disclosure-hmac" })], [named("INTERLACE_DISCLOSURE_HMAC_KEY", "HMAC_V")]));
+  assert.match(renamed, new RegExp(`- "INTERLACE_DISCLOSURE_HMAC_KEY=\\$\\{HMAC_V:\\?${SECRET_IN_FILE}\\}"`));
+  assert.match(renamed, /^# {3}HMAC_V: secret "disclosure-hmac", read as env INTERLACE_DISCLOSURE_HMAC_KEY of "cloister-router"$/m);
+  assert.throws(
+    () => emitCompose(withSecrets([valueRow("INTERLACE_DISCLOSURE_HMAC_KEY", { secret: "disclosure-hmac" })], [named("INTERLACE_DISCLOSURE_HMAC_KEY", "hmac-v")])),
+    /reads secret "hmac-v", which compose takes from a variable of the environment it runs in, and "hmac-v" is not a variable's name \(letters, digits and "_", not starting with a digit\)$/,
+  );
+  // A variable holds one value, with no key or version: a row that reads
+  // another key than the default has its variable named, which holds that key's value.
+  assert.throws(
+    () => emitCompose(withSecrets([valueRow("RECEIPT_SIGNING_KEY", { secret: "RECEIPT_KEY", secretKey: "3" })])),
+    /emit-compose: bundle "cloister-router" env "RECEIPT_SIGNING_KEY" reads key "3" of secret "RECEIPT_KEY"\. Compose takes a secret from a variable of the environment it runs in, which holds one value, with no key or version, so a \[\[bundles\.placements\.secrets\]\] row on its compose placement for env "compose" names the variable that holds that key's value$/,
+  );
+  const keyed = emitCompose(withSecrets([valueRow("RECEIPT_SIGNING_KEY", { secret: "RECEIPT_KEY", secretKey: "3" })], [named("RECEIPT_SIGNING_KEY", "RECEIPT_KEY_3")]));
+  assert.match(keyed, /^# {3}RECEIPT_KEY_3: secret "RECEIPT_KEY" at key "3", read as env RECEIPT_SIGNING_KEY of "cloister-router"$/m);
+  // One variable holds one secret at one key; two rows that read the same one share it.
+  assert.throws(
+    () => emitCompose(withSecrets([valueRow("RECEIPT_SIGNING_KEY", { secret: "SIGNING" }), valueRow("INTERLACE_DISCLOSURE_HMAC_KEY", { secret: "hmac" })], [named("INTERLACE_DISCLOSURE_HMAC_KEY", "SIGNING")])),
+    /^Error: emit-compose: variable "SIGNING" is read for secret "SIGNING" at key "latest" \(bundle "cloister-router" env "RECEIPT_SIGNING_KEY"\) and for secret "hmac" at key "latest" \(bundle "cloister-router" env "INTERLACE_DISCLOSURE_HMAC_KEY"\), and a variable holds one value\. A \[\[bundles\.placements\.secrets\]\] row names another variable for one of them$/,
+  );
+  const shared = emitCompose(withSecrets([valueRow("RECEIPT_SIGNING_KEY", { secret: "SHARED" }), valueRow("INTERLACE_DISCLOSURE_HMAC_KEY", { secret: "SHARED" })]));
+  assert.match(shared, /^# {3}SHARED: secret "SHARED", read as env RECEIPT_SIGNING_KEY of "cloister-router", env INTERLACE_DISCLOSURE_HMAC_KEY of "cloister-router"$/m);
+  // A file with no secret has no secrets section.
+  assert.doesNotMatch(emitCompose(baseCluster()), /Secrets\./);
 });
 
 test("emitCompose: a declared state → its named volume at /data + a top-level declaration", () => {
@@ -1148,8 +1199,14 @@ test("emitCompose: a connection in a protocol with no URL form refuses an addres
   assert.deepEqual(networksOf(emitCompose(connectionCluster({ protocol: "art.mysql" })), "db"), ["edge-api-db"], "without the row, the network is still there");
 });
 
-test("emitCompose: an env row that takes its value from a secret is refused, not written empty", () => {
-  assert.throws(() => emitCompose(connectionCluster({ env: [{ name: "TOKEN", value: "", connection: "", path: "", secret: "api-token", secretKey: "" }] })), /bundle "api" env "TOKEN" takes its value from secret "api-token", and compose has no secret store cloister writes to/);
+test("emitCompose: a bundle other than the gateway's host that reads a secret is refused, not written empty", () => {
+  const refused = /^Error: emit-compose: bundle "api" env "TOKEN" takes its value from secret "API_TOKEN"\. Under compose a secret reaches only the gateway's host, whose configuration holds the platform's own keys \(ADR-0090 §5\)\. Any other bundle holds no credential: the vault injects one on its way out \(ADR-0081 §2, ADR-0082\)\. A value that is not a credential is a literal$/;
+  const token = { name: "TOKEN", value: "", connection: "", path: "", secret: "API_TOKEN", secretKey: "" };
+  assert.throws(() => emitCompose(connectionCluster({ env: [token] })), refused);
+  // A placement that names the variable does not make it the gateway's.
+  const c = connectionCluster({ env: [token] });
+  c.bundles.find((b) => b.name === "api").placements = [{ env: "compose", kind: "compose", manifest: "", ports: [], name: "", secrets: [{ variable: "TOKEN", secret: "API_TOKEN_V", secretKey: "" }] }];
+  assert.throws(() => emitCompose(c), /^Error: emit-compose: bundle "api" env "TOKEN" takes its value from secret "API_TOKEN"\. Under compose a secret reaches only the gateway's host/);
 });
 
 test("emitCompose: a connection with an end compose does not run is refused by name", () => {

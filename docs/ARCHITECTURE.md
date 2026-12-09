@@ -724,10 +724,14 @@ placement sets the row as a variable of the gateway's process. It binds one
 the host does not declare to the empty text, and one the host declares and
 the process lacks reads as `null`. The code reads either as unset
 ([ADR-0090](adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
-§5). Compose writes a literal row into the compose file and refuses a secret
-one, so under compose a value is a literal or absent until compose gives a
-secret. `task serve:local` sets each literal over the shell's environment,
-which gives the secrets.
+§5). Compose writes a literal row into the compose file, and a secret row as
+`NAME=${VARIABLE:?…}`: compose takes the value from a variable of the
+environment it runs in, or the `.env` file beside the compose file, and
+refuses to start without it. The file's header names each variable, and the
+file holds no value
+([ADR-0074](adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
+`task serve:local` sets each literal over the shell's environment, which
+gives the secrets.
 
 **Environment of the signing helper.** `leyline-sign-helper` is a separate
 host process that holds the master signing key (ADR-0019). These variables

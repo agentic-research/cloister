@@ -192,7 +192,7 @@ its driver keeps the guarantee, and lists its gaps. `lint:guarantees` refuses:
 It checks that a citation names a check that runs, not that the check is
 right. That is review's.
 
-Two guarantees hold within a scope:
+Three guarantees hold within a scope:
 
 - Guarantee 1 is kept by a locked run. `cluster up --locked` and
   `cluster k8s --locked` refuse an image no digest pins
@@ -201,6 +201,16 @@ Two guarantees hold within a scope:
   runs an image the lock does not pin, and the render's header names it.
   `inspect --env <name> --locked` holds the workloads a plan describes the
   same way (ADR-0083 §5, amended 2026-12-09).
+- Guarantee 3 holds for every bundle but the gateway's host. That host runs
+  the boundary that injects a credential (ADR-0082), and its configuration
+  holds the platform's own keys, among them the receipts' signing key and
+  the disclosure cursors' HMAC key
+  ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+  §5). Cloudflare and `task serve:local` give them from the environment, and
+  compose from a variable of the environment it runs in, which the compose
+  file names and does not hold
+  ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4,
+  amended 2026-12-09). Compose refuses a secret row on any other bundle.
 - Guarantee 4 holds wherever the lease gate enforces. Its one opt-out,
   `CLOISTER_MODE=dev` with no authority configured
   ([ADR-0053](0053-lease-gate-authority-resolution.md)), leaves it off.

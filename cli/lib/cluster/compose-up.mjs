@@ -45,7 +45,8 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
-import { ComposeMap, composeText, quoted, readCompose } from "./compose-file.mjs";
+import { readYaml } from "../yaml-text.mjs";
+import { ComposeMap, composeText, literalText, quoted } from "./compose-file.mjs";
 import { generatedCompose, lockPins } from "./emit-compose.mjs";
 import { stateName } from "./state.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
@@ -122,17 +123,24 @@ export function inspectImage(exec, engine, ref) {
 
 /**
  * The services cluster.compose.yaml starts, with each one's image, and its
- * project name, as compose reads them (`readCompose`).
+ * project name, as compose reads them.
+ *
+ * Only those are read, and the file writes no variable in either
+ * (`literalText`). A variable the file requires holds a secret of the
+ * gateway's host, in its environment (emit-compose.mjs), and compose, which
+ * reads the environment it runs in and the `.env` file beside it, refuses to
+ * start the service without it.
  *
  * @returns {{project: string|null, services: Array<{service: string, image: string}>}}
  */
 export function composeServices(text) {
-  const doc = readCompose(text) ?? {};
+  const doc = readYaml(text) ?? {};
   const services = Object.entries(doc.services ?? {})
-    .filter(([, spec]) => typeof spec?.image === "string" && spec.image.trim() !== "")
-    .map(([service, spec]) => ({ service, image: spec.image.trim() }))
+    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image).trim() : "" }))
+    .filter(({ image }) => image !== "")
     .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
-  return { project: typeof doc.name === "string" && doc.name !== "" ? doc.name : null, services };
+  const project = typeof doc.name === "string" ? literalText(doc.name) : "";
+  return { project: project !== "" ? project : null, services };
 }
 
 /** An image by its digest alone, for asking the engine about it: `name@sha256:…`. */

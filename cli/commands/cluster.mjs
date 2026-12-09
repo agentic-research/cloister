@@ -333,6 +333,9 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   return { bridged, files: files.map((f) => f.path), run: run.map((f) => f.path), applies, checked, ...found, notes };
 }
 
+/** What `down` sets each variable the compose file requires to: compose reads it, and nothing uses it. */
+export const NOT_READ_BY_DOWN = "not read by cloister cluster down";
+
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
@@ -542,6 +545,22 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     );
   }
 
+  // Compose reads the whole file before it takes anything down, and refuses
+  // while a variable the file requires is unset or empty: the variable of a
+  // secret the gateway's host reads (emit-compose.mjs, ADR-0074 §4). Taking
+  // the cluster down starts nothing, so compose is given no secret for it:
+  // each such variable is set to a text that says so, and what compose builds
+  // from the file does not depend on it (`requiredVariables`).
+  let required;
+  try {
+    const { requiredVariables } = await import("../lib/cluster/compose-file.mjs");
+    required = requiredVariables(readFileSync(file, "utf8"));
+  } catch (error) {
+    errLog(`cloister cluster ${args.sub}: ${error.message}`);
+    return 1;
+  }
+  const env = { ...(deps.env ?? process.env), ...Object.fromEntries(required.map((name) => [name, NOT_READ_BY_DOWN])) };
+
   // Volumes survive by default: a `down` that silently destroyed DO SQLite
   // state would be an unrecoverable action behind a routine-looking verb.
   const composeArgs = ["-f", file, "down", ...(args.destroy ? ["-v"] : [])];
@@ -550,10 +569,13 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   if (args.sub === "down" && !args.destroy) {
     log("  (volumes preserved — pass --destroy to remove them too)");
   }
+  if (required.length > 0) {
+    log(`  (compose is given no secret to take the cluster down: ${required.join(", ")} set to ${JSON.stringify(NOT_READ_BY_DOWN)})`);
+  }
 
   return await new Promise((res) => {
     const child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], {
-      cwd: root, stdio: "inherit",
+      cwd: root, stdio: "inherit", env,
     });
     child.on("error", (e) => { errLog(`cloister cluster: ${e.message}`); res(1); });
     child.on("close", (code) => res(code ?? 0));

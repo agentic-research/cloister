@@ -384,7 +384,8 @@ name, the key, or both. Any other row is refused when `cluster.toml` is read,
 and the refusal names it: one that names no variable, a variable the bundle
 does not declare or that reads no secret, one named twice, or one that
 changes nothing. Only a forwarded placement takes these rows, since compose,
-a microVM and a Worker each refuse a secret row.
+a microVM and a Worker each refuse a secret row. (Compose takes them for the
+gateway's host, by the amendment of 2026-12-09.)
 
 Lowering for Kubernetes and Knative, the placements that lower a secret row,
 and `inspect --env` read a secret's name and key through one function
@@ -401,6 +402,60 @@ draft checks clean against the plan it came from. Where that name or version
 cannot be a Kubernetes Secret's name and key, lowering for Kubernetes refuses
 it, and the refusal says that a `[[bundles.placements.secrets]]` row gives
 what the secret is called in that environment.
+
+**Amendment (2026-12-09): compose gives the gateway's host a secret.** The
+gateway's configuration holds the platform's own keys. Two are secrets,
+`RECEIPT_SIGNING_KEY` and `INTERLACE_DISCLOSURE_HMAC_KEY`, and its config takes
+each from its host's environment
+([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+§5). Compose refused every secret row, so under compose such a key was a
+literal, written into `cluster.toml` and the compose file, or absent.
+
+Compose now takes a secret of the gateway's host from a variable of the
+environment it runs in. The env row is written `NAME=${VARIABLE:?message}`:
+the file names the variable and holds no value, and compose takes the value
+from the environment `compose` runs in or the `.env` file beside the compose
+file, and refuses to start while the variable is unset or empty
+([Compose spec](https://github.com/compose-spec/compose-spec/blob/main/spec.md),
+Interpolation). The file's header names each variable, the secret it holds,
+and the rows that read it.
+
+- **The variable is what compose calls the secret** (`secretIn`): the env
+  row's `secret`, or the one a `[[bundles.placements.secrets]]` row on the
+  compose placement gives. A variable holds one value, with no key or
+  version. So a compose placement's row that sets `secretKey` is refused when
+  `cluster.toml` is read, and the emitter refuses, naming the row, an env row
+  that reads another key than the default with no placement row naming its
+  variable, a name that is not a variable's, and one variable read for two
+  secrets or for one at two keys.
+- **Only the gateway's host.** Any other bundle's secret row is still refused
+  under compose. A bundle holds no credential: the vault injects one on its
+  way out ([ADR-0081](0081-cloister-is-a-core-drivers-and-features.md) §2,
+  [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
+  The gateway's host runs that boundary, and its keys are its configuration.
+  `task serve:local` and a Cloudflare deployment already give them to it from
+  its environment.
+- **`down` needs no secret.** Compose reads the whole file before every
+  command, `down` among them, and refuses while a variable it requires is
+  unset. Taking the cluster down starts nothing, so `cloister cluster down`
+  gives compose each such variable as a text that says it is not read. The
+  file writes a required variable only in a service's environment, and
+  `requiredVariables` refuses one anywhere else, so what compose builds for
+  `down` does not depend on the value. Before it starts compose,
+  `cluster up` reads only each service's image and the project's name from
+  the file, which hold no variable.
+- **What it does not give.** The value is a variable of the container, so
+  the engine records it, and `docker inspect` shows it to whoever may ask the
+  engine. Compose's own `secrets` element mounts the value as a file instead,
+  but the gateway's config reads a variable (ADR-0090 §5), and reading a file
+  is a change to that section.
+- A microVM still refuses a secret row: a launch plan carries none, and the
+  only credential path into a guest is the vault (confinement/v1 §5).
+
+`task smoke:compose-up-images` runs it against a real engine: `up` without
+the variable is refused by compose and starts nothing; the container is
+given the value from the shell, or from the `.env` file, with a `$` in it
+kept as written; and `down --destroy` takes the cluster down without it.
 
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
@@ -879,6 +934,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §4 A workload drafted under the bundle name the operator gives, with its own name on the `--env` row (`inspect --draft --bundle`, amendment of 2026-12-04) | built; run in CI (`task smoke:lowered-drafted`), where GCP's names differ from kind's |
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
+| §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |

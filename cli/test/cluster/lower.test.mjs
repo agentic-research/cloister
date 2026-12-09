@@ -1223,9 +1223,27 @@ test("a placement's secrets rows survive the canonical round trip, and stating o
   assert.ok(!clusterToToml(await parseTomlToCluster(HAND)).includes("secrets"));
 });
 
+test("a compose placement's secrets row names the variable that holds the secret, and parses", async () => {
+  // Which bundle's secret compose may give is the emitter's to say
+  // (emit-compose.mjs): the gateway's host's alone.
+  const toml = [
+    '[metadata]\nname = "shop"\nversion = "0.1.0"',
+    '[[bundles]]\nname = "api"\nkind = "external"\ntier = "cluster"',
+    '[bundles.external]\nimage = "example.com/api:1"',
+    '[[bundles.external.env]]\nname = "TOKEN"\nsecret = "api-token"',
+    `[[bundles.placements]]\nenv = "compose"\nkind = "compose"${SECRET_ROW('variable = "TOKEN"\nsecret = "API_TOKEN"')}`,
+  ].join("\n\n");
+  const api = (await parseTomlToCluster(toml)).bundles.find((b) => b.name === "api");
+  assert.deepEqual(api.placements[0].secrets.map(({ variable, secret }) => ({ variable, secret })), [{ variable: "TOKEN", secret: "API_TOKEN" }]);
+});
+
 const secretRefusals = [
-  ["a secrets row on a placement cloister constructs", (t) => t.replace('kind = "kubernetes"\nmanifest = "orders.yaml"', () => `kind = "compose"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "orders-db"')}`),
-    /bundle "orders" placement env "local": kind "compose" is constructed by cloister, which lowers no secret for it; it takes no `secrets` \(secrets is for forwarded kinds: kubernetes, knative, cloudRun\)/],
+  ["a secrets row on a compose placement that names a key", (t) => t.replace('kind = "kubernetes"\nmanifest = "orders.yaml"', () => `kind = "compose"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "ORDERS_DB"\nsecretKey = "password"')}`),
+    /bundle "orders" placement env "local": secrets row for variable "DB_PASSWORD" sets secretKey, and compose reads a secret from a variable of the environment it runs in, which holds one value, with no key or version\. Set `secret` to the variable's name/],
+  ["a secrets row on a microVM placement", (t) => t
+    .replace('entryPoint = "/bin/orders"', () => 'entryPoint = "/bin/orders"\nexecutionMode = "microvm"')
+    .replace('kind = "kubernetes"\nmanifest = "orders.yaml"', () => `kind = "microvm"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "orders-db"')}`),
+    /bundle "orders" placement env "local": kind "microvm" gives a guest no secret: a launch plan carries none, and the only credential path into a microVM is the vault \(confinement\/v1 §5\)\. It takes no `secrets`/],
   ["a secrets row that names no variable", (t) => renamed(t, 'secret = "orders-db"'), /bundle "orders" placement env "local": a secrets row names no variable/],
   ["a secrets row for a variable the bundle does not declare", (t) => renamed(t, 'variable = "DB_PASS"\nsecret = "orders-db"'),
     /bundle "orders" placement env "local": secrets row for variable "DB_PASS": bundle "orders" declares no env row of that name \(the rows that read a secret: DB_PASSWORD\)/],

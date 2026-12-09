@@ -511,13 +511,28 @@ function assertPlacements(b) {
     if (/[\u0000-\u001f\u007f]/.test(p.container ?? "")) {
       throw new Error(`${where}: container holds a control character`);
     }
-    // What a secret is called is a question only where a placement reads one:
-    // compose and a microVM each refuse a secret row.
-    if (CONSTRUCTED_KINDS.includes(p.kind) && (p.secrets ?? []).length > 0) {
+    // What a secret is called is a question only where a placement reads one.
+    // A microVM gives a guest no secret: a launch plan carries none, and the
+    // only credential path into one is the vault (confinement/v1 §5,
+    // `lowerEnvironment`). Compose reads a secret of the gateway's host from a
+    // variable of the environment it runs in, and a row names that variable;
+    // a variable holds one value, with no key or version (ADR-0074 §4,
+    // amendment of 2026-12-09). Which rows compose may lower is the emitter's
+    // (emit-compose.mjs).
+    if (p.kind === "microvm" && (p.secrets ?? []).length > 0) {
       throw new Error(
-        `${where}: kind "${p.kind}" is constructed by cloister, which lowers no secret for it; it takes no \`secrets\` ` +
-          `(secrets is for forwarded kinds: ${FORWARDED_KINDS.join(", ")})`,
+        `${where}: kind "microvm" gives a guest no secret: a launch plan carries none, and the only credential path ` +
+          "into a microVM is the vault (confinement/v1 §5). It takes no `secrets`",
       );
+    }
+    if (p.kind === "compose") {
+      for (const s of p.secrets ?? []) {
+        if (text(s?.secretKey) === "") continue;
+        throw new Error(
+          `${where}: secrets row for variable ${JSON.stringify(s.variable)} sets secretKey, and compose reads a secret from a ` +
+            "variable of the environment it runs in, which holds one value, with no key or version. Set `secret` to the variable's name",
+        );
+      }
     }
     // Joining another bundle's network namespace is something compose does
     // (`network_mode: service:<host>`). Which bundle it names is checked

@@ -229,7 +229,7 @@ export const GUARANTEES = Object.freeze([
         ],
       },
       compose: {
-        checks: [test(EMIT_COMPOSE, "emitCompose: an env row that takes its value from a secret is refused, not written empty")],
+        checks: [test(EMIT_COMPOSE, "emitCompose: a bundle other than the gateway's host that reads a secret is refused, not written empty")],
       },
       kubernetes: {
         checks: [],
@@ -330,7 +330,8 @@ export const GUARANTEES = Object.freeze([
       compose: {
         checks: [
           test(EMIT_COMPOSE, "emitCompose: a connection with an end compose does not run is refused by name"),
-          test(EMIT_COMPOSE, "emitCompose: an env row that takes its value from a secret is refused, not written empty"),
+          test(EMIT_COMPOSE, "emitCompose: a bundle other than the gateway's host that reads a secret is refused, not written empty"),
+          test(EMIT_COMPOSE, "emitCompose: the variable that holds a secret is the one its compose placement names, one value with no key"),
           test(EMIT_COMPOSE, "emitCompose: a tenant instance's edge port is refused by name: one host port cannot serve every tenant's instance"),
         ],
       },

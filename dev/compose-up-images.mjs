@@ -20,13 +20,18 @@
 //      starts a cluster whose every image is pinned by digest (ADR-0083 §5);
 //   7. a cluster.toml edited since `cloister cluster generate` wrote the
 //      compose file is refused by name, nothing new starts, and the running
-//      containers are left alone (ADR-0087).
+//      containers are left alone (ADR-0087);
+//   8. the gateway's host reads a secret from compose's environment (ADR-0074
+//      §4, amended 2026-12-09): the file names the variable and holds no
+//      value, `up` without it is refused by compose and starts nothing, the
+//      container is given the value from the shell or from the .env file
+//      beside the compose file, and `down` takes the cluster down without it.
 //
 // Needs docker with the compose plugin. Run from the repository root:
 // `task smoke:compose-up-images`. KEEP_CLUSTER=1 leaves the containers up.
 
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +60,13 @@ const check = (ok, line) => {
 
 const work = mkdtempSync(join(tmpdir(), "cloister-up-images-"));
 const env = { ...process.env, COMPOSE_CMD: "docker compose" };
+// Scenario 8's cluster, in a directory and project of its own, so its `down` is its own.
+const secrets = mkdtempSync(join(tmpdir(), "cloister-up-secrets-"));
+const SECRETS_PROJECT = "up-secrets";
+const SECRET_VARIABLE = "UP_SECRETS_RECEIPT_KEY";
+const { [SECRET_VARIABLE]: _unset, ...withoutSecret } = env;
+const inSecrets = (extra, ...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", secrets], { encoding: "utf8", env: { ...withoutSecret, ...extra } }));
+const projectContainers = (project) => docker("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`).split("\n").filter(Boolean);
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 const tryDocker = (...args) => spawnSync("docker", args, { encoding: "utf8" });
 const cluster = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", work], { encoding: "utf8", env }));
@@ -162,13 +174,49 @@ try {
     `up refuses a compose file cluster.toml no longer renders (exit ${r.status})`);
   const unchanged = running("app");
   check(unchanged?.up && unchanged.id === app?.id, "and leaves the running containers alone");
+
+  // 8: the gateway's host reads a secret from compose's environment.
+  writeFileSync(join(secrets, "cluster.toml"), [
+    "[metadata]", `name = "${SECRETS_PROJECT}"`, 'version = "0.1.0"', "",
+    "[[bundles]]", 'name = "gw"', 'kind = "external"', 'tier = "hypervisor"', 'hypervisorRationale = "runs the gateway"', 'workerdServiceName = "cloister"', "",
+    // The local build sleeps; its args are the image's own, as the gateway's host declares none.
+    "[bundles.external]", `image = "${LOCAL}"`, 'state = "gw-data"', "",
+    "[[bundles.external.env]]", 'name = "RECEIPT_SIGNING_KEY"', `secret = "${SECRET_VARIABLE}"`, "",
+    "[[bundles.ports]]", 'name = "mcp"', "port = 8787", 'appProtocol = "art.http"', "",
+  ].join("\n"));
+  r = inSecrets({}, "generate");
+  check(r.status === 0, `generate writes the gateway's host reading a secret (exit ${r.status})`);
+  const file = readFileSync(join(secrets, "cluster.compose.yaml"), "utf8");
+  check(file.includes(`"RECEIPT_SIGNING_KEY=\${${SECRET_VARIABLE}:?`), "the compose file names the variable that holds the secret");
+  r = inSecrets({}, "up", "-d");
+  check(r.status !== 0 && r.stderr.includes(`required variable ${SECRET_VARIABLE} is missing a value`),
+    `up without the variable is refused by compose, naming it (exit ${r.status})`);
+  check(projectContainers(SECRETS_PROJECT).length === 0, "and nothing was started");
+  // A `$` in the value is itself: compose does not read a variable's value again.
+  const shellValue = "from the shell $HOME";
+  r = inSecrets({ [SECRET_VARIABLE]: shellValue }, "up", "-d");
+  check(r.status === 0, `up with the variable set starts the gateway's host (exit ${r.status})`);
+  const gwEnv = () => {
+    const ids = projectContainers(SECRETS_PROJECT);
+    return ids.length === 1 ? JSON.parse(docker("container", "inspect", ids[0]))[0].Config.Env ?? [] : [];
+  };
+  check(gwEnv().includes(`RECEIPT_SIGNING_KEY=${shellValue}`), "its container is given the value, as set");
+  writeFileSync(join(secrets, ".env"), `${SECRET_VARIABLE}=from-the-dotenv-file\n`);
+  r = inSecrets({}, "up", "-d");
+  check(r.status === 0 && gwEnv().includes("RECEIPT_SIGNING_KEY=from-the-dotenv-file"), `or from the .env file beside the compose file (exit ${r.status})`);
+  rmSync(join(secrets, ".env"));
+  r = inSecrets({}, "down", "--destroy");
+  check(r.status === 0 && r.stdout.includes("compose is given no secret to take the cluster down"), `down takes it down without the variable (exit ${r.status})`);
+  check(projectContainers(SECRETS_PROJECT).length === 0, "and nothing of it is left running");
 } catch (error) {
   fail(error.message);
 } finally {
   if (process.env.KEEP_CLUSTER === "1") {
-    say(`left up: ${work}`);
+    say(`left up: ${work} and ${secrets}`);
   } else {
     cluster("down");
+    if (projectContainers(SECRETS_PROJECT).length > 0) inSecrets({}, "down", "--destroy");
+    rmSync(secrets, { recursive: true, force: true });
     for (const row of tryDocker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", LOCAL.split(":")[0]).stdout.split("\n").filter(Boolean)) {
       tryDocker("image", "rm", row);
     }
@@ -177,4 +225,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), and runs each image by the content address it resolved when it started it (ADR-0083 §4)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), and gives the gateway's host a secret from compose's environment alone (ADR-0074 §4)");

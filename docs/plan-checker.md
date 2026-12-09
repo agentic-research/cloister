@@ -192,8 +192,9 @@ then refers to the Secret `orders-db` at key `password`, and
 `inspect --env dev` holds a workload there to the same. Each row names one
 variable that reads a secret, once per placement, and what it leaves empty is
 the env row's. A row for any other variable, or one that changes nothing, is
-refused. Only a placement cloister does not build takes these rows, since
-compose, a microVM and a Worker each refuse a secret row.
+refused. A placement cloister does not build takes these rows, and so does
+compose, for the gateway's host alone: its row names the variable that holds
+the secret, with no key. A microVM and a Worker each refuse a secret row.
 
 ## What each workload runs
 

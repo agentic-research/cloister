@@ -83,6 +83,16 @@ test("the compose file's services and project are read from it", () => {
   assert.deepEqual(services, [{ service: "db", image: `db@sha256:${hex("d")}` }, { service: "web", image: "web:1" }]);
 });
 
+test("the services and project are read without a secret the file requires, and a variable in either is refused", () => {
+  // The gateway's host reads a secret from compose's environment, which
+  // compose takes from the environment it runs in or the .env file beside the
+  // file: cloister reads the images it resolves without it.
+  const text = 'name: "a$$b"\nservices:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n';
+  assert.deepEqual(composeServices(text), { project: "a$b", services: [{ service: "gw", image: "cloister:0.1" }] });
+  assert.throws(() => composeServices('services:\n  a:\n    image: "app:${TAG:-1}"\n'), /takes \$\{TAG\} from compose's environment/);
+  assert.throws(() => composeServices('name: "${P:?x}"\nservices: {}\n'), /takes \$\{P\} from compose's environment/);
+});
+
 test("each image is resolved by what the engine holds, pinned by digest or ID", () => {
   // The API image came from a registry and carries its digest, as a local
   // build also does in docker's containerd image store. Both run by their ID.

@@ -370,10 +370,12 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # `projects/{project}/secrets/{secretName}`, and a Secret Manager ID may
   # hold uppercase letters and underscores, which no Kubernetes Secret name
   # may. Every placement that lowers the row, and `inspect`, read it through
-  # one function (`secretIn`, cli/lib/cluster/connections.mjs). Forwarded
-  # kinds only: a constructed placement lowers no secret.
+  # one function (`secretIn`, cli/lib/cluster/connections.mjs). Compose
+  # reads a secret of the gateway's host from a variable of the environment
+  # it runs in, and a row names that variable, which holds one value, with no
+  # key or version (amendment of 2026-12-09). A microVM lowers no secret.
   # Append-only ordinal per ADR-0004.
-  secrets @7 :List(PlacementSecret) $Traits.doc("Secrets the bundle reads under another name, or at another key or version, in this environment. Forwarded kinds only.");
+  secrets @7 :List(PlacementSecret) $Traits.doc("Secrets the bundle reads under another name, or at another key or version, in this environment. Under compose a name is the variable that holds the secret, with no key or version. Not for a microVM.");
   # More files of this placement's manifest, each a path relative to the
   # cluster directory (ADR-0070 §2, amendment of 2026-12-08). Objects a
   # workload needs are often kept in files of their own: a ConfigMap, a
@@ -391,8 +393,8 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
 
 struct PlacementSecret $Traits.doc("What one secret the bundle reads is called in one placement, and the key or version read there.") {
   variable @0 :Text $Traits.doc("The name of one of the bundle's env rows that reads a secret. Once per placement.");
-  secret @1 :Text $Traits.doc("What that secret is called in this environment. Empty means the name its env row gives.");
-  secretKey @2 :Text $Traits.doc("The key or version read in this environment. Empty means the one its env row reads.");
+  secret @1 :Text $Traits.doc("What that secret is called in this environment; under compose, the variable that holds it. Empty means the name its env row gives.");
+  secretKey @2 :Text $Traits.doc("The key or version read in this environment. Empty means the one its env row reads. Not under compose, where a variable holds one value.");
 }
 
 struct PlacementPort $Traits.doc("What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or the host port it is published on.") {

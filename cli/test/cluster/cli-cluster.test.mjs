@@ -17,7 +17,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import {
-  parseArgs, clusterComposePath, resolveComposeCmd, main, ClusterUsageError,
+  NOT_READ_BY_DOWN, parseArgs, clusterComposePath, resolveComposeCmd, main, ClusterUsageError,
 } from "../../commands/cluster.mjs";
 import { main as cliMain } from "../../index.mjs";
 import { SHARED_FILES } from "../../commands/init.mjs";
@@ -155,6 +155,35 @@ test("down PRESERVES volumes unless --destroy is passed", async (t) => {
 
   await main(["down", "--dir", d, "--destroy"], { spawn: fake, composeCmd: ["docker", "compose"], log: () => {} });
   assert.ok(seen.includes("-v"), "--destroy must opt in explicitly");
+});
+
+test("down gives compose no secret: each variable the file requires is set to a text that says so", async (t) => {
+  // Compose reads the whole file before it takes anything down and refuses
+  // while a variable the file requires is unset, so without this `down` would
+  // need the gateway host's secrets.
+  const d = clusterDir(t);
+  writeFileSync(join(d, "cluster.compose.yaml"), 'services:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n      - "OTHER=${OTHER_V:?set it}"\n');
+  let options = null;
+  const fake = (_bin, _argv, opts) => {
+    options = opts;
+    return { on: (e, cb) => { if (e === "close") queueMicrotask(() => cb(0)); } };
+  };
+  const lines = [];
+  const status = await main(["down", "--dir", d], { spawn: fake, composeCmd: ["docker", "compose"], log: (l) => lines.push(l), env: { KEY_V: "the real one", PATH: "/bin" } });
+  assert.equal(status, 0);
+  assert.equal(options.env.KEY_V, NOT_READ_BY_DOWN, "a value the caller set is not given to compose either");
+  assert.equal(options.env.OTHER_V, NOT_READ_BY_DOWN);
+  assert.equal(options.env.PATH, "/bin");
+  assert.ok(lines.some((l) => l.includes("KEY_V, OTHER_V")), lines.join("\n"));
+
+  // A file that requires a variable anywhere but a service's environment is
+  // refused, since what compose builds from it would depend on the value.
+  writeFileSync(join(d, "cluster.compose.yaml"), 'services:\n  gw:\n    image: "${IMG:?set it}"\n');
+  const errors = [];
+  options = null;
+  assert.equal(await main(["down", "--dir", d], { spawn: fake, composeCmd: ["docker", "compose"], log: () => {}, errLog: (l) => errors.push(l) }), 1);
+  assert.equal(options, null, "nothing is started");
+  assert.match(errors.join("\n"), /\$\{IMG:\?…\} is written at services\.gw\.image/);
 });
 
 test("COMPOSE_CMD overrides runtime detection", () => {
