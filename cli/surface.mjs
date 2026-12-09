@@ -81,8 +81,10 @@ export const HARNESS_ENV = Object.freeze({
 });
 
 /**
- * @typedef {{flag: string, value?: string, summary: string, required?: boolean,
+ * @typedef {{flag: string, value?: string, summary: string, required?: boolean | string,
  *            repeatable?: boolean, default?: string, short?: string}} Flag
+ *   A `required` string is why the flag is needed, which the parser's refusal
+ *   of a command line without it says (cli/lib/flags.mjs).
  * @typedef {{name: string, summary: string, required?: boolean, repeatable?: boolean}} Argument
  *   A positional, named `<like-this>`; only a command's last may be repeatable.
  * @typedef {{name: string, usage: string, summary: string, detail?: string,
@@ -146,7 +148,7 @@ export const COMMANDS = [
       "MANY does, because more writable roots is a wider boundary and the cert " +
       "commits to the shape.",
     flags: [
-      { flag: "--repo", value: "<abs>", required: true,
+      { flag: "--repo", value: "<abs>", required: "name the ONLY directory the harness may touch", repeatable: true,
         summary: "a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: they would make the attested shape claim more roots than the confinement has" },
       { flag: "--harness", value: "<name>", summary: "harness to launch (default: the declared default target)" },
       { flag: "--target", value: "<name>", summary: "deprecated spelling of --harness; accepted during migration and warns once" },
@@ -199,12 +201,13 @@ export const COMMANDS = [
   },
   {
     name: "init",
-    usage: "cloister init --recipe <name> --out <dir> [--port N]",
+    usage: "cloister init --recipe <name> --out <dir> [--port N] [--force]",
     summary: "Scaffold a cluster recipe",
     flags: [
-      { flag: "--recipe", value: "<name>", required: true, summary: "recipe to instantiate" },
-      { flag: "--out", value: "<dir>", required: true, summary: "destination directory" },
-      { flag: "--port", value: "<N>", summary: "host port to publish the recipe's edge port on, declared in the scaffold's cluster.toml" },
+      { flag: "--recipe", short: "-r", value: "<name>", required: true, summary: "recipe to instantiate; a command line without one lists the recipes there are" },
+      { flag: "--out", short: "-o", value: "<dir>", required: true, summary: "destination directory, which does not exist or is empty (unless --force)" },
+      { flag: "--port", short: "-p", value: "<N>", summary: "host port to publish the recipe's edge port on, declared in the scaffold's cluster.toml (default: the port's own number)" },
+      { flag: "--force", summary: "scaffold into a destination directory that is not empty" },
     ],
   },
   {
@@ -249,7 +252,7 @@ export const COMMANDS = [
   },
   {
     name: "skills pin",
-    usage: "cloister skills pin [<name>...] [--dir <cluster>] [--write] [--force]",
+    usage: "cloister skills pin [<name>...] [--dir <cluster>] [--state-dir <path>] [--write] [--force]",
     summary: "Emit [[gateway.skills]] declarations with current digests",
     detail:
       "Prints the declarations to paste into cluster.toml. Pinning is an act of " +
@@ -263,6 +266,9 @@ export const COMMANDS = [
       "alone; re-pinning one whose bytes CHANGED needs `--force`, because " +
       "adopting an unpinned skill is bookkeeping while changing an existing pin " +
       "is a decision.",
+    arguments: [
+      { name: "<name>", repeatable: true, summary: "a discovered skill to pin; with none, every discovered skill is selected" },
+    ],
     flags: [
       { flag: "--dir", value: "<cluster>", summary: "cluster directory holding cluster.toml (default: the current directory)" },
       { flag: "--state-dir", value: "<path>", summary: "harness state dir; skills are read from <path>/skills (default: ~/.claude)" },
@@ -565,9 +571,9 @@ export const COMMANDS = [
       "the report says what checked each kind. ADR-0073, ADR-0074.",
     flags: [
       { flag: "--terraform", value: "<file>", summary: "`terraform show -json` output (state or plan); must not be tracked by git" },
-      { flag: "--wrangler", value: "<file>", summary: "a wrangler.toml or wrangler.json to read bindings from; repeatable (at least one of --terraform / --wrangler is required)" },
-      { flag: "--crd", value: "<file>", summary: "a CRD to check a kind cloister ships no schema for against, for this run; repeatable. It may only add kinds: replacing one is declared in cluster.toml's [[inspect.crds]]" },
-      { flag: "--mapping", value: "<file>", summary: "a mapping file of entries for kinds of object a resource holds whole, for this run; repeatable. cluster.toml's [inspect] mappings names the checkout's own" },
+      { flag: "--wrangler", value: "<file>", repeatable: true, summary: "a wrangler.toml or wrangler.json to read bindings from (at least one of --terraform / --wrangler is required)" },
+      { flag: "--crd", value: "<file>", repeatable: true, summary: "a CRD to check a kind cloister ships no schema for against, for this run. It may only add kinds: replacing one is declared in cluster.toml's [[inspect.crds]]" },
+      { flag: "--mapping", value: "<file>", repeatable: true, summary: "a mapping file of entries for kinds of object a resource holds whole, for this run. cluster.toml's [inspect] mappings names the checkout's own" },
       { flag: "--dir", value: "<path>", summary: "cluster directory holding cluster.toml (default: the current directory, if it has one)" },
       { flag: "--env", value: "<name>", summary: "the environment these inputs describe; declared connections are compared for that environment only (default: every environment)" },
       { flag: "--locked", summary: "with --env: hold each workload's image to the digest cluster.toml writes or cluster.lock.toml pins for its bundle; any other image is contradicted (ADR-0083 §5)" },

@@ -23,16 +23,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 // only shrinks: a command added to cli/surface.mjs is parsed from its
 // declaration, or is added here where a reviewer sees it.
 const NOT_YET_MOVED = new Set([
-  "install",
-  "uninstall",
-  "run",
-  "dev bootstrap",
-  "dev serve",
-  "dev test",
-  "init",
-  "skills list",
-  "skills pin",
-  "inspect",
   "runtime plan",
   "runtime install",
   "runtime import",
@@ -87,7 +77,7 @@ test("every declared command but the listed ones is held by the CLI to its decla
   // what a unit test calls. An unmoved command is never run here: a hand
   // parser might ignore the flag and go on to do real work.
   const moved = COMMANDS.filter((c) => !NOT_YET_MOVED.has(c.name));
-  assert.ok(moved.length >= 9, "every cluster subcommand, add and artifacts pull have moved");
+  assert.ok(moved.length >= 19, "every cluster subcommand, add, artifacts pull, install, uninstall, run, dev, init, skills and inspect have moved");
   for (const c of moved) {
     const r = spawnSync(process.execPath, [resolve(ROOT, "bin/cloister.mjs"), ...c.name.split(" "), "--no-such-flag"], { cwd: resolve(ROOT, "test/e2e/lowered-kind"), encoding: "utf8" });
     assert.equal(r.status, 2, `${c.name}: ${r.stderr}`);
@@ -151,7 +141,7 @@ test("a declared `--` passes what follows through, unparsed", () => {
   const run = COMMANDS.find((c) => c.name === "run");
   assert.ok(run.flags.some((f) => f.flag === "--"), "run declares --");
   const out = parseFlags("run", ["--repo", ".", "--", "some-tool", "--its-own-flag", "x"]);
-  assert.equal(out.repo, ".");
+  assert.deepEqual(out.repo, ["."]);
   assert.deepEqual(out.passthrough, ["some-tool", "--its-own-flag", "x"]);
   // Without a declared `--`, a stray `--` and what follows are refused as for any argument.
   assert.throws(() => parseFlags("cluster graph", ["--", "x"]), FlagsError);

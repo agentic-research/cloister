@@ -56,6 +56,8 @@
 
 import { existsSync, statSync } from "node:fs";
 import { resolve, isAbsolute, dirname } from "node:path";
+import { helpFor } from "../help.mjs";
+import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { renderCommandHelp } from "../surface.mjs";
 import { fileURLToPath } from "node:url";
 import {
@@ -67,58 +69,40 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 export class RunUsageError extends Error {}
 
-function printHelp(log = console.log) {
-  // Derived from cli-surface.mjs — the same declaration that produces the
-  // top-level help and docs/reference/cli.md. This was a hardcoded list, which
-  // is how --harness-bin could be declared and parsed while --help omitted it.
-  log(renderCommandHelp("run"));
-  log("The harness gets: rw on --repo, loopback to cloister, and nothing else.");
-  log("~/.ssh, other repos, and outbound network are kernel-denied (EPERM).");
-}
 
 /**
+ * Parse `cloister run`'s arguments from its declaration in cli/surface.mjs
+ * (cli/lib/flags.mjs, ADR-0077 Part 3). `--repo` repeats, and each one is
+ * kept in the order given: the first is the harness's working directory.
+ * What follows `--` belongs to the harness, verbatim, so a prompt holding
+ * --flags reaches it unmangled.
+ *
  * @param {string[]} argv
- * @returns {{help:boolean, repos:string[], harness:string|null, dryRun:boolean,
- *            passthrough:string[], sandbox:boolean, deprecatedTarget:boolean}}
+ * @returns {{repos:string[], harness:string|null, harnessBin:string|null, dryRun:boolean,
+ *            passthrough:string[], sandbox:boolean, harnessArgs:string[], deprecatedTarget:boolean}}
  */
 export function parseArgs(argv) {
-  const out = {
-    help: false, repos: [], harness: null, harnessBin: null,
-    dryRun: false, passthrough: [], sandbox: true, harnessArgs: [], deprecatedTarget: false,
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    // Everything after `--` belongs to the harness, not to us. Taken verbatim
-    // so a prompt containing --flags reaches the harness unmangled.
-    if (a === "--") { out.harnessArgs = argv.slice(i + 1); break; }
-    if (a === "--help" || a === "-h") { out.help = true; continue; }
-    if (a === "--dry-run") { out.dryRun = true; continue; }
-    if (a === "--no-sandbox") { out.sandbox = false; continue; }
-    if (a === "--setup-only" || a === "--audit") { out.passthrough.push(a); continue; }
-    if (a === "--repo" || a === "--harness" || a === "--target" || a === "--harness-bin") {
-      const v = argv[i + 1];
-      if (v === undefined || v.startsWith("--")) {
-        throw new RunUsageError(`${a} requires a value`);
-      }
-      // Repeatable, and ACCUMULATES rather than overwrites. Last-one-wins on a
-      // confinement flag is the wrong default: a user who passes two repos and
-      // silently gets one confined to the second has a harness that cannot see
-      // the tree they were working in, with nothing said about it.
-      if (a === "--repo") out.repos.push(v);
-      else if (a === "--harness-bin") out.harnessBin = v;
-      else {
-        if (out.harness !== null && out.harness !== v) {
-          throw new RunUsageError("--harness and --target cannot select different harnesses");
-        }
-        out.harness = v;
-        if (a === "--target") out.deprecatedTarget = true;
-      }
-      i++;
-      continue;
-    }
-    throw new RunUsageError(`unknown option ${JSON.stringify(a)}`);
+  let flags;
+  try {
+    flags = parseFlags("run", argv);
+  } catch (error) {
+    if (error instanceof FlagsError) throw new RunUsageError(error.message);
+    throw error;
   }
-  return out;
+  if (flags.harness !== undefined && flags.target !== undefined && flags.harness !== flags.target) {
+    throw new RunUsageError("--harness and --target cannot select different harnesses");
+  }
+  return {
+    repos: flags.repo,
+    harness: flags.harness ?? flags.target ?? null,
+    harnessBin: flags.harnessBin ?? null,
+    dryRun: flags.dryRun,
+    // The launcher reads these two as the flags they are.
+    passthrough: [...(flags.setupOnly ? ["--setup-only"] : []), ...(flags.audit ? ["--audit"] : [])],
+    sandbox: !flags.noSandbox,
+    harnessArgs: flags.passthrough,
+    deprecatedTarget: flags.target !== undefined,
+  };
 }
 
 /**
@@ -177,17 +161,20 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
 
+  // --help before ANY validation or side effect. cloister-eb33d4: asking what a
+  // command does must never be the path that mints a credential. It answers
+  // from the declaration, as the entry point does (cli/help.mjs): this module
+  // also starts as a script.
+  const help = helpFor(["run", ...argv]);
+  if (help !== undefined) { log(help); return 0; }
+
   let args;
   try {
     args = parseArgs(argv);
   } catch (e) {
-    if (e instanceof RunUsageError) { errLog(`cloister run: ${e.message}`); printHelp(errLog); return 2; }
+    if (e instanceof RunUsageError) { errLog(`cloister run: ${e.message}`); errLog(renderCommandHelp("run")); return 2; }
     throw e;
   }
-
-  // --help before ANY validation or side effect. cloister-eb33d4: asking what a
-  // command does must never be the path that mints a credential.
-  if (args.help) { printHelp(log); return 0; }
 
   if (args.deprecatedTarget) {
     errLog("cloister run: --target is deprecated; use --harness (arguments after -- are unchanged)");

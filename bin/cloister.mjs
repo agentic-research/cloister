@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { FlagsError, parseFlags } from "../cli/lib/flags.mjs";
 import { GlobalOptionsError, parseGlobalOptions } from "../cli/lib/global-options.mjs";
 import { helpFor } from "../cli/help.mjs";
 
@@ -17,6 +18,15 @@ async function bootstrapInstall(argv, io) {
     io.stderr.write(
       `cloister install: Node 22 or newer is required; this is Node ${process.versions.node}.\n`,
     );
+    return 2;
+  }
+  // Its arguments are refused before pnpm runs, by the parser install.mjs
+  // uses, which needs nothing installed (cli/lib/flags.mjs).
+  try {
+    parseFlags("install", argv.slice(1));
+  } catch (error) {
+    if (!(error instanceof FlagsError)) throw error;
+    io.stderr.write(`cloister install: ${error.message}\n`);
     return 2;
   }
 

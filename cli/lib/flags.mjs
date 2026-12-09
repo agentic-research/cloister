@@ -9,18 +9,30 @@
 // arguments and nothing else: a flag with a `value` takes one, a flag without
 // is a switch, a `repeatable` flag may be given more than once, a declared
 // `short` alias (`-y`) means its flag, an absent flag takes its declared
-// `default`, and a `required` one must be given. Declared `arguments` are the
+// `default`, and a `required` one must be given (a `required` string says
+// why, and the refusal says it too). Declared `arguments` are the
 // positionals, in order; only the last may be `repeatable`. An undeclared
 // flag, a missing value, a stray argument, a missing required argument, a flag
-// given twice and a switch given a value are each refused by name. So what a
-// command accepts is exactly what its help lists: both are read from the same
-// entry.
+// given twice and a switch given a value are each refused by name, a flag by
+// its declared --long name however it was given. So what a command accepts is
+// exactly what its help lists: both are read from the same entry.
 
 import { parseArgs } from "node:util";
 
 import { COMMANDS } from "../surface.mjs";
 
-export class FlagsError extends Error {}
+export class FlagsError extends Error {
+  /**
+   * @param {string} message
+   * @param {string} [flag] the flag the refusal is about, as given, or by its
+   *   declared --long name when it is one: a command adds what only it knows
+   *   (`cloister init` lists the recipes there are when it is --recipe)
+   */
+  constructor(message, flag) {
+    super(message);
+    this.flag = flag;
+  }
+}
 
 /** The key a flag's value is returned under: `--min-strength` → `minStrength`. */
 export const flagKey = (flag) => flag.replace(/^--/, "").replace(/-([a-z0-9])/g, (_, c) => c.toUpperCase());
@@ -68,7 +80,8 @@ export function parseFlags(name, argv) {
   try {
     ({ values, positionals, tokens } = parseArgs({ args: argv, options, strict: true, allowPositionals: args.length > 0, tokens: true }));
   } catch (error) {
-    throw new FlagsError(sentence(error, name));
+    const { message, flag } = sentence(error, name, declared);
+    throw new FlagsError(message, flag);
   }
   // `--` ends the options only where the command declares it (above). Taken
   // anywhere else, it would make what follows an argument without saying so.
@@ -80,13 +93,13 @@ export function parseFlags(name, argv) {
   const seen = new Set();
   for (const token of tokens) {
     if (token.kind !== "option") continue;
-    if (seen.has(token.name) && !options[token.name].multiple) throw new FlagsError(`--${token.name} is given more than once`);
+    if (seen.has(token.name) && !options[token.name].multiple) throw new FlagsError(`--${token.name} is given more than once`, `--${token.name}`);
     seen.add(token.name);
   }
   const out = {};
   for (const f of declared) {
     const given = values[f.flag.slice(2)];
-    if (given === undefined && f.required) throw new FlagsError(`${f.flag} is required`);
+    if (given === undefined && f.required) throw new FlagsError(`${f.flag} is required${typeof f.required === "string" ? `: ${f.required}` : ""}`, f.flag);
     out[flagKey(f.flag)] = given !== undefined ? given : f.default !== undefined ? f.default : f.value ? (f.repeatable ? [] : undefined) : false;
   }
   let next = 0;
@@ -111,19 +124,32 @@ export function parseFlags(name, argv) {
   return out;
 }
 
-/** Node's parseArgs errors, in this CLI's words. */
-function sentence(error, name) {
-  // The flag as Node quotes it, without the `<value>` it appends.
-  const option = /'(-[^' ]+)/.exec(error.message)?.[1];
+/**
+ * Node's parseArgs errors, in this CLI's words.
+ *
+ * @param {Error & {code?: string}} error
+ * @param {string} name
+ * @param {{flag: string, short?: string}[]} declared
+ * @returns {{message: string, flag?: string}}
+ */
+function sentence(error, name, declared) {
+  // What Node quotes first: the flag (`'--env <value>'`, `'-r, --recipe
+  // <value>'` for one with a short alias, `'-r'`, `'--bogus'`), or the stray
+  // argument.
+  const quoted = /'([^']+)'/.exec(error.message)?.[1] ?? "";
+  const words = quoted.split(/[ ,]+/).filter((word) => word.startsWith("-"));
+  const given = words.find((word) => word.startsWith("--")) ?? words[0];
+  // A declared short alias is named by its flag, which is what help lists.
+  const option = declared.find((f) => f.short === given)?.flag ?? given;
   switch (error.code) {
-    case "ERR_PARSE_ARGS_UNKNOWN_OPTION": return `unknown option ${JSON.stringify(option)} for \`cloister ${name}\``;
-    case "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL": return `unexpected argument ${JSON.stringify(/'([^']+)'/.exec(error.message)?.[1])} for \`cloister ${name}\``;
+    case "ERR_PARSE_ARGS_UNKNOWN_OPTION": return { message: `unknown option ${JSON.stringify(option)} for \`cloister ${name}\``, flag: option };
+    case "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL": return { message: `unexpected argument ${JSON.stringify(quoted)} for \`cloister ${name}\`` };
     case "ERR_PARSE_ARGS_INVALID_OPTION_VALUE":
-      if (/argument missing/.test(error.message)) return `${option} requires a value`;
-      if (/does not take an argument/.test(error.message)) return `${option} is a switch and takes no value`;
+      if (/argument missing/.test(error.message)) return { message: `${option} requires a value`, flag: option };
+      if (/does not take an argument/.test(error.message)) return { message: `${option} is a switch and takes no value`, flag: option };
       // `--env --json`: the next argument is a flag, so the value is missing.
-      if (/ambiguous/.test(error.message)) return `${option} requires a value (for one that starts with "-", write ${option}=<value>)`;
-      return error.message;
-    default: return error.message;
+      if (/ambiguous/.test(error.message)) return { message: `${option} requires a value (for one that starts with "-", write ${option}=<value>)`, flag: option };
+      return { message: error.message, flag: option };
+    default: return { message: error.message };
   }
 }

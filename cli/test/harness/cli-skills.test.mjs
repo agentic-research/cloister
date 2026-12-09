@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   classifySkill,
+  main,
   parseArgs,
   renderSkillsList,
   sortSkillsForDisplay,
@@ -42,9 +43,8 @@ test("skill classification gives changed the highest priority", () => {
 
 test("skills pin accepts explicit skill names", () => {
   assert.deepEqual(
-    parseArgs(["pin", "pr-board", "repo-summary", "--write"]),
+    parseArgs(["pin", "pr-board", "repo-summary", "--write", "pr-board"]),
     {
-      help: false,
       sub: "pin",
       dir: ".",
       stateDir: null,
@@ -55,11 +55,18 @@ test("skills pin accepts explicit skill names", () => {
   );
 });
 
-test("skills list rejects positional skill names", () => {
-  assert.throws(
-    () => parseArgs(["list", "pr-board"]),
-    /skill names are only accepted by `skills pin`/,
-  );
+test("skills list takes no skill names and none of pin's switches, as declared", () => {
+  assert.throws(() => parseArgs(["list", "pr-board"]), /unexpected argument "pr-board" for `cloister skills list`/);
+  assert.throws(() => parseArgs(["list", "--write"]), /unknown option "--write" for `cloister skills list`/);
+  assert.throws(() => parseArgs(["list", "--force"]), /unknown option "--force" for `cloister skills list`/);
+  assert.throws(() => parseArgs(["show"]), /unknown skills command "show"/);
+});
+
+test("`cloister skills` with no skills command names them, and exits 2", async () => {
+  const errors = [];
+  const code = await main([], { log: () => assert.fail("not on stdout"), errLog: (line) => errors.push(line) });
+  assert.equal(code, 2);
+  assert.match(errors.join("\n"), /Usage: cloister skills <command>[\s\S]*cloister skills list \.\.\.[\s\S]*cloister skills pin \.\.\./);
 });
 
 test("skills sort by risk group, then alphabetically", () => {

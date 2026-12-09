@@ -13,8 +13,9 @@ import { spawnSync } from "node:child_process";
 import { delimiter, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { helpFor } from "../help.mjs";
+import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
-import { renderCommandHelp } from "../surface.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -111,12 +112,23 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const spawn = deps.spawn ?? spawnSync;
   const [mode, ...rest] = argv;
 
-  if ((mode === "install" || mode === "uninstall") && rest.some((arg) => arg === "--help" || arg === "-h")) {
-    log(renderCommandHelp(mode));
+  if (mode !== "install" && mode !== "uninstall") {
+    errLog(`cloister: expected install or uninstall, got ${JSON.stringify(argv.join(" "))}`);
+    return 2;
+  }
+  // Help is the declaration's (cli/help.mjs), however main is reached.
+  const help = helpFor(argv);
+  if (help !== undefined) {
+    log(help);
     return 0;
   }
-  if ((mode !== "install" && mode !== "uninstall") || rest.length > 0) {
-    errLog(`cloister: expected install or uninstall, got ${JSON.stringify(argv.join(" "))}`);
+  // Parsed from the declaration, which gives neither command a flag, so
+  // anything given is refused by name (ADR-0077 Part 3).
+  try {
+    parseFlags(mode, rest);
+  } catch (error) {
+    if (!(error instanceof FlagsError)) throw error;
+    errLog(`cloister ${mode}: ${error.message}`);
     return 2;
   }
 
