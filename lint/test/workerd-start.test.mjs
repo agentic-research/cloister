@@ -2,10 +2,10 @@
 //
 // What the workerd this repository pins does with a config as it starts.
 //
-// lint:bundle-isolation and the emitter rest on five things workerd does
-// before a Worker handles a request, and ADR-0013's two 2026-12-06 amendments
-// quote what it says of each. These tests run workerd on them, so a workerd
-// that changes one fails here:
+// lint:bundle-isolation and the emitter rest on six things workerd does
+// before a Worker handles a request, and ADR-0013's amendments of 2026-12-06
+// and 2026-12-09 quote what it says of each. These tests run workerd on them,
+// so a workerd that changes one fails here:
 //
 //   - two services of one name are refused. The emitter writes the
 //     no-network Worker into every config, so a service declared by hand
@@ -29,7 +29,15 @@
 //     it starts, whatever the Worker's global outbound. Inv 1 refuses the
 //     flag where a Worker names it, and refuses a date that turns it on, as
 //     it does any flag nobody has read (lint/lib/workerd-flags.mjs). So a
-//     cluster-tier Worker's code is not Python.
+//     cluster-tier Worker's code is not Python;
+//   - an autogate turns on a code path of workerd itself, for every Worker in
+//     the process: a gate the config's `autogates` names, or every gate when
+//     workerd's environment holds WORKERD_ALL_AUTOGATES, whatever its value.
+//     workerd takes a gate's name it does not know and says nothing, and one
+//     without the gates' prefix with an error, and serves either way. So
+//     Inv 21 holds the config to naming no gate, and a placement gives the
+//     gateway's host as variables only the values its config takes
+//     (ADR-0090 §5).
 //
 // They need no network: each config is refused, or serves on a unix socket.
 //
@@ -51,6 +59,16 @@ const MODULE = `( name = "w.js", esModule = "export default { fetch() { return n
 // A Python Worker's module. It is never run: workerd refuses it first.
 const PYTHON_MODULE = `( name = "w.py", pythonModule = "def on_fetch(request):\\n    return None\\n" )`;
 
+// Answers every request with whether workerd's test autogate is on. workerd
+// gives a Worker `workerd:unsafe` only under the experimental flag
+// `unsafe_module`, so the Worker sets it, and workerd is started with
+// --experimental.
+const AUTOGATE_MODULE =
+  `( name = "w.js", esModule = "import unsafe from 'workerd:unsafe'; ` +
+  `export default { fetch() { return new Response(String(unsafe.isTestAutogateEnabled())); } };" )`;
+// The gate the module asks about, by the name a config gives it.
+const TEST_AUTOGATE = "workerd-autogate-test-workerd";
+
 /**
  * A Worker service, as an entry of `services`.
  *
@@ -65,8 +83,11 @@ function worker({ name = "w", date = compatibilityDate, modules = [MODULE], fiel
 
 const socketOf = (dir, name) => join(dir, `${name}.sock`);
 
-/** A config of `services`, with one socket for each service in `served`. */
-function configFor(dir, services, served) {
+/**
+ * A config of `services`, with one socket for each service in `served`, and
+ * any further field of workerd's Config as Cap'n Proto text (`configFields`).
+ */
+function configFor(dir, services, served, configFields = []) {
   return `using Workerd = import "/workerd/workerd.capnp";
 
 const config :Workerd.Config = (
@@ -76,7 +97,7 @@ ${services.map((service) => `    ${service},`).join("\n")}
   sockets = [
 ${served.map((name) => `    ( name = "${name}", address = "unix:${socketOf(dir, name)}", http = (), service = "${name}" ),`).join("\n")}
   ],
-);
+${configFields.map((field) => `  ${field},\n`).join("")});
 `;
 }
 
@@ -100,28 +121,38 @@ async function refusalOf(services, options = []) {
 }
 
 /**
- * Run workerd on a config of `services` that it is expected to serve, and ask
- * each service in `served` for "/".
+ * Run workerd on a config of `services` that it is expected to serve, ask
+ * each service in `served` for "/", and stop it.
  *
  * @param {string[]} services each an entry of `services`, as Cap'n Proto text
- * @param {{served?: string[], options?: string[]}} [run] the services asked,
- *   and workerd's options, before the config
- * @returns {Promise<Record<string, {status: number, body: string}>>} by service name
+ * @param {{served?: string[], options?: string[], configFields?: string[], env?: Record<string, string>}} [run]
+ *   the services asked; workerd's options, before the config; further fields
+ *   of the config; and workerd's environment, when it is not this process's
+ * @returns {Promise<{answers: Record<string, {status: number, body: string}>, said: string}>}
+ *   the answers by service name, and what workerd wrote from its start to its exit
  */
-async function answersOf(services, { served = ["w"], options = [] } = {}) {
+async function served(services, { served = ["w"], options = [], configFields = [], env } = {}) {
   const dir = sandbox("workerd-start-");
   let workerd;
   try {
     const config = join(dir, "config.capnp");
-    writeFileSync(config, configFor(dir, services, served));
-    workerd = await startWorkerd(["serve", ...options, config], served.map((name) => socketOf(dir, name)));
+    writeFileSync(config, configFor(dir, services, served, configFields));
+    workerd = await startWorkerd(["serve", ...options, config], served.map((name) => socketOf(dir, name)), { env });
     const answers = {};
     for (const name of served) answers[name] = await get(socketOf(dir, name), "/");
-    return answers;
+    const running = workerd;
+    workerd = undefined;
+    await stopWorkerd(running);
+    return { answers, said: running.output().trim() };
   } finally {
     if (workerd) await stopWorkerd(workerd);
     rmSync(dir, { recursive: true, force: true });
   }
+}
+
+/** What `served` answered, by service name. */
+async function answersOf(services, run) {
+  return (await served(services, run)).answers;
 }
 
 test("workerd refuses a config with two services of one name", async () => {
@@ -182,5 +213,35 @@ test("workerd refuses a Python module on a Worker that does not set python_worke
       assert.equal(refusal.code, 1, `a Worker dated ${date}: ${refusal.said}`);
       assert.ok(refusal.said.includes(said), `a Worker dated ${date}: ${refusal.said}`);
     }
+  }
+});
+
+test("an autogate the config names is on for every Worker in the process, and workerd takes a name it does not know", async () => {
+  const probe = (name) => worker({ name, modules: [AUTOGATE_MODULE], fields: ` compatibilityFlags = ["unsafe_module"]` });
+  const run = { served: ["a", "b"], options: ["--experimental"] };
+  const on = { status: 200, body: "true" };
+  const off = { status: 200, body: "false" };
+
+  // workerd says nothing as it serves this config, and stops.
+  const none = await served([probe("a"), probe("b")], run);
+  assert.deepEqual(none, { answers: { a: off, b: off }, said: "" });
+  // Named in the config, a gate is on for each Worker, and no Worker names it.
+  const named = await served([probe("a"), probe("b")], { ...run, configFields: [`autogates = ["${TEST_AUTOGATE}"]`] });
+  assert.deepEqual(named.answers, { a: on, b: on });
+  // A name of the gates' prefix that is no gate is taken, and nothing is said.
+  const unknown = await served([probe("a"), probe("b")], { ...run, configFields: [`autogates = ["workerd-autogate-no-such-gate"]`] });
+  assert.deepEqual(unknown, { answers: { a: off, b: off }, said: "" });
+  // A name without the prefix is an error workerd writes, and it serves.
+  const unprefixed = await served([probe("a"), probe("b")], { ...run, configFields: [`autogates = ["no-prefix-gate"]`] });
+  assert.deepEqual(unprefixed.answers, { a: off, b: off });
+  assert.ok(unprefixed.said.includes("Autogate configuration includes gate with invalid prefix."), unprefixed.said);
+});
+
+test("workerd turns every autogate on when its environment holds WORKERD_ALL_AUTOGATES, whatever the value", async () => {
+  const probe = worker({ modules: [AUTOGATE_MODULE], fields: ` compatibilityFlags = ["unsafe_module"]` });
+  const run = { options: ["--experimental"] };
+  assert.deepEqual(await answersOf([probe], { ...run, env: {} }), { w: { status: 200, body: "false" } });
+  for (const value of ["1", "0", "false", ""]) {
+    assert.deepEqual(await answersOf([probe], { ...run, env: { WORKERD_ALL_AUTOGATES: value } }), { w: { status: 200, body: "true" } }, JSON.stringify(value));
   }
 });

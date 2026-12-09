@@ -8,6 +8,30 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — What workerd applies to every Worker in its process is read
+
+- `lint:bundle-isolation` Inv 21 refuses a gateway config that sets a field
+  of workerd's `Config` beside `services` and `sockets`, by the field's name,
+  in every cluster directory. `v8Flags`, `extensions`, `autogates` and the
+  logging fields act on every Worker in the process, the gateway's own
+  included, and no rail read them. The fields are not listed, so one a later
+  workerd adds is refused when a config sets it (ADR-0013, amended
+  2026-12-09).
+- Inv 1 refuses a cluster-tier Worker's module of a kind the rail does not
+  read, by the kind's name. Its modules are code and data: an ES or CommonJS
+  module, text, data, Wasm or JSON. A Python module or requirement, the
+  schema's obsolete kind and a kind a later workerd adds are refused.
+- `lint/test/workerd-start.test.mjs` watches the pinned workerd turn on an
+  autogate the config names for every Worker in it, take a gate's name it
+  does not know and say nothing, and turn every gate on when its environment
+  holds WORKERD_ALL_AUTOGATES, whatever the value. The render refuses an env
+  row of that name on the gateway's host, as it refuses any value no binding
+  reads (ADR-0090 §5).
+- `lint/lib/workerd-config.mjs` reads a value of any type of workerd's schema
+  left unset (`unsetValue`), and names the fields a value sets beyond those a
+  rail reads (`fieldsSetOutside`), for a Worker, the config and a module
+  alike.
+
 ### 2026-12 — CI caches each Rust build at one set of dependencies
 
 - The lint, verify and smoke-e2e jobs cache the cargo registry and their Rust
