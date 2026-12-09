@@ -59,7 +59,7 @@ test("an edge inside one workerd is unknown, as the service binding it is, when 
     connections: [connection("workqueue", "tool", "tool", "fetch")],
   };
   const report = buildReport(importFacts(googlePlan()), cluster);
-  const reason = '"workqueue" and "tool" run in one workerd, "workqueue"\'s, so this edge is a service binding in the workerd config that bundle\'s image ships, ' +
+  const reason = '"workqueue" and "tool" run in one workerd, "workqueue"\'s, so this edge is a service binding in that bundle\'s workerd config, ' +
     'and no input here is a workerd config. A Worker "wq" in the inputs is checked by its bindings (pass --wrangler <file>)';
   assert.deepEqual(report.findings.filter((f) => f.connection), [
     { kind: "unknown", connection: { from: "workqueue", name: "tool", to: "tool", env: "prod" }, reason },

@@ -12,7 +12,7 @@ tier = "hypervisor"
 workerdServiceName = "cloister"
 
 [bundles.external]
-args = [ "serve", "--experimental", "/usr/share/cloister/dist/config.capnp" ]
+args = [ "serve", "--experimental", "-I/usr/share", "/etc/cloister/config.capnp" ]
 httpPort = 8787
 image = "cloister:0.1.0"
 state = "cloister-do"

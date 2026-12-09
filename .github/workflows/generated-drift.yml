@@ -186,8 +186,8 @@ jobs:
         # follows automatically. Per cloister-8e40ad.
         run: |
           if ! task cluster:toml:roundtrip; then
-            echo "::error::cluster.toml, gateway/gateway.json or cluster.compose.yaml is not what cluster.toml renders; regenerate locally + commit:" >&2
+            echo "::error::cluster.toml, gateway/ (gateway.json, config.capnp) or cluster.compose.yaml is not what cluster.toml renders; regenerate locally + commit:" >&2
             echo "::error::  task cluster:toml" >&2
-            echo "::error::  git add cluster.toml gateway/gateway.json cluster.compose.yaml && git commit" >&2
+            echo "::error::  git add cluster.toml gateway/ cluster.compose.yaml && git commit" >&2
             exit 1
           fi

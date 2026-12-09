@@ -44,6 +44,10 @@ const PROJECT_FILES = [
   "tools/harness-sandbox/Taskfile.yml",
   "cluster.toml",
   "gateway",
+  // The template of the gateway's workerd config: install runs `cluster
+  // generate`, which renders gateway/config.capnp from the checkout's
+  // config.capnp (ADR-0090 §2).
+  "config.capnp",
   "manifest",
   // The published cluster.toml schema: the parser reads it to refuse a key it
   // does not define, so a checkout without it cannot parse cluster.toml.

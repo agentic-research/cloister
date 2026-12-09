@@ -304,7 +304,7 @@ export async function runInit(opts, runOpts = {}) {
     if (error instanceof ClusterGenerationError) throw new UsageError(error.message);
     throw error;
   }
-  written.push(generated.files.gateway, generated.files.compose);
+  written.push(...[generated.files.gateway, generated.files.gatewayConfig, generated.files.compose].filter((f) => f !== null));
 
   // Print next-steps banner.
   log("");

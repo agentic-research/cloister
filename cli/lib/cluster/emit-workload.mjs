@@ -25,7 +25,7 @@
 // container binds.
 //
 // A bundle that names a Worker has no variable to write: a Worker reads none,
-// and each of its env rows is a service binding in the image's workerd config.
+// and each of its env rows is a service binding in its host's workerd config.
 // One whose connection stays inside the bundle's workerd has no address, and
 // the header says so (ADR-0089 §4). One that leaves it is given its address
 // on workerd's command line, after the bundle's args, as
@@ -127,7 +127,7 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
   // What a placement gives no value to: a binding inside the bundle's workerd.
   const inside = worker
     ? workerConnections(declared, (b) => b.name === name).filter((r) => !r.external)
-      .map((r) => `binding ${r.name}: connection "${r.connection}" stays inside this bundle's workerd, so it is a service binding in the image's config`)
+      .map((r) => `binding ${r.name}: connection "${r.connection}" stays inside this bundle's workerd, so it is a service binding in its workerd config`)
     : [];
   // A binding that leaves it: its address, on workerd's command line.
   const flags = worker

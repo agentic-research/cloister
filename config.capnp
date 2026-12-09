@@ -1,15 +1,23 @@
-# config.capnp — cloister local workerd deployment
+# config.capnp — the template of the gateway's workerd config (ADR-0090).
 #
-# Same bundle as Cloudflare, runs locally via workerd.
-# No CF account needed.
+# It is not served as it is. Two things are written from it:
 #
-# Usage:
-#   pnpm run build:local        # bundle src/ → dist/index.js
-#   npx workerd serve config.capnp --experimental
-#   # → http://localhost:8787
+#   - the image's code.capnp, by the image build (gen/emit-workerd-code.mjs):
+#     the fields of the gateway's Worker that come from its code, as
+#     constants: its modules, which wrangler builds, and the compatibility
+#     date, flags and Durable Object namespaces written below (§1);
+#   - each cluster directory's gateway/config.capnp, by
+#     `cloister cluster generate`: this file, with the Worker's code taken
+#     from the image's code.capnp, and what the cluster declares in
+#     cluster.toml written in, at the places marked below (§2).
 #
-# Or via apko image:
-#   docker run -p 8787:8787 ghcr.io/agentic-research/cloister:latest
+# Each carries the SHA-256 of this file's bytes, and the gateway refuses to
+# start when the two differ (§6). So an edit here is a new image and a new
+# render of every cluster directory: `task build:local` and
+# `cloister cluster generate`.
+#
+# The rails read this file with the connections written in
+# (lint:bundle-isolation, lint:no-dev-mode).
 
 using Workerd = import "/workerd/workerd.capnp";
 
@@ -60,8 +68,8 @@ const config :Workerd.Config = (
     # that does not run in this workerd, is an external service named for the
     # Worker and its env row, `cloister.<row>` (`cloister.NOTME`), so that two
     # Workers of one config can each read a binding of one name.
-    # gen/emit-workerd-config.mjs writes them at the marker below
-    # into dist/config.capnp, the config the image ships. A connection to a
+    # `cloister cluster generate` writes them at the marker below into the
+    # cluster directory's gateway/config.capnp. A connection to a
     # bundle that is a Worker here binds that Worker, and has no service of
     # its own. So is each input that runs in no bundle and declares a
     # `serviceBinding` (the llo input's LLO daemon, a host process, as
@@ -87,8 +95,9 @@ const config :Workerd.Config = (
     # Local disk for DO SQLite storage (one DB file per BeadStore instance).
     # /data is the state every placement gives the gateway, which declares it
     # in cluster.toml (`state`, ADR-0078 §4); lint:bundle-isolation Inv 20
-    # holds the two together. A host run names a directory of its own in
-    # CLOISTER_DO_PATH (gen/emit-workerd-config.mjs).
+    # holds the two together. A run on a host gives a directory of the host's
+    # on workerd's command line, `--directory-path=do-storage=<path>`
+    # (dev/serve-local.mjs).
     ( name = "do-storage",
       disk = (
         path = "/data",
@@ -97,6 +106,9 @@ const config :Workerd.Config = (
     ),
   ],
 
+  # The render writes a socket for each port the gateway's host declares,
+  # named for the port and serving its own Worker (ADR-0090 §2). This one is
+  # the one the rails read, which Inv 19 holds to the root's port.
   sockets = [
     ( name = "http",
       address = "*:8787",
@@ -110,16 +122,17 @@ const cloisterWorker :Workerd.Worker = (
   compatibilityDate = "2025-01-01",
   compatibilityFlags = ["nodejs_compat"],
 
-  # The built modules. gen/emit-workerd-config.mjs replaces the list that
-  # holds the marker below, in dist/config.capnp, with the module wrangler
-  # bundles from src/ and each wasm module it imports (ADR-0017). A config
-  # holds one `modules` list for each Worker, and the marker is what says
-  # this one is the build's. The entry written here is the one the rails
-  # evaluate this file with.
+  # The fields of the Worker's code: the modules wrangler bundles from src/
+  # and each wasm module it imports (ADR-0017), the compatibility date and
+  # flags, and the Durable Object namespaces below. The image build writes
+  # them into code.capnp, and a rendered config reads them from there
+  # (`Code.modules`, ADR-0090 §1). A config holds one `modules` list for each
+  # Worker, and the marker is what says this one is the build's. The entry
+  # written here is the one the rails evaluate this file with.
   modules = [
     # @cloister:built-modules
     ( name = "worker",
-      esModule = embed "dist/index.js",
+      esModule = embed "dist/cloister/index.js",
     ),
   ],
 
@@ -190,8 +203,9 @@ const cloisterWorker :Workerd.Worker = (
     # Empty is NOT a posture change: resolveLeaseGate tests
     # `!!env.INTERLACE_ROOT_PUBKEY`, so "" reads as absent exactly as before
     # (ADR-0053 — no authority still enforces, then fails closed at
-    # resolveCABundle). An operator supplies real values by overriding these
-    # bindings, which is now possible where before it was not.
+    # resolveCABundle). No placement gives them a value yet: workerd's command
+    # line overrides no binding. ADR-0090 §5 binds each to the host's
+    # environment.
     ( name = "INTERLACE_ROOT_PUBKEY",
       text = "",
     ),
@@ -233,7 +247,7 @@ const cloisterWorker :Workerd.Worker = (
     #
     # A binding to a connection is not declared here (ADR-0075 §14). Each env
     # row of cloister-router bound to a connection in cluster.toml is written
-    # at the marker below by gen/emit-workerd-config.mjs, as a binding of the
+    # at the marker below by `cloister cluster generate`, as a binding of the
     # row's name: to the external service named for the Worker and the row
     # (`cloister.<row>`), or to the target's Worker when the target runs in
     # this workerd. A binding to a peer that is not a bundle is written there

@@ -293,9 +293,11 @@ something. By (2), workerd is no check on this inside the gateway.
   declared service to the entry, because no config declares one.
 - **Inv 1** refuses `compatibilityFlags` on a cluster-tier Worker as it
   refuses every field it does not name. An empty list is refused too.
-- `gen/test/emit-workerd-config.test.mjs` takes one declaration of a host
-  that runs a cluster-tier Worker for another bundle. The rail accepts it,
-  the build writes its config, and the pinned workerd runs that config. A
+- `cli/test/cluster/gateway-config.test.mjs` (`gen/test/emit-workerd-config.test.mjs`
+  until [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md))
+  takes one declaration of a host that runs a cluster-tier Worker for another
+  bundle. The rail accepts it, its config is written, and the pinned workerd
+  runs that config. A
   request the host forwards over the generated binding reaches the Worker.
   The Worker's `fetch()` is answered by the no-network Worker and its
   `connect()` fails, and the listener both named accepts no connection.

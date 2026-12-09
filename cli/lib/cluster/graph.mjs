@@ -169,7 +169,7 @@ function connectionWhy(ends, fromKind, toKind, strength, unwritten) {
 
 /**
  * An edge inside one host (ADR-0089 §4): how it is carried, and what holds
- * it. The binding is in the image's config, so it is the same wherever the
+ * it. The binding is in the host's workerd config, so it is the same wherever the
  * host is placed, and it exists where the host does.
  */
 function insideHostEdge(host, hostKind, target) {

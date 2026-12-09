@@ -1,0 +1,364 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// cli/lib/cluster/gateway-config.mjs — the gateway's code and its cluster's
+// config, written from config.capnp, the template of the gateway's Worker
+// (ADR-0090 §1, §2, §6).
+//
+// The image carries code and nothing a cluster declares. Its build writes
+// code.capnp (`codeCapnp`, through gen/emit-workerd-code.mjs): the fields of
+// the gateway's Worker that come from its code, as constants. Those are the
+// modules wrangler built (ADR-0017: wrangler names a wasm module by its
+// content hash, and workerd has no module glob), and the compatibility date,
+// the compatibility flags and the Durable Object namespaces the template
+// writes. With them goes the digest of the template the code was built with.
+//
+// `cloister cluster generate` renders the template for one cluster directory
+// into gateway/config.capnp (`renderGatewayConfig`). The config takes the
+// code's fields from the image (`Code.modules`, after
+// `using Code = import "/cloister/code.capnp"`), and writes what the cluster
+// declares: the gateway's declaration, as the `json` binding CLOISTER_GATEWAY
+// embedding gateway/gateway.json beside it; each connection's binding and
+// external service (workerd-bindings.mjs, ADR-0075 §14); a socket for each
+// port the host declares, serving its own Worker; and the digest of the
+// template it was rendered with. The gateway compares the two digests when it
+// starts and refuses to start when they differ (§6): a binding the code reads
+// comes from the template, and so does a Durable Object namespace a binding
+// names.
+//
+// Both read the template as text (capnp-text.mjs), at places it marks, so
+// neither needs a capnp compiler. Their tests evaluate what they write.
+
+import { createHash } from "node:crypto";
+
+import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, markerLines, structFields } from "./capnp-text.mjs";
+import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
+import { BINDING_PROTOCOLS } from "./hosts.mjs";
+import { BINDINGS_MARKER, SERVICES_MARKER, emitConnectionBindings } from "./workerd-bindings.mjs";
+import { capnpString } from "./workerd-no-network.mjs";
+
+/** The line inside the `modules` list of the Worker the build writes (ADR-0017). */
+export const BUILT_MODULES_MARKER = "# @cloister:built-modules";
+
+/** code.capnp as a config imports it: under the import path the image's command gives workerd. */
+export const CODE_IMPORT = "/cloister/code.capnp";
+
+/** code.capnp's Cap'n Proto file ID. An imported file needs one; it names the file, so it never changes. */
+export const CODE_FILE_ID = "@0xca5c114460e86137";
+
+/** The bindings the render writes onto the gateway's Worker (ADR-0090 §2, §6). The workerd entry reads them. */
+export const GATEWAY_BINDINGS = Object.freeze({
+  declaration: "CLOISTER_GATEWAY",
+  rendered: "CLOISTER_TEMPLATE_RENDERED",
+  built: "CLOISTER_TEMPLATE_BUILT",
+});
+
+/** The rendered config, as a cluster directory carries it: the file the image's command serves, from GATEWAY_MOUNT. */
+export const GATEWAY_CONFIG_FILE = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.config}`;
+
+/** The fields of the gateway's Worker that come from its code, each a constant of code.capnp of the same name (§1). */
+export const CODE_FIELDS = Object.freeze(["modules", "compatibilityDate", "compatibilityFlags", "durableObjectNamespaces"]);
+
+/** The module wrangler bundles from src/, as the Worker registers it, and the file wrangler writes it to, beside code.capnp. */
+export const WORKER_MODULE = Object.freeze({ name: "worker", file: "index.js" });
+
+const USING_WORKERD = 'using Workerd = import "/workerd/workerd.capnp";';
+
+/**
+ * The digest the gateway compares: SHA-256 of the template's bytes, as
+ * `sha256:<hex>`. Every byte counts, a comment's too, so any edit to the
+ * template is a new template.
+ *
+ * @param {string} template config.capnp's text
+ * @returns {string}
+ */
+export function templateDigest(template) {
+  return `sha256:${createHash("sha256").update(template, "utf8").digest("hex")}`;
+}
+
+/**
+ * The Worker the template marks as the one the build writes, read as text:
+ * its fields, the name its bindings marker gives it, and the place of that
+ * marker. Throws, naming the template's line, for a template that marks no
+ * such Worker, marks two, or leaves out a field of its code or its bindings.
+ */
+function builtWorker(template, kind) {
+  const marks = markerLines(template, kind, BUILT_MODULES_MARKER);
+  if (marks.length !== 1) {
+    throw new Error(
+      `config.capnp has ${marks.length} "${BUILT_MODULES_MARKER}" line(s), and needs one, inside the \`modules = [ ... ]\` ` +
+        `list of the Worker the image builds: its code is written from there (ADR-0017, ADR-0090 §1)`,
+    );
+  }
+  const open = enclosingStruct(template, kind, marks[0].at);
+  const fields = open < 0 ? [] : structFields(template, kind, open);
+  const field = (name) => {
+    const found = fields.filter((f) => f.name === name);
+    if (found.length !== 1) {
+      throw new Error(
+        `config.capnp line ${lineOf(template, marks[0].at)}: the Worker that holds "${BUILT_MODULES_MARKER}" sets "${name}" ` +
+          `${found.length} times, and must set it once: ${CODE_FIELDS.includes(name) ? "it is a field of the gateway's code, which the image carries (ADR-0090 §1)" : "the render writes the gateway's bindings into it (ADR-0090 §2)"}`,
+      );
+    }
+    return found[0];
+  };
+  const byName = Object.fromEntries([...CODE_FIELDS, "bindings"].map((name) => [name, field(name)]));
+  const within = (f, at) => f.valueStart < at && at < f.valueEnd;
+  if (template[byName.modules.valueStart] !== "[" || !within(byName.modules, marks[0].at)) {
+    throw new Error(
+      `config.capnp line ${lineOf(template, marks[0].at)}: "${BUILT_MODULES_MARKER}" is inside no \`modules = [ ... ]\` ` +
+        `list. Write it on a line inside the list of the Worker the image builds (ADR-0017)`,
+    );
+  }
+  const named = markerLines(template, kind, BINDINGS_MARKER).filter((m) => within(byName.bindings, m.at));
+  if (named.length !== 1 || named[0].rest === "") {
+    throw new Error(
+      `config.capnp: the bindings of the Worker that holds "${BUILT_MODULES_MARKER}" hold ${named.length} ` +
+        `"${BINDINGS_MARKER} <worker>" line(s), and need one that names the Worker: its connections are written there (ADR-0075 §14)`,
+    );
+  }
+  return { fields: byName, worker: named[0].rest, bindingsMarker: named[0].at, modulesMarker: marks[0].at };
+}
+
+/**
+ * The fields of the gateway's Worker that come from its code, as the template
+ * writes them (§1): each value's text, and the Worker's name.
+ *
+ * @param {string} template config.capnp's text
+ * @returns {{worker: string, compatibilityDate: string, compatibilityFlags: string, durableObjectNamespaces: string}}
+ */
+export function templateCode(template) {
+  const { fields, worker } = builtWorker(template, lex(template));
+  const text = (name) => template.slice(fields[name].valueStart, fields[name].valueEnd);
+  return {
+    worker,
+    compatibilityDate: text("compatibilityDate"),
+    compatibilityFlags: text("compatibilityFlags"),
+    durableObjectNamespaces: text("durableObjectNamespaces"),
+  };
+}
+
+/**
+ * The image's code.capnp: the gateway Worker's code as constants (§1). The
+ * modules are the one wrangler bundles from src/ and each wasm module it
+ * imports, each named and embedded as wrangler wrote it into the directory
+ * code.capnp is written to. The module is registered with a bare name: the
+ * bundle imports `./<file>`, and workerd resolves that against an importer
+ * with no path of its own to `<file>`.
+ *
+ * @param {string} template config.capnp's text
+ * @param {string[]} wasm the wasm modules' file names, beside code.capnp
+ * @returns {string}
+ */
+export function codeCapnp(template, wasm) {
+  const code = templateCode(template);
+  const modules = [
+    `  ( name = ${capnpString(WORKER_MODULE.name)}, esModule = embed ${capnpString(WORKER_MODULE.file)} ),`,
+    ...wasm.map((file) => `  ( name = ${capnpString(file)}, wasm = embed ${capnpString(file)} ),`),
+  ];
+  return [
+    `# code.capnp — the gateway's code, as the image carries it (ADR-0090 §1).`,
+    `#`,
+    `# Written by gen/emit-workerd-code.mjs from config.capnp, the template of the`,
+    `# gateway's Worker, and the modules wrangler built, which lie beside it. A`,
+    `# config \`cloister cluster generate\` renders takes the Worker's code from`,
+    `# here (\`using Code = import "${CODE_IMPORT}"\`, with -I${GATEWAY_IMPORT_PATH}).`,
+    `# Do not edit it: edit config.capnp or src/, and build the image.`,
+    `${CODE_FILE_ID};`,
+    ``,
+    USING_WORKERD,
+    ``,
+    `const modules :List(Workerd.Worker.Module) = [`,
+    ...modules,
+    `];`,
+    ``,
+    `const compatibilityDate :Text = ${code.compatibilityDate};`,
+    ``,
+    `const compatibilityFlags :List(Text) = ${code.compatibilityFlags};`,
+    ``,
+    `const durableObjectNamespaces :List(Workerd.Worker.DurableObjectNamespace) = ${code.durableObjectNamespaces};`,
+    ``,
+    `# The template the code was built with. The gateway refuses to start on a`,
+    `# config rendered from another (ADR-0090 §6).`,
+    `const templateDigest :Text = ${capnpString(templateDigest(template))};`,
+    ``,
+  ].join("\n");
+}
+
+/**
+ * The sockets the gateway's host serves: one for each port it declares,
+ * named for the port, serving the host's own Worker. A workerd socket's
+ * `http = ()` speaks HTTP/1.1, what a service binding carries
+ * (BINDING_PROTOCOLS). The host's `httpPort` and `ipcSocket` are listeners
+ * too (lint:bundle-isolation Inv 19 (d)), so each is one of its ports.
+ */
+function socketsOf(host, worker) {
+  const where = `bundle "${host.name}" runs the gateway`;
+  const ports = host.ports ?? [];
+  if (ports.length === 0) {
+    throw new Error(`${where} and declares no port, so its config would serve nothing. Declare the port it serves in [[bundles.ports]] (ADR-0090 §2)`);
+  }
+  const sockets = ports.map((p) => {
+    if (!BINDING_PROTOCOLS.includes(p.appProtocol)) {
+      throw new Error(
+        `${where}, and its port "${p.name}" speaks ${JSON.stringify(p.appProtocol)}. Its config serves each port with a ` +
+          `workerd socket, which speaks HTTP/1.1: ${BINDING_PROTOCOLS.map((x) => `"${x}"`).join(" or ")} (ADR-0090 §2)`,
+      );
+    }
+    const socket = typeof p.socket === "string" ? p.socket : "";
+    const port = Number.isInteger(p.port) ? p.port : 0;
+    if (socket === "" && port <= 0) {
+      throw new Error(`${where}, and its port "${p.name}" has no number and no socket, so its config cannot serve it (ADR-0090 §2)`);
+    }
+    return { name: p.name, address: socket !== "" ? `unix:${socket}` : `*:${port}`, socket, port };
+  });
+  const ext = host.kind?.external ?? {};
+  if ((ext.httpPort ?? 0) > 0 && !sockets.some((s) => s.socket === "" && s.port === ext.httpPort)) {
+    throw new Error(`${where}, and its httpPort ${ext.httpPort} is none of its ports, so its config would not serve it. Declare it in [[bundles.ports]] (ADR-0090 §2)`);
+  }
+  if ((ext.ipcSocket ?? "") !== "" && !sockets.some((s) => s.socket === ext.ipcSocket)) {
+    throw new Error(`${where}, and its ipcSocket ${JSON.stringify(ext.ipcSocket)} is none of its ports, so its config would not serve it. Declare it in [[bundles.ports]] (ADR-0090 §2)`);
+  }
+  return sockets.map((s) => ({ ...s, worker }));
+}
+
+/** The indentation of the line `offset` is on. */
+function indentAt(src, offset) {
+  const start = lineStart(src, offset);
+  return /^[ \t]*/.exec(src.slice(start))[0];
+}
+
+/**
+ * The template's header: the comment lines before its first line of code,
+ * as the offset one past them. The render writes its own in their place.
+ */
+function headerEnd(src, kind) {
+  let i = 0;
+  while (i < src.length && (kind[i] === COMMENT || /\s/.test(src[i]))) i += 1;
+  return lineStart(src, i);
+}
+
+/**
+ * gateway/config.capnp for `cluster`, rendered from `template` (§2): the
+ * workerd config of the bundle that runs the gateway, which a placement gives
+ * it at /etc/cloister beside gateway.json.
+ *
+ * Throws, by name: for a cluster no bundle of which runs the gateway; for a
+ * template whose built Worker is not the gateway's, or that embeds a file
+ * anywhere but in that Worker's modules (a path in the rendered config is
+ * read from gateway/, not from the checkout); for a port its socket cannot
+ * serve; and for a connection the bindings cannot carry
+ * (emitConnectionBindings).
+ *
+ * @param {string} template config.capnp's text
+ * @param {object} cluster a parsed cluster
+ * @returns {string}
+ */
+export function renderGatewayConfig(template, cluster) {
+  const host = gatewayHost(cluster);
+  if (host === null) {
+    throw new Error(`no bundle runs the gateway: none names its own Worker "${GATEWAY_WORKER}" (ADR-0090 §2)`);
+  }
+  const kind = lex(template);
+  const built = builtWorker(template, kind);
+  if (built.worker !== GATEWAY_WORKER) {
+    throw new Error(
+      `config.capnp's built Worker is "${built.worker}", and the gateway's Worker is "${GATEWAY_WORKER}" ` +
+        `(cli/lib/cluster/gateway-host.mjs): the host that runs it is found by that name. Name the two alike (ADR-0090 §2)`,
+    );
+  }
+  for (const name of Object.values(GATEWAY_BINDINGS)) {
+    const quoted = `"${name}"`;
+    for (let at = template.indexOf(quoted); at !== -1; at = template.indexOf(quoted, at + 1)) {
+      if (kind[at] !== STRING) continue;
+      throw new Error(`config.capnp line ${lineOf(template, at)} names "${name}", a binding the render writes onto the gateway's Worker. Remove it (ADR-0090 §2)`);
+    }
+  }
+  // An embed is read beside the file that writes it. The render's file is
+  // gateway/config.capnp, so a path the template wrote would be read there.
+  const modules = built.fields.modules;
+  for (let at = template.indexOf("embed"); at !== -1; at = template.indexOf("embed", at + 1)) {
+    const word = kind[at] === CODE && !/[A-Za-z0-9_]/.test(template[at - 1] ?? "") && !/[A-Za-z0-9_]/.test(template[at + 5] ?? "");
+    if (!word || (modules.valueStart < at && at < modules.valueEnd)) continue;
+    throw new Error(
+      `config.capnp line ${lineOf(template, at)} embeds a file, and only the built Worker's modules may: the rendered ` +
+        `config is read from the cluster directory's gateway/, where the path would not resolve. A Worker's code is ` +
+        `constants of the image that carries it (ADR-0090 §1, "Not decided here")`,
+    );
+  }
+
+  const services = markerLines(template, kind, SERVICES_MARKER);
+  if (services.length !== 1) {
+    throw new Error(`config.capnp has ${services.length} "${SERVICES_MARKER}" line(s), and needs one, in its services list (ADR-0075 §14)`);
+  }
+  const configStruct = enclosingStruct(template, kind, services[0].at);
+  const socketFields = configStruct < 0 ? [] : structFields(template, kind, configStruct).filter((f) => f.name === "sockets");
+  if (socketFields.length !== 1 || template[socketFields[0].valueStart] !== "[") {
+    throw new Error(`config.capnp: the config that holds "${SERVICES_MARKER}" sets "sockets" ${socketFields.length} times, and the render writes one list there (ADR-0090 §2)`);
+  }
+  const usingAt = template.split("\n").findIndex((line) => line.trim() === USING_WORKERD);
+  const usingLines = template.split("\n").filter((line) => line.trim() === USING_WORKERD);
+  if (usingLines.length !== 1) {
+    throw new Error(`config.capnp has ${usingLines.length} \`${USING_WORKERD}\` line(s), and the render imports the image's code after the one it needs (ADR-0090 §2)`);
+  }
+  const usingEnd = template.split("\n").slice(0, usingAt + 1).join("\n").length;
+
+  const sockets = socketsOf(host, built.worker);
+  const socketIndent = indentAt(template, socketFields[0].at);
+  const bindingIndent = indentAt(template, built.bindingsMarker);
+  const end = headerEnd(template, kind);
+  const edits = [
+    // The header names this file and what it is written from.
+    {
+      start: 0,
+      end,
+      text: [
+        `# gateway/config.capnp — the workerd config of "${host.name}", the bundle that runs`,
+        `# the gateway (ADR-0090 §2). Written by \`cloister cluster generate\` from`,
+        `# cluster.toml and config.capnp, the template of the gateway's Worker, in the`,
+        `# checkout it ran from. Do not edit it: edit cluster.toml, and run`,
+        `# \`cloister cluster generate\`.`,
+        `#`,
+        `# The Worker's code is the image's: \`Code\` is its code.capnp, found under`,
+        `# workerd's import path (-I${GATEWAY_IMPORT_PATH}). A placement gives this directory to`,
+        `# "${host.name}" at ${GATEWAY_MOUNT}, read-only, and the image serves this file`,
+        `# from there.`,
+        ``,
+        ``,
+      ].join("\n"),
+    },
+    { start: usingEnd, end: usingEnd, text: `\nusing Code = import "${CODE_IMPORT}";` },
+    ...CODE_FIELDS.map((name) => ({ start: built.fields[name].valueStart, end: built.fields[name].valueEnd, text: `Code.${name}` })),
+    {
+      start: socketFields[0].valueStart,
+      end: socketFields[0].valueEnd,
+      text: [
+        "[",
+        ...sockets.flatMap((s) => [
+          `${socketIndent}  # Generated from cluster.toml (ADR-0090 §2): bundle "${host.name}", port "${s.name}".`,
+          `${socketIndent}  ( name = ${capnpString(s.name)}, address = ${capnpString(s.address)}, http = (), service = ${capnpString(s.worker)} ),`,
+        ]),
+        `${socketIndent}]`,
+      ].join("\n"),
+    },
+    {
+      start: lineStart(template, built.bindingsMarker),
+      end: lineStart(template, built.bindingsMarker),
+      text: [
+        `${bindingIndent}# Generated by \`cloister cluster generate\` (ADR-0090 §2, §6): the gateway's`,
+        `${bindingIndent}# declaration, and the digests of the template this config was rendered`,
+        `${bindingIndent}# with and of the one the image's code was built with. The gateway reads`,
+        `${bindingIndent}# all three when it starts.`,
+        `${bindingIndent}( name = "${GATEWAY_BINDINGS.declaration}", json = embed ${capnpString(GATEWAY_FILES.declaration)} ),`,
+        `${bindingIndent}( name = "${GATEWAY_BINDINGS.rendered}", text = ${capnpString(templateDigest(template))} ),`,
+        `${bindingIndent}( name = "${GATEWAY_BINDINGS.built}", text = Code.templateDigest ),`,
+        ``,
+      ].join("\n"),
+    },
+  ].sort((a, b) => b.start - a.start);
+  for (let i = 1; i < edits.length; i += 1) {
+    if (edits[i].end > edits[i - 1].start) throw new Error(`config.capnp: two places the render writes overlap, at line ${lineOf(template, edits[i - 1].start)}`);
+  }
+  let out = template;
+  for (const e of edits) out = out.slice(0, e.start) + e.text + out.slice(e.end);
+  return emitConnectionBindings(out, cluster);
+}

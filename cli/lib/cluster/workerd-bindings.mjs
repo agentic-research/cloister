@@ -8,14 +8,15 @@
 //   services = [ ...,  # @cloister:connection-services  ]
 //   bindings = [ ...,  # @cloister:connection-bindings cloister  ]
 //
-// gen/emit-workerd-config.mjs replaces each marker, in the config the image
-// ships (dist/config.capnp), with one binding per connection the bundle that
-// is that Worker declares in cluster.toml, and one external service per
+// `cloister cluster generate` replaces each marker, in the config it renders
+// for the gateway's host (gateway/config.capnp, gateway-config.mjs, ADR-0090
+// §2), with one binding per connection the bundle that is that Worker
+// declares in cluster.toml, and one external service per
 // connection to a peer outside the workerd, named `<worker>.<binding>` so
 // that two Workers of one config can read bindings of one name
 // (worker-connections.mjs says which, and names them). The rails read
 // config.capnp with the same entries added (withConnectionBindings), so they
-// check what the image runs.
+// check what the host runs.
 //
 // A peer that is not a bundle is written there too: an input that runs in no
 // bundle (the LLO daemon, a host process) and declares the `serviceBinding`
@@ -293,8 +294,9 @@ export function emitConnectionBindings(template, cluster) {
 /**
  * `config` (config.capnp evaluated to JSON) with the connections' and the
  * inputs' external services and bindings and the no-network Worker added, as
- * `emitConnectionBindings` writes them: the config the image runs, for a rail
- * to read. Does not change `config`.
+ * `emitConnectionBindings` writes them: the config the gateway's host runs,
+ * less what the render writes beside them (GATEWAY_BINDINGS,
+ * gateway-config.mjs), for a rail to read. Does not change `config`.
  *
  * The no-network Worker is given evaluated, by the caller: what `capnp eval`
  * prints for `noNetworkServiceValue()`. This module runs no capnp, and a copy

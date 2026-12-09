@@ -62,7 +62,7 @@ test("the configurations this repository ships set no dev mode, and the rail rea
   );
   // A file the rail read nothing from would pass for want of anything to read.
   const entries = Object.fromEntries(read.map((r) => [r.file, r.entries]));
-  assert.ok(entries["config.capnp"] > 0, "no binding was read from the config the image ships");
+  assert.ok(entries["config.capnp"] > 0, "no binding was read from the gateway's config");
   assert.ok(entries["wrangler.toml"] > 0, "no var was read from wrangler.toml");
   assert.ok(entries["cluster.toml"] > 0, "no env row was read from cluster.toml");
 });
@@ -71,7 +71,7 @@ test("the rail's script passes on this tree and names each configuration it read
   const out = execFileSync(process.execPath, ["lint/no-dev-mode.mjs"], { cwd: ROOT, encoding: "utf8" });
   assert.match(out, /^lint-no-dev-mode: OK — no dev mode in /);
   assert.match(out, /cluster\.toml \(\d+ env row\(s\)\)/);
-  assert.match(out, /config\.capnp \(\d+ binding\(s\), as the image ships them\)/);
+  assert.match(out, /config\.capnp \(\d+ binding\(s\), as the gateway's config is rendered with them\)/);
   assert.match(out, /wrangler\.toml \(\d+ var\(s\)\)/);
 });
 

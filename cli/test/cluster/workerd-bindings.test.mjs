@@ -2,8 +2,8 @@
 //
 // A Worker's connections written into its workerd config, as text at the
 // markers and as the evaluated config the rails read (ADR-0075 §14). That the
-// two agree on this repository's own config is held by
-// gen/test/emit-workerd-config.test.mjs, which evaluates both.
+// two agree on every cluster directory's rendered config is held by
+// cli/test/cluster/gateway-config.test.mjs, which evaluates both.
 //
 // One config carries the Workers of one host (ADR-0089): the rows written
 // are that host's, and a config two hosts claim is refused.

@@ -5,7 +5,9 @@
 // `Cloister.Gateway` value of manifest/cloister.capnp in capnp's JSON form,
 // rendered from cluster.toml's [[routes]] and [gateway] and the lock's
 // [[generated_backends]] rows. `cloister cluster generate` writes it into a
-// cluster directory, and the gateway reads it when it starts (src/index.ts).
+// cluster directory, and the gateway reads it when it starts: on workerd from
+// gateway/config.capnp beside it, which embeds it, and on Cloudflare from the
+// import built into the Worker (src/cloudflare.ts).
 //
 // It is checked before it is written, by the function the gateway reads it
 // with (`readGatewayDeclaration`, src/manifest/declaration.ts), so a
@@ -24,9 +26,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 
 import { loadClusterSchema } from "./cluster-schema.mjs";
+import { GATEWAY_DIRECTORY, GATEWAY_FILES } from "./gateway-host.mjs";
 
 /** Where a cluster directory keeps the gateway's declaration. */
-export const GATEWAY_DECLARATION = "gateway/gateway.json";
+export const GATEWAY_DECLARATION = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declaration}`;
 
 // ── The gateway's code, as the CLI runs it ────────────────────────────────
 

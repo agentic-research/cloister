@@ -26,7 +26,8 @@ services:
     command:
       - "serve"
       - "--experimental"
-      - "/usr/share/cloister/dist/config.capnp"
+      - "-I/usr/share"
+      - "/etc/cloister/config.capnp"
       - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
       - "--external-addr=cloister.ROSARY_BUNDLE=unix:/run/cloister-uds/rosary/rosary.sock"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
@@ -39,6 +40,7 @@ services:
       - uds-run-cloister-uds:/run/cloister-uds
       - uds-run-cloister-uds-rosary:/run/cloister-uds/rosary
       - cloister-do:/data
+      - ./gateway:/etc/cloister:ro
 
   notme-identity:
     image: ghcr.io/agentic-research/notme@sha256:56fd69dd51e5f4269f11cd541245e061ca54acd3f6f8ea52b12155b7f421b95b

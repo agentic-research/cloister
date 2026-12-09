@@ -7,8 +7,8 @@
     "types": ["@cloudflare/workers-types"],
     "strict": true,
     "noEmit": true,
-    // The gateway reads its declaration, gateway/gateway.json, by importing it
-    // (src/index.ts, ADR-0090).
+    // On Cloudflare the gateway reads its declaration, gateway/gateway.json, by
+    // importing it (src/cloudflare.ts, ADR-0090).
     "resolveJsonModule": true,
     // Skip type-checking of transitive dependency .d.ts files. Without this,
     // tinybench (a vitest transitive dep) trips a known TypeScript variance

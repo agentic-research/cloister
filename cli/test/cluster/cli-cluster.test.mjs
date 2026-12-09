@@ -42,6 +42,7 @@ function generatedBodies(root) {
   return Object.fromEntries([
     "cluster.toml",
     "gateway/gateway.json",
+    "gateway/config.capnp",
     "cluster.compose.yaml",
   ].map((file) => [file, readFileSync(join(root, file), "utf8")]));
 }
@@ -57,6 +58,8 @@ test("generate makes what a cluster directory runs from, from cluster.toml, and 
   const first = generatedBodies(root);
   assert.ok(first["cluster.toml"].length > 0, "canonical cluster.toml must be retained");
   assert.ok(Array.isArray(JSON.parse(first["gateway/gateway.json"]).routes), "the gateway's declaration holds its routes");
+  // The config the gateway's image serves, which imports the image's code (ADR-0090 §2).
+  assert.match(first["gateway/config.capnp"], /^using Code = import "\/cloister\/code\.capnp";$/m);
   assert.match(first["cluster.compose.yaml"], /^services:/m);
   // src/generated/cluster.ts is this repository's own file, written by
   // gen/cluster-ts.mjs (ADR-0087), and nothing a cluster runs reads it.

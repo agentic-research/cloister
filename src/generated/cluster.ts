@@ -63,7 +63,8 @@ export const cluster: Cluster = {
           "args": [
             "serve",
             "--experimental",
-            "/usr/share/cloister/dist/config.capnp"
+            "-I/usr/share",
+            "/etc/cloister/config.capnp"
           ],
           "env": [
             {

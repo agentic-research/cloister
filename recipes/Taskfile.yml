@@ -26,12 +26,14 @@ tasks:
   generate:
     desc: |
       Regenerate each recipe's generated files from its own cluster.toml:
-      canonical cluster.toml, gateway/gateway.json and cluster.compose.yaml, written
-      by the function `cloister cluster generate` uses (gen/recipes.mjs).
+      canonical cluster.toml, gateway/gateway.json, gateway/config.capnp (the
+      config its gateway's host serves, ADR-0090 §2) and cluster.compose.yaml,
+      written by the function `cloister cluster generate` uses (gen/recipes.mjs).
       Usage: task recipes:generate [-- <recipe-name>...]   (every recipe by default)
 
-      A recipe needs all three: the init CLI copies a recipe only when it
-      ships gateway/gateway.json AND cluster.compose.yaml AND cluster.toml.
+      The init CLI copies a recipe only when it ships gateway/gateway.json AND
+      cluster.compose.yaml AND cluster.toml, and renders them anew in the
+      scaffold.
       recipes/multi-tenant-smoke once shipped without a compose file:
       `lint:recipes` accepted it, its README told users to run
       `task init -- --recipe multi-tenant-smoke`, and the CLI answered
@@ -42,7 +44,7 @@ tasks:
       - node gen/recipes.mjs {{.CLI_ARGS}}
 
   check:
-    desc: "Drift gate: every recipe's cluster.toml, gateway/gateway.json and cluster.compose.yaml are what its cluster.toml renders, so a recipe ships what `cloister cluster generate` would write for it. Regenerate with `task recipes:generate`. No `sources:`: it reads each cluster.toml through the parser and the emitters, most of cli/lib."
+    desc: "Drift gate: every recipe's cluster.toml, gateway/ (gateway.json and config.capnp) and cluster.compose.yaml are what its cluster.toml renders, so a recipe ships what `cloister cluster generate` would write for it. Regenerate with `task recipes:generate`. No `sources:`: it reads each cluster.toml through the parser and the emitters, most of cli/lib."
     dir: ..
     cmds:
       - node gen/recipes.mjs --check

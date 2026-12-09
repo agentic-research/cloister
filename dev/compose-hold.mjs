@@ -244,7 +244,7 @@ try {
   for (const b of cluster.bundles) {
     // A container's variables: a Worker inside another bundle's workerd has
     // no container, and a bundle that names a Worker has no variable, since
-    // each of its rows is a binding in its image's config (ADR-0075 §14).
+    // each of its rows is a binding in its host's workerd config (ADR-0075 §14).
     if (!b.kind.external) continue;
     for (const row of placedEnvRows(b)) {
       if (!row.connection) continue;

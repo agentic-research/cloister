@@ -63,11 +63,16 @@ paths:
 entrypoint:
   command: /usr/bin/workerd
 
-# Default cmd: serve the bundled config with experimental features (DOs).
-# Override at run time with `docker run cloister serve <other-config>`.
-# Config lives in dist/ so its `embed "<file>"` paths resolve to the
-# sibling index.js + content-hashed wasm modules in the same dir.
-cmd: serve --experimental /usr/share/cloister/dist/config.capnp
+# Default cmd: serve the config every placement gives the bundle that runs
+# the gateway, at /etc/cloister: its cluster directory's gateway/, which
+# `cloister cluster generate` renders from cluster.toml (ADR-0090 §2). The
+# config imports the image's code, /usr/share/cloister/code.capnp, as
+# `/cloister/code.capnp`, so /usr/share is on workerd's import path.
+# --experimental: Durable Objects on local disk. The image carries no config:
+# run without the directory, it stops at start. This is GATEWAY_ARGS
+# (cli/lib/cluster/gateway-host.mjs), which a bundle's args restate and
+# cli/test/cluster/gateway-host.test.mjs holds this to.
+cmd: serve --experimental -I/usr/share /etc/cloister/config.capnp
 
 archs:
   - x86_64

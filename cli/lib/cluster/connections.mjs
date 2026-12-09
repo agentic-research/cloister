@@ -1231,7 +1231,7 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
         if (others.length > 0) {
           throw new Error(
             `${where} targets "${t.bundle}", which runs in the same workerd as "${c.from}" (host "${fromHost.name}"), and also ` +
-              `${others.join(", ")}. The binding is in the image's config, which is one for every ` +
+              `${others.join(", ")}. The binding is in the host's workerd config, which is one for every ` +
               `environment, so a connection inside a host targets one bundle (ADR-0089 §4)`,
           );
         }
@@ -1685,7 +1685,7 @@ function lowerGrants(bundles, connections, options, dials) {
   const self = bundles.find((b) => b.name === name);
   const byName = new Map(bundles.map((b) => [b.name, b]));
   // An edge to a Worker inside this bundle's workerd is no channel: it is a
-  // binding in the image's config, and no grant presents it. An edge out of
+  // binding in its workerd config, and no grant presents it. An edge out of
   // it from a Worker inside is this bundle's process's (ADR-0089 §4).
   const outbound = placedConnections({ bundles, connections }).filter((c) => dialerOf(c, byName) === name);
   const ports = self?.ports ?? [];

@@ -270,7 +270,8 @@ its two ends run. Inside the pod it is plain, with no AEAD, per the
 **How cloister-router reaches a unix socket.** A Worker's JavaScript
 cannot dial `AF_UNIX`, and for a socket `cluster.toml` fixes it does not
 need to. The connection's binding (`ROSARY_BUNDLE`, for `rosary-bundle`)
-is generated into the config the image ships, bound to an external service
+is generated into the config the gateway's host serves (`gateway/config.capnp`,
+which `cloister cluster generate` renders, ADR-0090 §2), bound to an external service
 named for the Worker and the binding, `cloister.ROSARY_BUNDLE`. Every
 placement gives that service its address on workerd's command line, and
 compose writes

@@ -154,7 +154,7 @@ export const GUARANTEES = Object.freeze([
       checks: [
         test("lint/test/workerd-global-outbound.test.mjs", "a Worker whose globalOutbound is the no-network Worker is answered by it, and nothing is dialled"),
         test("lint/test/bundle-isolation.test.mjs", "Inv 1 — a cluster-tier worker that sets no globalOutbound is given workerd's default, and refused"),
-        test("gen/test/emit-workerd-config.test.mjs", "one declaration of a host and a Worker inside it: the rail accepts it, and workerd runs what is written from it with that Worker held"),
+        test("cli/test/cluster/gateway-config.test.mjs", "one declaration of a host and a Worker inside it: the rail accepts it, and workerd runs what is written from it with that Worker held"),
       ],
       gaps: [
         gap(

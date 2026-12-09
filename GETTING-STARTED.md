@@ -112,11 +112,21 @@ task dev             # → http://localhost:8787
 ### Path B — `workerd serve` (no Cloudflare account, matches the apko image)
 
 ```sh
-task build:local     # bundles src/ → dist/index.js + dist/config.capnp
-task serve:local     # workerd serve dist/config.capnp, given each peer's address
+task build:local     # the image's code → dist/cloister/ (index.js, wasm, code.capnp)
+task serve:local     # workerd serve gateway/config.capnp, given each peer's address
 ```
 
-**Where Path B reaches each peer:** the config the image ships writes no
+**What Path B serves:** the same two halves the image does
+([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+`task build:local` builds the gateway's code, which no cluster changes, as the
+image recipe builds it. `gateway/config.capnp` is the cluster's half, which
+`task cluster:toml` renders from `cluster.toml`; it imports the code, which
+`task serve:local` finds under `dist/` as the image finds it under
+`/usr/share`. The gateway compares the template its config was rendered from
+with the one its code was built from when it starts, and refuses a mismatch:
+after an edit to `config.capnp`, run both.
+
+**Where Path B reaches each peer:** the rendered config writes no
 address. `task serve:local` gives each external service the address its peer
 listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
 `127.0.0.1:7532`, rosary `8383`, notme `8788`, the companion `8385`, the LLO
@@ -126,27 +136,25 @@ connection's service is named for the Worker and its binding:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)).
 
-**Where DO SQLite lands:** Path B writes to `/data/do` by default
-(`task build:local` names it in `CLOISTER_DO_PATH`; the OCI image keeps
-its store at `/data`, the gateway's declared state, per
+**Where DO SQLite lands:** Path B writes to `/data/do` by default (the OCI
+image keeps its store at `/data`, the gateway's declared state, per
 [ADR-0078 §4](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 On Linux hosts, create the directory once: `sudo mkdir -p /data/do && sudo
 chown "$USER" /data/do`.
 
 **macOS — or any host where `/data` isn't writable:** export
-`CLOISTER_DO_PATH` to a user-writable location before `task build:local`:
+`CLOISTER_DO_PATH`, an absolute path to a directory that exists, before
+`task serve:local`. It is read when the run starts, so nothing is rebuilt:
 
 ```sh
 mkdir -p "$HOME/.local/share/cloister/do"
 export CLOISTER_DO_PATH="$HOME/.local/share/cloister/do"
-task build:local --force    # `--force` because env-var changes don't invalidate the cache
 task serve:local
 ```
 
-The `emit-workerd-config` step prints the resolved path on every
-build (`do-storage path = ... (via CLOISTER_DO_PATH)`) so you always
-know where workerd is writing. Without it, a host run writes to
-`/data/do`. Per [ADR-0023](docs/adr/0023-host-path-resolution.md).
+`task serve:local` gives the directory to workerd as
+`--directory-path=do-storage=<path>` and refuses one that does not exist.
+Per [ADR-0023](docs/adr/0023-host-path-resolution.md).
 
 Path A (`task dev`, wrangler) uses `.wrangler/state/` instead — no
 setup, no env-var needed. Pick Path A for fastest local iteration;
@@ -474,9 +482,10 @@ task cluster:toml cluster:ts               # the cluster's generated files, then
 operator runs in their own cluster directory. It parses your edit, validates
 it against `ClusterSchema`, rewrites `cluster.toml` in canonical form
 (alphabetical key order within tables, integer normalization like
-`httpPort = 9_999`, bundle-group placement), and regenerates
-`gateway/gateway.json` (the gateway's declaration,
-[ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md))
+`httpPort = 9_999`, bundle-group placement), and regenerates the gateway's
+directory, `gateway/` (its declaration, `gateway.json`, and the workerd config
+its image serves, `config.capnp`,
+[ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
 and `cluster.compose.yaml`. `task cluster:ts` then regenerates
 `src/generated/cluster.ts`, which this repository's rails and tests read
 ([ADR-0087](docs/adr/0087-a-page-that-restates-a-declaration-is-rendered-from-it.md)).
@@ -659,10 +668,20 @@ If the second call returns `fn main()` info, the chain
 
 ```sh
 task apk:keygen   # one-time — generate the melange signing key
-task image        # melange build → apko compose → cloister.tar
-docker load < cloister.tar
-docker run -p 8787:8787 -v $(pwd)/data:/data cloister:latest
+task image:load   # melange build → apko compose → docker load, as cloister:0.1.0
+docker run --rm -p 8787:8787 -v cloister-do:/data \
+  -v "$PWD/gateway:/etc/cloister:ro" cloister:0.1.0
 ```
+
+`task image:run` runs the same. The image carries the gateway's code and no
+config: its command serves `/etc/cloister/config.capnp`, which is the
+`gateway/config.capnp` that `task cluster:toml` renders from `cluster.toml`,
+so every run gives it the cluster directory's `gateway/` there, read-only
+([ADR-0090 §4](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+Without it, workerd stops at start. Its Durable Objects live at `/data`, here
+the named volume `cloister-do`, which takes the image's ownership of `/data`.
+Run alone like this, the gateway gives none of its connections an address, so
+each fails at its first dial; `task cluster:up` runs it with its bundles.
 
 `task image:check` parses `melange.yaml` + `apko.yaml` end-to-end without
 running a real build — handy in CI. The output image is distroless: workerd
@@ -1032,14 +1051,15 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
        `cloister-router` to the peer's port, and an env row on
        `cloister-router` (`[[bundles.external.env]]`) that names the binding
        and the connection, as [`cluster.toml`](cluster.toml) does for
-       `ROSARY_BUNDLE`. The image's build writes the binding into the config
-       the image ships (`gen/emit-workerd-config.mjs` writes
-       `dist/config.capnp`, [ADR-0075](docs/adr/0075-one-graph.md) §14), so
-       `config.capnp` declares it nowhere.
+       `ROSARY_BUNDLE`. `task cluster:toml` writes the binding into the
+       gateway's config, `gateway/config.capnp`
+       ([ADR-0075](docs/adr/0075-one-graph.md) §14,
+       [ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+       §2), so `config.capnp`, its template, declares it nowhere.
      - When the peer is not a bundle, declare its input with no bundle to
        run in (no `tenancy.host`, and no bundle of its name), as
        [`cluster.toml`](cluster.toml) declares `llo`, the LLO daemon. The
-       input's `serviceBinding` names the binding, and the image's build
+       input's `serviceBinding` names the binding, and `task cluster:toml`
        writes it and an external service named for the Worker and the
        binding (`cloister.LSP_MCP`), so `config.capnp` declares neither
        ([ADR-0075](docs/adr/0075-one-graph.md) §17). No placement knows
@@ -1049,8 +1069,8 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
      Inv 16 (`lint/bundle-isolation.mjs`) holds both: each input's
      `serviceBinding` is bound, a generated binding is declared nowhere by
      hand, each other binding to an external service is listed in its
-     bundle's `holdsCredential`, and no text binding in `config.capnp` is an
-     http(s) URL.
+     bundle's `holdsCredential`, and no text binding in the gateway's config
+     is an http(s) URL.
    - **On Cloudflare**, the backend reaches its peer through the URL its
      `urlBinding` names, set in `wrangler.toml`'s `[vars]`.
 
@@ -1058,9 +1078,11 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    (`src/types.ts`), and is declared on both paths or listed with its reason
    in `DECLARED_ASYMMETRY` (`lint/binding-parity.mjs`). `config.capnp`
    declares such a URL binding as empty text.
-4. Run `task cluster:toml cluster:ts`. `cluster:toml` writes
-   `gateway/gateway.json` only once the gateway's own reader accepts it
-   (`readGatewayDeclaration`, `src/manifest/declaration.ts`), so it refuses
+4. Run `task cluster:toml cluster:ts`. `cluster:toml` writes the gateway's
+   directory, `gateway/` (its declaration, `gateway.json`, and its workerd
+   config, `config.capnp`), only once the gateway's own reader accepts the
+   declaration (`readGatewayDeclaration`, `src/manifest/declaration.ts`), so
+   it refuses
    what the gateway would refuse when it starts: a duplicate route path,
    two backends whose prefixes or claims collide, a duplicate tool name, a
    tool outside its backend's prefix, a tool with no input schema.

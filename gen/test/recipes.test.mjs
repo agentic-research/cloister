@@ -73,8 +73,9 @@ test("a new recipe is a directory with a cluster.toml: the gate names what it la
   writeFileSync(join(root, "new", "cluster.toml"), readFileSync(join(RECIPES, "oss-launch-minimal", "cluster.toml"), "utf8"));
   assert.deepEqual(listRecipes(root), [], "init does not list a recipe that ships only its cluster.toml");
 
-  assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), ["new/gateway/gateway.json", "new/cluster.compose.yaml"]);
-  assert.deepEqual(await generateRecipes({ recipesRoot: root, names: ["new"], warn: quiet }), ["new/gateway/gateway.json", "new/cluster.compose.yaml"]);
+  const rendered = ["new/gateway/gateway.json", "new/gateway/config.capnp", "new/cluster.compose.yaml"];
+  assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), rendered);
+  assert.deepEqual(await generateRecipes({ recipesRoot: root, names: ["new"], warn: quiet }), rendered);
   assert.deepEqual(listRecipes(root), ["new"]);
   assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), []);
 });

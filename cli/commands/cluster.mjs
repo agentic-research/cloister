@@ -368,14 +368,20 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         env: deps.env ?? process.env,
         warn: errLog,
       });
-      const relative = result.changed.map((file) => file.slice(selectedRoot.length + 1));
-      if (args.check && relative.length > 0) {
-        for (const file of relative) errLog(`cloister cluster generate: drift: ${file}`);
+      const relative = (files) => files.map((file) => file.slice(selectedRoot.length + 1));
+      const removed = result.removed ?? [];
+      const written = relative(result.changed.filter((file) => !removed.includes(file)));
+      if (args.check && result.changed.length > 0) {
+        for (const file of written) errLog(`cloister cluster generate: drift: ${file}`);
+        for (const file of relative(removed)) errLog(`cloister cluster generate: drift: ${file}, which cluster.toml no longer renders`);
         return 1;
       }
       if (args.check) log("cloister cluster generate: all projections match cluster.toml");
-      else if (relative.length === 0) log("cloister cluster generate: generated files already current");
-      else log(`cloister cluster generate: generated ${relative.join(", ")}`);
+      else if (result.changed.length === 0) log("cloister cluster generate: generated files already current");
+      else {
+        if (written.length > 0) log(`cloister cluster generate: generated ${written.join(", ")}`);
+        if (removed.length > 0) log(`cloister cluster generate: removed ${relative(removed).join(", ")}, which cluster.toml no longer renders`);
+      }
       return 0;
     } catch (error) {
       errLog(`cloister cluster generate: ${error.message}`);
@@ -515,6 +521,20 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   // `up`: every image resolved to a content address when it starts, and
   // recorded on its container (ADR-0083 §4).
   if (args.sub === "up") {
+    // The bundle that runs the gateway is given gateway/, which must be what
+    // cluster.toml renders now, as the compose file must (ADR-0090 §4).
+    let stale;
+    try {
+      const { gatewayDrift } = await import("../lib/cluster/generate.mjs");
+      stale = await gatewayDrift({ root, env: deps.env ?? process.env });
+    } catch (error) {
+      stale = [error.message];
+    }
+    if (stale.length > 0) {
+      for (const problem of stale) errLog(`cloister cluster up: ${problem}`);
+      errLog("cloister cluster up: nothing was started");
+      return 1;
+    }
     const { composeUp } = await import("../lib/cluster/compose-up.mjs");
     return await composeUp(
       { root, file, compose, detach: args.detach, locked: args.locked },

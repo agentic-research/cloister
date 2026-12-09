@@ -48,13 +48,13 @@ stateless per request; no `Mcp-Session-Id` lifecycle.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the image ships: a binding to the external service `cloister.ROSARY_BUNDLE`. Every placement gives its address on workerd's command line: compose `unix:/run/cloister-uds/rosary/rosary.sock`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14, §15](../adr/0075-one-graph.md)) | The workerd path |
+| `ROSARY_BUNDLE` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `rosary-bundle`, into the config the gateway's host serves (`gateway/config.capnp`, [ADR-0090 §2](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)): a binding to the external service `cloister.ROSARY_BUNDLE`. Every placement gives its address on workerd's command line: compose `unix:/run/cloister-uds/rosary/rosary.sock`, `task serve:local` `127.0.0.1:8383` ([ADR-0075 §14, §15](../adr/0075-one-graph.md)) | The workerd path |
 | `ROSARY_MCP_URL` | `text = "http://localhost:8383/mcp"` | [`wrangler.toml`](../../wrangler.toml) | Local-dev fallback for `wrangler dev` (no compose, no UDS forwarder) |
 
 When a backend has both, the binding wins over the URL var
 ([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
 workerd the binding is generated from `cluster.toml` and `config.capnp`
-declares the URL var empty, since an address in the image is refused
+declares the URL var empty, since an address in the config is refused
 (Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
 there is no `external` service to bind, and the URL var in
 `wrangler.toml` is the path.

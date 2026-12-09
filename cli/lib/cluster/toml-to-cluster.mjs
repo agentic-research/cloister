@@ -42,6 +42,7 @@ import { loadClusterSchema } from "./cluster-schema.mjs";
 import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
 import { assertStates, refuseRetiredStorage } from "./state.mjs";
+import { assertGatewayHost } from "./gateway-host.mjs";
 import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
@@ -217,6 +218,10 @@ export async function parseTomlToCluster(tomlString) {
   //    4c-1d-i. Declared state is one every placement of the bundle gives it
   //        at /data, under a name no other bundle keeps (ADR-0078 §4).
   assertStates(validated.bundles);
+  //    4c-1d-ii. The bundle that runs the gateway's Worker starts the image's
+  //        workerd on the config a placement gives it, keeps its state, and is
+  //        placed where it is given its gateway/ directory (ADR-0090 §4).
+  assertGatewayHost(validated);
   //    4c-1e. A declared CPU or memory limit is one exact number, which every
   //        placement applies as declared (ADR-0088 §2): nothing a placement
   //        would round, cap or read in other units.

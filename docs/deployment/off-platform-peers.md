@@ -135,9 +135,10 @@ apko container:
 # docker-compose.yml (illustrative — adapt to your orchestrator)
 services:
   cloister:
-    image: cloister:latest
+    image: cloister:0.1.0
     volumes:
-      - ./data:/data
+      - cloister-do:/data            # its state (ADR-0078 §4)
+      - ./gateway:/etc/cloister:ro   # the config its command serves (ADR-0090 §4)
     # No port mapping — cloudflared reaches it on the internal network.
     networks:
       - cloister-net
@@ -152,7 +153,15 @@ services:
 
 networks:
   cloister-net:
+
+volumes:
+  cloister-do:
 ```
+
+The image carries no config. `./gateway` is the cluster directory's
+`gateway/`, which `cloister cluster generate` renders from `cluster.toml`;
+`cloister cluster generate` also writes a `cluster.compose.yaml` that mounts
+it the same way, with every bundle the gateway connects to.
 
 The `apko.yaml` recipe ships an optional commented-out cloudflared
 package entry under `# off-platform deployment` — opt in by uncommenting

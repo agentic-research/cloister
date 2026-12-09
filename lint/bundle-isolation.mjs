@@ -112,12 +112,13 @@
 // Inv 16 (one name per connection, bound; ADR-0075 §13, §14, §17) binds every
 // Worker, hypervisor-tier included. A Worker's connections are bound by
 // generation, not by hand: each env row bound to a connection is written into
-// the config the image ships as a service binding of that name, and so is the
+// the config `cloister cluster generate` renders for the host (ADR-0090 §2) as
+// a service binding of that name, and so is the
 // `serviceBinding` of each input that runs in no bundle, onto the host's own
 // Worker. This lint reads config.capnp with those bindings written in. No
 // such name is declared by hand, each binding to an `external` or `network`
 // service is named in cluster.toml, no external service is bound under two
-// names, and the image carries no address of its own, as an external
+// names, and the config carries no address of its own, as an external
 // service's or as a URL. Inv 6-18 are described where they are checked.
 //
 // A Worker is joined to a bundle by host and name (ADR-0089 §2): the config
@@ -152,7 +153,8 @@
 // process start and immutable thereafter. Today this is enforced by
 // the only two binding-injection paths:
 //
-//   - gen/emit-workerd-config.mjs (the runtime config emitter)
+//   - cli/lib/cluster/gateway-config.mjs (the render of the config the
+//     gateway's host serves, `cloister cluster generate`, ADR-0090 §2)
 //   - cli/lib/cluster/toml-to-cluster.mjs     (the cluster-manifest compiler — ADR-0025)
 //
 // (src/generated/cluster.ts, which this rail reads, is the second's output:
@@ -256,7 +258,7 @@ async function loadCluster() {
   }
 }
 
-// Eval `config.capnp`. workerd's `embed "dist/index.js"` won't exist
+// Eval `config.capnp`. workerd's `embed "dist/cloister/index.js"` won't exist
 // before a build, so evalCheckoutConfig stubs it. The lint cares about
 // the bindings + globalOutbound shape, not the module bytes.
 function evalConfig() {
@@ -1262,15 +1264,16 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
 // loopback URL that the Worker's `internet` service refuses, and rosary's
 // tools never listed.
 //
-// Since §14 nobody writes that binding. gen/emit-workerd-config.mjs writes it
-// into the config the image ships: for each env row of a Worker's bundle bound
+// Since §14 nobody writes that binding by hand. The render writes it into the
+// config the gateway's host serves (cli/lib/cluster/gateway-config.mjs,
+// ADR-0090 §2): for each env row of a Worker's bundle bound
 // to a connection, an external service and a service binding of the row's
 // name (cli/lib/cluster/worker-connections.mjs says which rows, and refuses
 // one a binding cannot carry). It writes the same for each input that runs in
 // no bundle and declares a `serviceBinding` (inputBindings), onto the host's
 // own Worker. It writes one more service into every config, the no-network
 // Worker (Inv 1). This lint reads config.capnp with the same entries written
-// in (withConnectionBindings), so the checks below read the config the image
+// in (withConnectionBindings), so the checks below read the config the host
 // runs, and the placement gives each address on workerd's command line.
 //
 // Per cluster, over config.capnp as written:
@@ -1279,16 +1282,16 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
 //       Worker, and the no-network Worker's, as a service. It would be a
 //       second declaration of one name;
 //   (e) every external service's address is UNWIRED_ADDRESS (127.0.0.1:0),
-//       where nothing can listen. An address in the image is dialed wherever
-//       the image runs, and under compose whatever listens there in the
+//       where nothing can listen. An address in the config is dialed
+//       wherever it runs, and under compose whatever listens there in the
 //       gateway's network namespace answers; the placement's address comes
 //       on the command line. An external service with no address at all
-//       stops workerd from starting an image run with no flags. No text
-//       binding of a Worker is an http(s) URL either: that is the image's
+//       stops workerd from starting a run that gives no flags. No text
+//       binding of a Worker is an http(s) URL either: that is the config's
 //       own address for a peer, which Cloudflare's URL vars give there.
 // Per Worker mapped to a bundle (workerdServiceName), and for an unmapped
 // Worker with nothing of a bundle's to account for its bindings, over the
-// config the image runs:
+// config the host runs:
 //   (b) every service binding on the Worker to a service that is not a
 //       Worker (an `external` or `network` service) is named in cluster.toml:
 //       by an env row of the bundle bound to a connection (a peer that is a
@@ -1304,7 +1307,7 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
 //       An external service is one address, so two names for it are two
 //       names for one connection. A `network` service is an egress policy,
 //       not one peer, so (c) does not apply to it.
-// Per cluster, over the config the image runs:
+// Per cluster, over the config the host runs:
 //   (d) every input's `serviceBinding` is a service binding to an `external`
 //       service on a Worker in config.capnp, which is what cluster.capnp says
 //       the field names. One that runs in no bundle is generated; one that
@@ -1320,9 +1323,10 @@ function serviceNameOf(binding) {
 
 /**
  * Inv 16 (a) and (e), over config.capnp as written (`declared`), and the
- * config the image runs: `declared` with the external service and binding of
+ * config the host runs: `declared` with the external service and binding of
  * each connection and of each input that runs in no bundle, and the
- * no-network Worker, written in, as gen/emit-workerd-config.mjs writes them.
+ * no-network Worker, written in, as the render writes them
+ * (cli/lib/cluster/gateway-config.mjs).
  * When a row cannot be bound, its refusal is the violation, and the other
  * checks read `declared` with the no-network Worker alone, which no row
  * decides.
@@ -1330,7 +1334,7 @@ function serviceNameOf(binding) {
  * @param {{name: string, worker: object}} noNetwork the no-network Worker's
  *   service entry, evaluated
  * @returns {{config: object, inputRows: Array<{inputs: string[], worker: string, host: string, name: string, service: string}>}}
- *   the config the image runs, and the bindings written in for inputs that
+ *   the config the host runs, and the bindings written in for inputs that
  *   run in no bundle (`inputBindings`)
  */
 function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
@@ -1396,24 +1400,24 @@ function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
     }
   }
 
-  // (e) the image carries no address of its own.
+  // (e) the config carries no address of its own.
   for (const s of declared.services ?? []) {
     if (!s.external || s.external.address === UNWIRED_ADDRESS) continue;
     const address = s.external.address;
     const why = typeof address === "string" && address !== ""
-      ? `address "${address}". An address in the image is dialed wherever the image runs: under ` +
+      ? `address "${address}". An address in the config is dialed wherever it runs: under ` +
         `compose, whatever listens there in the gateway's network namespace answers`
-      : `no address, so workerd will not start an image run with no flags`;
+      : `no address, so workerd will not start a run that gives no flags`;
     violations.push(
       `lint-bundle-isolation: external service "${s.name}" in config.capnp has ${why} ` +
       `(Inv 16 (e), ADR-0075 §14). Write address = "${UNWIRED_ADDRESS}", where nothing can ` +
-      `listen, and give the real address where the image runs, on workerd's command line: ` +
+      `listen, and give the real address where it runs, on workerd's command line: ` +
       `--external-addr=${s.name}=<address>.`,
     );
   }
 
   // (e) and no URL either: a text binding that is an http(s) URL is the
-  // image's own address for a peer, the same wherever the image runs.
+  // config's own address for a peer, the same wherever it runs.
   for (const w of workersIn(declared)) {
     for (const b of bindingsOf(w)) {
       if (typeof b.text !== "string" || !URL.canParse(b.text)) continue;
@@ -1421,8 +1425,8 @@ function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
       if (protocol !== "http:" && protocol !== "https:") continue;
       violations.push(
         `lint-bundle-isolation: text binding "${b.name}" on Worker "${w.name}" in config.capnp is the URL ` +
-        `"${b.text}" (Inv 16 (e), ADR-0075 §14). A URL in the image is its own address for a peer, the same ` +
-        `wherever the image runs. Write text = "". Under workerd a peer is reached through a binding whose ` +
+        `"${b.text}" (Inv 16 (e), ADR-0075 §14). A URL in the config is its own address for a peer, the same ` +
+        `wherever it runs. Write text = "". Under workerd a peer is reached through a binding whose ` +
         `address the placement gives (--external-addr=<service>=<address>); on Cloudflare, through the URL ` +
         `wrangler.toml gives.`,
       );
@@ -2100,7 +2104,7 @@ try {
   console.error(`lint-bundle-isolation: ${e.message}`);
   process.exit(2);
 }
-// What the image runs: config.capnp with the connections' bindings (ADR-0075
+// What the host runs: config.capnp with the connections' bindings (ADR-0075
 // §14) and the no-network Worker (ADR-0013) written in. Every per-Worker
 // check reads it.
 const { config, inputRows } = checkInvariant16Declared(cluster, declaredConfig, noNetwork, violations);
@@ -2184,7 +2188,7 @@ const doBindingCount = workersIn(config).reduce(
   0,
 );
 console.log(`  ${doBindingCount} durableObjectNamespace binding(s) checked for Inv 12 (cloister-f9d473)`);
-// Counted from the config the image runs: a generated binding is one the
+// Counted from the config the host runs: a generated binding is one the
 // written config lacks.
 const bindingCount = (c) => workersIn(c).reduce((n, w) => n + bindingsOf(w).length, 0);
 const generatedCount = bindingCount(config) - bindingCount(declaredConfig);
@@ -2195,7 +2199,7 @@ const inputServiceBindingCount = (cluster.inputs ?? []).filter((i) => i.serviceB
 const externalCount = (config.services ?? []).filter((s) => s.external).length;
 const textCount = workersIn(declaredConfig).reduce((n, w) => n + bindingsOf(w).filter((b) => typeof b.text === "string").length, 0);
 console.log(`  ${generatedCount - inputRows.length} connection binding(s) generated onto a Worker, none declared by hand, ${inputRows.length} binding(s) of inputs that run in no bundle generated the same way, and ${inputServiceBindingCount} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14, §17)`);
-console.log(`  ${externalCount} external service(s) in the image, each unwired until its placement gives the address, and ${textCount} text binding(s), none a URL, for Inv 16 (e)`);
+console.log(`  ${externalCount} external service(s) in the config, each unwired until its placement gives the address, and ${textCount} text binding(s), none a URL, for Inv 16 (e)`);
 console.log(
   configHostName === null
     ? "  0 bundles name a Worker of config.capnp, so none is held to it for Inv 18 (ADR-0089)"
@@ -2215,4 +2219,4 @@ console.log(
 if (elsewhere.length > 0) {
   console.log(`  ${elsewhere.length} bundle(s) name a Worker in another bundle's workerd, whose config this rail does not read: ${elsewhere.map((b) => b.name).join(", ")}`);
 }
-console.log(`  violation-level invariants 1–9, 11–13 and 15–20 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state)`);
+console.log(`  violation-level invariants 1–9, 11–13 and 15–20 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state)`);

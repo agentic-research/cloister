@@ -878,8 +878,10 @@ bridged edge on the cluster side.)
 - The `workerd` row of §4 is built for the connections of a bundle that
   names a Worker (`workerdServiceName`): a host's own Worker, or a Worker
   inside it ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md)
-  §2, §3), by [ADR-0075 §14](0075-one-graph.md). `gen/emit-workerd-config.mjs`
-  writes each into the config the image ships, as a service binding named by
+  §2, §3), by [ADR-0075 §14](0075-one-graph.md). `cloister cluster generate`
+  writes each into the config the gateway's host serves (`gateway/config.capnp`,
+  [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
+  as a service binding named by
   the bundle's env row. The binding targets the target's Worker when the two
   bundles have the same host (`hostOf`, `cli/lib/cluster/hosts.mjs`), and no
   placement writes anything for that edge. Otherwise it targets an external

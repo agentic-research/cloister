@@ -89,6 +89,28 @@ Future XDG ADR (if/when we adopt it) would change the **default** from `/data/do
 
 The Layer-2 addressability work (cloister-ae4ed2) may extend this to per-bundle overrides (`CLOISTER_<BUNDLE>_DO_PATH` or similar) once the bundle-identity schema additions land.
 
+## Amendment (2026-12-09): the store is given when workerd starts
+
+The resolution contract stands: `CLOISTER_DO_PATH`, an absolute path, else
+`/data/do`. The mechanism changed with
+[ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md).
+No build writes a config for a run on this host any more. The image's build
+writes the gateway's code, and `task serve:local` serves the config
+`cloister cluster generate` renders, `gateway/config.capnp`, as the image
+serves it. That config keeps the store at `/data`, the state every placement
+gives the gateway
+([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+§4).
+
+`dev/serve-local.mjs` reads `CLOISTER_DO_PATH` when it starts and gives the
+directory to workerd as `--directory-path=do-storage=<path>`. The directory
+must exist. Changing it needs no rebuild and no `--force`, so the cache-key
+trade-off under Consequences no longer applies. Nothing is substituted into a
+config, so the six implementation steps above describe the retired
+`scripts/emit-workerd-config.mjs`. `dev/test/serve-local.test.mjs` holds the
+resolution and the flag. It also runs workerd with the flag and checks that
+the store is kept where the run says.
+
 ## Tracking
 
 - Bead: `cloister-addcdd` (this ADR's implementation).

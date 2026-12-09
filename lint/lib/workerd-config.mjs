@@ -26,11 +26,13 @@
 // binary that runs the config does not have.
 
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
+
+import { CODE_IMPORT, WORKER_MODULE, codeCapnp } from "../../cli/lib/cluster/gateway-config.mjs";
 
 /**
  * The directory to give capnp as `-I`, in which `/workerd/workerd.capnp` is
@@ -63,15 +65,30 @@ export function workerdSchemaFile(root) {
   return join(workerdSchemaDir(root), "workerd", "workerd.capnp");
 }
 
-/** `capnp eval` of `name` in `file`, as JSON text. */
-function capnpEval(root, file, name) {
-  return execFileSync("capnp", ["eval", "--no-standard-import", "-I", workerdSchemaDir(root), file, name, "-o", "json"], {
+/** `capnp eval` of `name` in `file`, as JSON text, with `importPaths` on capnp's import path after the workerd schema's. */
+function capnpEval(root, file, name, importPaths = []) {
+  const imports = [workerdSchemaDir(root), ...importPaths].flatMap((dir) => ["-I", dir]);
+  return execFileSync("capnp", ["eval", "--no-standard-import", ...imports, file, name, "-o", "json"], {
     encoding: "utf8",
-    // The JSON carries every embedded module's bytes. A built dist/index.js is
+    // The JSON carries every embedded module's bytes. A built index.js is
     // over 1 MB, and execFileSync's default 1 MB buffer ended the eval with
     // ENOBUFS and no stderr.
     maxBuffer: 64 * 1024 * 1024,
   });
+}
+
+/**
+ * The constant `name` of the capnp file `file`, evaluated and parsed: a value
+ * capnp resolves, as `evalWorkerdConfig` reads a config's `config`.
+ *
+ * @param {string} file
+ * @param {string} name
+ * @param {string} root the repository whose workerd schema it is read against
+ * @param {string[]} [importPaths] directories an absolute import in the file is found under
+ * @returns {any}
+ */
+export function evalConstant(file, name, root, importPaths = []) {
+  return JSON.parse(capnpEval(root, file, name, importPaths));
 }
 
 /**
@@ -170,15 +187,16 @@ export function workerFieldsSetOutside(worker, unset, permitted) {
  * `capnp eval` of `file`'s `config` constant, parsed, with each Worker's
  * `globalOutbound` written in where the config leaves it to the schema.
  *
- * A config that embeds a module (`esModule = embed "dist/index.js"`) needs that
- * file beside it to evaluate. Its bytes are in the result.
+ * A config that embeds a module (`esModule = embed "dist/cloister/index.js"`)
+ * needs that file beside it to evaluate. Its bytes are in the result.
  *
  * @param {string} file the config to evaluate
  * @param {string} root the repository whose workerd schema it is read against
+ * @param {string[]} [importPaths] directories an absolute import in the config is found under, as workerd's `-I`
  * @returns {any}
  */
-export function evalWorkerdConfig(file, root) {
-  const config = JSON.parse(capnpEval(root, file, "config"));
+export function evalWorkerdConfig(file, root, importPaths = []) {
+  const config = JSON.parse(capnpEval(root, file, "config", importPaths));
   let fallback;
   for (const service of config.services ?? []) {
     if (!service.worker || service.worker.globalOutbound !== undefined) continue;
@@ -190,7 +208,7 @@ export function evalWorkerdConfig(file, root) {
 
 /**
  * The checkout's own config.capnp, evaluated (`evalWorkerdConfig`). It embeds
- * `dist/index.js`, which a build writes. Before one, an empty stub stands in:
+ * `dist/cloister/index.js`, which a build writes. Before one, an empty stub stands in:
  * the rails read the config's services and bindings, not the module's bytes.
  * The stub is left where the build replaces it, so two rails that read the
  * config at once never take it from each other.
@@ -199,10 +217,36 @@ export function evalWorkerdConfig(file, root) {
  * @returns {any}
  */
 export function evalCheckoutConfig(root) {
-  const module = join(root, "dist", "index.js");
+  const module = join(root, "dist", "cloister", "index.js");
   if (!existsSync(module)) {
     mkdirSync(dirname(module), { recursive: true });
-    writeFileSync(module, "/* stub: config.capnp embeds dist/index.js, which a build writes */");
+    writeFileSync(module, "/* stub: config.capnp embeds dist/cloister/index.js, which a build writes */");
   }
   return evalWorkerdConfig(join(root, "config.capnp"), root);
+}
+
+/**
+ * A config `cloister cluster generate` rendered (a cluster directory's
+ * gateway/config.capnp, ADR-0090 §2), evaluated (`evalWorkerdConfig`). It
+ * imports the image's code (`CODE_IMPORT`), so it is evaluated with the code
+ * a build of `root` writes: code.capnp from root's config.capnp, the template
+ * the render read, with an empty stub of the module it embeds and no wasm
+ * module. The rails read a config's services and bindings, not the module's
+ * bytes. The config embeds gateway.json, from beside it.
+ *
+ * @param {string} file the rendered config
+ * @param {string} root the checkout whose template the config was rendered from
+ * @returns {any}
+ */
+export function evalGatewayConfig(file, root) {
+  const dir = mkdtempSync(join(tmpdir(), "gateway-code-"));
+  try {
+    const code = join(dir, ...CODE_IMPORT.split("/").filter((part) => part !== ""));
+    mkdirSync(dirname(code), { recursive: true });
+    writeFileSync(code, codeCapnp(readFileSync(join(root, "config.capnp"), "utf8"), []));
+    writeFileSync(join(dirname(code), WORKER_MODULE.file), "/* stub: code.capnp embeds the module a build writes */");
+    return evalWorkerdConfig(file, root, [dir]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }

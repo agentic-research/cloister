@@ -6,16 +6,19 @@ pattern. Two bundles, two MCP backends, no identity surface.
 ## Operator surface
 
 After scaffolding, edit `cluster.toml` — the operator-readable
-declaration of bundles, connections, storage, and routes. Two files are
-generated from it and ship in the scaffold: `gateway/gateway.json`, the
-gateway's declaration, and `cluster.compose.yaml`. After each edit, run
+declaration of bundles, connections, storage, and routes. Three files are
+generated from it and ship in the scaffold: the gateway's directory,
+`gateway/` (its declaration, `gateway.json`, and the workerd config its
+image serves, `config.capnp`), and `cluster.compose.yaml`. After each edit, run
 `cloister cluster generate` to rewrite them. It checks the declaration
 with the reader the gateway uses, and leaves the files alone if a check
 fails. `cloister cluster up` refuses a `cluster.compose.yaml` that
-`cluster.toml` no longer renders. The gateway image does not read a
-scaffold's `gateway/gateway.json` yet: it runs cloister's own
-declaration, which it was built with
-([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+`cluster.toml` no longer renders. The gateway runs what `gateway/`
+declares: `cluster.compose.yaml` gives the directory to `cloister-router`,
+read-only, at `/etc/cloister`, where the image's command serves
+`config.capnp` ([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)). `cloister cluster generate` renders the config
+from the template in the cloister checkout it runs from, and the gateway
+refuses to start on an image built from another template.
 
 ## What's included
 

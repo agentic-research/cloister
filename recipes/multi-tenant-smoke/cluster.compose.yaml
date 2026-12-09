@@ -25,7 +25,8 @@ services:
     command:
       - "serve"
       - "--experimental"
-      - "/usr/share/cloister/dist/config.capnp"
+      - "-I/usr/share"
+      - "/etc/cloister/config.capnp"
       - "--external-addr=cloister.T_ALICE=unix:/run/cloister-uds/alice/alice.sock"
       - "--external-addr=cloister.T_BOB=unix:/run/cloister-uds/bob/bob.sock"
     networks:
@@ -36,6 +37,7 @@ services:
       - uds-run-cloister-uds-alice:/run/cloister-uds/alice
       - uds-run-cloister-uds-bob:/run/cloister-uds/bob
       - cloister-do:/data
+      - ./gateway:/etc/cloister:ro
 
   alice-tenant:
     image: cloister:0.1.0

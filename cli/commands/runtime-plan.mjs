@@ -245,7 +245,7 @@ export function buildLaunchPlan(cluster, lock, options) {
     : baseConfinement;
 
   // A bundle that names a Worker has no variable: each of its rows is a
-  // binding in the image's workerd config. One inside the workerd has no
+  // binding in its host's workerd config. One inside the workerd has no
   // address, and no grant presents it. One that leaves it is dialled at the
   // guest port its grant presents, which workerd is given on its command
   // line, after the bundle's args (`hostFlags`, ADR-0075 §14), whichever

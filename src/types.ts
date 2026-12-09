@@ -94,6 +94,18 @@ export interface Env extends CoreEnv {
   // src/vault-store.ts header comment for the open options.
   VAULT_STORE?: DurableObjectNamespace;
 
+  // The gateway's declaration and the digests the workerd entry compares
+  // when it starts (src/gateway.ts, ADR-0090 §2, §6). `cloister cluster
+  // generate` writes all three into gateway/config.capnp, so they are
+  // workerd-only: the Cloudflare entry imports gateway/gateway.json, built
+  // into the Worker with its code, and reads none of them.
+  /** gateway/gateway.json, embedded as a `json` binding: the value workerd parses from it. */
+  CLOISTER_GATEWAY?: unknown;
+  /** The digest of the template the config was rendered from (config.capnp, `sha256:<hex>`). */
+  CLOISTER_TEMPLATE_RENDERED?: string;
+  /** The digest of the template the image's code was built from, read from its code.capnp. */
+  CLOISTER_TEMPLATE_BUILT?: string;
+
   // Service bindings (workerd-native)
   /// Delegated OAuth JWT signing (notme ADR-015 / notme PR #62,
   /// cloister-5f7e5c). An RPC entrypoint on notme-bot, NOT a Fetcher, and
@@ -157,8 +169,8 @@ export interface Env extends CoreEnv {
   COMPANION_URL?: string;
   /// The gateway's connections, each by the one name cluster.toml's env row
   /// on cloister-router gives it (ADR-0075 §13). Service bindings under
-  /// workerd, generated from cluster.toml into the config the image ships
-  /// (ADR-0075 §14); absent on the Cloudflare path, which reaches the
+  /// workerd, generated from cluster.toml into the config the gateway's host
+  /// serves (ADR-0075 §14, ADR-0090 §2); absent on the Cloudflare path, which reaches the
   /// same peers through the URL vars above. See DECLARED_ASYMMETRY in
   /// lint/binding-parity.mjs.
   ///
