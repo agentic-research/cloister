@@ -20,9 +20,9 @@ import {
   defaultGlobalOutbound,
   evalWorkerdConfig,
   evalWorkerdValue,
+  fieldsSetOutside,
   networkAllow,
-  unsetWorker,
-  workerFieldsSetOutside,
+  unsetValue,
   workerdSchemaFile,
 } from "../lib/workerd-config.mjs";
 
@@ -148,7 +148,7 @@ test("the schema says a network service looks a hostname up before it applies it
 });
 
 test("a Worker's fields set outside a permitted list are named, with no list of the others", () => {
-  const unset = unsetWorker(ROOT);
+  const unset = unsetValue(ROOT, "Worker");
   // What capnp prints for a Worker that sets nothing: the member each of the
   // schema's three unions starts at, and no other field.
   assert.deepEqual(unset, { modules: [], durableObjectStorage: { none: null }, containerEngine: { none: null } },
@@ -157,8 +157,8 @@ test("a Worker's fields set outside a permitted list are named, with no list of 
   const permitted = ["modules", "serviceWorkerScript", "compatibilityDate", "bindings", "globalOutbound"];
 
   const plain = evalWorkerdValue(ROOT, "Worker", `( ${WORKER}, globalOutbound = "elsewhere", bindings = [ ( name = "A", text = "b" ) ] )`);
-  assert.deepEqual(workerFieldsSetOutside(plain, unset, permitted), []);
-  assert.deepEqual(workerFieldsSetOutside(unset, unset, []), [], "a Worker that sets nothing sets no field");
+  assert.deepEqual(fieldsSetOutside(plain, unset, permitted), []);
+  assert.deepEqual(fieldsSetOutside(unset, unset, []), [], "a Worker that sets nothing sets no field");
 
   // Every other field of the pinned schema's Worker, set.
   const all = evalWorkerdValue(ROOT, "Worker", `(
@@ -173,7 +173,7 @@ test("a Worker's fields set outside a permitted list are named, with no list of 
     streamingTails = ["s"],
     containerEngine = ( localDocker = ( socketPath = "/run/docker.sock" ) ),
   )`);
-  assert.deepEqual(workerFieldsSetOutside(all, unset, permitted), [
+  assert.deepEqual(fieldsSetOutside(all, unset, permitted), [
     "cacheApiOutbound",
     "compatibilityFlags",
     "containerEngine",
@@ -186,15 +186,78 @@ test("a Worker's fields set outside a permitted list are named, with no list of 
     "tails",
   ]);
   // A union left at the member the schema starts it at is not set.
-  assert.deepEqual(workerFieldsSetOutside({ ...plain, containerEngine: { none: null } }, unset, permitted), []);
+  assert.deepEqual(fieldsSetOutside({ ...plain, containerEngine: { none: null } }, unset, permitted), []);
 
   // A field a later workerd adds. One that holds a struct is in neither
   // Worker until a config sets it. One that holds a boolean is printed in
   // both, with the schema's value, until a config sets another.
-  assert.deepEqual(workerFieldsSetOutside({ ...plain, laterField: { name: "x" } }, unset, permitted), ["laterField"]);
+  assert.deepEqual(fieldsSetOutside({ ...plain, laterField: { name: "x" } }, unset, permitted), ["laterField"]);
   const later = { ...unset, laterFlag: false };
-  assert.deepEqual(workerFieldsSetOutside({ ...plain, laterFlag: false }, later, permitted), []);
-  assert.deepEqual(workerFieldsSetOutside({ ...plain, laterFlag: true }, later, permitted), ["laterFlag"]);
+  assert.deepEqual(fieldsSetOutside({ ...plain, laterFlag: false }, later, permitted), []);
+  assert.deepEqual(fieldsSetOutside({ ...plain, laterFlag: true }, later, permitted), ["laterFlag"]);
+});
+
+test("the config's fields set beside its services and sockets are named, with no list of the others", () => {
+  const unset = unsetValue(ROOT, "Config");
+  // What capnp prints for a config that sets nothing: the one field the
+  // schema gives a default that is not a struct, a list or text.
+  assert.deepEqual(unset, { structuredLogging: false },
+    "the pinned workerd schema gives a config that sets nothing a field this test has not seen. A config that sets it to " +
+    "anything else is already refused (lint:bundle-isolation Inv 21). Read what the field does, and say so in ADR-0013");
+  const permitted = ["services", "sockets"];
+
+  const plain = evalWorkerdValue(ROOT, "Config", `(
+    services = [ ( name = "main", worker = ( ${WORKER} ) ) ],
+    sockets = [ ( name = "http", address = "127.0.0.1:0", http = (), service = "main" ) ],
+  )`);
+  assert.deepEqual(fieldsSetOutside(plain, unset, permitted), []);
+  assert.deepEqual(fieldsSetOutside(unset, unset, []), [], "a config that sets nothing sets no field");
+
+  // Every other field of the pinned schema's Config, set.
+  const all = evalWorkerdValue(ROOT, "Config", `(
+    v8Flags = ["--expose-gc"],
+    extensions = [ ( modules = [ ( name = "x:y", esModule = "export default 1" ) ] ) ],
+    autogates = ["workerd-autogate-test"],
+    structuredLogging = true,
+    logging = ( stdoutPrefix = "out: " ),
+  )`);
+  assert.deepEqual(fieldsSetOutside(all, unset, permitted), ["autogates", "extensions", "logging", "structuredLogging", "v8Flags"]);
+  // A list written empty is a field set, as it is on a Worker. A boolean
+  // written as the schema has it is not.
+  assert.deepEqual(fieldsSetOutside(evalWorkerdValue(ROOT, "Config", "( autogates = [] )"), unset, permitted), ["autogates"]);
+  assert.deepEqual(fieldsSetOutside(evalWorkerdValue(ROOT, "Config", "( structuredLogging = false )"), unset, permitted), []);
+});
+
+test("a module's kind is a member of a union, so a kind outside a permitted list is named, with no list of the others", () => {
+  const unset = unsetValue(ROOT, "Worker.Module");
+  // What capnp prints for a module that sets nothing: the member the
+  // schema's union starts at, and no other field.
+  assert.deepEqual(unset, { esModule: "" },
+    "the pinned workerd schema gives a module that sets nothing a field this test has not seen. Read what it does, and " +
+    "say so in ADR-0013");
+  const permitted = ["name", "namedExports", "esModule", "commonJsModule", "text", "data", "wasm", "json"];
+
+  for (const kind of [
+    `esModule = "export default {}"`,
+    `commonJsModule = "module.exports = {}", namedExports = ["a"]`,
+    `text = "t"`,
+    `data = 0x"00"`,
+    `wasm = 0x"0061736d01000000"`,
+    `json = "{}"`,
+  ]) {
+    assert.deepEqual(fieldsSetOutside(evalWorkerdValue(ROOT, "Worker.Module", `( name = "m", ${kind} )`), unset, permitted), [], kind);
+  }
+  // Every other member of the pinned schema's union, set. A Python
+  // requirement's value is ignored, and set it is all the same.
+  for (const [kind, text] of [
+    ["obsolete", `obsolete = "x"`],
+    ["pythonModule", `pythonModule = "x = 1"`],
+    ["pythonRequirement", `pythonRequirement = ""`],
+  ]) {
+    assert.deepEqual(fieldsSetOutside(evalWorkerdValue(ROOT, "Worker.Module", `( name = "m", ${text} )`), unset, permitted), [kind], text);
+  }
+  // A kind a later workerd adds is a member no list here names.
+  assert.deepEqual(fieldsSetOutside({ name: "m", laterKind: "x" }, unset, permitted), ["laterKind"]);
 });
 
 test("networkAllow gives a declared list, the empty one included, and null for one left to workerd", () => {

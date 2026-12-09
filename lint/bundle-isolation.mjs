@@ -60,6 +60,15 @@
 //           date that turns on one more is refused, as is a date workerd
 //           will not start a Worker of, in workerd's words, and a Worker
 //           with none.
+//           Its modules are of the kinds the rail has read, code and data:
+//           an ES or CommonJS module, text, data, Wasm or JSON, each with
+//           its name and, for CommonJS, its named exports. A Python module
+//           runs only under `python_workers`, which a cluster-tier Worker
+//           cannot be given, and workerd installs a Python requirement
+//           before the Worker runs, in the schema's words. Neither is read
+//           as code, nor is the kind the schema keeps for an obsolete one.
+//           The kinds are not listed either: a kind or a field of a module
+//           that a later workerd adds is refused when set.
 //           tier=hypervisor is exempt.
 //
 //   Inv 2 — Vault / credential bindings only on declared tenants.
@@ -131,6 +140,18 @@
 // Inv 20 holds what that workerd writes to disk to the state its host keeps
 // across runs (ADR-0078 §4): every writable disk lies at or beneath the path
 // each placement gives a declared state at, and the host declares state.
+//
+// Inv 21 holds what workerd applies to every Worker in its process, the
+// gateway's own included, to what the rails read (ADR-0013, amended
+// 2026-12-09). The config sets `services` and `sockets`, which the other
+// invariants read, and leaves every other field of workerd's `Config` as the
+// schema has it unset: `v8Flags`, `extensions`, `autogates` and the logging
+// fields today. They are not listed, so a field a later workerd adds is
+// refused when set. workerd also turns every autogate on when its environment
+// holds WORKERD_ALL_AUTOGATES, whatever the value. A placement gives the
+// gateway's host as variables only the values its config takes (ADR-0090
+// §5), and the config takes only what the gateway's code reads
+// (lint:binding-parity), so no declaration sets it.
 //
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
@@ -212,9 +233,9 @@ import {
   evalCheckoutConfig,
   evalGatewayConfig,
   evalWorkerdValue,
+  fieldsSetOutside,
   networkAllow,
-  unsetWorker,
-  workerFieldsSetOutside,
+  unsetValue,
 } from "./lib/workerd-config.mjs";
 
 const REPO = process.cwd();
@@ -630,6 +651,36 @@ function checkInvariant20(cluster, host, template, config, violations) {
   return writable.length;
 }
 
+/**
+ * Inv 21 — what workerd applies to every Worker in its process is read
+ * (ADR-0013, amended 2026-12-09).
+ *
+ * workerd's Config holds, beside its services and its sockets, what the
+ * process does to every Worker in it: flags for V8, extensions that give each
+ * Worker modules, autogates that turn on code paths in workerd itself, and how
+ * it writes its logs. No Worker's fields, flags or date name any of them, so
+ * no other invariant sees them, and the gateway's own Worker runs under them
+ * as a cluster-tier one would. The config sets the two fields the rails read,
+ * and leaves every other as the schema has it unset. A list written empty is
+ * a field set, as it is on a Worker.
+ *
+ * @param {object} config gateway/config.capnp, evaluated
+ * @param {object} unset a Config that sets nothing, evaluated (`unsetValue`)
+ * @returns {number} the fields of Config it set beside services and sockets
+ */
+function checkInvariant21(config, unset, violations) {
+  const set = fieldsSetOutside(config, unset, CONFIG_FIELDS);
+  for (const field of set) {
+    violations.push(
+      `lint-bundle-isolation: ${GATEWAY_CONFIG_FILE} sets ${field} (${JSON.stringify(config[field])}), a field of workerd's Config ` +
+        `this rail does not read. It acts on every Worker in the process, the gateway's own included, and no Worker's ` +
+        `fields, flags or date name it. The config sets its services and its sockets, and leaves every other field as ` +
+        `workerd's schema has it unset (Inv 21, ADR-0013 as amended 2026-12-09). Remove ${field} from config.capnp.`,
+    );
+  }
+  return set.length;
+}
+
 // ── Walk: per-Worker analysis ────────────────────────────────────────────
 
 function workersIn(config) {
@@ -707,17 +758,39 @@ const CLUSTER_WORKER_FIELDS = [
 ];
 const CLUSTER_WORKER_FIELDS_SAID = "its code, its compatibility date, its bindings and its globalOutbound";
 
+// The kinds of workerd's Worker.Module a cluster-tier Worker's code is made
+// of, with the two fields beside them: what the module is imported as, and
+// the names a CommonJS module exports. Each kind is code the Worker runs or a
+// value it imports, and importing one has workerd do nothing else.
+//
+// The Python kinds are not among them. A Python module runs only under the
+// flag `python_workers`, which a cluster-tier Worker cannot be given (it sets
+// no flag, and no date it may run on turns that one on). A Python
+// requirement, in the schema's words, "will be installed prior to the
+// execution of the worker": the pinned workerd takes one beside JavaScript
+// and dials nothing (ADR-0013's 2026-12-06 amendment on dates, item 8), and
+// that is what one workerd does, not what the kind is. Nor is `obsolete`, the
+// place the schema keeps for a kind it retired.
+const CLUSTER_MODULE_FIELDS = ["name", "namedExports", "esModule", "commonJsModule", "text", "data", "wasm", "json"];
+const CLUSTER_MODULE_KINDS_SAID = "code and data: an ES module, a CommonJS module, text, data, Wasm or JSON";
+
+// The fields of workerd's Config the rails read: the services, each read by
+// the invariants above for what it is, and the sockets, which Inv 19 reads.
+// Every other field acts on every Worker in the process (Inv 21).
+const CONFIG_FIELDS = ["services", "sockets"];
+
 /**
  * @param {{name: string, worker: object}} noNetwork the no-network Worker's
  *   service entry, evaluated: the one global outbound that carries no network.
  *   `services` holds it, because the emitter writes it into every config
  * @param {string} defaultOutbound the service workerd's schema names for a
  *   Worker that sets no globalOutbound (`defaultGlobalOutbound`)
- * @param {object} unset a Worker that sets nothing, evaluated (`unsetWorker`)
+ * @param {object} unset a Worker that sets nothing, evaluated (`unsetValue`)
+ * @param {object} unsetModule a Worker's module that sets nothing, evaluated
  * @param {Map<string, Awaited<ReturnType<typeof flagsAt>>>} flagsByDate what
  *   the pinned workerd said of each date a cluster-tier Worker is written on
  */
-function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, unset, flagsByDate, violations) {
+function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, unset, unsetModule, flagsByDate, violations) {
   if (tier === "hypervisor") return;
   const who = `lint-bundle-isolation: Worker "${workerSvc.name}" (tier=${tier})`;
   const rule = `What a cluster-tier Worker requests without a binding must reach no network (Inv 1, ADR-0013)`;
@@ -736,13 +809,26 @@ function checkInvariant1(workerSvc, tier, services, noNetwork, defaultOutbound, 
 
   // Every way out that is not a binding or the global outbound. The fields
   // are not listed: what the rail does not read must be unset.
-  for (const field of workerFieldsSetOutside(workerSvc.worker ?? {}, unset, CLUSTER_WORKER_FIELDS)) {
+  for (const field of fieldsSetOutside(workerSvc.worker ?? {}, unset, CLUSTER_WORKER_FIELDS)) {
     violations.push(
       `${who} sets ${field} (${JSON.stringify(workerSvc.worker[field])}), a field of workerd's Worker this rail does not read. ` +
       `ADR-0013 gives a cluster-tier Worker no storage and no way out but its bindings: it sets ` +
       `${CLUSTER_WORKER_FIELDS_SAID}, and leaves every other field as workerd's schema has it unset (Inv 1). ` +
       `Leave ${field} unset.`,
     );
+  }
+
+  // What its code is made of. A module's kind is a member of the schema's
+  // union, printed as a field, so a kind is held as a field is: one the rail
+  // has not read is named, with no list of them.
+  for (const module of workerSvc.worker?.modules ?? []) {
+    for (const field of fieldsSetOutside(module, unsetModule, CLUSTER_MODULE_FIELDS)) {
+      violations.push(
+        `${who} has a module ${JSON.stringify(module.name ?? "")} that sets ${field}, which this rail does not read as code. ` +
+        `A cluster-tier Worker's modules are ${CLUSTER_MODULE_KINDS_SAID} (Inv 1, ADR-0013 as amended 2026-12-09). ` +
+        `Write the module as one of those.`,
+      );
+    }
   }
 
   const gob = globalOutboundOf(workerSvc);
@@ -2341,6 +2427,7 @@ async function checkDirectory(directory, shared) {
   }
 
   checkNoNetwork(config, template, shared.noNetwork, violations);
+  checkInvariant21(config, shared.unsetConfig, violations);
   const { rows, inputRows } = checkInvariant16Declared(cluster, template, config, names, shared.noNetwork, violations);
   const services = config.services ?? [];
   const credentialAllowList = buildCredentialAllowList(cluster);
@@ -2363,7 +2450,7 @@ async function checkDirectory(directory, shared) {
   let clusterBindingsRead = 0;
   for (const { wsvc, tier, bundleName } of walked) {
     if (tier !== "hypervisor") heldToNoNetwork += 1;
-    checkInvariant1(wsvc, tier, services, shared.noNetwork, shared.defaultOutbound, shared.unset, flagsByDate, violations);
+    checkInvariant1(wsvc, tier, services, shared.noNetwork, shared.defaultOutbound, shared.unset, shared.unsetModule, flagsByDate, violations);
     checkInvariant2(wsvc, bundleName, credentialAllowList, violations);
     checkInvariant4(wsvc, tier, bundleName, cluster, services, bindings, violations);
     checkInvariant5(wsvc, tier, bundleName, cluster, services, serviceToBundle, bindings, violations);
@@ -2380,6 +2467,8 @@ async function checkDirectory(directory, shared) {
   held.unshift(`${workerCount} workerd Worker(s) in ${GATEWAY_CONFIG_FILE}, the config "${host}" serves`);
   held.push(
     `${heldToNoNetwork} cluster-tier Worker(s) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and ${workerCount - heldToNoNetwork} hypervisor-tier Worker(s) exempt`,
+    `${CONFIG_FIELDS.join(" and ")}, the fields of workerd's Config the rails read, and no other set in ${GATEWAY_CONFIG_FILE}, whose ` +
+      `${workersIn(config).length} Worker(s) its process runs, for Inv 21`,
     `${flagsByDate.size} compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1`,
     `${clusterBindingsRead} binding(s) of cluster-tier Worker(s), each of a kind an invariant reads, for Inv 17`,
     `${workersIn(config).reduce((n, w) => n + bindingsOf(w).filter((b) => b.durableObjectNamespace).length, 0)} durableObjectNamespace binding(s) checked for Inv 12 (cloister-f9d473)`,
@@ -2418,7 +2507,9 @@ async function main() {
     shared = {
       defaultOutbound: defaultGlobalOutbound(REPO).name,
       noNetwork: evalWorkerdValue(REPO, "Service", noNetworkServiceValue()),
-      unset: unsetWorker(REPO),
+      unset: unsetValue(REPO, "Worker"),
+      unsetModule: unsetValue(REPO, "Worker.Module"),
+      unsetConfig: unsetValue(REPO, "Config"),
       template: () => (template ??= evalConfig()),
       async flagsAt(date) {
         if (!dates.has(date)) {
@@ -2473,7 +2564,7 @@ async function main() {
     const indent = directory.label === "" ? "  " : "    ";
     for (const line of held) console.log(`${indent}${line}`);
   }
-  console.log(`  violation-level invariants 1–9, 11–13 and 15–20 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state)`);
+  console.log(`  violation-level invariants 1–9, 11–13 and 15–21 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets)`);
 }
 
 // Run only as a script: a test reads CREDENTIAL_SOURCE_SCHEMES from this

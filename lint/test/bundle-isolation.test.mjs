@@ -367,10 +367,12 @@ function ident(name) {
 //     may name: the render refuses a marker for a Worker no bundle is;
 //   - the services list holds the marker the render writes its services at;
 //   - the config's sockets list is empty: the render writes one socket there
-//     for each port of the gateway's host, and refuses one written by hand.
-function configCapnp({ workers, services = [] }) {
+//     for each port of the gateway's host, and refuses one written by hand;
+//   - any further field of workerd's Config follows, as Cap'n Proto text
+//     (`configFields`, `autogates = ["…"]`), which the render passes through.
+function configCapnp({ workers, services = [], configFields = [] }) {
   const socketBlock = `
-  sockets = [],`;
+  sockets = [],${configFields.map((field) => `\n  ${field},`).join("")}`;
   const svcBlock = workers.map((w) => `    ( name = "${w.name}", worker = .${ident(w.name)}Worker ),`).join("\n");
   const extraSvcBlock = services.map((s) => {
     // An entry already written as Cap'n Proto text, such as the no-network Worker's.
@@ -500,9 +502,51 @@ test("clean baseline — single hypervisor bundle with no extra bindings", () =>
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 0, `expected clean lint pass, got: ${r.stderr}\nstdout:${r.stdout}`);
     assert.match(r.stdout, /clean ✓/);
+    // The gateway's Worker and the no-network Worker, which the render writes.
+    assert.match(r.stdout, /services and sockets, the fields of workerd's Config the rails read, and no other set in gateway\/config\.capnp, whose 2 Worker\(s\) its process runs, for Inv 21/);
   } finally {
     scenario.cleanup();
   }
+});
+
+// Every field of the pinned schema's Config beside `services` and `sockets`,
+// each as a config would write it. Each acts on every Worker in the process,
+// the gateway's own included, and the rail holds no such list: it refuses
+// whatever the config sets beyond the two fields the rails read.
+const UNREAD_CONFIG_FIELDS = [
+  // Flags for V8 itself.
+  ["v8Flags", `v8Flags = ["--expose-gc"]`],
+  // Modules given to every Worker.
+  ["extensions", `extensions = [ ( modules = [ ( name = "ext:one", esModule = "export default 1;" ) ] ) ]`],
+  // Code paths in workerd itself. A list written empty is a field set, as
+  // it is on a Worker.
+  ["autogates", `autogates = ["workerd-autogate-test"]`],
+  ["autogates", `autogates = []`],
+  // How workerd writes its logs.
+  ["structuredLogging", `structuredLogging = true`],
+  ["logging", `logging = ( stdoutPrefix = "out: " )`],
+];
+
+test("Inv 21 — a config that sets a field of workerd's Config beside its services and sockets is refused, by the field's name", () => {
+  for (const [field, text] of UNREAD_CONFIG_FIELDS) {
+    // A config whose only Workers are the gateway's and the no-network one:
+    // the rule is the process's, whatever the tier of the Workers in it.
+    const r = lintScenario({
+      cluster: { bundles: [GATEWAY] },
+      config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }], configFields: [text] },
+    });
+    assert.equal(r.status, 1, `${field}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+    assert.ok(r.stderr.includes(`lint-bundle-isolation: gateway/config.capnp sets ${field} (`), `${field}:\n${r.stderr}`);
+    assert.ok(r.stderr.includes(`a field of workerd's Config this rail does not read. It acts on every Worker in the process`), `${field}:\n${r.stderr}`);
+    assert.ok(r.stderr.includes(`Remove ${field} from config.capnp.`), `${field}:\n${r.stderr}`);
+    assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", `${field}:\n${r.stderr}`);
+  }
+  // Written as the schema has it unset, a field is not set.
+  const unset = lintScenario({
+    cluster: { bundles: [GATEWAY] },
+    config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }], configFields: [`structuredLogging = false`] },
+  });
+  assert.equal(unset.status, 0, unset.stderr);
 });
 
 test("Inv 11 — a malformed confinement facet (non-canonical fs, bad wildcard, privileged port) is rejected", () => {
@@ -960,6 +1004,51 @@ test("Inv 1 — a cluster-tier worker that sets a field the rail does not read i
       scenario.cleanup();
     }
   }
+});
+
+// Every member of the pinned schema's module union beside the kinds the rail
+// reads, each as a config would write it. The rail holds no such list: it
+// refuses a module of any kind but those.
+const UNREAD_MODULE_KINDS = [
+  // Python, which runs only under a flag a cluster-tier Worker cannot be
+  // given, and a package workerd installs before the Worker runs.
+  ["pythonModule", `pythonModule = "def on_fetch(request): pass"`],
+  ["pythonRequirement", `pythonRequirement = ""`],
+  // The place the schema keeps for a kind it retired.
+  ["obsolete", `obsolete = "module.exports = {};"`],
+];
+
+test("Inv 1 — a cluster-tier worker with a module of a kind the rail does not read is refused, by the kind's name", () => {
+  for (const [kind, text] of UNREAD_MODULE_KINDS) {
+    const source = `modules = [ ( name = "worker", esModule = "export default {};" ), ( name = "other", ${text} ) ]`;
+    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, source }, []);
+    try {
+      const r = runLint(scenario.workDir, scenario.clusterTsPath);
+      assert.equal(r.status, 1, `${kind}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+      assert.ok(r.stderr.includes(`Worker "tool-x" (tier=cluster) has a module "other" that sets ${kind}, which this rail does not read as code.`), `${kind}:\n${r.stderr}`);
+      assert.ok(r.stderr.includes("Write the module as one of those."), `${kind}:\n${r.stderr}`);
+      assert.equal(VIOLATIONS.exec(r.stderr)?.[1], "1", `${kind}:\n${r.stderr}`);
+    } finally {
+      scenario.cleanup();
+    }
+  }
+});
+
+test("Inv 1 — a cluster-tier worker's modules may be of every kind the rail reads", () => {
+  const source = `modules = [
+    ( name = "worker", esModule = "export default {};" ),
+    ( name = "c", commonJsModule = "module.exports = { a: 1 };", namedExports = ["a"] ),
+    ( name = "t", text = "a note" ),
+    ( name = "d", data = 0x"00" ),
+    ( name = "w", wasm = 0x"0061736d01000000" ),
+    ( name = "j", json = "{}" ),
+  ]`;
+  const r = lintScenario({
+    cluster: { bundles: [GATEWAY, TOOL_X] },
+    config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }, { name: "tool-x", bindings: [], globalOutbound: NO_NETWORK.name, source }] },
+  });
+  assert.equal(r.status, 0, `expected clean lint, got status=${r.status}\nstderr:${r.stderr}\nstdout:${r.stdout}`);
+  assert.match(r.stdout, /1 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads/);
 });
 
 test("Inv 1 and Inv 17 — a cluster-tier worker may set every field, and bind each kind, the rail reads", () => {
