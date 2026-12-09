@@ -25,8 +25,8 @@
 //   from notme/vault/ per cloister-9ad9eb, AGPL-3.0). Those files are
 //   storage-and-runtime-agnostic — they take an injected `VaultStorage`
 //   interface. This DO supplies the SQLite-backed storage, derives the
-//   KEK via `vault/src/kek-source.ts` (URL-driven; supports env://,
-//   file://, keychain://, http(s)://), and exposes the methods callers
+//   KEK via `vault/src/kek-source.ts` (URL-driven; supports env:// and,
+//   through the helper, keychain:// and http(s)://), and exposes the methods callers
 //   need. See ADR-0014 for the KEK-source design.
 //
 // What this file does NOT wrap (deliberate):
@@ -814,9 +814,9 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
    * `VAULT_KEK_SOURCE` MUST be a non-empty URL spec. The legacy
    * `VAULT_KEK_SECRET` plaintext fallback has been removed — there is
    * no path that reads a key value directly from a `text` binding
-   * anymore. Dev contributors run `cloister dev bootstrap` to produce a
-   * `keychain://` (macOS) / `secret-tool://` (Linux) / `file://` (CI)
-   * source URL; production sets `VAULT_KEK_SOURCE` via
+   * anymore. Dev contributors run `cloister dev bootstrap`, which writes
+   * `env://DEV_VAULT_KEK` and a generated key into `.env.local`;
+   * production sets `VAULT_KEK_SOURCE` via
    * `wrangler secret put` pointing at a `kms://` or `http(s)://`
    * helper.
    *
@@ -853,7 +853,7 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
     if (explicit.length === 0) {
       throw new Error(
         "vault: VAULT_KEK_SOURCE is unset — per ADR-0014 v2, the vault DO " +
-          "requires an explicit URL spec (env:// with age carrier, file://, " +
+          "requires an explicit URL spec (env:// with age carrier, " +
           "keychain://, secret-tool://, or http(s)://helper). " +
           "Dev setup: run `cloister dev bootstrap`. " +
           "Production: `wrangler secret put VAULT_KEK_SOURCE` pointing at " +

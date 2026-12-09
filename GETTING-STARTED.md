@@ -818,13 +818,15 @@ For **self-host / production**, the vault DO supports these schemes:
 | Scheme | Where the KEK lives |
 |---|---|
 | `env://NAME` (today) | a workerd text/secret binding. v2b will require age-encrypted carrier. |
-| `file:///path/to/file` | a directory mounted via a `disk` service binding (`KEK_DISK`) |
 | `keychain://service-name` | macOS Keychain — via the `leyline-sign-helper` Rust binary (LLO's `rs/ll-open/sign/`, ADR-0019). |
 | `secret-tool://service-name` | Linux libsecret (Secret Service) — same `keyring` crate backend as `keychain://`. |
 | `keyring://service/account` | Explicit-form keyring URI (both halves in the URI). Use when `KEYCHAIN_ACCOUNT` is not the right account selector. |
 | `op://vault/item/field` | 1Password — via the `op` CLI. Requires `LEYLINE_SIGN_OP_BIN` env var pointing to an absolute path of the `op` binary (e.g. `/opt/1Password/bin/op`). |
 | `apple-password://server/account` | Apple Passwords — via macOS `security` CLI. Requires `LEYLINE_SIGN_SECURITY_BIN` (typically `/usr/bin/security`). macOS-only. |
 | `http(s)://helper/...` | any HTTP-reachable helper bound as `KEK_HELPER` (legacy / off-host helpers) |
+
+A `file://` spec is refused: it read a disk bound as `KEK_DISK`, and no
+deployment binds one (ADR-0014, amended 2026-12-09).
 
 > **Migration complete (2026-05-18 — Phase F):** the legacy
 > `scripts/kek-helper.mjs` JS sidecar is superseded by the

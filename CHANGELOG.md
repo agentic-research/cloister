@@ -8,6 +8,17 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The vault refuses a `file://` key source
+
+- `file:///path` read the vault's key-encryption key through `KEK_DISK`, a
+  workerd disk service an operator added to `config.capnp`. Since ADR-0090
+  the gateway's config is rendered from a template its image fixes, and
+  nothing binds `KEK_DISK`, so no deployment could resolve the scheme. The
+  vault now refuses a `file://` spec when it builds the source, saying why and
+  naming `env://` and the helper schemes, and `KEK_DISK` leaves `CoreEnv`
+  (ADR-0014, amendment of 2026-12-09). A key delivered as a file returns with
+  a placement that gives a bundle a secret as a file.
+
 ### 2026-12 — Compose gives the gateway's host its secrets from its environment
 
 - The gateway's configuration takes the platform's own keys from its host's

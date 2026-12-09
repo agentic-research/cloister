@@ -13,7 +13,6 @@
 // resolve the secret from:
 //
 //   env://NAME              — plaintext from env binding NAME (legacy default)
-//   file:///path/to/file    — bytes from a workerd disk-service binding
 //   http(s)://helper/...    — a generic HTTP service binding (sidecar)
 //   keychain://service-name — sugar for the leyline-sign-helper macOS Keychain backend
 //                              (via /usr/bin/security)
@@ -34,6 +33,12 @@
 // `GET /resolve?url=<encoded spec>` endpoint that dispatches on the
 // scheme internally. Adding a new scheme is a 2-line change here +
 // implementation in the helper. See ADR-0014 for the design rationale.
+//
+// `file:///path` read the secret from a workerd disk service bound as
+// KEK_DISK. It is refused by name now (ADR-0014, amended 2026-12-09): the
+// gateway's workerd config is rendered from a template its image fixes
+// (ADR-0090), and that template binds no disk the KEK could be read from, so
+// no deployment path could give the scheme what it read.
 
 /**
  * The minimal env shape this module reads.
@@ -53,8 +58,8 @@ export type KekSourceEnv = {
 };
 
 /**
- * What KEK_DISK and KEK_HELPER must answer: an HTTP request. A workerd
- * service binding does, and so does any client another placement passes.
+ * What KEK_HELPER must answer: an HTTP request. A workerd service binding
+ * does, and so does any client another placement passes.
  * Declared here rather than imported, so this module stays free of src/
  * (the same structural shape as `HttpEndpoint` in src/core-env.ts).
  */
@@ -109,9 +114,14 @@ export function buildKekSource(spec: string, env: KekSourceEnv): KekSource {
     return new EnvKekSource(env, name);
   }
 
-  // file:///path — read bytes from a workerd disk service via KEK_DISK.
+  // file:///path read bytes from a workerd disk service bound as KEK_DISK,
+  // which no deployment path binds (ADR-0014, amended 2026-12-09). Refused by
+  // name, so an operator is told why and what to use instead.
   if (spec.startsWith("file://")) {
-    return new FileKekSource(env, spec);
+    throw new Error(
+      "kek-source: file:// is not supported: no deployment binds a disk the vault could read its key from " +
+        `(ADR-0014, amended 2026-12-09); use env:// or one of ${HELPER_SCHEMES.join(", ")}`,
+    );
   }
 
   // All keystore-backed + HTTP schemes route through KEK_HELPER. The
@@ -124,7 +134,7 @@ export function buildKekSource(spec: string, env: KekSourceEnv): KekSource {
 
   throw new Error(
     `kek-source: unsupported URL scheme in spec ${JSON.stringify(spec)} ` +
-      `(supported: env://, file://, ${HELPER_SCHEMES.join(", ")})`,
+      `(supported: env://, ${HELPER_SCHEMES.join(", ")})`,
   );
 }
 
@@ -151,67 +161,6 @@ class EnvKekSource implements KekSource {
       );
     }
     return raw;
-  }
-}
-
-// ── file:// ─────────────────────────────────────────────────────────────────
-
-class FileKekSource implements KekSource {
-  private readonly path: string;
-
-  constructor(
-    private readonly env: KekSourceEnv,
-    spec: string,
-  ) {
-    // file:///foo/bar → path /foo/bar. file://host/path is rejected;
-    // workerd's disk service is bound to a single directory so the
-    // host portion of file URLs has no meaning here.
-    let u: URL;
-    try {
-      u = new URL(spec);
-    } catch {
-      throw new Error(`kek-source: file:// URL is malformed: ${JSON.stringify(spec)}`);
-    }
-    if (u.hostname && u.hostname !== "") {
-      throw new Error(
-        "kek-source: file:// host must be empty (use file:///path, not file://host/path)",
-      );
-    }
-    if (!u.pathname || u.pathname === "/") {
-      throw new Error(
-        "kek-source: file:// path must be non-empty (use file:///kek.bin)",
-      );
-    }
-    this.path = u.pathname;
-  }
-
-  async resolve(): Promise<string> {
-    const disk = this.env.KEK_DISK as KekEndpoint | undefined;
-    if (!disk) {
-      throw new Error(
-        "kek-source: file:// requires the KEK_DISK service binding (a workerd disk service)",
-      );
-    }
-    // workerd disk service speaks HTTP: GET against the path within the
-    // bound directory. The Host header doesn't matter (workerd routes
-    // by binding, not by Host).
-    const res = await disk.fetch(new Request(`http://kek-disk${this.path}`));
-    if (!res.ok) {
-      throw new Error(
-        `kek-source: KEK_DISK GET ${this.path} failed (status ${res.status})`,
-      );
-    }
-    // Disk responses are raw file bytes. Read as text + trim trailing
-    // newlines, which is the natural shape of `echo -n hex > file` or
-    // a hand-edited keyfile.
-    const text = await res.text();
-    const trimmed = stripTrailingNewlines(text);
-    if (trimmed.length === 0) {
-      throw new Error(
-        `kek-source: file://${this.path} resolved to empty bytes — vault cannot derive its key`,
-      );
-    }
-    return trimmed;
   }
 }
 

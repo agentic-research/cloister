@@ -132,10 +132,11 @@ export interface CoreEnv {
   /// URL spec telling the vault DO where to resolve its KEK from. MUST
   /// be a non-empty URL spec per ADR-0014 v2 (cloister-125199). Schemes:
   /// `env://NAME` (today: plaintext env binding; v2b will require
-  /// age-encrypted carrier), `file:///path` (via KEK_DISK binding),
-  /// `keychain://service-name` (via KEK_HELPER sidecar, macOS),
-  /// `secret-tool://name` (Linux libsecret, future), `http(s)://...`
-  /// (generic helper). Empty/unset throws at vault-DO construction.
+  /// age-encrypted carrier), `keychain://service-name` (via KEK_HELPER
+  /// sidecar, macOS), `secret-tool://name` (Linux libsecret, future),
+  /// `http(s)://...` (generic helper). `file://` is refused: no deployment
+  /// path binds the disk it read (ADR-0014, amended 2026-12-09).
+  /// Empty/unset throws at vault-DO construction.
   /// See ADR-0014 + `vault/src/kek-source.ts`.
   VAULT_KEK_SOURCE?: string | null;
   /// "1" derives the vault's KEK per tenant (ADR-0030 §A3); anything else,
@@ -143,11 +144,6 @@ export interface CoreEnv {
   /// storage on first use, like VAULT_KEK_SOURCE, because flipping it changes
   /// the derived key. See `src/vault-store.ts` §"Tenant-scoped KEK".
   VAULT_KEK_TENANT_SCOPED?: string | null;
-  /// Workerd disk-service binding for `file://` KEK sources. The
-  /// bound directory holds the keyfile; `file:///kek.bin` resolves
-  /// to a GET against that disk service for `/kek.bin`. Optional —
-  /// only consulted when VAULT_KEK_SOURCE uses `file://`.
-  KEK_DISK?: HttpEndpoint;
   /// HTTP service binding for `keychain://` and `http(s)://` KEK
   /// sources. Points at the leyline-sign-helper Rust binary
   /// (LLO's `rs/ll-open/sign/`, ADR-0019) which translates these URLs to
