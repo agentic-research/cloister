@@ -113,14 +113,16 @@ function clusterOf(text) {
  * gateway/config.capnp and gateway.json, as `cloister cluster generate` writes
  * them for a cluster that runs the gateway (ADR-0090 §2). The lint reads the
  * config; the declaration is embedded in it, and the lint does not read it.
+ * It is the empty one, which names no binding the render writes.
  */
 function renderFixture(workDir, template, cluster, { noGateway, renderedEdit, renderRefused }) {
+  const declaration = {};
   // The render finds the gateway's host first, and refuses two.
   let host;
   let rendered;
   try {
     host = gatewayHost(cluster);
-    if (host !== null) rendered = renderGatewayConfig(template, cluster);
+    if (host !== null) rendered = renderGatewayConfig(template, cluster, declaration);
   } catch (e) {
     if (renderRefused === undefined) throw new Error(`the render refused this fixture: ${e.message}`);
     assert.match(e.message, renderRefused);
@@ -133,7 +135,7 @@ function renderFixture(workDir, template, cluster, { noGateway, renderedEdit, re
   if (host === null) return;
   const directory = resolve(workDir, GATEWAY_DIRECTORY);
   mkdirSync(directory, { recursive: true });
-  writeFileSync(resolve(directory, GATEWAY_FILES.declaration), "{}\n");
+  writeFileSync(resolve(directory, GATEWAY_FILES.declaration), `${JSON.stringify(declaration)}\n`);
   writeFileSync(resolve(workDir, GATEWAY_CONFIG_FILE), renderedEdit ? renderedEdit(rendered) : rendered);
 }
 

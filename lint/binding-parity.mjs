@@ -62,6 +62,13 @@
 // its reader takes no name as the binding unset (ADR-0090 §8, amended
 // 2026-12-09).
 //
+// The converse holds as well (`unreadBindingViolations`, amended a third
+// time): each binding a path declares, in every cluster directory, is one the
+// code reads by name, or one the directory's declaration names in a field
+// whose type names that path. Any other is refused. Nothing reads it, so a
+// value a deployment gives it changes nothing, and the name a reader takes is
+// another.
+//
 // Exit 0 clean, 1 on violations, 2 when a path or the code cannot be read.
 
 import { readFileSync, existsSync } from "node:fs";
@@ -255,6 +262,20 @@ export function clusterDirectories(root = ROOT) {
 }
 
 /**
+ * What the declaration of the cluster directory `directory` names
+ * (`declaredNames`), and the file it is read from; null for a directory with
+ * no declaration and no path. Throws for one with a path and no declaration.
+ */
+function namesGiven(root, directory, paths, declaredNames) {
+  const file = inDirectory(directory, DECLARATION_FILE);
+  if (!existsSync(resolve(root, file))) {
+    if (paths.length === 0) return null;
+    throw new Error(`lint-binding-parity: ${file} not found. It is the declaration the gateway reads (ADR-0090 §2), which names the bindings ${paths.map((p) => p.file).join(" and ")} must declare`);
+  }
+  return { file, given: declaredNames(JSON.parse(readFileSync(resolve(root, file), "utf8")), file) };
+}
+
+/**
  * What each cluster directory's declaration names, held on each of its paths
  * that the name's field's type names, as the kind its reader takes. A name
  * given at several places is reported once, at the first.
@@ -269,13 +290,11 @@ export function declaredNameViolations(root, directories, declaredNames) {
   const violations = [];
   const held = new Set();
   for (const { directory, paths } of directories) {
-    const file = inDirectory(directory, DECLARATION_FILE);
-    if (!existsSync(resolve(root, file))) {
-      if (paths.length === 0) continue;
-      throw new Error(`lint-binding-parity: ${file} not found. It is the declaration the gateway reads (ADR-0090 §2), which names the bindings ${paths.map((p) => p.file).join(" and ")} must declare`);
-    }
+    const declared = namesGiven(root, directory, paths, declaredNames);
+    if (declared === null) continue;
+    const { file } = declared;
     const found = new Map();
-    for (const given of declaredNames(JSON.parse(readFileSync(resolve(root, file), "utf8")), file)) {
+    for (const given of declared.given) {
       const unread = given.paths.filter((p) => !Object.hasOwn(PATH_FILES, p));
       if (unread.length > 0) {
         throw new Error(`lint-binding-parity: ${given.field} names the deployment path ${unread.join(", ")}, which the rail reads from no file (PATH_FILES)`);
@@ -307,8 +326,46 @@ export function declaredNameViolations(root, directories, declaredNames) {
 }
 
 /**
+ * Each binding each cluster directory's paths declare that no code reads by
+ * name and the directory's declaration names in no field whose type names
+ * that path (ADR-0090 §8, amended a third time). A name a field gives for
+ * another path alone is no reason to declare it on this one: a backend's URL
+ * var bound under workerd is refused there.
+ *
+ * @param {string} root
+ * @param {ReturnType<typeof clusterDirectories>} directories
+ * @param {ReadonlyMap<string, unknown>} reads the names the code reads by name (`envReads`)
+ * @param {(value: unknown, file: string) => import("./lib/env-reads.mjs").DeclaredName[]} declaredNames
+ * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
+ *   binding on each path's file that is read by name or named
+ */
+export function unreadBindingViolations(root, directories, reads, declaredNames) {
+  const violations = [];
+  let held = 0;
+  for (const { directory, paths } of directories) {
+    const declared = namesGiven(root, directory, paths, declaredNames);
+    for (const path of paths) {
+      const named = new Set((declared?.given ?? []).filter((g) => g.name !== "" && g.paths.includes(path.path)).map((g) => g.name));
+      for (const name of [...path.bindings.keys()].sort()) {
+        if (reads.has(name) || named.has(name)) {
+          held += 1;
+          continue;
+        }
+        violations.push({
+          name: `${name} in ${path.file}`,
+          problem: `is a binding the ${path.path} path declares, which no code reads by name and ${declared.file} names in no field that path binds, ` +
+            `so nothing reads it: a value given to it changes nothing. Remove it, or name it where its reader takes it`,
+        });
+      }
+    }
+  }
+  return { violations, held };
+}
+
+/**
  * Every violation in the checkout at `root`, whose one-sided bindings are
- * `asymmetry`'s keys.
+ * `asymmetry`'s keys, but for a binding nothing reads, which
+ * `unreadBindingViolations` reports.
  *
  * @returns {{ name: string, problem: string }[]} `name` is a binding's name;
  *   for a value of the environment's types that loses them, or a name that
@@ -369,7 +426,8 @@ export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
 function main() {
   let violations;
   try {
-    violations = findViolations();
+    const { reads, declaredNames } = envReads(ROOT);
+    violations = [...findViolations(), ...unreadBindingViolations(ROOT, clusterDirectories(ROOT), reads, declaredNames).violations];
   } catch (e) {
     // A config capnp would not evaluate says why on its stderr.
     const stderr = e.stderr?.toString?.() ?? "";
@@ -381,12 +439,14 @@ function main() {
     const devMode = [...reads.keys()].filter(isDevModeName);
     const directories = clusterDirectories(ROOT);
     const { held } = declaredNameViolations(ROOT, directories, declaredNames);
+    const unread = unreadBindingViolations(ROOT, directories, reads, declaredNames);
     console.log("lint-binding-parity: clean ✓");
     console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name resolve on both deployment paths, as the kind they are read as, or carry a declared asymmetry`);
     console.log(`  ${Object.keys(DECLARED_ASYMMETRY).length} declared asymmetr(ies), each read and declared on one path`);
     console.log(`  ${devMode.length} name(s) of dev mode read and declared on neither path, which only a dev run supplies`);
     console.log(`  ${erasures.length} place(s) a value of CoreEnv or Env loses their properties, each in ${COMPUTED_READER.name}`);
     console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it, as the kind it is read as`);
+    console.log(`  ${unread.held} binding(s) those directories' paths declare, each read by name or named by its directory's declaration for that path`);
     console.log(`  ${configured.length} read(s) of a name a configuration value gives (${NAME_TYPES.configured}), each in ${CONFIGURED_READS.join(", ")}`);
     return 0;
   }
@@ -407,6 +467,8 @@ function main() {
   console.error(`  (${NAME_TYPES.declared}<K, P>, ${NAME_TYPES.file}): name it in cluster.toml (for a`);
   console.error(`  generated backend, its input's urlBinding or serviceBinding, then`);
   console.error(`  \`cloister cluster resolve\`), and declare it on that path as above.`);
+  console.error(`\n  A binding nothing reads, by name or by a name its declaration gives for`);
+  console.error(`  that path, is removed from the path that declares it (ADR-0090 §8).`);
   return 1;
 }
 

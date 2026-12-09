@@ -12,7 +12,8 @@
 # A binding the template takes from the environment is a value of the
 # gateway's configuration (ADR-0090 §5). It is taken `fromEnvironment` here
 # when "cloister-router" declares the value, which the placement sets in its
-# environment, and is the empty text when it does not.
+# environment, and is the empty text when it does not. So is a text
+# binding gateway.json names, the actor's public key (§8).
 
 using Workerd = import "/workerd/workerd.capnp";
 using Code = import "/cloister/code.capnp";
@@ -222,10 +223,11 @@ const cloisterWorker :Workerd.Worker = (
     # Empty or null is NOT a posture change: resolveLeaseGate tests
     # `!!env.INTERLACE_ROOT_PUBKEY`, so either reads as absent (ADR-0053 — no
     # authority still enforces, then fails closed at resolveCABundle).
+    #
+    # The actor's public key is not declared here: its binding's name is the
+    # declaration's (`[gateway.actor].pubkeyBinding`), and `cloister cluster
+    # generate` writes it as it writes these (ADR-0090 §8).
     ( name = "INTERLACE_ROOT_PUBKEY",
-      text = "",
-    ),
-    ( name = "INTERLACE_MASTER_PUBKEY",
       text = "",
     ),
     ( name = "INTERLACE_DISCLOSURE_HMAC_KEY",
@@ -287,8 +289,11 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:d91933a12431891049a6b80fd3a1b43bb7d08957958932ec01d7d7d77154d42e" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:92121fb2d6b1b28c8d02236bf7364931c8be8dffbea533e6a5aa695f7311739d" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
+    # Named by gateway.json's actor.pubkeyBinding (ADR-0090 §8).
+    # "cloister-router" declares no value of that name, so it is empty (§5).
+    ( name = "INTERLACE_MASTER_PUBKEY", text = "" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".
     ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "notme".

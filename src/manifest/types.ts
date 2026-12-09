@@ -448,7 +448,12 @@ export interface ServiceBindingProxySpec {
 }
 
 export interface HttpProxySpec {
-  urlBinding:  BindingName<"text">;
+  /**
+   * The URL var Cloudflare reaches the upstream through. A workerd config
+   * holds no URL (ADR-0090 §5), so `cloister cluster generate` refuses this
+   * route where it renders one; `serviceBindingProxy` reaches a peer there.
+   */
+  urlBinding:  BindingName<"text", "cloudflare">;
   stripPrefix: string;
 }
 

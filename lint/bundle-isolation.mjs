@@ -194,8 +194,10 @@ import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
-import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
+import { lockedGeneratedBackends } from "../cli/lib/cluster/emit-gateway.mjs";
+import { renderGateway } from "../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, inputBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
@@ -2299,12 +2301,13 @@ async function checkDirectory(directory, shared) {
   // The config the gateway's host runs: what `cloister cluster generate`
   // rendered for this directory, which `cluster:emit:check-drift` and
   // `recipes:check` hold to cluster.toml. When it is not there, the render
-  // says why, or that it was never run.
+  // `cloister cluster generate` runs says why, or that it was never run.
   const file = resolve(directory.root, GATEWAY_CONFIG_FILE);
   if (!existsSync(file)) {
     let refusal = null;
     try {
-      renderGatewayConfig(readFileSync(resolve(REPO, "config.capnp"), "utf8"), cluster);
+      const generatedBackends = await lockedGeneratedBackends(resolve(directory.root, "cluster.lock.toml"));
+      await renderGateway(cluster, generatedBackends, { template: resolve(REPO, "config.capnp"), warn: () => {} });
     } catch (e) {
       refusal = e.message;
     }

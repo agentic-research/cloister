@@ -122,9 +122,14 @@ rows `cloister-router` declares: `NOTME`, `MACHE_MCP` and `COMPANION`.
 `cluster.compose.yaml`, on workerd's command line, and under workerd a
 backend reaches its peer through that binding. `MACHE_MCP_URL` and
 `COMPANION_URL`, which the routes also name, are the URLs the Cloudflare
-deployment reaches them by; `gateway/config.capnp` binds them to empty
-text.
+deployment reaches them by. A workerd config holds no URL:
+`gateway/config.capnp` binds `COMPANION_URL`, which the gateway's code reads
+by name, to empty text, and does not bind `MACHE_MCP_URL`, which the
+declaration names for Cloudflare alone.
 
-`INTERLACE_MASTER_PUBKEY`, the master public key (notme's CA), is a text
-binding `gateway/config.capnp` binds to empty text too. A scaffold gives it a
-value once ADR-0090's third slice is built (§5).
+`INTERLACE_MASTER_PUBKEY`, the master public key (notme's CA), is the text
+`[gateway.actor].pubkeyBinding` names. `cloister cluster generate` writes it
+into `gateway/config.capnp` as a value of the gateway's configuration: taken
+from `cloister-router`'s environment when the bundle declares an env row of
+that name, and empty text when it declares none, as this recipe does
+(ADR-0090 §5, §8).

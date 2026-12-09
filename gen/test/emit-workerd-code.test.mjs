@@ -39,6 +39,9 @@ import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/l
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SCRIPT = join(REPO, "gen", "emit-workerd-code.mjs");
 const TEMPLATE = readFileSync(join(REPO, "config.capnp"), "utf8");
+// The declaration this checkout's gateway/ holds, which each run's directory
+// carries (`cluster`) and a config rendered for it embeds.
+const DECLARATION = JSON.parse(readFileSync(join(REPO, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8"));
 
 /** The variable melange replaces with the directory a step installs into. */
 const DESTDIR = "${{targets.destdir}}";
@@ -225,15 +228,15 @@ test("a value of the gateway's configuration is read from its host's environment
   const fingerprint = `sha256:${"ab".repeat(32)}`;
   // The parser freezes what it returns; the row is added to a copy, as a
   // cluster.toml that declares it would parse.
-  const declaration = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
-  assert.equal(declaration.gateway.actor.fingerprint, "", "cluster.toml declares the actor's fingerprint, so the bridge would not read the environment");
-  const host = declaration.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
+  const parsed = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
+  assert.equal(parsed.gateway.actor.fingerprint, "", "cluster.toml declares the actor's fingerprint, so the bridge would not read the environment");
+  const host = parsed.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
   host.kind.external.env.push({ name, value: fingerprint, connection: "", path: "", secret: "", secretKey: "" });
   // workerd's environment is the run's alone, so a variable it is not given is unset.
   const { [name]: _, ...ambient } = process.env;
   const runs = [
-    ["declared, and set by the placement", renderGatewayConfig(TEMPLATE, declaration), { [name]: fingerprint }, 200],
-    ["declared, and not set: workerd binds null", renderGatewayConfig(TEMPLATE, declaration), {}, 404],
+    ["declared, and set by the placement", renderGatewayConfig(TEMPLATE, parsed, DECLARATION), { [name]: fingerprint }, 200],
+    ["declared, and not set: workerd binds null", renderGatewayConfig(TEMPLATE, parsed, DECLARATION), {}, 404],
     ["set, and not declared: this checkout's config binds the empty text", null, { [name]: fingerprint }, 404],
   ];
   for (const [i, [label, text, env, status]] of runs.entries()) {
@@ -258,8 +261,8 @@ test("the gateway stops at start on a config rendered from another template, nam
   mkdirSync(dir);
   const run = cluster(dir);
   const edited = `${TEMPLATE}# an edit after the image was built\n`;
-  const declaration = await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8"));
-  writeFileSync(run.config, renderGatewayConfig(edited, declaration));
+  const parsed = await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8"));
+  writeFileSync(run.config, renderGatewayConfig(edited, parsed, DECLARATION));
   const { code, output } = await runToExit([...imageArgs(root, run.config), ...run.flags]);
   assert.equal(code, 1, output);
   assert.ok(output.includes(`rendered from template ${templateDigest(edited)}`), output);
