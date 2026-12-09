@@ -14,18 +14,19 @@
 //
 // The host is the bundle that hosts the gateway's Worker (ADR-0089 §2): the
 // one whose own Worker is named GATEWAY_WORKER, the Worker config.capnp, the
-// template, runs the built code as. The parser holds it to what that needs
-// (`assertGatewayHost`), and the compose placement mounts the directory
-// (emit-compose.mjs). This module reads only cluster.toml: the template is the
-// workerd driver's (gateway-config.mjs), and the render refuses a template
-// whose built Worker has another name, so the two cannot drift apart.
+// template, runs the built code as. `runsGateway` (hosts.mjs) says which, for
+// the graph too: its config is the one the rails read. The parser holds it to
+// what that needs (`assertGatewayHost`), and the compose placement mounts the
+// directory (emit-compose.mjs). This module reads only cluster.toml: the
+// template is the workerd driver's (gateway-config.mjs), and the render
+// refuses a template whose built Worker has another name, so the two cannot
+// drift apart.
 
 import { checkableBundle, placementFor } from "./connections.mjs";
-import { argsOf, importPathOf, isHosted } from "./hosts.mjs";
+import { GATEWAY_WORKER, argsOf, importPathOf, runsGateway } from "./hosts.mjs";
 import { STATE_PATH, stateName } from "./state.mjs";
 
-/** The gateway's Worker's name in its host's config: the service config.capnp runs the built code as. */
-export const GATEWAY_WORKER = "cloister";
+export { GATEWAY_WORKER };
 
 /** The directory of a cluster directory that `cloister cluster generate` writes what the gateway reads into. */
 export const GATEWAY_DIRECTORY = "gateway";
@@ -66,7 +67,7 @@ const CITE = "ADR-0090 §4";
  * @returns {object | null}
  */
 export function gatewayHost(cluster) {
-  const hosts = (cluster?.bundles ?? []).filter((b) => !isHosted(b) && b.workerdServiceName === GATEWAY_WORKER);
+  const hosts = (cluster?.bundles ?? []).filter(runsGateway);
   if (hosts.length > 1) {
     throw new Error(
       `bundles ${hosts.map((b) => `"${b.name}"`).join(" and ")} each name their own Worker "${GATEWAY_WORKER}", the ` +

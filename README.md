@@ -348,11 +348,13 @@ runs: the gateway is such a bundle. A bundle of kind `workerd` is a Worker
 inside another bundle's workerd. It names that bundle in
 `[bundles.workerd] host`, has no placement row, and runs wherever its host is
 placed. A connection between two bundles of one host is a service binding
-inside that workerd. To a Worker the host runs for another bundle it reads
-`capability`, in an image built from this declaration whose host starts
-workerd with `serve [--experimental] <config-file>` and nothing else. To the
-host's own Worker it reads `none`, because the host's ports serve that
-Worker
+inside that workerd. To a Worker the gateway's host runs for another bundle
+it reads `capability`: the binding is in the config `cloister cluster
+generate` renders for that host, which every placement of it serves, and
+which the host starts workerd on with nothing that opens another way in. To
+the host's own Worker it reads `none`, because the host's ports serve that
+Worker. Inside any other host it reads `none` as well: nothing renders that
+host's config, so nothing holds the binding
 ([ADR-0089](docs/adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4).
 
 A port can be a unix socket instead of a number: `socket = "/run/app/app.sock"`

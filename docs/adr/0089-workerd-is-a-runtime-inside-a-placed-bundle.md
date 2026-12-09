@@ -13,6 +13,7 @@ relates_to:
   - 0080-the-host-runs-the-platform-every-bundle-is-a-guest.md
   - 0081-cloister-is-a-core-drivers-and-features.md
   - 0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md
+  - 0090-the-gateway-runs-what-its-cluster-directory-declares.md
 ---
 
 # ADR-0089: workerd is a runtime inside a placed bundle, not a placement
@@ -281,6 +282,11 @@ things the first bullet leaves out.
   workerd from a config cloister does not write stays outside all of this:
   `notme-identity` is one, names no Worker, and is read as any other
   process.
+  *Since [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+  §8 it is a statement about the config the cluster directory renders for
+  the gateway's host, which every placement of that host gives it. An edge
+  inside any other host is `none` (§4, "only a rendered config holds an
+  edge", below).*
 
 **Amended 2026-12-08, when a Worker's connection out of its host was
 built.** A Worker inside a host may now declare a connection out of it
@@ -376,6 +382,51 @@ The rail reads the repository's own `cluster.toml` and `config.capnp`. A
 recipe runs the gateway image built from the repository's declaration, so it
 is not held to that config. That is the open item this section names above:
 an image does not say which declaration it was built from (ADR-0075 §14).
+*Since ADR-0090 §8 the rail reads the config each cluster directory renders,
+each recipe's included, and a recipe's gateway runs the one its directory
+renders.*
+
+**Amended 2026-12-09: only a rendered config holds an edge.** ADR-0090 took
+what a cluster declares out of the gateway's image. `cloister cluster
+generate` renders the workerd config of one host, the gateway's
+(`gateway/config.capnp`, ADR-0090 §2). The parser refuses a placement of that
+host that does not give it the file (§4), and the rails read the file each
+cluster directory renders (§8). Two things follow for the graph.
+
+- *An edge inside the gateway's host is read for the config it runs.* The
+  2026-12-05 amendment's "an image built from this declaration" retires,
+  because the image carries code and nothing a cluster declares (ADR-0090
+  §1). `insideHostHold` and `leavingHostHold` name the config `cloister
+  cluster generate` renders for the host.
+- *Nothing renders any other host's config, so no rail reads it.* Both
+  functions read which host is the gateway's from the declaration, through
+  one predicate, `runsGateway` (`cli/lib/cluster/hosts.mjs`): the host whose
+  own Worker is named `cloister`, the Worker the template runs the built code
+  as. `gatewayHost` reads it too, and refuses two. In any other host:
+  - an edge inside it is `none`. No config cloister writes carries its
+    binding, and nothing reads what names the target in the config the host
+    serves. Inv 19 (c) refused such an edge in this repository's clusters
+    already. The graph now says the same of every cluster;
+  - an edge out of it is `none` when its process runs another declared
+    Worker. The first two of the three things above are held by Inv 16,
+    Inv 1 and Inv 17, which read the gateway's host's config alone. When the
+    declaring Worker is the only one in the process, the edge keeps the
+    strength its placement gives it, as any process's does.
+
+  The parser refuses a `minStrength` above `none` on either, through the
+  same two functions. Each reads the command line first. `leavingHostHold`
+  reads the other Workers' tiers next, then whether the config is rendered,
+  and the reason names the first that fails.
+
+The gateway's host is placed on compose only until another placement gives
+it its config (ADR-0090 §4). So `capability` inside a host is read today in
+a compose cluster, and nowhere else.
+
+No committed `cluster.toml` changes meaning. In each, the gateway's host is
+the only bundle that names a Worker. A second host whose config
+`cloister cluster generate` renders stays open (ADR-0090, "Not decided
+here"). It would need a directory of its own, and `runsGateway` would give
+way to the set of hosts that have one.
 
 ### 5. An input's host is written the same way
 
@@ -509,7 +560,9 @@ Not decided here:
   workerd image. The rails read the config each cluster directory renders
   for the gateway's host
   ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
-  §8).
+  §8), and the graph reads an edge inside any other host, or out of one
+  that runs another Worker, as `none` (§4, "only a rendered config holds an
+  edge").
 
 ## Alternatives considered
 
@@ -542,6 +595,7 @@ Not decided here:
 | §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that. Each lowers a Worker's edge out of its host as the host's own (`dialerOf`), and a test holds each to what it writes for the host's |
 | Rails: a Worker in a config joined to a bundle by host and name | built: `lint:bundle-isolation` holds the host link by the parser's rule, joins by host and name, and refuses a config whose Workers two hosts claim. Inv 18 holds each bundle of the config's host that names a Worker to a Worker service the config declares |
 | §4 strength of an edge inside a host, and its rail | built, as §4's amendment says: `insideHostHold` reads the strength from the declaration, for the graph and for the parser's `minStrength` check, and `lint:bundle-isolation` Inv 19 holds the config to it. No committed cluster has such an edge. Inv 19 holds the gateway's one socket to its declared port on the shipped tree, and, since 2026-12-09, each listener the gateway declares to a socket its config serves |
+| §4 only a rendered config holds an edge | built, as §4's second amendment of 2026-12-09 says: `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, a host that `runsGateway` does not name as `none`, for the graph and for the parser's `minStrength` check. `cli/test/cluster/hosts.test.mjs` and `cli/test/cluster/graph.test.mjs` hold both readings, and the gateway's host reads `capability` in compose only |
 | §4 a cluster-tier Worker inside a host has no way out but its bindings | built: the emitter writes the no-network Worker into every config, and Inv 1 holds a cluster-tier Worker to it and to setting no compatibility flag ([ADR-0013](0013-slice-grant-enforcement.md), 2026-12-06 amendment). `cli/test/cluster/gateway-config.test.mjs` takes one declaration of a host and a cluster-tier Worker inside it: the rail accepts it, its config is written (by the render, since [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)), and the pinned workerd runs it. The host's binding reaches the Worker, and the Worker's `fetch()` and `connect()` reach nothing. Its compatibility date is read by the flags workerd turns on at it, and admitted when each has been read (the same ADR's second amendment of that date). That amendment found that a binding to a hosted Worker reaches every method of its entrypoint, which no declaration narrows |
 | §4 strength of an edge between two hosts, with a hosted Worker at one end | built, as §4's amendment of 2026-12-08 says: the edge is its hosts', and `leavingHostHold` makes it `none` where the host's process is not shown to carry it for the declaring Worker alone, for the graph and for the parser's `minStrength` check. The same reading holds the host's own edges. A connection from outside still targets the host |
 | Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | built. `cli/test/cluster/gateway-config.test.mjs` writes a host's config and its compose file from one declaration and requires what the graph says of both edges to be in them. `cli/test/cluster/graph.test.mjs` requires, on every rendered compose file, that a host runs the command it declares followed by one address per connection, where the graph says that edge is carried |
@@ -561,9 +615,10 @@ What the built parts do not reach yet:
   built). A Worker in another bundle's workerd is reported as not read, and
   an edge inside that workerd is refused (Inv 19), because nothing would
   hold what the graph says of it.
-- Nothing ties the image a host runs to the declaration its config was
-  written from (§4's amendment). An edge inside a host is read for an image
-  built from this declaration.
+- An edge inside a host is read for the config its cluster directory
+  renders for it, and only the gateway's host has one (§4, "only a rendered
+  config holds an edge"). An edge inside any other host is `none`, and so is
+  one out of it that its process dials beside another Worker.
 - Nothing builds the code of a Worker a host runs for another bundle. The
   build writes the modules wrangler bundles into one list, the host's own
   Worker's, which the template marks

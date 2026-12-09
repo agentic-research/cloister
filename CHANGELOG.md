@@ -8,6 +8,24 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Only a rendered config holds an edge (ADR-0089 §4, amended)
+
+- `cloister cluster graph` reads an edge inside the gateway's host for the
+  config `cloister cluster generate` renders for it, which every placement
+  of the host serves. The reason it prints named "an image built from this
+  declaration" before.
+- Nothing renders any other host's config, so nothing holds what it names.
+  An edge inside such a host is `none`, and so is an edge out of one whose
+  process runs another declared Worker: the rails that hold the binding and
+  the other Workers' reach (Inv 16, Inv 1, Inv 17) read the gateway's host's
+  config alone. The graph read the first `capability`, and the second at
+  the strength its placement gives. The parser refuses a `minStrength`
+  above `none` on either. No committed cluster declares one.
+- `runsGateway` (`cli/lib/cluster/hosts.mjs`) is the one reading of which
+  host is the gateway's, for the graph, the parser and `gatewayHost`.
+  `checkableBundle` carries the Worker a bundle names, so both shapes a
+  bundle is read in answer the same.
+
 ### 2026-12 — The rails read what the gateway runs (ADR-0090 §8)
 
 - `lint:bundle-isolation` runs every invariant over this repository's root

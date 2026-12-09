@@ -457,8 +457,9 @@ export const COMMANDS = [
       "declared caller), and the mechanism in a sentence. A strength is what the emitter " +
       "for that placement writes today, never what is intended: an edge nothing enforces " +
       "is shown as none, with the reason. An edge between two bundles of one host is a " +
-      "service binding inside that workerd: it is read from the declaration, for an image " +
-      "built from it (ADR-0089 §4). An edge below its minStrength is marked. " +
+      "service binding inside that workerd: it is read from the declaration, for the config " +
+      "`cluster generate` renders for the gateway's host, and is none inside any other host, " +
+      "whose config nothing renders (ADR-0089 §4). An edge below its minStrength is marked. " +
       "Strength is reachability, not the isolation boundary under it: two compose " +
       "containers and two microVMs can both be capability, though the containers share " +
       "the host kernel (ADR-0070 §3, amendment of 2026-11-20). Each edge's role comes " +

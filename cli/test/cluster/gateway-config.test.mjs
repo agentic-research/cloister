@@ -634,7 +634,7 @@ test("the graph's edges of a host are what generate writes: a binding inside it,
     assert.deepEqual(bindings[bound], { name: "TOOL", service: { name: "tool", props: { empty: null } } });
     // What holds it: that binding is the one place the config names the
     // Worker, beside the service that is it, and no socket serves it.
-    assert.match(inside.why, /^the workerd config written for "edge" from this declaration names "tool"'s Worker only where a connection declared to it is bound, and no socket serves it /);
+    assert.match(inside.why, /^the workerd config `cloister cluster generate` renders for "edge" from this declaration, which every placement of "edge" gives it to serve, names "tool"'s Worker only where a connection declared to it is bound, and no socket serves it /);
     assert.deepEqual(pathsOf(emitted, "tool").sort(), [`services[${at(GATEWAY_WORKER)}].worker.bindings[${bound}].service.name`, `services[${at("tool")}].name`].sort());
     assert.deepEqual(emitted.sockets.map((s) => s.service.name), [GATEWAY_WORKER]);
     // No placement carries it: it has no address in the config for one to
