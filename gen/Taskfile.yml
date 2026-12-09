@@ -81,16 +81,6 @@ tasks:
       - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-go
       - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-jsonschema
 
-  llo:wasm:
-    desc: "Fetch LLO's wasm32 modules the Worker imports (leyline_sign.wasm) as DIGEST-PINNED release assets into rs/target/llo-wasm/ (cloister-dbe9c3). Replaces building LLO's crates for wasm32 in cloister: the digest lives in schema-bridge.lock.json beside the generator pins, at the SAME release version, so lint:upstream-pins and llo:bump cover it. Verified on every run; a warm cache needs no network."
-    cmds:
-      - node gen/fetch-schema-bridge.mjs --wasm leyline_sign.wasm
-    sources:
-      - schema-bridge.lock.json
-      - gen/fetch-schema-bridge.mjs
-    generates:
-      - rs/target/llo-wasm/leyline_sign.wasm
-
   cluster:zod:
     desc: "Regenerate src/generated/cluster.zod.ts via schema-bridge. Run after cluster.capnp schema edits; `cluster:zod:check-drift` (in `task lint`) fails if you forget."
     deps: [schema-bridge:build]

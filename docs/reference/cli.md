@@ -23,6 +23,7 @@ Global options may appear before or after a command. Cloister stops reading them
 | [`cloister run`](#cloister-run) | Run a harness confined to the repos you name |
 | [`cloister dev bootstrap`](#cloister-dev-bootstrap) | Prepare a checkout for local development |
 | [`cloister dev serve`](#cloister-dev-serve) | Run Cloister locally on port 8787 |
+| [`cloister dev wasm`](#cloister-dev-wasm) | Provide the wasm modules the local Worker imports |
 | [`cloister dev test`](#cloister-dev-test) | Run every repository Node test discovered by convention |
 | [`cloister init`](#cloister-init) | Scaffold a cluster recipe |
 | [`cloister add`](#cloister-add) | Add and resolve a tool input |
@@ -108,6 +109,18 @@ cloister dev serve [--dir <checkout>]
 ```
 
 Loads .env.local without a shell, checks for conflicting configuration sources, and runs the local Worker directly. Run `cloister dev bootstrap` first.
+
+| Flag | | |
+|---|---|---|
+| `--dir <checkout>` |  | Cloister checkout (default: the current directory) |
+
+## cloister dev wasm
+
+```
+cloister dev wasm [--dir <checkout>]
+```
+
+Fetches LLO's leyline_sign.wasm, checked against the digest schema-bridge.lock.json pins, and builds cloister_cas.wasm for wasm32 with cargo, which rebuilds only what changed. Run it before a tool that bundles the Worker (wrangler, vitest's Workers pool); `cloister dev serve` runs it itself.
 
 | Flag | | |
 |---|---|---|

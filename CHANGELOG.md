@@ -8,6 +8,25 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — One function provides the Worker's wasm modules, to the CLI and the Taskfile
+
+- The Worker imports two wasm modules no checkout tracks. `cloister dev serve`
+  provided them through `ensureWorkerArtifacts`, and the Taskfile provided
+  them again from two tasks of its own, `llo:wasm` and `rs:cas:wasm`, which a
+  test held to the CLI's list by the files they said they made.
+  `cloister dev wasm` runs only that function, and `worker:wasm`, which every
+  task that bundles the Worker runs, runs `cloister dev wasm`. `llo:wasm`
+  and `rs:cas:wasm` are gone: `task test` runs `worker:wasm`, and `rs:test`
+  runs only the Rust test suites.
+- It fetches `leyline_sign.wasm` and checks it against the digest
+  `schema-bridge.lock.json` pins, and cargo builds `cloister_cas.wasm`, so a
+  run with nothing to do takes under a second.
+- `lint/test/worker-wasm.test.mjs` holds `worker:wasm` to
+  `cloister dev wasm`, each task that bundles the Worker to running it, and
+  every other task to making none of the modules.
+  `cli/test/dev/cli-dev.test.mjs` holds `dev wasm` to the function, whose own
+  test holds what it provides to the modules `src/` imports.
+
 ### 2026-12 — A port's listen address is given by its placement
 
 - A bundle's `args` name the address of one of its ports, and each placement
