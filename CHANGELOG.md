@@ -8,6 +8,20 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — What no process can be given is refused where it is declared
+
+- A process takes each argument and environment variable as a C string,
+  which a NUL ends, and a variable as NAME=VALUE. Only the microVM launch plan
+  refused a NUL, an `=` in a name and an env row with no name. Compose wrote
+  them into the compose file, so the engine refused the container or started
+  the process with another variable, and Kubernetes and Knative left them to
+  the API server or the container runtime. The parser refuses each now, by
+  bundle and field and never by value, so every placement refuses it alike:
+  a NUL in `entryPoint`, an argument, or an env row's name, value or path; an
+  env row with no name; and an `=` in a name, the rule `EnvVar.name` already
+  stated in `manifest/cluster.capnp`. A name declared twice was refused there
+  already. The launch plan's own copies of these checks are gone.
+
 ### 2026-12 — A replacement that is a value is passed as a function
 
 - `String.prototype.replace` and `replaceAll` read `$$`, `$&`, `` $` ``,

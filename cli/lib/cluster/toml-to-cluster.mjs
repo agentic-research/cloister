@@ -193,7 +193,8 @@ export async function parseTomlToCluster(tomlString) {
   //    4c-1b. Env bindings and run mode (ADR-0074 §7): an env row's name is
   //        declared once on its bundle, it takes its value from exactly one
   //        place, and a connection binding names a connection the bundle
-  //        declares.
+  //        declares. What a placement gives the process (entryPoint, args,
+  //        each row's name, value and path) is what a process can be given.
   assertEnvBindings(validated.bundles, validated.connections ?? []);
   //    4c-1b-i. A Worker reads a variable only through a binding its config
   //        takes from the environment, and the one config cloister renders

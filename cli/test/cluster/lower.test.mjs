@@ -403,6 +403,12 @@ test("every value reaches the container as declared: kubelet expands none of it,
   }
 });
 
+test("a NUL in a connection's path is refused where it is declared: the path is part of the value", async () => {
+  const toml = HAND.replace('path = "/v1"', 'path = "/v1\\u0000x"');
+  assert.notEqual(toml, HAND);
+  await assert.rejects(parseTomlToCluster(toml), /bundle "orders" env "PAYMENTS_URL" path holds a NUL character, which no placement can give/);
+});
+
 test("the same bundle lowers to a Knative Service: dialled on 80, listening on its own port", async () => {
   await inDir(KNATIVE, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
