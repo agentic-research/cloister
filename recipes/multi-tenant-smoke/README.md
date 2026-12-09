@@ -57,13 +57,29 @@ serves its own routes (this is the substrate-as-shell pattern; ADR-0030
 ## Scaffolding
 
 ```sh
-task init -- --recipe multi-tenant-smoke --out my-cluster
+cloister init --recipe multi-tenant-smoke --out my-cluster
 cd my-cluster
 # Edit `cluster.toml` to swap the placeholder tenant images for real
 # tenant workerds. Then:
-task cluster:emit          # writes gateway/gateway.json and cluster.compose.yaml from cluster.toml
-task cluster:up            # boots the multi-bundle compose stack
+cloister cluster generate   # rewrites gateway/gateway.json and cluster.compose.yaml from cluster.toml
+task up                     # runs cluster.compose.yaml (cloister cluster up --dir .)
 ```
+
+A scaffold's gateway does not start yet. The image's config defines the
+external services cloister's own declaration connects to (see "Operator
+surface"), and workerd refuses the `--external-addr` that
+`cluster.compose.yaml` gives `cloister-router` for each tenant:
+`Config did not define any external service named "cloister.T_ALICE" to
+match the override provided on the command line.` It starts once ADR-0090's
+second slice is built: the image then carries code, and the gateway reads
+the scaffold's `gateway/` directory (§1, §2, §4).
+
+The tenants' image is a placeholder. `alice-tenant` and `bob-tenant` name
+the gateway image, which carries no tenant code: each runs a copy of the
+gateway, on port 8787, and nothing listens on the socket its `http` port
+declares. With the second slice they stop at start, since the image then
+serves only the config a placement gives, and a placement gives one to the
+gateway's host alone (§1, §4).
 
 ## Related: `perTenant = true` (cloister-cedcf3 Phase 1)
 

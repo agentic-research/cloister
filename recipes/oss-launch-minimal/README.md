@@ -65,8 +65,12 @@ identity), see [`rosary-dev`](../rosary-dev/README.md).
 
 ```sh
 cd <out>
-task dev:bootstrap   # one-time — generates DEV_VAULT_KEK + .env.local
-task dev             # wrangler dev on :8787 (override via --port at init time)
-# or the bundle topology:
-task cluster:up      # compose against cluster.compose.yaml
+task up                  # runs cluster.compose.yaml (cloister cluster up --dir .)
+task down                # stops it; the volumes stay
+task down -- --destroy   # stops it and removes the volumes
 ```
+
+The gateway is published on `127.0.0.1:8787`, or on the port given to
+`cloister init --port`. After editing `cluster.toml`, run
+`cloister cluster generate`: `task up` refuses a `cluster.compose.yaml` that
+`cluster.toml` no longer renders.

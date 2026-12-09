@@ -8,6 +8,30 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — A recipe's README names what a scaffold runs
+
+- `lint:doc-invocations` reads each file `cloister init` copies into a
+  scaffold (every recipe's README) where it ends up, in a cluster directory:
+  a `task …` line names a task of the scaffold's Taskfile
+  (`recipes/_shared/Taskfile.yml`), and a `cloister …` line names no command
+  that works on a Cloister checkout. It used to check them against the
+  repository's tasks too, so every recipe's README passed while telling a
+  scaffold to run `task dev:bootstrap`, `task dev` and `task cluster:up`,
+  which a scaffold does not have.
+- `cloister dev bootstrap`, `dev serve` and `dev test` declare that they work
+  on a checkout (`worksIn: "checkout"`, `cli/surface.mjs`) and refuse a
+  directory whose `package.json` does not name the package the CLI's own
+  checkout names. In a scaffold, `dev bootstrap` wrote an `.env.local`
+  nothing there reads, and reported the identity surfaces on.
+- The READMEs say what a scaffold runs: `task up` and `task down`, the port
+  the gateway is published on, and `cloister cluster generate` after an edit.
+  agent-cluster and rosary-dev say that a scaffold's gateway reads no
+  fingerprint until ADR-0090's second and third slices, so their identity
+  routes 404 in one; agent-cluster says how its gateway reaches its peers.
+  multi-tenant-smoke says its scaffold's gateway does not start yet: the
+  image's config defines no external service for either tenant, and workerd
+  refuses the `--external-addr` for each.
+
 ### 2026-12 — The host port an edge port is published on is declared with its placement (ADR-0069 §2, amendment 2026-12-09)
 
 - A `compose` or `microvm` placement's `[[bundles.placements.ports]]` row may

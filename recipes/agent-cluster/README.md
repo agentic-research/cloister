@@ -25,23 +25,22 @@ This recipe declares `wellKnownInterlace`, `wellKnownIdentityBridge`, and
 returns 404 until it resolves** — including `POST /oauth/token`.
 
 The fingerprint is `sha256:<hex>` over the cluster's master public key, so it
-is derived rather than invented. Two ways to supply it:
+is derived rather than invented. A deployment whose master key is fixed sets
+it as `[gateway.actor].fingerprint` in `cluster.toml`, which
+`cloister cluster generate` writes into `gateway/gateway.json`. When the
+declaration leaves it empty, the gateway reads its `INTERLACE_ACTOR_FP`
+binding instead. The declared value wins when both are present: an
+environment variable must not be able to repoint a committed identity.
 
-```sh
-cloister dev bootstrap    # derives it into INTERLACE_ACTOR_FP in .env.local
-```
+A scaffold's gateway reads neither yet, so in a scaffold these routes 404.
+It runs cloister's own declaration, which the image was built with (see
+"Operator surface"), and the image's config binds `INTERLACE_ACTOR_FP` to
+empty text. The gateway reads the scaffold's `gateway/` directory once
+ADR-0090's second slice is built (§2, §4), and takes `INTERLACE_ACTOR_FP`
+from an env row of that name on `cloister-router` once its third is (§5).
 
-or set `[gateway.actor].fingerprint` in `cluster.toml` for a deployment whose
-master key is already fixed. The manifest value wins when both are present — an
-environment variable must not be able to repoint a committed identity. A
-scaffold's gateway does not read its `gateway/gateway.json` yet (see
-"Operator surface"), so a fingerprint set in its `cluster.toml` reaches it
-only once it does (ADR-0090 slice 2).
-
-Neither set is a legitimate state: it means "this cluster publishes no
-identity", and the routes 404 by design. What is NOT legitimate is declaring
-the routes and leaving no way to answer them, which is what this recipe did
-before `gate-integrity.test.mjs` started checking.
+A cluster with neither set is in a legitimate state: it publishes no
+identity, and the routes 404 by design.
 
 ## What's included
 
@@ -102,19 +101,26 @@ For full ART development (adds LLO lsp tools on top of this), see
 
 ```sh
 cd <out>
-task dev:bootstrap   # one-time — generates DEV_VAULT_KEK + .env.local
-# Then either:
-task dev             # wrangler dev on :8787 (override via --port at init time)
-task cluster:up      # full bundle topology via compose
+task up                  # runs cluster.compose.yaml (cloister cluster up --dir .)
+task down                # stops it; the volumes stay
+task down -- --destroy   # stops it and removes the volumes
 ```
 
-## Required environment
+The gateway is published on `127.0.0.1:8787`, or on the port given to
+`cloister init --port`. After editing `cluster.toml`, run
+`cloister cluster generate`: `task up` refuses a `cluster.compose.yaml` that
+`cluster.toml` no longer renders.
 
-The `agent-cluster` recipe references several env / service bindings that
-must be set when running outside `task cluster:up`:
+## What the gateway is given
 
-- `INTERLACE_MASTER_PUBKEY` — Ed25519 master public key bytes (notme's CA).
-- `MACHE_MCP_URL` (or `MACHE_MCP` service binding) — mache upstream.
-- `COMPANION_URL` — `http://127.0.0.1:9091` typically; cloister-companion's
-  HTTP listener.
-- `NOTME` — service binding to notme-identity.
+The gateway's connections to notme-identity, mache and companion are the env
+rows `cloister-router` declares: `NOTME`, `MACHE_MCP` and `COMPANION`.
+`cloister cluster generate` writes the address of each into
+`cluster.compose.yaml`, on workerd's command line, and under workerd a
+backend reaches its peer through that binding. `MACHE_MCP_URL` and
+`COMPANION_URL`, which the routes also name, are the URLs the Cloudflare
+deployment reaches them by; the image's config binds them to empty text.
+
+`INTERLACE_MASTER_PUBKEY`, the master public key (notme's CA), is a text
+binding the image's config binds to empty text too. A scaffold gives it a
+value once ADR-0090's third slice is built (§5).
