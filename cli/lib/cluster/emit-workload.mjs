@@ -45,7 +45,7 @@
 
 import { yamlStreamText } from "../yaml-text.mjs";
 import { kubeletLiteral } from "./kubelet-values.mjs";
-import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, placementFor, portsFor, secretIn, serviceHost, startOf } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, placementFor, portsFor, secretIn, serviceHost, serviceNameProblem, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
@@ -64,6 +64,22 @@ export const LOWERED_KINDS = Object.freeze(["kubernetes", "knative"]);
 
 /** The port a URL scheme implies, so it is left out of the address. */
 const IMPLIED = Object.freeze({ http: 80 });
+
+/**
+ * Throws by name when a Service named after bundle `name` is one Kubernetes
+ * refuses to create (`serviceNameProblem`). `what` says how the bundle comes
+ * to be a Service's name.
+ */
+function assertServiceName(name, what) {
+  const problem = serviceNameProblem(name);
+  if (problem) {
+    throw new Error(
+      `bundle "${name}" ${what}, and Kubernetes creates a Service only under a DNS-1035 label (a-z, 0-9 and ` +
+        `hyphen, starting with a letter; ValidateServiceName in Kubernetes 1.37), but "${name}" ${problem}. ` +
+        `Rename the bundle`,
+    );
+  }
+}
 
 /**
  * Where connection `c` is reached in `env`, from a bundle placed
@@ -329,6 +345,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const name = bundle.name;
   const byName = new Map(bundles.map((b) => [b.name, b]));
   const ports = portsFor(byName.get(name), env).filter(isExposed);
+  if (ports.length) assertServiceName(name, "exposes a port, so it is lowered with a Service named after it, which a peer dials");
   const job = external.runs === "job";
   const { rows, literal, bound, secrets, inside, flags } = podEnv(bundle, { byName, connections, env, kind: "kubernetes", declared });
   const resources = resourcesOf(bundle);
@@ -402,6 +419,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
   if (external.runs === "job") {
     throw new Error(`${where} runs = "job", and a Knative Service runs to serve requests. Place it kind = "kubernetes": it is lowered to a Job there`);
   }
+  assertServiceName(name, "is lowered to a Knative Service named after it, which Knative serves at a Kubernetes Service of that name, where a peer dials it");
   const byName = new Map(bundles.map((b) => [b.name, b]));
   const ports = portsFor(byName.get(name), env).filter(isExposed);
   if (ports.length !== 1) {

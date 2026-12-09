@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — What cloister writes for Kubernetes is named as Kubernetes names it
+
+- `cluster lower` refuses a bundle whose name does not start with a letter
+  when it writes a Service of that name: a bundle on kubernetes that exposes
+  a port, and every bundle on knative, which Knative serves at a Kubernetes
+  Service of its name. Kubernetes creates a Service only under a DNS-1035
+  label (`ValidateServiceName`, Kubernetes 1.37). A cluster with the
+  `RelaxedServiceNameValidation` gate on takes more, and a Service cloister
+  writes is held to the rule every cluster takes. A job that exposes no port
+  has no Service, and its name may still start with a digit.
+- A port's name is held to the rule Kubernetes holds a container port's name
+  to (`IsValidPortName`): at most 15 characters, with a letter, and no two
+  hyphens in a row, beside the characters and ends the parser held already.
+  The lowering writes it as the container port's name, so a longer name was
+  lowered to a pod the cluster refused.
+- `cluster k8s` refuses a kubernetes bundle's Service port that states a
+  protocol other than TCP. A declared port is a TCP number, and each
+  NetworkPolicy the command writes admits TCP to it, so the cluster dropped
+  what reached a UDP or SCTP port.
+
 ### 2026-12 — Node's range is stated once, and every install is held to it
 
 - `engines.node` in `package.json` is `^22.20.0 || ^24.12.0 || >=25.0.0`,
