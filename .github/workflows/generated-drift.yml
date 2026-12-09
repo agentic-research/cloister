@@ -102,11 +102,12 @@ jobs:
         # workflow alongside.
         #
         # `task manifest` depends on `task tool-schemas` so calling
-        # manifest runs both. `task cluster:toml` does the forward leg
-        # (TOML → cluster.ts), per ADR-0025.
+        # manifest runs both. `task cluster:ts` does the forward leg
+        # (TOML → cluster.ts), per ADR-0025; `cloister cluster generate`
+        # (`task cluster:toml`) writes nothing under src/ (ADR-0087).
         run: |
           task manifest
-          task cluster:toml
+          task cluster:ts
 
       - name: Assert no drift in src/generated/
         # Forward-leg drift gate. Reverse leg + cluster.toml canonical
@@ -117,7 +118,7 @@ jobs:
           if ! git diff --exit-code src/generated/; then
             echo "::error::src/generated/ has drift; regenerate locally + commit:" >&2
             echo "::error::  task manifest" >&2
-            echo "::error::  task cluster:toml" >&2
+            echo "::error::  task cluster:ts" >&2
             echo "::error::  git add src/generated/ && git commit" >&2
             exit 1
           fi
@@ -183,8 +184,8 @@ jobs:
         # follows automatically. Per cloister-8e40ad.
         run: |
           if ! task cluster:toml:roundtrip; then
-            echo "::error::cluster.toml diverges from canonical form; regenerate locally + commit:" >&2
-            echo "::error::  task cluster:toml:export -- --write cluster.toml" >&2
-            echo "::error::  git add cluster.toml && git commit" >&2
+            echo "::error::cluster.toml, cloister.capnp or cluster.compose.yaml is not what cluster.toml renders; regenerate locally + commit:" >&2
+            echo "::error::  task cluster:toml" >&2
+            echo "::error::  git add cluster.toml cloister.capnp cluster.compose.yaml && git commit" >&2
             exit 1
           fi

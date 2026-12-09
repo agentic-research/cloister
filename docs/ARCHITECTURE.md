@@ -215,8 +215,9 @@ graph TB
     LOCK["cluster.lock.toml<br/>content digests"]
     MATCH["capability matchmaker<br/>provides / requires (ADR-0027)<br/>unsatisfied or ambiguous fails the build"]
     GEN["cloister cluster generate<br/>(task cluster:toml)"]
+    GENTS["gen/cluster-ts.mjs<br/>(task cluster:ts)"]
 
-    CTS["src/generated/cluster.ts"]
+    CTS["src/generated/cluster.ts<br/>read by this repository's rails and tests"]
     CAPNP["cloister.capnp<br/>routes + backends (ADR-0031)"]
     COMPOSE["cluster.compose.yaml"]
     MTS["src/generated/manifest.ts"]
@@ -225,9 +226,10 @@ graph TB
 
     INPUTS --> TOML
     TOML --> GEN
+    TOML --> GENTS
     LOCK --> GEN
     GEN --> MATCH
-    GEN --> CTS
+    GENTS --> CTS
     GEN --> CAPNP
     GEN --> COMPOSE
     CAPNP -->|"task manifest (capnp compile)"| MTS
@@ -236,8 +238,12 @@ graph TB
 ```
 
 - **`cluster.toml` is the only file edited by hand.** `cloister.capnp`,
-  `cluster.compose.yaml` and `src/generated/*` are committed and generated;
-  `cluster:emit:check-drift` fails `task lint` when one does not match.
+  `cluster.compose.yaml` and `src/generated/*` are committed and generated.
+  `cloister cluster generate` writes what any cluster directory runs from, and
+  a script in `gen/` writes a file only this repository reads (ADR-0087).
+  `cluster:emit:check-drift` and `cluster:ts:check-drift` fail `task lint`
+  when one does not match `cluster.toml`, and `recipes:check` does the same
+  for each recipe's files.
 - **The schema is `manifest/cluster.capnp`.** It is projected to a strict zod
   schema, Go types, and the published JSON Schema for `cluster.toml`. The
   parser refuses a key the schema does not define.
@@ -995,7 +1001,7 @@ runs against the real tree: an invariant with no rail is a comment.
   (§§9.4.b, 13.2, 13.4, 13.6, 15, 16), and the review reports under
   [security/adversarial-cycles/](security/adversarial-cycles/)
 - Add a new MCP tool family: add an `[inputs.<name>]` row to `cluster.toml`
-  and run `task cluster:toml`. No TypeScript edits in `src/index.ts`
+  and run `task cluster:toml cluster:ts`. No TypeScript edits in `src/index.ts`
 - Add a new route or backend *kind*: a schema field, its TypeScript mirror,
   and a branch in `src/manifest/runtime.ts`, after an ADR
 - Describe a system you already run: `cloister inspect --terraform plan.json

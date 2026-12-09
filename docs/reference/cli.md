@@ -28,7 +28,7 @@ Global options may appear before or after a command. Cloister stops reading them
 | [`cloister add`](#cloister-add) | Add and resolve a tool input |
 | [`cloister skills list`](#cloister-skills-list) | Show which skills are pinned, unpinned, undeclared, or CHANGED |
 | [`cloister skills pin`](#cloister-skills-pin) | Emit [[gateway.skills]] declarations with current digests |
-| [`cloister cluster generate`](#cloister-cluster-generate) | Generate every committed projection from cluster.toml |
+| [`cloister cluster generate`](#cloister-cluster-generate) | Generate what a cluster directory runs from, from its cluster.toml |
 | [`cloister cluster resolve`](#cloister-cluster-resolve) | Resolve declared inputs into cluster.lock.toml |
 | [`cloister cluster up`](#cloister-cluster-up) | Bring a declared cluster up (compose, or microVMs with --env) |
 | [`cloister cluster down`](#cloister-cluster-down) | Tear a cluster down, preserving volumes |
@@ -204,7 +204,7 @@ See also: [`docs/adr/0061-skills-declared-and-verified.md`](../adr/0061-skills-d
 cloister cluster generate [--dir <path>] [--check]
 ```
 
-Reads cluster.toml once, validates it, then produces canonical cluster.toml, src/generated/cluster.ts, cloister.capnp and cluster.compose.yaml. If validation or rendering fails, the existing generated files are left alone.
+Reads cluster.toml once, validates it, then produces canonical cluster.toml, cloister.capnp and cluster.compose.yaml, reading the pins of the cluster.lock.toml beside it. If validation or rendering fails, the existing generated files are left alone.
 
 | Flag | | |
 |---|---|---|

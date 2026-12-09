@@ -46,7 +46,7 @@ async function loadCluster() {
   const clusterTsPath = process.env.CLUSTER_TS ?? resolve(REPO, "src/generated/cluster.ts");
   if (!existsSync(clusterTsPath)) {
     throw new Error(
-      `cluster source not found at ${clusterTsPath} — run \`task cluster:toml\` ` +
+      `cluster source not found at ${clusterTsPath} — run \`task cluster:ts\` ` +
         `(or set CLUSTER_TS to point at a generated cluster.ts)`,
     );
   }

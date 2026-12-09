@@ -34,7 +34,6 @@ import { ClusterSchema } from "../../../src/generated/cluster.zod.ts";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../..");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
-const TOML_TO_CLUSTER = resolve(REPO_ROOT, "cli/lib/cluster/toml-to-cluster.mjs");
 const CLUSTER_TO_TOML = resolve(REPO_ROOT, "cli/lib/cluster/cluster-to-toml.mjs");
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
@@ -728,16 +727,9 @@ workerdServiceName = ""
 
 `;
 
-function runChain(workDir, tomlPath, tsPath) {
-  // Forward: parse cluster.toml → render cluster.ts.
-  const fwd = spawnSync(process.execPath, ["--import", TSX_LOADER, TOML_TO_CLUSTER], {
-    cwd: workDir,
-    env: { ...process.env, CLUSTER_TOML: tomlPath, CLUSTER_OUTPUT: tsPath },
-    encoding: "utf8",
-  });
-  if (fwd.status !== 0) {
-    throw new Error(`toml-to-cluster failed: exit=${fwd.status}\nstderr:\n${fwd.stderr}\nstdout:\n${fwd.stdout}`);
-  }
+async function runChain(workDir, tomlPath, tsPath) {
+  // Forward: parse cluster.toml → render cluster.ts, as gen/cluster-ts.mjs does.
+  writeFileSync(tsPath, renderClusterTs(await parseTomlToCluster(readFileSync(tomlPath, "utf8"))));
   // Reverse: render cluster.ts → canonical cluster.toml (overwriting input).
   const rev = spawnSync(process.execPath, ["--import", TSX_LOADER, CLUSTER_TO_TOML, "--write", tomlPath], {
     cwd: workDir,
@@ -749,7 +741,7 @@ function runChain(workDir, tomlPath, tsPath) {
   }
 }
 
-test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edited TOML in one pass", () => {
+test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edited TOML in one pass", async () => {
   const tmp = mkdtempSync(resolve(tmpdir(), "fe891f-"));
   const tomlPath = resolve(tmp, "cluster.toml");
   const tsPath = resolve(tmp, "cluster.ts");
@@ -758,7 +750,7 @@ test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edi
     writeFileSync(tomlPath, NON_CANONICAL_TOML);
 
     // A single forward/reverse pass models the CLI generation transaction.
-    runChain(tmp, tomlPath, tsPath);
+    await runChain(tmp, tomlPath, tsPath);
 
     const afterChain = readFileSync(tomlPath, "utf8");
 
@@ -794,7 +786,7 @@ test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edi
     );
 
     // 3. Second chain pass is a no-op (canonical is the fixed point).
-    runChain(tmp, tomlPath, tsPath);
+    await runChain(tmp, tomlPath, tsPath);
     const afterSecondChain = readFileSync(tomlPath, "utf8");
     assert.equal(
       afterSecondChain,
@@ -2061,39 +2053,21 @@ test("gateway.actor.fingerprint: empty opts out, malformed is rejected", async (
 // all. assertDeclaredInputKeys runs before normalization and reads its
 // declared key list from the generated InputSpec schema.
 
-test("an unknown [inputs.*] key fails instead of being silently erased", (t) => {
-  const dir = mkdtempSync(resolve(tmpdir(), "input-key-guard-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const toml = resolve(dir, "cluster.toml");
-  writeFileSync(
-    toml,
-    // lint-allow-rawparse: deliberately constructs MALFORMED toml by appending an
-    // undeclared key. A parser would reject it — being rejected is the test.
-    readFileSync(resolve(REPO_ROOT, "cluster.toml"), "utf8") +
-      `\n[inputs.probe]\nref = "x"\nurlBindingg = "TYPO"\n`,
+test("an unknown [inputs.*] key fails instead of being silently erased", async () => {
+  // lint-allow-rawparse: deliberately constructs MALFORMED toml by appending an
+  // undeclared key. A parser would reject it — being rejected is the test.
+  const malformed = readFileSync(resolve(REPO_ROOT, "cluster.toml"), "utf8") +
+    `\n[inputs.probe]\nref = "x"\nurlBindingg = "TYPO"\n`;
+  await assert.rejects(
+    parseTomlToCluster(malformed),
+    /unknown field "urlBindingg"/,
+    "an undeclared input key must fail the build",
   );
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, TOML_TO_CLUSTER], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    env: { ...process.env, CLUSTER_TOML: toml, CLUSTER_OUTPUT: resolve(dir, "cluster.ts") },
-  });
-  assert.notEqual(r.status, 0, "an undeclared input key must fail the build");
-  assert.match(`${r.stderr}${r.stdout}`, /unknown field "urlBindingg"/);
 });
 
-test("the shipped cluster.toml passes the input-key guard", (t) => {
+test("the shipped cluster.toml passes the input-key guard", async () => {
   // Non-vacuous: proves the guard's declared-key list actually matches the
   // tree, rather than rejecting everything.
-  const dir = mkdtempSync(resolve(tmpdir(), "input-key-ok-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, TOML_TO_CLUSTER], {
-    cwd: REPO_ROOT,
-    encoding: "utf8",
-    env: {
-      ...process.env,
-      CLUSTER_TOML: resolve(REPO_ROOT, "cluster.toml"),
-      CLUSTER_OUTPUT: resolve(dir, "cluster.ts"),
-    },
-  });
-  assert.equal(r.status, 0, `shipped cluster.toml must pass:\n${r.stderr}`);
+  const cluster = await parseTomlToCluster(readFileSync(resolve(REPO_ROOT, "cluster.toml"), "utf8"));
+  assert.ok(cluster.inputs.length > 0, "the shipped cluster.toml declares inputs, so the guard read some");
 });

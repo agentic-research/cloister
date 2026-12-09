@@ -167,6 +167,8 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | one workerd (`lint/test/image-workerd.test.mjs`) | `pnpm-lock.yaml` resolves one version of workerd, and the image is built with it: `melange.yaml` writes no version, and the test runs the recipe's step and compares what it installs with the binary the tests run. `workerd`, `wrangler` and the vitest pool are named exactly in `package.json` and move together | ADR-0001, amended 2026-12-06 |
 | one Task (`lint/test/task-pin.test.mjs`) | The gate runs on a Task that runs every task it is asked for. The root Taskfile's `version` is the first release whose JSON task listing leaves a task's up-to-date record alone (3.55.0). Task refuses a Taskfile newer than itself, and an included Taskfile that states another version, so an older Task runs nothing. CI and the install image install one exact release, no older. The test tries both refusals and the listing on the Task that is running | `cloister-ca2582` |
 | `cluster:emit:check-drift` | `cluster.compose.yaml` matches the emitter — it is generated, committed, and `lint:tenant-docs` READS it | `cloister-cb735c` |
+| `cluster:ts:check-drift` | `src/generated/cluster.ts`, which the rails read, is what `cluster.toml` renders. `gen/cluster-ts.mjs` writes it: it is this repository's own, so `cloister cluster generate` does not write it into a cluster directory | ADR-0087 |
+| `recipes:check` | each recipe ships what its `cluster.toml` renders (canonical `cluster.toml`, `cloister.capnp`, `cluster.compose.yaml`), written by the function `cloister cluster generate` uses, from the recipe's files alone. A recipe is a directory with a `cluster.toml`; `task recipes:generate` writes the rest | ADR-0087 |
 | `lint:binding-parity` | a binding read in `src/` is declared on BOTH deployment paths (or carries a declared asymmetry) | `cloister-9aeb3f` |
 | `cluster:jsonschema:check-drift` + `cluster:toml:schema:check` | `schema/cluster.toml.schema.json` (the published cluster.toml schema) matches LLO schema-bridge's output for `cluster.capnp`, reshaped for TOML; the parser refuses any key it does not define | [`docs/reference/cluster-toml-schema.md`](docs/reference/cluster-toml-schema.md) |
 | `lint:structured-parse` | a format with a parser is parsed, not hand-matched (`.capnp` + prose exempt) | `cloister-2fb46a` |
@@ -227,8 +229,9 @@ run `task init -- --recipe multi-tenant-smoke`, and the CLI answered
 
 The reconciliation is a property, not a comment:
 `lint/test/gate-integrity.test.mjs` asserts every recipe with a README is
-instantiable by the CLI. Missing a compose file? `task recipes:compose --
-<name>`.
+instantiable by the CLI. Missing a compose file? `task recipes:generate --
+<name>` writes every file a recipe's `cluster.toml` renders, and
+`recipes:check` fails `task lint` when one does not match it.
 
 ## Where code goes
 

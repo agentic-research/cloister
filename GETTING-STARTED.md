@@ -464,15 +464,19 @@ Add a bundle, change a connection, tweak storage paths? Edit
 [`cluster.toml`](cluster.toml) at the repo root, then run:
 
 ```sh
-task cluster:toml                          # parse + render cluster.ts + re-canonicalize cluster.toml
+task cluster:toml cluster:ts               # the cluster's generated files, then this repository's cluster.ts
 ```
 
-That single verb does the full operator workflow: parses your edit,
-validates it against `ClusterSchema`, regenerates
-`src/generated/cluster.ts`, then rewrites `cluster.toml` in canonical
-form (alphabetical key order within tables, integer
-normalization like `httpPort = 9_999`, bundle-group placement). Commit
-both files.
+`task cluster:toml` is `cloister cluster generate --dir .`, the command an
+operator runs in their own cluster directory. It parses your edit, validates
+it against `ClusterSchema`, rewrites `cluster.toml` in canonical form
+(alphabetical key order within tables, integer normalization like
+`httpPort = 9_999`, bundle-group placement), and regenerates `cloister.capnp`
+and `cluster.compose.yaml`. `task cluster:ts` then regenerates
+`src/generated/cluster.ts`, which this repository's rails and tests read
+([ADR-0087](docs/adr/0087-a-page-that-restates-a-declaration-is-rendered-from-it.md)).
+`task lint` fails while either is stale, and names the task that regenerates
+it. Commit what they change.
 
 Two ancillary tasks for non-routine cases:
 

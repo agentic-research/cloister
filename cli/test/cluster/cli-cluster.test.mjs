@@ -41,13 +41,12 @@ function generationDir(t) {
 function generatedBodies(root) {
   return Object.fromEntries([
     "cluster.toml",
-    "src/generated/cluster.ts",
     "cloister.capnp",
     "cluster.compose.yaml",
   ].map((file) => [file, readFileSync(join(root, file), "utf8")]));
 }
 
-test("generate makes every projection from cluster.toml and is byte-idempotent", async (t) => {
+test("generate makes what a cluster directory runs from, from cluster.toml, and is byte-idempotent", async (t) => {
   const root = generationDir(t);
   const logs = [];
 
@@ -57,9 +56,11 @@ test("generate makes every projection from cluster.toml and is byte-idempotent",
   );
   const first = generatedBodies(root);
   assert.ok(first["cluster.toml"].length > 0, "canonical cluster.toml must be retained");
-  assert.match(first["src/generated/cluster.ts"], /export const cluster/);
   assert.match(first["cloister.capnp"], /^@0x[0-9a-f]+;/m);
   assert.match(first["cluster.compose.yaml"], /^services:/m);
+  // src/generated/cluster.ts is this repository's own file, written by
+  // gen/cluster-ts.mjs (ADR-0087), and nothing a cluster runs reads it.
+  assert.equal(existsSync(join(root, "src")), false, "generate writes nothing a cluster directory does not run from");
 
   assert.equal(
     await main(["generate", "--dir", root], { log: (line) => logs.push(line), errLog: () => {} }),

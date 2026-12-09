@@ -8,6 +8,28 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Each recipe ships what its cluster.toml renders, and `cluster generate` writes only what a cluster directory runs from (ADR-0087, amended 2026-12-09)
+
+- `task recipes:check`, in `task lint`, fails while a recipe's
+  `cluster.toml`, `cloister.capnp` or `cluster.compose.yaml` is not what its
+  `cluster.toml` renders. `gen/recipes.mjs` writes them with the function
+  `cloister cluster generate` uses, from the recipe's own files, so a setting
+  of the machine that renders them (`CLOISTER_DO_BIND`) does not reach what a
+  recipe ships. `task recipes:generate` replaces `task recipes:compose`, which
+  rendered a recipe's compose file with this repository's
+  `cluster.lock.toml`. A recipe is a directory with a `cluster.toml`, and the
+  task writes the rest. Each recipe's `cluster.toml` is now in canonical key
+  order; its other files already matched.
+- `cloister cluster generate` no longer writes `src/generated/cluster.ts`,
+  which nothing a cluster runs reads. `gen/cluster-ts.mjs` writes this
+  repository's (`task cluster:ts`), and `task cluster:ts:check-drift`, in
+  `task lint`, holds it to `cluster.toml`. `task cluster:toml` stays an alias
+  for the command, so after editing this repository's `cluster.toml`, run
+  `task cluster:toml cluster:ts`.
+- The script entries of `emit-compose.mjs` and `toml-to-cluster.mjs` are
+  removed. The first, which only `recipes:compose` ran, read a lockfile it
+  could not parse as one with no pins.
+
 ### 2026-12 — `inspect --locked` holds a plan's workloads to the digests their bundles are pinned by (ADR-0083 §5, amended 2026-12-09)
 
 - `cloister inspect --env <name> --locked` holds each workload a plan
