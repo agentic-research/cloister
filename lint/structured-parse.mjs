@@ -26,10 +26,12 @@
 // parse correctly.
 //
 // NOT flagged:
-//   - `.capnp` — no JS parser without a `capnp eval` toolchain dependency, so
-//     pattern-matching is the honest option. Where it is used, the shape
-//     assumption must be STATED and a non-vacuity floor must guard the
-//     under-match direction (see bindingsInConfigCapnp).
+//   - `.capnp` — JS has no parser for it. `capnp eval` parses it
+//     (lint/lib/workerd-config.mjs), and every rail that reads a workerd
+//     config evaluates it. Its text is matched only where no capnp compiler
+//     runs: the render reads the marker comments in config.capnp, the
+//     template, because the image is built with none, and states the shape
+//     it assumes (cli/lib/cluster/workerd-bindings.mjs).
 //   - `.md`, `.ts`, `.mjs`, logs, and prose — regex is the right tool for
 //     unstructured text. `lint-spec-citation` scans markdown with regex and
 //     is correct to.
@@ -92,8 +94,8 @@ function walk(dir, out = []) {
  *
  * Line-scoped deliberately: a file may legitimately parse one format and
  * pattern-match another (lint-binding-parity does exactly that — TOML through
- * a parser, capnp by pattern). Flagging the file would punish the correct
- * case, which is how a rule starts getting weakened.
+ * a parser, `env.X` in TypeScript by pattern). Flagging the file would punish
+ * the correct case, which is how a rule starts getting weakened.
  */
 export function findViolations(root = ROOT, dirs = ["lint", "gen", "dev", "src"]) {
   const out = [];
