@@ -225,30 +225,9 @@ test("buildLaunchPlan emits no environment key for a bundle that declares none",
   }
 });
 
-test("buildLaunchPlan refuses a malformed environment by bundle and name, never value", () => {
-  const secret = "s3cret-value";
-  const cases = [
-    ["empty name", [{ name: "", value: secret }], /empty or non-string name/, null],
-    ["non-string name", [{ name: 7, value: secret }], /empty or non-string name/, null],
-    ["name with =", [{ name: "A=B", value: secret }], /"A=B".*"="/, "A=B"],
-    ["NUL in name", [{ name: "A\u0000B", value: secret }], /NUL/, "A\\u0000B"],
-    ["NUL in value", [{ name: "GOOD", value: `${secret}\u0000x` }], /"GOOD".*NUL/, "GOOD"],
-    ["non-string value", [{ name: "GOOD", value: 5 }], /"GOOD".*string/, "GOOD"],
-    ["duplicate name", [{ name: "DUP", value: secret }, { name: "DUP", value: "b" }], /"DUP" twice/, "DUP"],
-  ];
-  for (const [label, env, pattern, nameText] of cases) {
-    assert.throws(
-      () => buildLaunchPlan(withEnv(env), lock, planOptions),
-      (err) => {
-        assert.match(err.message, /bundle "mache"/, label);
-        assert.match(err.message, pattern, label);
-        if (nameText) assert.ok(err.message.includes(nameText), label);
-        assert.ok(!err.message.includes(secret), `${label}: message leaked the value`);
-        return true;
-      },
-    );
-  }
-});
+// What no process can be given (a NUL, an "=" in a name, a row with no name,
+// a name declared twice) is refused where it is declared, for every placement,
+// this one included: cli/test/cluster/start.test.mjs.
 
 // A shape other than { name, value } rows used to be coerced to an empty list
 // by the TOML layer, so the plan carried no environment and nothing said so.

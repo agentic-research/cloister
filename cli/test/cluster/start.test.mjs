@@ -24,8 +24,8 @@ import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
-/** A cluster of one bundle, "tool", started as `start` declares it, and placed as `placement` says. */
-function toml({ entryPoint, args }, { mode = "process", placement = "" } = {}) {
+/** A cluster of one bundle, "tool", started as `start` declares it (its env rows too), and placed as `placement` says. */
+function toml({ entryPoint, args, env = [] }, { mode = "process", placement = "" } = {}) {
   return `
 [metadata]
 name = "start-fixture"
@@ -42,7 +42,7 @@ ${entryPoint === undefined ? "" : `entryPoint = ${JSON.stringify(entryPoint)}`}
 args = ${JSON.stringify(args)}
 executionMode = "${mode}"
 ${mode === "process" ? 'executionModeRationale = "a fixture (cloister-ca2582)"' : ""}
-
+${env.map((row) => `\n[[bundles.external.env]]\n${Object.entries(row).map(([key, value]) => `${key} = ${JSON.stringify(value)}`).join("\n")}\n`).join("")}
 [[bundles.ports]]
 name = "http"
 port = 8080
@@ -117,6 +117,40 @@ test("without an entryPoint the image's entrypoint runs, given the args in place
   }
   // A microVM is started at a path, never at a name the image resolves.
   await assert.rejects(PLACEMENTS.microvm(start), /requires an absolute external\.entryPoint/);
+});
+
+// A process takes each argument and variable as a C string, which a NUL ends,
+// and a variable as NAME=VALUE. What no process can be given is refused where
+// it is declared, so every placement refuses it alike, and the message names
+// the bundle and the field, never the value. Only the microVM plan used to
+// refuse these, and the others started the process with something else or
+// failed when the container was made.
+test("what no process can be given is refused where it is declared, for every placement, never by value", async () => {
+  const secret = "s3cret-value";
+  const start = (fields) => ({ entryPoint: "/usr/bin/tool", args: [], ...fields });
+  const cases = [
+    ["a NUL in entryPoint", start({ entryPoint: `/usr/bin/${secret}\u0000x` }), /^bundle "tool" entryPoint holds a NUL character, which no placement can give/],
+    ["a NUL in an argument", start({ args: ["serve", `${secret}\u0000x`] }), /^bundle "tool" args\[1\] holds a NUL character, which no placement can give/],
+    ["an env row with no name", start({ env: [{ value: secret }] }), /^bundle "tool" env row 0 has no name/],
+    ["an env name with =", start({ env: [{ name: "A=B", value: secret }] }), /^bundle "tool" env "A=B": a name cannot hold "="/],
+    ["a NUL in an env name", start({ env: [{ name: "A\u0000B", value: secret }] }), /^bundle "tool" env "A\\u0000B" name holds a NUL character/],
+    ["a NUL in an env value", start({ env: [{ name: "GREETING", value: `${secret}\u0000x` }] }), /^bundle "tool" env "GREETING" value holds a NUL character/],
+    ["an env name declared twice", start({ env: [{ name: "DUP", value: secret }, { name: "DUP", value: "b" }] }), /^bundle "tool" env "DUP" is declared more than once/],
+  ];
+  for (const [label, declared, pattern] of cases) {
+    for (const [name, lower] of Object.entries(PLACEMENTS)) {
+      await assert.rejects(lower(declared), (err) => {
+        assert.match(err.message, pattern, `${label}, ${name}`);
+        assert.ok(!err.message.includes(secret), `${label}, ${name}: the message holds the value`);
+        return true;
+      }, `${label}, ${name}`);
+    }
+  }
+  // Any other character is given as written: these lower on every placement.
+  const given = start({ args: ["two\nlines", "tab\there", "a=b", ""], env: [{ name: "LEVEL", value: "x=y\n\u0007" }] });
+  for (const [name, lower] of Object.entries(PLACEMENTS)) {
+    assert.deepEqual(await lower(given), startOf(given), name);
+  }
 });
 
 test("every compose service this repository ships starts its bundle as the bundle declares", async () => {

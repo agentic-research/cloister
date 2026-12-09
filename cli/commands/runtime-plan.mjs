@@ -319,7 +319,9 @@ export function planLimits(bundle) {
 /**
  * A bundle's declared environment as `{ name, value }` rows in declaration
  * order. Refusals name the bundle and the variable, never the value: values
- * are stored in the plan and are not secrets, but an error is logged.
+ * are stored in the plan and are not secrets, but an error is logged. The
+ * rows are a validated bundle's, so each name is declared once, and each name
+ * and value is one a process can be given (`assertEnvBindings`).
  *
  * A row bound to a connection is given that connection's address IN THE
  * GUEST (ADR-0074 §7): `<scheme>://127.0.0.1:<guestPort>`, plus the row's
@@ -337,7 +339,6 @@ export function planLimits(bundle) {
 export function lowerEnvironment(bundleName, env, dials = new Map()) {
   if (env === undefined || env === null) return [];
   const bundleText = JSON.stringify(bundleName);
-  const seen = new Set();
   return env.map((entry) => {
     const { name } = entry ?? {};
     let { value } = entry ?? {};
@@ -363,26 +364,6 @@ export function lowerEnvironment(bundleName, env, dials = new Map()) {
       }
       value = `${scheme}://127.0.0.1:${dial.guestPort}${typeof entry.path === "string" ? entry.path : ""}`;
     }
-    if (typeof name !== "string" || name === "") {
-      throw new Error(`bundle ${bundleText} declares an environment variable with an empty or non-string name`);
-    }
-    const nameText = JSON.stringify(name);
-    if (name.includes("=")) {
-      throw new Error(`bundle ${bundleText} environment variable ${nameText}: a name must not contain "="`);
-    }
-    if (name.includes("\u0000")) {
-      throw new Error(`bundle ${bundleText} environment variable ${nameText}: a name must not contain NUL`);
-    }
-    if (typeof value !== "string") {
-      throw new Error(`bundle ${bundleText} environment variable ${nameText}: the value must be a string`);
-    }
-    if (value.includes("\u0000")) {
-      throw new Error(`bundle ${bundleText} environment variable ${nameText}: the value must not contain NUL`);
-    }
-    if (seen.has(name)) {
-      throw new Error(`bundle ${bundleText} declares environment variable ${nameText} twice`);
-    }
-    seen.add(name);
     return { name, value };
   });
 }

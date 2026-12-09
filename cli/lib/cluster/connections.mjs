@@ -1480,7 +1480,11 @@ function assertPlacementSecrets(b) {
  * (ADR-0074 §7). An env row takes its value from exactly one place; a
  * connection binding names a connection this bundle declares; a job is not
  * something another bundle can reach. A placement's secrets rows each name a
- * row that reads a secret (`assertPlacementSecrets`).
+ * row that reads a secret (`assertPlacementSecrets`). Every string a
+ * placement gives the process is one a process can be given: its entryPoint,
+ * its args, and each row's name, value and path. A process takes each as a C
+ * string, which a NUL ends, and a variable as NAME=VALUE, whose name ends at
+ * its first "=". So the declaration refuses one, once, for every placement.
  *
  * @param {Array} bundles validated bundles (the zod shape)
  * @param {Array} connections normalized connections
@@ -1499,15 +1503,26 @@ export function assertEnvBindings(bundles, connections) {
         throw new Error(`bundle "${b.name}" runs = "job" but exposes port "${exposed.name}": a job runs to completion, so nothing can depend on reaching it`);
       }
     }
+    const nul = (what) => new Error(`${what} holds a NUL character, which no placement can give: a process takes each argument and variable as a C string, which a NUL ends`);
+    if (text(external?.entryPoint).includes("\u0000")) throw nul(`bundle "${b.name}" entryPoint`);
+    for (const [i, arg] of (external?.args ?? []).entries()) {
+      if (text(arg).includes("\u0000")) throw nul(`bundle "${b.name}" args[${i}]`);
+    }
     const names = new Set();
-    for (const row of envRowsOf(b)) {
-      const where = `bundle "${b.name}" env ${JSON.stringify(text(row?.name))}`;
+    for (const [i, row] of envRowsOf(b).entries()) {
+      const name = text(row?.name);
+      if (name === "") throw new Error(`bundle "${b.name}" env row ${i} has no name: write name = "..." on it`);
+      const where = `bundle "${b.name}" env ${JSON.stringify(name)}`;
+      if (name.includes("=")) throw new Error(`${where}: a name cannot hold "=", since a process takes a variable as NAME=VALUE`);
+      for (const field of ["name", "value", "path"]) {
+        if (text(row?.[field]).includes("\u0000")) throw nul(`${where} ${field}`);
+      }
       // A variable has one value. Two rows of one name would each be emitted,
       // and which one the bundle reads would be up to the placement.
-      if (names.has(text(row?.name))) {
+      if (names.has(name)) {
         throw new Error(`${where} is declared more than once: a variable has one value, so declare it once`);
       }
-      names.add(text(row?.name));
+      names.add(name);
       const set = [["value", row?.value], ["connection", row?.connection], ["secret", row?.secret]].filter(([, v]) => text(v) !== "").map(([k]) => k);
       // One source for the value. `secret` with `connection` is not two
       // sources: the value comes from the secret, and `connection` says what
