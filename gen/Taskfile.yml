@@ -2,7 +2,7 @@ version: "3.55"
 
 # Code generators and build steps, and the drift checks for what they write.
 # Included flat by the root Taskfile, so every task keeps its name
-# (`task manifest`) and runs from the repo root.
+# (`task tool-schemas`) and runs from the repo root.
 
 vars:
   NODE_TSX: node --import tsx
@@ -19,31 +19,10 @@ tasks:
     generates:
       - src/generated/tool-schemas.ts
 
-  manifest:
-    desc: Compile cloister.capnp → src/generated/manifest.ts (ADR-0004). Overlays zod-derived tool schemas (cloister-7ca96c).
-    deps: [tool-schemas]
-    run: once
-    cmds:
-      # `gen/build-manifest.mjs` dynamically `import()`s
-      # `src/generated/tool-schemas.ts` — a `.ts` file directly. Node 23+
-      # strips types natively (works locally), but the CI runner uses
-      # Cloister supports Node 22+, but generated TypeScript is still loaded
-      # through `tsx` so behavior does not depend on a particular Node minor's
-      # type-stripping support. If build-tool-schemas emits .mjs later, this
-      # loader can be removed deliberately.
-      - "{{.NODE_TSX}} gen/build-manifest.mjs"
-    sources:
-      - cloister.capnp
-      - manifest/cloister.capnp
-      - gen/build-manifest.mjs
-      # Build-time validation imports buildServiceRegistry from this
-      # pure module. Without listing it here, Task's checksum cache
-      # would skip `task manifest` after a validation-rule change
-      # (Copilot #8 on PR #36).
-      - src/manifest/vault-proxy-services.ts
-      - src/generated/tool-schemas.ts
-    generates:
-      - src/generated/manifest.ts
+  # The gateway's declaration is not compiled into it: `cloister cluster
+  # generate` writes gateway/gateway.json from cluster.toml, and the gateway
+  # reads it when it starts (ADR-0090). The `manifest` task that compiled the
+  # root's cloister.capnp into src/generated/manifest.ts retired with it.
 
   # NOTE: the legacy capnp→ts generator (`cluster:manifest` / build-cluster.mjs)
   # was retired in cloister-ab8f21. src/generated/cluster.ts is generated

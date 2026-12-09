@@ -7,7 +7,7 @@
 //   node gen/cluster-ts.mjs --check   fail if it is stale (the gate)
 //
 // `cloister cluster generate` writes what a cluster directory runs from:
-// canonical cluster.toml, cloister.capnp and cluster.compose.yaml. This file
+// canonical cluster.toml, gateway/gateway.json and cluster.compose.yaml. This file
 // is not one of them. Its readers are this repository's rails, tests and dev
 // launcher (lint:bundle-isolation reads it, for one), and nothing a cluster
 // runs reads it. The command wrote it into every directory it generated, a

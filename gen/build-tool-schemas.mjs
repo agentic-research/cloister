@@ -15,9 +15,10 @@
 //           ▼
 //   src/generated/tool-schemas.ts  (typed const: name → JSON Schema)
 //
-// `build-manifest.mjs` reads this generated module and merges the
-// schemas into the route table by tool name — so the manifest's
-// `inputSchemaJson` field becomes optional / advisory.
+// The gateway reads this generated module when it reads its declaration
+// (src/manifest/declaration.ts, ADR-0090): a tool that declares an empty
+// `inputSchemaJson` takes the schema registered here under its name, and one
+// that declares a schema must declare the same one.
 //
 // We use zod v4's built-in `z.toJSONSchema()` rather than the older
 // `zod-to-json-schema` package — that package is for zod v3 and emits

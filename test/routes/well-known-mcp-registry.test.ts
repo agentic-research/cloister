@@ -589,11 +589,11 @@ describe("registry _meta advertises derived capabilities", () => {
   });
 
   it("the SHIPPED manifest advertises credential-isolation", async () => {
-    // Against the real generated manifest, so this cannot pass vacuously
+    // Against the shipped declaration, so this cannot pass vacuously
     // against an invented gateway.
     // `manifest` IS the Gateway — there is no nested .gateway on the
-    // generated value, unlike cluster.ts where gateway is a field.
-    const { manifest } = await import("../../src/generated/manifest.js");
+    // declaration, unlike cluster.ts where gateway is a field.
+    const { shippedGateway: manifest } = await import("../helpers/shipped-gateway.js");
     expect(deriveCapabilities(manifest)).toContain(
       "cloister/credential-isolation/v1",
     );
@@ -670,7 +670,7 @@ describe("the _meta namespace is declared, not hardcoded", () => {
     // The point of the field: an external reader can learn the key from the
     // manifest instead of hardcoding it, which is what a cross-repo graph
     // generator was doing.
-    const { manifest } = await import("../../src/generated/manifest.js");
+    const { shippedGateway: manifest } = await import("../helpers/shipped-gateway.js");
     expect(manifest.metadata.metaNamespace).toBe("art.cloister/v1");
   });
 });

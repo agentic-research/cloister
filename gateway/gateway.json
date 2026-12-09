@@ -1,11 +1,4 @@
-/**
- * AUTO-GENERATED — do not edit. Regenerate with `task manifest`.
- * Source: cloister.capnp
- * Schema: manifest/cloister.capnp
- */
-import type { Gateway } from "../manifest/types.js";
-
-export const manifest: Gateway = {
+{
   "metadata": {
     "name": "cloister-art",
     "version": "0.1.0",
@@ -87,33 +80,27 @@ export const manifest: Gateway = {
                   "tools": [
                     {
                       "name": "bead_create",
-                      "description": "Create a new bead (work item) in the store for the given repo.",
-                      "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"priority\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4},\"labels\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"created_by\":{\"type\":\"string\"}},\"required\":[\"repo\",\"title\"],\"additionalProperties\":false}"
+                      "description": "Create a new bead (work item) in the store for the given repo."
                     },
                     {
                       "name": "bead_update",
-                      "description": "Update fields on an existing bead.",
-                      "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"},\"title\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"state\":{\"type\":\"string\",\"enum\":[\"open\",\"in_progress\",\"done\",\"blocked\"]},\"priority\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":4},\"labels\":{\"type\":\"array\",\"items\":{\"type\":\"string\"}},\"notes\":{\"type\":\"string\"}},\"required\":[\"repo\",\"id\"],\"additionalProperties\":false}"
+                      "description": "Update fields on an existing bead."
                     },
                     {
                       "name": "bead_search",
-                      "description": "Full-text search beads by title/description.",
-                      "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"query\":{\"type\":\"string\"}},\"required\":[\"repo\",\"query\"],\"additionalProperties\":false}"
+                      "description": "Full-text search beads by title/description."
                     },
                     {
                       "name": "bead_list",
-                      "description": "List beads, optionally filtered by state.",
-                      "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"state\":{\"type\":\"string\",\"enum\":[\"open\",\"in_progress\",\"done\",\"blocked\"]}},\"required\":[\"repo\"],\"additionalProperties\":false}"
+                      "description": "List beads, optionally filtered by state."
                     },
                     {
                       "name": "bead_close",
-                      "description": "Mark a bead as done.",
-                      "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"}},\"required\":[\"repo\",\"id\"],\"additionalProperties\":false}"
+                      "description": "Mark a bead as done."
                     },
                     {
                       "name": "bead_comment",
-                      "description": "Add a comment to a bead.",
-                      "inputSchemaJson": "{\"type\":\"object\",\"properties\":{\"repo\":{\"type\":\"string\"},\"id\":{\"type\":\"string\"},\"body\":{\"type\":\"string\"},\"author\":{\"type\":\"string\"}},\"required\":[\"repo\",\"id\",\"body\"],\"additionalProperties\":false}"
+                      "description": "Add a comment to a bead."
                     }
                   ]
                 }
@@ -125,10 +112,9 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "lsp_hover",
                     "lsp_defs",
@@ -141,14 +127,12 @@ export const manifest: Gateway = {
             },
             {
               "name": "lifecycle",
-              "handlesPrefix": "",
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "status",
                     "snapshot",
@@ -160,14 +144,12 @@ export const manifest: Gateway = {
             },
             {
               "name": "write",
-              "handlesPrefix": "",
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "propose"
                   ]
@@ -180,10 +162,9 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "sheaf_set_topology",
                     "sheaf_invalidate",
@@ -196,14 +177,12 @@ export const manifest: Gateway = {
             },
             {
               "name": "sql",
-              "handlesPrefix": "",
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "query"
                   ]
@@ -212,14 +191,12 @@ export const manifest: Gateway = {
             },
             {
               "name": "query",
-              "handlesPrefix": "",
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "list_children",
                     "read_content",
@@ -240,14 +217,12 @@ export const manifest: Gateway = {
             },
             {
               "name": "wire",
-              "handlesPrefix": "",
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "leyline_version"
                   ]
@@ -256,14 +231,12 @@ export const manifest: Gateway = {
             },
             {
               "name": "validate",
-              "handlesPrefix": "",
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "validate"
                   ]
@@ -276,10 +249,9 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "hdc_search",
                     "hdc_calibrate",
@@ -294,10 +266,9 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "LLO_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "LSP_MCP",
                   "requiresSession": true,
+                  "serviceBinding": "LSP_MCP",
                   "claims": [
                     "llo_execution_capabilities",
                     "llo_execution_status",
@@ -317,10 +288,10 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "MACHE_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "MACHE_MCP",
+                  "stripPrefix": "mache_",
                   "requiresSession": true,
+                  "serviceBinding": "MACHE_MCP",
                   "claims": [
                     "list_directory",
                     "read_file",
@@ -328,8 +299,7 @@ export const manifest: Gateway = {
                     "get_architecture",
                     "get_diagram",
                     "get_communities"
-                  ],
-                  "stripPrefix": "mache_"
+                  ]
                 }
               }
             },
@@ -339,10 +309,10 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "MACHE_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "MACHE_MCP",
+                  "stripPrefix": "mache_",
                   "requiresSession": true,
+                  "serviceBinding": "MACHE_MCP",
                   "claims": [
                     "find_callers",
                     "find_callees",
@@ -350,8 +320,7 @@ export const manifest: Gateway = {
                     "get_impact",
                     "search",
                     "resolve_ref"
-                  ],
-                  "stripPrefix": "mache_"
+                  ]
                 }
               }
             },
@@ -361,16 +330,15 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "MACHE_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "MACHE_MCP",
+                  "stripPrefix": "mache_",
                   "requiresSession": true,
+                  "serviceBinding": "MACHE_MCP",
                   "claims": [
                     "get_type_info",
                     "get_diagnostics",
                     "semantic_search"
-                  ],
-                  "stripPrefix": "mache_"
+                  ]
                 }
               }
             },
@@ -380,14 +348,13 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "MACHE_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "MACHE_MCP",
+                  "stripPrefix": "mache_",
                   "requiresSession": true,
+                  "serviceBinding": "MACHE_MCP",
                   "claims": [
                     "get_sheaf_status"
-                  ],
-                  "stripPrefix": "mache_"
+                  ]
                 }
               }
             },
@@ -397,14 +364,13 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "MACHE_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "MACHE_MCP",
+                  "stripPrefix": "mache_",
                   "requiresSession": true,
+                  "serviceBinding": "MACHE_MCP",
                   "claims": [
                     "find_smells"
-                  ],
-                  "stripPrefix": "mache_"
+                  ]
                 }
               }
             },
@@ -414,14 +380,13 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "MACHE_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "MACHE_MCP",
+                  "stripPrefix": "mache_",
                   "requiresSession": true,
+                  "serviceBinding": "MACHE_MCP",
                   "claims": [
                     "write_file"
-                  ],
-                  "stripPrefix": "mache_"
+                  ]
                 }
               }
             },
@@ -431,10 +396,9 @@ export const manifest: Gateway = {
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "ROSARY_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
-                  "serviceBinding": "ROSARY_BUNDLE",
                   "requiresSession": true,
+                  "serviceBinding": "ROSARY_BUNDLE",
                   "claims": [
                     "rsry_bead_create",
                     "rsry_bead_update",
@@ -483,11 +447,9 @@ export const manifest: Gateway = {
             },
             {
               "name": "canonical-hours",
-              "handlesPrefix": "",
               "kind": {
                 "mcpProxy": {
                   "urlBinding": "CANONICAL_HOURS_MCP_URL",
-                  "tools": [],
                   "dynamicTools": true,
                   "requiresSession": true,
                   "claims": [
@@ -505,11 +467,8 @@ export const manifest: Gateway = {
     }
   ],
   "actor": {
-    "fingerprint": "",
     "algorithm": "ed25519",
-    "pubkeyBinding": "INTERLACE_MASTER_PUBKEY",
-    "attestationRepo": "",
-    "tunnelEndpoint": ""
+    "pubkeyBinding": "INTERLACE_MASTER_PUBKEY"
   },
   "policy": {
     "maxCertLifetimeSeconds": 300,
@@ -520,7 +479,6 @@ export const manifest: Gateway = {
     {
       "name": "anthropic",
       "upstreamBaseUrl": "https://api.anthropic.com",
-      "defaultAllowedSubs": [],
       "rateLimitPerMinute": 120,
       "injection": {
         "headerNamed": {
@@ -531,11 +489,10 @@ export const manifest: Gateway = {
     {
       "name": "openai",
       "upstreamBaseUrl": "https://api.openai.com",
-      "defaultAllowedSubs": [],
       "rateLimitPerMinute": 120,
       "injection": {
         "authorizationBearer": null
       }
     }
   ]
-} as const;
+}

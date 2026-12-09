@@ -1,17 +1,22 @@
 #!/usr/bin/env node
 // lint/tenant-docs.mjs
 //
-// Drift gate for docs/tenants/ — asserts every tenant declared in
-// `cloister.capnp` and every sibling service in `cluster.compose.yaml`
+// Drift gate for docs/tenants/ — asserts every tenant cluster.toml's
+// [[routes]] declare and every sibling service in `cluster.compose.yaml`
 // has a corresponding markdown page under `docs/tenants/`. Companion to
 // lint-bundle-isolation.mjs (substrate class). Per cloister-c9df61.
+//
+// The routes are read from cluster.toml, through its parser: the routes the
+// root's cloister.capnp carried before ADR-0090 retired it. A backend
+// cluster.lock.toml generates (one per group an input's server.json
+// declares) is not read here, as it was not then.
 //
 // ── Rule (deterministic name-matching) ───────────────────────────────────
 //
 // The rule has two halves:
 //
-//   1. MCP tenants — every `Backend` in cloister.capnp's
-//      `routes[].mcp.backends` MUST resolve to a `docs/tenants/<doc>.md`
+//   1. MCP tenants — every backend cluster.toml's /mcp route declares
+//      (`[[routes.mcp.backends]]`) MUST resolve to a `docs/tenants/<doc>.md`
 //      file. The mapping from backend name to doc filename is:
 //
 //        backend `bead`              → `bead-mcp.md`
@@ -45,8 +50,7 @@
 //      to a tenant doc by the same name-mapping rules. A service that
 //      isn't on the exclude list and has no doc fails the lint.
 //      `rosary` is currently a SUBSTRATE exclude because it's not
-//      exposed through cloister yet (per the comment in
-//      `cloister.capnp` referencing cloister-824849 — blocked on
+//      exposed through cloister yet (cloister-824849, blocked on
 //      ADR-0005 / cloister-companion). When rosary ships as a tenant,
 //      remove it from the exclude list and add `rosary-mcp.md`.
 //
@@ -54,12 +58,12 @@
 //
 //   0 — every declared tenant has a doc page
 //   1 — drift found; missing-doc list on stderr
-//   2 — toolchain error (capnp eval failed, compose.yaml unreadable, …)
+//   2 — toolchain error (cluster.toml unreadable, compose.yaml unreadable, …)
 
-import { schemaRoot as deriveSchemaRoot } from "../gen/schema-root.mjs";
-import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
+
+import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
 const REPO = process.cwd();
 const TENANT_DIR = resolve(REPO, "docs/tenants");
@@ -111,22 +115,14 @@ const SUBSTRATE_COMPOSE_SERVICES = new Map([
   ["rosary",          "cluster-tier but not yet exposed through cloister — blocked on ADR-0005 / cloister-824849"],
 ]);
 
-// ── capnp eval — load cloister.capnp into JSON ───────────────────────────
+// ── cluster.toml — the routes it declares ───────────────────────────────
 
-function evalGateway() {
-  // Shared derivation (cloister-70df69): works in worktrees without env setup.
-  const root = deriveSchemaRoot({ schemaFile: resolve(REPO, "manifest/cloister.capnp"), cwd: REPO });
+async function declaredRoutes() {
+  const path = resolve(REPO, "cluster.toml");
   try {
-    const out = execFileSync(
-      "capnp",
-      ["eval", "-I", root, "--no-standard-import",
-       resolve(REPO, "cloister.capnp"), "gateway", "-o", "json"],
-      { encoding: "utf8" },
-    );
-    return JSON.parse(out);
+    return (await parseTomlToCluster(readFileSync(path, "utf8"))).routes ?? [];
   } catch (e) {
-    const err = e.stderr?.toString?.() ?? String(e);
-    throw new Error(`capnp eval cloister.capnp failed:\n${err}`);
+    throw new Error(`${path}: ${e.message}`);
   }
 }
 
@@ -176,7 +172,7 @@ function routeDocSlug(kindTag) {
 
 // ── Walk the manifest + compose ──────────────────────────────────────────
 
-function collectExpectedDocs(gateway, composeServices) {
+function collectExpectedDocs(routes, composeServices) {
   // Map of slug → [origin string] — origin lets us tell the user
   // *why* a doc is required when it's missing.
   const expected = new Map();
@@ -186,13 +182,13 @@ function collectExpectedDocs(gateway, composeServices) {
   };
 
   // (1) MCP tenants — backends inside `mcp` routes.
-  for (const route of gateway.routes ?? []) {
+  for (const route of routes) {
     const kindObj = route.kind ?? {};
     const kindTag = Object.keys(kindObj)[0];
     if (kindTag === "mcp") {
       for (const backend of kindObj.mcp.backends ?? []) {
         const slug = backendDocSlug(backend.name);
-        addExpected(slug, `cloister.capnp: mcp backend "${backend.name}"`);
+        addExpected(slug, `cluster.toml: mcp backend "${backend.name}"`);
       }
       continue;
     }
@@ -200,7 +196,7 @@ function collectExpectedDocs(gateway, composeServices) {
     if (SUBSTRATE_ROUTE_KINDS.has(kindTag)) continue;
     const slug = routeDocSlug(kindTag);
     if (slug) {
-      addExpected(slug, `cloister.capnp: route kind "${kindTag}"`);
+      addExpected(slug, `cluster.toml: route kind "${kindTag}"`);
       continue;
     }
     // Unknown kind — fail loudly so a new variant requires an explicit
@@ -227,7 +223,7 @@ function collectExpectedDocs(gateway, composeServices) {
 
 // ── Main ────────────────────────────────────────────────────────────────
 
-function main() {
+async function main() {
   if (!existsSync(TENANT_DIR)) {
     console.error(
       `lint-tenant-docs: docs/tenants/ does not exist at ${TENANT_DIR}`,
@@ -235,17 +231,17 @@ function main() {
     process.exit(1);
   }
 
-  let gateway;
+  let routes;
   let composeServices;
   try {
-    gateway = evalGateway();
+    routes = await declaredRoutes();
     composeServices = readComposeServices();
   } catch (e) {
     console.error(`lint-tenant-docs: toolchain error\n${e.message ?? e}`);
     process.exit(2);
   }
 
-  const expected = collectExpectedDocs(gateway, composeServices);
+  const expected = collectExpectedDocs(routes, composeServices);
   const missing = [];
   for (const [slug, origins] of expected) {
     const path = docFor(slug);
@@ -269,8 +265,8 @@ function main() {
   console.log(
     `lint-tenant-docs: ok — ${expected.size} tenant doc(s) accounted for ` +
     `(${composeServices.length} compose services, ` +
-    `${gateway.routes?.length ?? 0} routes).`,
+    `${routes.length} routes).`,
   );
 }
 
-main();
+await main();

@@ -339,8 +339,8 @@ and `insideHostHold`'s "about an image built from it" retires.
 
 | Part | State |
 |---|---|
-| §2 `gateway/gateway.json`, §3 the one function, §7 `cloister.capnp` retires | not built. Slice 1: both entries import the root's `gateway.json`, and the image's config is unchanged, so a scaffold still runs this repository's declaration |
-| §1 the image carries code, §2 `gateway/config.capnp`, §4 compose and the Kubernetes lowering, §6, §8 | not built. Slice 2, in one change, since the image and every placement that runs it move together |
+| §2 `gateway/gateway.json`, §3 the one function, §7 `cloister.capnp` retires | built (slice 1). `cloister cluster generate` writes `gateway/gateway.json` after `readGatewayDeclaration` (`src/manifest/declaration.ts`) reads it, and `--check` compares it. The gateway has one entry, `src/index.ts`, which the image and Cloudflare both build: it imports this repository's `gateway/gateway.json` and reads it while the module is evaluated. The image's config is unchanged, so a scaffold still runs this repository's declaration. `lint:recipes` reads each recipe's `gateway.json` through the same function. `lint:tenant-docs` reads the routes from `cluster.toml` through its parser, the routes `cloister.capnp` carried: `gateway.json` adds the lock's generated backends, which it did not check before |
+| §1 the image carries code, §2 `gateway/config.capnp`, §3's second entry and the `CLOISTER_GATEWAY` binding, `cluster up` refusing a stale `gateway/`, §4 compose and the Kubernetes lowering, §6, §8 | not built. Slice 2, in one change, since the image and every placement that runs it move together |
 | §5 configuration values | not built. Slice 3 |
 | §4 microVM | not built. It waits on the gateway running as a guest |
 | The notes in ADR-0004, ADR-0017, ADR-0031 and ADR-0089 | written with this ADR |

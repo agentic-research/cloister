@@ -86,11 +86,11 @@ To tell cloister how to partition your tools, add **one** block under
 ```
 
 **Each group becomes exactly one cloister backend.** Two groups → two
-backend declarations in the generated manifest.
+backend declarations in the gateway's declaration (`gateway/gateway.json`).
 
 | Group field | Required? | Becomes | Meaning |
 |---|---|---|---|
-| `name` | **yes** (non-empty, unique in this file) | backend identifier | What operators see in `cloister.capnp`, logs, disclosure output. Keep it short and descriptive. |
+| `name` | **yes** (non-empty, unique in this file) | backend identifier | What operators see in `gateway/gateway.json`, logs, disclosure output. Keep it short and descriptive. |
 | `upstreamNames` | **yes** (non-empty list) | the backend's `claims` | The **explicit, closed** list of upstream tool names this backend owns. |
 | `advertisedPrefix` | no (default `""`) | `handlesPrefix` | Prefix cloister uses to route + advertise. Empty = bare-name advertisement. |
 
@@ -179,9 +179,9 @@ your server.json  ──cloister add──▶  [inputs.<name>] in cluster.toml
                                              ▼
                                      cluster.lock.toml  (pinned sha256 + generated_backends)
                                              │
-                                        task manifest
+                                        task cluster:toml
                                              ▼
-                              backends in src/generated/manifest.ts + cloister.capnp
+                              backends on /mcp in gateway/gateway.json
 ```
 
 ### Add it
@@ -200,8 +200,10 @@ cloister add file:///abs/path/to/server.json --name rosary
 `cloister add` appends an `[inputs.rosary]` block to `cluster.toml`,
 resolves it (fetches the `server.json`, hashes it, parses
 `_meta.art.cloister/v1`), and writes the pin + derived backends into
-`cluster.lock.toml`. Then run `task manifest` to regenerate the typed
-manifest.
+`cluster.lock.toml`. Then run `task cluster:toml` (`cloister cluster
+generate`) to write them into the gateway's declaration,
+`gateway/gateway.json`
+([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 ### The `[inputs.<name>]` block it produces
 

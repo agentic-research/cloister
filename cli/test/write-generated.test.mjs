@@ -3,7 +3,9 @@
 // Properties of the atomic generated-file write (cli/lib/atomic-write.mjs).
 //
 // The bug it fixes was a FLAKE: two test files spawning `task manifest` in
-// parallel raced on src/generated/tool-schemas.ts, and the failure surfaced as
+// parallel (both retired with src/generated/manifest.ts, ADR-0090; every
+// generator still writes through this function) raced on
+// src/generated/tool-schemas.ts, and the failure surfaced as
 // "tool-schemas.ts must export `toolSchemas` as an object" — indistinguishable
 // from a real codegen defect. Each file passed 10/10 alone.
 //

@@ -3,32 +3,35 @@
 // Tool schemas registry — single source of truth for every MCP tool's
 // input shape. Per cloister-7ca96c.
 //
-// `gen/build-tool-schemas.mjs` reads this module's exports at
-// build time, emits JSON Schema for each tool via zod-to-json-schema,
-// and merges the result into `src/generated/manifest.ts` so the wire
-// surface to MCP clients (tools/list) stays compatible.
+// `gen/build-tool-schemas.mjs` reads this module's exports at build time
+// and writes each tool's JSON Schema (zod v4's `z.toJSONSchema()`) to
+// `src/generated/tool-schemas.ts`. The gateway reads that module when it
+// reads its declaration (src/manifest/declaration.ts, ADR-0090) and gives
+// each declared tool its schema, so the wire surface to MCP clients
+// (tools/list) stays compatible.
 //
 // To add a new tool's schema:
 //   1. Add a zod schema export in the appropriate group module
 //      (beads.ts), or create a new group.
 //   2. Add it to that module's `schemas` map under its tool name.
 //   3. Add it to the merged `schemas` map below.
-//   4. The cloister.capnp tool entry NO LONGER needs `inputSchemaJson`
-//      — it's deprecated; the build step injects from here.
-//   5. `task lint:tool-schemas` enforces parity.
+//   4. Declare the tool in cluster.toml with `inputSchemaJson` empty: the
+//      gateway fills it from here when it starts, and refuses a declared
+//      schema that differs from this one.
+//   5. test/manifest/tool-schemas.test.ts enforces parity.
 //
 // Group ownership note (cloister-05334b, P1 of LLO arc): the root
-// `cloister.capnp` no longer asserts the `lsp_*` or `leyline-lifecycle`
+// cluster.toml does not declare the `lsp_*` or `leyline-lifecycle`
 // (status / enrich / reparse) catalogs — they're generated from
 // `cluster.lock.toml` `[[generated_backends]]` rows produced by
-// cli/lib/cluster/resolve-inputs.mjs. The manifest emitter overlays them into
-// the /mcp McpRouteSpec.backends list at `task manifest` time.
+// cli/lib/cluster/resolve-inputs.mjs, and `cloister cluster generate` adds
+// them to the /mcp route's backends in gateway/gateway.json.
 //
 // The `lifecycle` schemas (reparse / enrich / status) STAY exported
-// here because `recipes/rosary-dev/cloister.capnp` still uses the
-// hand-declared shell shape with `inputSchemaJson = ""` — the build-time
-// injector reads from this registry and would fail recipe builds if the
-// schemas vanished. Recipe migration to lockfile-driven backends is
+// here because `recipes/rosary-dev/cluster.toml` still declares them by
+// hand with `inputSchemaJson = ""` — the gateway fills them from this
+// registry when it reads the recipe's declaration, and would refuse it if
+// the schemas vanished (`lint:recipes` reads every recipe's). Recipe migration to lockfile-driven backends is
 // Phase 3 (per the bead description); until then, the schemas live on
 // here as "recipes-only", documented in TOOL_SCHEMAS_RECIPES_ONLY below
 // so the orphan-detection test in test/manifest/tool-schemas.test.ts
@@ -52,7 +55,7 @@ export const schemas = {
  * Tool schemas that exist in this registry but are NOT present in the
  * root manifest's static catalog (their runtime backend is dynamic via
  * the lockfile-driven emitter, or they're consumed only by per-recipe
- * cloister.capnp files like rosary-dev). The orphan-detection test in
+ * declarations like rosary-dev's). The orphan-detection test in
  * `test/manifest/tool-schemas.test.ts` exempts these names.
  *
  * Per cloister-05334b. Phase 3 of the LLO arc will migrate the recipe

@@ -5,25 +5,30 @@
  * over SSE/HTTP to a table of EdgeRoutes; MCP is one tenant of that pipe.
  *
  * Architecture: ADR-0001 (workerd choice), ADR-0002 (router + backends seam),
- *               ADR-0004 (Cap'n Proto manifest as the registration format).
+ *               ADR-0004 (Cap'n Proto manifest as the registration format),
+ *               ADR-0090 (the gateway runs what its cluster directory declares).
  *
- * The route table is no longer hand-coded here — it is compiled from
- * `cloister.capnp` at build time (via `task manifest` → `src/generated/manifest.ts`)
- * and instantiated by `manifest/runtime.ts`. To add a tenant, edit
- * `cloister.capnp` and re-run `task manifest`.
+ * The route table is not written here. `cloister cluster generate` renders it
+ * from this repository's cluster.toml and cluster.lock.toml into
+ * `gateway/gateway.json`, and it is read when this module is evaluated, by
+ * the one function every declaration goes through (`readGatewayDeclaration`):
+ * a declaration it refuses stops the Worker before it serves. To add a
+ * tenant, add its route to cluster.toml and run `cloister cluster generate`.
  */
 
 import type { Env } from "./types.js";
 import { Router } from "./router.js";
 import { instantiate } from "./manifest/runtime.js";
-import { manifest } from "./generated/manifest.js";
+import { readGatewayDeclaration } from "./manifest/declaration.js";
+import { toolSchemas } from "./generated/tool-schemas.js";
+import declaration from "../gateway/gateway.json";
 
 export { BeadStore } from "./beads.js";
 export { TrustStore } from "./trust-store.js";
 export { BlobStore } from "./blob-store.js";
 export { CredentialVault } from "./vault-store.js";
 
-const router = new Router(instantiate(manifest));
+const router = new Router(instantiate(readGatewayDeclaration(declaration, toolSchemas)));
 
 export default {
   fetch(request: Request, env: Env, _ctx: ExecutionContext): Promise<Response> {

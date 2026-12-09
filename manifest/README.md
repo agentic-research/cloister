@@ -1,10 +1,13 @@
 # `manifest/` — Cap'n Proto schema for cloister's gateway
 
 This directory holds the **schema** for cloister's route+backend
-manifest. A consumer repo declares a value of `Cloister.Gateway` at the
-root of its repo (typically `<repo>/cloister.capnp`); the cloister build
-pipeline compiles that value to a typed TS module via `task manifest`,
-and the runtime imports the result. **No parsing at runtime.**
+manifest: the gateway's declaration, a value of `Cloister.Gateway`. A
+cluster declares its routes and backends in `cluster.toml`, and
+`cloister cluster generate` writes them to `gateway/gateway.json`, that
+value in capnp's JSON form
+([ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+The gateway imports the file and reads it when it starts, by the zod schema
+generated from this one.
 
 ## Files
 
@@ -20,21 +23,27 @@ and the runtime imports the result. **No parsing at runtime.**
 ```mermaid
 flowchart LR
     SRC["manifest/cloister.capnp<br/>(this directory)"]
-    CONS["&lt;repo&gt;/cloister.capnp<br/>(consumer value)"]
-    EVAL["gen/build-manifest.mjs<br/>capnp eval -o json"]
-    GEN["src/generated/manifest.ts<br/>(typed JSON literal,<br/>gitignored, regenerated)"]
+    ZOD["src/generated/cloister.zod.ts<br/>(task cloister:zod)"]
+    TOML["cluster.toml<br/>[[routes]] + [gateway]"]
+    JSON["gateway/gateway.json<br/>(cloister cluster generate)"]
+    READ["src/manifest/declaration.ts<br/>readGatewayDeclaration()"]
     TS["src/manifest/types.ts<br/>(hand-mirror TS types)"]
     RT["src/manifest/runtime.ts<br/>(instantiate(): EdgeRoute[])"]
     IDX["src/index.ts"]
 
-    SRC -->|import| CONS
-    CONS --> EVAL
-    EVAL --> GEN
+    SRC -->|schema-bridge| ZOD
+    TOML --> JSON
+    ZOD -->|"parses"| READ
+    JSON --> READ
     SRC -.->|hand-maintained mirror| TS
-    GEN -->|"typed as Gateway"| RT
+    READ -->|"typed as Gateway"| RT
     TS -->|"types for"| RT
     RT --> IDX
 ```
+
+`cloister cluster generate` runs `readGatewayDeclaration` on what it
+renders before it writes the file, so a declaration the gateway would
+refuse is refused where it is made.
 
 The `Cap'n Proto schema language` is shared with `config.capnp` (the
 workerd runtime config in the repo root) — same toolchain, same
@@ -52,8 +61,8 @@ linked files must travel together:
 3. **`src/manifest/runtime.ts`** — the runtime branch handling the new
    variant (if you added a new kind to a union).
 
-After editing: run `task manifest` to regenerate
-`src/generated/manifest.ts`, then `task lint` to confirm everything
+After editing: run `task cloister:zod` to regenerate
+`src/generated/cloister.zod.ts`, then `task lint` to confirm everything
 type-checks. The schema-evolution rules are quoted from
 [capnproto.org/language.html § Evolving Your Protocol](https://capnproto.org/language.html)
 in the file's header comment — read them before reordering or
@@ -62,6 +71,8 @@ reassigning ordinals.
 ## Decisions
 
 - **Why capnp at all** — [ADR-0004](../docs/adr/0004-capnp-manifest.md)
+- **Where the gateway's declaration comes from** —
+  [ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
 - **Why a hand-mirrored `types.ts`** — covered in ADR-0004's "negative"
   section; capnp → TS codegen tooling in the JS ecosystem isn't strong
   enough to be the source of truth, and the mirror is small.

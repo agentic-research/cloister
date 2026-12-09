@@ -14,7 +14,7 @@ inspects the URL pathname and dispatches internally.
 
 Tracked in bead `cloister-c9922f`.
 
-## Wire (current as of 2026-05-12; see [`cloister.capnp`](../../cloister.capnp) for source of truth)
+## Wire (current as of 2026-05-12; see [`cluster.toml`](../../cluster.toml) for source of truth)
 
 ```capnp
 ( path = "/.well-known/identity-bridge",
@@ -43,7 +43,7 @@ manifest, not from worker bindings directly:
 
 | Binding | Where declared | Purpose |
 |---|---|---|
-| `INTERLACE_MASTER_PUBKEY` | env var, referenced by `actor.pubkeyBinding` in [`cloister.capnp`](../../cloister.capnp) | master public key bytes (SPKI / raw). Empty disables Interlace discovery entirely (per ADR-0007). |
+| `INTERLACE_MASTER_PUBKEY` | env var, referenced by `actor.pubkeyBinding` in [`cluster.toml`](../../cluster.toml)'s `[gateway.actor]` | master public key bytes (SPKI / raw). Empty disables Interlace discovery entirely (per ADR-0007). |
 | `INTERLACE_ROOT_PUBKEY` | env var | the lease gate's trust anchor (ADR-0053). `/oauth/token` needs a lease whatever it holds: with no authority at all the gate is off, and this endpoint still refuses. |
 | `NOTME` | `service = "notme-bot"` in [`config.capnp`](../../config.capnp) | the upstream Signet master CA that **mints** the material the bridge **publishes**. Reachable via `/identity/*`. |
 

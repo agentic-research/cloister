@@ -60,32 +60,6 @@ tasks:
       - cli/lib/cluster/cluster-to-toml.mjs
       - src/generated/cluster.zod.ts
 
-  emit:cloister-capnp:
-    desc: "Compatibility alias — generate cloister.capnp and the other cluster.toml projections through the Cloister CLI."
-    cmds:
-      - node bin/cloister.mjs cluster generate --dir .
-    sources:
-      - cluster.toml
-      - cluster.lock.toml
-      - cli/lib/cluster/emit-cloister-capnp.mjs
-      - cli/lib/cluster/toml-to-cluster.mjs
-    generates:
-      - cloister.capnp
-
-  emit:cloister-capnp:drift:
-    desc: "Compatibility name for the first-party no-write generation check. Verifies cloister.capnp and the other cluster.toml projections."
-    cmds:
-      - node bin/cloister.mjs cluster generate --check --dir .
-
-  test:emit-cloister-capnp:
-    desc: "Phase 2 of cloister-345ad1 — contract tests for the product-owned capnp renderer."
-    cmds:
-      - "{{.NODE_TSX}} --test cli/test/cluster/emit-cloister-capnp.test.mjs"
-    sources:
-      - cli/test/cluster/emit-cloister-capnp.test.mjs
-      - cli/lib/cluster/emit-cloister-capnp.mjs
-      - cli/lib/cluster/toml-to-cluster.mjs
-
   cluster:resolve:
     desc: "ADR-0026 Phase 1b — resolve cluster.toml [inputs.*] refs (file://, https://) + write cluster.lock.toml with content-addressed digests. Operator runs this after editing cluster.toml; commits both files. Per cloister-cf7a3b."
     cmds:
@@ -164,11 +138,15 @@ tasks:
     # Content-hash cache. This suite tests the CLI, rails and generators + their fixtures + several
     # committed surfaces the tests read directly (git-hooks.test reads Taskfile.yml
     # + the hook; gen-adr-index reads docs/adr; lint-recipes reads recipes;
-    # resolve/lockfile tests read cluster.toml/.lock; e2e reads the capnp schema).
-    # Over-inclusive on purpose — a src/-only change skips this whole suite; any
-    # change under a listed path re-runs it. CI cold-checkout always runs it.
+    # resolve/lockfile tests read cluster.toml/.lock). Over-inclusive on
+    # purpose: any change under a listed path re-runs it. A change under src/
+    # does too, since the CLI reads the gateway's declaration with the
+    # gateway's own code (src/manifest/declaration.ts, through tsx) and reads
+    # cluster.toml with the schemas in src/generated/. CI cold-checkout always
+    # runs it.
     sources:
       - cli/**/*.mjs
+      - src/**/*.ts
       # The facts mappings and vendored projections, which the facts tests read.
       - cli/**/*.json
       - lint/**/*.mjs
@@ -201,7 +179,7 @@ tasks:
       - tools/harness-sandbox/Taskfile.yml
       - cluster.toml
       - cluster.lock.toml
-      - cloister.capnp
+      - gateway/gateway.json
       - manifest/**/*.capnp
       # The gateway's workerd config, which the emitter and serve:local tests
       # build from, and the image's command, which every gateway's args restate.

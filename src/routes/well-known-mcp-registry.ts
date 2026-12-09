@@ -11,8 +11,9 @@
 // registries — including private ones — can implement the same shape
 // and be consumed by the same host tooling.
 //
-// Cloister already declares its upstream catalog in `cloister.capnp`
-// (mache, ley-line-open lsp, rosary, …). Surfacing that catalog under
+// Cloister already declares its upstream catalog in its declaration
+// (gateway/gateway.json, from cluster.toml: mache, ley-line-open lsp,
+// rosary, …). Surfacing that catalog under
 // the Registry shape is structurally free: one URLPattern + a synthesis
 // function. Host applications that already know how to consume an MCP
 // Registry see cloister as one and can enumerate its tenants the
@@ -113,8 +114,8 @@ const META_CLOISTER_KEY_DEFAULT = "art.cloister/v1";
 /**
  * The namespace this deployment publishes under, read from the manifest.
  *
- * Declared at `[gateway.metadata].metaNamespace` in cluster.toml and projected
- * through cloister.capnp. Read rather than hardcoded because the same string
+ * Declared at `[gateway.metadata].metaNamespace` in cluster.toml and written
+ * into gateway/gateway.json. Read rather than hardcoded because the same string
  * has to agree in three places — this envelope, downstream projects' own
  * server.json `_meta`, and any external reader. A cross-repo graph generator
  * was carrying `art.cloister/v1 -> cloister` as a constant precisely because

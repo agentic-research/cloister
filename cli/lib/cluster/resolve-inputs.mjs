@@ -1287,8 +1287,8 @@ export function deriveGeneratedBackends(spec, meta, doc = null) {
  * `_meta.art.cloister/v1.groups[]` entry, or one heuristic-fallback
  * backend when _meta is absent), the lockfile gains a
  * `[[generated_backends]]` array-of-tables section. Operators commit
- * this; the downstream manifest emitter consumes it to wire the rows
- * into `cloister.capnp` backend declarations.
+ * this; `cloister cluster generate` reads it and adds the rows to the
+ * gateway's declaration (gateway/gateway.json, ADR-0090) as backends.
  */
 export function buildLockfile(clusterMetadata, resolvedInputs, images = []) {
   const doc = {

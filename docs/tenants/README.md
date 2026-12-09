@@ -6,8 +6,8 @@ and dispatch by tool name; non-MCP tenants live at their own paths.
 This grid answers the operator's first question — *"is X supported?"* —
 without making them read 17 ADRs.
 
-The source of truth is [`cloister.capnp`](../../cloister.capnp) and
-[`cluster.compose.yaml`](../../cluster.compose.yaml). The CI gate
+The source of truth is the `[[routes]]` in [`cluster.toml`](../../cluster.toml)
+and [`cluster.compose.yaml`](../../cluster.compose.yaml). The CI gate
 `task lint:tenant-docs` (in [`lint/tenant-docs.mjs`](../../lint/tenant-docs.mjs))
 fails if a tenant declared in either file lacks a matching page here.
 
@@ -16,19 +16,20 @@ fails if a tenant declared in either file lacks a matching page here.
 | Tenant | Tier | Backend kind | Handles-prefix | Scopes / paths |
 |---|---|---|---|---|
 | [bead-mcp](bead-mcp.md) | hypervisor | `durableObject` (`BEAD_STORE`) | `bead_` | `bead_create`, `bead_update`, `bead_search`, `bead_list`, `bead_close`, `bead_comment` — **deprecation in flight (cloister-c8b907), see [rsry-mcp](rsry-mcp.md)** |
-| [rsry-mcp](rsry-mcp.md) | cluster | `mcpProxy` (Service binding `ROSARY_BUNDLE`) | `rsry_` | ~35 `rsry_*` tools — `rsry_bead_create`, `rsry_bead_search`, `rsry_status`, `rsry_dispatch`, … (full list in `cluster.toml`) |
+| [rsry-mcp](rsry-mcp.md) | cluster | `mcpProxy` (Service binding `ROSARY_BUNDLE`) | `rsry_` | `rsry_*` tools — `rsry_bead_create`, `rsry_bead_search`, `rsry_status`, `rsry_dispatch`, … (the `rosary` row of `[[generated_backends]]` in `cluster.lock.toml` claims each by name, from rosary's `server.json`) |
 | [mache-mcp](mache-mcp.md) | cluster | `mcpProxy` (Service binding `MACHE_MCP`) | `mache_` | `mache_*` — derived from upstream (ADR-0006) |
 | [identity-bridge](identity-bridge.md) | hypervisor | `wellKnownIdentityBridge` | *(non-MCP)* | `/.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/webfinger`, `/.well-known/nostr.json`, `/oauth/token` |
 | [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | Reached only by the `COMPANION` connection from cloister-router — no public path. Holds the bridge cert; every outbound call and every UDS dial transits it. |
 
 `lsp_*` tools (`lsp_hover`, `lsp_defs`, `lsp_refs`, `lsp_symbols`,
 `lsp_diagnostics`) plus the `reparse` / `enrich` / `status` lifecycle
-tools are not declared as hand-coded backends in `cloister.capnp`. They
-arrive via the [`inputs.llo`](../../cluster.toml) declaration: the
-lockfile→backend emitter derives a `generatedBackend` from the LLO
-server.json that auto-claims those tool names against the `LSP_MCP`
-service binding. So they're real and live, but not first-class tenants
-— see the generated `[generated_backends]` block in
+tools are not declared as hand-coded backends in `cluster.toml`. They
+arrive via the [`inputs.llo`](../../cluster.toml) declaration:
+`cloister cluster resolve` derives a `[[generated_backends]]` row from the
+LLO server.json, and `cloister cluster generate` adds it to the gateway's
+declaration (`gateway/gateway.json`) as a backend that claims those tool
+names against the `LSP_MCP` service binding. So they're real and live,
+but not first-class tenants — see the `[[generated_backends]]` block in
 `cluster.lock.toml` for the canonical list.
 
 Tier comes from each bundle's `tier` in [`cluster.toml`](../../cluster.toml) per ADR-0011's
@@ -54,8 +55,10 @@ something a deployer can swap out:
 
 ## Adding a new tenant
 
-1. Declare it in [`cloister.capnp`](../../cloister.capnp) (`routes[].mcp.backends[]`
-   for an MCP tenant; a new `Route.kind` variant for a non-MCP one).
+1. Declare it in [`cluster.toml`](../../cluster.toml) (`[[routes.mcp.backends]]`
+   for an MCP tenant; a new `Route.kind` variant for a non-MCP one), and
+   run `task cluster:toml cluster:ts` to write `gateway/gateway.json` and
+   `src/generated/cluster.ts`.
 2. If it's a sibling process, declare it in
    [`cluster.toml`](../../cluster.toml), with a `[[connections]]` row
    from each bundle that calls it, and regenerate

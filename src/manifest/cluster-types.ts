@@ -35,27 +35,23 @@ export interface Cluster {
    */
   inputs:   readonly InputSpec[];
   /**
-   * Route declarations the manifest emitter lifts into the generated
-   * `cloister.capnp` Gateway value (Phase 2 of "cloister.capnp as
-   * build artifact" arc, cloister-345ad1 / ADR-0031). Mirrors the
-   * Route + per-kind-spec shape from `manifest/cloister.capnp`. Empty
-   * array = no routes declared in cluster.toml (back-compat with
-   * pre-Phase-2 cluster.toml that left routes in hand-edited
-   * cloister.capnp shells).
+   * Route declarations `cloister cluster generate` writes into the
+   * gateway's declaration, gateway/gateway.json (ADR-0090; routes moved
+   * into cluster.toml in Phase 2 of ADR-0031, cloister-345ad1). Mirrors
+   * the Route + per-kind-spec shape from `manifest/cloister.capnp`. Empty
+   * array = no routes declared in cluster.toml.
    */
   routes:   readonly Route[];
   /**
-   * Operator-authored Gateway-level surface (metadata + actor +
-   * policy) the emitter lifts into the generated `cloister.capnp`
-   * (Phase 4a of the "cloister.capnp as build artifact" arc,
-   * cloister-c919d7 / ADR-0031). Mirrors the `Gateway` struct from
-   * `manifest/cloister.capnp` (same self-contained-schema rationale
-   * as `routes` above).
+   * Operator-authored Gateway-level surface (metadata + actor + policy +
+   * vault proxy services) `cloister cluster generate` writes into
+   * gateway/gateway.json (Phase 4a of ADR-0031, cloister-c919d7; ADR-0090).
+   * Mirrors the `Gateway` struct from `manifest/cloister.capnp` (same
+   * self-contained-schema rationale as `routes` above).
    *
-   * All-empty value (the back-compat default for pre-Phase-4a
-   * cluster.toml) signals the emitter to fall through to the
-   * ART-default template + emit a warning to stderr; see
-   * `cli/lib/cluster/emit-cloister-capnp.mjs:emitCloisterCapnp`.
+   * A value that sets none of those (what a cluster.toml with no
+   * [gateway] gives) takes the renderer's default identity and policy;
+   * see `gatewayValue` in `cli/lib/cluster/emit-gateway.mjs`.
    */
   gateway:  Gateway;
   /**
@@ -758,8 +754,9 @@ export function validateCluster(c: Cluster): void {
 //
 // Mirror of `manifest/cluster.capnp:Route` + per-kind specs. Same shape
 // (modulo any post-Phase-2 schema additions) as `src/manifest/types.ts`'s
-// `Route` so the emitter can lift these declarations into the generated
-// `cloister.capnp` Gateway value without per-variant translation.
+// `Route` so `cloister cluster generate` can write these declarations into
+// the gateway's declaration (gateway/gateway.json, ADR-0090) without
+// per-variant translation.
 //
 // Per cloister-345ad1 / ADR-0031.
 
@@ -873,27 +870,30 @@ export interface McpToolSpec {
 // ── Gateway-level surface (Phase 4a of "cloister.capnp as build artifact" arc) ─
 //
 // Mirror of `manifest/cluster.capnp:Gateway` + `Actor` + `InterlacePolicy` +
-// `GatewayMetadata`. Same shape as the cloister.capnp-side Gateway struct
-// (the cloister.capnp emitter projects from this into the generated
-// `Cloister.Gateway` value). Mirroring (instead of importing) the
-// cloister.capnp shape keeps cluster.capnp self-contained — consumers
-// depend on one schema file, not two.
+// `GatewayMetadata`. Same shape as `manifest/cloister.capnp`'s Gateway
+// struct (`cloister cluster generate` projects from this into the
+// `Cloister.Gateway` value in gateway/gateway.json). Mirroring (instead of
+// importing) the cloister.capnp shape keeps cluster.capnp self-contained —
+// consumers depend on one schema file, not two.
 //
 // Per cloister-c919d7 / ADR-0031 Phase 4a.
 
 /**
- * Operator-authored Gateway-level fields. An all-empty value (every
- * string `""`, every list `[]`, every bool `false`, every uint `0`)
- * means "use the emitter's ART-default template" — preserved as a
- * back-compat fall-through for pre-Phase-4a `cluster.toml` files.
+ * Operator-authored Gateway-level fields. A value whose metadata, actor,
+ * policy and vaultProxyServices set nothing (every string `""`, every list
+ * `[]`, every bool `false`, every uint `0`) means "use the renderer's
+ * default identity and policy" — preserved as a back-compat fall-through
+ * for pre-Phase-4a `cluster.toml` files. harnessTargets and skills are not
+ * the gateway's, and do not count.
  */
 export interface Gateway {
   metadata: GatewayMetadata;
   actor:    Actor;
   policy:   InterlacePolicy;
   /**
-   * `cloister/credential-isolation/v1` service declarations that the
-   * cloister.capnp emitter projects into `Cloister.Gateway`.
+   * `cloister/credential-isolation/v1` service declarations that
+   * `cloister cluster generate` projects into `Cloister.Gateway`
+   * (gateway/gateway.json).
    * Empty array = no services declared; vaultProxy routes stay
    * safe-closed until the operator opts services in.
    */

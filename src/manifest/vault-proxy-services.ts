@@ -2,12 +2,13 @@
 // conversion for cloister/credential-isolation/v1 service declarations
 // (cloister-8f57f0).
 //
-// Lives in its own module (separate from `runtime.ts`) so the
-// build-time validator (`gen/build-manifest.mjs`) can import it
-// without pulling in `cloudflare:workers` (which `runtime.ts` does
-// via the route classes). Single source of truth — same `buildServiceRegistry`
-// runs at build time AND at boot time. Per cloister-8f57f0 + the
-// Copilot review on PR #36.
+// Lives in its own module (separate from `runtime.ts`) so the checks every
+// declaration passes (`checkGateway`, ./check.ts) can import it without
+// pulling in `cloudflare:workers` (which `runtime.ts` does via the route
+// classes), and the CLI can run them under Node. Single source of truth —
+// the same `buildServiceRegistry` runs when `cloister cluster generate`
+// writes a declaration AND when the gateway reads it (ADR-0090). Per
+// cloister-8f57f0 + the Copilot review on PR #36.
 
 import type { VaultProxyServiceConfig, VaultProxyInjection } from "./types.js";
 import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.js";

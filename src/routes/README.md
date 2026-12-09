@@ -8,10 +8,13 @@ an auth gate, or a non-MCP tenant on the same router substrate per
 [ADR-0002](../../docs/adr/0002-edge-router-protocol-agnostic-backends.md).
 
 Routes are declarative: which routes a deployment exposes is decided
-in [`cloister.capnp`](../../cloister.capnp) (the consumer manifest at
-the repo root), not in TypeScript. The runtime
-([`src/manifest/runtime.ts`](../manifest/runtime.ts)) reads the manifest
-and wires the right concrete `EdgeRoute` class into the `Router` chain.
+in [`cluster.toml`](../../cluster.toml) (`[[routes]]`), not in
+TypeScript. `cloister cluster generate` writes them to the gateway's
+declaration, [`gateway/gateway.json`](../../gateway/gateway.json)
+([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+The runtime ([`src/manifest/runtime.ts`](../manifest/runtime.ts)) reads
+the declaration and wires the right concrete `EdgeRoute` class into the
+`Router` chain.
 
 ## Files
 

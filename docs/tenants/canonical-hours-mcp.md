@@ -14,7 +14,7 @@ unprefixed group covering all four tools — the resolver-fallback shape
 this doc's own onboarding surfaced a real gap in (see "Resolver
 requirement" below), not a real partitioning need.
 
-## Wire (current as of canonical-hours-f17ca7; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`src/generated/manifest.ts`](../../src/generated/manifest.ts) for source of truth)
+## Wire (current as of canonical-hours-f17ca7; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
 
 ```toml
 # cluster.toml

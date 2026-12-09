@@ -11,15 +11,16 @@ hand-written `dynamicTools=true` catch-all backend. mache's own
 `server.json` carries a 6-group `_meta.art.cloister/v1` block
 (navigation, callgraph, lsp, lifecycle, linter, mutate); `task
 cluster:resolve` reads it and emits one `[[generated_backends]]` row
-per group into `cluster.lock.toml`, and `task manifest` injects those
-rows into `cloister.capnp`'s `/mcp` route.
+per group into `cluster.lock.toml`, and `cloister cluster generate`
+(`task cluster:toml`) adds those rows to the `/mcp` route of the
+gateway's declaration, `gateway/gateway.json`.
 
 This is the canonical example of a **multi-group single-input**
 resolver wiring: one `[inputs.*]` entry fanning out into several named
 backends, each claiming a disjoint slice of the upstream's tool
 catalog, rather than one backend claiming everything.
 
-## Wire (current as of cloister-2d987e; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`cloister.capnp`](../../cloister.capnp) for source of truth)
+## Wire (current as of cloister-2d987e; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
 
 ```toml
 # cluster.toml
@@ -56,11 +57,11 @@ non-empty `claims` sets. `McpProxyToolBackend.handles()`
 falling back to prefix matching, so dispatch is by exact upstream tool
 name, not by the shared prefix — sharing a prefix across claims-backed
 backends from the same input is safe (no ADR-0002 first-wins-shadow
-hazard). `src/manifest/runtime.ts`'s `validate()` and
-`gen/build-manifest.mjs`'s build-time mirror both special-case this:
-the duplicate-prefix check only fires when a claims-less backend would
-be involved (that backend genuinely falls back to prefix matching and
-would collide).
+hazard). `checkGateway` (`src/manifest/check.ts`), which the gateway
+runs when it reads its declaration and `cloister cluster generate` runs
+before it writes one, special-cases this: the duplicate-prefix check
+only fires when a claims-less backend would be involved (that backend
+genuinely falls back to prefix matching and would collide).
 
 **`stripPrefix` derivation (fixed in cloister-2d987e):** mache's groups
 declare bare `upstreamNames` (e.g. `find_callers`, not
@@ -86,11 +87,11 @@ error naming the group) rather than silently mis-stripped.
 *within one server.json's `groups[]`* (per
 `leyline-schema-spec/mcp-tool/v1/wire/meta-groups.md`), not across inputs.
 mache and llo both happen to name a group `lsp` and a group
-`lifecycle`. `gen/build-manifest.mjs`'s `overlayLockfileBackends`
-detects this and qualifies the **second-processed** row as
+`lifecycle`. `cloister cluster generate` (`cli/lib/cluster/emit-gateway.mjs`)
+detects this, warns, and qualifies the **second-processed** row as
 `${input}/${name}` (e.g. `mache/lsp`) so neither input's tools are
-silently dropped — see the emitted `src/generated/manifest.ts` for the
-resolved names. This is cosmetic (the qualified `name` field is only
+silently dropped — see `gateway/gateway.json` for the resolved names.
+This is cosmetic (the qualified `name` field is only
 operator/log/disclosure-endpoint-facing); it doesn't affect routing.
 
 ## Required bindings

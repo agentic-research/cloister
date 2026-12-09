@@ -471,7 +471,9 @@ task cluster:toml cluster:ts               # the cluster's generated files, then
 operator runs in their own cluster directory. It parses your edit, validates
 it against `ClusterSchema`, rewrites `cluster.toml` in canonical form
 (alphabetical key order within tables, integer normalization like
-`httpPort = 9_999`, bundle-group placement), and regenerates `cloister.capnp`
+`httpPort = 9_999`, bundle-group placement), and regenerates
+`gateway/gateway.json` (the gateway's declaration,
+[ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md))
 and `cluster.compose.yaml`. `task cluster:ts` then regenerates
 `src/generated/cluster.ts`, which this repository's rails and tests read
 ([ADR-0087](docs/adr/0087-a-page-that-restates-a-declaration-is-rendered-from-it.md)).
@@ -950,26 +952,49 @@ verifies cloister kept it.
 
 ## 12. Reference — adding a new MCP-fronted service
 
-This and §12 are reference material, not part of the setup walkthrough
+This and §13 are reference material, not part of the setup walkthrough
 above. Skip until you actually want to extend the route table.
 
 ---
 
 
 
-Cloister's route table is declared in [`cloister.capnp`](cloister.capnp) at
-the repo root; per ADR-0004, this is the source of truth. To add a service
-(`rsry_*`, `mache_*`, `crumb_*`, …):
+Cloister's route table is declared in [`cluster.toml`](cluster.toml) at
+the repo root, as `[[routes]]` tables. `cloister cluster generate`
+(`task cluster:toml`) writes it to `gateway/gateway.json`, the gateway's
+declaration, which the gateway reads when it starts
+([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
 
-1. Decide the *kind*. Four real options:
+1. If the service publishes a `server.json`, declare it as an input and
+   let cloister derive its backends:
+
+   ```toml
+   [inputs.rosary]
+   ref            = "github://agentic-research/rosary/server.json@<commit>"
+   version        = "0.8.1"
+   urlBinding     = "ROSARY_MCP_URL"
+   serviceBinding = "ROSARY_BUNDLE"
+   ```
+
+   `task cluster:resolve` pins it in `cluster.lock.toml` and writes one
+   `[[generated_backends]]` row for each tool group its `server.json`
+   declares ([authoring-server-json.md](docs/integration/authoring-server-json.md)).
+   `task cluster:toml` adds each row to the `/mcp` route as an `mcpProxy`
+   backend. A generated backend replaces one of the same name declared by
+   hand, with a warning.
+2. Otherwise declare the backend by hand, in the `/mcp` route. Decide the
+   *kind* ([backend-kinds.md](docs/reference/backend-kinds.md) has the
+   table). The example below is the shape `recipes/oss-launch-minimal`
+   declares for mache:
    - **`durableObject`** — local DO-backed, like `bead_*`
-   - **`httpForward`** — HTTP MCP server reachable via a URL env var (how
-     `lsp_*`, `reparse|enrich|status`, and `mache_*` work today). Speaks
-     JSON-RPC over HTTP. Two flavors via spec flags:
-     - `dynamicTools = true` (ADR-0006) auto-derives the catalog from the
-       upstream's `tools/list` and caches it for 60s. Used by `mache_*` —
-       no hand-written schemas. Pair with `stripPrefix` to namespace bare
-       upstream names (e.g. `get_overview` → `mache_get_overview`).
+   - **`mcpProxy`** — an MCP server over HTTP, reached through a URL
+     binding or a service binding. Two flavors via spec flags:
+     - `dynamicTools = true` (ADR-0006) derives the catalog from the
+       upstream's `tools/list` and caches it. No hand-written schemas.
+       Pair with `stripPrefix` to namespace bare upstream names (e.g.
+       `get_overview` → `mache_get_overview`), or name the upstream's tools
+       in `claims` when they share no prefix.
      - `requiresSession = true` performs the MCP Streamable HTTP
        `initialize` handshake and propagates `Mcp-Session-Id` on every
        request. Required for `mark3labs/mcp-go` upstreams (mache, rsry).
@@ -980,69 +1005,48 @@ the repo root; per ADR-0004, this is the source of truth. To add a service
      leyline-net wire (signed Manifest + AEAD + handshake). Use when the
      upstream is on a different host or wants stateful authenticated
      sessions. Requires a running cloister-companion. See ADR-0005.
-2. Add a backend entry inside the `/mcp` route's `mcp.backends` list:
 
-   ```capnp
-   # httpForward — Asserted catalog, stateless upstream (LLO shape)
-   ( name          = "lsp",
-     handlesPrefix = "lsp_",
-     kind = (httpForward = (
-       urlBinding = "LLO_MCP_URL",
-       tools = [
-         (name = "lsp_hover",
-          description = "...",
-          inputSchemaJson = "{\"type\":\"object\",\"properties\":...}"),
-       ],
-     )),
-   ),
+   ```toml
+   [[routes.mcp.backends]]
+   name          = "mache"
+   handlesPrefix = "mache_"
+   kind          = "mcpProxy"
 
-   # httpForward — Derived catalog with session-id (mache shape, ADR-0006)
-   ( name          = "mache",
-     handlesPrefix = "mache_",
-     kind = (httpForward = (
-       urlBinding      = "MACHE_MCP_URL",
-       tools           = [],         # empty ⇒ fully Derived from upstream
-       dynamicTools    = true,
-       stripPrefix     = "mache_",   # bare names on wire, prefixed on advertise
-       requiresSession = true,       # mark3labs/mcp-go session-id handshake
-     )),
-   ),
-
-   # leylineNet — for backends fronted by cloister-companion
-   ( name          = "rosary",
-     handlesPrefix = "rsry_",
-     kind = (leylineNet = (
-       companionUrlBinding = "COMPANION_URL",
-       upstreamId          = "rosary",
-       tools = [...],
-     )),
-   ),
+   [routes.mcp.backends.mcpProxy]
+   urlBinding      = "MACHE_MCP_URL"
+   dynamicTools    = true
+   stripPrefix     = "mache_"
+   requiresSession = true
    ```
 
 3. If the binding (`ROSARY_MCP_URL` or `COMPANION_URL`) isn't already in
    `wrangler.toml` + `config.capnp` + `src/types.ts`, add it.
-4. Run `task manifest` (or just `task lint` — it depends on `manifest`).
-   Build-time validators catch:
-   - duplicate route paths
-   - duplicate backend prefixes
-   - duplicate tool names across backends
-   - tools whose names don't start with their backend's prefix
-   - malformed `inputSchemaJson`
+4. Run `task cluster:toml cluster:ts`. `cluster:toml` writes
+   `gateway/gateway.json` only once the gateway's own reader accepts it
+   (`readGatewayDeclaration`, `src/manifest/declaration.ts`), so it refuses
+   what the gateway would refuse when it starts: a duplicate route path,
+   two backends whose prefixes or claims collide, a duplicate tool name, a
+   tool outside its backend's prefix, a tool with no input schema.
+   `src/manifest/check.ts` holds the full set. `cluster:ts` regenerates
+   `src/generated/cluster.ts`, which this repository's rails read. Commit
+   every file they change, and `cluster.lock.toml` if you resolved.
 5. Tests: the integration suite in `test/mcp.test.ts` already exercises the
    `tools/list` aggregation, so a new backend appears automatically. Add
    per-backend tests in `test/manifest/` if the wire-shape needs explicit
    coverage.
 
 Empty `handlesPrefix` is allowed and means "exact-match against the
-advertised tool names" — used today for `reparse | enrich | status` which
-have no shared prefix on the upstream LLO daemon.
+advertised tool names". A `dynamicTools` backend with no prefix names its
+tools in `claims`; the LLO groups with no shared prefix (`lifecycle`,
+`sql`, …) do.
 
 ## 13. Reference — adding a new HTTP route (not MCP)
 
 Implement `EdgeRoute` in `src/routes/`, register it in
 `src/manifest/runtime.ts` if you want it manifest-driven, or for a
-one-off path tweak just declare it in `cloister.capnp` under one of the
-existing route kinds (`health`, `httpProxy`, `serviceBindingProxy`).
+one-off path tweak just declare it as a `[[routes]]` table in
+`cluster.toml` under one of the existing route kinds (`health`,
+`httpProxy`, `serviceBindingProxy`).
 
 ## 14. Where to go from here
 

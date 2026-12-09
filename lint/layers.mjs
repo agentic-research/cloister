@@ -187,7 +187,12 @@ export const LAYERS = Object.freeze({
   // wires those backends speak, all serve MCP tool calls.
   "manifest/cloister.capnp": "feature/mcp-gateway",
   "src/manifest/types.ts": "feature/mcp-gateway",
-  "cli/lib/cluster/emit-cloister-capnp.mjs": "feature/mcp-gateway",
+  // The gateway reads its declaration (gateway/gateway.json, ADR-0090) with
+  // declaration.ts, which runs check.ts, and emit-gateway.mjs renders one from
+  // cluster.toml and runs the same reader before it writes it.
+  "src/manifest/declaration.ts": "feature/mcp-gateway",
+  "src/manifest/check.ts": "feature/mcp-gateway",
+  "cli/lib/cluster/emit-gateway.mjs": "feature/mcp-gateway",
   "src/backends.ts": "feature/mcp-gateway",
   "src/manifest/backends/": "feature/mcp-gateway",
   "src/wire/codec.ts": "feature/mcp-gateway",
@@ -263,8 +268,6 @@ export const LAYERS = Object.freeze({
   "tools/edge-probe/": "tooling",
   "vitest.config.ts": "tooling",
   "vitest.bench.config.ts": "tooling",
-  "cloister.capnp": "config",
-  "recipes/": "example",
   "tools/dolt-grpc-demo/": "example",
   "manifest/_traits.capnp": "vendored",
 
@@ -274,10 +277,8 @@ export const LAYERS = Object.freeze({
   "src/generated/cloister.zod.ts": "feature/mcp-gateway",
   "src/generated/tool-schemas.ts": "feature/mcp-gateway",
   "src/generated/cli.zod.ts": "feature/cli",
-  // This repository's own cluster and gateway, compiled from cluster.toml
-  // and cloister.capnp.
+  // This repository's own cluster, compiled from cluster.toml.
   "src/generated/cluster.ts": "config",
-  "src/generated/manifest.ts": "config",
 });
 
 /** The kinds a layer name may take. */

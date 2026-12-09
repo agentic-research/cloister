@@ -11,10 +11,11 @@
 //
 //   846228  a test file existed and was never executed. The gate reported a
 //           healthy count while ignoring it. FALSE CONFIDENCE.
-//   70df69  tests that spawn `task manifest` fail in a worktree and pass in
-//           the main checkout, because they inherit an env the harness does
-//           not supply. FALSE ALARM — and indistinguishable from a real
-//           regression until you check, which cost two investigations today.
+//   70df69  tests that spawned `task manifest` (retired by ADR-0090) failed
+//           in a worktree and passed in the main checkout, because they
+//           inherited an env the harness did not supply. FALSE ALARM — and
+//           indistinguishable from a real regression until checked, which
+//           cost two investigations in one day.
 //   61c638  the declared surface (cluster.ts) and the resolved surface
 //           (cluster.lock.toml) disagree about the same field, so a reader of
 //           the declared file concludes something the substrate contradicts.
@@ -199,9 +200,9 @@ test("PROPERTY: no derived field is declarable on the operator surface at all", 
 
 // ── every accepted recipe is an instantiable recipe ───────────────────────
 //
-// `lint:recipes` accepts README.md + (cloister.capnp OR cluster.toml).
-// `cli-init.listRecipes` requires cloister.capnp AND cluster.compose.yaml AND
-// cluster.toml. Two definitions of "a valid recipe", and the WEAKER one is the
+// `lint:recipes` accepted README.md + (cloister.capnp OR cluster.toml), and
+// `cli-init.listRecipes` required cloister.capnp AND cluster.compose.yaml AND
+// cluster.toml. Two definitions of "a valid recipe", and the WEAKER one was the
 // gate — so recipes/multi-tenant-smoke passed lint, shipped a README telling
 // users to run `task init -- --recipe multi-tenant-smoke`, and the CLI answered
 // `unknown recipe`. The docs, the lint, and the code each believed something

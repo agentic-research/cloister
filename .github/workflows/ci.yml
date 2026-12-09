@@ -77,9 +77,10 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install capnp, libdbus dev headers and strace
-        # `capnproto` — required by `task manifest` (compiles
-        # cloister.capnp → src/generated/manifest.ts at build time,
-        # per ADR-0004).
+        # `capnproto` — `task lint` compiles the schemas under manifest/ with
+        # schema-bridge (`capnp compile`, in the zod and JSON Schema drift
+        # checks) and evaluates config.capnp (`capnp eval`, in
+        # lint:bundle-isolation and the rails that read a workerd config).
         # `strace` — lint/test/workerd-network-calls.test.mjs runs workerd
         # under it, to hold that a Worker with no network makes workerd dial
         # nothing (ADR-0013). The test skips where strace cannot watch a
@@ -152,7 +153,7 @@ jobs:
         run: cd rs && cargo --version && rustc --version
 
       - name: Lint (the inner-loop gate)
-        # `task lint` chains: task manifest → rs:test + llo:wasm → tsc
+        # `task lint` chains: task tool-schemas → rs:test + llo:wasm → tsc
         # --noEmit → vitest in workerd → the script/rail node:test suites.
         #
         # NOTE: this job's `name:` above is a REQUIRED status check in main's
@@ -599,10 +600,6 @@ jobs:
           cache: true
           save-cache: false
 
-      - name: Install capnp
-        # `task manifest` (a dep of the wrangler dev the smoke starts) compiles
-        # cloister.capnp at build time, per ADR-0004.
-        run: sudo apt-get update && sudo apt-get install -y capnproto
 
       - name: Install Task
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2

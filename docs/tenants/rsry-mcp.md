@@ -14,7 +14,7 @@ server; `bd` (the dolt-sql-server-backed bead tracker) is the storage
 layer rsry consumes underneath. Cloister talks to rsry; rsry talks to
 bd's Dolt. The MySQL wire stays inside rosary's bundle.
 
-## Wire (current as of 2026-06-24; see [`cloister.capnp`](../../cloister.capnp) for source of truth)
+## Wire (current as of 2026-06-24; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
 
 ```capnp
 ( name          = "rsry",

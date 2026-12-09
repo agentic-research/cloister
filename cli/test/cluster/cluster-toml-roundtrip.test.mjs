@@ -819,7 +819,7 @@ test("Taskfile cluster:toml delegates the whole transaction to the product CLI",
   );
   assert.doesNotMatch(
     block,
-    /toml-to-cluster\.mjs|cluster-to-toml\.mjs|emit-compose\.mjs/,
+    /toml-to-cluster\.mjs|cluster-to-toml\.mjs|emit-gateway\.mjs|emit-compose\.mjs/,
     "Task must not recreate the CLI's generation pipeline",
   );
 });
@@ -831,7 +831,6 @@ test("Taskfile cluster drift gates delegate to the CLI's no-write check", () => 
 
   for (const taskName of [
     "cluster:toml:roundtrip",
-    "emit:cloister-capnp:drift",
     "cluster:emit:check-drift",
   ]) {
     const escapedName = taskName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -846,7 +845,7 @@ test("Taskfile cluster drift gates delegate to the CLI's no-write check", () => 
     );
     assert.doesNotMatch(
       blockMatch[1],
-      /(?:toml-to-cluster|cluster-to-toml|emit-cloister-capnp|emit-compose)\.mjs/,
+      /(?:toml-to-cluster|cluster-to-toml|emit-gateway|emit-compose)\.mjs/,
       `${taskName} must not recreate a projection check outside the CLI`,
     );
   }
@@ -998,9 +997,9 @@ test("inputs: empty inputs array omits the [inputs] section from emitted TOML (b
 //
 // The transport-binding hints thread through to [[generated_backends]] rows in
 // cluster.lock.toml when the resolved input carries _meta.art.cloister/v1
-// (or when the heuristic fallback fires). The downstream manifest emitter
-// (gen/build-manifest.mjs) then wires the generated mcpProxy backend to
-// the right env-var bindings. Schema add: append-only ordinals @7 / @8 on
+// (or when the heuristic fallback fires). `cloister cluster generate` then
+// adds the generated mcpProxy backend, with those bindings, to the gateway's
+// declaration (cli/lib/cluster/emit-gateway.mjs). Schema add: append-only ordinals @7 / @8 on
 // InputSpec per ADR-0004 schema-evolution rules.
 
 test("inputs: urlBinding + serviceBinding round-trip through cluster.toml (populated)", async () => {

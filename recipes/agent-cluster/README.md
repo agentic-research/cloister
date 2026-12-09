@@ -7,12 +7,16 @@ rsry over leyline-net.
 ## Operator surface
 
 After scaffolding, edit `cluster.toml` — the operator-readable
-declaration of bundles, connections, storage, and routes. Per ADR-0031
-Phase 3 (cloister-6b572a), `cluster.toml` is the source-of-truth
-operator surface; `cloister.capnp` is the runtime artifact the workerd
-substrate consumes. Both ship in the scaffold output; Phase 4 will
-retire the hand-edited `cloister.capnp` once `[gateway]` lands in
-`cluster.toml`.
+declaration of bundles, connections, storage, and routes. Two files are
+generated from it and ship in the scaffold: `gateway/gateway.json`, the
+gateway's declaration, and `cluster.compose.yaml`. After each edit, run
+`cloister cluster generate` to rewrite them. It checks the declaration
+with the reader the gateway uses, and leaves the files alone if a check
+fails. `cloister cluster up` refuses a `cluster.compose.yaml` that
+`cluster.toml` no longer renders. The gateway image does not read a
+scaffold's `gateway/gateway.json` yet: it runs cloister's own
+declaration, which it was built with
+([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 ## Before the identity surface answers
 
@@ -29,7 +33,10 @@ cloister dev bootstrap    # derives it into INTERLACE_ACTOR_FP in .env.local
 
 or set `[gateway.actor].fingerprint` in `cluster.toml` for a deployment whose
 master key is already fixed. The manifest value wins when both are present — an
-environment variable must not be able to repoint a committed identity.
+environment variable must not be able to repoint a committed identity. A
+scaffold's gateway does not read its `gateway/gateway.json` yet (see
+"Operator surface"), so a fingerprint set in its `cluster.toml` reaches it
+only once it does (ADR-0090 slice 2).
 
 Neither set is a legitimate state: it means "this cluster publishes no
 identity", and the routes 404 by design. What is NOT legitimate is declaring

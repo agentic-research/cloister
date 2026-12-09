@@ -10,7 +10,7 @@
 // `cloister init` copies it into a scaffold, and the scaffold runs the
 // cluster.compose.yaml it was given (`cloister cluster up`). So each file a
 // recipe ships that its cluster.toml renders is held to that render: canonical
-// cluster.toml, cloister.capnp and cluster.compose.yaml, written by the
+// cluster.toml, gateway/gateway.json and cluster.compose.yaml, written by the
 // function `cloister cluster generate` uses, which reads the recipe's own
 // cluster.lock.toml when it has one. Before this, nothing held a recipe's
 // compose file to its cluster.toml. It was regenerated when someone remembered

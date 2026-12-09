@@ -1,6 +1,6 @@
 {
   "id":          "recipes",
-  "description": "Phase 1 recipe smoke validation — each recipes/<name>/ has README.md + cloister.capnp/cluster.toml; READMEs link to docs/reference/ canonical pages (cloister-449f82)",
+  "description": "Recipe validation — each recipes/<name>/ has README.md + cluster.toml and a gateway/gateway.json the gateway reads (ADR-0090); READMEs link to docs/reference/ canonical pages (cloister-449f82)",
   "severity":    "block",
   "run":         "node lint/recipes.mjs"
 }

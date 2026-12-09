@@ -8,6 +8,37 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The gateway reads `gateway/gateway.json`, and `cloister.capnp` retires (ADR-0090, slice 1)
+
+- `cloister cluster generate` writes `gateway/gateway.json`, the gateway's
+  declaration: the `Cloister.Gateway` value of `manifest/cloister.capnp` in
+  capnp's JSON form, with the lock's generated backends added to the `/mcp`
+  route. It writes the file after `readGatewayDeclaration`
+  (`src/manifest/declaration.ts`) reads it, and `--check` compares it.
+- The gateway imports `gateway/gateway.json` and reads it through the same
+  function while its module is evaluated: the schema's generated zod, the
+  gateway's own tool schemas, and the checks `instantiate` runs
+  (`src/manifest/check.ts`, which the build used to run a second copy of). A
+  bad declaration stops workerd before it serves. A scaffold's gateway still
+  runs this repository's declaration, which the image carries, until a
+  placement gives it its own (ADR-0090 slice 2).
+- Retired: the root `cloister.capnp` and each recipe's, `task manifest`,
+  `gen/build-manifest.mjs`, `src/generated/manifest.ts`, and
+  `gen/sync-rsry-tools.mjs`, which printed rosary's tools for pasting into
+  `cloister.capnp`: the rosary backend takes its tools from rosary when asked
+  (`dynamicTools`). `lint:recipes` reads each recipe's `gateway.json`
+  through the gateway's function, and `lint:tenant-docs` reads the routes
+  from `cluster.toml` through its parser, so it no longer needs a capnp
+  compiler. CI's smoke job no longer installs one.
+- A `[gateway]` table that set only `metadata.metaNamespace` was read as
+  unset, and the default gateway was written in its place. A `[gateway]`
+  that sets any field is now the operator's.
+- `cloister init` scaffolds `gateway/gateway.json` with a recipe's other
+  files.
+- Upgrading: run `cloister cluster generate` in a cluster directory. It
+  writes `gateway/gateway.json`, and names a `cloister.capnp` left from
+  before, which nothing reads, for you to remove.
+
 ### 2026-12 — `cluster up` starts only what cluster.toml renders (ADR-0087, amended 2026-12-09)
 
 - `cloister cluster up` without `--env` refuses, before it asks the engine

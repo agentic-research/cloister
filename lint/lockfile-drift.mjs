@@ -127,7 +127,7 @@ function main() {
       mismatches.push({
         name,
         reason: `lockfile sha256 ${lockedRow.sha256.slice(0, 19)}… ≠ source sha256 ${actual.slice(0, 19)}…`,
-        fix:    `run \`task cluster:resolve\` to re-pin (then \`task manifest\` + commit)`,
+        fix:    `run \`task cluster:resolve\` to re-pin (then \`task cluster:toml\` + commit)`,
       });
     }
   }

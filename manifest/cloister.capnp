@@ -134,7 +134,8 @@ struct HeaderNamedSpec { name @0 :Text; }
 struct QueryParamSpec  { name @0 :Text; }
 struct BodyFieldSpec   { path @0 :Text; }
 
-# Interlace actor identity (ADR-0007). Pinned at build time; the
+# Interlace actor identity (ADR-0007). Pinned in the gateway's declaration
+# (gateway/gateway.json, ADR-0090); the
 # corresponding master public key bytes are loaded from the env binding
 # named by `pubkeyBinding`. Empty `fingerprint` disables Interlace discovery.
 struct Actor {
@@ -435,9 +436,10 @@ struct Backend {
     # Capnp's wire-evolution rule forbids ordinal reuse, so this slot is
     # permanently held (the symbolic name is allowed to change but the
     # ordinal isn't). The runtime no longer dispatches this variant and
-    # the TS BackendKind no longer accepts it — a manifest declaring
-    # `httpForward = (...)` fails at the TS compilation step, not
-    # silently at runtime.
+    # the TS BackendKind no longer accepts it — a declaration with an
+    # `httpForward` backend is refused when it is read
+    # (`parseGatewayDeclaration`, src/manifest/declaration.ts), not
+    # served silently.
     #
     # DO NOT REUSE @3 for any other field. DO NOT remove this declaration
     # without leaving an equivalent reserved-marker — capnp clients would
