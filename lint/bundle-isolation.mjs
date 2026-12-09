@@ -183,7 +183,7 @@
 //   1 — violation found; details on stderr
 //   2 — toolchain error (capnp eval / dynamic import failed, source unreadable, etc.)
 
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -202,7 +202,7 @@ import { WORKERD_VERSION } from "./lib/workerd-run.mjs";
 import {
   IMPLICIT_SERVICE,
   defaultGlobalOutbound,
-  evalWorkerdConfig,
+  evalCheckoutConfig,
   evalWorkerdValue,
   networkAllow,
   unsetWorker,
@@ -258,17 +258,11 @@ async function loadCluster() {
 }
 
 // Eval `config.capnp`. workerd's `embed "dist/index.js"` won't exist
-// before a build — stub it so the eval succeeds. The lint cares about
+// before a build, so evalCheckoutConfig stubs it. The lint cares about
 // the bindings + globalOutbound shape, not the module bytes.
 function evalConfig() {
-  const distIndex = resolve(REPO, "dist/index.js");
-  const stubbed = !existsSync(distIndex);
-  if (stubbed) {
-    mkdirSync(dirname(distIndex), { recursive: true });
-    writeFileSync(distIndex, "/* lint-bundle-isolation stub */");
-  }
   try {
-    return evalWorkerdConfig(resolve(REPO, "config.capnp"), REPO);
+    return evalCheckoutConfig(REPO);
   } catch (e) {
     const stderr = e.stderr?.toString?.() ?? "";
     const err = stderr !== "" ? stderr : `${e.code ?? ""} ${e.message ?? String(e)}`.trim();

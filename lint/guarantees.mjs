@@ -85,6 +85,7 @@ const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
+const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
 
 const STATE_REFUSED = test(STATE, "a placement that does not give state refuses the declaration, by name");
 const WORKSPACE_REFUSED = test(WORKSPACE, "a placement that does not give a workspace refuses the declaration, by name");
@@ -268,6 +269,12 @@ export const GUARANTEES = Object.freeze([
         test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease — replay defense > replay rejection short-circuits BEFORE the counter UPSERT"),
         test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease > happy path writes a lease counter row to TrustStore"),
         test("test/routes/lease-gate.test.ts", "gateAndVerify (ADR-0053 flow) > prod + no authority (rule 5) → reject ERR_CA_UNAVAILABLE (fails closed, never off)"),
+        // The gate's one "off" needs CLOISTER_MODE=dev, and no configuration
+        // this repository ships sets it, on workerd or on Cloudflare.
+        test("test/routes/lease-gate.test.ts", "resolveLeaseGate (ADR-0053) > the empty-value footgun is closed: an empty anchor is 'off' ONLY under CLOISTER_MODE=dev"),
+        test(NO_DEV_MODE, "the configurations this repository ships set no dev mode, and the rail reads each of them"),
+        test(NO_DEV_MODE, 'a workerd config that binds CLOISTER_MODE is refused unless the binding is the text "prod", however it is written'),
+        test(NO_DEV_MODE, 'wrangler.toml: CLOISTER_MODE is absent or the string "prod" in every environment, no DEV_ var is set, and keep_vars is refused'),
         test("test/routes/lease-gate.test.ts", "gateAndVerify records every refusal (ADR-0085) > a verifier refusal is recorded with its reason, and none of the request's header bytes"),
         test("test/routes/vault-proxy-route.test.ts", "VaultProxyRoute.handle — composition wiring (cloister-8f57f0 route mount) > returns 401 with constant-shape body when no lease (safe-closed default)"),
         test("test/routes/vault-proxy-route.test.ts", "VaultProxyRoute.handle — auto-select VaultDoCredentialStore when env.VAULT_STORE is set > manifest defaultAllowedSubs gate fires on the FORWARD path too (Bundle F1 / cloister-6ed9ae)"),

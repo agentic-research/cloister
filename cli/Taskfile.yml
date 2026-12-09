@@ -212,7 +212,10 @@ tasks:
       - manifest/**/*.capnp
       # The gateway's workerd config, which the emitter and serve:local tests
       # build from, and the image's command, which every gateway's args restate.
+      # wrangler.toml is the Cloudflare deployment's, which lint/test's
+      # no-dev-mode reads.
       - config.capnp
+      - wrangler.toml
       - apko.yaml
       # What the image, pnpm and Task tests run or read: the recipe's steps, the
       # pin and pnpm's record of it, the install image's instructions, and the

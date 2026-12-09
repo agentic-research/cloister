@@ -203,8 +203,13 @@ Two guarantees hold within a scope:
   (ADR-0083, Still open).
 - Guarantee 4 holds wherever the lease gate enforces. Its one opt-out,
   `CLOISTER_MODE=dev` with no authority configured
-  ([ADR-0053](0053-lease-gate-authority-resolution.md)), leaves it off, and
-  `lint:no-dev-mode` refuses a committed config that sets dev mode.
+  ([ADR-0053](0053-lease-gate-authority-resolution.md)), leaves it off.
+  `lint:no-dev-mode` reads each configuration this repository ships for a
+  deployment by its parser (the workerd config the gateway image ships,
+  `wrangler.toml`, and each cluster's bundle environments), and refuses a
+  `CLOISTER_MODE` in any of them that is not the literal `prod`
+  ([ADR-0042](0042-turnkey-harness-dev-run.md), amended 2026-12-09). A
+  Cloudflare secret is kept outside the repository, and no rail reads it.
 
 Most of the gaps are one boundary, the one
 [ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)
