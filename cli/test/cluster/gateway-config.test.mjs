@@ -455,6 +455,15 @@ test("a value the render cannot hold to the host's declaration is refused, namin
       /bundle "gateway" runs the gateway, and its env row "MODE" is bound to no connection, so it is a value of the gateway's configuration, and neither config\.capnp nor gateway\.json takes one of that name from its environment: they take "LEVEL", "KEY"\. A Worker reads a variable only through a binding \(ADR-0090 §5, §8\)/,
     ],
     [
+      // workerd reads this one itself: in its environment at all, the empty
+      // value included, it turns every autogate on (ADR-0013, amended
+      // 2026-12-09). It is refused as any value no binding reads is.
+      "a variable workerd reads itself",
+      ENVIRONMENT_BASE,
+      await parseTomlToCluster(withRows(["WORKERD_ALL_AUTOGATES", 'value = ""'])),
+      /bundle "gateway" runs the gateway, and its env row "WORKERD_ALL_AUTOGATES" is bound to no connection, so it is a value of the gateway's configuration, and neither config\.capnp nor gateway\.json takes one of that name from its environment/,
+    ],
+    [
       "a variable of another name",
       ENVIRONMENT_BASE.replace('fromEnvironment = "LEVEL"', 'fromEnvironment = "LOG_LEVEL"'),
       cluster,

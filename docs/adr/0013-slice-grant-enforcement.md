@@ -506,10 +506,14 @@ pin moved. This rule keeps the Worker's date and moves the reading.
   `v8Flags`, `extensions` and `autogates` act on every Worker in the
   process, and no rail reads them. An autogate changes what workerd does,
   and no Worker's flags or date name it. This is the same gap one level up,
-  and it is the next thing to close.
+  and it is the next thing to close. *(Decided 2026-12-09, in the amendment
+  below: a config sets no other field, Inv 21.)*
 - **A Worker's modules.** Inv 1 lets a Worker's code through unread, by kind
   as well as by content. (8) is why the two Python kinds open nothing on
-  this workerd. A kind a later workerd adds is not refused.
+  this workerd. A kind a later workerd adds is not refused. *(Decided
+  2026-12-09, in the amendment below: a cluster-tier Worker's modules are of
+  the six kinds the rail reads, and a module of any other is refused, by
+  Inv 1.)*
 - **What a Worker can import.** The modules workerd builds in
   (`cloudflare:sockets` and the rest) are listed nowhere a test can read. A
   flag that adds one is a flag, so it is in the list or refused. What each
@@ -530,6 +534,123 @@ pin moved. This rule keeps the Worker's date and moves the reading.
   handed over. That workerd dials nothing for a held Worker's beacon is read
   when workerd is stopped, after every Worker has answered for its other
   requests. Where a beacon goes is what the recording Worker shows.
+- **What a `text` binding says.** Unchanged from the 2026-12-05 amendment.
+
+## Amendment 2026-12-09 — what workerd applies to every Worker in its process is read
+
+The amendment above left two things open a level up from a Worker's fields:
+the fields of workerd's `Config` beside `services` and `sockets`, and the
+kinds of a Worker's modules. This one decides both. It also reads a variable
+workerd takes from its own environment, which turns on what an autogate
+does.
+
+### What workerd does
+
+Four more things about the pinned workerd (1.20260511.1), each watched on
+it.
+
+1. **An autogate is on for every Worker in the process.** A gate turns on a
+   code path of workerd itself. The pinned workerd has one a Worker can ask
+   about, `workerd-autogate-test-workerd`, through `isTestAutogateEnabled()`
+   of the module `workerd:unsafe`, which it gives a Worker under the
+   experimental flag `unsafe_module`. Named in the config's `autogates`, the
+   gate was on for each of two Workers, and neither named it. `workerd serve
+   --help` names no option for one.
+
+2. **WORKERD_ALL_AUTOGATES in its environment turns every gate on, whatever
+   its value.** With the variable set to `1`, `0`, `false` or the empty
+   text, the test gate was on. With an environment that does not hold it,
+   the gate was off. No config names the variable, and no Worker does.
+
+3. **It takes a gate's name it does not know.** Given
+   `workerd-autogate-no-such-gate`, it served and said nothing. Given a name
+   without that prefix, `no-prefix-gate`, it wrote "Autogate configuration
+   includes gate with invalid prefix." and served all the same. So a
+   config's `autogates` cannot be read against the gates the pinned workerd
+   has: a name no gate has today may be one a later workerd turns on.
+
+4. **A config is read as a Worker is.** `capnp eval` prints a `Config` that
+   sets nothing as `structuredLogging`, false, and nothing else, and a
+   Worker's module that sets nothing as its union's first member, an
+   `esModule` of the empty text. A list written empty is printed as set.
+   This is (1) of the 2026-12-05 amendment, for two more types.
+
+The other fields are the schema's to describe. `v8Flags` are passed to V8,
+and "can have all sorts of wild effects including completely breaking
+everything". `extensions` "provide capabilities to all workers", as modules
+each Worker may import. `structuredLogging` and `logging` set how workerd
+writes its logs.
+
+### Decision
+
+**A config sets `services` and `sockets`, the fields the rails read, and
+leaves every other field of workerd's `Config` as the schema has it unset.**
+This is Inv 21, and it holds every config the rails read, whatever the tier
+of the Workers in it. What a field of `Config` does, it does to every Worker
+in the process, and the gateway's own is one of them: by (1) an autogate
+changes what workerd does for the gateway's Worker as for any other. Every
+config the rails read holds the gateway's Worker, which is hypervisor-tier,
+and the no-network Worker, so a rule held only where a cluster-tier Worker
+runs would hold none of them today.
+
+The fields are not listed, as a Worker's are not under Inv 1: a field a
+later workerd adds is refused when a config sets it. A field comes to be
+admitted as a flag does, once what it does to the Workers in the process
+has been read and written, here and in the rail.
+
+**A cluster-tier Worker's modules are code and data: an ES module, a
+CommonJS module, text, data, Wasm or JSON.** This is Inv 1, which reads a
+module's kind as it reads a Worker's fields: the kind is a member of the
+schema's union, printed as a field (4), and a member outside those six is
+refused by name, with no list of them. That refuses `pythonModule`,
+`pythonRequirement`, `obsolete` (the place the schema keeps for a kind it
+retired), and any kind a later workerd adds. (8) of the amendment above is
+why the Python kinds open nothing on the pinned workerd, and that is what
+one workerd does: a requirement is a package workerd installs, in the
+schema's words, "prior to the execution of the worker".
+
+**What workerd reads from its environment is held where a placement gives
+the environment.** A placement writes a Worker host's variables through one
+function, `placedEnvRows` (`cli/lib/cluster/hosts.mjs`): the values of its
+configuration, and nothing else. Compose does, and so do the Kubernetes and
+Knative workloads `cluster lower` writes. The render refuses a value the
+config takes from no binding ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+§5), so an env row named WORKERD_ALL_AUTOGATES is refused, and
+`lint:binding-parity` refuses a binding that no code reads. The image sets
+`CLOISTER_DATA` and nothing else (`apko.yaml`).
+
+### What holds it
+
+- **Inv 21** refuses a config that sets a field of `Config` beside
+  `services` and `sockets`, by the field's name, in each cluster directory,
+  and says how many Workers that config's process runs.
+- **Inv 1** refuses a cluster-tier Worker's module of a kind it does not
+  read, by the kind's name.
+- `lint/test/workerd-start.test.mjs` runs (1) to (3).
+- `lint/test/workerd-config.test.mjs` holds (4), and that a field or a kind
+  a later workerd adds is named.
+- `lint/test/bundle-isolation.test.mjs` has the rail refuse each field of
+  `Config` beside the two, a list written empty included, and each kind of
+  module it does not read, and admit a Worker with a module of each kind it
+  reads.
+- `cli/test/cluster/gateway-config.test.mjs` has the render refuse an env
+  row named WORKERD_ALL_AUTOGATES, its value empty, on the gateway's host.
+
+### What is still open
+
+- **Which variables workerd reads, by name.** The chain above holds a
+  variable by what the gateway's code reads, and not by what workerd
+  reads. Code that read a binding under a name workerd also takes from its
+  environment would have the placement set it. Which names workerd takes is
+  listed nowhere a test can read, as the modules it builds in are not.
+- **A run on a developer's host.** `task serve:local` gives workerd the
+  shell's environment, with the declared values set over it
+  (`dev/serve-local.mjs`), so a WORKERD_ALL_AUTOGATES in that shell reaches
+  it. Giving that run a placement's environment and nothing else would
+  close it. What else workerd reads from a host's environment, on each
+  system a developer runs it on, has not been read, and that is the first
+  step.
+- **What a Worker can import.** Unchanged from the amendment above.
 - **What a `text` binding says.** Unchanged from the 2026-12-05 amendment.
 
 ## Context
