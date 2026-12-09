@@ -19,7 +19,9 @@ test("the clean image excludes every local dependency and build cache", () => {
 
 test("the image runs the real first-time install and installed confinement binary", () => {
   const dockerfile = read("test/install-image/Dockerfile");
-  assert.match(dockerfile, /^FROM node:22-bookworm$/m);
+  // The image chooses its Node. `task install` runs pnpm, which refuses one
+  // package.json's engines does not admit (lint/test/node-range.test.mjs).
+  assert.match(dockerfile, /^FROM node:\d+-bookworm$/m);
   assert.match(dockerfile, /task install/);
   // The image installs the pnpm package.json pins and states no version of
   // its own; lint/test/pnpm-pin.test.mjs runs the instruction.
@@ -29,16 +31,6 @@ test("the image runs the real first-time install and installed confinement binar
   assert.match(dockerfile, /cloister cluster generate --check/);
   assert.match(dockerfile, /cloister run .*--dry-run/);
   assert.match(dockerfile, /CLOISTER_REQUIRE_CONFINEMENT=1/);
-});
-
-test("every supported environment declares the Node 22 runtime Wrangler requires", () => {
-  assert.equal(JSON.parse(read("package.json")).engines.node, ">=22");
-  assert.match(read("bin/cloister.mjs"), /major < 22/);
-  assert.match(read("bin/cloister.mjs"), /Node 22 or newer is required/);
-
-  for (const workflow of [".github/workflows/ci.yml", ".github/workflows/generated-drift.yml"]) {
-    assert.doesNotMatch(read(workflow), /node-version:\s*["']?20["']?/);
-  }
 });
 
 test("the binary conformance test can require an installed binary without skips", () => {

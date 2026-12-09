@@ -3,11 +3,14 @@
 // A Taskfile command that runs a script which dynamically imports TypeScript
 // must invoke it through the TS loader, not bare `node`.
 //
-// Node 20 — what CI runs — has no TS loader and throws `Unknown file extension
-// ".ts"`. Node 25, which this repo's developers are on, strips types natively.
-// So a bare-`node` invocation of a script that imports a .ts module works on
-// every developer machine and fails on every CI runner. It stays invisible for
-// exactly as long as nothing in CI invokes that task.
+// When this rail was written CI ran Node 20, which has no TS loader and throws
+// `Unknown file extension ".ts"`, and developers ran Node 25, which strips
+// types itself. Every Node package.json's `engines.node` admits now strips
+// them, and does no more: a constructor's parameter properties are syntax it
+// refuses, and an import of `./x.js` that TypeScript reads as `./x.ts` names a
+// file it does not find. src/ writes both, and tsx reads both. So a bare-`node`
+// invocation of a script that imports a .ts module works while that module
+// imports nothing of the kind, and fails, on every machine, the day it does.
 //
 // Both known instances were latent for that reason:
 //
@@ -77,8 +80,8 @@ test("every Taskfile command running a TS-importing script uses the TS loader", 
   assert.deepEqual(
     violations,
     [],
-    `these invoke a TS-importing script with bare node — works on Node 25, throws\n` +
-    `\`Unknown file extension ".ts"\` on CI's Node 20:\n` +
+    `these invoke a TS-importing script with bare node, which loads a .ts module only while\n` +
+    `it uses no syntax Node's type stripping refuses and imports no ./x.js that means ./x.ts:\n` +
     violations.map((v) => `  ${v}`).join("\n") +
     `\nUse {{.NODE_TSX}}.`,
   );

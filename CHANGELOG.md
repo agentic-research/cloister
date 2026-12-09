@@ -8,6 +8,34 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Node's range is stated once, and every install is held to it
+
+- `engines.node` in `package.json` is `^22.20.0 || ^24.12.0 || >=25.0.0`,
+  what every locked package declares it runs on. It said `>=22`, and the
+  lockfile held mermaid, its parser and commander at `>=22.12.0`, vite at
+  `^20.19.0 || >=22.12.0`, vitest at `^20.0.0 || ^22.0.0 || >=24.0.0`, and
+  @napi-rs/lzma-linux-x64-gnu, which rollup lists as an optional dependency,
+  at `^22.20 || ^24.12 || >=25`.
+  `package.json` names the platforms the repository runs on, `os` darwin and
+  linux and `cpu` arm64 and x64, which decide the packages that count.
+- `pnpm-workspace.yaml` sets `engineStrict`: pnpm refuses an install on a
+  Node the range does not admit, and one of a dependency that declares it
+  does not run on the Node installing it. pnpm warned on both and installed.
+- `cloister install` no longer compares Node's major with 22 by hand: pnpm
+  refuses, names the range and the Node it was given, and does so with
+  `node_modules` already installed too. The install docs point at
+  `engines.node` and state no version of their own; CI and the install image
+  choose a Node, and pnpm holds the choice to the range.
+- `lint/test/node-range.test.mjs` holds the range to every locked package
+  that installs on a platform `package.json` names, an optional one included,
+  read as pnpm reads a range (a prerelease of Node in it), and runs pnpm with
+  this repository's `pnpm-workspace.yaml` below the range and at its lowest
+  release. It replaces a test that asserted the literals.
+- `lint/test/tsx-invocation.test.mjs` says why the loader is still needed:
+  every Node the range admits strips types itself, and refuses a
+  constructor's parameter properties and an import of `./x.js` that means
+  `./x.ts`, which `src/` writes. It said CI runs Node 20.
+
 ### 2026-12 — ws 8.23 in the test toolchain
 
 - The `ws` override in `pnpm-workspace.yaml` lifts every `ws` below 8.23.0 to
