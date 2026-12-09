@@ -7,11 +7,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { connect, createServer } from "node:net";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { rmSync } from "node:fs";
 import { join } from "node:path";
 
 import { EDGE_HOST, describeEdge, edgePorts, isEdge, openEdgeListeners } from "../../lib/cluster/edge-relay.mjs";
+import { makeChannelDir } from "../../lib/cluster/up.mjs";
 import { freePort } from "./free-ports.mjs";
 
 // A bundle as the parser returns it: placed microvm in every environment, or
@@ -120,7 +120,9 @@ for (const [label, listenArgs] of [
 }
 
 test("listeners bind loopback only, relay bytes after activation, and free the port on close", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "edge-"));
+  // The directory `cluster up` gives a bundle's sockets, short enough for
+  // sun_path however deep the temp directory is.
+  const dir = makeChannelDir();
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const socketPath = join(dir, "dolt.mysql.sock");
   const echo = createServer((c) => c.pipe(c));

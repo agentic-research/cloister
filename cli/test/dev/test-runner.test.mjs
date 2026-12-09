@@ -7,12 +7,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { failedTests, runNodeTests, tsxCacheName } from "../../lib/dev/test-runner.mjs";
+import { SUN_PATH_BYTES, failedTests, runNodeTests, tsxCacheName } from "../../lib/dev/test-runner.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -135,6 +136,52 @@ test("a failing run that also leaves something keeps its status, and says both",
   const text = said.join("\n");
   assert.match(text, /2 failing test\(s\):/);
   assert.match(text, /left 1 entry in the temp directory/);
+});
+
+// A child that binds a unix socket at the path it is given, and says what
+// became of the listen.
+const LISTEN = [
+  'const server = require("node:net").createServer();',
+  'server.on("error", (e) => { console.log(e.code); process.exit(0); });',
+  'server.listen(process.argv[1], () => { console.log("listening"); server.close(); });',
+].join("\n");
+
+test("the temp directory is as deep as sun_path, so a socket bound beneath it is never bound at its path", () => {
+  let seen;
+  runNodeTests({
+    root: ROOT,
+    spawn: leavingNode("ok 1 - a\n1..1\n", 0, (temp) => {
+      const socket = join(temp, "edge-Ab12Cd", "dolt.mysql.sock");
+      mkdirSync(dirname(socket));
+      const bound = spawnSync(process.execPath, ["-e", LISTEN, socket], { encoding: "utf8" });
+      seen = { bytes: Buffer.byteLength(temp), said: bound.stdout.trim(), there: existsSync(socket) };
+      rmSync(dirname(socket), { recursive: true });
+    }),
+    log: () => {},
+  });
+  assert.ok(seen.bytes >= SUN_PATH_BYTES, `${seen.bytes} bytes`);
+  assert.equal(seen.there, false);
+  // Linux binds as much of the path as sun_path holds, the temp directory's
+  // own path, where a directory already is.
+  if (process.platform === "linux") assert.equal(seen.said, "EADDRINUSE");
+});
+
+test("a run whose tests make anything beside the temp directory fails, naming each path", () => {
+  const said = [];
+  let beside;
+  const status = runNodeTests({
+    root: ROOT,
+    spawn: leavingNode("ok 1 - a\n1..1\n", 0, (temp) => {
+      beside = join(dirname(temp), "tttt");
+      writeFileSync(beside, "");
+    }),
+    log: (line) => said.push(line),
+  });
+  assert.equal(status, 1);
+  const text = said.join("\n");
+  assert.match(text, /made 1 entry beside the temp directory/);
+  assert.ok(said.includes(`  ${beside}`), text);
+  assert.equal(existsSync(beside), false, "the run removes it with its directory");
 });
 
 test("the terminal still gets the full results, as before", () => {

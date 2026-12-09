@@ -212,8 +212,11 @@ test("nono: --open-port reaches localhost TCP (the vault-proxy seam)", { skip: S
 });
 
 test("nono: --allow-unix-socket reaches the UDS seam", { skip: SKIP }, async () => {
-  // sun_path caps at ~104 bytes on macOS — keep the socket path short.
-  const sockDir = mkdtempSync(join(realpathSync(tmpdir()), "nono-uds-"));
+  // A socket's path must fit sun_path (104 bytes on macOS) however deep the
+  // temp directory is: under /tmp, by its real path (macOS /tmp is a
+  // symlink), as `cluster up` makes its channel directory (makeChannelDir,
+  // cli/lib/cluster/up.mjs).
+  const sockDir = realpathSync(mkdtempSync("/tmp/nono-uds-"));
   const sock = join(sockDir, "s.sock");
   const server = createServer((c) => { c.on("error", () => {}); c.end("uds-hello"); });
   await new Promise((res) => server.listen(sock, res));
