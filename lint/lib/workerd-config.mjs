@@ -152,34 +152,38 @@ export function evalWorkerdValue(root, type, text) {
 }
 
 /**
- * A Worker that sets nothing, as `capnp eval` prints it: the numbers,
- * booleans, enums and union members the schema gives an unset Worker, and no
- * other field.
+ * A value of workerd's schema that sets nothing, as `capnp eval` prints it:
+ * the numbers, booleans, enums and union members the schema gives one left
+ * unset, and no other field.
  *
  * @param {string} root the repository whose workerd schema it is read against
+ * @param {string} type a struct of workerd.capnp: "Worker", "Config", "Worker.Module"
  * @returns {Record<string, any>}
  */
-export function unsetWorker(root) {
-  return evalWorkerdValue(root, "Worker", "()");
+export function unsetValue(root, type) {
+  return evalWorkerdValue(root, type, "()");
 }
 
 /**
- * The fields of an evaluated Worker, outside `permitted`, that its config
- * set: those that are not as `unset` (`unsetWorker`) holds them.
+ * The fields of an evaluated value of workerd's schema (a Worker, the config
+ * itself, a Worker's module), outside `permitted`, that its config set: those
+ * that are not as `unset` (`unsetValue` of its type) holds them.
  *
- * A rail that lets a Worker set only the fields it reads asks this, and so
+ * A rail that lets a value set only the fields it reads asks this, and so
  * needs no list of the others. A field a later workerd adds is in neither the
- * Worker nor `unset` until a config sets it, or is in both with the schema's
- * value, and is named here the moment a config sets it to anything else.
+ * value nor `unset` until a config sets it, or is in both with the schema's
+ * value, and is named here the moment a config sets it to anything else. A
+ * union's member is printed as a field, so a member a later workerd adds is
+ * named the same way when a config sets it.
  *
- * @param {Record<string, any>} worker a Worker of an evaluated config
- * @param {Record<string, any>} unset a Worker that sets nothing
+ * @param {Record<string, any>} value a value of an evaluated config
+ * @param {Record<string, any>} unset a value of its type that sets nothing
  * @param {string[]} permitted the fields that are not asked about
  * @returns {string[]} field names, sorted
  */
-export function workerFieldsSetOutside(worker, unset, permitted) {
-  return [...new Set([...Object.keys(worker), ...Object.keys(unset)])]
-    .filter((field) => !permitted.includes(field) && !isDeepStrictEqual(worker[field], unset[field]))
+export function fieldsSetOutside(value, unset, permitted) {
+  return [...new Set([...Object.keys(value), ...Object.keys(unset)])]
+    .filter((field) => !permitted.includes(field) && !isDeepStrictEqual(value[field], unset[field]))
     .sort();
 }
 
