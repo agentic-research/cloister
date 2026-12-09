@@ -317,9 +317,13 @@ export const COMMANDS = [
       "are skipped (`cluster k8s`). Needs each bundle's rootfs imported for this host's " +
       "guest platform (`runtime import --bundle`).\n\n" +
       "Without --env:\n" +
-      "Runs the cluster declared by `cluster.compose.yaml` in --dir (default: " +
-      "the current directory), using nerdctl, podman or docker — whichever is " +
-      "present, or COMPOSE_CMD if set. Each image is resolved when it starts " +
+      "Runs the cluster cluster.toml declares in --dir (default: the current " +
+      "directory), from its `cluster.compose.yaml`, using nerdctl, podman or " +
+      "docker — whichever is present, or COMPOSE_CMD if set. That file must be " +
+      "what `cloister cluster generate` would write now, from cluster.toml, " +
+      "cluster.lock.toml and this machine's CLOISTER_DO_BIND; one written before " +
+      "an edit to them, or edited by hand, is refused before anything starts, and " +
+      "`up` does not rewrite it (ADR-0087). Each image is resolved when it starts " +
       "(ADR-0083 §4), through the engine compose drives (or CONTAINER_CMD). An " +
       "image written by digest runs as written, pulled by that digest if missing. " +
       "Any other image the engine holds runs by its image ID, under a tag made from " +
@@ -329,9 +333,8 @@ export const COMMANDS = [
       "records what it runs in its cloister.image labels, and `up` prints each " +
       "digest that moved since the last run. With --locked, `up` starts only a " +
       "digest cluster.toml writes or cluster.lock.toml pins, and refuses, before " +
-      "anything starts, an image with no digest or a cluster.compose.yaml whose " +
-      "images are not what cluster.toml and cluster.lock.toml render. It asks no " +
-      "registry what a tag names today.\n\n" +
+      "anything starts, an image with no digest. It asks no registry what a tag " +
+      "names today.\n\n" +
       "A scaffolded cluster includes a small Taskfile, and its `task up` command " +
       "delegates to this CLI command. Both paths therefore use one implementation " +
       "of starting a cluster.",

@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `cluster up` starts only what cluster.toml renders (ADR-0087, amended 2026-12-09)
+
+- `cloister cluster up` without `--env` refuses, before it asks the engine
+  anything, a `cluster.compose.yaml` that is not what
+  `cloister cluster generate` would write now from `cluster.toml`,
+  `cluster.lock.toml` and this machine's `CLOISTER_DO_BIND`: one written
+  before an edit to them, or edited by hand. The refusal names
+  `cloister cluster generate --dir <dir>`, which writes it. `up` does not
+  rewrite the file itself, since `generate` also rewrites `cluster.toml` in
+  canonical form. `generate` and `up` render the file through one function.
+- Upgrading: a cluster directory whose compose file was generated before an
+  edit, or under another `CLOISTER_DO_BIND`, is refused until
+  `cloister cluster generate` writes it again. This repository's
+  `task cluster:up` generates first, and `task cluster:emit` and
+  `task cluster:toml` now run the command every time: their cache of
+  `sources:` could not see `CLOISTER_DO_BIND` or a hand edit.
+- `--locked` keeps its digest rule: an image with no digest. The lock out of
+  date with the declaration, which only `--locked` refused, is refused on
+  every run (ADR-0083 §5, amended).
+
 ### 2026-12 — Each recipe ships what its cluster.toml renders, and `cluster generate` writes only what a cluster directory runs from (ADR-0087, amended 2026-12-09)
 
 - `task recipes:check`, in `task lint`, fails while a recipe's

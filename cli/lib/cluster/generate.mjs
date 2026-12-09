@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import { writeGeneratedFile } from "../atomic-write.mjs";
 import { clusterToToml } from "./cluster-to-toml.mjs";
 import { emitCloisterCapnp } from "./emit-cloister-capnp.mjs";
-import { emitCompose, parseOciPins } from "./emit-compose.mjs";
+import { generatedCompose, lockPins } from "./emit-compose.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 
 export class ClusterGenerationError extends Error {}
@@ -53,14 +53,11 @@ export async function generateClusterArtifacts({
   // to `ociPins` cannot be dropped by a destructuring list here. One was:
   // operator image pins (ADR-0083 §2) reached emit-compose's own main and not
   // this path, which writes the committed file.
-  let pins = { ociByInput: new Map(), ociByBundle: new Map(), images: new Map() };
-  const lockText = readOptional(paths.lockfile);
-  if (lockText !== null) {
-    try {
-      pins = parseOciPins(lockText);
-    } catch (error) {
-      throw new ClusterGenerationError(`${paths.lockfile}: ${error.message}`);
-    }
+  let pins;
+  try {
+    pins = lockPins(paths.lockfile);
+  } catch (error) {
+    throw new ClusterGenerationError(error.message);
   }
 
   // Compute every projection before touching any destination. A parse or
@@ -68,12 +65,7 @@ export async function generateClusterArtifacts({
   const bodies = {
     toml: clusterToToml(cluster),
     capnp: emitCloisterCapnp(cluster, { quiet: true }),
-    compose: emitCompose(cluster, pins.ociByInput, {
-      ...pins,
-      doBindPath: env.CLOISTER_DO_BIND || "",
-      exists: existsSync,
-      warn,
-    }),
+    compose: generatedCompose(cluster, pins, { env, warn }),
   };
 
   const changed = Object.entries(bodies)

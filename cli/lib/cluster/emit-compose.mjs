@@ -27,6 +27,7 @@
  *   docker compose up     (Docker Desktop / colima / docker)
  */
 
+import { existsSync, readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 import { linkedImages, ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
@@ -523,8 +524,39 @@ function unpinnedHeader(unpinned) {
   ];
 }
 
-// ── The lock ─────────────────────────────────────────────────────────────
+// ── The lock, and the file `cluster generate` writes ─────────────────────
 
 export function parseOciPins(lockText) {
   return ociPins(parseToml(lockText));
+}
+
+/**
+ * The pins of the cluster.lock.toml at `lockPath`, or none when there is no
+ * lock. A lock that does not parse throws, naming the file: it is never read
+ * as one with no pins.
+ */
+export function lockPins(lockPath) {
+  if (!existsSync(lockPath)) return { ociByInput: new Map(), ociByBundle: new Map(), images: new Map() };
+  try {
+    return parseOciPins(readFileSync(lockPath, "utf8"));
+  } catch (error) {
+    throw new Error(`${lockPath}: ${error.message}`, { cause: error });
+  }
+}
+
+/**
+ * The cluster.compose.yaml `cloister cluster generate` writes: from a parsed
+ * cluster.toml, the pins of the lock beside it (`lockPins`), and one setting
+ * of the machine, CLOISTER_DO_BIND in `env` (the process environment), which
+ * keeps each declared state in a directory under it. `cluster up` renders the
+ * file through this before it starts it, so a run starts what generate would
+ * write now (ADR-0087).
+ */
+export function generatedCompose(cluster, pins, { env = process.env, warn = console.warn } = {}) {
+  return emitCompose(cluster, pins.ociByInput, {
+    ...pins,
+    doBindPath: env.CLOISTER_DO_BIND || "",
+    exists: existsSync,
+    warn,
+  });
 }

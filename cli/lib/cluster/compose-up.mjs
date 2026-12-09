@@ -3,8 +3,10 @@
 // cli/lib/cluster/compose-up.mjs — `cloister cluster up` without --env: the
 // compose run, with every image resolved when it starts (ADR-0083 §4).
 //
-// The committed cluster.compose.yaml is started as it is, with one override
-// file beside it. The override names each service's image by a content
+// A run starts the cluster cluster.toml declares. The committed
+// cluster.compose.yaml must be what `cloister cluster generate` would write
+// now (`composeDrift`, ADR-0087), and is then started as it is, with one
+// override file beside it. The override names each service's image by a content
 // address and records that address on the container. Nothing else in the
 // committed file changes, and the first file keeps the cluster root as the
 // project directory, so relative paths and `.env` mean what they meant.
@@ -44,7 +46,8 @@ import { basename, join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
-import { emitCompose, parseOciPins } from "./emit-compose.mjs";
+import { generatedCompose, lockPins } from "./emit-compose.mjs";
+import { stateName } from "./state.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 
 /** The labels a run records on each container. */
@@ -282,71 +285,97 @@ export function staleTags(resolved, previous) {
 }
 
 /**
- * What `--locked` refuses before anything starts (ADR-0083 §5), one sentence
- * each. A locked run starts only a digest cluster.toml writes or
- * cluster.lock.toml pins, so it refuses:
- *   - a service whose image carries no digest;
- *   - a committed compose file whose images are not what cluster.toml and
- *     cluster.lock.toml render, which is the lock out of date with the
- *     declaration (Cargo's `--locked`, `npm ci`).
- * It asks no registry what a tag names today. A locked run must not depend on
- * that, and whether a pinned tag has moved is `cluster resolve`'s question.
+ * Why `up` would start a compose file that is not the cluster its directory
+ * declares, or null. `up` starts what cluster.toml declares, and the committed
+ * cluster.compose.yaml is that only while it is what `cloister cluster
+ * generate` would write now: from cluster.toml, the pins of the
+ * cluster.lock.toml beside it, and this machine's CLOISTER_DO_BIND, through
+ * `generatedCompose`, the function generate writes it with. A file written
+ * before an edit to either, or edited by hand, is refused by name before
+ * anything starts (ADR-0087). `up` does not regenerate it: generate also
+ * rewrites cluster.toml in canonical form, and starting a cluster is no
+ * reason to rewrite the operator's file. Only the compose file is compared,
+ * since it is what a run reads. When a bundle declares state, the refusal
+ * says whether this machine sets CLOISTER_DO_BIND, since the render keeps the
+ * state under it when it does and in a named volume when it does not.
  *
- * @param {{root: string, committed: Array<{service: string, image: string}>}} run
- * @returns {Promise<string[]>}
+ * @param {{root: string, file: string, env?: Record<string, string | undefined>}} run
+ * @returns {Promise<string | null>}
  */
-export async function lockedProblems({ root, committed }) {
+export async function composeDrift({ root, file, env = process.env }) {
   const tomlPath = join(root, "cluster.toml");
-  if (!existsSync(tomlPath)) {
-    return [`--locked checks cluster.compose.yaml against cluster.toml and cluster.lock.toml, and ${root} has no cluster.toml`];
-  }
-  const cluster = await parseTomlToCluster(readFileSync(tomlPath, "utf8"));
   const lockPath = join(root, "cluster.lock.toml");
-  const pins = existsSync(lockPath)
-    ? parseOciPins(readFileSync(lockPath, "utf8"))
-    : { ociByInput: new Map(), ociByBundle: new Map(), images: new Map() };
-  // Every pin, as one object (see generate.mjs).
-  const rendered = new Map(
-    composeServices(emitCompose(cluster, pins.ociByInput, { ...pins, warn: () => {} })).services.map((s) => [s.service, s.image]),
-  );
-  const named = new Map(committed.map((s) => [s.service, s.image]));
-  const regenerate = "Run `cloister cluster generate` (ADR-0083 §5)";
-  const problems = [];
-  for (const { service, image } of committed) {
-    if (!parseImageRef(image).digest) {
-      problems.push(
-        `image ${image} (service ${service}) is not pinned by digest. --locked starts only a digest ` +
-        `cluster.toml writes or cluster.lock.toml pins: \`cloister cluster resolve\` pins one that names a ` +
-        `registry, and a local build has no pin (ADR-0083 §5)`,
-      );
-    } else if (rendered.has(service) && rendered.get(service) !== image) {
-      problems.push(`service ${service} runs ${image}, but cluster.toml and cluster.lock.toml render ${rendered.get(service)}. ${regenerate}`);
-    } else if (!rendered.has(service)) {
-      problems.push(`service ${service} is in cluster.compose.yaml, and cluster.toml renders no such service. ${regenerate}`);
-    }
+  if (!existsSync(tomlPath)) {
+    return `${root} has no cluster.toml. \`up\` starts the cluster a cluster.toml declares, from the ` +
+      "cluster.compose.yaml `cloister cluster generate` writes from it";
   }
-  for (const service of rendered.keys()) {
-    if (!named.has(service)) problems.push(`cluster.toml renders service ${service}, and cluster.compose.yaml has none. ${regenerate}`);
+  let cluster;
+  try {
+    cluster = await parseTomlToCluster(readFileSync(tomlPath, "utf8"));
+  } catch (error) {
+    return `${tomlPath}: ${error.message}`;
   }
-  return problems;
+  let rendered;
+  try {
+    rendered = generatedCompose(cluster, lockPins(lockPath), { env, warn: () => {} });
+  } catch (error) {
+    return error.message;
+  }
+  if (readFileSync(file, "utf8") === rendered) return null;
+  const sources = existsSync(lockPath) ? "cluster.toml and cluster.lock.toml render" : "cluster.toml renders";
+  const stateful = (cluster.bundles ?? []).some((bundle) => stateName(bundle) !== "");
+  const machine = !stateful ? "" : env.CLOISTER_DO_BIND
+    ? ", with this machine's CLOISTER_DO_BIND"
+    : ", with CLOISTER_DO_BIND unset on this machine";
+  return `cluster.compose.yaml is not what ${sources} now${machine}. ` +
+    `\`cloister cluster generate --dir ${root}\` writes it (ADR-0087)`;
 }
 
 /**
- * `cloister cluster up` without --env: resolve, record and start.
+ * What `--locked` refuses before anything starts (ADR-0083 §5), one sentence
+ * each: a service whose image carries no digest. A locked run starts only a
+ * digest cluster.toml writes or cluster.lock.toml pins. The compose file is
+ * what they render (`composeDrift`, which every run passes first), so a digest
+ * it names is one of theirs, and an image with none is one nothing pins.
+ * It asks no registry what a tag names today. A locked run must not depend on
+ * that, and whether a pinned tag has moved is `cluster resolve`'s question.
+ *
+ * @param {Array<{service: string, image: string}>} services
+ * @returns {string[]}
+ */
+export function lockedProblems(services) {
+  return services
+    .filter(({ image }) => !parseImageRef(image).digest)
+    .map(({ service, image }) =>
+      `image ${image} (service ${service}) is not pinned by digest. --locked starts only a digest ` +
+      `cluster.toml writes or cluster.lock.toml pins: \`cloister cluster resolve\` pins one that names a ` +
+      `registry, and a local build has no pin (ADR-0083 §5)`);
+}
+
+/**
+ * `cloister cluster up` without --env: check, resolve, record and start.
  *
  * @param {{root: string, file: string, compose: string[], detach: boolean, locked?: boolean}} run
- * @returns {Promise<number>} compose's exit status, or 1 when an image cannot be resolved
+ * @returns {Promise<number>} compose's exit status, or 1 when the compose file is not what
+ *   cluster.toml renders, a locked image has no digest, or an image cannot be resolved
  */
 export async function composeUp({ root, file, compose, detach, locked = false }, deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   const exec = deps.exec ?? execCollect;
   const spawnImpl = deps.spawn ?? nodeSpawn;
-  const engine = engineFor(compose, deps.env ?? process.env);
+  const env = deps.env ?? process.env;
+  const engine = engineFor(compose, env);
 
+  const drift = await composeDrift({ root, file, env });
+  if (drift) {
+    errLog(`cloister cluster up: ${drift}`);
+    errLog("cloister cluster up: nothing was started");
+    return 1;
+  }
   const { project, services } = composeServices(readFileSync(file, "utf8"));
   if (locked) {
-    const problems = await lockedProblems({ root, committed: services });
+    const problems = lockedProblems(services);
     if (problems.length > 0) {
       for (const problem of problems) errLog(`cloister cluster up: ${problem}`);
       errLog("cloister cluster up: nothing was started");

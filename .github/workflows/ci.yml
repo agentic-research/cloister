@@ -492,7 +492,7 @@ jobs:
       - name: Emit, start, and have every bundle try every wired socket
         run: task smoke:compose-hold
 
-      - name: cluster up runs each image by what it resolved when it started it (ADR-0083 §4)
+      - name: cluster up starts only what cluster.toml renders, each image by what it resolved when it started it (ADR-0083 §4, ADR-0087)
         run: task smoke:compose-up-images
 
   # The same, for the Knative lowering and for edges between the two

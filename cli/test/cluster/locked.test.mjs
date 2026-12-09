@@ -53,33 +53,40 @@ async function committed(dir) {
 
 test("compose: every image pinned, by the declaration or the lock, and rendered as committed, passes", async () => {
   await inDir({ "cluster.toml": toml(bundle("api", "ghcr.io/acme/api:1.4"), bundle("db", `ghcr.io/acme/db@${B}`)), "cluster.lock.toml": lock([["ghcr.io/acme/api:1.4", A]]) }, async (dir) => {
-    assert.deepEqual(await lockedProblems({ root: dir, committed: await committed(dir) }), []);
+    assert.deepEqual(lockedProblems(await committed(dir)), []);
   });
 });
 
 test("compose: an image with no digest is refused by name, and a local build has no pin to give it", async () => {
   await inDir({ "cluster.toml": toml(bundle("api", "ghcr.io/acme/api:1.4"), bundle("router", "cloister:0.1.0")), "cluster.lock.toml": lock([["ghcr.io/acme/api:1.4", A]]) }, async (dir) => {
-    const problems = await lockedProblems({ root: dir, committed: await committed(dir) });
+    const problems = lockedProblems(await committed(dir));
     assert.equal(problems.length, 1, problems.join("\n"));
     assert.match(problems[0], /^image cloister:0\.1\.0 \(service router\) is not pinned by digest\. --locked starts only a digest cluster\.toml writes or cluster\.lock\.toml pins/);
   });
 });
 
-test("compose: a committed file the lock has moved on from is refused, which is the lock out of date with the declaration", async () => {
+// The lock out of date with the declaration (Cargo's `--locked`, `npm ci`) is
+// refused before every run, locked or not: the compose file must be what
+// cluster.toml and cluster.lock.toml render now (ADR-0087). Each way a file
+// stops being that is in compose-up.test.mjs.
+test("compose: a locked run the lock has moved on from is refused before the engine is asked anything", async () => {
   await inDir({ "cluster.toml": toml(bundle("api", "ghcr.io/acme/api:1.4")), "cluster.lock.toml": lock([["ghcr.io/acme/api:1.4", A]]) }, async (dir) => {
-    const services = await committed(dir);
+    assert.deepEqual(lockedProblems(await committed(dir)), []);
     writeFileSync(join(dir, "cluster.lock.toml"), lock([["ghcr.io/acme/api:1.4", B]]));
-    const problems = await lockedProblems({ root: dir, committed: services });
-    assert.deepEqual(problems, [
-      `service api runs ghcr.io/acme/api:1.4@${A}, but cluster.toml and cluster.lock.toml render ghcr.io/acme/api:1.4@${B}. Run \`cloister cluster generate\` (ADR-0083 §5)`,
+    const asked = [];
+    let started = false;
+    const errors = [];
+    const code = await composeUp(
+      { root: dir, file: join(dir, "cluster.compose.yaml"), compose: ["docker", "compose"], detach: true, locked: true },
+      { exec: (bin, args) => { asked.push([bin, ...args].join(" ")); return { status: 1, stdout: "", stderr: "" }; }, spawn: () => { started = true; }, log: () => {}, errLog: (l) => errors.push(l), env: {} },
+    );
+    assert.equal(code, 1);
+    assert.equal(started, false);
+    assert.deepEqual(asked, []);
+    assert.deepEqual(errors, [
+      `cloister cluster up: cluster.compose.yaml is not what cluster.toml and cluster.lock.toml render now. \`cloister cluster generate --dir ${dir}\` writes it (ADR-0087)`,
+      "cloister cluster up: nothing was started",
     ]);
-  });
-});
-
-test("compose: a locked run is refused without cluster.toml to check against", async () => {
-  await inDir({}, async (dir) => {
-    const problems = await lockedProblems({ root: dir, committed: [] });
-    assert.match(problems[0], /--locked checks cluster\.compose\.yaml against cluster\.toml and cluster\.lock\.toml, and .* has no cluster\.toml/);
   });
 });
 
