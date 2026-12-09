@@ -25,6 +25,7 @@ import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseYaml } from "yaml";
@@ -48,8 +49,18 @@ const CODE_DIRECTORY = posix.join(GATEWAY_IMPORT_PATH, posix.dirname(CODE_IMPORT
 const work = sandbox("gateway-code-");
 after(() => rmSync(work, { recursive: true, force: true }));
 
+/**
+ * The build's environment: the test's, less any banner setting of the
+ * shell's, so the build's own is what runs, and with a temp directory of the
+ * build's alone.
+ */
+const TEMP = join(work, "tmp");
+mkdirSync(TEMP);
+const ENV = { ...process.env, WRANGLER_SEND_METRICS: "false", TMPDIR: TEMP };
+delete ENV.WRANGLER_HIDE_BANNER;
+
 /** Run the build from `cwd` into `dir`. */
-const build = (dir, cwd = REPO) => spawnSync(process.execPath, [SCRIPT, dir], { cwd, encoding: "utf8", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
+const build = (dir, cwd = REPO) => spawnSync(process.execPath, [SCRIPT, dir], { cwd, encoding: "utf8", env: ENV });
 
 /** What the build wrote, the first time it is asked for: the build takes a while, and every test below reads the one it wrote. */
 let built;
@@ -124,6 +135,16 @@ test("the build writes the Worker wrangler bundles and code.capnp beside it, whi
   assert.ok(wasm.length > 0, `the build wrote no wasm module: ${files.join(", ")}`);
   assert.equal(readFileSync(join(dir, "code.capnp"), "utf8"), codeCapnp(TEMPLATE, wasm));
   assert.match(ran.stdout, /emit-workerd-code: wrote .*code\.capnp/);
+});
+
+test("the build names the wrangler it runs, which prints no banner and asks the npm registry nothing", { timeout: 180_000 }, () => {
+  const { ran } = builtCode();
+  const { version } = createRequire(join(REPO, "package.json"))("wrangler/package.json");
+  assert.ok(ran.stdout.includes(`emit-workerd-code: wrangler ${version} bundles src/index.ts\n`), ran.stdout);
+  assert.doesNotMatch(ran.stdout, /\u26C5/, "wrangler printed its banner");
+  // The banner's update check keeps what the registry answered in the temp
+  // directory, as update-check/wrangler-latest.json.
+  assert.deepEqual(readdirSync(TEMP), [], "the build left something in its temp directory");
 });
 
 test("the build refuses, before wrangler runs, a directory that holds files, a missing template, and one it cannot read", () => {

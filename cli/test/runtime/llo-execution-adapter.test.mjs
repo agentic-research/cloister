@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -211,8 +211,12 @@ function envelope(limits = OCI_LIMITS) {
   };
 }
 
+/** The envelopes this file writes, removed when its tests end. */
+const work = mkdtempSync(join(tmpdir(), "cloister-llo-"));
+after(() => rmSync(work, { recursive: true, force: true }));
+
 function writeEnvelope(value) {
-  const root = mkdtempSync(join(tmpdir(), "cloister-llo-"));
+  const root = mkdtempSync(join(work, "envelope-"));
   const envelopePath = join(root, "execution.json");
   writeFileSync(envelopePath, JSON.stringify(value));
   return envelopePath;
@@ -289,7 +293,7 @@ test("the limits-revision gate reads the entry by name, not by position", () => 
 });
 
 test("LLO envelope client rejects an envelope without both generated objects", async () => {
-  const root = mkdtempSync(join(tmpdir(), "cloister-llo-"));
+  const root = mkdtempSync(join(work, "invalid-"));
   const envelopePath = join(root, "invalid.json");
   writeFileSync(envelopePath, JSON.stringify({ spec: {} }));
   await assert.rejects(

@@ -15,10 +15,10 @@
 // ran their own main once bundled, files read from beside the module that
 // were not there, and a schema loaded through tsx.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { copyFileSync, cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, mkdtempSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -33,6 +33,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const SAMPLE = resolve(ROOT, "test/fixtures/terraform/kubernetes-plan.show.json");
 
 const work = mkdtempSync(join(tmpdir(), "cloister-bundle-"));
+after(() => rmSync(work, { recursive: true, force: true }));
 /** Run the one file, from `cwd`, with nothing from this checkout: a stranger's machine has none of it. */
 const cli = (args, cwd = work) => spawnSync(process.execPath, ["cloister.mjs", ...args], {
   cwd,

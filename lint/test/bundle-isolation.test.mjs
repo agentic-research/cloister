@@ -74,31 +74,32 @@ const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
  */
 function makeScenario({ clusterTs, configCapnp, omitClusterTs = false, noGateway = false, renderedEdit, renderRefused, renderedFromTs }) {
   const dir = mkdtempSync(resolve(tmpdir(), "lint-bundle-isolation-"));
+  const cleanup = () => rmSync(dir, { recursive: true, force: true });
   const workDir = resolve(dir, "work");
   const generatedDir = resolve(workDir, "src/generated");
-
-  mkdirSync(workDir, { recursive: true });
-  mkdirSync(generatedDir, { recursive: true });
-
-  // Symlink node_modules so workerd.capnp is reachable.
-  symlinkSync(
-    resolve(REPO_ROOT, "node_modules"),
-    resolve(workDir, "node_modules"),
-  );
-
   const clusterTsPath = resolve(generatedDir, "cluster.ts");
-  writeFileSync(resolve(workDir, "config.capnp"), configCapnp);
-  if (!omitClusterTs) {
-    writeFileSync(clusterTsPath, clusterTs);
-    renderFixture(workDir, configCapnp, clusterOf(renderedFromTs ?? clusterTs), { noGateway, renderedEdit, renderRefused });
+  try {
+    mkdirSync(generatedDir, { recursive: true });
+
+    // Symlink node_modules so workerd.capnp is reachable.
+    symlinkSync(
+      resolve(REPO_ROOT, "node_modules"),
+      resolve(workDir, "node_modules"),
+    );
+
+    writeFileSync(resolve(workDir, "config.capnp"), configCapnp);
+    if (!omitClusterTs) {
+      writeFileSync(clusterTsPath, clusterTs);
+      renderFixture(workDir, configCapnp, clusterOf(renderedFromTs ?? clusterTs), { noGateway, renderedEdit, renderRefused });
+    }
+  } catch (e) {
+    // The test that asked for the scenario fails, and never holds its
+    // cleanup: the directory is removed here.
+    cleanup();
+    throw e;
   }
 
-  return {
-    dir,
-    workDir,
-    clusterTsPath,
-    cleanup: () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} },
-  };
+  return { dir, workDir, clusterTsPath, cleanup };
 }
 
 /** The cluster a fixture's cluster.ts exports, as clusterTs() wrote it. */

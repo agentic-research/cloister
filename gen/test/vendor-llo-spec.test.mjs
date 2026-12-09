@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,9 +41,10 @@ test("each vendored directory holds exactly the files the table lists, each at i
   }
 });
 
-/** A stand-in for ley-line-open: one spec, one tagged release. */
-function standIn({ tamper = false } = {}) {
+/** A stand-in for ley-line-open: one spec, one tagged release, removed when the test `t` ends. */
+function standIn(t, { tamper = false } = {}) {
   const repo = mkdtempSync(join(tmpdir(), "llo-standin-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } });
   git("init", "-q");
   const spec = join(repo, "rs/ll-core/schema-spec/demo/v1");
@@ -61,9 +62,10 @@ function standIn({ tamper = false } = {}) {
 
 const DEMO = [{ spec: "demo/v1", into: "fixtures/llo-demo-v1", files: ["schema.json", "test-vectors/one.json"] }];
 
-test("it writes each file from the release's commit, headed by the release, and --check then agrees", () => {
-  const { repo, commit } = standIn();
+test("it writes each file from the release's commit, headed by the release, and --check then agrees", (t) => {
+  const { repo, commit } = standIn(t);
   const root = mkdtempSync(join(tmpdir(), "llo-vendored-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const opts = { tag: "v9.9.9", commit, root, specs: DEMO, net: false };
   const first = vendorLloSpecs(repo, opts);
   assert.deepEqual(first.written.sort(), ["fixtures/llo-demo-v1/VECTORS.sha256", "fixtures/llo-demo-v1/schema.json", "fixtures/llo-demo-v1/test-vectors/one.json"]);
@@ -73,18 +75,20 @@ test("it writes each file from the release's commit, headed by the release, and 
   assert.deepEqual(vendorLloSpecs(repo, opts).written, [], "a second run writes nothing");
 });
 
-test("--check names a vendored file that is not the release's", () => {
-  const { repo, commit } = standIn();
+test("--check names a vendored file that is not the release's", (t) => {
+  const { repo, commit } = standIn(t);
   const root = mkdtempSync(join(tmpdir(), "llo-vendored-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   const opts = { tag: "v9.9.9", commit, root, specs: DEMO, net: false };
   vendorLloSpecs(repo, opts);
   writeFileSync(join(root, "fixtures/llo-demo-v1/schema.json"), '{"type":"string"}\n');
   assert.deepEqual(vendorLloSpecs(repo, { ...opts, check: true }).differs, ["fixtures/llo-demo-v1/schema.json"]);
 });
 
-test("a file that does not match LLO's own VECTORS.sha256 is refused, not vendored", () => {
-  const { repo, commit } = standIn({ tamper: true });
+test("a file that does not match LLO's own VECTORS.sha256 is refused, not vendored", (t) => {
+  const { repo, commit } = standIn(t, { tamper: true });
   const root = mkdtempSync(join(tmpdir(), "llo-vendored-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
   assert.throws(() => vendorLloSpecs(repo, { tag: "v9.9.9", commit, root, specs: DEMO, net: false }), /demo\/v1\/test-vectors\/one\.json at v9\.9\.9 does not match LLO's own VECTORS\.sha256/);
   assert.deepEqual(filesUnder(root).map((f) => relative(root, join(root, f))), [], "nothing was written");
 });

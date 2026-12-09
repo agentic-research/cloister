@@ -81,16 +81,26 @@ fs.mkdirSync(DIR, { recursive: true });
 // wrangler's own bin, run with this node: no package manager's wrapper, so
 // a run needs no pnpm on PATH.
 let wrangler;
+let wranglerVersion;
 try {
   const pkg = createRequire(path.join(ROOT, "package.json")).resolve("wrangler/package.json");
-  wrangler = path.join(path.dirname(pkg), JSON.parse(fs.readFileSync(pkg, "utf8")).bin.wrangler);
+  const manifest = JSON.parse(fs.readFileSync(pkg, "utf8"));
+  wrangler = path.join(path.dirname(pkg), manifest.bin.wrangler);
+  wranglerVersion = manifest.version;
 } catch (e) {
   die(`wrangler is not installed under ${ROOT} (run pnpm install): ${e.message}`);
 }
+// The build asks nothing of the network. wrangler sends no metrics, and
+// prints no banner: the banner's update check asks the npm registry for
+// wrangler's latest release, and keeps the answer in the temp directory.
+// The lockfile decides which wrangler runs, and the build names it here.
+// The banner's other line, a warning that Node is older than wrangler
+// supports, is not lost: wrangler's bin refuses that Node before it starts.
+console.log(`emit-workerd-code: wrangler ${wranglerVersion} bundles ${WORKERD_ENTRY}`);
 const built = spawnSync(process.execPath, [wrangler, "deploy", "--dry-run", "--outdir", DIR, WORKERD_ENTRY], {
   cwd: ROOT,
   stdio: ["ignore", "inherit", "inherit"],
-  env: { WRANGLER_SEND_METRICS: "false", ...process.env },
+  env: { WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true", ...process.env },
 });
 if (built.error) die(`wrangler could not be run: ${built.error.message}`);
 if (built.status !== 0) die(`wrangler exited ${built.status ?? built.signal} building ${WORKERD_ENTRY}`);

@@ -75,7 +75,14 @@ function startUp(env, toml) {
     return { bundle, pid: Number(pid), what };
   });
   const channelDir = () => (out.stdout.match(/unix:\/\/(\S+)\/\w+\.\w+\.sock/) ?? [])[1];
-  const cleanup = () => rmSync(dir, { recursive: true, force: true });
+  // up removes its channel directory when it stops; killed, it cannot, so
+  // this removes it too. It is under /tmp, not the run's temp directory
+  // (makeChannelDir), where nothing would notice it left.
+  const cleanup = () => {
+    const channel = channelDir();
+    if (channel) rmSync(channel, { recursive: true, force: true });
+    rmSync(dir, { recursive: true, force: true });
+  };
   return { child, out, exited, waitFor, events, channelDir, cleanup };
 }
 
@@ -173,7 +180,6 @@ test("kill -9 of up: each host runtime sees stdin EOF and stops", async () => {
     // invocation makes a fresh one).
     assert.equal(existsSync(dir), true);
   } finally {
-    if (dir) rmSync(dir, { recursive: true, force: true });
     up.cleanup();
   }
 });

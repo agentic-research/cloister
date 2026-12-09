@@ -4,9 +4,9 @@
 // changed nothing about the exit code before this, so a check in CI could only
 // grep the text, and a rewording of one line would have passed every plan.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import { EXIT_FINDINGS, FAIL_ON_KINDS, main as inspectMain, parseArgs } from "..
 
 const PLAN = fileURLToPath(new URL("../../../test/fixtures/terraform/kubernetes-plan.show.json", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "cloister-fail-on-"));
+after(() => rmSync(work, { recursive: true, force: true }));
 
 async function inspect(args) {
   const out = [];
