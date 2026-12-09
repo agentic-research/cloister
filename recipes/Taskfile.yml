@@ -19,9 +19,6 @@ tasks:
     dir: ..
     cmds:
       - "{{.NODE_TSX}} lint/recipes.mjs"
-    sources:
-      - recipes/**/*
-      - lint/recipes.mjs
 
   generate:
     desc: |
@@ -54,6 +51,3 @@ tasks:
     dir: ..
     cmds:
       - "{{.NODE_TSX}} --test lint/test/gate-integrity.test.mjs"
-    sources:
-      - recipes/**/*
-      - cli/commands/init.mjs

@@ -7,14 +7,13 @@
 #
 # To bypass once (e.g. emergency push), use: git push --no-verify
 #
-# We rely on Task's content-hash cache (`method: checksum`, the v3 default)
-# instead of `--force`. The historical "green locally, red on CI" bug was an
-# *mtime*-caching artifact (sources touched but content unchanged, or vice
-# versa); checksum caching keys on file CONTENT, so an unchanged tree is a
-# genuine no-op and any real edit re-runs the affected task. Every task in the
-# verify chain declares its `sources` (over-inclusively — see Taskfile), and CI
-# runs the whole gate on a fresh cold-cache checkout, so a locally-cached pass
-# can never let a real failure reach main. cloister-8e40ad.
+# The hook runs `task pre-push` without `--force`. A check that makes no file
+# lists no `sources`: most run every time, and the slow ones are skipped only
+# when they passed on the tree as it is now, tracked and untracked files alike
+# (dev/tree-stamp.mjs). A build is skipped when its `sources` are unchanged and
+# what it generates is there. CI runs the whole gate on a fresh checkout, with
+# no record of an earlier run, so a local skip cannot let a failure reach main.
+# cloister-8e40ad, cloister-ca2582.
 #
 # The package-manager check below keeps local hooks aligned with CI: the
 # gate must run under the pinned pnpm, not whatever a local shell happens
@@ -101,5 +100,5 @@ if [ "$ACTUAL_PNPM_VERSION" != "$EXPECTED_PNPM_VERSION" ]; then
 fi
 
 echo "▸ pre-push: using pnpm $ACTUAL_PNPM_VERSION from $(command -v pnpm)"
-echo "▸ pre-push: running task pre-push (content-hash cache; unchanged tree is a no-op)..."
+echo "▸ pre-push: running task pre-push (a slow check that passed on this tree is skipped)..."
 task pre-push

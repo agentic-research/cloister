@@ -33,10 +33,6 @@ tasks:
     desc: "harness-shim CertSource contract (cloister-f2338f) — node:test under tsx, NOT vitest: the shim is a host-side Node program and the vitest suite runs inside workerd, where node:http.createServer is not implemented."
     cmds:
       - "{{.NODE_TSX}} --test lint/test/harness-shim-cert-source.test.mjs"
-    sources:
-      - lint/test/harness-shim-cert-source.test.mjs
-      - src/harness-shim/index.ts
-      - src/harness-shim/lease-signer.ts
 
   test:
     # `llo:wasm` is required because src/wire/signet-verify.ts imports
@@ -55,41 +51,18 @@ tasks:
     # gate the merge — which defeats the entire point of the gate.
     desc: Run tests inside workerd (real DOs, real SQLite)
     deps: [tool-schemas, rs:test, llo:wasm]
+    # The suite runs through miniflare, so the installed packages are part of
+    # what it tests. The stamp does not read node_modules, but it reads the
+    # lockfile and pnpm-workspace.yaml they are installed from, where a
+    # transitive bump or an override shows (cloister-035655).
+    # Skipped only when it passed on the tree as it is now (dev/tree-stamp.mjs):
+    # what it reads is more of the tree than a list can name.
+    status:
+      - node dev/tree-stamp.mjs check {{.TASK}}
     cmds:
+      - node dev/tree-stamp.mjs begin {{.TASK}}
       - pnpm exec vitest run
-    # Content-hash cache (Task `method: checksum`): skip the workerd suite when
-    # none of its inputs changed. The invalidation set is deliberately broad —
-    # the code under test, the tests, the vitest/miniflare config surface
-    # (vitest.config.ts reads wrangler.toml), the gateway's declaration and each
-    # recipe's (src/index.ts and the tests import them, ADR-0090), the capnp
-    # schema, and the wasm the suite loads at module
-    # init. Over-inclusive by design: a listed-but-irrelevant change just re-runs
-    # the suite; a real change is never missed. CI runs on a fresh checkout with a
-    # cold cache, so it always executes the full suite regardless (cloister-8e40ad).
-    #
-    # The dependency tree is part of the system under test, not just its build
-    # input: vitest-pool-workers runs the suite THROUGH miniflare, so a bump to
-    # miniflare or anything beneath it changes what the tests actually exercise.
-    # package.json alone misses that — pnpm declares overrides in
-    # pnpm-workspace.yaml, and a transitive bump moves only the lockfile. Found
-    # by the CVE-2026-48779 ws override, which reported "up to date" and skipped
-    # the whole suite on the one change that most needed running (cloister-035655).
-    sources:
-      - src/**/*.ts
-      - test/**/*.ts
-      - gateway/gateway.json
-      - recipes/*/gateway/gateway.json
-      - vitest.config.ts
-      - wrangler.toml
-      - config.capnp
-      - tsconfig.json
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
-      - manifest/**/*.capnp
-      # The wasm modules the Worker imports, which worker:wasm provides.
-      - rs/target/llo-wasm/leyline_sign.wasm
-      - rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm
+      - node dev/tree-stamp.mjs commit {{.TASK}}
 
   test:watch:
     desc: Watch mode
@@ -100,29 +73,14 @@ tasks:
   type-check:
     desc: TypeScript type check (no emit)
     deps: [tool-schemas]
+    # Skipped only when it passed on the tree as it is now (dev/tree-stamp.mjs):
+    # what it reads is more of the tree than a list can name.
+    status:
+      - node dev/tree-stamp.mjs check {{.TASK}}
     cmds:
+      - node dev/tree-stamp.mjs begin {{.TASK}}
       - pnpm exec tsc --noEmit
-    # Content-hash cache (Task `method: checksum`, the v3 default): re-check only
-    # when a compiled input actually changes. tsc --noEmit follows tsconfig.json;
-    # the globs below are generous on purpose (over-inclusive is safe — it can
-    # only cause an unnecessary re-run, never a missed one). cloister-8e40ad.
-    #
-    # The resolved dependency tree is a compiled input: tsc reads .d.ts files out
-    # of node_modules, so a version bump changes the types being checked without
-    # touching a single source file. package.json alone does NOT capture that —
-    # pnpm declares overrides in pnpm-workspace.yaml, and a transitive bump
-    # moves only the lockfile. Both are listed so a dependency-only change cannot
-    # pass this gate vacuously (cloister-035655).
-    sources:
-      - src/**/*.ts
-      - test/**/*.ts
-      # src/cloudflare.ts imports the gateway's declaration (ADR-0090 §2), so
-      # tsc reads it.
-      - gateway/gateway.json
-      - tsconfig.json
-      - package.json
-      - pnpm-lock.yaml
-      - pnpm-workspace.yaml
+      - node dev/tree-stamp.mjs commit {{.TASK}}
 
   serve:local:
     desc: "Serve gateway/config.capnp on workerd directly, on this host, as the gateway's image serves it: with the code `task build:local` builds into dist/cloister, found by -Idist (ADR-0090 §1, §2). Requires build:local, and the config `task cluster:toml` renders. Its Durable Objects are kept in $CLOISTER_DO_PATH, an absolute path, or /data/do. Gives each external service the address its peer listens at on this host (dev/serve-local.mjs, ADR-0075 §14); `task serve:local -- --external-addr=SERVICE=ADDR` moves one for the run, where a connection's SERVICE is `cloister.<BINDING>` (ADR-0075 §15). workerd's environment is this shell's, with each literal value cloister-router declares set over it; a secret one comes from the shell (ADR-0090 §5)."
