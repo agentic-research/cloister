@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// `cloister runtime import --bundle <name> [--dir <cluster>] [--layout <dir>]
-//  [--image sha256:…] [--symlinks preserve|refuse|resolve]` (cloister-991e65).
+// `cloister runtime import` (cloister-991e65). Its flags are parsed from its
+// declaration in cli/surface.mjs, by cli/commands/runtime.mjs; this module
+// checks how they combine (importOptions) and imports (importImage).
 //
-// With --layout the image comes from an on-disk OCI layout; without it, the
-// lock's pinned `[registry/]repository@sha256:…` is pulled through LLO's
-// in-process importer (anonymous HTTPS; cloister-727354), which reads a name
-// with no registry as Docker Hub's and verifies every byte against the
-// digest. A local build is never pulled: it comes from its layout. Either way
-// it lands in the CAS the provider record names, re-attached first.
+// With --bundle and --layout, the image comes from an on-disk OCI layout;
+// with --bundle alone, the lock's pinned `[registry/]repository@sha256:…` is
+// pulled through LLO's in-process importer (anonymous HTTPS; cloister-727354),
+// which reads a name with no registry as Docker Hub's and verifies every byte
+// against the digest. A local build is never pulled: it comes from its
+// layout. Either way it lands in the CAS the provider record names,
+// re-attached first.
 //
 // Imports the bundle's PINNED image (from a layout or its registry) into the
 // microVM CAS (through the host runtime's `import-oci`, i.e. LLO's importer)
@@ -31,14 +33,15 @@
 // Idempotent: the same image and symlink policy give the same rootfs, and an
 // unchanged lock is not rewritten.
 //
-// Without --bundle, `runtime import` is the raw importer (cli/index.mjs) and
-// writes nothing.
+// Without --bundle, `runtime import` is the raw importer: it imports the
+// image a layout (--layout with --image) or a registry reference
+// (--from-registry) names, prints LLO's import record, and writes nothing.
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import { runCompatibilityJson } from "../lib/runtime/compatibility-client.mjs";
+import { runCompatibilityJson, runHostRuntime } from "../lib/runtime/compatibility-client.mjs";
 import { prepareCas } from "../lib/runtime/cas-root.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
 import { imageName, isSha256Digest } from "../lib/oci-artifact.mjs";
@@ -54,25 +57,39 @@ import {
 import { queryPlatformAdmits } from "../lib/runtime/guest-platform.mjs";
 import { formatPlatform } from "../lib/runtime/platform.mjs";
 
-export class ImportUsageError extends Error {}
-
-export function parseImportArgs(argv) {
-  const out = { bundle: null, dir: ".", layout: null, image: null, symlinks: DEFAULT_SYMLINKS };
-  const flags = { "--bundle": "bundle", "--dir": "dir", "--layout": "layout", "--image": "image", "--symlinks": "symlinks" };
-  for (let i = 0; i < argv.length; i += 1) {
-    const key = flags[argv[i]];
-    if (!key) throw new ImportUsageError(`unknown argument ${JSON.stringify(argv[i])}`);
-    const value = argv[i + 1];
-    if (value === undefined || value.startsWith("--")) throw new ImportUsageError(`${argv[i]} requires a value`);
-    out[key] = value;
-    i += 1;
+/**
+ * The options `runtime import` runs with, from the flags its declaration
+ * parsed: which flags go together is the import's to say. With --bundle, the
+ * image is the one the bundle's lock row pins, so no reference is given for
+ * it; without, exactly one source is: a layout and the digest to import from
+ * it, or a registry reference.
+ *
+ * @param {{bundle?: string, dir?: string, layout?: string, image?: string, fromRegistry?: string, symlinks?: string}} given
+ */
+export function importOptions(given) {
+  const symlinks = given.symlinks ?? DEFAULT_SYMLINKS;
+  if (!SYMLINK_MODES.includes(symlinks)) {
+    throw new Error(`--symlinks must be one of ${SYMLINK_MODES.join(", ")}`);
   }
-  if (!out.bundle) throw new ImportUsageError("--bundle is required");
+  if (given.bundle === undefined) {
+    if (given.dir !== undefined) {
+      throw new Error("--dir names the cluster whose lock --bundle records into, and is given only with --bundle");
+    }
+    const layoutGiven = given.layout !== undefined || given.image !== undefined;
+    const registryGiven = given.fromRegistry !== undefined;
+    if (layoutGiven === registryGiven || (layoutGiven && (given.layout === undefined || given.image === undefined))) {
+      throw new Error("without --bundle, give --layout with --image, or --from-registry");
+    }
+    return { bundle: null, layout: given.layout ?? null, image: given.image ?? null, fromRegistry: given.fromRegistry ?? null, symlinks };
+  }
+  if (given.fromRegistry !== undefined) {
+    throw new Error(
+      `--from-registry is for an image no bundle names: bundle ${JSON.stringify(given.bundle)}'s image is the one ` +
+        `cluster.lock.toml pins for it, pulled by that digest when no --layout is given`,
+    );
+  }
   // No --layout: pull the pinned image from its registry (cloister-727354).
-  if (!SYMLINK_MODES.includes(out.symlinks)) {
-    throw new ImportUsageError(`--symlinks must be one of ${SYMLINK_MODES.join(", ")}`);
-  }
-  return out;
+  return { bundle: given.bundle, dir: given.dir ?? ".", layout: given.layout ?? null, image: given.image ?? null, symlinks };
 }
 
 /**
@@ -126,22 +143,29 @@ export function registryReference(bundle, pin) {
 }
 
 /**
- * @param {string[]} argv
- * @param {{log?, errLog?, env?, importOci?: (args: string[]) => any}} deps
+ * Import the image `opts` (importOptions) names. Returns the exit status.
+ *
+ * @param {ReturnType<typeof importOptions>} opts
+ * @param {{log?, errLog?, env?, importOci?: (args: string[]) => any, runHostRuntime?: typeof runHostRuntime}} deps
  *   `importOci` runs the host runtime's importer and returns its JSON record
  *   (injected by tests).
  */
-export async function main(argv, deps = {}) {
+export async function importImage(opts, deps = {}) {
+  if (opts.bundle !== null) return importBundle(opts, deps);
+  // The raw importer: the host runtime prints LLO's import record itself.
+  const source = opts.fromRegistry !== null
+    ? ["--from-registry", opts.fromRegistry]
+    : ["--layout", opts.layout, "--image", opts.image];
+  return (deps.runHostRuntime ?? runHostRuntime)(["import-oci", ...source, "--symlinks", opts.symlinks], {
+    errLog: deps.errLog ?? console.error,
+    env: deps.env ?? process.env,
+  });
+}
+
+async function importBundle(args, deps) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   const env = deps.env ?? process.env;
-  let args;
-  try {
-    args = parseImportArgs(argv);
-  } catch (error) {
-    errLog(`cloister runtime import: ${error.message}`);
-    return 2;
-  }
   try {
     // The CAS the import lands in: the recorded one, re-attached if a reboot
     // detached it; a disagreeing CLOISTER_CAS_ROOT is refused here, not after

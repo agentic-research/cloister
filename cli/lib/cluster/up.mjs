@@ -39,7 +39,7 @@ import { parse as parseToml } from "smol-toml";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 import { checkableBundle, isExposed, placementFor } from "./connections.mjs";
 import { dialerOf, hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
-import { buildLaunchPlan, parsePlanArgs } from "../../commands/runtime-plan.mjs";
+import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platform.mjs";
 import { hostRuntimeEnv, resolveHostRuntime } from "../runtime/compatibility-client.mjs";
@@ -280,7 +280,7 @@ export async function clusterUp({ root, env, deps = {} }) {
     // nothing to tear down.
     edgeListeners = await (deps.openEdge ?? openEdgeListeners)(edgePorts(cluster, order, channelDir, env), { errLog });
     const plans = order.map((name) => {
-      const opts = parsePlanArgs([name, "--workspace", absRoot, "--env", env, "--channel-dir", channelDir]);
+      const opts = planOptions({ bundle: name, workspace: absRoot, env, channelDir });
       return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits, readManifest, nodePortReader: deps.nodePortReader });
     });
     // A bridged edge runs through LLO's connection broker, which the host

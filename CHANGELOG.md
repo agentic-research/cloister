@@ -23,6 +23,32 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   cargo target directory or the cargo registry. It also holds every
   rust-cache step to one full commit.
 
+### 2026-12 — Every command is parsed from its declaration, `runtime`'s too
+
+- The eleven `runtime` commands are parsed by `cli/lib/flags.mjs` from their
+  entries in `cli/surface.mjs` before any provider is asked anything, so a
+  command line is refused the same way whichever provider would run it
+  (ADR-0077 Part 3). No command parses by hand now, and
+  `cli/test/flags.test.mjs` holds every one to its declaration through the
+  real entry, with no list of exceptions.
+- `runtime cancel` and `runtime cleanup` took the first word after the command
+  as the run id, so `runtime cancel --idempotency-key k run-1` cancelled a run
+  named `--idempotency-key`. The run id is the command's argument now.
+- `runtime inspect` reads its `<after-sequence>` as decimal digits; `Number()`
+  read `0x10` as 16 and an empty word as 0. It and `runtime collect` refuse
+  `--idempotency-key`, which they ignored, and a word after the run id.
+- Under LLO, `runtime run` took its first word as the envelope and dropped the
+  rest. It refuses a second path, and `--stop-on-stdin-eof`, which only the
+  compatibility runtime has. Help now lists that switch, and `runtime import
+  --from-registry`, which the host runtime took and no declaration named.
+- `runtime storage init --backend` takes `native` or `microVm`; any other word
+  went to LLO. `--idempotency-key` is required whichever provider is set.
+- `cloister runtime` and `cloister runtime storage` with no command print the
+  group's help to stderr and exit 2, and an unknown command is named.
+  `runtime plan`'s refusals say `cloister runtime plan:`, not
+  `emit-host-launch-plan:`, and `cli/commands/runtime-plan.mjs` no longer runs
+  as a script.
+
 ### 2026-12 — Ten more commands are parsed from their declarations
 
 - `install`, `uninstall`, `run`, `dev bootstrap`, `dev serve`, `dev test`,
