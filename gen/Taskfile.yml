@@ -472,9 +472,21 @@ tasks:
       - node gen/wire-fixtures.mjs
     sources:
       - wire/cloister.capnp
+      - wire/go.capnp
       - wire/cross-check-fixtures.capnp
       - gen/wire-fixtures.mjs
     generates:
+      - test/wire/fixtures/canonical.ts
+
+  wire:fixtures:check:
+    desc: "Drift gate for test/wire/fixtures/canonical.ts: the bytes the wire tests decode are what capnp evaluates wire/cross-check-fixtures.capnp to, against the schema beside it in this checkout. Nothing regenerated them before, so a fixture changed in the capnp file and not regenerated went untested."
+    cmds:
+      - node gen/wire-fixtures.mjs --check
+    sources:
+      - wire/cloister.capnp
+      - wire/go.capnp
+      - wire/cross-check-fixtures.capnp
+      - gen/wire-fixtures.mjs
       - test/wire/fixtures/canonical.ts
 
   cli:docs:

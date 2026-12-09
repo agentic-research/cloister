@@ -8,6 +8,21 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The wire fixtures are evaluated against the schema beside them, and held to it
+
+- `wire/cross-check-fixtures.capnp` imported the wire schema by an absolute
+  path, `/cloister/wire/cloister.capnp`. That needs an import root holding a
+  `cloister/` directory, and in a worktree `gen/schema-root.mjs` found the
+  main checkout's parent. So a worktree's fixtures were evaluated against the
+  schema of whatever branch the main checkout had. The import is now
+  relative, as `cloister.capnp`'s import of `go.capnp` already was. capnp is
+  given no import path, and `gen/schema-root.mjs` and `CLOISTER_SCHEMA_ROOT`
+  are gone.
+- `task wire:fixtures:check`, in `task lint`, holds
+  `test/wire/fixtures/canonical.ts` to what capnp evaluates the fixtures to.
+  Nothing regenerated that file before, so a fixture changed in the capnp
+  file and not regenerated was never what the tests decoded.
+
 ### 2026-12 — ws 8.23 in the test toolchain
 
 - The `ws` override in `pnpm-workspace.yaml` lifts every `ws` below 8.23.0 to
