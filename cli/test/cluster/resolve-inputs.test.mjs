@@ -1652,3 +1652,199 @@ test("artifacts[] NEVER implies a session — deriveRequiresSession stays null",
   // claim the document does not make.
   assert.equal(deriveRequiresSession(JSON.parse(ARTIFACT_ONLY)), null);
 });
+
+// ── An oci entry in either server.json form; every recorded artifact pinned ──
+//
+// Since schema 2025-10-11 the MCP server.json format writes an oci entry's tag
+// inside `identifier` and does not use `version` for oci. resolve probed only
+// when `version` was set, so an entry in that form was neither pinned nor
+// refused, and the lock ran its tag. A producer's second image was probed, and
+// left on its tag when the probe failed, with nothing to say so. And an
+// identifier that names no registry was probed at its first path component, as
+// if that were a host (ADR-0041 §2 and ADR-0083 §2, amended 2026-12-09).
+
+const DIGEST_A = `sha256:${"a".repeat(64)}`;
+const DIGEST_B = `sha256:${"b".repeat(64)}`;
+
+/** A registry that answers the manifest URLs `digests` names, and 404 for the rest. */
+function registry(digests = {}) {
+  const asked = [];
+  const fetchImpl = async (url, init = {}) => {
+    asked.push(`${init.method ?? "GET"} ${url}`);
+    const digest = digests[String(url)];
+    return digest ? fakeRes(200, { "docker-content-digest": digest }) : fakeRes(404);
+  };
+  return { asked, fetchImpl };
+}
+
+async function resolveDoc(doc, { fetchImpl, ...spec } = {}) {
+  const dir = mkdtempSync(resolve(tmpdir(), "resolve-forms-"));
+  try {
+    const path = resolve(dir, "server.json");
+    writeFileSync(path, JSON.stringify(doc));
+    return await resolveInput({ ...specDefaults({ name: "db", ref: `file://${path}` }), ...spec }, { fetchImpl });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+const serverOf = (...packages) => ({
+  $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  name: "io.github.acme/db", version: "1.0.0",
+  remotes: [{ type: "streamable-http" }],
+  packages: packages.map((p) => ({ registryType: "oci", transport: { type: "stdio" }, ...p })),
+});
+
+const pinOf = (oci) => { const { all: _all, ...pin } = oci; return pin; };
+
+test("parsePackagesOci: an entry in either form is read as the image's name, its tag and its digest", () => {
+  const read = (entry) => {
+    const { all: [{ written }], ...pin } = parsePackagesOci(Buffer.from(JSON.stringify(serverOf(entry))));
+    return { written, ...pin };
+  };
+  // Since 2025-10-11: the full reference, its tag inside it, no version.
+  assert.deepEqual(read({ identifier: "ghcr.io/acme/db:1.0.0" }),
+    { written: "ghcr.io/acme/db:1.0.0", identifier: "ghcr.io/acme/db", version: "1.0.0", digest: "" });
+  // Before: the image's name, its tag in version. The lock row is the same.
+  assert.deepEqual(read({ identifier: "ghcr.io/acme/db", version: "1.0.0" }),
+    { written: "ghcr.io/acme/db", identifier: "ghcr.io/acme/db", version: "1.0.0", digest: "" });
+  // A digest the identifier writes, with or without its tag.
+  assert.deepEqual(read({ identifier: `ghcr.io/acme/db:1.0.0@${DIGEST_A}` }),
+    { written: `ghcr.io/acme/db:1.0.0@${DIGEST_A}`, identifier: "ghcr.io/acme/db", version: "1.0.0", digest: DIGEST_A });
+  assert.deepEqual(read({ identifier: `ghcr.io/acme/db@${DIGEST_A}` }),
+    { written: `ghcr.io/acme/db@${DIGEST_A}`, identifier: "ghcr.io/acme/db", version: "", digest: DIGEST_A });
+  // A tag stated both ways is one tag when the two agree.
+  assert.equal(read({ identifier: "ghcr.io/acme/db:1.0.0", version: "1.0.0" }).version, "1.0.0");
+  // A registry with a port is a registry, not a tag.
+  assert.deepEqual(read({ identifier: "localhost:5000/db" }),
+    { written: "localhost:5000/db", identifier: "localhost:5000/db", version: "", digest: "" });
+});
+
+test("parsePackagesOci: an entry that states its tag or digest two ways, or writes one empty, is refused", () => {
+  const parse = (entry) => () => parsePackagesOci(Buffer.from(JSON.stringify(serverOf(entry))));
+  assert.throws(parse({ identifier: "ghcr.io/acme/db:1.0.0", version: "2.0.0" }),
+    /declares oci "ghcr\.io\/acme\/db:1\.0\.0" with version "2\.0\.0": the identifier's tag is "1\.0\.0", and an entry states one tag/);
+  assert.throws(parse({ identifier: `ghcr.io/acme/db@${DIGEST_A}`, digest: DIGEST_B }),
+    /with digest "sha256:b+": the identifier's digest is sha256:a+, and an entry states one digest/);
+  assert.throws(parse({ identifier: "ghcr.io/acme/db:" }), /whose tag is empty: it is not an image reference/);
+  assert.throws(parse({ identifier: "ghcr.io/acme/db@" }), /whose digest is empty: it is not an image reference/);
+});
+
+test("resolve pins an entry in the current form by asking its registry for the tag inside the identifier", async () => {
+  const { asked, fetchImpl } = registry({ "https://ghcr.io/v2/acme/db/manifests/1.0.0": DIGEST_A });
+  const row = await resolveDoc(serverOf({ identifier: "ghcr.io/acme/db:1.0.0" }), { fetchImpl });
+  assert.deepEqual(pinOf(row.oci), { identifier: "ghcr.io/acme/db", version: "1.0.0", digest: DIGEST_A });
+  assert.deepEqual(asked, ["HEAD https://ghcr.io/v2/acme/db/manifests/1.0.0"]);
+  // The lock row is the one the earlier form writes.
+  const doc = buildLockfile({ name: "c", version: "1" }, [row]);
+  assert.deepEqual(doc.inputs.db.oci, { identifier: "ghcr.io/acme/db", version: "1.0.0", digest: DIGEST_A });
+});
+
+test("resolve refuses an entry in the current form the registry does not resolve, as it does the earlier form", async () => {
+  const { fetchImpl } = registry();
+  await assert.rejects(resolveDoc(serverOf({ identifier: "ghcr.io/acme/db:1.0.0" }), { fetchImpl }),
+    (err) => /could not resolve an OCI digest for ghcr\.io\/acme\/db:1\.0\.0 — registry probe returned "absent"/.test(err.detail));
+});
+
+test("resolve asks for latest, as Docker reads it, when an entry writes no tag", async () => {
+  const { asked, fetchImpl } = registry({ "https://ghcr.io/v2/acme/db/manifests/latest": DIGEST_A });
+  const row = await resolveDoc(serverOf({ identifier: "ghcr.io/acme/db" }), { fetchImpl });
+  assert.deepEqual(pinOf(row.oci), { identifier: "ghcr.io/acme/db", version: "", digest: DIGEST_A });
+  assert.deepEqual(asked, ["HEAD https://ghcr.io/v2/acme/db/manifests/latest"]);
+});
+
+test("resolve pins an entry the document writes by digest as written, and asks no registry", async () => {
+  const { asked, fetchImpl } = registry();
+  const row = await resolveDoc(serverOf({ identifier: `ghcr.io/acme/db:1.0.0@${DIGEST_A}` }), { fetchImpl });
+  assert.deepEqual(pinOf(row.oci), { identifier: "ghcr.io/acme/db", version: "1.0.0", digest: DIGEST_A });
+  assert.deepEqual(asked, []);
+});
+
+test("resolve refuses an identifier that names no registry and writes no digest, before asking anything", async () => {
+  // `acme/db` names no registry by Docker's rule. The probe read `acme` as a
+  // host and asked https://acme/v2/db/…; cloister runs a bare name as a local
+  // build, so nothing would have said which image ran (ADR-0083 §2, §4).
+  for (const identifier of ["acme/db:1.0.0", "acme/db"]) {
+    const { asked, fetchImpl } = registry();
+    await assert.rejects(
+      resolveDoc(serverOf({ identifier }), { fetchImpl, mutableTagReason: "accepting a tag that moves" }),
+      (err) => err.detail.startsWith(`oci ${JSON.stringify(identifier)} names no registry and writes no digest, so nothing says which image it is`)
+        && err.detail.includes("A mutableTagReason does not change this"),
+    );
+    assert.deepEqual(asked, [], identifier);
+  }
+  // Written by digest, it says which bytes it is, wherever Docker reads the name.
+  const { fetchImpl } = registry();
+  const row = await resolveDoc(serverOf({ identifier: `acme/db@${DIGEST_A}` }), { fetchImpl });
+  assert.deepEqual(pinOf(row.oci), { identifier: "acme/db", version: "", digest: DIGEST_A });
+});
+
+test("probe: a ref whose first component is not a registry was never asked — notApplicable", async () => {
+  const { asked, fetchImpl } = registry();
+  assert.equal((await probeOciDigest("acme/db", "1.0.0", fetchImpl)).state, "notApplicable");
+  assert.deepEqual(asked, []);
+});
+
+// A producer that publishes two images and names the bundle each runs (notme's shape).
+const TWO_IMAGES = (identity, proxy, extra = []) => ({
+  $schema: "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  name: "io.github.acme/notme", version: "1.0.0",
+  _meta: {
+    [PUBLISHER_PROVIDED]: {
+      artifacts: [identity, proxy, ...extra].map((identifier) => ({ registryType: "oci", identifier })),
+    },
+    [CLOISTER_META]: {
+      bundles: [
+        { name: "notme-identity", package: identity },
+        { name: "notme-proxy", package: proxy },
+      ],
+    },
+  },
+});
+
+test("resolve pins every image a bundle runs, each in its own lock row", async () => {
+  const { asked, fetchImpl } = registry({
+    "https://ghcr.io/v2/acme/notme/manifests/1.0.0": DIGEST_A,
+    "https://ghcr.io/v2/acme/notme-proxy/manifests/1.0.0": DIGEST_B,
+  });
+  const row = await resolveDoc(
+    TWO_IMAGES("ghcr.io/acme/notme:1.0.0", "ghcr.io/acme/notme-proxy:1.0.0", ["ghcr.io/acme/unused:1.0.0"]),
+    { name: "notme", fetchImpl },
+  );
+  const doc = buildLockfile({ name: "c", version: "1" }, [row]);
+  assert.deepEqual(doc.inputs.notme.oci, { identifier: "ghcr.io/acme/notme", version: "1.0.0", digest: DIGEST_A });
+  assert.deepEqual(doc.inputs.notme.ociBundles, [
+    { bundle: "notme-identity", identifier: "ghcr.io/acme/notme", version: "1.0.0", digest: DIGEST_A },
+    { bundle: "notme-proxy", identifier: "ghcr.io/acme/notme-proxy", version: "1.0.0", digest: DIGEST_B },
+  ]);
+  // Each recorded image is asked for once; an image no bundle runs is not recorded, and not asked for.
+  assert.deepEqual(asked, [
+    "HEAD https://ghcr.io/v2/acme/notme/manifests/1.0.0",
+    "HEAD https://ghcr.io/v2/acme/notme-proxy/manifests/1.0.0",
+  ]);
+});
+
+test("resolve refuses a second image the registry does not resolve, or records why under a stated reason", async () => {
+  const digests = { "https://ghcr.io/v2/acme/notme/manifests/1.0.0": DIGEST_A };
+  const doc = TWO_IMAGES("ghcr.io/acme/notme:1.0.0", "ghcr.io/acme/notme-proxy:1.0.0");
+  await assert.rejects(resolveDoc(doc, { name: "notme", fetchImpl: registry(digests).fetchImpl }),
+    (err) => /could not resolve an OCI digest for ghcr\.io\/acme\/notme-proxy:1\.0\.0 — registry probe returned "absent"/.test(err.detail));
+  const row = await resolveDoc(doc, {
+    name: "notme", fetchImpl: registry(digests).fetchImpl, mutableTagReason: "the proxy image is not published yet",
+  });
+  const lock = buildLockfile({ name: "c", version: "1" }, [row]);
+  assert.deepEqual(lock.inputs.notme.ociBundles[1],
+    { bundle: "notme-proxy", identifier: "ghcr.io/acme/notme-proxy", version: "1.0.0", unresolved: "absent" });
+});
+
+test("resolve joins a bundle to its image by the identifier as the document writes it", async () => {
+  // The topology block names the image as the artifacts list writes it. Naming
+  // it another way is a disagreement between the two, refused before any
+  // registry is asked.
+  const doc = TWO_IMAGES("ghcr.io/acme/notme:1.0.0", "ghcr.io/acme/notme-proxy:1.0.0");
+  doc._meta[CLOISTER_META].bundles[1].package = "ghcr.io/acme/notme-proxy";
+  const { asked, fetchImpl } = registry();
+  await assert.rejects(resolveDoc(doc, { name: "notme", fetchImpl }),
+    (err) => err.detail.includes('declares bundle "notme-proxy" runs "ghcr.io/acme/notme-proxy", but no artifact with that identifier is declared'));
+  assert.deepEqual(asked, []);
+});

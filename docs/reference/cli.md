@@ -217,7 +217,7 @@ Reads cluster.toml once, validates it, then produces canonical cluster.toml, src
 cloister cluster resolve [--dir <path>]
 ```
 
-Reads [inputs.*] from cluster.toml, fetches or reads each declared ref, and records its content digest in cluster.lock.toml.
+Reads [inputs.*] from cluster.toml, fetches or reads each declared ref, and records its content digest in cluster.lock.toml. Every image the lock records is pinned by its registry digest: each one an input's server.json names, in either form the MCP server.json format writes, and each operator image that names a registry. An image the registry does not resolve is refused, unless its input states a mutableTagReason, and an input's image that names no registry and writes no digest is refused (ADR-0041, ADR-0083 §2).
 
 | Flag | | |
 |---|---|---|

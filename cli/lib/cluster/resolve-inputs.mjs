@@ -68,7 +68,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 import { writeLockfile } from "./lockfile.mjs";
-import { isSha256Digest, parseImageRef, registryApi } from "../oci-artifact.mjs";
+import { imageName, isSha256Digest, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
 
@@ -256,99 +256,46 @@ export async function resolveInput(spec, deps = {}) {
     throw new ResolveError(spec.name, e.message);
   }
 
-  // ADR-0041 / cloister-091106: pin the image by IMMUTABLE DIGEST, not the
-  // mutable tag. When the server.json declares oci by identifier+version (a
-  // tag) with no digest, resolve the tag → digest at resolve time so the lock
-  // pins `identifier@sha256:…` and emit-compose pulls by digest. Best-effort:
-  // on failure (private image w/o creds, offline) fall back to the tag with a
-  // LOUD warning — a mutable-tag pull is a real supply-chain downgrade.
-  // Every artifact gets a digest, not just the primary. A producer's SECOND
-  // image is exactly as much a supply-chain input as its first, and pinning one
-  // while leaving the other on a mutable tag would be the same downgrade this
-  // block exists to prevent — just quieter, because nothing would say so.
-  if (oci && Array.isArray(oci.all) && oci.all.length > 1) {
-    const resolvedAll = [];
-    for (const entry of oci.all) {
-      if (entry.identifier && entry.version && !entry.digest) {
-        const p = await probeOciDigest(entry.identifier, entry.version, fetchImpl);
-        resolvedAll.push(p.state === "present" && p.digest ? { ...entry, digest: p.digest } : entry);
-      } else {
-        resolvedAll.push(entry);
-      }
-    }
-    oci = { ...oci, all: resolvedAll };
-    // Keep the primary in step with its own resolved entry.
-    if (resolvedAll[0]?.digest) oci = { ...oci, digest: resolvedAll[0].digest };
-  }
-
-  if (oci && oci.identifier && oci.version && !oci.digest) {
-    const probe = await probeOciDigest(oci.identifier, oci.version, fetchImpl);
-    const digest = probe.state === "present" ? probe.digest : "";
-    if (digest) {
-      oci = { ...oci, digest };
-    } else if (typeof spec.mutableTagReason === "string" && spec.mutableTagReason !== "") {
-      // Explicitly acknowledged by the operator. Still loud — a mutable-tag
-      // pin is a real supply-chain downgrade, and the acknowledgement records
-      // WHO accepted it, not that it stopped being one.
-      process.stderr.write(
-        `resolve-inputs: ${spec.name}: pinning by MUTABLE TAG ` +
-        `${oci.identifier}:${oci.version} (${probe.state}` +
-        `${probe.detail ? `: ${probe.detail}` : ""}) — reason: ` +
-        `${spec.mutableTagReason}. An upstream re-push can flow through until ` +
-        `that condition lifts.\n`,
-      );
-      // Record WHY there is no digest, rather than omitting the field and
-      // leaving a reader to infer it. lectio's rule: an unresolved reference is
-      // surfaced, not hidden, and "outside coverage" is never reported as
-      // "does not exist".
-      oci = { ...oci, unresolved: probe.state, unresolvedDetail: probe.detail ?? "" };
-    } else {
-      // FAIL CLOSED (ADR-0041). Previously this warned and pinned by mutable
-      // tag anyway, which is a supply-chain downgrade accepted silently-enough
-      // that it survives review — the warning scrolls past in a build log and
-      // the lockfile looks pinned.
-      //
-      // An unresolvable digest means the declared image does not exist, is
-      // private, or the registry is unreachable. None of those should produce
-      // a lockfile that LOOKS pinned. Refusing names the input and the reason;
-      // an operator who genuinely wants the downgrade states a mutableTagReason and
-      // the acknowledgement is recorded in cluster.toml where review sees it.
-      throw new ResolveError(
-        spec.name,
-        `could not resolve an OCI digest for ${oci.identifier}:${oci.version} — ` +
-        `registry probe returned "${probe.state}"` +
-        `${probe.detail ? ` (${probe.detail})` : ""}. ` +
-        `Note ghcr answers identically for an unpublished and a private image, so ` +
-        `"unauthorized" does NOT mean the image is absent. ` +
-        `Refusing to pin by mutable tag: the lockfile would look ` +
-        `pinned while an upstream re-push flowed through. Publish the image, provide ` +
-        `registry auth, or set \`mutableTagReason = "…"\` on [inputs.${spec.name}] ` +
-        `stating why and what lifts it (ADR-0041).`,
-      );
-    }
-  }
-
-  // Bundle -> image map from the producer's own topology block. Joined against
-  // the resolved artifacts so each bundle carries a DIGEST, not just a name.
-  const bundleDecls = parseBundleDeclarations(doc);
-  const ociBundles = bundleDecls.size === 0 ? [] : [...bundleDecls].map(([bundle, decl]) => {
-    const identifier = decl.package;
-    const hit = (oci?.all ?? []).find((e) => e.identifier === identifier);
-    if (!hit) {
+  // ADR-0041: every artifact the lock records is pinned by its IMMUTABLE
+  // DIGEST, not a mutable tag, or refused. The lock records the first artifact
+  // (the input's own pin, `[inputs.<n>.oci]`) and each one a bundle in the
+  // producer's topology block runs (`[[inputs.<n>.ociBundles]]`). A producer's
+  // second image is as much a supply-chain input as its first, so each is held
+  // to the same rule (`pinArtifact`). An artifact no row records is never run,
+  // and no registry is asked for it.
+  //
+  // Which bundle runs which image is the producer's own statement, joined by the
+  // identifier as the document writes it. It is not derivable from the
+  // addresses: notme's bundle `notme-identity` runs image `.../notme`.
+  const claims = [...parseBundleDeclarations(doc)].map(([bundle, decl]) => {
+    const artifact = (oci?.all ?? []).find((e) => e.written === decl.package);
+    if (!artifact) {
       throw new ResolveError(
         spec.name,
         `_meta.art.cloister/v1.bundles declares bundle ${JSON.stringify(bundle)} runs ` +
-        `${JSON.stringify(identifier)}, but no artifact with that identifier is declared. ` +
+        `${JSON.stringify(decl.package)}, but no artifact with that identifier is declared. ` +
         `The topology block and the artifacts list disagree.`,
       );
     }
-    return {
-      bundle, identifier, version: hit.version, digest: hit.digest,
-      // The producer's own declaration, carried so Inv 14 can compare it with
-      // what cluster.toml restates by hand (cloister-d8e8fb).
-      declared: { tier: decl.tier, kind: decl.kind, httpPort: decl.httpPort, ipcSocket: decl.ipcSocket },
-    };
+    return { bundle, decl, artifact };
   });
+  const pins = new Map();
+  for (const artifact of new Set([oci?.all[0], ...claims.map((c) => c.artifact)])) {
+    if (artifact) pins.set(artifact, await pinArtifact(spec, artifact, fetchImpl));
+  }
+  if (oci) {
+    const pinned = (artifact) => (pins.has(artifact) ? { ...artifact, ...pins.get(artifact) } : artifact);
+    oci = { ...oci, ...pins.get(oci.all[0]), all: oci.all.map(pinned) };
+  }
+  const ociBundles = claims.map(({ bundle, decl, artifact }) => ({
+    bundle,
+    identifier: artifact.identifier,
+    version: artifact.version,
+    ...pins.get(artifact),
+    // The producer's own declaration, carried so Inv 14 can compare it with
+    // what cluster.toml restates by hand (cloister-d8e8fb).
+    declared: { tier: decl.tier, kind: decl.kind, httpPort: decl.httpPort, ipcSocket: decl.ipcSocket },
+  }));
 
   return {
     name:              spec.name,
@@ -610,37 +557,6 @@ export function parseServerJsonMeta(bytes) {
 }
 
 /**
- * Parse the tool's self-declared container image from a resolved server.json.
- *
- * Two sources, in precedence order (ADR-0038; artifact-only mode per
- * cloister-02dd65 / notme-6e5330):
- *
- *   1. `packages[]` — the MCP-native field. Authoritative when present.
- *   2. `_meta['io.modelcontextprotocol.registry/publisher-provided'].artifacts`
- *      — for a producer that publishes IMAGES and serves no MCP.
- *
- * Why (2) exists: the 2025-12-11 schema's `Package.required` includes
- * `transport`, so an artifact-only producer cannot use `packages[]` without
- * failing the schema its own `$schema` key names. The tempting fix — a
- * placeholder `{"type":"stdio"}` — would be schema-valid and semantically
- * FALSE, and cloister derives session behaviour from
- * `packages[].transport.type`, so it would generate backends for tools that do
- * not exist. The schema makes `packages[]` optional and this `_meta` slot is
- * its designed extension point, so the artifact-only shape validates AND
- * implies no MCP surface.
- *
- * An `artifacts` entry is PACKAGE IDENTITY ONLY — never a transport, a
- * session, or a backend. See `declaredTransportTypes` / `deriveRequiresSession`,
- * which deliberately do not read this slot.
- *
- * Returns `{ identifier, version, digest }` for the FIRST
- * `registryType == "oci"` entry, or `null` when the bytes aren't JSON or
- * neither source carries one (→ emit falls back to the operator's
- * `ext.image`). Throws when an oci entry is present but malformed
- * (declared-but-no-identifier) — an opt-in must be correct, mirroring
- * `parseServerJsonMeta`'s constraint handling.
- */
-/**
  * Is this descriptor an ARTIFACT PUBLISHER rather than an MCP server?
  *
  * Derived, never declared — the same discipline as requiresSession itself. A
@@ -735,6 +651,37 @@ export function parseBundleDeclarations(doc) {
   return out;
 }
 
+/**
+ * Parse the tool's self-declared container image from a resolved server.json.
+ *
+ * Two sources, in precedence order (ADR-0038; artifact-only mode per
+ * cloister-02dd65 / notme-6e5330):
+ *
+ *   1. `packages[]` — the MCP-native field. Authoritative when present.
+ *   2. `_meta['io.modelcontextprotocol.registry/publisher-provided'].artifacts`
+ *      — for a producer that publishes IMAGES and serves no MCP.
+ *
+ * Why (2) exists: the 2025-12-11 schema's `Package.required` includes
+ * `transport`, so an artifact-only producer cannot use `packages[]` without
+ * failing the schema its own `$schema` key names. The tempting fix — a
+ * placeholder `{"type":"stdio"}` — would be schema-valid and semantically
+ * FALSE, and cloister derives session behaviour from
+ * `packages[].transport.type`, so it would generate backends for tools that do
+ * not exist. The schema makes `packages[]` optional and this `_meta` slot is
+ * its designed extension point, so the artifact-only shape validates AND
+ * implies no MCP surface.
+ *
+ * An `artifacts` entry is PACKAGE IDENTITY ONLY — never a transport, a
+ * session, or a backend. See `declaredTransportTypes` / `deriveRequiresSession`,
+ * which deliberately do not read this slot.
+ *
+ * Returns the FIRST `registryType == "oci"` entry's `{ identifier, version,
+ * digest }`, with `all` holding every oci entry in order, each read by
+ * `ociArtifact`. Returns `null` when the bytes aren't JSON or neither source
+ * carries one (→ emit falls back to the operator's `ext.image`). Throws when
+ * an oci entry is present but malformed — an opt-in must be correct,
+ * mirroring `parseServerJsonMeta`'s constraint handling.
+ */
 export function parsePackagesOci(bytes) {
   let doc;
   try {
@@ -793,46 +740,141 @@ export function parsePackagesOci(bytes) {
   );
   if (ociEntries.length === 0) return null;
 
-  const parsed = ociEntries.map((oci) => {
-    const identifier = typeof oci.identifier === "string" ? oci.identifier.trim() : "";
-    if (!identifier) {
-      throw new Error(
-        `${source} declares a registryType="oci" entry with no "identifier" — ` +
-        `an oci entry must name a pullable image reference`,
-      );
-    }
-    return {
-      identifier,
-      version: typeof oci.version === "string" ? oci.version.trim() : "",
-      digest: typeof oci.digest === "string" ? oci.digest.trim() : "",
-    };
-  });
+  const parsed = ociEntries.map((oci) => ociArtifact(oci, source));
 
   // The first entry stays the primary for every single-image consumer; `all`
   // carries the rest so a multi-image producer is not silently truncated.
   // Additive rather than a shape change, because four inputs already depend on
-  // the single-object form.
-  return { ...parsed[0], all: parsed };
+  // the single-object form. `written` stays on `all`, where the topology block
+  // is joined.
+  const { written: _written, ...primary } = parsed[0];
+  return { ...primary, all: parsed };
 }
 
 /**
- * Resolve an OCI image reference (tagless `identifier` + `ref` tag) to its
- * immutable digest via a Docker registry v2 manifest HEAD (ADR-0041 /
- * cloister-091106). This is the "pin by digest, not tag" security step: the
- * mutable tag is resolved to an immutable `sha256:` at RESOLVE time (TOFU), and
- * consumers pull BY DIGEST — so an upstream re-push after resolve can't flow
+ * One oci entry as the lock records it: the image's name, its tag and its
+ * digest, each in its own field, whichever form the document writes (ADR-0041
+ * §2, amended 2026-12-09). The MCP server.json format has written an oci
+ * entry two ways:
+ *
+ *   - since schema 2025-10-11, `identifier` is the full reference with its tag
+ *     (`ghcr.io/acme/db:1.0.0`), and `version` is not used for oci;
+ *   - before it, `identifier` names the image and `version` is its tag.
+ *
+ * Docker's rules read the reference (`parseImageRef`, ADR-0083 §2). A digest
+ * is written in the identifier or in a `digest` field. An entry that states
+ * its tag or its digest twice, two ways, says nothing about which it means,
+ * and is refused, as is one whose tag or digest is empty.
+ *
+ * `written` is the identifier as the document writes it: the topology block
+ * names an artifact by it (`parseBundleDeclarations`).
+ *
+ * @returns {{written: string, identifier: string, version: string, digest: string}}
+ */
+function ociArtifact(oci, source) {
+  const written = typeof oci.identifier === "string" ? oci.identifier.trim() : "";
+  if (!written) {
+    throw new Error(
+      `${source} declares a registryType="oci" entry with no "identifier" — ` +
+      `an oci entry must name a pullable image reference`,
+    );
+  }
+  const { tag, digest } = parseImageRef(written);
+  const version = typeof oci.version === "string" ? oci.version.trim() : "";
+  const digestField = typeof oci.digest === "string" ? oci.digest.trim() : "";
+  const entry = `${source} declares oci ${JSON.stringify(written)}`;
+  if (tag === "" || digest === "") {
+    throw new Error(`${entry}, whose ${tag === "" ? "tag" : "digest"} is empty: it is not an image reference`);
+  }
+  if (tag !== null && version !== "" && tag !== version) {
+    throw new Error(
+      `${entry} with version ${JSON.stringify(version)}: the identifier's tag is "${tag}", and an entry ` +
+      `states one tag. Since schema 2025-10-11 the tag is written in the identifier and \`version\` is not ` +
+      `used for oci; drop it, or make it the identifier's tag (ADR-0041 §2)`,
+    );
+  }
+  if (digest !== null && digestField !== "" && digest !== digestField) {
+    throw new Error(
+      `${entry} with digest ${JSON.stringify(digestField)}: the identifier's digest is ${digest}, and an ` +
+      `entry states one digest`,
+    );
+  }
+  return { written, identifier: imageName(written), version: tag ?? version, digest: digest ?? digestField };
+}
+
+/**
+ * Pin one artifact the lock records by its registry digest (ADR-0041), asking
+ * only a registry its reference names (ADR-0083 §2). One the document writes
+ * by digest is pinned as written, and no registry is asked. One with no tag is
+ * asked for `latest`, as Docker reads it.
+ *
+ * One that names no registry and writes no digest is refused, whatever the
+ * input states: no registry is asked for its tag, and cloister runs a bare
+ * name as a local build, which no registry is asked for either (§4), so
+ * nothing would say which image runs. A `mutableTagReason` accepts a tag that
+ * moves; it does not say where the image is.
+ *
+ * Otherwise an artifact the registry does not resolve is refused: a lockfile
+ * that looked pinned while an upstream re-push flowed through would be worse
+ * than a refusal. An operator who accepts the downgrade states a
+ * `mutableTagReason` on the input, where review sees it. The artifact is then
+ * pinned by its tag, loudly, and the lock records why it has no digest.
+ *
+ * @returns {Promise<{digest: string, unresolved?: string, unresolvedDetail?: string}>}
+ */
+async function pinArtifact(spec, artifact, fetchImpl) {
+  if (artifact.digest) return { digest: artifact.digest };
+  const tag = artifact.version || "latest";
+  const ref = `${artifact.identifier}:${tag}`;
+  if (parseImageRef(artifact.identifier).registry === null) {
+    throw new ResolveError(
+      spec.name,
+      `oci ${JSON.stringify(artifact.written)} names no registry and writes no digest, so nothing says which ` +
+      `image it is: a tag is resolved only by a registry the reference names (ADR-0083 §2), and a bare name ` +
+      `is a local build, which no registry is asked for (§4). A mutableTagReason does not change this. Name ` +
+      `the registry in the identifier, as the MCP server.json format writes it (ghcr.io/<owner>/<image>:<tag>), ` +
+      `or write its digest`,
+    );
+  }
+  const probe = await probeOciDigest(artifact.identifier, tag, fetchImpl);
+  if (probe.state === "present") return { digest: probe.digest };
+  if (typeof spec.mutableTagReason === "string" && spec.mutableTagReason !== "") {
+    // Explicitly acknowledged by the operator. Still loud — a mutable-tag pin
+    // is a real supply-chain downgrade, and the acknowledgement records WHO
+    // accepted it, not that it stopped being one.
+    process.stderr.write(
+      `resolve-inputs: ${spec.name}: pinning by MUTABLE TAG ${ref} (${probe.state}` +
+      `${probe.detail ? `: ${probe.detail}` : ""}) — reason: ${spec.mutableTagReason}. ` +
+      `An upstream re-push can flow through until that condition lifts.\n`,
+    );
+    // Record WHY there is no digest, rather than omitting the field and leaving
+    // a reader to infer it. lectio's rule: an unresolved reference is surfaced,
+    // not hidden, and "outside coverage" is never reported as "does not exist".
+    return { digest: "", unresolved: probe.state, unresolvedDetail: probe.detail ?? "" };
+  }
+  throw new ResolveError(
+    spec.name,
+    `could not resolve an OCI digest for ${ref} — registry probe returned "${probe.state}"` +
+    `${probe.detail ? ` (${probe.detail})` : ""}. ` +
+    `Note ghcr answers identically for an unpublished and a private image, so ` +
+    `"unauthorized" does NOT mean the image is absent. ` +
+    `Refusing to pin by mutable tag: the lockfile would look ` +
+    `pinned while an upstream re-push flowed through. Publish the image, provide ` +
+    `registry auth, or set \`mutableTagReason = "…"\` on [inputs.${spec.name}] ` +
+    `stating why and what lifts it (ADR-0041).`,
+  );
+}
+
+/**
+ * Probe a registry for a tag's digest, reporting WHICH outcome occurred
+ * (ADR-0041 / cloister-091106). This is the "pin by digest, not tag" step: the
+ * mutable tag is resolved to an immutable `sha256:` at resolve time, and
+ * consumers pull by digest, so an upstream re-push after resolve can't flow
  * through until a deliberate re-resolve surfaces the changed digest as a diff.
  *
  * Standard registry auth: HEAD the manifest; on 401, parse the
- * `WWW-Authenticate: Bearer` challenge, fetch an (anonymous, for public repos)
- * token, retry. Returns the `docker-content-digest` header, or "" on ANY
- * failure (private image without creds, network, non-v2 registry). Best-effort
- * by design — a resolve must not hard-fail because a registry is unreachable;
- * the caller warns loudly + falls back to the tag. `fetchImpl` is injectable
- * for tests.
- */
-/**
- * Probe a registry for a tag's digest, reporting WHICH outcome occurred.
+ * `WWW-Authenticate: Bearer` challenge, fetch an anonymous token, and ask
+ * again. `fetchImpl` is injectable for tests.
  *
  * The predecessor this replaced collapsed six distinct conditions into `""` — no registry
  * host, an unparseable auth challenge, no realm, no bearer, any non-ok status,
@@ -855,15 +897,17 @@ export function parsePackagesOci(bytes) {
  *                                     or may not exist; provide creds
  *   { state: "unreachable", detail }  network/5xx — retry; says nothing about
  *                                     whether the image exists
- *   { state: "notApplicable" }        no registry host in the ref — nothing
- *                                     was ever asked
+ *   { state: "notApplicable" }        the ref names no registry (Docker's rule,
+ *                                     `parseImageRef`) — nothing was ever asked
  *
+ * @param {string} ref the image's name with its registry, e.g. `ghcr.io/acme/db`
+ * @param {string} version the tag to resolve
  * @returns {Promise<{state: string, digest?: string, detail?: string}>}
  */
 export async function probeOciDigest(ref, version, fetchImpl = fetch) {
-  const slash = String(ref || "").indexOf("/");
-  if (slash < 0 || !ref) return { state: "notApplicable" };
-  const { host, repository: repo } = registryApi(String(ref).slice(0, slash), String(ref).slice(slash + 1));
+  const { registry, repository } = parseImageRef(String(ref ?? ""));
+  if (registry === null) return { state: "notApplicable" };
+  const { host, repository: repo } = registryApi(registry, repository);
   const accept = [
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.oci.image.manifest.v1+json",

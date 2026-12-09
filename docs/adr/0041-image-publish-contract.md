@@ -131,6 +131,11 @@ conflates the mutable handle with the address and breaks ADR-0038's derive
 rule 2 (`<identifier>:<version>`); an empty `packages[]` (mache local)
 falls through to ADR-0038 rule 3 and yields no image.
 
+**Amended 2026-12-09.** The tag inside `identifier` is the MCP server.json
+format's own form for an oci package since schema 2025-10-11, and cloister
+reads it as it reads this one. The lock keeps the address and the tag apart
+whichever form a document writes. See the amendment below.
+
 ### 3. cloister consumes by digest
 
 `resolve-inputs` already records `identifier` + `version` (+ optional
@@ -209,6 +214,8 @@ the readable `version`; the digest is the enforcement.
   open; not reproducible.
 - **Tag-in-identifier (llo's current shape).** Rejected — conflates the
   mutable handle with the address and breaks ADR-0038 derive rule 2.
+  (Amended 2026-12-09: it is the standard's form since schema 2025-10-11.
+  Cloister reads it, and the lock records the address and the tag apart.)
 - **One shared reusable GH workflow across all three repos.** Deferred —
   DRY is attractive, but cross-repo workflow reuse is its own follow-up;
   get the contract and one reference impl right first.
@@ -225,6 +232,88 @@ the readable `version`; the digest is the enforcement.
   built it. Signing the digest (and eventually the ADR-0026 lockfile
   `signer` field carrying an Interlace receipt) is deferred to the
   receipt-signature phase already noted in the `cluster.lock.toml` header.
+
+## Amendment 2026-12-09 — both forms of an oci entry, and every artifact the lock records
+
+### What was there
+
+§2 fixed one designation: `identifier` names the image with no tag and no
+digest, and `version` is its tag. That was the MCP server.json format before
+schema 2025-10-11. Since 2025-10-11 the format writes an oci package's
+`identifier` as the full image reference with its tag
+(`ghcr.io/owner/image:1.0.0`), and `version` is used only by npm, pypi and
+nuget packages ([the registry's server.json changelog](https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/server-json/CHANGELOG.md),
+entry 2025-10-11). §2 called that shape deviant, but it is the standard's.
+
+`cluster resolve` asked a registry for an entry's digest only when `version`
+was set. An entry in the standard's form was neither pinned nor refused: the
+lock recorded its tag inside `identifier`, the placements ran the tag, and
+nothing said so. Two more gaps sat next to it:
+
+- A producer's second image (notme publishes two) was probed, and when the
+  probe failed its `[[inputs.<n>.ociBundles]]` row kept the tag with no
+  `unresolved` to say why.
+- The probe read an identifier's first path component as a registry host, so
+  `acme/db` asked `https://acme/v2/db/…`. Docker reads that name as Docker
+  Hub's, and cloister runs a bare name as a local build (ADR-0083 §2, §4).
+
+### Decision
+
+1. **Both forms are read into one lock row.** Docker's rules read the
+   identifier (`parseImageRef`, ADR-0083 §2). Its tag is the one it writes,
+   else `version` (the earlier form), else none, which Docker reads as
+   `latest`. Its digest is the one it writes, else a `digest` field. The lock
+   records `identifier` as the image's name, `version` as its tag and `digest`
+   as its pin, whichever form the document writes, so every reader of the lock
+   (ADR-0038's derivation, the placements, `runtime import`, Inv 10) reads one
+   shape. An entry that states its tag or its digest two ways that disagree is
+   refused, as is one whose tag or digest is empty: nothing says which it
+   means.
+2. **Every artifact the lock records is pinned, or refused.** The lock records
+   the input's first artifact (`[inputs.<n>.oci]`) and each artifact a bundle
+   in the producer's topology block runs (`[[inputs.<n>.ociBundles]]`). Each
+   is held to §3 through one function, `pinArtifact`. A digest the document
+   writes is used as written. Otherwise the registry is asked for the tag, and
+   an image it does not resolve is refused, unless the input states a
+   `mutableTagReason`; then the row records why it has no digest. An artifact
+   no row records is never run, and no registry is asked for it.
+3. **Only a registry the reference names is asked** (ADR-0083 §2). An artifact
+   whose identifier names no registry and writes no digest is refused before
+   anything is asked, and a `mutableTagReason` does not change that: it
+   accepts a tag that moves, not a name no registry is asked for. One written
+   by digest is recorded as written.
+4. **The topology block names an artifact as the document writes it.** A
+   bundle's `package` is matched to an artifact's `identifier` exactly as
+   written, before any registry is asked. Naming it another way (without its
+   tag, say) is a disagreement between the two lists, and is refused.
+
+The producers this ADR coordinates write the earlier form, and their publish
+jobs check the pushed tag against `version`. That still holds: the earlier
+form validates against the current schema, and cloister reads it as before. A
+producer that moves to the standard's form is read the same way; whether one
+moves is its own decision.
+
+### What holds it
+
+`cli/test/cluster/resolve-inputs.test.mjs`:
+
+- An entry in either form is read as the same name, tag and digest, and one
+  that states its tag or digest two ways, or writes one empty, is refused.
+- An entry in the standard's form is pinned by asking its registry for the tag
+  inside its identifier, and refused when the registry does not resolve it.
+  One with no tag asks for `latest`, and one written by digest asks nothing.
+- An identifier that names no registry is refused before anything is asked,
+  even under a `mutableTagReason`.
+- A two-image producer's images are pinned each in its own row. A second image
+  the registry does not resolve is refused, or recorded `unresolved` under a
+  stated reason. An image no bundle runs is not asked for, and a topology
+  block that names an image another way is refused before anything is asked.
+
+### Still open
+
+- The server.json schema defines no digest field on a package. Cloister reads
+  a `digest` field, and a digest written inside the identifier; the documents
+  read for this amendment do not say whether the registry accepts either.
 
 ## Coordinated with
 
