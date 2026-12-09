@@ -224,9 +224,13 @@ test("task install bootstraps dependencies before exposing a usable CLI", () => 
       "",
     ].join("\n"));
 
+    // The project is this checkout's tracked files, so its cluster.toml
+    // declares the pr-board skill, and its state directory holds no skill:
+    // `skills list` reports pr-board ABSENT and exits 1, as a run refuses to
+    // start until the skill is there (ADR-0061).
     const smoke = [
       { args: ["--help"], stdout: /cloister/i },
-      { args: ["skills", "list", "--dir", root, "--state-dir", join(root, ".state")], stdout: /skill/i },
+      { args: ["skills", "list", "--dir", root, "--state-dir", join(root, ".state")], status: 1, stdout: /1 declared and ABSENT/ },
       { args: ["cluster", "generate", "--check", "--dir", root], stdout: /all projections match/ },
       { args: ["run", "--dry-run", "--repo", root], stdout: /DRY RUN/ },
     ];
@@ -244,7 +248,7 @@ test("task install bootstraps dependencies before exposing a usable CLI", () => 
       });
       assert.equal(
         cli.status,
-        0,
+        check.status ?? 0,
         `installed CLI failed: ${check.args.join(" ")}\nstdout:\n${cli.stdout}\nstderr:\n${cli.stderr}`,
       );
       assert.match(cli.stdout, check.stdout);
