@@ -35,6 +35,19 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   `/mcp` unauthenticated. It does not: the gate enforces, and fails closed
   without an authority, unless `CLOISTER_MODE=dev` (ADR-0053).
 
+### 2026-12 — lint:binding-parity reads what the gateway runs (ADR-0090 §8)
+
+- `lint:binding-parity` reads the workerd path in the config the gateway's
+  host serves: the bindings of the gateway's Worker in `gateway/config.capnp`
+  as committed, evaluated by capnp. Before, it matched `name = "X"` in the
+  template's text and added a model of what the render writes. That counted
+  a binding of any Worker in the file, and a binding the template declares
+  that the committed config does not have yet.
+- Its task has no `sources:`. The list did not name `src/`, so a binding
+  first read there was not checked until another listed file changed.
+- `templateWorkers` (`cli/lib/cluster/workerd-bindings.mjs`), which only this
+  rail called, is removed.
+
 ### 2026-12 — Only a rendered config holds an edge (ADR-0089 §4, amended)
 
 - `cloister cluster graph` reads an edge inside the gateway's host for the

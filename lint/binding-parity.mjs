@@ -19,15 +19,29 @@
 // ── What this checks ──────────────────────────────────────────────────────
 //
 // For every binding NAME read as `env.X` in src/: it must appear on both
-// paths, or carry a declared asymmetry with a reason. On the workerd path a
-// binding is declared in config.capnp or generated from the gateway's
-// connections in cluster.toml (ADR-0075 §14), so both count; on the
-// Cloudflare path, wrangler.toml declares it. Reading src/ rather than
-// diffing the files is deliberate — an unread binding in one file is
-// housekeeping, but an unread-nowhere binding difference is noise, and a READ
-// binding missing on a path is a real hole.
+// paths, or carry a declared asymmetry with a reason. Each path is read from
+// what it deploys, by its parser:
 //
-// Exit 0 clean, 1 on violations.
+//   - workerd: the config the gateway's host serves, gateway/config.capnp,
+//     which `cloister cluster generate` renders from config.capnp, the
+//     template, and cluster.toml (ADR-0090 §2), evaluated by capnp with the
+//     code a build of this checkout writes (`evalGatewayConfig`, ADR-0090
+//     §8). The bindings are the gateway's Worker's: those the template
+//     declares, one for each connection and input (ADR-0075 §14), and the
+//     three the render writes (ADR-0090 §6).
+//   - Cloudflare: wrangler.toml.
+//
+// Reading src/ rather than diffing the files is deliberate — an unread
+// binding in one file is housekeeping, but an unread-nowhere binding
+// difference is noise, and a READ binding missing on a path is a real hole.
+//
+// It used to match the template's text with a pattern, and add a model of
+// what the render writes. It reads the file as committed, which is what the
+// image serves (`cluster:emit:check-drift` holds it to what cluster.toml
+// renders), so a binding the template gains reaches this rail when the
+// render writes it.
+//
+// Exit 0 clean, 1 on violations, 2 when the workerd path cannot be read.
 
 import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { resolve, dirname, join } from "node:path";
@@ -35,10 +49,9 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
-import { GATEWAY_BINDINGS } from "../cli/lib/cluster/gateway-config.mjs";
-import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
-import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
-import { configConnections, inputBindings, templateWorkers } from "../cli/lib/cluster/workerd-bindings.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_WORKER } from "../cli/lib/cluster/gateway-host.mjs";
+import { evalGatewayConfig } from "./lib/workerd-config.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -97,66 +110,35 @@ export function bindingsReadInSrc(root = ROOT) {
 }
 
 /**
- * Binding names declared in config.capnp by hand (the workerd path; the
- * gateway's connections are generated, `bindingsGenerated`).
+ * Every binding on the workerd path: the bindings of the gateway's Worker in
+ * the config the gateway's host serves, gateway/config.capnp, evaluated
+ * (ADR-0090 §2, §8). That is the template's, one for each connection a Worker
+ * of the config reads and each input that runs in no bundle (ADR-0075 §14),
+ * and the three the render writes onto the gateway's Worker
+ * (GATEWAY_BINDINGS).
  *
- * Still pattern-matched, because config.capnp is capnp text and parsing it
- * properly needs `capnp eval` — a toolchain dependency this rail should not
- * carry. The assumption is therefore stated rather than implied: in a workerd
- * config, `name = "..."` appears on BINDINGS (SCREAMING_SNAKE) and on
- * services/sockets. A service is lower-kebab ("cloister", "internet",
- * "do-storage"), except an external service a binding of the same name
- * reaches ("KEK_HELPER", ADR-0075 §14), which is that binding's name again,
- * so the set of names is the same either way.
+ * The file is read as committed, which is what the gateway's image serves.
+ * `cluster:emit:check-drift` holds it to what cluster.toml renders, so a
+ * binding the template declares and this file lacks is one the gateway does
+ * not have until `cloister cluster generate` writes the file again.
  *
- * MIN_EXPECTED_BINDINGS guards the direction that matters. A pattern that
- * silently under-matches reports CLEAN — worse than false positives, because
- * a phantom finding gets investigated while a phantom pass gets trusted. If
- * the file's shape changes enough to break extraction, this fails loudly
- * instead of quietly certifying parity it never checked.
+ * Throws when the file is missing, and when it declares no Worker of the
+ * gateway's name, or two: without the one, the workerd path's bindings are
+ * not known, and parity would be checked against a guess.
  */
-const MIN_EXPECTED_BINDINGS = 15;
-
-export function bindingsInConfigCapnp(root = ROOT) {
-  const text = readFileSync(resolve(root, "config.capnp"), "utf8");
-  const names = new Set([...text.matchAll(/name = "([A-Z][A-Z0-9_]{2,})"/g)].map((m) => m[1]));
-  if (names.size < MIN_EXPECTED_BINDINGS) {
+export function bindingsOnWorkerd(root = ROOT) {
+  const file = resolve(root, GATEWAY_CONFIG_FILE);
+  if (!existsSync(file)) {
     throw new Error(
-      `lint-binding-parity: extracted only ${names.size} binding(s) from config.capnp, ` +
-      `expected at least ${MIN_EXPECTED_BINDINGS}. The file's shape likely changed and this ` +
-      `rail can no longer read it — fix the extraction rather than lowering the floor, or ` +
-      `the rail reports parity it never verified.`,
+      `lint-binding-parity: ${GATEWAY_CONFIG_FILE} not found. It is the workerd config the gateway's host serves, which ` +
+      `\`cloister cluster generate\` renders from cluster.toml and config.capnp (ADR-0090 §2); without it the workerd path's bindings are not known`,
     );
   }
-  return names;
-}
-
-/**
- * Binding names `cloister cluster generate` writes into the config it renders
- * for the gateway's host, gateway/config.capnp (ADR-0090 §2): one per
- * connection a Worker of this config reads, and one per input that runs in no
- * bundle and declares a serviceBinding (ADR-0075 §14), by the same rules, for
- * the Workers config.capnp marks; and, when a bundle hosts the gateway's
- * Worker, the three the render writes onto it (GATEWAY_BINDINGS). A Worker in
- * another bundle's workerd is in that bundle's config, and its names are not
- * this path's (ADR-0089). Throws when cluster.toml is missing, as the render
- * does: without it the workerd path's bindings are not known, and parity
- * would be checked against a guess.
- */
-export async function bindingsGenerated(root = ROOT) {
-  const file = resolve(root, "cluster.toml");
-  if (!existsSync(file)) {
-    throw new Error(`lint-binding-parity: ${file} not found; the workerd path's connection bindings are generated from it (ADR-0075 §14)`);
+  const gateway = (evalGatewayConfig(file, root).services ?? []).filter((service) => service.name === GATEWAY_WORKER && service.worker);
+  if (gateway.length !== 1) {
+    throw new Error(`lint-binding-parity: ${GATEWAY_CONFIG_FILE} declares ${gateway.length} Worker services named "${GATEWAY_WORKER}", the gateway's, and the rail reads the bindings of one`);
   }
-  const cluster = await parseTomlToCluster(readFileSync(file, "utf8"));
-  const workers = templateWorkers(readFileSync(resolve(root, "config.capnp"), "utf8"));
-  const rendered = gatewayHost(cluster) === null ? [] : Object.values(GATEWAY_BINDINGS);
-  return new Set([...[...configConnections(cluster, workers), ...inputBindings(cluster, workers)].map((r) => r.name), ...rendered]);
-}
-
-/** Every binding on the workerd path: declared in config.capnp, or generated. */
-export async function bindingsOnWorkerd(root = ROOT) {
-  return new Set([...bindingsInConfigCapnp(root), ...(await bindingsGenerated(root))]);
+  return new Set((gateway[0].worker.bindings ?? []).map((binding) => binding.name));
 }
 
 /**
@@ -194,9 +176,9 @@ export function bindingsInWrangler(root = ROOT) {
   return names;
 }
 
-export async function findViolations(root = ROOT) {
+export function findViolations(root = ROOT) {
   const read = bindingsReadInSrc(root);
-  const cfg = await bindingsOnWorkerd(root);
+  const cfg = bindingsOnWorkerd(root);
   const wr = bindingsInWrangler(root);
   const out = [];
   for (const name of [...read].sort()) {
@@ -205,13 +187,21 @@ export async function findViolations(root = ROOT) {
     const inWr = wr.has(name);
     if (inCfg && inWr) continue;
     if (!inCfg && !inWr) continue; // declared nowhere — a different problem
-    out.push({ name, missingFrom: inCfg ? "wrangler.toml" : "config.capnp (declared or generated)" });
+    out.push({ name, missingFrom: inCfg ? "wrangler.toml" : GATEWAY_CONFIG_FILE });
   }
   return out;
 }
 
-async function main() {
-  const violations = await findViolations();
+function main() {
+  let violations;
+  try {
+    violations = findViolations();
+  } catch (e) {
+    // A config capnp would not evaluate says why on its stderr.
+    const stderr = e.stderr?.toString?.() ?? "";
+    console.error(stderr === "" ? e.message : `${e.message}\n${stderr}`);
+    return 2;
+  }
   if (violations.length === 0) {
     const n = bindingsReadInSrc().size;
     console.log("lint-binding-parity: clean ✓");
@@ -226,12 +216,15 @@ async function main() {
   }
   console.error(`\n  A binding present on one path and absent on the other means code`);
   console.error(`  reading it gets a value in one deployment and undefined in the other.`);
-  console.error(`  Declare it on both (empty text is fine — it declares the binding`);
-  console.error(`  without committing a value), or add it to DECLARED_ASYMMETRY with the`);
-  console.error(`  reason it is legitimately one-sided.`);
+  console.error(`  Declare it on both: in wrangler.toml, and on the workerd path in`);
+  console.error(`  config.capnp (empty text is fine — it declares the binding without`);
+  console.error(`  committing a value) or as a connection in cluster.toml, then run`);
+  console.error(`  \`cloister cluster generate\`, which renders ${GATEWAY_CONFIG_FILE}.`);
+  console.error(`  Or add it to DECLARED_ASYMMETRY with the reason it is legitimately`);
+  console.error(`  one-sided.`);
   return 1;
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  process.exit(await main());
+  process.exit(main());
 }

@@ -692,7 +692,8 @@ Bindings are declared in two files, one per launcher: `config.capnp` for
 is rendered from) and `wrangler.toml` for Cloudflare. **Those files are the
 list**, with the bindings the render writes from `cluster.toml`.
 `lint:binding-parity` fails when a binding read in `src/` is not
-declared on both paths, unless it carries a declared asymmetry, so this
+declared on both paths, unless it carries a declared asymmetry. It reads the
+workerd path in `gateway/config.capnp`, the config the gateway runs. So this
 section names the groups and what each is for, not every entry.
 
 | Group | Bindings | Used for |

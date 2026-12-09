@@ -220,11 +220,6 @@ function markedWorkers(lines) {
   return byWorker;
 }
 
-/** The names of the Workers `template` (config.capnp's text) marks bindings for. */
-export function templateWorkers(template) {
-  return [...markedWorkers(template.split("\n")).keys()];
-}
-
 /**
  * `template` (config.capnp's text) with each connection marker replaced by
  * the services and bindings of the Workers of the config's host, the
