@@ -64,6 +64,12 @@ production-grade, non-dev, pluggable source. ADR-0014 shipped
 | `keychain://`, `secret-tool://` | `KEK_HELPER` — leyline-sign-helper (ADR-0019) |
 | `http(s)://` | `KEK_HELPER`, deliberately helper-routed |
 
+> Amended 2026-12-09: ADR-0014 refuses `file://`, because no deployment path
+> binds `KEK_DISK` (ADR-0090 fixes the gateway's config template per image).
+> A slice's `file://` source in B, and the sealed-at-deploy reading of it
+> below, wait on the same thing that brings it back for the KEK: a placement
+> that gives a bundle a secret as a file (ADR-0014's amendment of that date).
+
 It is pinned to DO storage on first resolve and required equal on every
 subsequent one, so an attacker cannot swap `keychain://prod` for
 `env://ATTACKER` between instantiations.

@@ -46,79 +46,6 @@ describe("env:// KEK source", () => {
   });
 });
 
-// ── file:// ─────────────────────────────────────────────────────────────────
-
-describe("file:// KEK source", () => {
-  function fakeDisk(handler: (path: string) => Response): Fetcher {
-    return {
-      fetch: async (input: RequestInfo) => {
-        const url = typeof input === "string" ? input : input.url;
-        const path = new URL(url).pathname;
-        return handler(path);
-      },
-    } as unknown as Fetcher;
-  }
-
-  it("GETs the path from the KEK_DISK service binding", async () => {
-    let seen = "";
-    const env: KekSourceEnv = {
-      KEK_DISK: fakeDisk((path) => {
-        seen = path;
-        return new Response("file-kek-bytes\n");
-      }),
-    };
-    const src = buildKekSource("file:///etc/cloister/kek.bin", env);
-    await expect(src.resolve()).resolves.toBe("file-kek-bytes");
-    expect(seen).toBe("/etc/cloister/kek.bin");
-  });
-
-  it("strips trailing newlines (single)", async () => {
-    const env: KekSourceEnv = {
-      KEK_DISK: fakeDisk(() => new Response("abc\n")),
-    };
-    const src = buildKekSource("file:///x", env);
-    await expect(src.resolve()).resolves.toBe("abc");
-  });
-
-  it("strips trailing newlines (multiple + CRLF)", async () => {
-    const env: KekSourceEnv = {
-      KEK_DISK: fakeDisk(() => new Response("abc\r\n\n\r\n")),
-    };
-    const src = buildKekSource("file:///x", env);
-    await expect(src.resolve()).resolves.toBe("abc");
-  });
-
-  it("throws if KEK_DISK is unbound", async () => {
-    const env: KekSourceEnv = {};
-    const src = buildKekSource("file:///x", env);
-    await expect(src.resolve()).rejects.toThrow(/KEK_DISK service binding/);
-  });
-
-  it("throws on non-2xx disk response", async () => {
-    const env: KekSourceEnv = {
-      KEK_DISK: fakeDisk(() => new Response("nope", { status: 404 })),
-    };
-    const src = buildKekSource("file:///missing.bin", env);
-    await expect(src.resolve()).rejects.toThrow(/status 404/);
-  });
-
-  it("throws on empty disk response", async () => {
-    const env: KekSourceEnv = {
-      KEK_DISK: fakeDisk(() => new Response("\n\n")),
-    };
-    const src = buildKekSource("file:///empty", env);
-    await expect(src.resolve()).rejects.toThrow(/empty bytes/);
-  });
-
-  it("rejects file:// with a non-empty host", () => {
-    expect(() => buildKekSource("file://somehost/path", {})).toThrow(/host must be empty/);
-  });
-
-  it("rejects file:// with no path", () => {
-    expect(() => buildKekSource("file:///", {})).toThrow(/path must be non-empty/);
-  });
-});
-
 // ── keychain:// + http(s):// via KEK_HELPER ─────────────────────────────────
 
 describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
@@ -151,6 +78,14 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
     };
     const src = buildKekSource("keychain://x", env);
     await expect(src.resolve()).resolves.toBe("hex");
+  });
+
+  it("strips trailing newlines from helper response (multiple + CRLF)", async () => {
+    const env: KekSourceEnv = {
+      KEK_HELPER: fakeHelper(() => new Response("abc\r\n\n\r\n")),
+    };
+    const src = buildKekSource("keychain://x", env);
+    await expect(src.resolve()).resolves.toBe("abc");
   });
 
   it("throws if KEK_HELPER is unbound", async () => {
@@ -256,5 +191,15 @@ describe("buildKekSource — construction errors", () => {
 
   it("rejects a spec missing a scheme entirely", () => {
     expect(() => buildKekSource("just-some-string", {})).toThrow(/unsupported URL scheme/);
+  });
+
+  // ADR-0014, amended 2026-12-09: no deployment path binds the disk file://
+  // read, so the scheme is refused when the source is built, by name, with
+  // what to use instead, and never reaches for a binding.
+  it("refuses file://, saying why and naming the schemes to use instead", () => {
+    for (const spec of ["file:///etc/cloister/kek.bin", "file://somehost/path", "file:///"]) {
+      expect(() => buildKekSource(spec, {})).toThrow(/file:\/\/ is not supported: no deployment binds a disk/);
+      expect(() => buildKekSource(spec, {})).toThrow(/use env:\/\/ or one of keychain:\/\//);
+    }
   });
 });

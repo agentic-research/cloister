@@ -10,6 +10,37 @@ relates_to:
   - 0013-slice-grant-enforcement.md
 ---
 
+## Amendment 2026-12-09 — `file://` is refused: no deployment path binds `KEK_DISK`
+
+`file:///path` read the key through `KEK_DISK`, a workerd `disk` service the
+operator was to add to `config.capnp` ("when they set up `file://`, they wire
+`KEK_DISK`", Service-binding wiring below). Since ADR-0090, `config.capnp` is
+a template the gateway's image fixes: the image's build writes its code's
+half, the gateway refuses to start when the two halves name different
+templates, and `cloister cluster generate` writes only the bindings a cluster
+declares (a connection's, an input's) and the configuration values. None of
+them is a disk. No configuration this repository ships binds `KEK_DISK`, and
+`wrangler.toml` cannot, so no deployment path can give the scheme what it
+reads.
+
+- `buildKekSource` refuses a `file://` spec when it builds the source, by
+  name, saying why and naming the schemes to use instead. Before, the spec
+  was accepted and failed at first resolve on the unbound `KEK_DISK`.
+- `KEK_DISK` leaves `CoreEnv`: a binding no path declares is one the code
+  reads as undefined wherever it runs.
+- What `file://` gave, a key that is not written in a config file, the other
+  schemes give: `env://` takes the value from the gateway host's environment
+  (ADR-0090 §5), which each placement sets (ADR-0074 §4), and the helper
+  schemes read a keystore the key never leaves the host through (ADR-0019).
+- What none of them gives is a key delivered to the gateway as a file, which
+  keeps it out of the process's environment. A `file://` source returns with
+  a placement that gives a bundle a secret as a file, decided where ADR-0074
+  §4 decides how each placement gives a secret, and a template that binds the
+  directory every placement writes those files to.
+- A vault whose pinned spec is `file://` fails closed with the same message.
+  Moving it to another scheme is a key rotation, which this ADR does not
+  cover.
+
 ## Context
 
 [ADR-0010](0010-vault-and-bundle-clusters.md) introduced the vault DO
@@ -74,7 +105,7 @@ The URL scheme picks the backend:
 | Scheme | Where the secret lives | How the DO reaches it |
 |---|---|---|
 | `env://NAME` | workerd `text` binding `NAME` | direct env read |
-| `file:///path/to/file` | a directory mounted into workerd as a `disk` service | `KEK_DISK.fetch()` |
+| `file:///path/to/file` | a directory mounted into workerd as a `disk` service | `KEK_DISK.fetch()` (refused since 2026-12-09, see the amendment above) |
 | `keychain://service-name` | macOS Keychain | `KEK_HELPER.fetch()` → `security find-generic-password` |
 | `secret-tool://service-name` | Linux libsecret | `KEK_HELPER.fetch()` → `secret-tool lookup` (NOT YET) |
 | `http(s)://helper/...` | any HTTP-reachable secret service | `KEK_HELPER.fetch()` |
