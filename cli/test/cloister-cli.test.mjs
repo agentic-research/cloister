@@ -149,10 +149,16 @@ test("runtime operator commands delegate exact arguments to one Rust seam", (t) 
   };
   const cases = [
     [["runtime", "run", "/tmp/plan.json"], ["run", "/tmp/plan.json"]],
+    [["runtime", "run", "--stop-on-stdin-eof", "/tmp/plan.json"], ["run", "--stop-on-stdin-eof", "/tmp/plan.json"]],
     [["runtime", "doctor"], ["doctor"]],
     [
       ["runtime", "import", "--layout", "/l", "--image", "sha256:abc", "--symlinks", "resolve"],
       ["import-oci", "--layout", "/l", "--image", "sha256:abc", "--symlinks", "resolve"],
+    ],
+    // The declared default is written out, so the host runtime is told it.
+    [
+      ["runtime", "import", "--from-registry", "ghcr.io/o/i@sha256:abc"],
+      ["import-oci", "--from-registry", "ghcr.io/o/i@sha256:abc", "--symlinks", "preserve"],
     ],
   ];
   for (const [args, expected] of cases) {
@@ -231,7 +237,7 @@ test("runtime command executes the digest-verified provider artifact", (t) => {
 // so the command refuses and names what does create the store, rather than
 // provisioning something no runtime reads.
 test("runtime storage init without the LLO provider refuses and names runtime install", () => {
-  const r = run(["runtime", "storage", "init"]);
+  const r = run(["runtime", "storage", "init", "--idempotency-key", "k"]);
   assert.equal(r.status, 2, r.stdout);
   assert.match(r.stderr, /only the LLO provider has a storage step/);
   assert.match(r.stderr, /cloister runtime install/);
@@ -240,7 +246,7 @@ test("runtime storage init without the LLO provider refuses and names runtime in
 test("runtime storage gc is gone: run lifecycle belongs to LLO", () => {
   const r = run(["runtime", "storage", "gc"]);
   assert.equal(r.status, 2);
-  assert.match(r.stderr, /unknown command/);
+  assert.match(r.stderr, /unknown runtime storage command "gc"/);
 });
 
 test("unknown top-level command fails with usage", () => {

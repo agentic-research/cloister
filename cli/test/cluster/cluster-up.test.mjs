@@ -25,12 +25,17 @@ import {
   pullable,
   recordRootfs,
 } from "../../lib/runtime/rootfs-lock.mjs";
-import { main as importMain, parseImportArgs, registryReference } from "../../commands/runtime-import.mjs";
+import { registryReference } from "../../commands/runtime-import.mjs";
+import { main as runtimeMain, parseImportArgs } from "../../commands/runtime.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { carryRootfsFromPreviousLock } from "../../lib/cluster/resolve-inputs.mjs";
 import { carryDerived, LEGACY_ROOTFS_KEYS, ROOTFS_KEY } from "../../lib/cluster/lockfile.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
+
+// `cloister runtime import <argv>`, through the runtime group's main: the
+// command line is parsed from the declaration (cli/surface.mjs) there.
+const importMain = (argv, deps) => runtimeMain(["import", ...argv], deps);
 
 // What the host runtime's `platform-admits` would answer for the platforms
 // these tests use, stated as a table (never recomputed from the rule).
@@ -493,11 +498,48 @@ test("runtime import --bundle refuses a bundle the lock does not pin, an undecla
 });
 
 test("runtime import argument refusals", () => {
-  assert.throws(() => parseImportArgs(["--layout", "/l"]), /--bundle is required/);
+  // Without --bundle the image is named outright: a layout and its image, or
+  // a registry reference, and never both.
+  assert.throws(() => parseImportArgs(["--layout", "/l"]), /without --bundle, give --layout with --image, or --from-registry/);
+  assert.throws(() => parseImportArgs([]), /without --bundle, give --layout with --image, or --from-registry/);
+  assert.throws(
+    () => parseImportArgs(["--layout", "/l", "--image", "sha256:abc", "--from-registry", "ghcr.io/o/i:1"]),
+    /without --bundle, give --layout with --image, or --from-registry/,
+  );
+  assert.throws(() => parseImportArgs(["--dir", "c", "--from-registry", "ghcr.io/o/i:1"]), /--dir .* only with --bundle/);
+  // A bundle's image is the one its lock pins, so no registry reference is given for it.
+  assert.throws(() => parseImportArgs(["--bundle", "d", "--from-registry", "ghcr.io/o/i:1"]), /--from-registry is for an image no bundle names/);
   // --layout is optional: without it the pinned image is pulled from its registry.
   assert.equal(parseImportArgs(["--bundle", "d"]).layout, null);
   assert.throws(() => parseImportArgs(["--bundle", "d", "--layout", "/l", "--symlinks", "x"]), /--symlinks must be one of preserve, refuse, resolve/);
-  assert.throws(() => parseImportArgs(["--bundle", "d", "--wat", "x"]), /unknown argument "--wat"/);
+  assert.throws(() => parseImportArgs(["--bundle", "d", "--wat", "x"]), /unknown option "--wat" for `cloister runtime import`/);
+});
+
+test("runtime import's raw forms reach the host runtime as given, the default symlink mode written out", async () => {
+  const calls = [];
+  const deps = { runHostRuntime: (args) => { calls.push(args); return 0; }, errLog: () => {}, env: {} };
+  assert.equal(await runtimeMain(["import", "--layout", "/l", "--image", "sha256:abc"], deps), 0);
+  assert.equal(await runtimeMain(["import", "--from-registry", "ghcr.io/o/i:1", "--symlinks", "refuse"], deps), 0);
+  assert.deepEqual(calls, [
+    ["import-oci", "--layout", "/l", "--image", "sha256:abc", "--symlinks", "preserve"],
+    ["import-oci", "--from-registry", "ghcr.io/o/i:1", "--symlinks", "refuse"],
+  ]);
+});
+
+test("runtime import refuses a command line before it reads a lock or reaches the host runtime", async () => {
+  const err = [];
+  const deps = {
+    runHostRuntime: () => assert.fail("no host runtime"),
+    prepareCas: () => assert.fail("no CAS"),
+    errLog: (m) => err.push(m),
+    env: {},
+  };
+  assert.equal(await runtimeMain(["import", "--layout", "/l"], deps), 2);
+  assert.equal(await runtimeMain(["import", "--bundle", "d", "--symlinks", "x"], deps), 2);
+  assert.equal(await runtimeMain(["import", "--bundle", "d", "--wat"], deps), 2);
+  assert.match(err[0], /^cloister runtime import: without --bundle/);
+  assert.match(err[1], /^cloister runtime import: --symlinks must be one of/);
+  assert.match(err[2], /^cloister runtime: unknown option "--wat" for `cloister runtime import`/);
 });
 
 // ── runtime plan emits a runnable plan ───────────────────────────────────

@@ -18,7 +18,8 @@ import { parse as parseToml } from "smol-toml";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { lowerBridgedConnections, lowerChannelGrants } from "../../lib/cluster/connections.mjs";
-import { parsePlanArgs, planFromToml } from "../../commands/runtime-plan.mjs";
+import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { parsePlanArgs } from "../../commands/runtime.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({

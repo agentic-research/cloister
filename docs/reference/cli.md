@@ -364,12 +364,16 @@ cloister runtime plan <bundle> --workspace <absolute-path> [options]
 
 Emit a fail-closed host launch plan
 
+| Argument | | |
+|---|---|---|
+| `<bundle>` | **required** | the bundle to plan, as cluster.toml names it |
+
 | Flag | | |
 |---|---|---|
 | `--workspace <abs>` | **required** | workspace the plan is scoped to |
-| `--control-socket <path>` |  | host-runtime control socket |
-| `--env <name>` |  | environment whose connection targets are lowered (default: local) |
-| `--channel-dir <abs>` |  | directory of declared-channel sockets (default: /tmp/cloister-host-runtime/ch) |
+| `--control-socket <path>` |  | host-runtime control socket (default: /tmp/cloister-host-runtime/<bundle>.sock) |
+| `--env <name>` |  | environment whose connection targets are lowered (default: `local`) |
+| `--channel-dir <abs>` |  | directory of declared-channel sockets (default: `/tmp/cloister-host-runtime/ch`) |
 | `--dir <path>` |  | cluster directory holding cluster.toml + cluster.lock.toml (default: this checkout) |
 | `--output <path>` |  | write the JSON plan here |
 
@@ -384,10 +388,10 @@ Builds the native confinement helper and host runtime, copies them into ~/.local
 ## cloister runtime import
 
 ```
-cloister runtime import [--layout <dir>] [--bundle <name> [--dir <cluster>]] [--image <sha256:…>] [--symlinks preserve|refuse|resolve]
+cloister runtime import (--bundle <name> [--dir <cluster>] [--layout <dir>] [--image <sha256:…>] | --layout <dir> --image <sha256:…> | --from-registry <reference>) [--symlinks preserve|refuse|resolve]
 ```
 
-With --bundle, imports the image that bundle runs, which cluster.toml decides (ADR-0083 §1), at the digest cluster.lock.toml pins for it, and records the resulting blake3-256 rootfs on that pin's row as a rootfs row for the platform LLO reports (other platforms' rows are kept). The pin is the row that decided the image: [[images]] for an operator's image that names a registry or is written by digest, [[localBuilds]] for a local build (a name with neither), the [[inputs.<input>.ociBundles]] row naming the bundle when a producer publishes several images, else [inputs.<input>.oci] of the input that runs in it. --image may be omitted, and must equal the pinned digest if given. `runtime plan` and `cluster up` run the row for the host runtime's guest platform. Idempotent. With --bundle and no --layout, the pinned `[registry/]repository@sha256:…` is pulled (anonymous HTTPS, public images only; a tag-only or unpinned image is refused), as `cluster up` pulls an image written by digest: a name with no registry is Docker Hub's, and every byte is checked against the digest. A local build is never pulled: it is imported from its layout. Without --bundle, prints LLO's import record and writes nothing.
+With --bundle, imports the image that bundle runs, which cluster.toml decides (ADR-0083 §1), at the digest cluster.lock.toml pins for it, and records the resulting blake3-256 rootfs on that pin's row as a rootfs row for the platform LLO reports (other platforms' rows are kept). The pin is the row that decided the image: [[images]] for an operator's image that names a registry or is written by digest, [[localBuilds]] for a local build (a name with neither), the [[inputs.<input>.ociBundles]] row naming the bundle when a producer publishes several images, else [inputs.<input>.oci] of the input that runs in it. --image may be omitted, and must equal the pinned digest if given. `runtime plan` and `cluster up` run the row for the host runtime's guest platform. Idempotent. With --bundle and no --layout, the pinned `[registry/]repository@sha256:…` is pulled (anonymous HTTPS, public images only; a tag-only or unpinned image is refused), as `cluster up` pulls an image written by digest: a name with no registry is Docker Hub's, and every byte is checked against the digest. A local build is never pulled: it is imported from its layout. Without --bundle, imports the image a layout and digest (--layout with --image) or a registry reference (--from-registry) names, prints LLO's import record and writes nothing.
 
 | Flag | | |
 |---|---|---|
@@ -395,23 +399,37 @@ With --bundle, imports the image that bundle runs, which cluster.toml decides (A
 | `--bundle <name>` |  | record the rootfs for this bundle in cluster.lock.toml |
 | `--dir <cluster>` |  | with --bundle: cluster directory holding cluster.toml and cluster.lock.toml (default: the current directory) |
 | `--image <sha256:…>` |  | index or manifest digest to import; tags are refused (with --bundle: defaults to the locked digest) |
-| `--symlinks <preserve\|refuse\|resolve>` |  | keep links as links (default), refuse them, or copy in-image targets; recorded in the lock when not the default |
+| `--from-registry <reference>` |  | without --bundle: pull `[registry/]repository@sha256:…` instead of reading a layout (anonymous HTTPS, public images only) |
+| `--symlinks <preserve\|refuse\|resolve>` |  | keep links as links, refuse them, or copy in-image targets; recorded in the lock when not the default (default: `preserve`) |
 
 ## cloister runtime run
 
 ```
-cloister runtime run <plan>
+cloister runtime run [--stop-on-stdin-eof] <plan>
 ```
 
 Run a compatibility plan or LLO execution envelope
 
+| Argument | | |
+|---|---|---|
+| `<plan>` | **required** | a host launch plan (`runtime plan --output`), or an LLO execution envelope when CLOISTER_LLO_CONTROL_SOCKET is set |
+
+| Flag | | |
+|---|---|---|
+| `--stop-on-stdin-eof` |  | compatibility runtime: stop the run when standard input closes, as `cluster up` runs each plan |
+
 ## cloister runtime inspect
 
 ```
-cloister runtime inspect <run-id>
+cloister runtime inspect <run-id> [<after-sequence>]
 ```
 
 Inspect LLO execution events
+
+| Argument | | |
+|---|---|---|
+| `<run-id>` | **required** | the run to inspect |
+| `<after-sequence>` |  | list only the events after this sequence number (default: 0, every event) |
 
 ## cloister runtime collect
 
@@ -421,6 +439,10 @@ cloister runtime collect <run-id>
 
 Collect an LLO terminal receipt
 
+| Argument | | |
+|---|---|---|
+| `<run-id>` | **required** | the run whose receipt to collect |
+
 ## cloister runtime cancel
 
 ```
@@ -429,6 +451,14 @@ cloister runtime cancel <run-id> --idempotency-key <key>
 
 Cancel an LLO execution
 
+| Argument | | |
+|---|---|---|
+| `<run-id>` | **required** | the run to cancel |
+
+| Flag | | |
+|---|---|---|
+| `--idempotency-key <key>` | **required** | the cancel request's idempotency key |
+
 ## cloister runtime cleanup
 
 ```
@@ -436,6 +466,14 @@ cloister runtime cleanup <run-id> --idempotency-key <key>
 ```
 
 Release LLO execution resources
+
+| Argument | | |
+|---|---|---|
+| `<run-id>` | **required** | the run whose resources to release |
+
+| Flag | | |
+|---|---|---|
+| `--idempotency-key <key>` | **required** | the cleanup request's idempotency key |
 
 ## cloister runtime doctor
 
@@ -456,6 +494,11 @@ cloister runtime storage init --idempotency-key <key> [--backend native|microVm]
 ```
 
 Provision storage through the LLO provider
+
+| Flag | | |
+|---|---|---|
+| `--idempotency-key <key>` | **required** | the provision request's idempotency key |
+| `--backend <native\|microVm>` |  | the storage backend to provision (default: `microVm`) |
 
 ## cloister runtime storage status
 
