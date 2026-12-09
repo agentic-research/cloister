@@ -37,7 +37,7 @@ services:
       - uds-run-cloister-uds:/run/cloister-uds
       - uds-run-cloister-uds-alice:/run/cloister-uds/alice
       - uds-run-cloister-uds-bob:/run/cloister-uds/bob
-      - cloister-do:/data/do
+      - cloister-do:/data
 
   alice-tenant:
     image: cloister:0.1.0
@@ -88,8 +88,8 @@ volumes:
       device: tmpfs
       o: "mode=1777"
   cloister-do:
+    # the state cloister-router keeps across runs, at /data
     driver: local
-    # SQLite DO storage — survives container restarts; backup target
 
 networks:
   solo-alice-tenant:

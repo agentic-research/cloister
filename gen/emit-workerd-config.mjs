@@ -87,12 +87,15 @@
 //
 // Path-resolution extension (cloister-addcdd, ADR-0023):
 //   The `do-storage` service's `path` field is the second substitution
-//   this script performs. The template uses `/data/do` as the
-//   apko/OCI default; on hosts where that path isn't writable (notably
-//   macOS where SIP makes `/data` un-mkdir-able), operators set
-//   `CLOISTER_DO_PATH` to any user-writable location. The substitution
-//   runs at build time so the emitted dist/config.capnp carries the
-//   resolved absolute path workerd reads at boot.
+//   this script performs. The template's path is `/data`, the state every
+//   placement gives the gateway (ADR-0078 §4), and the image keeps it. A
+//   host run writes the host's own filesystem, where nothing gives it a
+//   state, so it names a directory in `CLOISTER_DO_PATH` (`task build:local`
+//   defaults it to `/data/do`, where host runs have always kept theirs; on
+//   macOS, where SIP makes `/data` un-mkdir-able, any user-writable
+//   location). The substitution runs at build time so the emitted
+//   dist/config.capnp carries the resolved absolute path workerd reads at
+//   boot.
 
 import fs from "node:fs";
 import path from "node:path";
@@ -106,36 +109,38 @@ const SOURCE = path.join(ROOT, "config.capnp");
 const TARGET = path.join(DIST, "config.capnp");
 const CLUSTER_TOML = process.env.CLUSTER_TOML ?? path.join(ROOT, "cluster.toml");
 
-// Default matches apko.yaml:50 + the existing template default. Override
-// via CLOISTER_DO_PATH for hosts where /data isn't writable (macOS SIP,
-// containers with different mount conventions, multi-instance dev).
-const DO_PATH_DEFAULT = "/data/do";
-const DO_PATH = process.env.CLOISTER_DO_PATH ?? DO_PATH_DEFAULT;
-if (!path.isAbsolute(DO_PATH)) {
-  die(
-    `CLOISTER_DO_PATH must be an absolute path; got ${JSON.stringify(DO_PATH)}. ` +
-      `workerd resolves disk service paths relative to its CWD which is unpredictable; ` +
-      `pin to an absolute path (e.g. $HOME/.local/share/cloister/do or /tmp/cloister-test/do).`,
-  );
-}
-// Reject chars that would either break the capnp string literal we
-// substitute into (`"`, `\`) or produce confusing diagnostics (control
-// chars like newline/tab/NUL). The substitution writes DO_PATH verbatim
-// inside `path = "<DO_PATH>"`; any of these would either close the
-// string early, introduce an unintended escape, or produce a literal
-// newline that workerd's capnp parser surfaces as a confusing "unexpected
-// token" error one step removed from the actual problem. POSIX paths
-// legally allow `"` and `\` but in practice nobody uses them; reject
-// upfront with a clear error rather than silently emit broken capnp.
-const FORBIDDEN_DO_PATH_RE = /["\\\x00-\x1f]/;
-if (FORBIDDEN_DO_PATH_RE.test(DO_PATH)) {
-  die(
-    `CLOISTER_DO_PATH contains a character that would corrupt the emitted ` +
-      `capnp string literal: ${JSON.stringify(DO_PATH)}. Forbidden: ` +
-      `double-quote, backslash, control characters (NUL through 0x1F including ` +
-      `newline + tab). Pick a path without these (filesystem paths in practice ` +
-      `don't use them).`,
-  );
+// Unset, the template's own path stands (read below, where it is located):
+// one value, written once in config.capnp. Set for a host run, whose store
+// is a directory of the host's (see above).
+const DO_PATH_OVERRIDE = process.env.CLOISTER_DO_PATH;
+if (DO_PATH_OVERRIDE !== undefined) checkDoPath(DO_PATH_OVERRIDE);
+function checkDoPath(DO_PATH) {
+  if (!path.isAbsolute(DO_PATH)) {
+    die(
+      `CLOISTER_DO_PATH must be an absolute path; got ${JSON.stringify(DO_PATH)}. ` +
+        `workerd resolves disk service paths relative to its CWD which is unpredictable; ` +
+        `pin to an absolute path (e.g. $HOME/.local/share/cloister/do or /tmp/cloister-test/do).`,
+    );
+  }
+  // Reject chars that would either break the capnp string literal we
+  // substitute into (`"`, `\`) or produce confusing diagnostics (control
+  // chars like newline/tab/NUL). The substitution writes DO_PATH verbatim
+  // inside `path = "<DO_PATH>"`; any of these would either close the
+  // string early, introduce an unintended escape, or produce a literal
+  // newline that workerd's capnp parser surfaces as a confusing "unexpected
+  // token" error one step removed from the actual problem. POSIX paths
+  // legally allow `"` and `\` but in practice nobody uses them; reject
+  // upfront with a clear error rather than silently emit broken capnp.
+  const FORBIDDEN_DO_PATH_RE = /["\\\x00-\x1f]/;
+  if (FORBIDDEN_DO_PATH_RE.test(DO_PATH)) {
+    die(
+      `CLOISTER_DO_PATH contains a character that would corrupt the emitted ` +
+        `capnp string literal: ${JSON.stringify(DO_PATH)}. Forbidden: ` +
+        `double-quote, backslash, control characters (NUL through 0x1F including ` +
+        `newline + tab). Pick a path without these (filesystem paths in practice ` +
+        `don't use them).`,
+    );
+  }
 }
 
 function die(msg) {
@@ -442,6 +447,10 @@ if (!doPathLoc) {
       `disk group, or path field missing / nested differently)`,
   );
 }
+const DO_PATH = DO_PATH_OVERRIDE ?? output.slice(doPathLoc.stringStart, doPathLoc.stringEnd);
+if (DO_PATH_OVERRIDE === undefined && !path.isAbsolute(DO_PATH)) {
+  die(`config.capnp's do-storage path ${JSON.stringify(DO_PATH)} is not absolute; workerd would resolve it against its working directory`);
+}
 const beforePathValue = output.slice(0, doPathLoc.stringStart);
 const afterPathValue = output.slice(doPathLoc.stringEnd);
 output = beforePathValue + DO_PATH + afterPathValue;
@@ -508,5 +517,5 @@ console.log(
 );
 console.log(
   `emit-workerd-config:   do-storage path = ${DO_PATH}` +
-    (DO_PATH === DO_PATH_DEFAULT ? " (default)" : " (via CLOISTER_DO_PATH)"),
+    (DO_PATH_OVERRIDE === undefined ? " (config.capnp's)" : " (via CLOISTER_DO_PATH)"),
 );

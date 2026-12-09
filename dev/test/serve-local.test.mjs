@@ -184,8 +184,6 @@ image = "cloister:test"
 ${peers.map((p) => p.row).join("\n")}
 ${peers.map((p) => p.bundle).join("\n")}
 ${peers.map((p) => p.connection).join("\n")}
-[storage]
-doStoragePath = "/data/do"
 `;
 }
 

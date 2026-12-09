@@ -34,9 +34,6 @@ const CLUSTER_TOML = `
 name = "plan-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "mache"
 kind = "external"
@@ -282,9 +279,6 @@ const BRIDGE_TOML = `
 [metadata]
 name = "p"
 version = "0.0.1"
-
-[storage]
-doStoragePath = "/data/do"
 
 [[bundles]]
 name = "mache"

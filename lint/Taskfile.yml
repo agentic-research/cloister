@@ -31,16 +31,6 @@ tasks:
       - pnpm-lock.yaml
       - exclude: node_modules/**
 
-  lint:paths:
-    desc: "Validate the do-storage path agrees across apko/config.capnp/cluster.toml (cloister-7c12cc)"
-    cmds:
-      - node lint/paths.mjs
-    sources:
-      - apko.yaml
-      - config.capnp
-      - cluster.toml
-      - lint/paths.mjs
-
   lint:timing:
     desc: "Validate security-affecting timing invariants (cloister-7ea4c4 / P1) — clock-skew, bundle refresh, retry backoff"
     cmds:

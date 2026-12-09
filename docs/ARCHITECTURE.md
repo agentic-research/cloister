@@ -703,7 +703,7 @@ graph TB
         WD["/usr/bin/workerd"]
         JS["/usr/share/cloister/dist/index.js<br/>(the Worker bundle, with its wasm modules beside it)"]
         CFG["/usr/share/cloister/dist/config.capnp"]
-        DATA["/data/do<br/>(volume mount for Durable Object SQLite)"]
+        DATA["/data<br/>(the gateway's declared state, a volume: Durable Object SQLite)"]
         WD --- JS
         WD --- CFG
         WD -.->|"reads / writes"| DATA

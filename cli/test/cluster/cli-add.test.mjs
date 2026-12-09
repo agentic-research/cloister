@@ -149,8 +149,6 @@ const MINIMAL_CLUSTER_TOML = `[metadata]
 name = "test"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/tmp/do"
 `;
 
 test("addInputToClusterToml: adds [inputs.<name>] block to empty cluster", () => {

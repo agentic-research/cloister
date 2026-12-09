@@ -2,8 +2,8 @@
 // lint/bundle-isolation.mjs
 //
 // Substrate-property lint for ADR-0013 (slice-grant enforcement via V8
-// isolate + service-binding-as-syscall). Companion to lint-paths.mjs
-// (drift class) and lint-timing-invariants.mjs (security class). Per
+// isolate + service-binding-as-syscall). Companion to
+// lint-timing-invariants.mjs (security class). Per
 // cloister-ac30e7 — the prevention layer that makes db99cd (notme
 // co-location) safe.
 //
@@ -126,6 +126,10 @@
 // an edge inside that workerd: a hosted Worker is named nowhere but as its
 // service, and every socket is the host's own.
 //
+// Inv 20 holds what that workerd writes to disk to the state its host keeps
+// across runs (ADR-0078 §4): every writable disk lies at or beneath the path
+// each placement gives a declared state at, and the host declares state.
+//
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
 // Per math-friend ADR-0018 review gap 6: this lint inspects binding
@@ -188,6 +192,7 @@ import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
+import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
@@ -501,6 +506,51 @@ function checkInvariant19(cluster, host, declared, violations) {
     );
   });
   return { edges, hosted: hostedBundles.length, sockets: sockets.length };
+}
+
+/**
+ * Inv 20 — what the config writes to disk is kept across runs (ADR-0078 §4).
+ *
+ * workerd keeps what its Workers write, their Durable Objects among it, in the
+ * `disk` service the config makes writable: config.capnp's do-storage. A
+ * placement keeps nothing of a run but the state the bundle declares, which it
+ * gives at STATE_PATH. So every writable disk lies at or beneath STATE_PATH,
+ * and the bundle whose workerd this config is declares state. Without either,
+ * each run starts on an empty store, and the gateway on a master key it has
+ * never had (ADR-0018), with nothing to say so.
+ *
+ * A config no bundle hosts is run by no placement of this cluster.toml, so
+ * only its paths are held. A disk the config does not write keeps nothing,
+ * and is not held.
+ *
+ * @param {string | null} host the bundle whose workerd config.capnp is
+ * @param {object} declared config.capnp as written, evaluated
+ * @returns {number} the writable disks held
+ */
+function checkInvariant20(cluster, host, declared, violations) {
+  const cite = "(Inv 20, ADR-0078 §4)";
+  const writable = (declared.services ?? []).filter((s) => s.disk?.writable === true);
+  for (const s of writable) {
+    const path = s.disk.path ?? "";
+    const inState = isCanonicalAbsolutePath(path) && (path === STATE_PATH || path.startsWith(`${STATE_PATH}/`));
+    if (inState) continue;
+    violations.push(
+      `lint-bundle-isolation: config.capnp's service "${s.name}" writes to ${JSON.stringify(path)}, which is not at or beneath ` +
+      `${STATE_PATH} ${cite}. A placement keeps nothing of a run but the state a bundle declares, which it gives at ${STATE_PATH}, ` +
+      `so what workerd writes there would end with the run. Write it at or beneath ${STATE_PATH}, as a canonical path.`,
+    );
+  }
+  if (host === null || writable.length === 0) return writable.length;
+  const bundle = (cluster.bundles ?? []).find((b) => b.name === host);
+  if (stateName(bundle) === "") {
+    violations.push(
+      `lint-bundle-isolation: config.capnp is "${host}"'s workerd and writes to ` +
+      `${writable.map((s) => `"${s.name}" (${JSON.stringify(s.disk.path ?? "")})`).join(", ")}, and bundle "${host}" declares no state ` +
+      `${cite}. A placement keeps nothing of a run but the state a bundle declares, so each run would start on an empty store. ` +
+      `Declare state = "<name>" in "${host}"'s [bundles.external] table.`,
+    );
+  }
+  return writable.length;
 }
 
 // ── Walk: per-Worker analysis ────────────────────────────────────────────
@@ -2018,6 +2068,7 @@ for (const { wsvc, tier, bundleName } of walked) {
 checkInvariant16Inputs(cluster, config, violations);
 const claimedWorkers = checkInvariant18(cluster, configHostName, declaredConfig, violations);
 const insideHeld = checkInvariant19(cluster, configHostName, declaredConfig, violations);
+const disksHeld = checkInvariant20(cluster, configHostName, declaredConfig, violations);
 
 if (warnings.length) {
   for (const w of warnings) console.error(`  ⚠ ${w}`);
@@ -2081,7 +2132,13 @@ console.log(
     ? "  0 edges inside a host, and no socket held to one, for Inv 19: no bundle names a Worker of config.capnp (ADR-0089 §4)"
     : `  ${insideHeld.edges} edge(s) inside "${configHostName}"'s workerd, ${insideHeld.hosted} Worker(s) it runs for other bundles, each named in config.capnp only as its service, and ${insideHeld.sockets} socket(s), each serving its own Worker at a port it declares, for Inv 19 (ADR-0089 §4)`,
 );
+console.log(
+  configHostName === null
+    ? `  ${disksHeld} writable disk(s) in config.capnp, each at or beneath ${STATE_PATH}, for Inv 20; no bundle hosts the config, so no state is held to them (ADR-0078 §4)`
+    : `  ${disksHeld} writable disk(s) in "${configHostName}"'s workerd, each at or beneath ${STATE_PATH}, ` +
+      (disksHeld === 0 ? `for Inv 20 (ADR-0078 §4)` : `where "${configHostName}" is given the state it declares, ${JSON.stringify(stateName((cluster.bundles ?? []).find((b) => b.name === configHostName)))}, for Inv 20 (ADR-0078 §4)`),
+);
 if (elsewhere.length > 0) {
   console.log(`  ${elsewhere.length} bundle(s) name a Worker in another bundle's workerd, whose config this rail does not read: ${elsewhere.map((b) => b.name).join(", ")}`);
 }
-console.log(`  violation-level invariants 1–9, 11–13 and 15–19 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, and every socket its host's own)`);
+console.log(`  violation-level invariants 1–9, 11–13 and 15–20 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, and every socket its host's own + what the workerd writes kept in its host's declared state)`);

@@ -31,9 +31,6 @@ function toml({ entryPoint, args }, { mode = "process", placement = "" } = {}) {
 name = "start-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "tool"
 kind = "external"

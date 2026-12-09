@@ -72,6 +72,13 @@ tasks:
   build:local:
     desc: Bundle Worker for local workerd (embeds into dist/)
     deps: [manifest]
+    env:
+      # A host run keeps its store in a directory of the host's: /data/do,
+      # where host runs have always kept it, unless CLOISTER_DO_PATH names
+      # another (ADR-0023). The image keeps config.capnp's /data, the state
+      # every placement gives the gateway (ADR-0078 §4).
+      CLOISTER_DO_PATH:
+        sh: echo "${CLOISTER_DO_PATH:-/data/do}"
     cmds:
       # wrangler 3.x dropped the standalone `build` subcommand; `deploy
       # --dry-run --outdir` is the supported equivalent (it runs the
@@ -374,16 +381,17 @@ tasks:
         exit 1
 
   image:run:
-    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with /data/do as a named volume + 8787 forwarded. Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14). `task cluster:up` runs it with its bundles, each connection's address given."
+    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with its state, the named volume cloister-do, at /data + 8787 forwarded. Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14). `task cluster:up` runs it with its bundles, each connection's address given."
     deps: [image:load]
     vars:
       TAG: '{{.TAG | default "0.1.0"}}'
     cmds:
       # Foreground by default so operators see logs. The named volume
-      # (cloister-do) keeps DO storage across runs; --rm cleans the
+      # (cloister-do) is the gateway's state, at /data, where its image keeps
+      # its DO storage across runs (ADR-0078 §4); --rm cleans the
       # container itself. CLI_ARGS pass through to `docker run` so the
       # user can add -d, --env, --name, etc. without editing the Taskfile.
-      - 'docker run --rm -p 8787:8787 -v cloister-do:/data/do {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
+      - 'docker run --rm -p 8787:8787 -v cloister-do:/data {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
 
   image:check:
     desc: Validate melange.yaml + apko.yaml syntax without running a real build

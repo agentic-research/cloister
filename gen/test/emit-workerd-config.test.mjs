@@ -78,7 +78,7 @@ const config :Workerd.Config = (
     # @cloister:connection-services
     ( name = "do-storage",
       disk = (
-        path = "/data/do",
+        path = "/data",
         writable = true,
       ),
     ),
@@ -132,8 +132,6 @@ env = "compose"
 bundle = "peer"
 port = "http"
 
-[storage]
-doStoragePath = "/data/do"
 `;
 
 function setupSandbox() {
@@ -157,13 +155,31 @@ function runScript(cwd, env = {}) {
   });
 }
 
-test("default DO_PATH stays /data/do (no env-var)", () => {
+test("with no CLOISTER_DO_PATH, the config's own do-storage path stands", () => {
+  // The image keeps its store where config.capnp says, which is the
+  // gateway's declared state (ADR-0078 §4); nothing in the script restates it.
   const { dir } = setupSandbox();
   try {
-    const out = runScript(dir);
-    assert.match(out, /do-storage path = \/data\/do \(default\)/);
+    const out = runScript(dir, { CLOISTER_DO_PATH: undefined });
+    assert.match(out, /do-storage path = \/data \(config\.capnp's\)/);
     const emitted = readFileSync(join(dir, "dist", "config.capnp"), "utf8");
-    assert.match(emitted, /name = "do-storage",[\s\S]*?path = "\/data\/do"/);
+    assert.match(emitted, /name = "do-storage",[\s\S]*?path = "\/data"/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a config whose do-storage path is not absolute is refused", () => {
+  const { dir } = setupSandbox();
+  try {
+    writeFileSync(join(dir, "config.capnp"), STUB_TEMPLATE.replace('path = "/data"', 'path = "data"'));
+    assert.throws(
+      () => runScript(dir, { CLOISTER_DO_PATH: undefined }),
+      (err) => {
+        assert.match(String(err.stderr), /do-storage path "data" is not absolute/);
+        return true;
+      },
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -177,7 +193,7 @@ test("CLOISTER_DO_PATH overrides the do-storage path", () => {
     assert.match(out, /do-storage path = \/tmp\/cloister-test-override\/do \(via CLOISTER_DO_PATH\)/);
     const emitted = readFileSync(join(dir, "dist", "config.capnp"), "utf8");
     assert.match(emitted, new RegExp(`name = "do-storage",[\\s\\S]*?path = "${override.replace(/\//g, "\\/")}"`));
-    // Template's literal /data/do must NOT survive into the do-storage
+    // Template's literal /data must NOT survive into the do-storage
     // service entry (it may still appear elsewhere, e.g. comments, but
     // not as the disk path).
     const doStorageIdx = emitted.indexOf('name = "do-storage"');
@@ -186,7 +202,7 @@ test("CLOISTER_DO_PATH overrides the do-storage path", () => {
       doStorageIdx,
       nextServiceIdx === -1 ? emitted.length : nextServiceIdx,
     );
-    assert.doesNotMatch(doStorageBlock, /path = "\/data\/do"/, "literal /data/do leaked into the overridden do-storage block");
+    assert.doesNotMatch(doStorageBlock, /path = "\/data"/, "literal /data leaked into the overridden do-storage block");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -593,7 +609,8 @@ const NOT_A_GUEST = `executionMode = "process"
 executionModeRationale = "A test's bundle, placed in compose. A host runs as a guest when the router does (ADR-0080)."`;
 
 // `edge` runs workerd and its own Worker. `tool` is a Worker inside it.
-// `peer` is a container beside it.
+// `peer` is a container beside it. `edge`'s workerd writes a store, so
+// `edge` declares the state it keeps (Inv 20, ADR-0078 §4).
 const HOST_CLUSTER = `[metadata]
 name = "graph-held-to-emitters"
 version = "0.1.0"
@@ -610,6 +627,7 @@ workerdServiceName = "edge"
 args = ${JSON.stringify(HOST_ARGS)}
 ${NOT_A_GUEST}
 image = "edge:test"
+state = "edge-store"
 
 [[bundles.external.env]]
 name = "TOOL"
@@ -678,8 +696,6 @@ env = "compose"
 bundle = "peer"
 port = "http"
 
-[storage]
-doStoragePath = "/data/do"
 `;
 
 /** The path of every text in `value` that is exactly `text`. */
@@ -784,6 +800,8 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
     assert.equal(rail.status, 0, `lint:bundle-isolation refused the declaration:\n${rail.stderr}`);
     // It read `tool` as a cluster-tier Worker, and the edge to it as one inside the host.
     assert.match(rail.stdout, /\n {2}1 cluster-tier Worker\(s\) held to the no-network Worker as their global outbound and to the fields Inv 1 reads, and 1 hypervisor-tier Worker\(s\) exempt\n/);
+    // It held the host's store to the state the host declares.
+    assert.match(rail.stdout, /\n {2}1 writable disk\(s\) in "edge"'s workerd, each at or beneath \/data, where "edge" is given the state it declares, "edge-store", for Inv 20 \(ADR-0078 §4\)\n/);
     // And its date as one that turns on only flags that have been read: the date this run's Workers are written on.
     assert.ok(
       rail.stdout.includes(`\n  1 compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1\n`),

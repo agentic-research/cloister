@@ -261,8 +261,6 @@ test("Phase 3: broken cluster.toml fails the lint", () => {
       // Valid TOML syntax but missing the required `metadata` field —
       // zod's ClusterSchema.parse will reject this.
       "cluster.toml": `# Intentionally schema-incomplete — no [metadata].
-[storage]
-doStoragePath = "/data/do"
 `,
     },
   });
@@ -340,8 +338,6 @@ maxCertLifetimeSeconds = 300
 requireInterlock = true
 minAlgorithm = "ed25519"
 
-[storage]
-doStoragePath = "/data/do"
 `;
 
 test("Phase 4a: byte-identical cluster.toml + cloister.capnp pair passes the drift gate", async () => {

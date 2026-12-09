@@ -107,7 +107,8 @@ export const cluster: Cluster = {
           "limits": {
             "cpu": "",
             "memory": ""
-          }
+          },
+          "state": "cloister-do"
         }
       }
     },
@@ -157,7 +158,8 @@ export const cluster: Cluster = {
           "limits": {
             "cpu": "",
             "memory": ""
-          }
+          },
+          "state": ""
         }
       }
     },
@@ -216,7 +218,8 @@ export const cluster: Cluster = {
           "limits": {
             "cpu": "",
             "memory": ""
-          }
+          },
+          "state": ""
         }
       }
     },
@@ -295,7 +298,8 @@ export const cluster: Cluster = {
           "limits": {
             "cpu": "",
             "memory": ""
-          }
+          },
+          "state": ""
         }
       }
     },
@@ -349,14 +353,15 @@ export const cluster: Cluster = {
           "limits": {
             "cpu": "",
             "memory": ""
-          }
+          },
+          "state": ""
         }
       }
     }
   ],
   "wires": [],
   "storage": {
-    "doStoragePath": "/data/do"
+    "doStoragePath": ""
   },
   "inputs": [
     {

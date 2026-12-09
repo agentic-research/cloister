@@ -1300,7 +1300,7 @@ test("inspect --env is passed through, and a hand-written cluster.toml is compar
     cpSync(GOOGLE_PLAN_FIXTURE, join(dir, "plan.json"));
     const bundle = (name) => `[[bundles]]\nname = "${name}"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "example.com/${name}:1"\n\n[[bundles.ports]]\nname = "http"\nport = 80\nappProtocol = "art.http"\nexpose = "cluster"\n\n[[bundles.placements]]\nenv = "local"\nkind = "knative"\nmanifest = "${name}.yaml"\n\n`;
     writeFileSync(join(dir, "cluster.toml"),
-      `[metadata]\nname = "fixture"\nversion = "0.0.1"\n\n[storage]\ndoStoragePath = "/data/do"\n\n${bundle("workqueue")}${bundle("reconciler")}` +
+      `[metadata]\nname = "fixture"\nversion = "0.0.1"\n\n${bundle("workqueue")}${bundle("reconciler")}` +
       `[[connections]]\nfrom = "workqueue"\nname = "reconcile"\nappProtocol = "art.http"\n\n[[connections.targets]]\nenv = "local"\nbundle = "reconciler"\nport = "http"\n`);
     const lines = [];
     const code = await inspectMain(["--terraform", join(dir, "plan.json"), "--dir", dir, "--env", "local"], { log: (l) => lines.push(l), errLog: (l) => lines.push(l), isGitTracked: () => false });

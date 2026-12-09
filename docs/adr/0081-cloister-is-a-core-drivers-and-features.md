@@ -6,7 +6,7 @@ tags: [architecture, core, drivers, features, layering, tcb, budget]
 tracking-bead: cloister-ca2582
 # A coarse ceiling on core's size in lines, read by lint/layers.mjs (§4). A
 # tripwire, not a target: raising it is a change here that says why.
-core-budget: 23000
+core-budget: 24000
 relates_to:
   - 0002-edge-router-protocol-agnostic-backends.md
   - 0011-hypervisor-bundle-boundary.md
@@ -215,6 +215,18 @@ limits
 ([ADR-0088](0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md))
 and the host link. No driver or feature moved in. The first ceiling sat 802
 lines above core, and this one sits 986 above it.
+
+**Raised from 23,000 to 24,000 on 2026-12-09.** With
+[ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4's
+declared state core is 23,172 lines, 172 over the ceiling; it was 22,966
+before. What the declaration gained is a need every placement reads: the
+bundle's `state` field and its mirror, what a state's name may be and that
+one bundle keeps it (`cli/lib/cluster/state.mjs`), and the parser's refusal
+of the retired `[storage]` table, which names the line that keeps each store
+that table gave. How a placement gives the state is its driver's: compose's
+part is `cli/lib/cluster/compose-state.mjs`, and the launch plan's refusal is
+in `cli/commands/runtime-plan.mjs`. No driver or feature moved in. This
+ceiling sits 828 lines above core.
 
 What core must do is checked another way: by tests of its guarantees (§2),
 and by the import rule (§3), which keeps any one driver or feature out of

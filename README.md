@@ -270,9 +270,6 @@ environment is its *placement*.
 name = "shop"
 version = "0.1.0"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "orders"
 kind = "external"

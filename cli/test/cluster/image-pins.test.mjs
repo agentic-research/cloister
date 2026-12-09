@@ -161,7 +161,6 @@ function composeCluster(image) {
       kind: { external: { image, ipcSocket: "/run/cloister-uds/router.sock", httpPort: 8787, args: [], env: [] } },
     }],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: {
@@ -188,8 +187,6 @@ const LOWER_TOML = `
 [metadata]
 name = "shop"
 version = "0.1.0"
-
-[storage]
 
 [[bundles]]
 name = "orders"
@@ -241,8 +238,6 @@ test("cluster resolve, then cluster generate: the committed compose file runs th
 [metadata]
 name = "pins"
 version = "0.1.0"
-
-[storage]
 
 [[bundles]]
 name = "api"

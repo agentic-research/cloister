@@ -103,7 +103,7 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 
 ### Substrate-property lint invariants (lint:bundle-isolation)
 
-`lint/bundle-isolation.mjs` runs nineteen invariants per `task lint`:
+`lint/bundle-isolation.mjs` runs twenty invariants per `task lint`:
 
 | Inv | What | ADR |
 |---|---|---|
@@ -126,6 +126,7 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 17 | A cluster-tier Worker's bindings are `service` or `text` bindings, the kinds Inv 4 and Inv 16 read. Any other member of workerd's `Binding` is refused, with no list of them | ADR-0013, amended 2026-12-05 |
 | 18 | Every bundle of the config's host that names a Worker (the host's own, or a Worker inside its workerd) is a Worker service `config.capnp` declares | ADR-0089 §2, §3 |
 | 19 | An edge inside a host is held by its binding: `config.capnp` names a Worker the host runs for another bundle once, as its service (the bindings to it are generated from declared connections, and its name anywhere else is refused, with no list of the fields that designate a service); every socket serves the host's own Worker, at a port the host declares; and an edge inside a host whose config the rail does not read is refused | ADR-0089 §4, amended 2026-12-05 |
+| 20 | What the config's workerd writes to disk is kept across runs: every writable `disk` service lies at or beneath `/data`, where every placement gives a bundle the state it declares, and the bundle whose workerd it is declares `state`. `lint/test/image-state.test.mjs` holds the Durable Object store to `/data` itself and the image's `/data` to its user | ADR-0078 §4 |
 
 The rail joins a Worker in `config.capnp` to a bundle by host and name
 (`hostOf`, `cli/lib/cluster/hosts.mjs`), never by name alone: a Worker's name

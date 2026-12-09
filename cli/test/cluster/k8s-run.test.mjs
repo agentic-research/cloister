@@ -348,7 +348,7 @@ test("writeUnder writes only under its directory, and writes nothing when one pa
 
 test("a bundle placed kubernetes or knative is named with a DNS label: the directory it is written to is that name", async () => {
   const toml = (name, kind) =>
-    `[metadata]\nname = "names"\nversion = "0.0.1"\n\n[storage]\n\n[[bundles]]\nname = ${JSON.stringify(name)}\nkind = "external"\ntier = "cluster"\n\n` +
+    `[metadata]\nname = "names"\nversion = "0.0.1"\n\n[[bundles]]\nname = ${JSON.stringify(name)}\nkind = "external"\ntier = "cluster"\n\n` +
     `[bundles.external]\nimage = "example.com/x:1"\n\n[[bundles.placements]]\nenv = "local"\nkind = "${kind}"\nmanifest = "x.yaml"\n`;
   // A bundle that holds no channel end, a job that dials nothing declared,
   // was held to no rule: "../escape" was written as a path, out of --out.
@@ -444,8 +444,6 @@ test("a refused run writes neither file", async () => {
 const BRIDGED_TOML = `[metadata]
 name = "bridged"
 version = "0.0.1"
-
-[storage]
 
 [[bundles]]
 name = "published"

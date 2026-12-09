@@ -27,8 +27,6 @@
 name = "lowered-kind"
 version = "0.0.1"
 
-[storage]
-
 [[bundles]]
 name = "server"
 kind = "external"

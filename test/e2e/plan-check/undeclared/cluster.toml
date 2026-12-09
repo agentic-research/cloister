@@ -2,7 +2,6 @@
 name = "plan-check"
 version = "0.0.0"
 
-[storage]
 [[bundles]]
 name = "caller"
 kind = "external"

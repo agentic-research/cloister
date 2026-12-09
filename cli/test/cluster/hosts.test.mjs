@@ -58,8 +58,6 @@ const HEAD = `
 name = "hosts-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
 `;
 
 /** `[[bundles.placements]]` rows, one per `[env, kind, manifest?]`. */

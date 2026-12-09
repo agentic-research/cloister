@@ -44,9 +44,6 @@ port = "mysql"
 name = "connections-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "dolt"
 kind = "external"
@@ -136,9 +133,6 @@ test("toml-to-cluster defaults ports and connections to []", async () => {
 [metadata]
 name = "bare"
 version = "0.0.1"
-
-[storage]
-doStoragePath = "/data/do"
 
 [[bundles]]
 name = "a"

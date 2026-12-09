@@ -405,7 +405,6 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
 
   const body = stringifyToml({
     metadata: { name, version: "0.0.0" },
-    storage: {},
     bundles,
     ...(connections.length ? { connections } : {}),
   });

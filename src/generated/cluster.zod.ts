@@ -89,10 +89,10 @@ export interface Wire {
   transport: { uds: null } | { leylineNet: null };
 }
 
-/** Where durable state is mounted. */
+/** Retired: a value is refused. Declare state on the bundle that keeps it. */
 export const StoragePolicySchema: z.ZodType<StoragePolicy> = z.lazy(() =>
   z.object({
-    /** The path where Durable Object storage is mounted. Must match the image and the workerd config. Usually '/data/do'. */
+    /** Retired: a value is refused. Declare state on the bundle that keeps it. */
     doStoragePath: z.string().default(""),
   }).strict());
 
@@ -247,8 +247,8 @@ export const ClusterSchema: z.ZodType<Cluster> = z.lazy(() =>
     bundles: z.array(BundleSchema).readonly().default([]),
     /** Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write. */
     wires: z.array(WireSchema).readonly().default([]),
-    /** Where durable state is mounted. */
-    storage: StoragePolicySchema,
+    /** Retired: a value is refused. Declare state on the bundle that keeps it. */
+    storage: StoragePolicySchema.default({ "doStoragePath": "" }),
     /** External tools, skills and bundles the cluster composes, each pinned by reference and version. */
     inputs: z.array(InputSpecSchema).readonly().default([]),
     /** The HTTP routes the gateway serves. */
@@ -318,6 +318,8 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
     workspace: z.string().default(""),
     /** The most CPU and memory the bundle may use, the same in every placement. */
     limits: BundleLimitsSchema.default({ "cpu": "", "memory": "" }),
+    /** The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none. */
+    state: z.string().default(""),
   }).strict());
 
 export interface ExternalBundle {
@@ -332,6 +334,7 @@ export interface ExternalBundle {
   runs: string;
   workspace: string;
   limits: BundleLimits;
+  state: string;
 }
 
 /** What a bundle may touch. Every dimension denies by default. */

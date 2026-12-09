@@ -23,9 +23,6 @@ const toml = ({ limits = "", mode = "process", runs = "", placements = "" } = {}
 name = "limits-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "tool"
 kind = "external"

@@ -32,7 +32,6 @@ const HEAD = `[metadata]
 name = "extra-manifests"
 version = "0.0.1"
 
-[storage]
 `;
 
 const list = (paths) => `[${paths.map((p) => JSON.stringify(p)).join(", ")}]`;

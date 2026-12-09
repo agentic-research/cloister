@@ -87,10 +87,14 @@ const config :Workerd.Config = (
       external = ( address = "127.0.0.1:0", http = () ),
     ),
 
-    # Local disk for DO SQLite storage (one DB file per BeadStore instance)
+    # Local disk for DO SQLite storage (one DB file per BeadStore instance).
+    # /data is the state every placement gives the gateway, which declares it
+    # in cluster.toml (`state`, ADR-0078 §4); lint:bundle-isolation Inv 20
+    # holds the two together. A host run names a directory of its own in
+    # CLOISTER_DO_PATH (gen/emit-workerd-config.mjs).
     ( name = "do-storage",
       disk = (
-        path = "/data/do",
+        path = "/data",
         writable = true,
       ),
     ),

@@ -8,6 +8,42 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — state kept across runs is declared on the bundle (ADR-0078 §4)
+
+- **Breaking: `[storage]` is retired, and the parser refuses it.** Compose
+  gave a store by name: a volume to the bundle named `cloister-router`,
+  and one to each tenant's instance of every `perTenant` bundle, at the
+  path `[storage]` named. A bundle now declares the state it keeps,
+  `state = "<name>"` in its `[bundles.external]` table, and every
+  placement gives it at `/data` or refuses by name: compose mounts a
+  volume of that name, a microvm or process launch plan is refused until
+  the host runtime can give one, and any other placement is refused when
+  cluster.toml is parsed. A bundle that declares none is given none. The
+  refusal names, for each store `[storage]` gave, the line that keeps
+  it: `state = "cloister-do"` for the gateway, `state =
+  "cloister-do-<bundle>"` for a `perTenant` bundle.
+- **Breaking: the gateway's image keeps its Durable Object store at
+  `/data`, where it kept `/data/do`.** This repository's gateway and
+  every recipe's declare `state = "cloister-do"`, the volume they had,
+  now mounted at `/data`; its store is at the volume's root either way.
+  The image makes `/data/do` an empty file, so a compose file written
+  before this fails to start instead of starting the gateway on an empty
+  store and a new signing key. Run `cloister cluster generate`. A host
+  run keeps `/data/do`, or `CLOISTER_DO_PATH`.
+- Under `CLOISTER_DO_BIND`, a state is the directory of its name. The
+  gateway's store was `<dir>/cloister-router`: compose refuses to start
+  it while only that exists, and names the `mv` that keeps it.
+- `cloister inspect --draft` writes no `[storage]` table. A draft written
+  before this is refused until its empty `[storage]` is removed, and the
+  refusal says so.
+- ADR-0081's core ceiling is 24,000 lines: the declaration gained `state`.
+  Compose's part of it is in the compose driver, and the launch plan's in
+  its own.
+- Lint Inv 20 holds every writable disk in `config.capnp` at or beneath
+  `/data`, and the gateway to a declared state. With
+  `lint/test/image-state.test.mjs` it replaces `lint:paths`, which
+  matched three files' text for one path.
+
 ### 2026-12 — no bundle joins a namespace by its name (ADR-0075 §16)
 
 - **Breaking: a cluster with no placement row that declares external

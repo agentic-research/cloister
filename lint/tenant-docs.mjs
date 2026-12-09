@@ -4,8 +4,7 @@
 // Drift gate for docs/tenants/ — asserts every tenant declared in
 // `cloister.capnp` and every sibling service in `cluster.compose.yaml`
 // has a corresponding markdown page under `docs/tenants/`. Companion to
-// lint-paths.mjs (drift class) and lint-bundle-isolation.mjs
-// (substrate class). Per cloister-c9df61.
+// lint-bundle-isolation.mjs (substrate class). Per cloister-c9df61.
 //
 // ── Rule (deterministic name-matching) ───────────────────────────────────
 //

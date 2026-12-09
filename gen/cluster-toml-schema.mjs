@@ -55,11 +55,12 @@ const ROOT = "Cluster";
 /**
  * Fields a hand-written cluster.toml must state, by definition name.
  *
- * - `ClusterMetadata.name` / `.version`: toml-to-cluster check 4z. capnp
- *   defaults both to "", so a cluster would otherwise build unnamed.
+ * - `Cluster.metadata` and `ClusterMetadata.name` / `.version`: toml-to-cluster
+ *   check 4z. capnp defaults both to "", so a cluster would otherwise build
+ *   unnamed.
  */
 const REQUIRED = Object.freeze({
-  Cluster: ["metadata", "storage"],
+  Cluster: ["metadata"],
   ClusterMetadata: ["name", "version"],
 });
 
@@ -72,6 +73,9 @@ const RETIRED = Object.freeze({
   // toml-to-cluster refuseWires: a wire is a connection, written as a
   // [[connections]] row and an env row bound to it.
   "Cluster.wires": "ADR-0075 §9",
+  // toml-to-cluster refuseRetiredStorage: state kept across runs is a need
+  // the bundle that keeps it declares, as `state` in its [bundles.external].
+  "Cluster.storage": "ADR-0078 §4",
 });
 
 /**
