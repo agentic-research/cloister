@@ -11,8 +11,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, matchesGlob, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
@@ -76,6 +77,53 @@ test("a tool a workflow builds with cargo install is one pinned release, cached 
     }
   }
   assert.ok(installs > 0, "no cargo install found: the workflow changed shape, so this test reads nothing");
+});
+
+test("a Rust build is cached by rust-cache, which keeps one dependency set", () => {
+  // actions/cache restores the newest entry whose key starts with a restore
+  // key, and saves the whole path back under the new key. A cargo target
+  // directory or registry cached that way gains every lockfile's build: the
+  // lint job's reached 3.4 GB, and restoring it ran the job past its limit.
+  // Swatinem/rust-cache keeps only what the current dependencies use before
+  // it saves.
+  const projects = execFileSync("git", ["-C", ROOT, "ls-files", "--", "*Cargo.toml"], { encoding: "utf8" })
+    .split("\n").filter(Boolean).map((f) => dirname(f));
+  assert.ok(projects.includes("rs"), "no Cargo project found, so this test reads nothing");
+  const cargoPaths = ["~/.cargo/registry", "~/.cargo/git", ...projects.map((dir) => `${dir}/target`)];
+  const under = (path, root) => path === root || path.startsWith(`${root}/`);
+  // A path actions/cache is given holds a cargo path when it names it, a
+  // directory above it, or a pattern that matches it.
+  const holds = (path, cargo) => under(cargo, path) || under(path, cargo) || matchesGlob(cargo, path);
+
+  const rustCache = [];
+  for (const file of readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml"))) {
+    for (const [name, job] of Object.entries(load(file).jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        if (typeof step.uses !== "string") continue;
+        const where = `${file} job ${name}, step "${step.name ?? step.uses}"`;
+        if (/^actions\/cache(\/restore|\/save)?@/.test(step.uses)) {
+          for (const path of String(step.with?.path ?? "").split("\n").map((p) => p.trim().replace(/\/+$/, "")).filter(Boolean)) {
+            const cargo = cargoPaths.find((c) => holds(path, c));
+            assert.equal(cargo, undefined, `${where}: actions/cache holds ${cargo} (path ${path}). Cache a Rust build with Swatinem/rust-cache`);
+          }
+        }
+        if (step.uses.startsWith("Swatinem/rust-cache@")) rustCache.push({ where, step });
+      }
+    }
+  }
+
+  assert.ok(rustCache.length > 0, "no workflow step uses Swatinem/rust-cache, so this test reads nothing");
+  const refs = [...new Set(rustCache.map(({ step }) => step.uses))];
+  assert.equal(refs.length, 1, `Swatinem/rust-cache is used at more than one commit: ${refs.join(", ")}`);
+  assert.match(refs[0], /^Swatinem\/rust-cache@[0-9a-f]{40}$/, `${refs[0]} is not Swatinem/rust-cache at a full commit`);
+  // Each workspace it is given is one of this repository's Cargo projects, so
+  // the cache it keeps is a build this repository runs.
+  for (const { where, step } of rustCache) {
+    for (const entry of String(step.with?.workspaces ?? "").split("\n").map((w) => w.trim()).filter(Boolean)) {
+      const dir = entry.split("->")[0].trim();
+      assert.ok(projects.includes(dir), `${where}: workspace ${JSON.stringify(dir)} is not a Cargo project in this repository`);
+    }
+  }
 });
 
 test("the engine binary the smoke runs is pinned in the lock file, by digest, and nowhere else", () => {

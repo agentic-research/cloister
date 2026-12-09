@@ -8,6 +8,29 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — CI caches each Rust build at one set of dependencies
+
+- The lint, verify and smoke-e2e jobs cache the cargo registry and their Rust
+  builds with Swatinem/rust-cache, at the commit ley-line-open and notme pin.
+  Before it saves, it drops what the current dependencies do not use. The
+  actions/cache steps it replaces restored the previous lockfile's target
+  directory by prefix and saved all of it back. The lint job's cache had
+  reached 3.4 GB and took one to four minutes to restore.
+- The lint job's limit is 15 minutes, up from 8. Its recent runs took five to
+  seven and a half minutes, and one ran past the limit while its cache was
+  still restoring.
+- `lint/test/ci-gate.test.mjs` refuses an actions/cache step that holds a
+  cargo target directory or the cargo registry. It also holds every
+  rust-cache step to one full commit.
+- A task that bundles the Worker provides the wasm modules it imports.
+  `worker:wasm` fetches LLO's leyline_sign.wasm and builds cloister_cas.wasm.
+  `build`, `build:local`, `smoke`, `apk`, `test:watch` and the benches depend
+  on it. The smoke-e2e job used to find cloister_cas.wasm only in the cargo
+  cache it shared with lint and verify, and it failed once each job kept its
+  own cache. `lint/test/worker-wasm.test.mjs` holds each task that bundles
+  the Worker to the modules, and holds each such task that lists its sources
+  to list them.
+
 ### 2026-12 — Every command is parsed from its declaration, `runtime`'s too
 
 - The eleven `runtime` commands are parsed by `cli/lib/flags.mjs` from their
