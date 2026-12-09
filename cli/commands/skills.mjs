@@ -32,7 +32,8 @@
 import { existsSync, readFileSync, writeFileSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { resolve, join, isAbsolute } from "node:path";
-import { renderCommandHelp } from "../surface.mjs";
+import { helpFor } from "../help.mjs";
+import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { digestSkillDir } from "../lib/harness/launch.mjs";
 import { createOutputContext } from "../lib/output.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
@@ -164,38 +165,36 @@ export function renderSkillsList(survey, { output, skillsDir }) {
   return changed.length ? 1 : 0;
 }
 
+const SUBCOMMANDS = ["list", "pin"];
+
+/**
+ * A skills command's arguments, parsed from its declaration (cli/surface.mjs,
+ * ADR-0077 Part 3): what `--help` lists is what it accepts. `list` takes no
+ * skill names and none of `pin`'s switches.
+ *
+ * @param {string[]} argv
+ * @returns {{sub: "list" | "pin" | null, dir: string, stateDir: string | null, write: boolean, force: boolean, names: string[]}}
+ */
 export function parseArgs(argv) {
-  const out = {
-    help: false,
-    sub: null,
-    dir: ".",
-    stateDir: null,
-    write: false,
-    force: false,
-    names: [],
-  };
-  for (let i = 0; i < argv.length; i++) {
-    const a = argv[i];
-    if (a === "--help" || a === "-h") { out.help = true; continue; }
-    if (a === "--write") { out.write = true; continue; }
-    if (a === "--force") { out.force = true; continue; }
-    if (a === "--dir" || a === "--state-dir") {
-      const v = argv[i + 1];
-      if (v === undefined || v.startsWith("--")) throw new SkillsUsageError(`${a} requires a value`);
-      if (a === "--dir") out.dir = v; else out.stateDir = v;
-      i++; continue;
-    }
-    if (!out.sub && (a === "list" || a === "pin")) { out.sub = a; continue; }
-    if (!a.startsWith("-")) {
-      if (out.sub !== "pin") {
-        throw new SkillsUsageError("skill names are only accepted by `skills pin`");
-      }
-      if (!out.names.includes(a)) out.names.push(a);
-      continue;
-    }
-    throw new SkillsUsageError(`unknown option ${JSON.stringify(a)}`);
+  const [sub, ...rest] = argv;
+  if (sub === undefined) return { sub: null, dir: ".", stateDir: null, write: false, force: false, names: [] };
+  if (!SUBCOMMANDS.includes(sub)) throw new SkillsUsageError(`unknown skills command ${JSON.stringify(sub)}`);
+  let flags;
+  try {
+    flags = parseFlags(`skills ${sub}`, rest);
+  } catch (error) {
+    if (error instanceof FlagsError) throw new SkillsUsageError(error.message);
+    throw error;
   }
-  return out;
+  return {
+    sub,
+    dir: flags.dir ?? ".",
+    stateDir: flags.stateDir ?? null,
+    write: flags.write === true,
+    force: flags.force === true,
+    // A skill named twice is one skill to pin.
+    names: [...new Set(flags.name ?? [])],
+  };
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
@@ -208,6 +207,12 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = output.log;
   const errLog = output.error;
 
+  // Help is the declaration's (cli/help.mjs), however main is reached.
+  const help = helpFor(["skills", ...argv]);
+  if (help !== undefined) {
+    log(help);
+    return 0;
+  }
   let args;
   try {
     args = parseArgs(argv);
@@ -215,9 +220,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     if (e instanceof SkillsUsageError) { errLog(`cloister skills: ${e.message}`); return 2; }
     throw e;
   }
-  if (args.help || !args.sub) {
-    log(renderCommandHelp(args.sub === "pin" ? "skills pin" : "skills list"));
-    return args.sub ? 0 : 2;
+  if (!args.sub) {
+    // `cloister skills` names no skills command: say which there are.
+    errLog(helpFor(["skills", "--help"]));
+    return 2;
   }
 
   const root = isAbsolute(args.dir) ? args.dir : resolve(process.cwd(), args.dir);

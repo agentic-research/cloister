@@ -1,9 +1,7 @@
 #!/usr/bin/env node
-// `cloister init` scaffold subcommand (cloister-ca1dab).
-//
-// Usage:
-//   cloister init --recipe <name> --out <dir> [--port N] [--force]
-//   cloister init --recipe <name> --out <dir>
+// `cloister init` scaffold subcommand (cloister-ca1dab). Its command line is
+// declared in cli/surface.mjs and parsed from there (cli/lib/flags.mjs,
+// ADR-0077 Part 3).
 //
 // Lays a known-good starter cluster down into <out>: the recipe's
 // `cluster.toml` and README, and what that `cluster.toml` renders there
@@ -19,8 +17,6 @@
 // (`gateway/gateway.json`, `cluster.compose.yaml`; ADR-0087, ADR-0090); no
 // CLI changes needed.
 //
-// The CLI is hand-rolled (no commander/yargs dep) — the surface is
-// small enough that pulling in a parser would be more cost than value.
 // Lives in `cli/` rather than the Worker bundle under `src/` because it uses
 // Node filesystem and process APIs.
 
@@ -38,7 +34,9 @@ import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../lib/cluster/connections.mjs";
 import { ClusterGenerationError, generateClusterArtifacts } from "../lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
+import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
+import { helpFor } from "../help.mjs";
 
 // ── Recipe discovery ──────────────────────────────────────────────────────
 
@@ -124,87 +122,52 @@ export function listRecipes(recipesRoot) {
 // ── Arg parsing ───────────────────────────────────────────────────────────
 
 export class UsageError extends Error {
-  constructor(message) {
+  /**
+   * @param {string} message
+   * @param {string} [flag] the flag the refusal is about (FlagsError)
+   */
+  constructor(message, flag) {
     super(message);
     this.name = "UsageError";
+    this.flag = flag;
   }
 }
 
 /**
+ * `cloister init`'s arguments, parsed from its declaration (cli/surface.mjs):
+ * what `--help` lists is what it accepts.
+ *
  * @param {readonly string[]} argv
- * @returns {{recipe: string|null, out: string|null, port: number|null, force: boolean, help: boolean}}
+ * @returns {{recipe: string, out: string, port: number|null, force: boolean}}
  */
 export function parseArgs(argv) {
-  const opts = {
-    recipe: null,
-    out: null,
-    port: null,
-    force: false,
-    help: false,
-  };
-
-  let i = 0;
-  while (i < argv.length) {
-    const a = argv[i];
-    if (a === "--help" || a === "-h") {
-      opts.help = true;
-      i++;
-      continue;
-    }
-    if (a === "--force") {
-      opts.force = true;
-      i++;
-      continue;
-    }
-    if (a === "--recipe" || a === "-r") {
-      opts.recipe = argv[i + 1] ?? null;
-      i += 2;
-      continue;
-    }
-    if (a === "--out" || a === "-o") {
-      opts.out = argv[i + 1] ?? null;
-      i += 2;
-      continue;
-    }
-    if (a === "--port" || a === "-p") {
-      const raw = argv[i + 1] ?? "";
-      const n = Number.parseInt(raw, 10);
-      if (!Number.isFinite(n) || n <= 0 || n > 65535) {
-        throw new UsageError(
-          `invalid --port value: ${JSON.stringify(raw)} (must be 1..65535)`,
-        );
-      }
-      opts.port = n;
-      i += 2;
-      continue;
-    }
-    // `=` form support: --recipe=foo
-    if (a.startsWith("--recipe=")) {
-      opts.recipe = a.slice("--recipe=".length);
-      i++;
-      continue;
-    }
-    if (a.startsWith("--out=")) {
-      opts.out = a.slice("--out=".length);
-      i++;
-      continue;
-    }
-    if (a.startsWith("--port=")) {
-      const raw = a.slice("--port=".length);
-      const n = Number.parseInt(raw, 10);
-      if (!Number.isFinite(n) || n <= 0 || n > 65535) {
-        throw new UsageError(
-          `invalid --port value: ${JSON.stringify(raw)} (must be 1..65535)`,
-        );
-      }
-      opts.port = n;
-      i++;
-      continue;
-    }
-    throw new UsageError(`unknown argument: ${a}`);
+  let flags;
+  try {
+    flags = parseFlags("init", [...argv]);
+  } catch (error) {
+    if (error instanceof FlagsError) throw new UsageError(error.message, error.flag);
+    throw error;
   }
+  return {
+    recipe: /** @type {string} */ (flags.recipe),
+    out: /** @type {string} */ (flags.out),
+    port: flags.port === undefined ? null : portNumber(/** @type {string} */ (flags.port)),
+    force: flags.force === true,
+  };
+}
 
-  return opts;
+/**
+ * `--port`'s value: a port number, in decimal digits and nothing else, so
+ * `--port 80x` is refused rather than read as 80.
+ *
+ * @param {string} raw
+ */
+function portNumber(raw) {
+  const n = /^[0-9]+$/.test(raw) ? Number(raw) : Number.NaN;
+  if (!Number.isInteger(n) || n < 1 || n > 65535) {
+    throw new UsageError(`invalid --port value: ${JSON.stringify(raw)} (must be 1..65535)`, "--port");
+  }
+  return n;
 }
 
 // ── Scaffold logic ────────────────────────────────────────────────────────
@@ -213,7 +176,7 @@ export function parseArgs(argv) {
  * Run the init command. Returns the list of files written (absolute
  * paths). Throws UsageError on bad args / known-bad inputs.
  *
- * @param {{recipe: string|null, out: string|null, port: number|null, force: boolean, help: boolean}} opts
+ * @param {{recipe: string|null, out: string|null, port: number|null, force: boolean}} opts
  * @param {{recipesRoot?: string, log?: (s: string) => void, warn?: (s: string) => void, env?: NodeJS.ProcessEnv}} [runOpts]
  * @returns {Promise<string[]>}
  */
@@ -374,47 +337,12 @@ export async function withHostPort(source, port, recipe) {
   return declaration;
 }
 
-// ── Help text ─────────────────────────────────────────────────────────────
-
-/**
- * @param {(s: string) => void} log
- * @param {string | null} recipesRoot
- */
-function printHelp(log, recipesRoot) {
-  log("Usage: cloister init --recipe <name> --out <dir> [--port N] [--force]");
-  log("");
-  log("Scaffold a known-good starter cluster from a curated recipe.");
-  log("");
-  log("Options:");
-  log("  -r, --recipe <name>   Recipe name (required)");
-  log("  -o, --out <dir>       Output directory (required; must not exist or be empty)");
-  log("  -p, --port <N>        Publish the recipe's edge port on host port N, declared in");
-  log("                        the scaffold's cluster.toml (default: the port's own number)");
-  log("      --force           Overwrite an existing non-empty --out");
-  log("  -h, --help            Show this help");
-  log("");
-  if (recipesRoot) {
-    const recipes = listRecipes(recipesRoot);
-    log("Known recipes:");
-    if (recipes.length === 0) {
-      log("  (none — recipes/ is empty)");
-    } else {
-      for (const r of recipes) log(`  - ${r}`);
-    }
-  } else {
-    log("(no recipes/ directory located)");
-  }
-}
-
 // ── Entrypoint ────────────────────────────────────────────────────────────
 
 /**
  * Accepts either:
  *   - `init --recipe X --out Y ...` (proper subcommand form), or
  *   - `--recipe X --out Y ...`      (legacy bare form, for `node cli/commands/init.mjs`).
- *
- * Only one subcommand exists today (`init`). When future subcommands
- * land (`add`, `scaffold`, etc.) extend the dispatch below.
  *
  * @param {readonly string[]} argv
  * @param {{log?: (s: string) => void, errLog?: (s: string) => void}} [deps]
@@ -423,42 +351,40 @@ function printHelp(log, recipesRoot) {
 export async function main(argv, deps = {}) {
   const log = deps.log ?? ((s) => console.log(s));
   const errLog = deps.errLog ?? ((s) => console.error(s));
-  // Top-level --help / -h.
-  if (argv[0] === "--help" || argv[0] === "-h") {
-    const recipesRoot = findRecipesRoot(HERE);
-    printHelp(log, recipesRoot);
-    return 0;
-  }
-
   // Strip an `init` subcommand if present; flag-only invocations still
   // route to runInit.
   const rest = argv[0] === "init" ? argv.slice(1) : argv;
+  // Help is the declaration's (cli/help.mjs), however main is reached.
+  const help = helpFor(["init", ...rest]);
+  if (help !== undefined) {
+    log(help);
+    return 0;
+  }
+  /** @param {UsageError} e */
+  const refuse = (e) => {
+    errLog(`error: ${e.message}`);
+    // What only this command knows: the recipes there are, for a command
+    // line whose --recipe is missing or has no value.
+    if (e.flag === "--recipe") {
+      const recipesRoot = findRecipesRoot(HERE);
+      errLog(`Known recipes: ${(recipesRoot ? listRecipes(recipesRoot) : []).join(", ") || "(none found)"}`);
+    }
+    return 2;
+  };
 
   let opts;
   try {
     opts = parseArgs(rest);
   } catch (e) {
-    if (e instanceof UsageError) {
-      errLog(`error: ${e.message}`);
-      return 2;
-    }
+    if (e instanceof UsageError) return refuse(e);
     throw e;
-  }
-
-  if (opts.help) {
-    const recipesRoot = findRecipesRoot(HERE);
-    printHelp(log, recipesRoot);
-    return 0;
   }
 
   try {
     await runInit(opts, { ...deps, log });
     return 0;
   } catch (e) {
-    if (e instanceof UsageError) {
-      errLog(`error: ${e.message}`);
-      return 2;
-    }
+    if (e instanceof UsageError) return refuse(e);
     throw e;
   }
 }

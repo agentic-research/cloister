@@ -144,6 +144,24 @@ flags its declaration did not list, so help hid them:
 - `add` accepted `--provides` and `--requires`;
 - `artifacts pull` accepted `--print`, `--yes` and `--allow-unpinned`.
 
+Moving `install`, `uninstall`, `run`, the `dev` and `skills` commands, `init`
+and `inspect` found more of the same:
+- `run` took `--repo` more than once, and `inspect` took `--wrangler`, `--crd`
+  and `--mapping` more than once, where their declarations did not say these
+  repeat;
+- `init` accepted `--force` and the short aliases `-r`, `-o` and `-p`;
+- `skills pin` took skill names its declaration did not list, and `skills list`
+  accepted `pin`'s `--write` and `--force` and ignored them;
+- `init --port 80x` was read as port 80.
+
+A `required` flag may say why it is required, and the refusal says it too
+(`cloister run` without `--repo`). A refusal names a flag by its declared
+`--long` name however it was given, and carries the flag, so a command adds
+what only it knows: `cloister init` without `--recipe` lists the recipes there
+are. A group named without a command (`cloister dev`, `cloister skills`) prints
+the group's help to stderr and exits 2, as `cloister cluster` does. What is
+left to move is `runtime`'s commands.
+
 ## Consequences
 
 - Two declarations, each said once: `cli/surface.mjs` for the commands (help,

@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Ten more commands are parsed from their declarations
+
+- `install`, `uninstall`, `run`, `dev bootstrap`, `dev serve`, `dev test`,
+  `skills list`, `skills pin`, `init` and `inspect` are parsed by
+  `cli/lib/flags.mjs` from their entries in `cli/surface.mjs`, and answer
+  `--help` from them however they are reached (ADR-0077 Part 3). Only
+  `runtime`'s commands still parse by hand, and `cli/test/flags.test.mjs`
+  holds the rest to their declarations through the real entry.
+- The declarations now list what the hand parsers took and help hid: `run`'s
+  `--repo` and `inspect`'s `--wrangler`, `--crd` and `--mapping` repeat,
+  `init` takes `--force` and `-r`, `-o` and `-p`, and `skills pin` takes skill
+  names. `skills list` refuses `--write` and `--force`, which it ignored, and
+  `init --port` takes digits only (`80x` was read as 80).
+- A required flag may say why, and the refusal says it. A refusal names a
+  flag by its `--long` name, also when its short alias was given.
+  `cloister init` without `--recipe` lists the
+  recipes there are. `cloister dev` and `cloister skills` with no command
+  print the group's help to stderr and exit 2, as `cloister cluster` does;
+  `cloister dev` exited 0.
+
 ### 2026-12 — The actor's key is bound under the declaration's name, and a binding nothing reads is refused
 
 - `config.capnp` declared the actor's public key for every gateway as

@@ -18,6 +18,8 @@ import { importFacts } from "../lib/facts/import.mjs";
 import { buildReport, renderReport } from "../lib/facts/report.mjs";
 import { importWrangler } from "../lib/facts/wrangler.mjs";
 import { EXIT_FINDINGS, FailOnError, failingCounts, parseFailOn } from "../lib/fail-on.mjs";
+import { FlagsError, parseFlags } from "../lib/flags.mjs";
+import { helpFor } from "../help.mjs";
 
 export class InspectUsageError extends Error {}
 
@@ -29,35 +31,38 @@ export const FAIL_ON_KINDS = ["undeclared", "contradicted", "unknown"];
 
 export { EXIT_FINDINGS };
 
+/**
+ * `cloister inspect`'s arguments, parsed from its declaration (cli/surface.mjs,
+ * ADR-0077 Part 3), then held to what one flag says about another.
+ *
+ * @param {string[]} argv
+ */
 export function parseArgs(argv) {
-  const opts = { json: false, wrangler: [], crd: [], mapping: [], containers: new Map(), bundles: new Map() };
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    const value = () => {
-      const next = argv[i + 1];
-      if (next === undefined || next.startsWith("--")) throw new InspectUsageError(`${arg} requires a value`);
-      i += 1;
-      return next;
-    };
-    if (arg === "--terraform") opts.terraform = value();
-    else if (arg === "--wrangler") opts.wrangler.push(value());
-    else if (arg === "--crd") opts.crd.push(value());
-    else if (arg === "--mapping") opts.mapping.push(value());
-    else if (arg === "--dir") opts.dir = value();
-    else if (arg === "--env") opts.env = value();
-    else if (arg === "--json") opts.json = true;
-    else if (arg === "--draft") opts.draft = true;
-    else if (arg === "--name") opts.name = value();
-    else if (arg === "--local") opts.local = value();
-    else if (arg === "--local-kind") opts.localKind = value();
-    else if (arg === "--container") parseContainer(value(), opts.containers);
-    else if (arg === "--bundle") parseBundle(value(), opts.bundles);
-    else if (arg === "--fail-on") opts.failOn = failOnKinds(value());
-    else if (arg === "--locked") opts.locked = true;
-    else if (arg === "--help" || arg === "-h") opts.help = true;
-    else throw new InspectUsageError(`unknown argument: ${arg}`);
+  let flags;
+  try {
+    flags = parseFlags("inspect", argv);
+  } catch (error) {
+    if (error instanceof FlagsError) throw new InspectUsageError(error.message);
+    throw error;
   }
-  if (!opts.help && !opts.terraform && opts.wrangler.length === 0) {
+  /** @type {{json: boolean, wrangler: string[], crd: string[], mapping: string[], containers: Map<string, string>, bundles: Map<string, string>, terraform?: string, dir?: string, env?: string, name?: string, local?: string, localKind?: string, draft?: true, locked?: true, failOn?: string[]}} */
+  const opts = {
+    json: flags.json === true,
+    wrangler: /** @type {string[]} */ (flags.wrangler),
+    crd: /** @type {string[]} */ (flags.crd),
+    mapping: /** @type {string[]} */ (flags.mapping),
+    containers: new Map(),
+    bundles: new Map(),
+  };
+  for (const key of /** @type {const} */ (["terraform", "dir", "env", "name", "local", "localKind"])) {
+    if (flags[key] !== undefined) opts[key] = /** @type {string} */ (flags[key]);
+  }
+  if (flags.draft === true) opts.draft = true;
+  if (flags.locked === true) opts.locked = true;
+  if (flags.failOn !== undefined) opts.failOn = failOnKinds(/** @type {string} */ (flags.failOn));
+  for (const text of /** @type {string[]} */ (flags.container)) parseContainer(text, opts.containers);
+  for (const text of /** @type {string[]} */ (flags.bundle)) parseBundle(text, opts.bundles);
+  if (!opts.terraform && opts.wrangler.length === 0) {
     throw new InspectUsageError(
       "--terraform <file> (the output of `terraform show -json`) or --wrangler <file> is required",
     );
@@ -148,6 +153,12 @@ export function withoutGitEnv(env = process.env) {
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
+  // Help is the declaration's (cli/help.mjs), however main is reached.
+  const help = helpFor(["inspect", ...argv]);
+  if (help !== undefined) {
+    log(help);
+    return 0;
+  }
   let opts;
   try {
     opts = parseArgs(argv);
@@ -157,10 +168,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       return 2;
     }
     throw error;
-  }
-  if (opts.help) {
-    log("Usage: cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name> [--locked]] [--json] [--fail-on <kinds>]\n       cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind kubernetes|knative]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <cluster name>]");
-    return 0;
   }
 
   const wranglerFiles = opts.wrangler.map((f) => resolve(f));

@@ -31,7 +31,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseYaml } from "yaml";
 
-import { withHostPort } from "../../commands/init.mjs";
+import { parseArgs, withHostPort } from "../../commands/init.mjs";
 import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../../lib/cluster/connections.mjs";
 import { GATEWAY_DECLARATION, loadGatewayCode } from "../../lib/cluster/emit-gateway.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
@@ -95,11 +95,11 @@ test("recipes/ ships at least one recipe", () => {
 
 // ── Help + error-path coverage ────────────────────────────────────────────
 
-test("--help prints usage and exits 0", () => {
+test("--help prints the declared usage and exits 0", () => {
   const r = runCli(["--help"]);
   assert.equal(r.status, 0, `expected exit 0, got ${r.status}: ${r.stderr}`);
   assert.match(r.stdout, /Usage: cloister init/);
-  assert.match(r.stdout, /Known recipes:/);
+  assert.match(r.stdout, /-r, --recipe <name>[\s\S]*-o, --out <dir>[\s\S]*-p, --port <N>[\s\S]*--force/);
 });
 
 test("`init` subcommand form is accepted (for `cloister init ...` via bin)", () => {
@@ -113,10 +113,25 @@ test("`init` subcommand form is accepted (for `cloister init ...` via bin)", () 
   }
 });
 
-test("missing --recipe exits 2", () => {
-  const r = runCli(["--out", "/tmp/whatever-does-not-exist"]);
-  assert.equal(r.status, 2);
-  assert.match(r.stderr, /--recipe is required/);
+test("missing --recipe exits 2, and names the recipes there are", () => {
+  for (const args of [["--out", "/tmp/whatever-does-not-exist"], ["--out", "/tmp/whatever-does-not-exist", "-r"]]) {
+    const r = runCli(args);
+    assert.equal(r.status, 2, args.join(" "));
+    assert.match(r.stderr, /error: --recipe (is required|requires a value)\nKnown recipes: /, args.join(" "));
+    for (const recipe of RECIPES) assert.ok(r.stderr.includes(recipe), `${recipe} is named`);
+  }
+});
+
+test("the flags are the declared ones: short aliases, the = form, each once", () => {
+  const out = "/tmp/whatever-does-not-exist";
+  assert.deepEqual(parseArgs(["-r", "x", "-o", out, "-p", "8081", "--force"]), { recipe: "x", out, port: 8081, force: true });
+  assert.deepEqual(parseArgs(["--recipe=x", `--out=${out}`, "--port=8081"]), { recipe: "x", out, port: 8081, force: false });
+  assert.throws(() => parseArgs(["--recipe", "x", "--out", out, "--recipe", "y"]), /--recipe is given more than once/);
+  assert.throws(() => parseArgs(["--recipe", "x", "--out", out, "stray"]), /unexpected argument "stray" for `cloister init`/);
+  // A port is digits and nothing else: "80x" was read as 80.
+  for (const port of ["80x", "0x50", "8e1", " 80", "0", "65536"]) {
+    assert.throws(() => parseArgs(["--recipe", "x", "--out", out, "--port", port]), /invalid --port value/, port);
+  }
 });
 
 test("unknown --recipe exits 2 with usage error", () => {

@@ -123,3 +123,31 @@ test("dev help has no bootstrap, router, or test side effects", async () => {
   assert.match(output.join("\n"), /cloister dev serve/);
   assert.match(output.join("\n"), /cloister dev test/);
 });
+
+test("`cloister dev` with no dev command names the dev commands, and exits 2", async () => {
+  const errors = [];
+  assert.equal(await main([], { log: () => assert.fail("not on stdout"), errLog: (line) => errors.push(line) }), 2);
+  assert.match(errors.join("\n"), /Usage: cloister dev <command>[\s\S]*cloister dev bootstrap \.\.\.[\s\S]*cloister dev test \.\.\./);
+});
+
+test("a dev command takes the flags its declaration lists, each once", async () => {
+  const refusals = [
+    [["bootstrap", "--no-such-flag"], 'unknown option "--no-such-flag" for `cloister dev bootstrap`'],
+    [["serve", "--dir"], "--dir requires a value"],
+    [["test", "--dir", "a", "--dir", "b"], "--dir is given more than once"],
+    [["test", "stray"], 'unexpected argument "stray" for `cloister dev test`'],
+    [["restart"], 'unknown dev command "restart"'],
+  ];
+  for (const [argv, message] of refusals) {
+    const errors = [];
+    const code = await main(argv, {
+      bootstrapLocalDev: async () => assert.fail("nothing runs"),
+      startLocalRouter: () => assert.fail("nothing runs"),
+      runNodeTests: () => assert.fail("nothing runs"),
+      log: () => {},
+      errLog: (line) => errors.push(line),
+    });
+    assert.equal(code, 2, argv.join(" "));
+    assert.deepEqual(errors, [`cloister dev: ${message}`], argv.join(" "));
+  }
+});
