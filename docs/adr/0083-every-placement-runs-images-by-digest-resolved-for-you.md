@@ -364,3 +364,9 @@ they record are unchanged.
 - `runtime import --layout` could record the local build itself, from the
   layout's manifest digest. Today the operator writes the row, or a tool such
   as the demo's `pin-layouts.mjs` does.
+- `inspect` has no locked mode. Where neither side pins the image by digest
+  it takes the same reference on both as evidence, labelled
+  `image (by reference: no digest)`, and §5's locked runs refuse such an
+  image. A locked check would refuse it too, holding a workload a plan
+  describes to ADR-0081's first guarantee as a locked run is.
+  `lint/guarantees.mjs` lists it as a gap on Kubernetes, Knative and Cloud Run.

@@ -19,7 +19,8 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
-import { STATE_PATH, stateName, tenantStateName } from "../../lib/cluster/state.mjs";
+import { STATE_PATH, STATE_PLACEMENTS, stateName, tenantStateName } from "../../lib/cluster/state.mjs";
+import { PLACEMENT_KINDS } from "../../lib/cluster/connections.mjs";
 import { claimState, composeStateMount, retiredBindProblem } from "../../lib/cluster/compose-state.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -93,10 +94,13 @@ test("two bundles naming one state are refused: two processes would write one st
 });
 
 test("a placement that does not give state refuses the declaration, by name", async () => {
-  for (const kind of ["kubernetes", "knative"]) {
+  // Every placement kind that does not give state, so a new one is held too.
+  const refusing = PLACEMENT_KINDS.filter((kind) => !STATE_PLACEMENTS.includes(kind));
+  assert.deepEqual(refusing, ["kubernetes", "knative", "cloudRun"]);
+  for (const kind of refusing) {
     const placed = bundle({
       state: "store-db",
-      extra: `\n[[bundles.placements]]\nenv = "prod"\nkind = "${kind}"\nmanifest = "store.yaml"\n`,
+      extra: `\n[[bundles.placements]]\nenv = "prod"\nkind = "${kind}"\n`,
     });
     await assert.rejects(
       parseTomlToCluster(toml(placed)),

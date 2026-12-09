@@ -8,6 +8,32 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Each of core's guarantees names what holds it, on every placement (ADR-0081 §2, amended 2026-12-09)
+
+- `lint:guarantees` holds a map, `GUARANTEES` in `lint/guarantees.mjs`, of
+  ADR-0081's five guarantees: in core, the tests of the code every placement
+  shares; on each placement kind (microVM, compose, Kubernetes, Knative and
+  Cloud Run), the tests and CI jobs that check its driver keeps the
+  guarantee, and the gaps where it does not yet, each naming the work that
+  ends it. The map states the guarantees word for word as the ADR does, and
+  a placement kind with neither a check nor a gap is refused.
+- A cited test must be one the gate runs, registered once under that title,
+  and run to its end. `lint/lib/test-registrations.mjs` reads that with
+  TypeScript's parser: a test registered with `.skip`, `.todo`, `.skipIf`,
+  `.only` or an option that skips it, on a condition, in a loop or once per
+  case, or whose body or a hook may skip it or return early, is not one that
+  runs, and neither is one written in a way the reader does not follow.
+- A cited CI job must run on every pull request into main, with no condition
+  of its own, `ci-ok` must fail when it fails, and one of its steps must run
+  exactly `task <name>` from the root. Whether a task exists is what Task
+  lists (`lint/lib/task-list.mjs`, which `lint:doc-invocations` now uses too).
+- Compose refuses a per-tenant bundle that publishes a port: one host port
+  cannot serve every tenant's instance. It wrote a comment in place of the
+  port, which dropped the need the declaration states (ADR-0078).
+- ADR-0083's Still open gains `inspect`'s missing locked mode: it takes the
+  same unpinned reference on both sides as evidence, where a locked run
+  refuses an image no digest pins.
+
 ### 2026-12 — A Worker host declares only what its config serves (ADR-0089 §4, amended 2026-12-09)
 
 - `lint:bundle-isolation` Inv 19 holds each listener a Worker host declares
