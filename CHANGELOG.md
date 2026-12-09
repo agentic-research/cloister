@@ -28,6 +28,18 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   NetworkPolicy the command writes admits TCP to it, so the cluster dropped
   what reached a UDP or SCTP port.
 
+### 2026-12 — A test's unix socket is bound under /tmp, however deep the temp directory is
+
+- `cli/test/cluster/edge-relay.test.mjs` bound a socket beneath the temp
+  directory the test run gives, so it failed wherever that directory is deep
+  enough that the socket's path does not fit sun_path. It now binds in the
+  directory `cluster up` gives a bundle's sockets (`makeChannelDir`, under
+  `/tmp`), and so does the nono unix-socket test.
+- The run's temp directory is as deep as sun_path (108 bytes), so a socket
+  bound beneath it fails on every machine, not only where the temp directory
+  happens to be deep. The run also reports anything a test makes beside that
+  directory: macOS binds a socket whose path is too long there.
+
 ### 2026-12 — What workerd applies to every Worker in its process is read
 
 - `lint:bundle-isolation` Inv 21 refuses a gateway config that sets a field
