@@ -8,6 +8,33 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The host port an edge port is published on is declared with its placement (ADR-0069 §2, amendment 2026-12-09)
+
+- A `compose` or `microvm` placement's `[[bundles.placements.ports]]` row may
+  set `hostPort`, the port on the host an `edge` port is published on at
+  `127.0.0.1`. The workload still listens on the port's own number, and its
+  peers still dial it there. No row, or 0, means the port's own number.
+- `cloister init --port N` writes `hostPort` into the gateway's compose
+  placement row in the scaffold's `cluster.toml`, and renders the compose
+  file and the gateway's declaration from it. It used to rewrite the compose
+  file's `ports:` line, and `cluster up` refused every such scaffold, since
+  its compose file was not what its `cluster.toml` rendered (ADR-0087). A
+  recipe that publishes no port, or more than one, is refused by name.
+- Each recipe's gateway (`cloister-router`) declares its compose placement
+  row, which `--port` writes into. `init` writes no placement row itself: a
+  bundle with none runs in every environment, and only the recipe can narrow
+  that. multi-tenant-smoke's compose file now says it runs the bundles placed
+  `compose`; they are the same three.
+- Two bundle ports wanting one host port in one environment are refused
+  when `cluster.toml` is parsed, with the row that would move one named. The
+  compose emitter used to write both, and the host could bind only one.
+- A constructed placement's ports row sets only `hostPort`; its `port` and
+  `expose` are for forwarded kinds and are refused as before, now saying
+  so. A forwarded placement's row takes no `hostPort`.
+- The compose emitter, `cluster up`'s edge relay and `init` read every host
+  port through one function (`portsFor` and `publishedPorts`,
+  `cli/lib/cluster/connections.mjs`).
+
 ### 2026-12 — The gateway reads `gateway/gateway.json`, and `cloister.capnp` retires (ADR-0090, slice 1)
 
 - `cloister cluster generate` writes `gateway/gateway.json`, the gateway's

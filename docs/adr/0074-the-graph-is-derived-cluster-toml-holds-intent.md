@@ -628,6 +628,13 @@ about what a peer dials uses the dialled number: the address `cluster k8s`
 holds to a connection, the Service port, the Knative rule that it is 80. The
 NetworkPolicy uses the listened number, because it selects pods.
 
+A constructed placement's row may say one thing (amendment 2026-12-09):
+`hostPort`, the port on the host that compose or `cluster up` publishes an
+`edge` port on. No peer dials it. The workload listens on the bundle port's
+own number, and peers in the placement dial it there. Its `port` and `expose`
+are still refused. [ADR-0069 §2](0069-declared-connections.md)'s amendment of
+that date says why the host port belongs to the placement.
+
 **The same row says whether the port can be reached from outside there.** A
 service that is public in production is usually internal on a developer's
 cluster. `expose` on the bundle's port is one word for every placement, so

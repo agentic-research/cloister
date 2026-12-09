@@ -197,7 +197,7 @@ export const COMMANDS = [
     flags: [
       { flag: "--recipe", value: "<name>", required: true, summary: "recipe to instantiate" },
       { flag: "--out", value: "<dir>", required: true, summary: "destination directory" },
-      { flag: "--port", value: "<N>", summary: "port to expose" },
+      { flag: "--port", value: "<N>", summary: "host port to publish the recipe's edge port on, declared in the scaffold's cluster.toml" },
     ],
   },
   {
@@ -306,7 +306,8 @@ export const COMMANDS = [
       "exactly as `runtime plan` would. Channel sockets live in a fresh owner-only " +
       "directory, printed per exposed port and removed on exit. A port declared " +
       "expose = \"edge\" is also published on the host as TCP at 127.0.0.1:<port> (loopback " +
-      "only), relayed to that socket once its bundle is bound; every edge port is bound " +
+      "only), or at the hostPort its placement's ports row names, relayed to that socket " +
+      "once its bundle is bound; every edge port is bound " +
       "before anything starts, so a busy one is refused by name. Runs in the foreground; " +
       "SIGINT/SIGTERM/SIGHUP/SIGQUIT stops every run in reverse order; a second signal " +
       "reports progress, a third SIGKILLs the host runtimes (a krun worker from LLO 0.31 " +

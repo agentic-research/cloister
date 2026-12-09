@@ -237,7 +237,7 @@
         "env": { "type": "string", "description": "The environment this row applies to, for example 'local'. Unique per bundle." },
         "kind": { "type": "string", "description": "Where the bundle's process runs. 'microvm' or 'compose': cloister builds and starts it. 'kubernetes', 'knative' or 'cloudRun': cloister checks and wires a manifest it does not own." },
         "manifest": { "type": "string", "description": "Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'." },
-        "ports": { "type": "array", "items": { "$ref": "#/$defs/PlacementPort" }, "description": "Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only." },
+        "ports": { "type": "array", "items": { "$ref": "#/$defs/PlacementPort" }, "description": "Ports that are different in this placement: dialled on another number or reached differently (forwarded kinds), or published on another host port (compose and microvm)." },
         "name": { "type": "string", "description": "What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only." },
         "sharesNetworkOf": { "type": "string", "description": "The bundle whose network namespace this one's container joins, so that the two share 127.0.0.1. 'compose' only. Leave empty for a container with a network of its own." },
         "container": { "type": "string", "description": "Which of the workload's containers is the bundle in this environment, when it runs more than one. 'inspect' compares what that container runs with the bundle. Forwarded kinds only." },
@@ -287,13 +287,14 @@
     },
     "PlacementPort": {
       "type": "object",
-      "description": "What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or both.",
+      "description": "What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or the host port it is published on.",
       "properties": {
         "name": { "type": "string", "description": "The name of one of the bundle's ports." },
-        "port": { "type": "integer", "minimum": 0, "description": "The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number." },
-        "expose": { "type": "string", "description": "'cluster' or 'edge' for this placement only. Empty means as the bundle's port says." }
+        "port": { "type": "integer", "minimum": 0, "description": "The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number. Forwarded kinds only." },
+        "expose": { "type": "string", "description": "'cluster' or 'edge' for this placement only. Empty means as the bundle's port says. Forwarded kinds only." },
+        "hostPort": { "type": "integer", "minimum": 0, "description": "The host port an edge port is published on, at 127.0.0.1, in a compose or microvm placement. The workload still listens on the bundle port's own number. 0 means the same number." }
       },
-      "required": ["name", "port", "expose"],
+      "required": ["name", "port", "expose", "hostPort"],
       "additionalProperties": false
     },
     "PlacementSecret": {

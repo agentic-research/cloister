@@ -200,13 +200,15 @@ try {
       if (Date.now() > deadline) throw new Error(`"${target}" never served port ${port}`);
       await new Promise((r) => setTimeout(r, 250));
     }
-    // On the host only if the bundle declares the port `edge`.
-    const isEdge = edgePortsOf(cluster.bundles.find((b) => b.name === target)).some((p) => p.port === port);
-    const fromHost = await fetch(`http://${PUBLISH_ADDRESS}:${port}/`).then((r) => `http:${r.status}`, (e) => `refused:${e.cause?.code ?? e.name}`);
-    if (isEdge) {
+    // On the host only if the bundle declares the port `edge`, at its host
+    // port.
+    const edge = edgePortsOf(cluster.bundles.find((b) => b.name === target), view.env).find((p) => p.port === port);
+    const hostPort = edge?.hostPort ?? port;
+    const fromHost = await fetch(`http://${PUBLISH_ADDRESS}:${hostPort}/`).then((r) => `http:${r.status}`, (e) => `refused:${e.cause?.code ?? e.name}`);
+    if (edge) {
       published += 1;
-      if (fromHost === "http:200") say(`ok    published (edge)   host → ${PUBLISH_ADDRESS}:${port}: ${fromHost}`);
-      else fail(`"${target}" declares port ${port} edge, and the host got "${fromHost}"`);
+      if (fromHost === "http:200") say(`ok    published (edge)   host → ${PUBLISH_ADDRESS}:${hostPort}: ${fromHost}`);
+      else fail(`"${target}" declares port ${port} edge, published on ${hostPort}, and the host got "${fromHost}"`);
     } else {
       unpublished += 1;
       if (fromHost.startsWith("refused:")) say(`ok    not published      host → ${PUBLISH_ADDRESS}:${port}: ${fromHost}`);
@@ -231,8 +233,8 @@ try {
         }
       }
       const gateway = gatewayOf(service);
-      const viaHost = fetchFrom(service, `http://${gateway}:${port}/`);
-      if (viaHost.startsWith("refused:")) say(`ok    not via the host   ${service} → ${gateway}:${port}: ${viaHost}`);
+      const viaHost = fetchFrom(service, `http://${gateway}:${hostPort}/`);
+      if (viaHost.startsWith("refused:")) say(`ok    not via the host   ${service} → ${gateway}:${hostPort}: ${viaHost}`);
       else fail(`"${service}" reached the published port through the host's address ${gateway}: ${viaHost}`);
     }
   }

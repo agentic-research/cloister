@@ -5,9 +5,13 @@
 //   cloister init --recipe <name> --out <dir> [--port N] [--force]
 //   cloister init --recipe <name> --out <dir>
 //
-// Lays a known-good starter manifest down into <out>. Recipes live
-// verbatim under `recipes/<name>/` at the repo root — no codegen at
-// runtime, just file copies with optional port substitution.
+// Lays a known-good starter cluster down into <out>: the recipe's
+// `cluster.toml` and README, and what that `cluster.toml` renders there
+// (`gateway/gateway.json`, `cluster.compose.yaml`), rendered by the function
+// `cloister cluster generate` runs. `--port N` publishes the recipe's edge
+// port on host port N, which the scaffold's `cluster.toml` declares
+// (ADR-0069 §2, amendment 2026-12-09), so every file in the scaffold says
+// the same thing and `cluster up` runs it.
 //
 // Recipes are discovered at runtime by listing the `recipes/` directory
 // next to the script. A recipe is a directory with a `cluster.toml` and a
@@ -29,8 +33,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { resolve, join, dirname, relative } from "node:path";
-import { publishedPort } from "../lib/cluster/http-networks.mjs";
 import { fileURLToPath } from "node:url";
+import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
+import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../lib/cluster/connections.mjs";
+import { ClusterGenerationError, generateClusterArtifacts } from "../lib/cluster/generate.mjs";
+import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 
 // ── Recipe discovery ──────────────────────────────────────────────────────
@@ -63,19 +70,16 @@ export function findRecipesRoot(start) {
 }
 
 /**
- * Files every recipe ships, as paths under the recipe's directory.
+ * Files copied from the recipe into a scaffold, as paths under the recipe's
+ * directory: the declaration and its README (which a recipe may leave out).
  *
- * cluster.toml is the declaration. gateway/gateway.json (the gateway's
- * declaration, ADR-0090) and cluster.compose.yaml are what `cloister cluster
- * generate` writes from it, and `recipes:check` holds each recipe's to what its
- * cluster.toml renders (ADR-0087), so a scaffold runs as copied.
+ * What the declaration renders (gateway/gateway.json, the gateway's
+ * declaration, ADR-0090, and cluster.compose.yaml) is not copied. It is
+ * rendered in the scaffold by the function `cloister cluster generate` runs,
+ * so it is what the scaffold's own cluster.toml renders there, and its lock
+ * when it has one: what `cluster up` holds it to.
  */
-export const RECIPE_FILES = Object.freeze([
-  "cluster.compose.yaml",
-  "cluster.toml",
-  "gateway/gateway.json",
-  "README.md",
-]);
+export const RECIPE_FILES = Object.freeze(["cluster.toml", "README.md"]);
 
 /**
  * Files copied into every scaffold from `recipes/_shared/`, regardless of
@@ -105,6 +109,9 @@ export function listRecipes(recipesRoot) {
       //   - cluster.toml          (the declaration)
       //   - gateway/gateway.json  (the gateway's declaration, ADR-0090)
       //   - cluster.compose.yaml  (compose topology)
+      // The last two are rendered anew in a scaffold. A recipe ships them so
+      // it can be read where it lives, and is listed once it does
+      // (gen/recipes.mjs).
       return (
         existsSync(join(full, "cluster.toml")) &&
         existsSync(join(full, "gateway", "gateway.json")) &&
@@ -207,10 +214,10 @@ export function parseArgs(argv) {
  * paths). Throws UsageError on bad args / known-bad inputs.
  *
  * @param {{recipe: string|null, out: string|null, port: number|null, force: boolean, help: boolean}} opts
- * @param {{recipesRoot?: string, log?: (s: string) => void}} [runOpts]
- * @returns {string[]}
+ * @param {{recipesRoot?: string, log?: (s: string) => void, warn?: (s: string) => void, env?: NodeJS.ProcessEnv}} [runOpts]
+ * @returns {Promise<string[]>}
  */
-export function runInit(opts, runOpts = {}) {
+export async function runInit(opts, runOpts = {}) {
   const log = runOpts.log ?? ((s) => console.log(s));
 
   const recipesRoot = runOpts.recipesRoot ?? findRecipesRoot(HERE);
@@ -240,39 +247,33 @@ export function runInit(opts, runOpts = {}) {
   const srcDir = join(recipesRoot, opts.recipe);
 
   // Refuse to clobber an existing non-empty directory unless --force.
-  if (existsSync(outDir)) {
-    const entries = readdirSync(outDir);
-    if (entries.length > 0 && !opts.force) {
-      throw new UsageError(
-        `--out target exists and is not empty: ${outDir} (pass --force to overwrite)`,
-      );
-    }
-  } else {
-    mkdirSync(outDir, { recursive: true });
+  if (existsSync(outDir) && readdirSync(outDir).length > 0 && !opts.force) {
+    throw new UsageError(
+      `--out target exists and is not empty: ${outDir} (pass --force to overwrite)`,
+    );
   }
 
-  // Copy + optionally template the recipe files.
+  // The declaration, with the host port --port names, before anything is
+  // written: a refusal leaves no scaffold behind.
+  const source = readFileSync(join(srcDir, "cluster.toml"), "utf8");
+  const declaration = opts.port === null ? source : await withHostPort(source, opts.port, opts.recipe);
+
+  mkdirSync(outDir, { recursive: true });
   const written = [];
-  for (const filename of RECIPE_FILES) {
-    const src = join(srcDir, filename);
-    if (!existsSync(src)) {
-      // README.md is the only file we permit to be missing; everything
-      // else in RECIPE_FILES is mandatory. cluster.toml is the post
-      // ADR-0031-Phase-3 operator surface and is required for every
-      // recipe in the cloister-6b572a shape.
-      if (filename === "README.md") continue;
-      throw new UsageError(
-        `recipe ${opts.recipe} is missing required file: ${filename}`,
-      );
-    }
-    let body = readFileSync(src, "utf8");
-    if (opts.port !== null) {
-      body = applyPortSubstitution(body, opts.port, filename);
-    }
+  const write = (filename, body) => {
     const dst = join(outDir, filename);
     mkdirSync(dirname(dst), { recursive: true });
     writeFileSync(dst, body);
     written.push(dst);
+  };
+  for (const filename of RECIPE_FILES) {
+    if (filename === "cluster.toml") {
+      write(filename, declaration);
+      continue;
+    }
+    // A recipe may leave out its README; listRecipes holds the rest.
+    const src = join(srcDir, filename);
+    if (existsSync(src)) write(filename, readFileSync(src, "utf8"));
   }
 
   // Shared files — recipe-independent, so they live once under recipes/_shared/
@@ -288,10 +289,22 @@ export function runInit(opts, runOpts = {}) {
         `so a scaffolded cluster is runnable with the same verbs as this repo's`,
       );
     }
-    const dst = join(outDir, filename);
-    writeFileSync(dst, readFileSync(src, "utf8"));
-    written.push(dst);
+    write(filename, readFileSync(src, "utf8"));
   }
+
+  // What the declaration renders, rendered here.
+  let generated;
+  try {
+    generated = await generateClusterArtifacts({
+      root: outDir,
+      env: runOpts.env ?? process.env,
+      warn: runOpts.warn ?? ((s) => console.warn(s)),
+    });
+  } catch (error) {
+    if (error instanceof ClusterGenerationError) throw new UsageError(error.message);
+    throw error;
+  }
+  written.push(generated.files.gateway, generated.files.compose);
 
   // Print next-steps banner.
   log("");
@@ -311,35 +324,54 @@ export function runInit(opts, runOpts = {}) {
 }
 
 /**
- * Replace the default port (8787) wherever it appears in `body`.
+ * The recipe's cluster.toml with its edge port published on host port
+ * `port`, in canonical form: the bundle's compose placement row names it as
+ * that port's `hostPort` (ADR-0069 §2, amendment 2026-12-09). The bundle keeps
+ * listening on the port's own number, and its peers keep dialling it there.
  *
- * We don't try a full structural rewrite; the recipes only mention
- * :8787 in cluster.compose.yaml. Plain string replace is correct
- * here — if a recipe grows new port references that shouldn't be
- * remapped, exempt them by writing a non-8787 sentinel in the recipe.
+ * A recipe publishes one port on the host, its gateway's, and that is the one
+ * `--port` moves. One that publishes none or several is refused: which port
+ * to move is not a guess. The row is the recipe's own: a bundle with no
+ * placement rows runs in every environment, and a row would narrow it to the
+ * environments its rows name, which only the recipe can say. So the port's
+ * bundle must declare its compose placement, and only that row's hostPort
+ * changes.
  *
- * @param {string} body
+ * @param {string} source the recipe's cluster.toml
  * @param {number} port
- * @param {string} filename
- * @returns {string}
+ * @param {string} recipe its name, for the refusals
+ * @returns {Promise<string>}
  */
-export function applyPortSubstitution(body, port, filename) {
-  if (port === 8787) return body;
-  if (filename === "cluster.compose.yaml") {
-    // The host half only: the container's listening port stays 8787,
-    // because that is what the image binds inside. The text to replace is
-    // built by the emitter's own function, and finding none of it is an
-    // error: a recipe that asked for another port and silently kept 8787
-    // would start on the wrong one.
-    const emitted = publishedPort(8787, 8787);
-    if (!body.includes(emitted)) {
-      throw new UsageError(`--port ${port}: ${filename} publishes no port as ${emitted}, so there is nothing to move to ${port}`);
-    }
-    return body.replaceAll(emitted, publishedPort(port, 8787));
+export async function withHostPort(source, port, recipe) {
+  const cluster = structuredClone(await parseTomlToCluster(source));
+  const published = publishedPorts(cluster.bundles.map(checkableBundle), COMPOSE_ENV);
+  if (published.length !== 1) {
+    throw new UsageError(published.length === 0
+      ? `--port ${port}: recipe ${recipe} publishes no port on the host (no port of a bundle it runs in compose is expose = "edge"), so there is nothing to publish on ${port}`
+      : `--port ${port}: recipe ${recipe} publishes ${published.length} ports on the host (${published.map((p) => `${p.bundle}.${p.name}`).join(", ")}), and --port moves one. Name each one's hostPort in its compose placement row in cluster.toml`);
   }
-  // For other files, leave the body alone: no other file a recipe ships
-  // publishes a port. READMEs mention 8787 prosaically; leaving them is fine.
-  return body;
+  const [edge] = published;
+  if (edge.hostPort === port) return source;
+  const bundle = cluster.bundles.find((b) => b.name === edge.bundle);
+  const row = (bundle.placements ?? []).find((p) => p.env === COMPOSE_ENV);
+  if (!row) {
+    throw new UsageError(
+      `--port ${port}: "${edge.bundle}" publishes port "${edge.name}" on the host, and its hostPort is declared in its placement row ` +
+        `for env "${COMPOSE_ENV}", which recipe ${recipe} does not write. A bundle with no rows runs in every environment, and a row ` +
+        `would narrow it to the ones its rows name, which only the recipe can say. Declare the row in the recipe's cluster.toml`,
+    );
+  }
+  // A constructed placement's row sets only hostPort; 0 is the port's own.
+  const hostPort = port === edge.listen ? 0 : port;
+  const others = (row.ports ?? []).filter((p) => p.name !== edge.name);
+  row.ports = hostPort === 0 ? others : [...others, { name: edge.name, hostPort }];
+  const declaration = clusterToToml(cluster);
+  try {
+    await parseTomlToCluster(declaration);
+  } catch (error) {
+    throw new UsageError(`--port ${port}: ${error.message}`);
+  }
+  return declaration;
 }
 
 // ── Help text ─────────────────────────────────────────────────────────────
@@ -356,7 +388,8 @@ function printHelp(log, recipesRoot) {
   log("Options:");
   log("  -r, --recipe <name>   Recipe name (required)");
   log("  -o, --out <dir>       Output directory (required; must not exist or be empty)");
-  log("  -p, --port <N>        Override the gateway host port (default 8787)");
+  log("  -p, --port <N>        Publish the recipe's edge port on host port N, declared in");
+  log("                        the scaffold's cluster.toml (default: the port's own number)");
   log("      --force           Overwrite an existing non-empty --out");
   log("  -h, --help            Show this help");
   log("");
@@ -385,9 +418,9 @@ function printHelp(log, recipesRoot) {
  *
  * @param {readonly string[]} argv
  * @param {{log?: (s: string) => void, errLog?: (s: string) => void}} [deps]
- * @returns {number}
+ * @returns {Promise<number>}
  */
-export function main(argv, deps = {}) {
+export async function main(argv, deps = {}) {
   const log = deps.log ?? ((s) => console.log(s));
   const errLog = deps.errLog ?? ((s) => console.error(s));
   // Top-level --help / -h.
@@ -419,7 +452,7 @@ export function main(argv, deps = {}) {
   }
 
   try {
-    runInit(opts, { ...deps, log });
+    await runInit(opts, { ...deps, log });
     return 0;
   } catch (e) {
     if (e instanceof UsageError) {
@@ -435,5 +468,5 @@ const invokedDirectly = startedAsScript(import.meta.url);
 
 if (invokedDirectly) {
   // Drop `node` + script path; pass the rest to main.
-  process.exit(main(process.argv.slice(2)));
+  process.exitCode = await main(process.argv.slice(2));
 }

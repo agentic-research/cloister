@@ -350,7 +350,10 @@ directory is removed on exit.
 
 **Host TCP for `expose = "edge"`.** A port declared `expose = "edge"` is also
 published on the host, as TCP on `127.0.0.1:<port>` (loopback only, never
-`0.0.0.0`), and relayed to the bundle's socket. `up` prints each one:
+`0.0.0.0`), and relayed to the bundle's socket. To publish it on another host
+port, name that port as `hostPort` in a `[[bundles.placements.ports]]` row of
+the bundle's placement; the bundle still listens on its own number (ADR-0069
+§2). `up` prints each one:
 
 ```
 cloister cluster up: edge: 127.0.0.1:3306 → dolt.mysql (art.mysql) (reachable by any local user or process on this host)

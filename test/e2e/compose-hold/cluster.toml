@@ -44,7 +44,9 @@
 #                             name, by address, or through the host
 #   caller    ──▶ inner       declared, and inner declares no `edge` port: the
 #                             caller gets a page, and the port is not on the
-#                             host at all (web's is, because web says `edge`)
+#                             host at all (web's is, because web says `edge`,
+#                             at the host port its compose placement names,
+#                             not the 18080 it listens on)
 #   host      ──▶ web         declared, but `joiner` declares that it joins
 #                             host's network namespace (sharesNetworkOf): the
 #                             graph says `none` and names joiner, and joiner
@@ -183,6 +185,15 @@ name = "http"
 port = 18080
 appProtocol = "art.http"
 expose = "edge"
+
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+
+[[bundles.placements.ports]]
+name = "http"
+hostPort = 28080
+
 [[bundles]]
 name = "inner"
 kind = "external"

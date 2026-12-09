@@ -304,6 +304,76 @@ longer there until a `[[bundles.ports]]` row declares it `edge`. In this
 repository the gateway's 8787 is declared, in `cluster.toml` and in every
 recipe; the identity service's 8788 is not, and is no longer published.
 
+#### Amendment (2026-12-09): the host port is the placement's
+
+An `edge` port was published on the host at its own number, always. Two
+things broke on that.
+
+- `cloister init --port N` scaffolds a cluster whose gateway is reached on
+  another host port, so that two scaffolds, or a scaffold and this
+  repository, can run side by side. It did that by rewriting the host half of
+  the compose file's `ports:` line. `cluster up` refuses a compose file its
+  `cluster.toml` no longer renders (ADR-0087), so a scaffold made with
+  `--port` on any number but the recipe's own was refused before anything
+  started.
+- Two bundles whose `edge` ports share a number cannot both be published on
+  one host: the host binds the port for one container, and the other fails to
+  start. The compose emitter did not say so. Only `cluster up`'s relay refused
+  it, and only for microVM bundles.
+
+The host port is now declared with the placement. A `compose` or `microvm`
+placement's `[[bundles.placements.ports]]` row may set `hostPort`: the port on
+the host, at `127.0.0.1`, that an `edge` port is published on. The workload
+still listens on the port row's number, and every peer in the placement still
+dials it there. Only the number on the host moves. 0, or no row, means the
+port's own number, so every existing file means what it meant.
+
+```toml
+[[bundles.ports]]
+name = "http"
+port = 8787
+expose = "edge"
+
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+
+[[bundles.placements.ports]]
+name = "http"
+hostPort = 9000          # published as 127.0.0.1:9000, listened on at 8787
+```
+
+- `hostPort` is the one field a constructed placement's ports row sets. A
+  row's `port` and `expose` are for forwarded kinds (ADR-0074 §7), where
+  something sits in front of the workload. On `compose` and `microvm` nothing
+  does, so they are refused there. A forwarded kind publishes nothing on a
+  host port, so it takes no `hostPort`.
+- Only an `edge` port is published, so a `hostPort` for any other port is
+  refused: it would say nothing.
+- One host port publishes one bundle port. Two on one host port in one
+  environment are refused by name when `cluster.toml` is parsed, whichever
+  placement publishes each. The check runs for every environment
+  `cluster.toml` names and for the compose environment.
+- One function gives every port's host port (`portsFor`, through
+  `publishedPorts`). The compose emitter, `cluster up`'s edge relay and
+  `init` read it there.
+- `init --port N` declares it, as the `hostPort` in the compose placement row
+  of the bundle whose port it is. The scaffold's compose file and gateway
+  declaration are rendered from its `cluster.toml`, so the scaffold is what
+  `cluster up` checks. A recipe publishes one port on the host, and that is
+  the port `--port` moves. A recipe that published none, or several, is
+  refused, because which port to move would be a guess.
+- `init --port` writes no placement row. A bundle with no rows runs in every
+  environment, and a row narrows it to the environments its rows name, which
+  only the recipe can say. So every recipe's gateway declares its compose
+  placement row, and a recipe whose port's bundle declares none is refused by
+  name.
+
+The rule above that `expose` never chooses an address or a port number still
+holds: `expose` says only who may reach a port. The number a workload listens
+on is the port row's on every placement. The number on the host is now the
+placement's.
+
 ### 3. Databases: the protocol is the wire, the engine is the target
 
 MySQL, Postgres and Dolt look like three choices and are really two wires:

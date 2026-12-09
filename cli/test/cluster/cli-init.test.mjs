@@ -4,9 +4,11 @@
 //
 // Smoke tests for `cloister init --recipe <name>` (cloister-ca1dab).
 // Runs the CLI for each shipped recipe, asserts the expected files
-// land in the target, asserts port substitution flows into
-// cluster.compose.yaml, and reads the scaffold's gateway/gateway.json with
-// the function the gateway reads it with (ADR-0090).
+// land in the target and are what the scaffold's cluster.toml renders (what
+// `cluster up` checks before it starts anything), asserts --port is declared
+// in that cluster.toml as the edge port's host port (ADR-0069 §2, amendment
+// 2026-12-09), and reads the scaffold's gateway/gateway.json with the function
+// the gateway reads it with (ADR-0090).
 //
 // Lives in a node:test directory (not test/) for the same reason the
 // bundle-isolation tests do — vitest's pool-workers runner has no
@@ -27,7 +29,13 @@ import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { parse as parseYaml } from "yaml";
+
+import { withHostPort } from "../../commands/init.mjs";
+import { COMPOSE_ENV, checkableBundle, publishedPorts } from "../../lib/cluster/connections.mjs";
 import { GATEWAY_DECLARATION, loadGatewayCode } from "../../lib/cluster/emit-gateway.mjs";
+import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../..");
@@ -56,6 +64,12 @@ function runCli(args, opts = {}) {
     env: { ...process.env, ...(opts.env ?? {}) },
     encoding: "utf8",
   });
+}
+
+/** The ports published on the host in the compose environment, as `init --port` reads them. */
+async function published(toml) {
+  const cluster = await parseTomlToCluster(toml);
+  return publishedPorts(cluster.bundles.map(checkableBundle), COMPOSE_ENV);
 }
 
 function makeTmp(prefix) {
@@ -160,7 +174,7 @@ test("--force overwrites an existing non-empty --out", () => {
 // ── Per-recipe smoke ──────────────────────────────────────────────────────
 
 for (const recipe of RECIPES) {
-  test(`recipe ${recipe} — scaffolds expected files`, () => {
+  test(`recipe ${recipe} — scaffolds expected files`, async () => {
     const tmp = makeTmp(`recipe-${recipe}`);
     try {
       const r = runCli([
@@ -200,12 +214,18 @@ for (const recipe of RECIPES) {
       // router service, not that a parsed document has that key.
       const compose = readFileSync(resolve(tmp.dir, "cluster.compose.yaml"), "utf8");
       assert.match(compose, /cloister-router/);
+
+      // The recipe's declaration, as it ships, and what it renders here,
+      // which is what `cluster up` compares before it starts anything.
+      assert.equal(tomlBody, readFileSync(resolve(RECIPES_DIR, recipe, "cluster.toml"), "utf8"));
+      const { changed } = await generateClusterArtifacts({ root: tmp.dir, check: true, warn: () => {} });
+      assert.deepEqual(changed, [], "the scaffold is what its cluster.toml renders");
     } finally {
       tmp.cleanup();
     }
   });
 
-  test(`recipe ${recipe} — --port substitutes into cluster.compose.yaml`, () => {
+  test(`recipe ${recipe} — --port is declared in cluster.toml, and the scaffold is what it renders`, async () => {
     const tmp = makeTmp(`recipe-${recipe}-port`);
     try {
       const r = runCli([
@@ -215,13 +235,19 @@ for (const recipe of RECIPES) {
         "--force",
       ]);
       assert.equal(r.status, 0, `stderr: ${r.stderr}`);
-      const compose = readFileSync(
-        resolve(tmp.dir, "cluster.compose.yaml"),
-        "utf8",
-      );
-      // Host port should be 12345; container side stays 8787.
-      assert.match(compose, /"127\.0\.0\.1:12345:8787"/);
-      assert.doesNotMatch(compose, /:8787:8787"/);
+      // The recipe publishes one port on the host, and the scaffold's
+      // declaration publishes it on 12345. Its bundle still listens on the
+      // port's own number.
+      const [edge, ...more] = await published(readFileSync(resolve(tmp.dir, "cluster.toml"), "utf8"));
+      assert.deepEqual(more, [], "a recipe publishes one port on the host");
+      assert.equal(edge.hostPort, 12345);
+      assert.notEqual(edge.listen, 12345);
+      // The compose file publishes it there, and nothing else.
+      const compose = parseYaml(readFileSync(resolve(tmp.dir, "cluster.compose.yaml"), "utf8"));
+      assert.deepEqual(Object.values(compose.services).flatMap((s) => s.ports ?? []), [`127.0.0.1:12345:${edge.listen}`]);
+      // And `cluster up` finds nothing stale.
+      const { changed } = await generateClusterArtifacts({ root: tmp.dir, check: true, warn: () => {} });
+      assert.deepEqual(changed, [], "the scaffold is what its cluster.toml renders");
     } finally {
       tmp.cleanup();
     }
@@ -245,9 +271,67 @@ for (const recipe of RECIPES) {
   });
 }
 
-test("--port on a compose file that publishes nothing as the emitter writes it is an error, not a silent 8787", async () => {
-  const { applyPortSubstitution } = await import("../../commands/init.mjs");
-  assert.throws(() => applyPortSubstitution('ports:\n  - "8787:8787"\n', 9000, "cluster.compose.yaml"), /publishes no port as "127\.0\.0\.1:8787:8787"/);
-  assert.equal(applyPortSubstitution('  - "127.0.0.1:8787:8787"\n', 9000, "cluster.compose.yaml"), '  - "127.0.0.1:9000:8787"\n');
-  assert.equal(applyPortSubstitution("anything", 8787, "cluster.compose.yaml"), "anything", "the default port changes nothing");
+// ── --port, declared (withHostPort) ──────────────────────────────────────
+
+/** A cluster.toml with one bundle, placed in compose, that publishes port 8080, and what else `rest` adds. */
+const declaring = (rest = "") => `[metadata]
+name = "demo"
+version = "0.1.0"
+
+[[bundles]]
+name = "web"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "example.com/web:1"
+
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+
+[[bundles.ports]]
+name = "http"
+port = 8080
+appProtocol = "art.http"
+expose = "edge"
+${rest}`;
+
+test("--port moves the published port by declaring it in the bundle's compose placement row", async () => {
+  const moved = await withHostPort(declaring(), 9000, "demo");
+  const cluster = await parseTomlToCluster(moved);
+  const web = cluster.bundles.find((b) => b.name === "web");
+  assert.deepEqual(web.placements.map((p) => [p.env, p.kind, p.ports.map((x) => [x.name, x.hostPort])]), [["compose", "compose", [["http", 9000]]]]);
+  assert.deepEqual(await published(moved), [{ bundle: "web", name: "http", listen: 8080, hostPort: 9000, appProtocol: "art.http" }]);
+  // Moving it again replaces the row's hostPort; moving it back to the port's
+  // own number leaves the row nothing to say about the port.
+  assert.equal((await published(await withHostPort(moved, 9100, "demo")))[0].hostPort, 9100);
+  const back = await withHostPort(moved, 8080, "demo");
+  assert.deepEqual((await parseTomlToCluster(back)).bundles[0].placements[0].ports, []);
+  assert.equal((await published(back))[0].hostPort, 8080);
+});
+
+test("--port on the port's own number changes nothing", async () => {
+  assert.equal(await withHostPort(declaring(), 8080, "demo"), declaring());
+});
+
+
+test("--port refuses to guess which port it moves", async () => {
+  await assert.rejects(
+    withHostPort(declaring().replace('expose = "edge"', 'expose = "cluster"'), 9000, "demo"),
+    /^UsageError: --port 9000: recipe demo publishes no port on the host \(no port of a bundle it runs in compose is expose = "edge"\), so there is nothing to publish on 9000$/,
+  );
+  await assert.rejects(
+    withHostPort(declaring('\n[[bundles.ports]]\nname = "admin"\nport = 8081\nappProtocol = "art.http"\nexpose = "edge"\n'), 9000, "demo"),
+    /--port 9000: recipe demo publishes 2 ports on the host \(web\.http, web\.admin\), and --port moves one\. Name each one's hostPort in its compose placement row in cluster\.toml$/,
+  );
+});
+
+test("--port writes no placement row: a bundle with none runs in every environment, and only the recipe can narrow it", async () => {
+  const unplaced = declaring().replace('[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n\n', "");
+  assert.deepEqual((await published(unplaced)).map((p) => p.bundle), ["web"], "the bundle is published, by its implicit compose placement");
+  await assert.rejects(
+    withHostPort(unplaced, 9000, "demo"),
+    /--port 9000: "web" publishes port "http" on the host, and its hostPort is declared in its placement row for env "compose", which recipe demo does not write\. A bundle with no rows runs in every environment, and a row would narrow it to the ones its rows name, which only the recipe can say\. Declare the row in the recipe's cluster\.toml$/,
+  );
 });

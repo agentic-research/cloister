@@ -21,6 +21,10 @@ state = "cloister-do"
 connection = "mache-bundle"
 name = "MACHE_MCP"
 
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "edge"

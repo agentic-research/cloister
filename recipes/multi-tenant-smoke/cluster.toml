@@ -25,6 +25,10 @@ name = "T_ALICE"
 connection = "t-bob"
 name = "T_BOB"
 
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "edge"

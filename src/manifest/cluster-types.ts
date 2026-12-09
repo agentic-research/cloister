@@ -474,8 +474,9 @@ export interface PlacementSpec {
    */
   manifest: string;
   /**
-   * Ports dialled on a different number in this placement than the workload
-   * listens on (a Knative Service is dialled on 80). Forwarded kinds only.
+   * Ports that are different in this placement: dialled on another number
+   * (a Knative Service is dialled on 80) or reached differently, on a
+   * forwarded kind; published on another host port, on compose or microvm.
    */
   ports: readonly PlacementPort[];
   /**
@@ -525,13 +526,24 @@ export interface PlacementSecret {
   secretKey: string;
 }
 
-/** The number one of the bundle's ports is dialled on in one placement. */
+/**
+ * What is different about one of the bundle's ports in one placement: the
+ * number it is dialled on, whether it can be reached from outside, or the host
+ * port it is published on.
+ */
 export interface PlacementPort {
   name: string;
-  /** The number dialled in this placement; 0 means the bundle port's own. */
+  /** The number dialled in this placement; 0 means the bundle port's own. Forwarded kinds only. */
   port: number;
-  /** "cluster" or "edge" for this placement only; "" means as the port says. */
+  /** "cluster" or "edge" for this placement only; "" means as the port says. Forwarded kinds only. */
   expose: string;
+  /**
+   * The host port an edge port is published on at 127.0.0.1, in a compose or
+   * microvm placement; 0 means the port's own number. The workload and its
+   * peers in the placement keep the port's number (ADR-0069 §2, amendment
+   * 2026-12-09).
+   */
+  hostPort: number;
 }
 
 /** cloister/confinement/v1 §1 ConfinementManifest — see manifest/cluster.capnp. */

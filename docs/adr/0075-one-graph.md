@@ -208,7 +208,9 @@ ports are published at all is ADR-0069's `expose`: only one declared `edge`
 (ADR-0069 §2, amendment of the same date).
 `init --port` rewrites the host half of that entry, builds the text it looks
 for from the emitter's own function, and now fails if it finds none; it used
-to replace nothing and report success.
+to replace nothing and report success. (Superseded 2026-12-09: `init --port`
+declares the host port in the scaffold's `cluster.toml`, and the compose file
+is rendered from it. ADR-0069 §2, amendment of that date.)
 
 **What a wire's strength then is.** For a wire carried over HTTP:
 

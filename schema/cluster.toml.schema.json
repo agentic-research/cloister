@@ -694,7 +694,7 @@
           "items": {
             "$ref": "#/$defs/PlacementPort"
           },
-          "description": "Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only."
+          "description": "Ports that are different in this placement: dialled on another number or reached differently (forwarded kinds), or published on another host port (compose and microvm)."
         },
         "name": {
           "type": "string",
@@ -792,7 +792,7 @@
     },
     "PlacementPort": {
       "type": "object",
-      "description": "What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or both.",
+      "description": "What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or the host port it is published on.",
       "additionalProperties": false,
       "properties": {
         "name": {
@@ -802,11 +802,16 @@
         "port": {
           "type": "integer",
           "minimum": 0,
-          "description": "The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number."
+          "description": "The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number. Forwarded kinds only."
         },
         "expose": {
           "type": "string",
-          "description": "'cluster' or 'edge' for this placement only. Empty means as the bundle's port says."
+          "description": "'cluster' or 'edge' for this placement only. Empty means as the bundle's port says. Forwarded kinds only."
+        },
+        "hostPort": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "The host port an edge port is published on, at 127.0.0.1, in a compose or microvm placement. The workload still listens on the bundle port's own number. 0 means the same number."
         }
       }
     },

@@ -14,7 +14,10 @@ import { join } from "node:path";
 import { EDGE_HOST, describeEdge, edgePorts, isEdge, openEdgeListeners } from "../../lib/cluster/edge-relay.mjs";
 import { freePort } from "./free-ports.mjs";
 
-const cluster = (ports) => ({ bundles: [{ name: "dolt", ports }, { name: "orders", ports: [] }] });
+// A bundle as the parser returns it: placed microvm in every environment, or
+// as its placement rows say.
+const guest = (name, ports, placements = []) => ({ name, kind: { external: { executionMode: "microvm" } }, ports, placements });
+const cluster = (ports) => ({ bundles: [guest("dolt", ports), guest("orders", [])] });
 const port = (name, number, expose) => ({ name, port: number, appProtocol: "art.mysql", expose });
 
 test("only expose = \"edge\" is published on the host: cluster and none are not", () => {
@@ -24,19 +27,39 @@ test("only expose = \"edge\" is published on the host: cluster and none are not"
     cluster([port("mysql", 3306, "edge"), port("admin", 3307, "cluster"), port("metrics", 9090, "none"), port("x", 9091, "")]),
     ["dolt", "orders"],
     "/c",
+    "dev",
   );
   assert.deepEqual(edges, [{ bundle: "dolt", name: "mysql", port: 3306, appProtocol: "art.mysql", socketPath: "/c/dolt.mysql.sock" }]);
   assert.equal(describeEdge(edges[0]), "edge: 127.0.0.1:3306 → dolt.mysql (art.mysql)");
   // A bundle `up` does not start publishes nothing.
-  assert.deepEqual(edgePorts(cluster([port("mysql", 3306, "edge")]), ["orders"], "/c"), []);
+  assert.deepEqual(edgePorts(cluster([port("mysql", 3306, "edge")]), ["orders"], "/c", "dev"), []);
 });
 
-test("two bundles publishing one host port are refused by name", () => {
+test("an edge port is published at the hostPort its placement row names, and relayed to its own socket (ADR-0069 §2)", () => {
+  const c = { bundles: [guest("dolt", [port("mysql", 3306, "edge")], [
+    { env: "dev", kind: "microvm", ports: [{ name: "mysql", hostPort: 13306 }] },
+    { env: "prod", kind: "kubernetes", manifest: "dolt.yaml" },
+  ])] };
+  const edges = edgePorts(c, ["dolt"], "/c", "dev");
+  assert.deepEqual(edges, [{ bundle: "dolt", name: "mysql", port: 13306, appProtocol: "art.mysql", socketPath: "/c/dolt.mysql.sock" }]);
+  assert.equal(describeEdge(edges[0]), "edge: 127.0.0.1:13306 → dolt.mysql (art.mysql)");
+  // Where the bundle is not placed on this host, nothing is published.
+  assert.deepEqual(edgePorts(c, ["dolt"], "/c", "prod"), []);
+  assert.deepEqual(edgePorts(c, ["dolt"], "/c", "elsewhere"), []);
+});
+
+test("two bundle ports on one host port are refused by name", () => {
   const c = { bundles: [
-    { name: "a", ports: [port("p", 7000, "edge")] },
-    { name: "b", ports: [port("q", 7000, "edge")] },
+    guest("a", [port("p", 7000, "edge")]),
+    guest("b", [port("q", 7000, "edge")]),
   ] };
-  assert.throws(() => edgePorts(c, ["a", "b"], "/c"), /host port 127\.0\.0\.1:7000 is wanted by both a\.p and b\.q \(expose = "edge"\)/);
+  assert.throws(() => edgePorts(c, ["a", "b"], "/c", "dev"), /env "dev": host port 127\.0\.0\.1:7000 is wanted by both a\.p and b\.q \(expose = "edge"\)/);
+  // A hostPort that moves one port onto another's number is refused the same way.
+  const moved = { bundles: [
+    guest("a", [port("p", 7000, "edge")]),
+    guest("b", [port("q", 7001, "edge")], [{ env: "dev", kind: "microvm", ports: [{ name: "q", hostPort: 7000 }] }]),
+  ] };
+  assert.throws(() => edgePorts(moved, ["a", "b"], "/c", "dev"), /host port 127\.0\.0\.1:7000 is wanted by both a\.p and b\.q/);
 });
 
 test("a busy host port is refused by name, and nothing stays bound", async (t) => {

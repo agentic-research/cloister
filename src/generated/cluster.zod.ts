@@ -389,7 +389,7 @@ export const PlacementSpecSchema: z.ZodType<PlacementSpec> = z.lazy(() =>
     kind: z.string().default(""),
     /** Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'. */
     manifest: z.string().default(""),
-    /** Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only. */
+    /** Ports that are different in this placement: dialled on another number or reached differently (forwarded kinds), or published on another host port (compose and microvm). */
     ports: z.array(PlacementPortSchema).readonly().default([]),
     /** What this bundle is called in this environment's plan or manifest, when that is not the bundle's name. 'inspect --env' matches by it. Forwarded kinds only. */
     name: z.string().default(""),
@@ -465,21 +465,24 @@ export interface FsAllowEntry {
   mode: string;
 }
 
-/** What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or both. */
+/** What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or the host port it is published on. */
 export const PlacementPortSchema: z.ZodType<PlacementPort> = z.lazy(() =>
   z.object({
     /** The name of one of the bundle's ports. */
     name: z.string().default(""),
-    /** The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number. */
+    /** The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number. Forwarded kinds only. */
     port: z.number().int().nonnegative().default(0),
-    /** 'cluster' or 'edge' for this placement only. Empty means as the bundle's port says. */
+    /** 'cluster' or 'edge' for this placement only. Empty means as the bundle's port says. Forwarded kinds only. */
     expose: z.string().default(""),
+    /** The host port an edge port is published on, at 127.0.0.1, in a compose or microvm placement. The workload still listens on the bundle port's own number. 0 means the same number. */
+    hostPort: z.number().int().nonnegative().default(0),
   }).strict());
 
 export interface PlacementPort {
   name: string;
   port: number;
   expose: string;
+  hostPort: number;
 }
 
 /** What one secret the bundle reads is called in one placement, and the key or version read there. */
