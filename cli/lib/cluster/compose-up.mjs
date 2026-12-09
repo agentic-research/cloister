@@ -43,9 +43,9 @@ import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
+import { ComposeMap, composeText, quoted, readCompose } from "./compose-file.mjs";
 import { generatedCompose, lockPins } from "./emit-compose.mjs";
 import { stateName } from "./state.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
@@ -122,12 +122,12 @@ export function inspectImage(exec, engine, ref) {
 
 /**
  * The services cluster.compose.yaml starts, with each one's image, and its
- * project name.
+ * project name, as compose reads them (`readCompose`).
  *
  * @returns {{project: string|null, services: Array<{service: string, image: string}>}}
  */
 export function composeServices(text) {
-  const doc = parseYaml(text) ?? {};
+  const doc = readCompose(text) ?? {};
   const services = Object.entries(doc.services ?? {})
     .filter(([, spec]) => typeof spec?.image === "string" && spec.image.trim() !== "")
     .map(([service, spec]) => ({ service, image: spec.image.trim() }))
@@ -244,15 +244,16 @@ export function previousRecords({ exec, engine, project }) {
 
 /** The override that names each image by its content address and records it. */
 export function runOverride(resolved) {
-  const services = Object.fromEntries(resolved.map((r) => [r.service, {
-    image: r.run,
-    labels: [`${IMAGE_LABELS.image}=${r.image}`, `${IMAGE_LABELS.digest}=${r.digest}`, `${IMAGE_LABELS.by}=${r.by}`],
-  }]));
-  return [
-    "# Written by `cloister cluster up` for one run, and removed when it ends (ADR-0083 §4).",
-    "# Each image is named by the content address that runs, and recorded on its container.",
-    stringifyYaml({ services }),
-  ].join("\n");
+  const services = new ComposeMap();
+  for (const r of resolved) {
+    services.set(r.service, new ComposeMap()
+      .set("image", r.run)
+      .set("labels", [`${IMAGE_LABELS.image}=${r.image}`, `${IMAGE_LABELS.digest}=${r.digest}`, `${IMAGE_LABELS.by}=${r.by}`].map(quoted)));
+  }
+  return composeText([
+    "Written by `cloister cluster up` for one run, and removed when it ends (ADR-0083 §4).",
+    "Each image is named by the content address that runs, and recorded on its container.",
+  ], new ComposeMap().set("services", services));
 }
 
 const short = (digest) => digest.slice(0, "sha256:".length + 12);

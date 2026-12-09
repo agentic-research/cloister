@@ -28,6 +28,10 @@
 //   - a target reached over HTTP answers its declared callers, and no one
 //     else has a route: by its name, at its addresses, or through the host
 //     at the published port (ADR-0075 §6)
+//   - each container is given the command, entrypoint, environment and
+//     labels the file says, as compose reads it (compose-file.mjs), with the
+//     fixture's `$` values among them: compose interpolates every value, and
+//     the emitter escapes what it would read as a variable
 //
 // The refusals are what matter. Without them this would pass on a compose
 // file that mounts everything everywhere, and `capability` would be a word.
@@ -43,6 +47,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { emitCompose } from "../cli/lib/cluster/emit-compose.mjs";
+import { readCompose } from "../cli/lib/cluster/compose-file.mjs";
 import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { composeView } from "../cli/lib/cluster/compose-placement.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, networkPlan } from "../cli/lib/cluster/http-networks.mjs";
@@ -132,6 +137,35 @@ try {
     if (running.includes(s.name) || services.includes(s.name)) fail(`"${s.name}" is a service, and ${s.reason}`);
     else say(`ok    not run            ${s.name}: ${s.reason}`);
   }
+
+  // Each container is given what the file says, read as compose reads it,
+  // run in this environment: the engine's record of the container is the
+  // evidence. Without a `$` among the values, compose's interpolation would
+  // not have been tried, so the fixture declares some and the run counts them.
+  const meant = readCompose(readFileSync(file, "utf8"), { env: process.env }).services;
+  let dollars = 0;
+  for (const service of running) {
+    const spec = meant[service];
+    const [{ Config: given }] = JSON.parse(execFileSync("docker", ["container", "inspect", spec.container_name], { encoding: "utf8" }));
+    const problems = [];
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (spec.command && !same(given.Cmd, spec.command)) problems.push(`its command is ${JSON.stringify(given.Cmd)}, not ${JSON.stringify(spec.command)}`);
+    if (spec.entrypoint && !same(given.Entrypoint, spec.entrypoint)) problems.push(`its entrypoint is ${JSON.stringify(given.Entrypoint)}, not ${JSON.stringify(spec.entrypoint)}`);
+    for (const pair of spec.environment ?? []) {
+      if (!(given.Env ?? []).includes(pair)) problems.push(`its environment has no ${JSON.stringify(pair)}`);
+    }
+    for (const label of spec.labels ?? []) {
+      const key = label.slice(0, label.indexOf("="));
+      const value = label.slice(key.length + 1);
+      if (given.Labels?.[key] !== value) problems.push(`its label ${key} is ${JSON.stringify(given.Labels?.[key])}, not ${JSON.stringify(value)}`);
+    }
+    const values = [...(spec.command ?? []), ...(spec.entrypoint ?? []), ...(spec.environment ?? []), ...(spec.labels ?? [])];
+    dollars += values.filter((v) => v.includes("$")).length;
+    if (problems.length > 0) fail(`"${service}" is not given what the file says: ${problems.join("; ")}`);
+    else say(`ok    given as written   ${service}: ${values.length} values`);
+  }
+  if (dollars === 0) fail("no value the file gives a container has a $ in it, so compose's interpolation was not tried");
+  else say(`ok    as written         ${dollars} values with a $ in them, given as the file says`);
 
   // From here on, the cluster is the one compose runs.
   const cluster = view.cluster;
