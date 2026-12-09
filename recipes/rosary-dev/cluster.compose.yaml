@@ -41,7 +41,7 @@ services:
     volumes:
       - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data
-      - ./gateway:/etc/cloister:ro
+      - "./gateway:/etc/cloister:ro"
 
   notme-identity:
     image: notme:0.1.0

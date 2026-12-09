@@ -146,6 +146,11 @@ export const LAYERS = Object.freeze({
   "cli/lib/canonical-path.mjs": "core/support",
   "cli/lib/atomic-write.mjs": "core/support",
   "cli/lib/started-as-script.mjs": "core/support",
+  // YAML text that every reader reads as written. Two drivers write YAML for
+  // readers of different YAML versions (compose's, and kubectl's and kind's),
+  // and a driver imports only core and itself, so the one writer is here. It
+  // carries no policy: what a value is, each driver decides (ADR-0074 §4).
+  "cli/lib/yaml-text.mjs": "core/support",
 
   // ── drivers: one per placement ─────────────────────────────────────────
   // workerd: V8 isolates and service bindings (ADR-0013). The gateway's own
@@ -190,6 +195,10 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/emit-workload.mjs": "driver/kubernetes",
   "cli/lib/cluster/k8s-run.mjs": "driver/kubernetes",
   "cli/lib/cluster/manifest-addresses.mjs": "driver/kubernetes",
+  // What kubelet starts a container with: its expansion of `$(NAME)` in a
+  // command, its args and env values, and the escape that writes a value as
+  // declared.
+  "cli/lib/cluster/kubelet-values.mjs": "driver/kubernetes",
 
   // ── features ───────────────────────────────────────────────────────────
   "src/routes/mcp.ts": "feature/mcp-gateway",

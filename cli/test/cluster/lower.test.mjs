@@ -21,9 +21,13 @@ import { connectionKey, secretIn, toLabel } from "../../lib/cluster/connections.
 import { ADDRESS_FAIL_ON } from "../../lib/cluster/emit-k8s.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { KIND_SMOKE_NODE_PORT, asTheKindSmokeEdits } from "../../../dev/lowered-kind-edits.mjs";
+import { declaredProcess, processFindings } from "../../../dev/process-values.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { CPU_PERIOD_US, cpuQuotaUs, limitValue } from "../../lib/cluster/limits.mjs";
 import { DraftChoiceError, draftCluster } from "../../lib/facts/draft.mjs";
+import { kubeletExpand } from "../../lib/cluster/kubelet-values.mjs";
+import { YAML_VERSIONS, readYamlDocuments } from "../../lib/yaml-text.mjs";
+import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport } from "../../lib/facts/report.mjs";
 
@@ -122,6 +126,10 @@ port = "http"
 
 const objectsOf = (yaml) => parseAllDocuments(yaml).map((d) => d.toJS());
 const containerOf = (yaml) => objectsOf(yaml).find((o) => o.spec?.template).spec.template.spec.containers[0];
+// A container's command and args as kubelet starts it. A reference it would
+// expand reads as "<NAME from the environment>", so an item matches only when
+// nothing in it is expanded.
+const startedWith = (c) => [c.command, c.args].map((items) => items?.map((v) => kubeletExpand(v, (name) => `<${name} from the environment>`)));
 
 function inDir(toml, run) {
   const dir = mkdtempSync(join(tmpdir(), "cluster-lower-"));
@@ -359,6 +367,42 @@ const KNATIVE = HAND
   .replace(/\[\[bundles\]\]\nname = "nightly"[\s\S]*?manifest = "jobs\/nightly.yaml"\n/, "")
   .replace(/\[\[connections\]\]\nfrom = "nightly"[\s\S]*$/, "");
 
+// What a declaration may hold that kubelet would expand, or a YAML reader
+// would read as something else, less a NUL, which no process can be given.
+const AS_DECLARED = AWKWARD.filter((v) => !v.includes("\u0000"));
+/** `text` as a TOML basic string, each character outside printable ASCII written as its escape. */
+const tomlString = (text) => JSON.stringify(text).replace(/[^\x20-\x7e]/gu, (c) => {
+  const point = c.codePointAt(0);
+  return point > 0xffff ? `\\U${point.toString(16).padStart(8, "0")}` : `\\u${point.toString(16).padStart(4, "0")}`;
+});
+
+test("every value reaches the container as declared: kubelet expands none of it, and every YAML reader reads it as written", async () => {
+  // A replacer function, since replace reads `$$` in replacement text as one `$`.
+  const declared = (toml) => toml
+    .replace('args = ["serve"]', () => `args = [${AS_DECLARED.map(tomlString).join(", ")}]`)
+    .replace('value = "debug"', () => `value = ${tomlString(AS_DECLARED.join("|"))}`)
+    .replace('path = "/v1"', () => 'path = "/v1/$HOME/$(ID)"');
+  // A reference kubelet would expand reads as "<NAME from the environment>",
+  // so a value matches only when nothing in it is expanded.
+  const started = (v) => kubeletExpand(v, (name) => `<${name} from the environment>`);
+  const lowered = [["kubernetes", HAND, "http://payments.payments.svc.cluster.local:8080"], ["knative", KNATIVE, "http://payments.payments.svc.cluster.local"]];
+  for (const [placement, toml, address] of lowered) {
+    await inDir(declared(toml), async (dir) => {
+      await lowerDir({ root: dir, env: "local" });
+      const text = readFileSync(join(dir, "orders.yaml"), "utf8");
+      for (const version of YAML_VERSIONS) {
+        const container = readYamlDocuments(text, { version }).find((o) => o.spec?.template).spec.template.spec.containers[0];
+        assert.deepEqual(container.command.map(started), ["/bin/orders"], `${placement}, YAML ${version}`);
+        assert.deepEqual(container.args.map(started), AS_DECLARED, `${placement}, YAML ${version}`);
+        assert.deepEqual(container.env.filter((e) => "value" in e).map((e) => [e.name, started(e.value)]), [
+          ["PAYMENTS_URL", `${address}/v1/$HOME/$(ID)`],
+          ["LOG_LEVEL", AS_DECLARED.join("|")],
+        ], `${placement}, YAML ${version}`);
+      }
+    });
+  }
+});
+
 test("the same bundle lowers to a Knative Service: dialled on 80, listening on its own port", async () => {
   await inDir(KNATIVE, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
@@ -478,7 +522,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     const before = Object.fromEntries(operators.map((name) => [name, readFileSync(join(dir, name), "utf8")]));
     const { written } = await lowerDir({ root: dir, env: "local" });
     // vm is a microvm bundle: nothing is lowered for it here.
-    assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "reader.yaml", "stranger.yaml", "published.yaml"]);
+    assert.deepEqual(written, ["server.yaml", "caller.yaml", "probe.yaml", "reader.yaml", "stranger.yaml", "published.yaml", "values.yaml"]);
     for (const name of operators) assert.equal(readFileSync(join(dir, name), "utf8"), before[name], `cluster lower changed ${name}`);
     // Lowering writes a ClusterIP Service for published, and its header says
     // the node port is the operator's to give it. Until it is given one,
@@ -514,7 +558,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     ]);
     // Nothing is written for that Service: no directory, no policy and no copy
     // of the operator's file. The smoke applies the file itself.
-    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "kind.conf", "probe", "published", "reader", "server", "stranger"]);
+    assert.deepEqual(readdirSync(join(dir, "k8s")).sort(), ["apply.sh", "caller", "kind.conf", "probe", "published", "reader", "server", "stranger", "values"]);
     assert.ok(smokeScript().includes('k apply -f "$WORK/ledger.yaml"'), "dev/lowered-kind.sh does not apply the Service cloister does not place");
     // The smoke's claims, as policy: caller, probe and reader are admitted, and stranger is not.
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
@@ -568,8 +612,73 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // does stranger, which declares nothing, because the edge is "none".
     assert.ok(smokeScript().includes('must_connect "caller → ledger" caller deployment/caller "$ledger_hostport"'), "dev/lowered-kind.sh does not try caller → ledger");
     assert.ok(smokeScript().includes('connects stranger deployment/stranger "$ledger_hostport"'), "dev/lowered-kind.sh does not try stranger → ledger");
+    // values' process is read back, and held to what cluster.toml declares:
+    // every string the fixture holds that a command line can, and references
+    // to names its environment holds.
+    const values = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values");
+    assert.deepEqual(values.argv.slice(4), [...AS_DECLARED, ...KIND_REFERENCES]);
+    assert.ok(smokeScript().includes(SMOKE_READBACK_LINE), `dev/lowered-kind.sh does not read values' process back: ${SMOKE_READBACK_LINE}`);
     // And the script names the same bundles this file declares.
-    for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
+    for (const bundle of ["server", "caller", "stranger", "probe", "reader", "published", "vm", "values"]) assert.ok(smokeScript().includes(bundle), `dev/lowered-kind.sh does not mention "${bundle}"`);
+  });
+});
+
+// What kubelet gives every container besides what its bundle declares: the
+// variables of the Services it can see, the API server's among them.
+const SERVICE_VARIABLES = Object.freeze({ KUBERNETES_SERVICE_HOST: "10.96.0.1", KUBERNETES_SERVICE_PORT: "443" });
+// The kind smoke's values refers to names its environment holds: FIRST, which
+// it declares, and a Service variable. kubelet would expand each if lowering
+// wrote it as it is.
+const KIND_REFERENCES = Object.freeze(["$(FIRST)", "$$(FIRST)", "$$$(FIRST)", "$(KUBERNETES_SERVICE_HOST)"]);
+const SMOKE_READBACK_LINE = 'node "$ROOT/dev/process-values.mjs" "$WORK/cluster.toml" values "$WORK/values.cmdline" "$WORK/values.environ"';
+
+/** What /proc gives for a command line or an environment: each entry followed by a NUL. */
+const procBytes = (entries) => Buffer.from(entries.map((entry) => `${entry}\0`).join(""), "utf8");
+
+/**
+ * A container's process as kubelet starts it: each env value expanded from
+ * the names defined before it and the Service variables, then the command and
+ * args from the whole environment (`kubeletExpand`).
+ */
+function asKubeletStarts(container) {
+  const environment = new Map(Object.entries(SERVICE_VARIABLES));
+  const declared = [];
+  for (const { name, value } of container.env ?? []) {
+    environment.set(name, kubeletExpand(value, (ref) => environment.get(ref)));
+    declared.push(name);
+  }
+  const given = Object.keys(SERVICE_VARIABLES).filter((name) => !declared.includes(name));
+  const argv = [...container.command, ...(container.args ?? [])].map((v) => kubeletExpand(v, (ref) => environment.get(ref)));
+  return { cmdline: procBytes(argv), environ: procBytes([...declared, ...given].map((name) => `${name}=${environment.get(name)}`)) };
+}
+
+// The kind smoke reads values' process back on a cluster, in its own CI job.
+// Here the same check runs on what kubelet would start from the copy apply.sh
+// applies, read as YAML 1.1 and as YAML 1.2.
+test("the kind smoke's values reach its process as declared, with kubelet's expansion modelled", async () => {
+  await inCopyOf(KIND_SMOKE, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    asTheKindSmokeEdits(dir);
+    await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
+    const declared = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values");
+    const text = readFileSync(join(dir, "k8s/values/10-values.yaml"), "utf8");
+    assert.equal(text, readFileSync(join(dir, "values.yaml"), "utf8"));
+    const containerIn = (source, version) => readYamlDocuments(source, { version }).find((o) => o.kind === "Deployment").spec.template.spec.containers[0];
+    for (const version of YAML_VERSIONS) {
+      const { cmdline, environ } = asKubeletStarts(containerIn(text, version));
+      assert.deepEqual(processFindings(declared, cmdline, environ), [], `YAML ${version}`);
+    }
+    // Written as cluster.toml states them, with no `$` doubled, kubelet
+    // expands the references and reads each `$$` as one `$`, and the check
+    // names each value it changed.
+    const asStated = text.replaceAll("$$", () => "$");
+    const { cmdline, environ } = asKubeletStarts(containerIn(asStated, "1.1"));
+    const findings = processFindings(declared, cmdline, environ);
+    for (const [value, held] of [["$(FIRST)", "first"], ["$(KUBERNETES_SERVICE_HOST)", "10.96.0.1"], ["$$", "$"], ["$$(id)", "$(id)"]]) {
+      const line = `argv[${declared.argv.indexOf(value)}]: cluster.toml declares "${value}", and the process holds "${held}"`;
+      assert.ok(findings.includes(line), `${line}\n${findings.join("\n")}`);
+    }
+    assert.ok(findings.some((f) => f.startsWith('env AS_WRITTEN: cluster.toml declares "$(FIRST) $$(FIRST) $$$(FIRST) $(KUBERNETES_SERVICE_HOST)')), findings.join("\n"));
   });
 });
 
@@ -680,7 +789,7 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) assert.ok(!readFileSync(join(dir, file), "utf8").includes("-prod"), file);
     // batch's Job runs main, and only main: the sidecar is not in it.
     const batch = objectsOf(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
-    assert.deepEqual(batch.spec.template.spec.containers.map((c) => [c.command, c.args]), [MAIN_RUN]);
+    assert.deepEqual(batch.spec.template.spec.containers.map(startedWith), [MAIN_RUN]);
     // The server is given the limits the plan gives server-prod, as written,
     // and no other workload is given any.
     for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) {

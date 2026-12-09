@@ -22,6 +22,9 @@
 #                           cluster DNS name (ADR-0069 §1, amendment of 2026-12-08)
 #   stranger ──▶ ledger     NOT declared, and admitted: cloister writes no policy
 #                           in its namespace, so the edge is "none"
+#
+# values declares no connection: its arguments and variables are read back
+# from its process, and must be what this file declares.
 
 [metadata]
 name = "lowered-kind"
@@ -181,6 +184,57 @@ executionMode = "microvm"
 [[bundles.placements]]
 env = "local"
 kind = "microvm"
+
+# Declares no connection. Its shell does nothing, and stays process 1, so what
+# kubelet started it with is read back from /proc: each argument after
+# "values" (its $0) and each variable, compared with what is declared here
+# (dev/process-values.mjs). The arguments are every string of
+# cli/test/fixtures/awkward-strings.mjs that a command line can hold, all but
+# the one with a NUL, and then references to names its environment holds,
+# which kubelet would expand if lowering wrote them as they are.
+[[bundles]]
+name = "values"
+kind = "external"
+tier = "cluster"
+
+[bundles.external]
+image = "registry.k8s.io/e2e-test-images/agnhost:2.53"
+entryPoint = "/bin/sh"
+args = [
+  "-c", "trap 'exit 0' TERM; while :; do sleep 1; done", "values",
+  # Compose interpolates `$`, and kubelet expands `$(NAME)`.
+  "$HOME", "${HOME}", "${HOME:-x}", "${HOME:?gone}", "$$", "$$HOME", "$",
+  "a$", "$(id)", "$$(id)", "$$$(id)", "$(", "${", "$}",
+  # YAML 1.1 and YAML 1.2 read these as numbers, times, booleans or null.
+  "0755", "0o17", "0x1F", "0b101", "1_000", "1e3", "123", "-1", ".inf",
+  ".NaN", "2001-12-14", "1:20", "on", "off", "yes", "no", "y", "true",
+  "False", "null", "Null", "~", "",
+  # Indicators and structure.
+  "x: y", "a #b", "#a", "- a", "-lead", "@x", "`x", "%x", "!x", "&x", "*x",
+  "|", ">", "?x", "? x", "[a]", "{a: b}", "'a'", "\"a\"", " lead", "trail ",
+  "two\nlines", "tab\there", "bell\u0007", "back\\slash", "uni — code ☃",
+  "\u2028sep", "cr\rhere", "crlf\r\nhere",
+  # Go's readers read these differently from both YAML versions.
+  "0X1F", "0x_1F", "1e_3", "-_1", "+_1", "0o1_7", "<<", "a\u0085b",
+  "a \u2028 b", "\u2029", "x\u007F", "x\u0080", "\uFEFF", "x\uFFFE", "x😀",
+  # Names its environment holds: FIRST, below, and a Service variable kubelet
+  # gives every container.
+  "$(FIRST)", "$$(FIRST)", "$$$(FIRST)", "$(KUBERNETES_SERVICE_HOST)",
+]
+
+# kubelet expands an env value from the names defined before it.
+[[bundles.external.env]]
+name = "FIRST"
+value = "first"
+
+[[bundles.external.env]]
+name = "AS_WRITTEN"
+value = "$(FIRST) $$(FIRST) $$$(FIRST) $(KUBERNETES_SERVICE_HOST) $HOME 0X1F -_1 no ~ x: y a #b \"q\" two\nlines"
+
+[[bundles.placements]]
+env = "local"
+kind = "kubernetes"
+manifest = "values.yaml"
 
 [[connections]]
 from = "caller"

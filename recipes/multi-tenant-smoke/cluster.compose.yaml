@@ -37,7 +37,7 @@ services:
       - uds-run-cloister-uds-alice:/run/cloister-uds/alice
       - uds-run-cloister-uds-bob:/run/cloister-uds/bob
       - cloister-do:/data
-      - ./gateway:/etc/cloister:ro
+      - "./gateway:/etc/cloister:ro"
 
   alice-tenant:
     image: cloister:0.1.0

@@ -589,6 +589,16 @@ declared connections and writes the NetworkPolicies. An address that did not
 match a declared connection would fail there, by the rule an operator's
 manifest is held to.
 
+**Each value reaches the container as declared** (amendment 2026-12-09).
+kubelet expands `$(NAME)` in a container's command, args and env values from
+the container's environment, and reads `$$` as one `$`. kubectl and kind read
+the file with Go's YAML 1.1 reader, which takes `no` or `0X1F` written plain
+for a boolean or a number. So the lowering doubles every `$`
+(`cli/lib/cluster/kubelet-values.mjs`), and writes the file so that every
+reader reads each string as a string (`cli/lib/yaml-text.mjs`), reading it
+back with a YAML 1.1 and a 1.2 reader before it returns it. `cluster k8s`
+reads an operator's manifest with kubelet's own pass.
+
 **Who may call it is translated, not copied.** In a plan that is an access
 row: a principal with an invoker role. Locally it is a declared connection,
 which `cluster k8s` turns into a NetworkPolicy. A caller that authenticates
@@ -795,8 +805,9 @@ A microVM is still given no secret (above), whatever the secret holds.
   so not written.
 - The Kubernetes lowering is run on a real cluster in CI (`lowered-kind`):
   a declared caller reaches the server, a declared Job completes, a bundle
-  whose address is in a Secret kept in a file of its own reaches it too, and an
-  undeclared pod is refused. The Knative lowering is too (`lowered-knative`), on a
+  whose address is in a Secret kept in a file of its own reaches it too, an
+  undeclared pod is refused, and a process holds every argument and variable
+  its bundle declares, read back from `/proc`. The Knative lowering is too (`lowered-knative`), on a
   cluster with Knative Serving and Kourier: the Service has no outside route,
   a kubernetes pod reaches it over HTTP, its pod reaches a kubernetes
   Service, and an undeclared pod is refused there.

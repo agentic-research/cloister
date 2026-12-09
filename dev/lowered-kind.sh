@@ -40,6 +40,9 @@
 #       - and, as `cluster graph` says ("none"), an undeclared pod reaches it
 #         too: cloister writes no NetworkPolicy in a namespace it places
 #         nothing in
+#       - a process holds every argument and variable its bundle declares,
+#         byte for byte, read back from /proc: kubelet expanded none of them,
+#         and kubectl's YAML reader read each string as a string (ADR-0074 §4)
 #
 #   knative                test/e2e/lowered-knative/cluster.toml
 #       Knative Serving and Kourier are installed first.
@@ -416,6 +419,21 @@ if [ "$SCENARIO" != "knative" ]; then
     done
     [ "$reached" = "1" ] || fail "stranger could not reach ledger, though cluster graph says the edge into a Service cloister does not place is \"none\""
     echo "ok: stranger → ledger, with no declared connection: none, as cluster graph says"
+
+    say "a process holds every value its bundle declares, as declared"
+    # values declares arguments and variables that a reader would take for
+    # something else. kubelet expands `$(NAME)` in a container's command, args
+    # and env values from its environment, and kubectl reads a manifest with
+    # Go's YAML 1.1 reader, which takes `no`, `~` or `0X1F` written plain for
+    # a boolean, a null or a number. Lowering writes each value so that neither
+    # happens (ADR-0074 §4). The shell values runs stays process 1, so what it
+    # was started with is read from /proc, byte for byte, and held to
+    # cluster.toml.
+    k rollout status deployment/values -n values --timeout=180s
+    k exec -n values deployment/values -- cat /proc/1/cmdline > "$WORK/values.cmdline"
+    k exec -n values deployment/values -- cat /proc/1/environ > "$WORK/values.environ"
+    node "$ROOT/dev/process-values.mjs" "$WORK/cluster.toml" values "$WORK/values.cmdline" "$WORK/values.environ" \
+      || fail "values' process does not hold what cluster.toml declares: the lines above name each value"
   fi
 
   if [ "$SCENARIO" = "drafted" ]; then

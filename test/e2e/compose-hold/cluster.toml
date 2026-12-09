@@ -56,9 +56,12 @@
 #                             has a route, and the port is not on the host
 #
 # Values: compose interpolates every value in a compose file, and `idle`
-# declares a description, an argument and a variable with `$` in them. Each
-# container is given exactly what the file says, read as compose reads it
-# (cli/lib/cluster/compose-file.mjs), so idle's are given as declared.
+# declares a description, an argument and a variable with `$` in them. Its
+# other arguments are strings that compose's YAML reader, Go's yaml.v3, would
+# read as a number, a merge key, null or a line break if they were written
+# plain. Each container is given exactly what the file says, read as compose
+# reads it (cli/lib/cluster/compose-file.mjs), so idle's are given as
+# declared.
 
 [metadata]
 name = "compose-hold"
@@ -132,8 +135,13 @@ description = "Does nothing, costs $0, and reads no $HOME"
 
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
-# The last argument is not read. It is here to be given as written.
-args = ["python3", "-c", "import time\ntime.sleep(10**9)\n", "$HOME ${HOME} $$ $(id) ${NOPE:-x}"]
+# The arguments after the script are not read. They are here to be given as
+# written.
+args = [
+  "python3", "-c", "import time\ntime.sleep(10**9)\n", "$HOME ${HOME} $$ $(id) ${NOPE:-x}",
+  "0X1F", "0x_1F", "1e_3", "-_1", "+_1", "0o1_7", "<<", "no", "~", "",
+  "a\u0085b", "a \u2028 b", "x\u007F", "x\u0080", "\uFEFF", "x\uFFFE", "x😀",
+]
 
 [[bundles.external.env]]
 name = "HOLD_AS_WRITTEN"

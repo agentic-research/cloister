@@ -23,7 +23,7 @@
 // to apply it. Under `--out`, a file with one of those names is a manifest
 // for the cluster, and nothing else is.
 
-import { stringify } from "yaml";
+import { yamlStreamText } from "../yaml-text.mjs";
 
 /** The script that applies every directory, at the root of `--out`. */
 export const APPLY_SCRIPT = "apply.sh";
@@ -165,34 +165,33 @@ export function kindConfig(bridged) {
     }),
   };
   const published = ports.length === 0
-    ? ["# None here: no microvm bundle dials a bundle placed in the cluster."]
+    ? ["None here: no microvm bundle dials a bundle placed in the cluster."]
     : [
-      "# Each is one a microvm bundle dials, published on loopback only. Any user or",
-      "# process on this host can reach it there:",
-      "#",
+      "Each is one a microvm bundle dials, published on loopback only. Any user or",
+      "process on this host can reach it there:",
+      "",
       ...ports.flatMap((port) => bridged.filter((edge) => edge.hostPort === port).map((edge) =>
-        `#   ${port}  connection ${commentValue(edge.connection)}: ${commentValue(edge.from)} to ${commentValue(edge.to)} port ${commentValue(edge.port)}`)),
+        `  ${port}  connection ${commentValue(edge.connection)}: ${commentValue(edge.from)} to ${commentValue(edge.to)} port ${commentValue(edge.port)}`)),
     ];
-  return [
-    "# Written by `cloister cluster k8s`. The next run writes it again.",
-    "#",
-    "# A kind cluster that the directories beside this file can be applied to:",
-    "#",
-    `#   kind create cluster --name ${KIND_CLUSTER} --config ${KIND_CONFIG}`,
-    `#   sh ${APPLY_SCRIPT} --context ${kindContext(KIND_CLUSTER)}`,
-    "#",
-    "# It is YAML, and is not named .yaml: nothing that reads manifests from this",
-    "# directory should take it for one.",
-    "#",
-    "# It holds what a kind cluster is given when it is created and cannot be",
-    "# given afterwards: the node ports published on this host.",
+  return yamlStreamText([
+    "Written by `cloister cluster k8s`. The next run writes it again.",
+    "",
+    "A kind cluster that the directories beside this file can be applied to:",
+    "",
+    `  kind create cluster --name ${KIND_CLUSTER} --config ${KIND_CONFIG}`,
+    `  sh ${APPLY_SCRIPT} --context ${kindContext(KIND_CLUSTER)}`,
+    "",
+    "It is YAML, and is not named .yaml: nothing that reads manifests from this",
+    "directory should take it for one.",
+    "",
+    "It holds what a kind cluster is given when it is created and cannot be",
+    "given afterwards: the node ports published on this host.",
     ...published,
-    "#",
-    "# A NetworkPolicy is enforced by the network plugin in kind's node image,",
-    "# from kind 0.24. An older kind, or an older image given with --image,",
-    "# accepts one and enforces nothing.",
-    stringify({ kind: "Cluster", apiVersion: "kind.x-k8s.io/v1alpha4", nodes: [node] }, { lineWidth: 0 }),
-  ].join("\n");
+    "",
+    "A NetworkPolicy is enforced by the network plugin in kind's node image,",
+    "from kind 0.24. An older kind, or an older image given with --image,",
+    "accepts one and enforces nothing.",
+  ], [{ kind: "Cluster", apiVersion: "kind.x-k8s.io/v1alpha4", nodes: [node] }], KIND_CONFIG);
 }
 
 /**

@@ -10,16 +10,7 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
 import { ComposeMap, Interpolation, composeString, composeText, quoted, readCompose } from "../../lib/cluster/compose-file.mjs";
-
-/** Strings a declaration can hold that YAML or compose would otherwise read as something else. */
-const AWKWARD = [
-  "$HOME", "${HOME}", "${HOME:-x}", "${HOME:?gone}", "$$", "$$HOME", "$", "a$", "$(id)", "$$(id)", "${", "$}",
-  "0755", "0o17", "0x1F", "0b101", "1_000", "1e3", "123", "-1", ".inf", ".NaN", "2001-12-14", "1:20",
-  "on", "off", "yes", "no", "y", "true", "False", "null", "Null", "~", "",
-  "x: y", "a #b", "#a", "- a", "-lead", "@x", "`x", "%x", "!x", "&x", "*x", "|", ">", "?x", "? x",
-  "[a]", "{a: b}", "'a'", '"a"', " lead", "trail ", "two\nlines", "tab\there", "nul\u0000", "bell\u0007",
-  "back\\slash", "uni — code ☃", "\u2028sep", "cr\rhere", "crlf\r\nhere",
-];
+import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 
 const ENVS = [{}, { HOME: "/root", X: "1" }, { HOME: "", CLOISTER_WORKSPACE: "/w" }];
 
@@ -51,7 +42,7 @@ test("each $ is written doubled, and no other value compose reads as a variable 
   }
 });
 
-test("a string is plain only when YAML 1.1 and YAML 1.2 both read it as itself", () => {
+test("a string is plain only when every reader reads it as itself", () => {
   // YAML 1.1 reads `n` as false, so even a one-letter name is quoted.
   assert.match(composeText([], new ComposeMap().set("name", "n")), /^name: "n"$/m);
   const text = composeText([], new ComposeMap().set("v", ["0755", "on", "yes", "1_000", "0b101", "0o17", "true", "~", "", "x: y", "a #b", "@x", "two\nlines"]));
@@ -59,8 +50,29 @@ test("a string is plain only when YAML 1.1 and YAML 1.2 both read it as itself",
     text.split("\n").filter((l) => l.startsWith("  - ")),
     ['  - "0755"', '  - "on"', '  - "yes"', '  - "1_000"', '  - "0b101"', '  - "0o17"', '  - "true"', '  - "~"', '  - ""', '  - "x: y"', '  - "a #b"', '  - "@x"', '  - "two\\nlines"'],
   );
-  const plain = composeText([], new ComposeMap().set("v", ["cloister-router", "/run/x/y.sock", "vol:/dir", "./gateway:/etc/cloister:ro", "-lead"]));
-  assert.match(plain, /^ {2}- cloister-router\n {2}- \/run\/x\/y\.sock\n {2}- vol:\/dir\n {2}- \.\/gateway:\/etc\/cloister:ro\n {2}- -lead$/m);
+  // Go's readers read a plain scalar that starts with a digit, a sign or a dot
+  // with Go's number parser, which takes forms neither YAML version names, so
+  // each is quoted, whatever that parser makes of it.
+  const go = composeText([], new ComposeMap().set("v", ["0X1F", "0x_1F", "1e_3", "-_1", "1password", "-lead", "./gateway:/etc/cloister:ro"]));
+  assert.deepEqual(
+    go.split("\n").filter((l) => l.startsWith("  - ")),
+    ['  - "0X1F"', '  - "0x_1F"', '  - "1e_3"', '  - "-_1"', '  - "1password"', '  - "-lead"', '  - "./gateway:/etc/cloister:ro"'],
+  );
+  // Text outside printable ASCII is quoted, and a character a reader would
+  // take otherwise (a line break to YAML 1.1, one Go's readers refuse) is
+  // written as its escape.
+  const escaped = composeText([], new ComposeMap().set("v", ["a\u0085b", "a\u2028b", "x\u007f", "x\u0080", "x\ufeff", "é", "x😀"]));
+  assert.deepEqual(
+    escaped.split("\n").filter((l) => l.startsWith("  - ")),
+    ['  - "a\\u0085b"', '  - "a\\u2028b"', '  - "x\\u007f"', '  - "x\\u0080"', '  - "x\\ufeff"', '  - "é"', '  - "x😀"'],
+  );
+  const plain = composeText([], new ComposeMap().set("v", ["cloister-router", "/run/x/y.sock", "vol:/dir", "app:1", "<<"]));
+  assert.match(plain, /^ {2}- cloister-router\n {2}- \/run\/x\/y\.sock\n {2}- vol:\/dir\n {2}- app:1\n {2}- <<$/m);
+});
+
+test("a string with a lone surrogate is refused: no file can hold it", () => {
+  assert.throws(() => composeText([], new ComposeMap().set("k", "a\ud800")), /lone surrogate/);
+  assert.throws(() => composeText([], new ComposeMap().set("a\udc00", "v")), /lone surrogate/);
 });
 
 test("a quoted value is double-quoted however it reads", () => {
@@ -91,8 +103,13 @@ test("compose's reading refuses every $ form the file never writes", () => {
 test("a note is a comment wherever its text breaks a line, and never a value", () => {
   const svc = new ComposeMap().set("image", "a").note("first\nservices:\n  evil: {}").set("command", ["x"]).note("last\n- y");
   const text = composeText(["Cluster: c v1\nservices:", "", "end"], new ComposeMap().set("services", new ComposeMap().set("a", svc)));
-  assert.match(text, /^# Cluster: c v1\n#services:\n#\n# end\n\nservices:\n {2}a:\n {4}image: a\n {4}# first\n {4}#services:\n {4}# {2}evil: \{\}\n {4}command:\n {6}- x\n {4}# last\n {4}#- y\n$/);
+  assert.match(text, /^# Cluster: c v1\n# services:\n#\n# end\n\nservices:\n {2}a:\n {4}image: a\n {4}# first\n {4}# services:\n {4}# {3}evil: \{\}\n {4}command:\n {6}- x\n {4}# last\n {4}# - y\n$/);
   assert.deepEqual(readCompose(text), { services: { a: { image: "a", command: ["x"] } } });
+  // A YAML 1.1 reader, Go's among them, also breaks a line at NEL, LS and PS,
+  // and refuses a control character, so a note breaks there too and shows the
+  // rest as escapes.
+  const go = composeText(["a\u0085services:", "b\u2028c\u2029d", "bell\u0007"], new ComposeMap().set("k", "v"));
+  assert.equal(go, "# a\n# services:\n# b\n# c\n# d\n# bell\\u0007\n\nk: v\n");
 });
 
 test("spaceBefore puts an empty line before its key", () => {
@@ -115,9 +132,12 @@ test("a key is a string that is not empty, written once", () => {
 });
 
 test("a key is not interpolated, and is quoted where a YAML reader would read another type", () => {
-  const text = composeText([], new ComposeMap().set("on", "a").set("123", "b").set("a$HOME", "c"));
-  assert.match(text, /^"on": a\n"123": b\na\$HOME: c$/m);
-  assert.deepEqual(readCompose(text, { version: "1.1" }), { on: "a", 123: "b", a$HOME: "c" });
+  const text = composeText([], new ComposeMap().set("on", "a").set("123", "b").set("a$HOME", "c").set("0X1F", "d").set("<<", "e"));
+  // `<<` is a merge key to YAML 1.1 and to Go's readers, so as a key it is quoted.
+  assert.match(text, /^"on": a\n"123": b\na\$HOME: c\n"0X1F": d\n"<<": e$/m);
+  for (const version of ["1.1", "1.2"]) {
+    assert.deepEqual(readCompose(text, { version }), { on: "a", 123: "b", a$HOME: "c", "0X1F": "d", "<<": "e" });
+  }
 });
 
 test("readCompose refuses text that is not one YAML document of unique keys", () => {
