@@ -599,6 +599,28 @@ reader reads each string as a string (`cli/lib/yaml-text.mjs`), reading it
 back with a YAML 1.1 and a 1.2 reader before it returns it. `cluster k8s`
 reads an operator's manifest with kubelet's own pass.
 
+`inspect` reads a workload with the same pass where kubelet starts its
+containers (`cli/lib/facts/report.mjs`): on `kubernetes`, and on `knative`,
+whose revisions run as pods. A reference in an env value is expanded from the
+rows before it, and one in the command or args from the whole list. Where
+these inputs do not show what kubelet gives for a reference (a row after it,
+a Secret's value, a ConfigMap or Secret read whole, a variable kubelet sets
+for a Service), the value is `unknown` and is not drafted. Neither is text
+built from a value that may differ by environment, unless it is a workload's
+address. Cloud Run expands no reference: its API reference says "Variable
+references are not supported in Cloud Run" of a container's command, args
+and env values, so its values are read as written. Which pass each forwarded
+kind's values go through is one table (`VALUE_PASS`), and a test holds it to
+every forwarded kind, so a kind added later is decided there.
+
+An address whose port is given through a reference that is not shown
+(`http://ledger.ops.svc:$(LEDGER_PORT)`) names no known port, and never the
+one its scheme implies (`cli/lib/cluster/manifest-addresses.mjs`). `cluster
+k8s` holds it to the declared connection at whatever port that reaches, and
+`inspect` reads it as a dial at no port the text gives. A reference after
+`host:` does not by itself say that the token is a host, since a path list
+has the same shape (`/usr/local/bin:$PATH`).
+
 **Who may call it is translated, not copied.** In a plan that is an access
 row: a principal with an invoker role. Locally it is a declared connection,
 which `cluster k8s` turns into a NetworkPolicy. A caller that authenticates
