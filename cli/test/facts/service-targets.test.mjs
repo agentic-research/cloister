@@ -118,6 +118,30 @@ test("the variable is held to the Service by its whole URL, and what it cannot s
   }
 });
 
+// kubelet expands a reference in an env value from the rows before it
+// (ADR-0074 §4, amendment of 2026-12-09). So an address whose port an earlier
+// row gives is read at that port. One whose port no row these inputs show
+// gives is a dial at no known port, which evidences the connection, and what
+// the variable holds is not known.
+test("a port given through a variable is the one kubelet expands it to, and one these inputs do not show is no known port", async () => {
+  const withPort = (port) => {
+    const doc = plan();
+    if (port !== null) withEnv(doc, "kubernetes_deployment_v1.caller", "LEDGER_PORT", port);
+    return withEnv(doc, "kubernetes_deployment_v1.caller", "LEDGER_URL", "http://ledger.ops.svc:$(LEDGER_PORT)");
+  };
+  for (const port of ["8080", "9090"]) {
+    assert.deepEqual(about(await reportOf(withPort(port))), about(await reportOf(callerWith(`http://ledger.ops.svc:${port}`))), port);
+  }
+  assert.deepEqual(about(await reportOf(withPort(null))), [
+    { kind: "evidenced", connection: { from: "caller", name: "ledger", to: "", env: "prod", service: LEDGER }, dial: { section: "", by: "address", where: "env LEDGER_URL" } },
+    {
+      kind: "unknown",
+      value: VARIABLE,
+      reason: "kubelet expands $(LEDGER_PORT) in it, and no row before it in its env list sets LEDGER_PORT: kubelet takes it from a ConfigMap or a Secret read as a whole, or from a variable it sets for a Service, which these inputs do not read, or else leaves it as written",
+    },
+  ]);
+});
+
 test("a dial to a Service no connection names is not judged: it may be a bundle's by a name these inputs do not join", async () => {
   const report = await reportOf(callerWith("http://ledger.ops.svc.cluster.local:8080"), await declared({ connection: false }));
   assert.deepEqual(report.findings.filter((f) => f.dial || f.connection?.name === "ledger"), report.findings.filter((f) => f.kind === "evidenced" && f.dial));

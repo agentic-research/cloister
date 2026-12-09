@@ -33,6 +33,34 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   without the variable, given it from the shell and from `.env`, and taken
   down without it.
 
+### 2026-12 — inspect reads a Kubernetes or Knative workload as kubelet starts it
+
+- kubelet expands `$(NAME)` in a container's command, args and env values (an
+  env value from the rows before it, the command and args from the whole
+  list) and reads `$$` as one `$`. `inspect` read the text as the plan writes
+  it. So a bundle that declared `--level=$(LOG_LEVEL)`, which every placement
+  gives its process as written, was evidenced against a workload that kubelet
+  starts with `--level=info`, a bundle that declared `--level=info` was
+  contradicted, and the draft wrote the reference. An address an env value
+  built from another variable was not read as that address. `inspect` reads
+  a `kubernetes` or `knative` workload as kubelet starts it now. A reference
+  to what the plan does not show (a row after it, a secret's value, a
+  ConfigMap read whole, a variable kubelet sets for a Service) leaves the
+  value `unknown`, and the draft does not write it, nor a command or
+  arguments kubelet expands that way. Text built from a value that may differ
+  by environment is not drafted unless it is a workload's address. Cloud Run
+  expands no reference, so its values are read as written. Each forwarded
+  placement kind names the pass its values go through (`VALUE_PASS`,
+  `cli/lib/cluster/kubelet-values.mjs`), and a test holds that table to every
+  forwarded kind and to each kind the lowering writes for.
+- An address whose port is given through a reference that is not shown, as
+  in `http://ledger.ops.svc:$(LEDGER_PORT)`, was read at the port its scheme
+  implies. `cluster k8s` refused it when the declared connection reached
+  another port, and `inspect` read the dial as one to port 80. It names no
+  known port now: `cluster k8s` holds it to the declared connection at
+  whatever port that reaches, and `inspect` reads a dial at no port the text
+  gives.
+
 ### 2026-12 — What no process can be given is refused where it is declared
 
 - A process takes each argument and environment variable as a C string,

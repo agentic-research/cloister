@@ -1016,9 +1016,20 @@ test("addressesIn finds a host in a URL, a bare host:port and a DSN, and never a
   assert.deepEqual(hosts("postgres://app:1234@db.data.svc:5432/app"), ["db.data.svc:5432"], "a number before @ is a password, not a port");
   assert.deepEqual(hosts("redis://cache"), ["cache"]);
   assert.deepEqual(hosts("HTTP://Reconciler.Platform.SVC"), ["reconciler.platform.svc:80"], "DNS names compare without case");
-  // Not in host position: a plain word is not an address.
+  // A port given through an expansion the text does not show is not the
+  // scheme's: which one it is is not known.
+  for (const port of ["$(PORT)", "$PORT", "${PORT}"]) {
+    assert.deepEqual(hosts(`http://reconciler.platform.svc:${port}/run`), ["reconciler.platform.svc"], port);
+  }
+  // With no scheme, a cluster name is read by its form, and its port is not known either.
+  const named = addressesIn("reconciler.platform.svc:$(PORT)").filter((a) => clusterService(a.host));
+  assert.deepEqual(named.map((a) => [a.host, a.port]), [["reconciler.platform.svc", null]]);
+  // Not in host position: a plain word is not an address, and neither is a
+  // segment of a path list, which has the shape of a host and an expanded port.
   assert.deepEqual(hosts("orders"), []);
   assert.deepEqual(hosts("--log-level=debug"), []);
+  assert.deepEqual(hosts("/usr/local/bin:$PATH"), []);
+  assert.deepEqual(hosts("/opt/lib:$(LD_LIBRARY_PATH)"), []);
   assert.deepEqual(clusterService("dolt.dolt.svc.cluster.local"), { service: "dolt", namespace: "dolt" });
   assert.deepEqual(clusterService("dolt.dolt.svc"), { service: "dolt", namespace: "dolt" });
   for (const host of ["dolt.dolt", "dolt.svc", "svc", "example.com", ".dolt.svc", "dolt..svc", "a..dolt.svc"]) assert.equal(clusterService(host), null, host);
@@ -1428,6 +1439,26 @@ test("an address to a declared Service at a port the connection does not reach f
   await assert.rejects(
     lowerKn(knToml() + serviceConnection("metrics", { from: "reconciler" }), withEnv(NAMED, ["METRICS", lit("http://prometheus.monitoring.svc:9090")])),
     /env METRICS names prometheus\.monitoring\.svc:9090, which is no bundle placed here, and cluster\.toml declares no connection from "workqueue" to it/,
+  );
+});
+
+// kubelet leaves a reference to a variable it does not set as written, and
+// the manifest does not show one a Secret it does not hold sets. So the port
+// such an address names is no known port, and never the one its scheme
+// implies: it reaches the declared connection, whatever port that is.
+test("a port named through a reference the manifests do not resolve is no known port; one an earlier row sets is that port", async () => {
+  const { references } = await lowerKn(knToml() + serviceConnection("metrics"), withEnv(
+    NAMED,
+    ["PROM_PORT", "valueFrom:\n                secretKeyRef:\n                  name: ports\n                  key: prometheus"],
+    ["METRICS", lit("http://prometheus.monitoring.svc:$(PROM_PORT)")],
+  ));
+  assert.deepEqual(references.map((r) => [r.where, r.address, r.connections]), [
+    ["env RECONCILER_URL", "reconciler.platform.svc:80", ["reconcile"]],
+    ["env METRICS", "prometheus.monitoring.svc", ["metrics"]],
+  ]);
+  await assert.rejects(
+    lowerKn(knToml() + serviceConnection("metrics"), withEnv(NAMED, ["PROM_PORT", lit("9091")], ["METRICS", lit("http://prometheus.monitoring.svc:$(PROM_PORT)")])),
+    /container "app" env METRICS names prometheus\.monitoring\.svc:9091 \(Service "prometheus" in namespace "monitoring"\), but the declared connection "metrics" reaches port 9090$/,
   );
 });
 

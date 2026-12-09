@@ -251,18 +251,33 @@ that is the bundle there is held to it, field by field:
   ([ADR-0088](adr/0088-a-bundles-cpu-and-memory-are-declared-once-and-applied-exactly.md) §2
   says why each is refused).
 
+On Kubernetes and Knative, the command, the arguments and each variable are
+compared as kubelet starts the container with them. kubelet expands
+`$(NAME)`, in a variable's value from the rows before it and in the command
+and arguments from the whole list, and reads `$$` as one `$`. So
+`--level=$(LOG_LEVEL)` after a row that sets `LOG_LEVEL` to `info` is
+`--level=info`, and a variable built from one that holds a workload's address
+is that address. A port an address gives that way is the one kubelet expands
+it to. Cloud Run expands no reference, so its values are compared as
+written.
+
 A field that differs is `contradicted`, one the bundle does not declare is
 `undeclared`, and one the plan does not show exactly is `unknown`: a value
 known only after apply, a variable the platform sets itself (`PORT` on Cloud
-Run), a secret whose name is taken from a variable, or one the workload reads
-at no key or version. A finding names the field, never the value, except a
+Run), a secret whose name is taken from a variable, one the workload reads
+at no key or version, or a reference kubelet expands from what the plan does
+not show (a row after it, a secret's value, a ConfigMap read whole, a
+variable kubelet sets for a Service). An address whose port is given that way
+dials no known port, never the one its scheme implies. A finding names the field, never the value, except a
 limit's: it is a number, not a secret, and both are given. Each bundle's
 evidenced fields are one line.
 
 The draft reads the plan the same way, so it checks clean against the plan it
 was drafted from, except for what its notes name. A value taken from a
-variable, which may differ by environment, is not written, and the check
-reports it `undeclared` until you declare it. A limit is written however the
+variable, which may differ by environment, is not written, and nor is text
+kubelet builds from one, unless it is a workload's address. The check reports
+each `undeclared` until you declare it. A value, a command or arguments that
+kubelet expands from what the plan does not show are not written either. A limit is written however the
 plan sets it: a bundle has one limit for every environment, so one that gives
 another is `contradicted` when it is checked. A secret read at no key or
 version, and a command of more than one word with no arguments, are written,

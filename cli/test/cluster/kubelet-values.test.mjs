@@ -11,7 +11,9 @@
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { kubeletExpand, kubeletLiteral } from "../../lib/cluster/kubelet-values.mjs";
+import { FORWARDED_KINDS } from "../../lib/cluster/connections.mjs";
+import { LOWERED_KINDS } from "../../lib/cluster/emit-workload.mjs";
+import { KUBELET_KINDS, kubeletExpand, kubeletLiteral, VALUE_PASS } from "../../lib/cluster/kubelet-values.mjs";
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 
 /**
@@ -127,4 +129,15 @@ test("a value written through kubeletLiteral reaches the container as it is, wha
   // A value with no `$` is written as it is.
   assert.equal(kubeletLiteral("http://payments:8080/v1"), "http://payments:8080/v1");
   assert.equal(kubeletLiteral("$(A) $$"), "$$(A) $$$$");
+});
+
+// Which pass a workload's values go through is decided for each kind a
+// placement forwards, and `inspect` reads a workload by it. The lowering
+// writes every value through `kubeletLiteral`, so each kind it writes for is
+// one whose containers kubelet starts.
+test("every forwarded kind names the pass its values go through, and every kind the lowering writes is kubelet's", () => {
+  assert.deepEqual(Object.keys(VALUE_PASS).sort(), [...FORWARDED_KINDS].sort());
+  for (const kind of FORWARDED_KINDS) assert.ok(["kubelet", "none"].includes(VALUE_PASS[kind]), kind);
+  for (const kind of LOWERED_KINDS) assert.equal(VALUE_PASS[kind], "kubelet", kind);
+  assert.deepEqual(KUBELET_KINDS, ["kubernetes", "knative"]);
 });

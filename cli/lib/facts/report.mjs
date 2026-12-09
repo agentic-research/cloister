@@ -48,6 +48,7 @@ import {
 import { dialerOf, envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from "../cluster/hosts.mjs";
 import { hostBindings } from "../cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
+import { KUBELET_KINDS, kubeletExpand } from "../cluster/kubelet-values.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
@@ -87,6 +88,11 @@ function addressHost(value) {
  *   document the address is concrete, so this is the usual source there.
  * - `configuration`: in a PLAN, the address is often unknown until apply, but
  *   the configuration records that the value is taken from another resource.
+ *
+ * In a workload whose containers kubelet starts, a string is read as kubelet
+ * gives it to the container (`kubeletStrings`), so an address an env value
+ * builds from another variable is read whole, and a port the text names
+ * through a reference that is not shown is no known port.
  *
  * A host that is the address of two resources resolves to neither. Values are
  * never returned: only the target, and where the string was (an env var's
@@ -178,13 +184,15 @@ function dialsOf(fact, entry, facts, kind, addressed) {
     if (list.some((s) => s.name === named.service && s.namespace === named.namespace && s.port === port)) return;
     list.push({ name: named.service, namespace: named.namespace, port, section: "", by, where });
   };
+  // Each string as the container is started with it, where kubelet starts it.
+  const started = kubeletStrings(fact, entry, facts, addressed);
   for (const dial of entry.report.dials ?? []) {
     for (const row of fact.attrs[dial.list] ?? []) {
       const strings = dial.strings ? (row[dial.strings] ?? []) : [row[dial.value]];
       const where = dial.label && typeof row[dial.label] === "string" ? `${dial.prefix} ${row[dial.label]}` : dial.prefix;
       for (const value of strings) {
         if (typeof value !== "string") continue;
-        for (const { host, port } of addressesIn(value)) {
+        for (const { host, port } of addressesIn(started ? started(dial, row, value) : value)) {
           const named = clusterService(host);
           if (named) addService(byAddress, named, port, "address", where);
           const targets = addressed.get(host) ?? [];
@@ -223,6 +231,39 @@ function dialsOf(fact, entry, facts, kind, addressed) {
     if (!plainly.has(key)) onlyThrough.set(key, [...new Set([...(onlyThrough.get(key) ?? []), ...d.through])]);
   }
   return { dials: out.map(({ address: _address, through: _through, plain: _plain, ...dial }) => dial), services, onlyThrough };
+}
+
+/**
+ * Where kubelet starts a workload's containers (`KUBELET_KINDS`), a function
+ * that gives a string a dial reads, `(dial, row, written)`, as the container
+ * is started with it: an env value from the rows before it, and a word of the
+ * command or an argument from all of them (`readEnv`'s scope). A reference to
+ * a variable whose text is shown is replaced by that text, and any other is
+ * left as written, so the text around it is still read: a host, at no known
+ * port where the reference stands for the port (`addressesIn`). Null for any
+ * other workload, whose strings are read as written.
+ */
+function kubeletStrings(fact, entry, facts, addressed) {
+  const rule = entry.report.bundle;
+  if (!rule?.container || !KUBELET_KINDS.includes(rule.placement)) return null;
+  const containers = (fact.attrs[rule.container.list] ?? []).map((row) => ({
+    at: rowAt(row),
+    env: readEnv(fact, rule.env, row, !pairedRow(row), facts, addressed, true),
+  }));
+  // A row of no container read here: none of its variables is known.
+  const unseen = { held: new Map(), blind: "its container is not read" };
+  const envList = rule.env ? rule.env.list ?? rule.env.configured : undefined;
+  const starts = [rule.command?.strings, rule.args?.strings].filter((field) => field !== undefined);
+  return (dial, row, written) => {
+    const own = containers.find((c) => c.at === rowAt(row) || within(rowAt(row), c.at));
+    if (dial.list === rule.container.list && starts.includes(dial.strings)) {
+      return kubeletText(written, own?.env.scope ?? unseen, "of its env list").text;
+    }
+    if (envList !== undefined && dial.list === envList && dial.value === rule.env.value) {
+      return kubeletText(written, own?.env.scope.before.get(row) ?? unseen, "before it in its env list").text;
+    }
+    return written;
+  };
 }
 
 /** A workload's own principal, as an access row would write it, or "". */
@@ -371,18 +412,33 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     // place, and its rows are not this one's.
     const unpaired = container.chosen !== null && !pairedRow(container.chosen);
     const configured = rule.env?.configured !== undefined && fact.attrs.configured?.[rule.env.configured] !== undefined;
-    // Each variable, read once: as the value check holds it, and as the draft carries it.
-    const env = container.chosen ? readEnv(fact, rule.env, container.chosen, unpaired, facts, addressed) : null;
-    const args = strings(rule.args);
-    // Arguments that are there unread are not no arguments.
-    const argsWithheld = unreadStrings(rule.args);
-    const commandWithheld = unreadStrings(rule.command);
+    // Each variable, read once: as the value check holds it, and as the draft
+    // carries it, and as kubelet gives it to a container it starts.
+    const env = container.chosen ? readEnv(fact, rule.env, container.chosen, unpaired, facts, addressed, KUBELET_KINDS.includes(rule.placement)) : null;
+    // Arguments that are there unread are not no arguments. Nor are ones
+    // kubelet expands a reference in that these inputs cannot resolve: what
+    // the container is started with is then not known (`kubeletText`).
+    const startList = (ref, called) => {
+      const list = strings(ref);
+      const withheld = unreadStrings(ref);
+      if (withheld || !env?.scope) return { list, withheld };
+      const out = [];
+      for (const item of list) {
+        if (typeof item !== "string") { out.push(item); continue; }
+        const started = kubeletText(item, env.scope, "of its env list");
+        if (started.unknown) return { list: [], unknown: `kubelet expands ${started.unknown.ref} in its ${called}, and ${started.unknown.why}` };
+        out.push(started.text);
+      }
+      return { list: out };
+    };
+    const { list: args, withheld: argsWithheld, unknown: argsUnknown } = startList(rule.args, "arguments");
+    const { list: command, withheld: commandWithheld, unknown: commandUnknown } = startList(rule.command, "command");
     bundle.run = {
-      args, command: strings(rule.command), env: env ? env.drafted : null,
+      args, command, env: env ? env.drafted : null,
       // Each address workerd's command line gives an external service, and
       // the workload whose address it is here, read while the index is at
       // hand. Arguments withheld are not read for them.
-      flags: argsWithheld ? [] : addressFlags(args).map((f) => ({ ...f, to: flagTarget(f.address, fact, facts, addressed) })),
+      flags: argsWithheld || argsUnknown ? [] : addressFlags(args).map((f) => ({ ...f, to: flagTarget(f.address, fact, facts, addressed) })),
       // What the mapping reads at all: what it does not read is not shown.
       reads: { image: Boolean(rule.image), command: Boolean(rule.command), args: Boolean(rule.args), ports: Boolean(rule.ports), limits: Boolean(rule.limits) },
       // Whether the platform serves only the ports a container declares.
@@ -392,6 +448,9 @@ function bundleOf(fact, rule, facts, withRun, addressed, named) {
     if (unpaired && configured) bundle.run.envUnplaced = true;
     if (argsWithheld) bundle.run.argsWithheld = argsWithheld;
     if (commandWithheld) bundle.run.commandWithheld = commandWithheld;
+    // Why what kubelet gives for a reference in them is not known.
+    if (argsUnknown) bundle.run.argsUnknown = argsUnknown;
+    if (commandUnknown) bundle.run.commandUnknown = commandUnknown;
     // Read from the values and no configuration (a state, an object held
     // whole, or a configuration not paired with it): a list the document
     // withholds is missing here.
@@ -545,6 +604,62 @@ const takenFrom = (expression) => {
   return named.length ? named.join(", ") : "something the configuration does not name";
 };
 
+/** A value as a platform that expands no reference starts a process with it: as written. */
+const AS_WRITTEN = (text) => ({ text, refs: [] });
+
+/**
+ * `text` as kubelet starts a container with it (`kubeletExpand`), from what
+ * `scope` says each variable holds: `{ text, refs, unknown? }`.
+ *
+ * `scope.held` is each variable by name, as `heldBy` gives it, and
+ * `scope.blind` is why which variables the container has is not known (a row
+ * not read, which may set any name), or undefined. A reference to a variable
+ * whose text is shown is replaced by that text, and `refs` records it, with
+ * whether that text is the same in every environment. Any other reference is
+ * left as written, and `unknown` is the first of them, with why: what kubelet
+ * gives in its place is not known. A name no row sets is one of them: kubelet
+ * takes it from a ConfigMap or Secret the container reads as a whole, or from
+ * the variables it sets for each Service, and leaves it as written only where
+ * neither sets it. `where` says which rows were looked at.
+ */
+function kubeletText(text, scope, where) {
+  const refs = [];
+  let unknown;
+  const out = kubeletExpand(text, (name) => {
+    const held = scope.blind === undefined ? scope.held.get(name) : undefined;
+    const why = scope.blind ?? (held === undefined
+      ? `no row ${where} sets ${name}: kubelet takes it from a ConfigMap or a Secret read as a whole, or from a variable it sets for a Service, which these inputs do not read, or else leaves it as written`
+      : held.unknown === undefined ? undefined : `the value of ${name} is not shown (${held.unknown})`);
+    if (why !== undefined) {
+      unknown ??= { ref: `$(${name})`, why };
+      return undefined;
+    }
+    refs.push({ name, constant: held.constant });
+    return held.text;
+  });
+  return { text: out, refs, ...(unknown ? { unknown } : {}) };
+}
+
+/**
+ * An env value as kubelet starts the container with it, from the rows before
+ * it (`kubeletText`): `{ text, refs }`, or `{ unknown }`, why it is not known.
+ */
+const kubeletValue = (scope) => (text) => {
+  const started = kubeletText(text, scope, "before it in its env list");
+  return started.unknown ? { unknown: `kubelet expands ${started.unknown.ref} in it, and ${started.unknown.why}` } : started;
+};
+
+/**
+ * What a variable holds, for a reference to it: `{ text, constant }`, where
+ * `constant` is whether its text is the same in every environment (a literal
+ * the source writes, with nothing in it that differs), or `{ unknown }`, why
+ * its text is not shown.
+ */
+const heldBy = ({ shown, drafted }) =>
+  shown.text !== undefined ? { text: shown.text, constant: drafted.kind === "constant" }
+    : shown.secret !== undefined ? { unknown: "it is read from a secret, whose value is not read" }
+      : { unknown: shown.unknown };
+
 /**
  * Each variable a workload's container is started with, read once for the
  * value check and for the draft (ADR-0074 §4, decision 3; §5.3). Reading both
@@ -582,11 +697,26 @@ const takenFrom = (expression) => {
  * undefined when every row of the container's env list was read. `only` and
  * `platform` are the mapping's: whether that list is the only part of the
  * spec that sets a variable, and the variables the platform sets itself.
+ *
+ * With `kubelet`, the container is one kubelet starts (`KUBELET_KINDS`), and
+ * each value is read as kubelet gives it to the container: a reference to a
+ * variable a row before it sets is replaced by that row's text, in the order
+ * the container gives its rows, and a value holding a reference that cannot
+ * be resolved so is not shown (`kubeletText`). `scope` is then what each
+ * variable holds at the end of the list, which kubelet expands the command
+ * and the arguments from, and `scope.before` is, for each row the document
+ * gives, what kubelet expands that row's value from. It is null otherwise.
  */
-function readEnv(fact, rule, chosen, unpaired, facts, addressed) {
+function readEnv(fact, rule, chosen, unpaired, facts, addressed, kubelet = false) {
   const rows = new Map();
   const drafted = [];
-  if (!rule) return { rows, drafted, unread: "the mapping reads no env for this kind of workload", only: false, platform: [] };
+  // What each variable holds, for kubelet's references to it.
+  const scope = kubelet ? { held: new Map(), blind: undefined, before: new Map() } : null;
+  if (!rule) {
+    const unread = "the mapping reads no env for this kind of workload";
+    if (scope) scope.blind = unread;
+    return { rows, drafted, unread, only: false, platform: [], scope };
+  }
   const place = rowAt(chosen);
   const inContainer = (list) => (Array.isArray(list) ? list.filter((row) => within(rowAt(row), place)) : []);
   const unread = [];
@@ -594,36 +724,80 @@ function readEnv(fact, rule, chosen, unpaired, facts, addressed) {
   const key = rule.list ?? rule.configured;
   const readsRows = (entryOf(fact)?.lists ?? []).some((list) => list.path.split(".").pop() === key);
   const given = new Map();
+  // Each row in the order the document gives them, which is the container's:
+  // by its name, or as a row whose name was not read.
+  const givenOrder = [];
+  let listUnread;
   if (!readsRows) unread.push("the mapping reads its env only from the configuration, which does not show a row a `dynamic` block writes");
   else {
     const why = reasonOf(withheldSpots(fact, key, place).map(({ why: reason }) => reason));
-    if (why) unread.push(`its env list is ${why}, in whole or in part, and was not read`);
+    if (why) {
+      listUnread = `its env list is ${why}, in whole or in part, and was not read`;
+      unread.push(listUnread);
+    }
     for (const row of inContainer(fact.attrs[key])) {
       const name = row[rule.name];
       const nameWhy = hiddenField(row, rule.name);
-      if (typeof name === "string" && name !== "") given.set(name, [...(given.get(name) ?? []), row]);
-      else if (nameWhy) unread.push(`the name of a row of its env list is ${nameWhy} and was not read`);
+      if (typeof name === "string" && name !== "") {
+        given.set(name, [...(given.get(name) ?? []), row]);
+        givenOrder.push({ name, row });
+      } else if (nameWhy) {
+        const unnamed = `the name of a row of its env list is ${nameWhy} and was not read`;
+        unread.push(unnamed);
+        givenOrder.push({ unread: unnamed, row });
+      }
     }
   }
   // The configuration's rows: a literal or a secret as the source wrote it,
   // and what a value is taken from.
   const written = new Map();
+  const writtenOrder = [];
   if (rule.configured !== undefined && !unpaired) {
     for (const row of inContainer(fact.attrs.configured?.[rule.configured])) {
       const name = row[rule.name]?.constant;
-      if (typeof name === "string" && name !== "") written.set(name, [...(written.get(name) ?? []), row]);
-      // A row named by an expression is in the rows given, by its name, where they are read.
-      else if (!readsRows) unread.push("a row of its env list is named by an expression, and the rows as the plan gives them are not read");
+      if (typeof name === "string" && name !== "") {
+        written.set(name, [...(written.get(name) ?? []), row]);
+        writtenOrder.push({ name });
+      } else if (!readsRows) {
+        // A row named by an expression is in the rows given, by its name, where they are read.
+        const unnamed = "a row of its env list is named by an expression, and the rows as the plan gives them are not read";
+        unread.push(unnamed);
+        writtenOrder.push({ unread: unnamed });
+      }
+    }
+  }
+  const read = (name, expand) => {
+    const valueRows = given.get(name) ?? [];
+    const sourceRows = written.get(name) ?? [];
+    return valueRows.length > 1 || sourceRows.length > 1
+      ? notShown("it is set more than once in its container")
+      : oneVariable(valueRows[0], sourceRows[0], rule, fact, facts, addressed, expand);
+  };
+  // kubelet expands each value from the rows before it, in the container's
+  // order: the document's, where its rows are read. A row not read may set
+  // any name, so from it on no reference is resolved, nor anywhere in a list
+  // read only in part.
+  const variables = new Map();
+  if (scope) {
+    scope.blind = readsRows ? listUnread : unread[0];
+    for (const step of readsRows ? givenOrder : writtenOrder) {
+      if (step.row) scope.before.set(step.row, { held: new Map(scope.held), blind: scope.blind });
+      if (step.unread !== undefined) {
+        scope.blind ??= step.unread;
+        continue;
+      }
+      const variable = read(step.name, kubeletValue(scope));
+      variables.set(step.name, variable);
+      scope.held.set(step.name, heldBy(variable));
     }
   }
   // In the order the source writes them, then any only the document gives (a
   // `dynamic` block's): a provider may give a set of rows in an order of its own.
   for (const name of new Set([...written.keys(), ...given.keys()])) {
-    const valueRows = given.get(name) ?? [];
-    const sourceRows = written.get(name) ?? [];
-    const variable = valueRows.length > 1 || sourceRows.length > 1
-      ? notShown("it is set more than once in its container")
-      : oneVariable(valueRows[0], sourceRows[0], rule, fact, facts, addressed);
+    // A row the walk does not reach (one the configuration writes and the
+    // document does not give) is in a place in the list that is not shown.
+    const variable = variables.get(name) ??
+      read(name, scope ? kubeletValue({ held: new Map(), blind: scope.blind ?? "where it is in its env list is not shown" }) : AS_WRITTEN);
     rows.set(name, variable.shown);
     drafted.push({ name, ...variable.drafted });
   }
@@ -633,6 +807,7 @@ function readEnv(fact, rule, chosen, unpaired, facts, addressed) {
     unread: unread.length ? [...new Set(unread)].join("; ") : undefined,
     only: rule.only === true,
     platform: rule.platform ?? [],
+    scope,
   };
 }
 
@@ -642,18 +817,29 @@ const notShown = (why, drafted = { kind: "unknown", from: [], why }) => ({ shown
 /**
  * One variable, from the row the document gives (`given`) and the row the
  * configuration writes (`source`), either of which may be missing: what it is
- * (`shown`) and what of it can be carried (`drafted`).
+ * (`shown`) and what of it can be carried (`drafted`). `expand` gives a value
+ * as the process is started with it: as written, or as kubelet gives it
+ * (`kubeletValue`).
  */
-function oneVariable(given, source, rule, fact, facts, addressed) {
-  // Text, exactly. An address is carried as one wherever it came from; other
-  // text is carried only as the literal the source writes (`written`).
-  const exactly = (text, written, otherwise) => {
+function oneVariable(given, source, rule, fact, facts, addressed, expand = AS_WRITTEN) {
+  // Text, exactly, as the process is started with it. An address is carried
+  // as one wherever it came from; other text is carried only as the literal
+  // the source writes (`written`), and only where what kubelet expands in it
+  // is the same in every environment.
+  const exactly = (value, written, otherwise) => {
+    const started = expand(value);
+    if (started.unknown) return notShown(started.unknown);
+    const { text } = started;
     const dialled = addressedBy(text, fact, facts, addressed);
     if (dialled) {
       return {
         shown: { text, address: { to: dialled.target.name, path: dialled.path } },
         drafted: { kind: "workload", to: dialled.target.name, section: entryOf(dialled.target).report.section, path: dialled.path },
       };
+    }
+    const varying = [...new Set(started.refs.filter((ref) => !ref.constant).map((ref) => `$(${ref.name})`))];
+    if (written && varying.length) {
+      return { shown: { text, address: null }, drafted: { kind: "unknown", from: [], why: `it holds ${varying.join(" and ")}, which kubelet expands to text that may differ by environment` } };
     }
     return { shown: { text, address: null }, drafted: written ? { kind: "constant", value: text } : otherwise };
   };
@@ -1450,6 +1636,9 @@ function compareCommand(external, run, say) {
   if (!run.reads.command || !run.reads.args) return say("unknown", { reason: "the mapping does not read its command and arguments" });
   const unread = [["command", run.commandWithheld], ["arguments", run.argsWithheld]].filter(([, why]) => why);
   if (unread.length) return say("unknown", { reason: `${unreadPhrase(unread)}, so what it is started with is not known` });
+  // A reference kubelet expands from what these inputs do not show.
+  const expanded = run.commandUnknown ?? run.argsUnknown;
+  if (expanded) return say("unknown", { reason: `${expanded}, so what it is started with is not known` });
   const SHAPES = ["whole", "command", "args", "image"];
   const start = (who, command, args) => ({ who, command, args, argv: [...command, ...args], shape: SHAPES[(command.length ? 0 : 2) + (args.length ? 0 : 1)] });
   const declared = startOf(external);
@@ -1625,7 +1814,8 @@ function compareEnv(b, shown, join, cluster, env, say) {
 function compareHostStart(external, run, say) {
   // The addresses are arguments, so a command not read leaves them read.
   const unread = !run.reads.args ? "the mapping does not read its arguments"
-    : run.argsWithheld ? `its arguments are ${run.argsWithheld}, so the addresses they give are not known` : null;
+    : run.argsWithheld ? `its arguments are ${run.argsWithheld}, so the addresses they give are not known`
+      : run.argsUnknown ? `${run.argsUnknown}, so the addresses they give are not known` : null;
   if (unread !== null) {
     compareCommand(external, run, say);
     return { unread };

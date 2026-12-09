@@ -224,8 +224,12 @@ export function draftCluster(imported, { env, name = "drafted", local, localKind
     // or arguments that are there unread are not none (ADR-0073, amendment
     // of 2026-12-04).
     const unreadRun = [["command", run.commandWithheld], ["args", run.argsWithheld]].filter(([, why]) => why);
+    // A reference kubelet expands from what these inputs do not show.
+    const expanded = run.commandUnknown ?? run.argsUnknown;
     if (unreadRun.length) {
       notes.push(`"${bundleName}": ${unreadPhrase(unreadRun)}, so neither entryPoint nor args is drafted; add them by hand`);
+    } else if (expanded) {
+      notes.push(`"${bundleName}": ${expanded}, so neither entryPoint nor args is drafted; add them by hand`);
     } else {
       // The first word of a command is the binary; the rest are its arguments.
       if (run.command.length) external.entryPoint = run.command[0];
