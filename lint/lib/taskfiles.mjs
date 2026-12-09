@@ -33,9 +33,11 @@ export function readFlatTaskfiles(root) {
  * Every task the root Taskfile runs, by the name `task` runs it by: a flat
  * include's under its own name, a namespaced include's as `<namespace>:<name>`.
  * Each holds the tasks it depends on and the tasks its commands call, by those
- * names; its commands' text and its `status` commands' text; and its `sources`
- * and `generates`, as paths from the root. A reference in an included Taskfile names a task in its own
- * namespace, or, after a leading `:`, one of the root's.
+ * names; its commands' text and its `status` commands' text; and each entry of
+ * its `sources` and `generates`, a glob as a path from the root and any other
+ * entry (`exclude:`) as its JSON, so a list of either kind is read as a list.
+ * A reference in an included Taskfile names a task in its own namespace, or,
+ * after a leading `:`, one of the root's.
  */
 export function taskGraph(root) {
   const includes = parse(readFileSync(resolve(root, "Taskfile.yml"), "utf8")).includes ?? {};
@@ -60,7 +62,7 @@ export function taskGraph(root) {
       const task = typeof body === "string" ? { cmds: [body] } : Array.isArray(body) ? { cmds: body } : (body ?? {});
       const cmds = task.cmds ?? [];
       const at = (p) => normalize(join(file.dir, task.dir ?? "", p));
-      const paths = (list) => (list ?? []).filter((p) => typeof p === "string").map(at);
+      const paths = (list) => (list ?? []).map((p) => (typeof p === "string" ? at(p) : JSON.stringify(p)));
       tasks.set(`${file.namespace}${name}`, {
         deps: refs(task.deps ?? []),
         calls: refs(cmds.filter((c) => c && typeof c === "object" && typeof c.task === "string")),

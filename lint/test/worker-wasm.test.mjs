@@ -15,10 +15,11 @@
 // (cli/lib/dev/worker-artifacts.mjs), and its test holds the modules it
 // provides to src/'s imports. `cloister dev serve` runs it before it starts the
 // Worker, and `cloister dev wasm` runs only it. The Taskfile provided them a
-// second time, from tasks of its own, which this test held to the CLI's list
-// by the files they said they made. `worker:wasm` runs `cloister dev wasm`
-// now, and this test holds each task that bundles the Worker to running it,
-// and every other task to making none of the modules.
+// second time, from tasks of its own (llo:wasm and rs:cas:wasm), until
+// `worker:wasm` ran `cloister dev wasm`. This test holds each task that
+// bundles the Worker to running it. No task lists its sources
+// (lint/test/gate-integrity.test.mjs), so Task skips none of them after a
+// module changed.
 
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
@@ -58,16 +59,6 @@ test("worker:wasm runs `cloister dev wasm`, and nothing else", () => {
   assert.equal(commandFor(["dev", "wasm"])?.worksIn, "checkout");
 });
 
-test("no task says it makes a module the Worker imports", () => {
-  // ensureWorkerArtifacts provides them. A task that makes one too provides it
-  // a second time, as llo:wasm and rs:cas:wasm did, and a test of it holds
-  // only what it said it made.
-  const makers = [...taskGraph(ROOT)]
-    .filter(([, task]) => task.generates.some((path) => MODULES.includes(path)))
-    .map(([name]) => name);
-  assert.deepEqual(makers, []);
-});
-
 test("each task that bundles the Worker runs worker:wasm", () => {
   const graph = taskGraph(ROOT);
   const problems = [];
@@ -83,21 +74,6 @@ test("each task that bundles the Worker runs worker:wasm", () => {
   assert.deepEqual(problems, []);
 });
 
-test("a task that bundles the Worker and lists its sources lists each module", () => {
-  // Task skips a task whose sources are unchanged, so a module rebuilt
-  // since its last run must be among them, or it bundles the old one.
-  const graph = taskGraph(ROOT);
-  const problems = [];
-  for (const name of bundlers(graph)) {
-    const task = graph.get(name);
-    if (!task || task.sources.length === 0) continue;
-    for (const path of MODULES.filter((p) => !task.sources.includes(p))) {
-      problems.push(`${name} lists its sources but not ${path}, which it bundles`);
-    }
-  }
-  assert.deepEqual(problems, []);
-});
-
 test("the checks read real tasks", () => {
   const graph = taskGraph(ROOT);
   const found = bundlers(graph);
@@ -106,10 +82,10 @@ test("the checks read real tasks", () => {
   }
   assert.ok(!found.includes("worker:wasm"));
   assert.ok(MODULES.length >= 2, `expected the Worker to import its wasm modules, saw ${MODULES}`);
-  // A namespaced include's task, its reference to a task of its own file, and
-  // a path under its directory.
+  // A namespaced include's task, its command, and its reference to a task of
+  // its own file.
   const hostRuntime = graph.get("rs:host-runtime:build");
-  assert.deepEqual(hostRuntime?.generates, ["rs/target/release/cloister-host-runtime"]);
+  assert.deepEqual(hostRuntime?.cmds, ["cargo build --release -p cloister-host-runtime"]);
   assert.ok(graph.get("rs:test")?.calls.includes("rs:sign:host"));
   assert.equal(runsBundler("pnpm exec wrangler build"), true);
   assert.equal(runsBundler("node lint/x.mjs wrangler.toml"), false);

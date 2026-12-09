@@ -13,11 +13,6 @@ tasks:
     run: once
     cmds:
       - "{{.NODE_TSX}} gen/build-tool-schemas.mjs"
-    sources:
-      - src/tool-schemas/**/*.ts
-      - gen/build-tool-schemas.mjs
-    generates:
-      - src/generated/tool-schemas.ts
 
   # The gateway's declaration is not compiled into it: `cloister cluster
   # generate` writes gateway/gateway.json from cluster.toml, and the gateway
@@ -32,7 +27,7 @@ tasks:
   # have regenerated cluster.ts WITHOUT the declared inputs, silently
   # regressing them.
   cluster:ts:
-    desc: "Write src/generated/cluster.ts, this repository's cluster.toml as a typed module (gen/cluster-ts.mjs). Its readers are this repository's rails, tests and dev launcher; `cloister cluster generate` writes only what a cluster directory runs from (ADR-0087), so after editing cluster.toml run `task cluster:toml cluster:ts`. No `sources:`: it reads cluster.toml through the parser, whose inputs are most of cli/lib, and it takes under a second."
+    desc: "Write src/generated/cluster.ts, this repository's cluster.toml as a typed module (gen/cluster-ts.mjs). Its readers are this repository's rails, tests and dev launcher; `cloister cluster generate` writes only what a cluster directory runs from (ADR-0087), so after editing cluster.toml run `task cluster:toml cluster:ts`."
     cmds:
       - node gen/cluster-ts.mjs
 
@@ -103,11 +98,6 @@ tasks:
           exit 1
         fi
         mv "$TMPDIR/cluster.zod.ts" src/generated/cluster.zod.ts
-    sources:
-      - manifest/cluster.capnp
-      - schema-bridge.lock.json
-    generates:
-      - src/generated/cluster.zod.ts
 
   cluster:zod:verify:
     desc: "End-to-end semantic check — ClusterSchema (from cluster.zod.ts) must accept the real cluster const (from cluster.ts). Surfaced the union-shape bug during the initial schema-bridge wiring; lives here to lock that property in."
@@ -159,11 +149,6 @@ tasks:
           exit 1
         fi
         mv "$TMPDIR/cloister.zod.ts" src/generated/cloister.zod.ts
-    sources:
-      - manifest/cloister.capnp
-      - schema-bridge.lock.json
-    generates:
-      - src/generated/cloister.zod.ts
 
   cloister:zod:check-drift:
     desc: "Drift check for src/generated/cloister.zod.ts. IN `task lint`. Closes the gap that manifest/cloister.capnp was the only schema in the tree with NO generated projection and therefore no way to notice src/manifest/types.ts disagreeing with it (cloister-bfd981). Requires the `capnp` CLI."
@@ -207,11 +192,6 @@ tasks:
         # gofmt is the authoritative formatter for Go. Per
         # cloister-76a9ea hand-off note.
         gofmt -s "$TMPDIR/cluster.go" > pkg/cluster/cluster.go
-    sources:
-      - manifest/cluster.capnp
-      - schema-bridge.lock.json
-    generates:
-      - pkg/cluster/cluster.go
 
   cluster:go:check-drift:
     desc: "Drift check — regenerate pkg/cluster/cluster.go into a temp file (gofmt'd) and diff against the committed copy. Fails if schema-bridge's Go output diverges from what's checked in. Runs in the cloister-schema-go workflow, which is where the Go toolchain lives — NOT in `task lint`/`verify`, whose CI jobs have no Go. Requires `capnp` + `gofmt`."
@@ -261,11 +241,6 @@ tasks:
           exit 1
         fi
         mv "$TMPDIR/identity.zod.ts" src/generated/identity.zod.ts
-    sources:
-      - manifest/identity.capnp
-      - schema-bridge.lock.json
-    generates:
-      - src/generated/identity.zod.ts
 
   identity:zod:check-drift:
     desc: "Drift check for identity.zod.ts (parallel to cluster:zod:check-drift)."
@@ -303,11 +278,6 @@ tasks:
           exit 1
         fi
         gofmt -s "$TMPDIR/identity.go" > pkg/identity/identity.go
-    sources:
-      - manifest/identity.capnp
-      - schema-bridge.lock.json
-    generates:
-      - pkg/identity/identity.go
 
   identity:go:check-drift:
     desc: "Drift check for pkg/identity/identity.go (parallel to cluster:go:check-drift)."
@@ -337,13 +307,6 @@ tasks:
     deps: [schema-bridge:build]
     cmds:
       - node gen/cli-schema.mjs
-    sources:
-      - manifest/cli.capnp
-      - schema-bridge.lock.json
-      - gen/cli-schema.mjs
-    generates:
-      - src/generated/cli.zod.ts
-      - schema/cli.schema.json
 
   cli:schema:check:
     desc: "Drift and version gate for the CLI's JSON outputs (ADR-0077): the committed cli.zod.ts and cli.schema.json are what schema-bridge generates from manifest/cli.capnp, and no output's shape changed without its formatVersion changing. IN `task lint`. Requires the `capnp` CLI."
@@ -368,11 +331,6 @@ tasks:
           exit 1
         fi
         mv "$TMPDIR/cluster.schema.json" src/generated/cluster.schema.json
-    sources:
-      - manifest/cluster.capnp
-      - schema-bridge.lock.json
-    generates:
-      - src/generated/cluster.schema.json
 
   cluster:jsonschema:check-drift:
     desc: "Drift check for src/generated/cluster.schema.json against LLO schema-bridge's output. IN `task lint`. Requires the `capnp` CLI. The published cluster.toml schema is built from this file, so a stale copy would publish a schema for last week's cluster.capnp."
@@ -400,11 +358,6 @@ tasks:
     desc: "Regenerate schema/cluster.toml.schema.json, the published JSON Schema for cluster.toml, from src/generated/cluster.schema.json. Run after `task cluster:jsonschema`."
     cmds:
       - node gen/cluster-toml-schema.mjs
-    sources:
-      - gen/cluster-toml-schema.mjs
-      - src/generated/cluster.schema.json
-    generates:
-      - schema/cluster.toml.schema.json
 
   cluster:toml:schema:check:
     desc: "Drift gate for schema/cluster.toml.schema.json. IN `task lint`. The schema is what editors and other tools read, and the parser refuses any key it does not define, so a stale copy would refuse a field the capnp schema just gained."
@@ -420,13 +373,6 @@ tasks:
     desc: Regenerate substrate-equivalence fixtures from wire/cross-check-fixtures.capnp (ADR-0005, cloister-5183bc 2D-codec.D)
     cmds:
       - node gen/wire-fixtures.mjs
-    sources:
-      - wire/cloister.capnp
-      - wire/go.capnp
-      - wire/cross-check-fixtures.capnp
-      - gen/wire-fixtures.mjs
-    generates:
-      - test/wire/fixtures/canonical.ts
 
   wire:fixtures:check:
     desc: "Drift gate for test/wire/fixtures/canonical.ts: the bytes the wire tests decode are what capnp evaluates wire/cross-check-fixtures.capnp to, against the schema beside it in this checkout. Nothing regenerated them before, so a fixture changed in the capnp file and not regenerated went untested."
@@ -457,24 +403,11 @@ tasks:
     desc: "Build the cloister CLI as ONE file that needs only Node 22: dist/cloister.mjs. It runs the commands cli/surface.mjs marks standalone (the plan checker, `cloister inspect`, first) and refuses the rest by name. Fails if the file would import anything at run time but Node's own modules. Guide: docs/plan-checker.md."
     cmds:
       - node gen/bundle.mjs
-    sources:
-      - cli/**/*.mjs
-      - cli/**/*.json
-      - src/generated/**
-      - schema/cluster.toml.schema.json
-      - gen/bundle.mjs
-    generates:
-      - dist/cloister.mjs
 
   adr:index:
     desc: "Generate docs/adr/INDEX.md from each ADR's own frontmatter — the ADR index is DERIVED, never hand-maintained (cloister-1d2e0e). Design-status comes from the ADR; impl-status lives in beads + git, not here. Replaces the per-ADR status lists STATUS/README/CLAUDE hand-copied and let drift."
     cmds:
       - node gen/adr-index.mjs
-    sources:
-      - docs/adr/*.md
-      - gen/adr-index.mjs
-    generates:
-      - docs/adr/INDEX.md
 
   adr:index:check:
     desc: "CI gate: fail if docs/adr/INDEX.md drifts from a fresh generation off the ADR frontmatter. Run `task adr:index` to regenerate. Replaces lint-doc-counts's ADR-count policing with generation."

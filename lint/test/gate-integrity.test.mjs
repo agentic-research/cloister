@@ -541,33 +541,53 @@ test("PROPERTY: an opt-in that cites a gate is cited correctly", () => {
   );
 });
 
-// ── a task is skipped only for what it makes, or by the tree stamp ────────
+// ── a task is skipped only by the tree stamp ──────────────────────────────
 //
 // Task reports a task up to date, and does not run it, when the files its
 // `sources:` name are unchanged, or when each of its `status:` commands
-// passes. A list of sources fits a build: it names what the build's outputs
-// are made from, and the outputs are there to see. It did not fit a check,
-// which reads what it reads. Traced, most of the checks `task lint` ran read
-// files their lists left out, so a change to one of those files passed the
-// gate without running the check; and a list ignores a task's arguments, so
-// `task inputs:pull -- <name>` did nothing after any earlier pull
-// (cloister-ca2582). A task that makes no file runs every time, or is skipped
-// by the tree stamp (dev/tree-stamp.mjs), which reads the whole tree.
+// passes. A list of what a task reads falls short of it. Traced, most of the
+// checks `task lint` ran read files their lists left out, so a change to one
+// of those files passed the gate without running the check. The builds' lists
+// fell short too: `bundle` bundles the gateway's declaration reader
+// (src/manifest/declaration.ts), which its list left out; cluster.capnp and
+// cli.capnp import manifest/_traits.capnp, which no generator's list named;
+// and `tool-schemas` writes what the locked zod makes of its input. A list
+// also ignores a task's arguments, so `task inputs:pull -- <name>` did
+// nothing after any earlier pull (cloister-ca2582).
+//
+// So no task lists sources, or what it generates, which Task reads only
+// beside sources, and a task runs every time it is asked. A build's own tool
+// decides what it redoes (cargo and pnpm keep their own records). A slow
+// check is skipped by the tree stamp (dev/tree-stamp.mjs), which reads the
+// whole tree. A task that makes a file once guards it in its command:
+// `apk:keygen` makes the image's signing key only while there is none.
 const stampCommand = (verb) => `node dev/tree-stamp.mjs ${verb} {{.TASK}}`;
 const skips = (task) => task.sources.length > 0 || task.status.length > 0;
 const takesArguments = (task) => [...task.cmds, ...task.status].some((c) => c.includes("CLI_ARGS"));
 
-test("PROPERTY: a task that makes no file is skipped only by the tree stamp", () => {
+test("PROPERTY: no task lists sources, or what it generates", () => {
+  const graph = [...taskGraph(ROOT)];
+  assert.ok(graph.length > 0, "no task was read, so this property reads nothing");
+  forAll(
+    graph,
+    ([name, t]) =>
+      `${name} lists ${t.sources.length > 0 ? "sources" : "what it generates"}, which Task reads to skip it: a list of what ` +
+      `a task reads falls short of it. Remove the list. A build's own tool decides what it redoes, and a slow check's ` +
+      `status is the tree stamp`,
+    ([, t]) => t.sources.length === 0 && t.generates.length === 0,
+  );
+});
+
+test("PROPERTY: a task is skipped only by the tree stamp", () => {
   const graph = [...taskGraph(ROOT)];
   const stamped = graph.filter(([, t]) => t.status.includes(stampCommand("check")));
   assert.ok(stamped.length > 0, "no task is skipped by the tree stamp, so this property reads nothing");
   forAll(
-    graph.filter(([, t]) => skips(t) && t.generates.length === 0),
-    ([name, t]) =>
-      t.sources.length > 0
-        ? `${name} lists sources but names no file it makes: it runs every time, or its status is the tree stamp`
-        : `${name} is skipped by a status that is not the tree stamp, and names no file it makes`,
-    ([, t]) => t.sources.length === 0 && t.status.length === 1 && t.status[0] === stampCommand("check"),
+    graph.filter(([, t]) => t.status.length > 0),
+    ([name]) =>
+      `${name} is skipped by a status that is not the tree stamp. A task that makes a file once guards it in its ` +
+      `command, so no run of Task replaces the file, \`--force\` included`,
+    ([, t]) => t.status.length === 1 && t.status[0] === stampCommand("check"),
   );
   forAll(
     stamped,
