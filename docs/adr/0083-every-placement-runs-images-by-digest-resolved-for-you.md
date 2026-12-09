@@ -160,6 +160,9 @@ pins, and refuses the rest by name before anything starts or is written:
   never overwrites a manifest, so one lowered before its image was pinned is
   caught here.
 - **microVM**: it already runs only the rootfs the lock records, by digest.
+- **a plan** (`inspect --env <name> --locked`, added 2026-12-09): a workload
+  whose image is not the digest the declaration writes or the lock pins for
+  its bundle.
 
 CI uses it. The kind jobs run `cluster resolve`, then `cluster lower`, then
 `cluster k8s --locked`, and the compose e2e checks both a refusal and a locked
@@ -173,6 +176,30 @@ between a development loop that updates the lock and a build that must not.
 > that did would depend on the registry's current state, which is what pinning
 > removes. Whether a pinned tag has moved is `cluster resolve`'s question, and
 > the lock it rewrites is a reviewed change.
+
+> **Amended 2026-12-09.** §5 named the placements cloister starts. A
+> Kubernetes, Knative or Cloud Run workload that a plan describes is applied
+> by Terraform, and cloister reads it with `inspect`, which had no locked
+> mode. With `--env` it took the same reference on both sides as evidence
+> when neither pinned a digest (`image (by reference: no digest)`), an image
+> a locked run refuses. `inspect --env <name> --locked` holds each workload's
+> image as a locked run holds what it starts. The digest the declaration
+> writes or the lock pins for the bundle is evidence. Any other image is
+> contradicted: another digest, an image with no digest (the same tag
+> included), or a bundle whose image nothing pins. `--fail-on contradicted`,
+> which the plan-check Action fails on by default, exits 3 on one, and the
+> Action takes `locked: true`. An image the plan does not show stays
+> unknown, as it does unlocked: one the mapping does not read, or one the
+> plan knows only after apply. Nothing was read to hold or refuse, and
+> `--fail-on unknown` refuses it. `--locked` needs `--env` and a
+> cluster.toml, since images are compared for one environment, and
+> `--draft`, which writes a cluster.toml, refuses it. The report and its
+> JSON (`InspectReport.locked`) say whether the check was locked.
+> `cli/test/facts/values.test.mjs` holds each case for a Cloud Run
+> workload, `cli/test/facts/fail-on.test.mjs` a Kubernetes plan through the
+> command and its exit, `cli/test/facts/kubernetes-manifest.test.mjs` a
+> Knative Service, and the `plan-check-action` CI job the Action.
+> `lint/guarantees.mjs` cites them where it listed the gap.
 
 ## Consequences
 
@@ -364,9 +391,3 @@ they record are unchanged.
 - `runtime import --layout` could record the local build itself, from the
   layout's manifest digest. Today the operator writes the row, or a tool such
   as the demo's `pin-layouts.mjs` does.
-- `inspect` has no locked mode. Where neither side pins the image by digest
-  it takes the same reference on both as evidence, labelled
-  `image (by reference: no digest)`, and §5's locked runs refuse such an
-  image. A locked check would refuse it too, holding a workload a plan
-  describes to ADR-0081's first guarantee as a locked run is.
-  `lint/guarantees.mjs` lists it as a gap on Kubernetes, Knative and Cloud Run.

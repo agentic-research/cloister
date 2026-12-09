@@ -449,7 +449,7 @@ async function inspectSample(args) {
   }
 }
 
-test("the plan-check fixtures are what their README says: matches is the sample plan's draft, unedited, and undeclared is it without probe's call to server", async () => {
+test("the plan-check fixtures are what their README says: matches is the sample plan's draft, unedited, undeclared is it without probe's call to server, and a locked check of matches fails", async () => {
   // A change to the sample plan that leaves these behind fails here, and not
   // only in the CI job that runs the Action on them.
   const drafted = await inspectSample(["--draft", "--env", "prod", "--name", "plan-check"]);
@@ -467,4 +467,6 @@ test("the plan-check fixtures are what their README says: matches is the sample 
   assert.deepEqual([passed.code, passed.err], [0, ""]);
   const failed = await inspectSample(["--dir", planCheck("undeclared"), "--env", "prod", "--fail-on", "undeclared,contradicted"]);
   assert.deepEqual([failed.code, failed.err], [3, "cloister inspect: 2 undeclared (--fail-on undeclared,contradicted)\n"]);
+  const locked = await inspectSample(["--dir", planCheck("matches"), "--env", "prod", "--fail-on", "undeclared,contradicted", "--locked"]);
+  assert.deepEqual([locked.code, locked.err], [3, "cloister inspect: 3 contradicted (--fail-on undeclared,contradicted)\n"]);
 });

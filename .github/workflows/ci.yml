@@ -683,7 +683,7 @@ jobs:
   # newer push does to the run before it: that commit is superseded, and a
   # red check on it is noise. `always()` reported every such run as failed.
   plan-check-action:
-    name: plan-check-action (run actions/plan-check on a plan that matches and one that does not)
+    name: plan-check-action (run actions/plan-check on a plan that matches, one that does not, and a locked check)
     needs: [lint]
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -731,20 +731,38 @@ jobs:
           dir: test/e2e/plan-check/undeclared
           env: prod
 
+      - name: It failed for the reason it should, not because it could not run
+        # Each step has its own summary file; the action keeps its stderr
+        # here, and the next run of it writes over the file.
+        run: grep -q '2 undeclared (--fail-on undeclared,contradicted)' "$RUNNER_TEMP/cloister-plan-report.txt.err"
+
+      - name: A locked check refuses the plan that matches, whose images no digest pins
+        id: locked
+        continue-on-error: true
+        uses: ./actions/plan-check
+        with:
+          checker: dist/cloister.mjs
+          plan: ${{ runner.temp }}/plan.json
+          dir: test/e2e/plan-check/matches
+          env: prod
+          locked: true
+
       - name: Each check ended as it must
         # `matches` failing would have stopped the job already; reaching here
-        # means it passed. `undeclared` is allowed to fail, and must have.
+        # means it passed. `undeclared` and `locked` are allowed to fail, and
+        # must have.
         env:
           MATCHES: ${{ steps.matches.outcome }}
           UNDECLARED: ${{ steps.undeclared.outcome }}
+          LOCKED: ${{ steps.locked.outcome }}
         run: |
           set -euo pipefail
-          echo "matches=$MATCHES undeclared=$UNDECLARED"
+          echo "matches=$MATCHES undeclared=$UNDECLARED locked=$LOCKED"
           test "$MATCHES" = success
           test "$UNDECLARED" = failure
-          # And it failed for the reason it should, not because it could not run.
-          # Each step has its own summary file; the action keeps its stderr here.
-          grep -q '2 undeclared (--fail-on undeclared,contradicted)' "$RUNNER_TEMP/cloister-plan-report.txt.err"
+          test "$LOCKED" = failure
+          # The locked check refused each workload's image, by tag.
+          grep -q '3 contradicted (--fail-on undeclared,contradicted)' "$RUNNER_TEMP/cloister-plan-report.txt.err"
 
   llo-checked:
     name: llo-checked (vendored LLO files and spec citations, against LLO at the pinned tag)

@@ -415,4 +415,5 @@ struct InspectReport $Traits.doc("The output of `cloister inspect --json`.") {
   findings                  @16 :List(Finding);
   skipped                   @17 :List(SkippedType);
   checkout                  @18 :InspectCheckout $Traits.doc("What the checkout supplied, and what it checked. Empty lists when it supplied nothing.");
+  locked                    @19 :Bool $Traits.doc("Whether --locked was given: each workload's image was held to the digest cluster.toml writes or cluster.lock.toml pins for its bundle, and any other was contradicted (ADR-0083 §5).");
 }

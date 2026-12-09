@@ -199,8 +199,8 @@ Two guarantees hold within a scope:
   ([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md)
   §5), and CI's kind and Knative jobs lower locked. A run that is not locked
   runs an image the lock does not pin, and the render's header names it.
-  `inspect` reads the workloads a plan describes with no locked mode yet
-  (ADR-0083, Still open).
+  `inspect --env <name> --locked` holds the workloads a plan describes the
+  same way (ADR-0083 §5, amended 2026-12-09).
 - Guarantee 4 holds wherever the lease gate enforces. Its one opt-out,
   `CLOISTER_MODE=dev` with no authority configured
   ([ADR-0053](0053-lease-gate-authority-resolution.md)), leaves it off.

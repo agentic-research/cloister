@@ -499,7 +499,7 @@ export const COMMANDS = [
   {
     name: "inspect",
     standalone: true,
-    usage: "cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name>] [--json] [--fail-on <kinds>] | cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind <kind>]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <name>]",
+    usage: "cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name> [--locked]] [--json] [--fail-on <kinds>] | cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind <kind>]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <name>]",
     summary: "Report what a rendered Terraform document and wrangler configs describe, beside cluster.toml",
     detail:
       "Reads the output of `terraform show -json` (or `tofu show -json`), state or " +
@@ -523,6 +523,9 @@ export const COMMANDS = [
       "does not list. Each exposed port's `expose` is compared with what the inputs say " +
       "about reaching the workload from outside its network (Cloud Run's ingress): " +
       "evidenced, unknown, or contradicted when the two disagree. " +
+      "With --env and --locked, each workload's image is held to the digest cluster.toml writes or " +
+      "cluster.lock.toml pins for its bundle, as `cluster up --locked` and `cluster k8s --locked` hold what " +
+      "they run: any other image, the same tag included, is contradicted (ADR-0083 §5). " +
       "With --draft it prints a cluster.toml instead: one bundle per " +
       "workload and one connection per edge the inputs imply. A bundle carries what the " +
       "workload is started with: image, args, whether it is a service or a job, and env. " +
@@ -550,6 +553,7 @@ export const COMMANDS = [
       { flag: "--mapping", value: "<file>", summary: "a mapping file of entries for kinds of object a resource holds whole, for this run; repeatable. cluster.toml's [inspect] mappings names the checkout's own" },
       { flag: "--dir", value: "<path>", summary: "cluster directory holding cluster.toml (default: the current directory, if it has one)" },
       { flag: "--env", value: "<name>", summary: "the environment these inputs describe; declared connections are compared for that environment only (default: every environment)" },
+      { flag: "--locked", summary: "with --env: hold each workload's image to the digest cluster.toml writes or cluster.lock.toml pins for its bundle; any other image is contradicted (ADR-0083 §5)" },
       { flag: "--json", summary: "print the report as JSON: the InspectReport format in schema/cli.schema.json, versioned by formatVersion" },
       { flag: "--fail-on", value: "<kinds>", summary: "exit 3 when a finding of these kinds is reported, a comma list of undeclared, contradicted, unknown (for CI). Needs a cluster.toml. Exit 1 means the check could not run, 2 that it was called wrongly" },
       { flag: "--draft", summary: "print a cluster.toml drafted from --terraform, for you to review and commit; needs --env" },

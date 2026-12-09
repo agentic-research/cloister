@@ -73,7 +73,7 @@
       }
     },
     "InspectReport": {
-      "formatVersion": "1.8",
+      "formatVersion": "1.9",
       "shape": {
         "AccessApplication": {
           "fields": {
@@ -288,7 +288,8 @@
             "unlisted": "UnlistedResource[]",
             "findings": "Finding[]",
             "skipped": "SkippedType[]",
-            "checkout": "InspectCheckout"
+            "checkout": "InspectCheckout",
+            "locked": "boolean"
           }
         },
         "PlacementRef": {

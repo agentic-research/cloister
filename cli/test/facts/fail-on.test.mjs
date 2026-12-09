@@ -110,6 +110,45 @@ test("--fail-on with no cluster.toml is refused, not passed having checked nothi
   }
 });
 
+test("--locked needs --env and a cluster.toml, and is refused with --draft: it would pass having checked nothing", async () => {
+  let r = await inspect(["--terraform", PLAN, "--locked"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--locked needs --env <name>/);
+  r = await inspect(["--terraform", PLAN, "--draft", "--env", "prod", "--locked"]);
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /--locked checks a plan's images against cluster\.toml and its lock; --draft writes one/);
+  const empty = join(work, "empty-locked");
+  mkdirSync(empty);
+  const cwd = process.cwd();
+  process.chdir(empty);
+  try {
+    r = await inspect(["--terraform", PLAN, "--env", "prod", "--locked"]);
+    assert.equal(r.status, 2);
+    assert.match(r.stderr, /--locked needs a cluster\.toml/);
+  } finally {
+    process.chdir(cwd);
+  }
+});
+
+test("--locked on a Kubernetes plan: an image by tag, which a locked run refuses, is contradicted, so --fail-on contradicted exits 3", async () => {
+  const dir = await clusterDir("locked");
+  const args = ["--terraform", PLAN, "--env", "prod", "--dir", dir];
+  // Unlocked, the same tag on both sides is evidence, and the check passes.
+  let r = await inspect([...args, "--fail-on", "contradicted"]);
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.stdout, /^Locked:/m);
+  // Locked, each Deployment's and the Job's image is refused.
+  r = await inspect([...args, "--locked", "--fail-on", "contradicted"]);
+  assert.equal(r.status, EXIT_FINDINGS);
+  assert.match(r.stdout, /^Locked: each workload's image is held to the digest cluster\.toml writes or cluster\.lock\.toml pins for its bundle/m);
+  assert.match(r.stderr, /3 contradicted \(--fail-on contradicted\)/);
+  const json = await inspect([...args, "--locked", "--json"]);
+  assert.equal(json.status, 0, json.stderr);
+  const report = JSON.parse(json.stdout);
+  assert.equal(report.locked, true);
+  assert.deepEqual(report.findings.filter((f) => f.kind === "contradicted").map((f) => [f.subject.value.bundle, f.subject.value.field]).sort(), [["caller", "image"], ["probe", "image"], ["server", "image"]]);
+});
+
 test("--fail-on takes only the kinds a finding can have, other than evidenced", () => {
   assert.deepEqual(parseArgs(["--terraform", "p", "--fail-on", "undeclared, unknown,undeclared"]).failOn, ["undeclared", "unknown"]);
   assert.throws(() => parseArgs(["--terraform", "p", "--fail-on", "evidenced"]), /not one of undeclared, contradicted, unknown/);

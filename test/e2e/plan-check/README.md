@@ -11,8 +11,13 @@ here:
   still sets that variable, so the check must fail, with two undeclared
   findings: the call, and the variable the bundle no longer declares.
 
+The job also checks `matches/` with `locked: true`. That check must fail with
+three contradicted findings: the file names each image by tag, as the plan
+does, and `--locked` holds a workload's image only to the digest its bundle is
+pinned by (ADR-0083 §5).
+
 `cli/test/facts/kubernetes-plan.test.mjs` holds both files to this, and runs
-both checks as the job does, so a change to the sample plan that leaves them
+each check as the job does, so a change to the sample plan that leaves them
 behind fails `task lint`, and not only this job. To draft `matches/` again,
 run the command above on a copy of the plan that git does not track, since
 cloister refuses one it does, and make the same change to `undeclared/`.

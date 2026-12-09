@@ -134,5 +134,6 @@ export function declaredReport(report) {
       files: (report.checkout?.files ?? []).map(({ file, holds, from, env, applies }) => ({ file, holds, from, env, applies })),
       kinds: (report.checkout?.kinds ?? []).map(({ kind, schema, replaced, entry }) => ({ kind, schema, replaced, entry })),
     },
+    locked: report.locked === true,
   };
 }

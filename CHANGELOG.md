@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `inspect --locked` holds a plan's workloads to the digests their bundles are pinned by (ADR-0083 §5, amended 2026-12-09)
+
+- `cloister inspect --env <name> --locked` holds each workload a plan
+  describes (Kubernetes, Knative or Cloud Run) to the digest cluster.toml
+  writes or cluster.lock.toml pins for its bundle, as `cluster up --locked`
+  and `cluster k8s --locked` hold what they start. Any other image is
+  contradicted: another digest, an image with no digest (the same tag
+  included), or a bundle whose image nothing pins. Unlocked, the same
+  reference on both sides is still evidence. An image the plan does not
+  show stays unknown, locked or not.
+- `--locked` needs `--env` and a cluster.toml, and `--draft` refuses it. The
+  report says when it was locked, and `InspectReport` gains `locked`
+  (format 1.9).
+- The plan-check Action takes `locked: true`. Its CI job runs a locked check
+  of the sample that matches, which must fail on the three images it names
+  by tag.
+- `lint:guarantees` no longer lists the unlocked plan as a gap of guarantee 1
+  on Kubernetes, Knative and Cloud Run, and cites the tests that hold the
+  locked check in its place.
+
 ### 2026-12 — No configuration this repository ships turns dev mode on, each read by its parser (ADR-0042, amended 2026-12-09)
 
 - `lint:no-dev-mode` reads the workerd config the gateway image ships

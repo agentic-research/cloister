@@ -211,7 +211,8 @@ that is the bundle there is held to it, field by field:
   name, as the lock records it. A digest the lock pins
   (`cloister cluster resolve`) is the bundle's. Without a digest on both
   sides the same reference is evidence, and a different one is `unknown`,
-  not contradicted: a registry path is often per environment;
+  not contradicted: a registry path is often per environment. With
+  `--locked`, only the bundle's digest is evidence ([In CI](#in-ci));
 - the command and arguments, as the two would start from the same image:
   `command = ["/app", "serve"]` with `args = ["--x"]` is the same start as
   `command = ["/app"]` with `args = ["serve", "--x"]`. What the image adds is
@@ -331,6 +332,21 @@ declared nothing could be undeclared.
 node cloister.mjs inspect --terraform plan.json --env prod --dir . --fail-on undeclared,contradicted
 ```
 
+`--locked` holds each workload's image to its bundle's digest, as
+`cloister cluster up --locked` and `cloister cluster k8s --locked` hold what
+they run ([ADR-0083](adr/0083-every-placement-runs-images-by-digest-resolved-for-you.md)
+§5). The workload must run the digest `cluster.toml` writes or
+`cluster.lock.toml` pins for its bundle, and any other image is
+`contradicted`: another digest, an image with no digest (the same tag
+included), or a bundle whose image nothing pins. An image the plan does not
+show, such as one known only after apply, stays `unknown`, and
+`--fail-on unknown` refuses it. `--locked` needs `--env`, since images are
+compared for one environment.
+
+```sh
+node cloister.mjs inspect --terraform plan.json --env prod --dir . --locked --fail-on undeclared,contradicted
+```
+
 `--json` prints the report in a published format: `InspectReport` in
 [`schema/cli.schema.json`](../schema/cli.schema.json), with a
 `formatVersion`. A minor version only adds fields; refuse a major version you
@@ -348,6 +364,7 @@ job summary:
     dir: infra          # where cluster.toml is
     env: prod
     # fail-on: undeclared,contradicted   (the default)
+    # locked: true                       (hold each image to its bundle's digest; needs env)
 ```
 
 The result is the job's status and its summary. It comments on nothing. Pin a

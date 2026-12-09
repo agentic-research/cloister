@@ -53,6 +53,7 @@ export function parseArgs(argv) {
     else if (arg === "--container") parseContainer(value(), opts.containers);
     else if (arg === "--bundle") parseBundle(value(), opts.bundles);
     else if (arg === "--fail-on") opts.failOn = failOnKinds(value());
+    else if (arg === "--locked") opts.locked = true;
     else if (arg === "--help" || arg === "-h") opts.help = true;
     else throw new InspectUsageError(`unknown argument: ${arg}`);
   }
@@ -62,6 +63,10 @@ export function parseArgs(argv) {
     );
   }
   if (opts.draft && opts.failOn) throw new InspectUsageError("--fail-on checks a plan against cluster.toml; --draft writes one, so there is nothing to check");
+  if (opts.draft && opts.locked) throw new InspectUsageError("--locked checks a plan's images against cluster.toml and its lock; --draft writes one, so there is nothing to check");
+  // Each workload's image is compared with its bundle's for one environment
+  // only, so without one a locked check would pass having checked nothing.
+  if (opts.locked && !opts.env) throw new InspectUsageError("--locked needs --env <name>: each workload's image is compared with its bundle's for the environment the inputs describe");
   if (opts.draft) {
     if (!opts.terraform) throw new InspectUsageError("--draft needs --terraform <file>: a draft is written from a rendered plan or state");
     if (!opts.env) throw new InspectUsageError("--draft needs --env <name>: the environment its placements and connection targets are written for");
@@ -154,7 +159,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     throw error;
   }
   if (opts.help) {
-    log("Usage: cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name>] [--json] [--fail-on <kinds>]\n       cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind kubernetes|knative]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <cluster name>]");
+    log("Usage: cloister inspect [--terraform <file>] [--wrangler <file>]... [--crd <file>]... [--mapping <file>]... [--dir <path>] [--env <name> [--locked]] [--json] [--fail-on <kinds>]\n       cloister inspect --terraform <file> --draft --env <name> [--crd <file>]... [--mapping <file>]... [--local <env> [--local-kind kubernetes|knative]] [--container <workload>=<container>]... [--bundle <workload>=<name>]... [--name <cluster name>]");
     return 0;
   }
 
@@ -219,10 +224,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     } else if (opts.dir) {
       errLog(`cloister inspect: no cluster.toml in ${opts.dir}`);
       return 2;
-    } else if (opts.failOn) {
+    } else if (opts.failOn || opts.locked) {
       // Without a file there is nothing declared, so nothing could be
       // undeclared or contradicted: the check would pass having checked nothing.
-      errLog(`cloister inspect: --fail-on needs a cluster.toml to check against, and there is none in ${dir}. Pass --dir`);
+      errLog(`cloister inspect: ${opts.locked ? "--locked" : "--fail-on"} needs a cluster.toml to check against, and there is none in ${dir}. Pass --dir`);
       return 2;
     }
     // The checkout's files: cluster.toml's [inspect], then the flags'.
@@ -238,7 +243,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       ? importFacts(document, registry)
       : { kind: null, formatVersion: null, facts: [], skipped: {}, registry };
     for (const wranglerFile of wranglerFiles) imported.facts.push(importWrangler(wranglerFile));
-    const report = buildReport(imported, cluster, { env: opts.env, checkout, lock });
+    const report = buildReport(imported, cluster, { env: opts.env, checkout, lock, locked: opts.locked === true });
     if (opts.json) {
       // The declared projection, checked against its schema (ADR-0077).
       const { declaredOutput } = await import("../lib/output-format.mjs");

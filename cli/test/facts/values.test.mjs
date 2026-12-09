@@ -313,6 +313,35 @@ test("an image the plan withholds is unknown, never another image", async () => 
   assert.deepEqual(one(check(doc, await clusterOf()), "caller", "image"), ["unknown", "its image is marked sensitive and was not read"]);
 });
 
+// ── --locked: held as a locked run holds what it starts (ADR-0083 §5) ──────
+
+test("--locked: a Cloud Run workload's image is evidenced only by the digest its bundle is pinned by, and any other is contradicted", async () => {
+  const LOCKED = ", and --locked holds a workload only to the digest cluster.toml writes or cluster.lock.toml pins for its bundle (ADR-0083 §5)";
+  const locked = (doc, cluster, options = {}) => check(doc, cluster, { ...options, locked: true });
+  const pinned = plan();
+  container(pinned, CALLER).planned.image = `${IMAGE}@${DIGEST}`;
+  // The same digest is evidence, written in cluster.toml or pinned by the lock;
+  // another digest is contradicted, as it is unlocked.
+  assert.deepEqual(one(locked(pinned, await callerImage(`${IMAGE}@${DIGEST}`)), "caller", "image"), ["evidenced", "the same digest"]);
+  assert.deepEqual(one(locked(pinned, await callerImage(IMAGE), { lock: { images: [{ ref: IMAGE, digest: DIGEST }] } }), "caller", "image"), ["evidenced", "the same digest"]);
+  assert.deepEqual(one(locked(pinned, await callerImage(`${IMAGE}@sha256:${"b".repeat(64)}`)), "caller", "image"), ["contradicted", "it runs another digest"]);
+  // The same tag on both sides is not evidence, and neither is one side's digest.
+  assert.deepEqual(one(locked(plan(), await clusterOf()), "caller", "image"), ["contradicted", `neither side pins its image by digest${LOCKED}`]);
+  assert.deepEqual(one(locked(plan(), await callerImage(`${IMAGE}@${DIGEST}`)), "caller", "image"), ["contradicted", `the workload's image gives no digest${LOCKED}`]);
+  assert.deepEqual(one(locked(pinned, await callerImage(IMAGE)), "caller", "image"), ["contradicted", `the bundle's image is not pinned by digest (\`cloister cluster resolve\` pins one that names a registry)${LOCKED}`]);
+  assert.deepEqual(one(locked(pinned, await callerImage(null)), "caller", "image"), ["contradicted", `cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml${LOCKED}`]);
+  // An image the plan does not show stays unknown: whether a digest pins it is not known.
+  const withheld = plan();
+  container(withheld, CALLER).sensitive.image = true;
+  assert.deepEqual(one(locked(withheld, await clusterOf()), "caller", "image"), ["unknown", "its image is marked sensitive and was not read"]);
+  // Nothing but the image is held differently, and the report says it was locked.
+  const cluster = await clusterOf();
+  const others = (report) => report.findings.filter((f) => f.value?.field !== "image");
+  assert.deepEqual(others(locked(plan(), cluster)), others(check(plan(), cluster)));
+  assert.deepEqual([locked(plan(), cluster).locked, check(plan(), cluster).locked], [true, false]);
+  assert.throws(() => buildReport(importFacts(plan()), cluster, { locked: true }), /a locked check compares each workload's image with its bundle's, which needs an environment and a cluster/);
+});
+
 // ── command and arguments, compared as one start ────────────────────────────
 
 test("a start is compared as both would start from the same image: the same or different only where the image's entrypoint and arguments cannot change that", async () => {
