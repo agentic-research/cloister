@@ -879,7 +879,9 @@ through one helper (`lint/lib/workerd-config.mjs`), against the schema of the
 workerd this repository depends on, found by Node's resolution. The rail
 used to take the first `workerd@*` in pnpm's store, which held an older
 workerd beside ours. `lint:binding-parity` counts the generated bindings on
-the workerd path. The `compose reach` test (§8) is retired: it held a bundle
+the workerd path. *Since [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+§8 it reads them, with the template's, on the gateway's Worker in the
+rendered `gateway/config.capnp`.* The `compose reach` test (§8) is retired: it held a bundle
 the gateway dialled at a fixed loopback port to the gateway's namespace, and
 the gateway dials no fixed address now. A target is reached at `127.0.0.1`
 only when its edge is `namespace`, which is the bundle joining the gateway's

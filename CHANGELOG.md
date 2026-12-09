@@ -8,6 +8,19 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — lint:binding-parity reads what the gateway runs (ADR-0090 §8)
+
+- `lint:binding-parity` reads the workerd path in the config the gateway's
+  host serves: the bindings of the gateway's Worker in `gateway/config.capnp`
+  as committed, evaluated by capnp. Before, it matched `name = "X"` in the
+  template's text and added a model of what the render writes. That counted
+  a binding of any Worker in the file, and a binding the template declares
+  that the committed config does not have yet.
+- Its task has no `sources:`. The list did not name `src/`, so a binding
+  first read there was not checked until another listed file changed.
+- `templateWorkers` (`cli/lib/cluster/workerd-bindings.mjs`), which only this
+  rail called, is removed.
+
 ### 2026-12 — The rails read what the gateway runs (ADR-0090 §8)
 
 - `lint:bundle-isolation` runs every invariant over this repository's root

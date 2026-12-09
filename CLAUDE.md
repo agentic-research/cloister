@@ -49,7 +49,9 @@ top-level docs describe *what*.
 - **`config.capnp` + `wrangler.toml`** — must stay in sync, now ENFORCED by
   `lint:binding-parity` rather than asserted (`cloister-9aeb3f`). Same
   bindings (`BEAD_STORE`, `NOTME`, `LLO_MCP_URL`, etc.) declared on
-  both paths because workerd-local and CF-prod each parse their own.
+  both paths because workerd-local and CF-prod each parse their own. The rail
+  reads the workerd path where it runs: the gateway's Worker in the rendered
+  `gateway/config.capnp`, evaluated.
   `config.capnp` is a template, in two halves (ADR-0090,
   `cli/lib/cluster/gateway-config.mjs`). The image's build writes its code's
   half, `code.capnp` (`gen/emit-workerd-code.mjs`): the built modules, which
@@ -191,7 +193,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `cluster:emit:check-drift` | `cluster.compose.yaml` and `gateway/` (`gateway.json`, `config.capnp`) are what `cloister cluster generate --check` says `cluster.toml` renders — all generated and committed; `lint:tenant-docs` READS the compose file, and the image serves the config | `cloister-cb735c` / ADR-0090 |
 | `cluster:ts:check-drift` | `src/generated/cluster.ts`, which the rails read, is what `cluster.toml` renders. `gen/cluster-ts.mjs` writes it: it is this repository's own, so `cloister cluster generate` does not write it into a cluster directory | ADR-0087 |
 | `recipes:check` | each recipe ships what its `cluster.toml` renders (canonical `cluster.toml`, `gateway/` with its `gateway.json` and, for a recipe whose gateway runs in a bundle, `config.capnp`, `cluster.compose.yaml`), written by the function `cloister cluster generate` uses, from the recipe's files alone. A recipe is a directory with a `cluster.toml`; `task recipes:generate` writes the rest | ADR-0087 / ADR-0090 |
-| `lint:binding-parity` | a binding read in `src/` is declared on BOTH deployment paths (or carries a declared asymmetry) | `cloister-9aeb3f` |
+| `lint:binding-parity` | a binding read in `src/` is declared on BOTH deployment paths (or carries a declared asymmetry): in `wrangler.toml`, and on the gateway's Worker in the config the gateway's host serves, `gateway/config.capnp` as committed, evaluated (ADR-0090 §8) | `cloister-9aeb3f` |
 | `cluster:jsonschema:check-drift` + `cluster:toml:schema:check` | `schema/cluster.toml.schema.json` (the published cluster.toml schema) matches LLO schema-bridge's output for `cluster.capnp`, reshaped for TOML; the parser refuses any key it does not define | [`docs/reference/cluster-toml-schema.md`](docs/reference/cluster-toml-schema.md) |
 | `lint:structured-parse` | a format with a parser is parsed, not hand-matched (`.capnp` + prose exempt) | `cloister-2fb46a` |
 | gate-integrity properties | every test file runs; every recipe is instantiable; an explicit declaration is never contradicted | `846228` / `70df69` / `61c638` |
