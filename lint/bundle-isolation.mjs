@@ -375,7 +375,14 @@ function checkInvariant18(cluster, host, declared, violations) {
 //       port the host declares in `[[bundles.ports]]`. A hosted Worker has no
 //       listener, and a caller outside the host dials the host's ports;
 //   (c) an edge inside a host whose config this rail does not read is
-//       refused. Nothing would hold what the graph says of it.
+//       refused. Nothing would hold what the graph says of it;
+//   (d) every listener the host declares is a socket the config serves: each
+//       `[[bundles.ports]]` row, its `ipcSocket` and its `httpPort`. A caller
+//       sent to one the config does not serve reaches nothing, and a
+//       placement gives it what the process never uses: compose mounts an
+//       `ipcSocket`'s directory into the container. (b) holds the config to
+//       the declaration, and (d) the declaration to the config, so the two
+//       name the same listeners.
 //
 // What the process opens beside its config (workerd's `--debug-port`, for
 // one) is on its command line, which cluster.toml declares and the graph
@@ -422,7 +429,7 @@ function socketAddress(address) {
 /**
  * @param {string | null} host the bundle whose workerd config.capnp is
  * @param {object} declared config.capnp as written, evaluated
- * @returns {{edges: number, hosted: number, sockets: number}} what was held
+ * @returns {{edges: number, hosted: number, sockets: number, listeners: number}} what was held
  */
 function checkInvariant19(cluster, host, declared, violations) {
   const byName = new Map((cluster.bundles ?? []).map((b) => [b.name, b]));
@@ -445,7 +452,7 @@ function checkInvariant19(cluster, host, declared, violations) {
       `whose config this repository builds, until a host says which config is its own (ADR-0089, "Not decided here").`,
     );
   }
-  if (host === null) return { edges, hosted: 0, sockets: 0 };
+  if (host === null) return { edges, hosted: 0, sockets: 0, listeners: 0 };
 
   // (a) a hosted Worker is named once, as its service.
   const strings = stringsIn(declared);
@@ -505,7 +512,31 @@ function checkInvariant19(cluster, host, declared, violations) {
       ` ${cite}. What "${host}" listens on is what [[bundles.ports]] says: declare the port, or remove the socket.`,
     );
   });
-  return { edges, hosted: hostedBundles.length, sockets: sockets.length };
+
+  // (d) every listener the host declares is a socket the config serves. A
+  // listener is a path or a port number, compared as written, as in (b).
+  const ext = own.kind?.external ?? {};
+  const listeners = new Map();
+  const listen = (key, field) => listeners.set(key, [...(listeners.get(key) ?? []), field]);
+  for (const p of ports) {
+    if ((p.socket ?? "") !== "") listen(`unix:${p.socket}`, `port "${p.name}" (socket ${p.socket})`);
+    else listen(`tcp:${p.port}`, `port "${p.name}" (${p.port})`);
+  }
+  if ((ext.ipcSocket ?? "") !== "") listen(`unix:${ext.ipcSocket}`, `ipcSocket ${JSON.stringify(ext.ipcSocket)}`);
+  if ((ext.httpPort ?? 0) > 0) listen(`tcp:${ext.httpPort}`, `httpPort ${ext.httpPort}`);
+  const served = new Set(sockets.flatMap((socket) => {
+    const address = socketAddress(socket.address);
+    return "path" in address ? [`unix:${address.path}`] : "port" in address ? [`tcp:${address.port}`] : [];
+  }));
+  for (const [key, fields] of listeners) {
+    if (served.has(key)) continue;
+    violations.push(
+      `lint-bundle-isolation: "${host}" declares ${fields.join(" and ")}, and no socket in config.capnp listens there ${cite}. ` +
+      `A caller sent there reaches nothing. What "${host}" declares it listens on is what its config serves: ` +
+      `serve it with a socket in config.capnp, or remove the declaration.`,
+    );
+  }
+  return { edges, hosted: hostedBundles.length, sockets: sockets.length, listeners: listeners.size };
 }
 
 /**
@@ -2130,7 +2161,7 @@ console.log(
 console.log(
   configHostName === null
     ? "  0 edges inside a host, and no socket held to one, for Inv 19: no bundle names a Worker of config.capnp (ADR-0089 §4)"
-    : `  ${insideHeld.edges} edge(s) inside "${configHostName}"'s workerd, ${insideHeld.hosted} Worker(s) it runs for other bundles, each named in config.capnp only as its service, and ${insideHeld.sockets} socket(s), each serving its own Worker at a port it declares, for Inv 19 (ADR-0089 §4)`,
+    : `  ${insideHeld.edges} edge(s) inside "${configHostName}"'s workerd, ${insideHeld.hosted} Worker(s) it runs for other bundles, each named in config.capnp only as its service, ${insideHeld.sockets} socket(s), each serving its own Worker at a port it declares, and ${insideHeld.listeners} listener(s) it declares, each a socket config.capnp serves, for Inv 19 (ADR-0089 §4)`,
 );
 console.log(
   configHostName === null
@@ -2141,4 +2172,4 @@ console.log(
 if (elsewhere.length > 0) {
   console.log(`  ${elsewhere.length} bundle(s) name a Worker in another bundle's workerd, whose config this rail does not read: ${elsewhere.map((b) => b.name).join(", ")}`);
 }
-console.log(`  violation-level invariants 1–9, 11–13 and 15–20 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, and every socket its host's own + what the workerd writes kept in its host's declared state)`);
+console.log(`  violation-level invariants 1–9, 11–13 and 15–20 hold (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the image + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state)`);

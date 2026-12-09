@@ -111,7 +111,7 @@ services:
 
 volumes:
   uds-run-cloister-uds:
-    # /run/cloister-uds — held by cloister-router, notme-proxy
+    # /run/cloister-uds — held by notme-proxy, cloister-router
     driver: local
     driver_opts:
       type: tmpfs

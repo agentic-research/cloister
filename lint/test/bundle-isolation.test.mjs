@@ -132,6 +132,10 @@ function runLint(workDir, clusterTsPath, lockfilePath, { twoHosts = false } = {}
 //   ports               — optional. Port rows of the bundle's own, beside
 //                         the "rpc" one a connection to it adds (Inv 19 reads
 //                         a host's sockets against them).
+//   ipcSocket, httpPort — optional, "" and 0 by default. An external bundle's
+//                         listeners beside its port rows: Inv 19 (d) holds a
+//                         host's to the sockets its config serves, so a
+//                         fixture declares one only when its config serves it.
 //
 // Returns a TS module string exporting `cluster`. Same shape as the
 // real src/generated/cluster.ts that toml-to-cluster.mjs emits.
@@ -140,7 +144,7 @@ function runLint(workDir, clusterTsPath, lockfilePath, { twoHosts = false } = {}
 // reads the address under is an env row bound to it — what a [[wires]] row's
 // `binding` was. Each `connections` entry { from, to, binding } declares all
 // three, the way this repository's own wires were rewritten:
-//   - on `to`, a port "rpc" served on its ipcSocket (ADR-0075 §11);
+//   - on `to`, a port "rpc" served on a unix socket of its own (ADR-0075 §9, §11);
 //   - a connection from `from`, named for the binding (lowercased, "_" → "-"),
 //     to that port for env "compose";
 //   - on `from`, an env row named `binding` bound to that connection.
@@ -183,6 +187,8 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       executionModeRationale = "test exemption rationale (cloister-000000)",
       host,
       ports = [],
+      ipcSocket = "",
+      httpPort = 0,
       // ADR-0078 §4: the state the bundle keeps across runs, or "" for none.
       state = "",
     }) => ({
@@ -213,8 +219,8 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
             image,
             executionMode,
             executionModeRationale,
-            ipcSocket: `/run/cloister-uds/${name}.sock`,
-            httpPort: 0,
+            ipcSocket,
+            httpPort,
             args: [],
             env: envRows(connections, name),
             state,
@@ -3525,7 +3531,7 @@ test("Inv 19 (a) — the binding to a hosted Worker is generated from a connecti
   assert.equal(held.status, 0, held.stderr);
   assert.match(
     held.stdout,
-    /1 edge\(s\) inside "cloister-router"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, and 1 socket\(s\), each serving its own Worker at a port it declares, for Inv 19/,
+    /1 edge\(s\) inside "cloister-router"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, 1 socket\(s\), each serving its own Worker at a port it declares, and 1 listener\(s\) it declares, each a socket config\.capnp serves, for Inv 19/,
   );
 
   // With no connection, the same binding written by hand is a caller
@@ -3644,7 +3650,8 @@ test("Inv 19 (b) — a socket listens at a port the host declares, read from the
   const none = withSockets([socket("*:8787")], []);
   assert.ok(none.stderr.includes(`declares no port there: it declares no port ${INV19}`), none.stderr);
 
-  // The forms that name no port to read, each said.
+  // The forms that name no port to read, each said. The host declares no
+  // port here, so (d) has no listener to hold to them.
   const UNREAD = [
     ["1.2.3.4", `listens at "1.2.3.4", which names no port this rail reads. The forms read are "<host>:<port>", "[<IPv6>]:<port>" and "unix:<path>" (workerd.capnp, Socket.address)`],
     ["1234:5678::abcd", `listens at "1234:5678::abcd", which names no port this rail reads`],
@@ -3655,11 +3662,70 @@ test("Inv 19 (b) — a socket listens at a port the host declares, read from the
     [null, "has no address, so workerd takes one from its command line (--socket-addr, --socket-fd), which this config does not state"],
   ];
   for (const [address, said] of UNREAD) {
-    const r = withSockets([socket(address)]);
+    const r = withSockets([socket(address)], []);
     assert.equal(r.status, 1, `${address}: expected a violation\n${r.stdout}`);
     assert.ok(r.stderr.includes(`socket "http" (sockets[0]) in config.capnp ${said}`), `${address}:\n${r.stderr}`);
     assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", `${address}:\n${r.stderr}`);
   }
+});
+
+test("Inv 19 (d) — every listener the host declares is a socket the config serves", () => {
+  const withListeners = (gateway, sockets = [HTTP_SOCKET]) => lintScenario({
+    cluster: { bundles: [{ ...LISTENING, ...gateway }, HOSTED_TOOL] },
+    config: hostingConfig({ sockets }),
+  });
+  const socket = (name, address) => ({ name, address, service: "cloister" });
+  const ROUTER_SOCK = "/run/cloister-uds/router.sock";
+  const unserved = (what) => `"cloister-router" declares ${what}, and no socket in config.capnp listens there ${INV19}`;
+
+  // A port row, an ipcSocket and an httpPort, each one the config serves.
+  // Fields that name one listener count once.
+  const served = withListeners(
+    { ipcSocket: ROUTER_SOCK, httpPort: 8787, ports: [...LISTENING.ports, { name: "ipc", socket: ROUTER_SOCK }] },
+    [HTTP_SOCKET, socket("ipc", `unix:${ROUTER_SOCK}`)],
+  );
+  assert.equal(served.status, 0, served.stderr);
+  assert.match(served.stdout, /2 socket\(s\), each serving its own Worker at a port it declares, and 2 listener\(s\) it declares, each a socket config\.capnp serves, for Inv 19/);
+  // (d) holds an ipcSocket, and (b) holds a socket to port rows only: a
+  // connection's target is a port (ADR-0075 §9). So a host that serves its
+  // ipcSocket declares a port row for it too, and (b) says so.
+  const noRow = withListeners({ ipcSocket: ROUTER_SOCK }, [HTTP_SOCKET, socket("ipc", `unix:${ROUTER_SOCK}`)]);
+  assert.equal(noRow.status, 1, noRow.stdout);
+  assert.ok(noRow.stderr.includes(`socket "ipc" (sockets[1]) in config.capnp listens at "unix:${ROUTER_SOCK}", and "cloister-router" declares no port there`), noRow.stderr);
+  assert.equal(noRow.stderr.match(VIOLATIONS)?.[1], "1", noRow.stderr);
+
+  // Each kind of listener the config does not serve, refused by its field.
+  const port = withListeners({ ports: [...LISTENING.ports, { name: "metrics", port: 9090 }] });
+  assert.equal(port.status, 1, port.stdout);
+  assert.ok(port.stderr.includes(unserved(`port "metrics" (9090)`)), port.stderr);
+  assert.equal(port.stderr.match(VIOLATIONS)?.[1], "1", port.stderr);
+  const ipc = withListeners({ ipcSocket: ROUTER_SOCK });
+  assert.equal(ipc.status, 1, ipc.stdout);
+  assert.ok(ipc.stderr.includes(unserved(`ipcSocket "${ROUTER_SOCK}"`)), ipc.stderr);
+  assert.ok(ipc.stderr.includes("serve it with a socket in config.capnp, or remove the declaration"), ipc.stderr);
+  assert.equal(ipc.stderr.match(VIOLATIONS)?.[1], "1", ipc.stderr);
+  const http = withListeners({ httpPort: 9000 });
+  assert.equal(http.status, 1, http.stdout);
+  assert.ok(http.stderr.includes(unserved("httpPort 9000")), http.stderr);
+  assert.equal(http.stderr.match(VIOLATIONS)?.[1], "1", http.stderr);
+
+  // Two fields that name one listener are one listener, said once.
+  const one = withListeners({ httpPort: 8787 }, []);
+  assert.ok(one.stderr.includes(unserved(`port "mcp" (8787) and httpPort 8787`)), one.stderr);
+  assert.equal(one.stderr.match(VIOLATIONS)?.[1], "1", one.stderr);
+  const sameSocket = withListeners({ ipcSocket: ROUTER_SOCK, ports: [...LISTENING.ports, { name: "ipc", socket: ROUTER_SOCK }] });
+  assert.ok(sameSocket.stderr.includes(unserved(`port "ipc" (socket ${ROUTER_SOCK}) and ipcSocket "${ROUTER_SOCK}"`)), sameSocket.stderr);
+  assert.equal(sameSocket.stderr.match(VIOLATIONS)?.[1], "1", sameSocket.stderr);
+
+  // A path is not a number's, nor the other way, and a socket whose address
+  // names nothing this rail reads serves no listener: (b) says why, and (d)
+  // names the listener left unserved.
+  const crossed = withListeners({ ports: [{ name: "ipc", socket: ROUTER_SOCK }] }, [HTTP_SOCKET]);
+  assert.ok(crossed.stderr.includes(unserved(`port "ipc" (socket ${ROUTER_SOCK})`)), crossed.stderr);
+  const unread = withListeners({}, [socket("http", null)]);
+  assert.ok(unread.stderr.includes("has no address, so workerd takes one from its command line"), unread.stderr);
+  assert.ok(unread.stderr.includes(unserved(`port "mcp" (8787)`)), unread.stderr);
+  assert.equal(unread.stderr.match(VIOLATIONS)?.[1], "2", unread.stderr);
 });
 
 test("Inv 19 — with no bundle naming a Worker of config.capnp, there is no host to hold a socket to, and it says so", () => {
@@ -3734,12 +3800,13 @@ test("Inv 20 holds on the SHIPPED tree, and held the gateway's Durable Object st
   assert.ok(m && Number(m[1]) > 0, `Inv 20 held no disk on the shipped tree:\n${r.stdout}`);
 });
 
-test("Inv 19 holds on the SHIPPED tree, and read the gateway's socket against its port", () => {
-  // Non-vacuity: a rail that lost the config's host, or its sockets, would
-  // hold nothing and pass.
+test("Inv 19 holds on the SHIPPED tree, and read the gateway's socket against its port, both ways", () => {
+  // Non-vacuity: a rail that lost the config's host, its sockets or the
+  // host's listeners would hold nothing and pass.
   const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 19:\n${r.stdout}${r.stderr}`);
-  const m = r.stdout.match(/(\d+) edge\(s\) inside "cloister-router"'s workerd, (\d+) Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, and (\d+) socket\(s\), each serving its own Worker at a port it declares, for Inv 19/);
+  const m = r.stdout.match(/(\d+) edge\(s\) inside "cloister-router"'s workerd, (\d+) Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, (\d+) socket\(s\), each serving its own Worker at a port it declares, and (\d+) listener\(s\) it declares, each a socket config\.capnp serves, for Inv 19/);
   assert.ok(m, `no Inv 19 count line:\n${r.stdout}`);
   assert.ok(Number(m[3]) > 0, `Inv 19 read no socket on the shipped tree:\n${r.stdout}`);
+  assert.ok(Number(m[4]) > 0, `Inv 19 read no listener of the gateway's on the shipped tree:\n${r.stdout}`);
 });

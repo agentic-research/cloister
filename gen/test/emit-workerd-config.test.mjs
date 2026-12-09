@@ -807,7 +807,8 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
       rail.stdout.includes(`\n  1 compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1\n`),
       rail.stdout,
     );
-    assert.match(rail.stdout, /\n {2}1 edge\(s\) inside "edge"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, and 1 socket\(s\), /);
+    // And held the host's socket to its port, and its port to the socket.
+    assert.match(rail.stdout, /\n {2}1 edge\(s\) inside "edge"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, 1 socket\(s\), each serving its own Worker at a port it declares, and 1 listener\(s\) it declares, each a socket config\.capnp serves, for Inv 19/);
 
     // The config this script writes, run as the declaration's args run it.
     // Two things are the run's and not the image's: the socket is moved to a

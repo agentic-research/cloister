@@ -58,7 +58,7 @@ export const cluster: Cluster = {
       "kind": {
         "external": {
           "image": "cloister:0.1.0",
-          "ipcSocket": "/run/cloister-uds/router.sock",
+          "ipcSocket": "",
           "httpPort": 8787,
           "args": [
             "serve",

@@ -34,7 +34,6 @@ services:
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - uds-run-cloister-uds:/run/cloister-uds
       - uds-run-cloister-uds-alice:/run/cloister-uds/alice
       - uds-run-cloister-uds-bob:/run/cloister-uds/bob
       - cloister-do:/data
@@ -66,13 +65,6 @@ services:
       - uds-run-cloister-uds-bob:/run/cloister-uds/bob
 
 volumes:
-  uds-run-cloister-uds:
-    # /run/cloister-uds — held by cloister-router
-    driver: local
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: "mode=1777"
   uds-run-cloister-uds-alice:
     # /run/cloister-uds/alice — held by alice-tenant, cloister-router
     driver: local

@@ -86,7 +86,7 @@ services:
 
 volumes:
   uds-run-cloister-uds:
-    # /run/cloister-uds — held by cloister-router, rosary
+    # /run/cloister-uds — held by rosary, cloister-router
     driver: local
     driver_opts:
       type: tmpfs
