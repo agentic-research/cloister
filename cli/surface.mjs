@@ -412,13 +412,14 @@ export const COMMANDS = [
       "its kind: a ConfigMap or Secret reference that resolves to nothing, or a " +
       "declared connection that no value names (unknown). --fail-on refuses the " +
       "kinds it names, before anything is written. ADR-0069 §1, ADR-0070 §2-4. With --locked, a container whose image has no digest, " +
-      "or runs a digest other than the lock's pin for its bundle, is refused before " +
-      "anything is written (ADR-0083 §5).",
+      "or that runs its bundle's image by another digest, is refused before anything is written. " +
+      "A bundle's image is the one every placement runs, by the digest cluster.toml writes or " +
+      "cluster.lock.toml pins (ADR-0083 §1, §5).",
     flags: [
       { flag: "--out", value: "<dir>", required: true, summary: "output directory (may exist, but only with files this run writes)" },
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose placements and targets are lowered" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },
-      { flag: "--locked", summary: "refuse a container image that is not pinned by digest, or is not the lock's pin for its bundle (ADR-0083 §5)" },
+      { flag: "--locked", summary: "refuse a container image that is not pinned by digest, or runs its bundle's image by another digest (ADR-0083 §5)" },
       { flag: "--fail-on", value: "<kinds>", summary: "exit 3, with nothing written, when the address check reports a note of these kinds: unknown (for CI). Exit 1 means the manifests were refused or could not be read, 2 that it was called wrongly" },
     ],
     seeAlso: "docs/adr/0070-placements-and-channel-strength.md",
@@ -467,9 +468,13 @@ export const COMMANDS = [
       "Knative Service is dialled on 80 and a Kubernetes Service maps port to targetPort. " +
       "The same row may set expose for that placement only, so a port that is \"edge\" " +
       "as deployed can be \"cluster\" on a local cluster. " +
-      "If any bundle cannot be lowered, nothing is written. cluster.toml is the only input, so a " +
-      "hand-written file and one drafted by `inspect --draft` are lowered the same way. " +
-      "The image, entry point, args and literal env values are written as declared, and so " +
+      "If any bundle cannot be lowered, nothing is written. cluster.toml is the only declaration " +
+      "read, so a hand-written file and one drafted by `inspect --draft` are lowered the same way. " +
+      "The image is the one every placement runs: the bundle's own, else the one a producer " +
+      "publishes for it, else the one the inputs that run in it name, as cluster.lock.toml " +
+      "records them, by the digest the declaration writes or the lock pins (ADR-0083). A bundle " +
+      "with none of these is refused. The entry point, args and " +
+      "literal env values are written as declared, and so " +
       "are the CPU and memory limits ([bundles.external.limits]), as the container's " +
       "resources.limits, which its requests default to (ADR-0088). An " +
       "env row bound to a connection is set to that connection's address in this " +

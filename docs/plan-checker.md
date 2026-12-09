@@ -206,10 +206,12 @@ that is the bundle there is held to it, field by field:
   placement row names it (`container = "main"`, as `--container` drafts it),
   and nothing else decides;
 - the image, by digest where both sides give one, wherever each side's
-  registry is. A digest the lock pins (`cloister cluster resolve`) is the
-  bundle's. Without a digest on both sides the same reference is evidence,
-  and a different one is `unknown`, not contradicted: a registry path is
-  often per environment;
+  registry is. The bundle's image is the one every placement runs: its own,
+  else the one a producer publishes for it or the inputs that run in it
+  name, as the lock records it. A digest the lock pins
+  (`cloister cluster resolve`) is the bundle's. Without a digest on both
+  sides the same reference is evidence, and a different one is `unknown`,
+  not contradicted: a registry path is often per environment;
 - the command and arguments, as the two would start from the same image:
   `command = ["/app", "serve"]` with `args = ["--x"]` is the same start as
   `command = ["/app"]` with `args = ["serve", "--x"]`. What the image adds is

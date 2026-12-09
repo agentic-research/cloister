@@ -190,7 +190,7 @@ const placed = (kind, runs = "") => toml({
 async function containerOf(kind, runs = "") {
   const cluster = await parseTomlToCluster(placed(kind, runs));
   const lower = kind === "knative" ? knativeWorkload : kubernetesWorkload;
-  const text = lower(cluster.bundles[0], { bundles: cluster.bundles.map(checkableBundle), connections: [], env: "local" });
+  const text = lower(cluster.bundles[0], { bundles: cluster.bundles.map(checkableBundle), connections: [], env: "local", declared: cluster });
   const objects = parseAllDocuments(text).map((d) => d.toJSON());
   const pod = objects.find((o) => ["Deployment", "Job", "Service"].includes(o.kind) && o.spec?.template)?.spec.template.spec;
   return { text, container: pod.containers[0] };
@@ -204,7 +204,7 @@ test("Kubernetes and Knative are given the limits as declared, and no requests, 
     assert.match(text, /#   - its memory limit, which its request defaults to/);
   }
   const cluster = await parseTomlToCluster(toml({ placements: '\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "tool.yaml"\n' }));
-  const none = kubernetesWorkload(cluster.bundles[0], { bundles: cluster.bundles.map(checkableBundle), connections: [], env: "local" });
+  const none = kubernetesWorkload(cluster.bundles[0], { bundles: cluster.bundles.map(checkableBundle), connections: [], env: "local", declared: cluster });
   assert.doesNotMatch(none, /resources|limit/);
 });
 

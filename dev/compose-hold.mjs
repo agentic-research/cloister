@@ -104,10 +104,11 @@ function gatewayOf(service) {
   return gateway;
 }
 
-// The emitter writes `pull_policy: never`, so the images are fetched here.
-// A Worker inside another bundle's workerd has no image: it runs in its
-// host's (ADR-0089 §3).
-for (const image of new Set(view.cluster.bundles.flatMap((b) => (b.kind.external ? [b.kind.external.image] : [])))) {
+// The emitter writes `pull_policy: never`, so the images are fetched here:
+// the ones the file runs, as the emitter decided each (ADR-0083 §1), listed
+// by compose. A Worker inside another bundle's workerd has no service: it
+// runs in its host's image (ADR-0089 §3).
+for (const image of new Set(compose("config", "--images").split("\n").filter(Boolean))) {
   say(`pulling ${image}`);
   execFileSync("docker", ["pull", "--quiet", image], { stdio: "inherit" });
 }

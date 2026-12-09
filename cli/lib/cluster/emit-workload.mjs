@@ -2,11 +2,12 @@
 //
 // Lower a bundle to the workload of one placement (ADR-0074 §7).
 //
-// cluster.toml is the one description: a bundle's image, arguments, run mode
-// and environment are declared there, whoever wrote it. This module turns
-// that into the object a placement runs. It reads nothing else: not a plan,
-// not a manifest. A second placement is a second function here, over the same
-// bundle.
+// cluster.toml is the one description: a bundle's arguments, run mode and
+// environment are declared there, whoever wrote it, and its image is decided
+// from it and its lock, as every placement decides it (`decidedImage`,
+// ADR-0083 §1). This module turns that into the object a placement runs. It
+// reads nothing else: not a plan, not a manifest. A second placement is a
+// second function here, over the same bundle.
 //
 // Most of a bundle is the same in every placement. One thing is not: the
 // address of each bundle it calls. That is why an env row may be a BINDING to
@@ -38,7 +39,7 @@ import { stringify as stringifyYaml } from "yaml";
 
 import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, placementFor, portsFor, secretIn, serviceHost, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
-import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
+import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
 import { hostFlags, workerConnections } from "./worker-connections.mjs";
@@ -174,48 +175,79 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
 }
 
 /** The header every lowered manifest starts with: where each part came from. */
-function headerOf({ name, env, what, external, literal, bound, secrets, inside, tail, pinnedBy, resources = {} }) {
+function headerOf({ name, env, what, external, source, literal, bound, secrets, inside, tail, pinnedBy, resources = {} }) {
   const section = (title, items) => (items.length ? [`# ${title}`, ...items.map((i) => `#   - ${i}`)] : []);
-  return [
-    `# LOWERED. Written by \`cloister cluster lower\` from cluster.toml, for env "${env}".`,
-    `# "${name}" as ${what}. Read it before you apply it.`,
-    "#",
-    ...(pinnedBy
-      ? [`# Its image runs by the digest ${pinnedBy} (ADR-0083).`]
-      : [
-        `# Its image ${external.image} is not pinned by digest: it runs whatever its tag names`,
-        "# when the pod starts. `cloister cluster resolve` pins one that names a registry (ADR-0083).",
-      ]),
-    "#",
+  // An image an input names is not declared in cluster.toml, so a bundle may
+  // have nothing in these.
+  const sections = [
     ...section("As cluster.toml declares it:", [
-      "image", ...(external.entryPoint ? ["command"] : []), ...(external.args?.length ? ["args"] : []), ...literal,
+      ...(source.by === "operator" ? ["image"] : []), ...(external.entryPoint ? ["command"] : []), ...(external.args?.length ? ["args"] : []), ...literal,
       ...Object.keys(resources.limits ?? {}).map((field) => `its ${field} limit, which its request defaults to`),
     ]),
     ...section("Written for this placement:", bound),
     ...section("Nothing written here:", inside),
     ...section("For you to provide:", secrets),
+  ];
+  return [
+    `# LOWERED. Written by \`cloister cluster lower\` from cluster.toml, for env "${env}".`,
+    `# "${name}" as ${what}. Read it before you apply it.`,
     "#",
+    ...imageLines(source, pinnedBy),
+    "#",
+    ...(sections.length ? [...sections, "#"] : []),
     ...tail.map((line) => (line === "" ? "#" : `# ${line}`)),
     "",
   ].join("\n");
 }
 
-function requireWorkload(bundle) {
+/**
+ * What the header says of the image: where it is named when cluster.toml does
+ * not name it (ADR-0038), and which file pins its digest (ADR-0083).
+ */
+function imageLines(source, pinnedBy) {
+  const named = {
+    operator: [],
+    producer: [
+      `# Its image is the one input "${source.input}" publishes for it: cluster.lock.toml records`,
+      `# it at [[inputs.${source.input}.ociBundles]] (ADR-0038).`,
+    ],
+    input: [
+      "# Its image is the one the inputs that run in it name: cluster.lock.toml records it",
+      `# at [inputs.${source.input}.oci] (ADR-0038, ADR-0089 §5).`,
+    ],
+  }[source.by];
+  return [
+    ...named,
+    ...(pinnedBy
+      ? [`# Its image runs by the digest ${pinnedBy} (ADR-0083).`]
+      : [
+        `# Its image ${source.ref} is not pinned by digest: it runs whatever its tag names`,
+        "# when the pod starts. `cloister cluster resolve` pins one that names a registry (ADR-0083).",
+      ]),
+  ];
+}
+
+/**
+ * A bundle's workload and the image it runs, which every placement runs
+ * (`decidedImage`, ADR-0083 §1): refused when the bundle is not external, or
+ * nothing decides its image.
+ */
+function requireWorkload(bundle, lock, declared) {
   const external = bundle.kind?.external;
-  const where = `bundle "${bundle.name}"`;
-  if (!external) throw new Error(`${where} is not an external bundle; only an external bundle has a workload to write`);
-  if (!external.image) throw new Error(`${where} has no [bundles.external] image; a workload cannot be written without one`);
-  return external;
+  if (!external) throw new Error(`bundle "${bundle.name}" is not an external bundle; only an external bundle has a workload to write`);
+  const { source, why } = decidedImage(lock, bundle.name, declared);
+  if (source === null) throw new Error(why);
+  return { external, source };
 }
 
 /**
  * The image a workload runs (ADR-0083 §1), and which file pins its digest:
- * cluster.toml when the declaration writes it, otherwise the lock.
+ * cluster.toml when the operator's image writes it, otherwise the lock.
  */
-function workloadImage(external, images) {
-  const pinned = pinnedImage(external.image, images);
-  if (pinned === null) return { image: external.image, pinnedBy: null };
-  return { image: pinned, pinnedBy: parseImageRef(external.image).digest ? "cluster.toml writes" : "cluster.lock.toml pins" };
+function workloadImage(source) {
+  if (!parseImageRef(source.ref).digest) return { image: source.ref, pinnedBy: null };
+  const written = source.by === "operator" && parseImageRef(source.declared).digest;
+  return { image: source.ref, pinnedBy: written ? "cluster.toml writes" : "cluster.lock.toml pins" };
 }
 
 /**
@@ -276,14 +308,15 @@ function admitted(name, callers, bridges) {
  * a Job when the bundle runs to completion.
  *
  * @param {object} bundle a validated bundle (the zod shape)
- * @param {{bundles: Array, connections: Array, env: string, images?: Map<string, string>}} cluster the
- *   checkable bundles (see `checkableBundle`), normalized connections, and the
- *   lock's image pins (`lockedImages`)
+ * @param {{bundles: Array, connections: Array, env: string, lock?: object, declared: object}} cluster the
+ *   checkable bundles (see `checkableBundle`), normalized connections, the
+ *   parsed cluster.lock.toml ({} when there is none), and the cluster as
+ *   declared: the image is decided from the last two (`decidedImage`)
  * @returns {string} YAML, with a header saying where each part came from
  */
-export function kubernetesWorkload(bundle, { bundles, connections, env, images = new Map(), declared }) {
-  const external = requireWorkload(bundle);
-  const { image, pinnedBy } = workloadImage(external, images);
+export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {}, declared }) {
+  const { external, source } = requireWorkload(bundle, lock, declared);
+  const { image, pinnedBy } = workloadImage(source);
   const name = bundle.name;
   const byName = new Map(bundles.map((b) => [b.name, b]));
   const ports = portsFor(byName.get(name), env).filter(isExposed);
@@ -337,7 +370,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
     }),
   )];
   const header = headerOf({
-    name, env, external, literal, bound, secrets, inside, pinnedBy, resources,
+    name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: `a ${job ? "Job" : "Deployment"}${ports.length ? " and a Service" : ""}`,
     tail: admitted(name, callers, bridgedConnections(bundles, connections, env).filter((e) => e.to === name)),
   });
@@ -350,11 +383,11 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, images =
  * Knative serves one HTTP port per Service and dials it on 80, so the bundle
  * must expose exactly one port, dialled on 80 in this placement, speaking a
  * protocol Knative has a wire for. A job is not a Knative Service: it has no
- * requests to scale on.
+ * requests to scale on. Its options are `kubernetesWorkload`'s.
  */
-export function knativeWorkload(bundle, { bundles, connections, env, images = new Map(), declared }) {
-  const external = requireWorkload(bundle);
-  const { image, pinnedBy } = workloadImage(external, images);
+export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, declared }) {
+  const { external, source } = requireWorkload(bundle, lock, declared);
+  const { image, pinnedBy } = workloadImage(source);
   const name = bundle.name;
   const where = `bundle "${name}"`;
   if (external.runs === "job") {
@@ -389,7 +422,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, images = ne
     spec: { template: { metadata: { labels: { [LABEL]: name } }, spec: { containers: [container] } } },
   };
   const header = headerOf({
-    name, env, external, literal, bound, secrets, inside, pinnedBy, resources,
+    name, env, external, source, literal, bound, secrets, inside, pinnedBy, resources,
     what: "a Knative Service",
     tail: [
       `Peers dial it on port ${port.port}; its container listens on ${port.listen}.`,

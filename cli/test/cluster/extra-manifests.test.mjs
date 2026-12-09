@@ -357,7 +357,7 @@ test("--locked reads the images of every file, and names the file a container is
     ["web", "web-migrate.yaml", ["example.com/migrate:1"]],
     ["web", "web.yaml", ["example.com/web:1"]],
   ]);
-  const problems = lockedManifestProblems({ manifests: lowered.images, declared: new Map(), images: new Map() });
+  const problems = lockedManifestProblems({ manifests: lowered.images, decided: new Map() });
   assert.deepEqual(problems.map((p) => p.split(":")[0]), ["api.yaml", "web-migrate.yaml", "web.yaml"]);
   assert.match(problems[1], /^web-migrate\.yaml: Job "migrate" container "migrate" runs example\.com\/migrate:1, which is not pinned by digest\./);
 });

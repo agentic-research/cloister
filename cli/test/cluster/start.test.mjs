@@ -73,7 +73,7 @@ const PLACEMENTS = {
 };
 async function lowered(start, kind, workload) {
   const cluster = await parseTomlToCluster(toml(start, { placement: placed(kind) }));
-  const yaml = workload(cluster.bundles[0], { bundles: cluster.bundles.map(checkableBundle), connections: [], env: "local" });
+  const yaml = workload(cluster.bundles[0], { bundles: cluster.bundles.map(checkableBundle), connections: [], env: "local", declared: cluster });
   const objects = parseAllDocuments(yaml).map((d) => d.toJS());
   const spec = objects.map((o) => o.spec?.template?.spec).find(Boolean);
   const [container] = spec.containers;

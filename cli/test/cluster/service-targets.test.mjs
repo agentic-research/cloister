@@ -86,7 +86,7 @@ test("it is written back as a table of its own, and a bundle target writes none"
 
 test("lowering gives the caller the Service's cluster DNS name, at the port the connection declares", async () => {
   const cluster = await parseTomlToCluster(toml());
-  const opts = { bundles: cluster.bundles, connections: cluster.connections, env: "local" };
+  const opts = { bundles: cluster.bundles, connections: cluster.connections, env: "local", declared: cluster };
   const app = cluster.bundles.find((b) => b.name === "app");
   assert.deepEqual(envOf(kubernetesWorkload(app, opts)), [{ name: "LEDGER_URL", value: "http://ledger.ops.svc.cluster.local:8080/v1" }]);
   // A port the scheme implies is left out of the address.
@@ -95,7 +95,7 @@ test("lowering gives the caller the Service's cluster DNS name, at the port the 
   // A Knative caller is given the same address.
   const kn = await parseTomlToCluster(toml({ app: { kind: "knative", ports: HTTP_PORT } }));
   const knApp = kn.bundles.find((b) => b.name === "app");
-  assert.deepEqual(envOf(knativeWorkload(knApp, { bundles: kn.bundles, connections: kn.connections, env: "local" })), [{ name: "LEDGER_URL", value: "http://ledger.ops.svc.cluster.local:8080/v1" }]);
+  assert.deepEqual(envOf(knativeWorkload(knApp, { bundles: kn.bundles, connections: kn.connections, env: "local", declared: kn })), [{ name: "LEDGER_URL", value: "http://ledger.ops.svc.cluster.local:8080/v1" }]);
 });
 
 test("cluster graph shows the edge as none, to a Service with no tier, and says why", async () => {

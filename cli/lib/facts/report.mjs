@@ -50,7 +50,7 @@ import { hostBindings } from "../cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
-import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
+import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
 import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
 
@@ -1236,11 +1236,11 @@ const endsWith = (list, suffix) => suffix.length <= list.length && suffix.every(
  * `unknown`. A finding names the field, never the value: an argument or an
  * env value may hold an address or worse, and the report is printed.
  *
- * `images` is the lock's pins (`lockedImages`): a bundle's image is the one
- * a placement runs, by the digest the declaration writes or the lock pins
- * (ADR-0083).
+ * `lock` is the parsed cluster.lock.toml: a bundle's image is the one every
+ * placement runs, decided from cluster.toml and the lock (`decidedImage`,
+ * ADR-0083 §1), by the digest the declaration writes or the lock pins.
  */
-function compareRuns(join, cluster, env, images) {
+function compareRuns(join, cluster, env, lock) {
   const findings = [];
   for (const b of cluster?.bundles ?? []) {
     const external = b.kind?.external;
@@ -1298,7 +1298,7 @@ function compareRuns(join, cluster, env, images) {
       say("container", named, "evidenced", { matched });
     }
 
-    compareImage(external.image, images, w.bundle, run, (kind, basis) => say("image", "", kind, basis));
+    compareImage(decidedImage(lock, b.name, cluster), w.bundle, run, (kind, basis) => say("image", "", kind, basis));
     // A host is started with its args and then the address of each binding
     // that leaves its workerd (ADR-0075 §14).
     const bindings = hostBindings(cluster, b);
@@ -1378,14 +1378,22 @@ function compareLimits(external, bundle, run, say) {
 /**
  * The image: by digest where both sides give one, since a registry path is
  * per environment and a digest is not. Otherwise only the same reference is
- * evidence, and a different one is not known to be a different image.
+ * evidence, and a different one is not known to be a different image. The
+ * bundle's image is the one every placement runs (`decidedImage`): the
+ * operator's, else the one its inputs name.
  */
-function compareImage(declared, images, bundle, run, say) {
+function compareImage({ source, linked }, bundle, run, say) {
   if (!run.reads.image) return say("unknown", { reason: "the mapping does not read its image" });
   if (bundle.imageWithheld) return say("unknown", { reason: `its image is ${bundle.imageWithheld} and was not read` });
   if (bundle.image === "") return say("unknown", { reason: "these inputs do not show its image" });
-  if (!declared) return say("unknown", { reason: "cluster.toml writes no image for the bundle; one derived from an input is not read here" });
-  const ours = pinnedImage(declared, images) ?? declared;
+  if (source === null) {
+    return say("unknown", {
+      reason: linked.size > 1
+        ? `cluster.toml writes no image for the bundle, and the inputs that run in it name ${linked.size} images: a bundle runs one, and nothing decides which`
+        : "cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml",
+    });
+  }
+  const ours = source.ref;
   const ourDigest = parseImageRef(ours).digest;
   const theirDigest = parseImageRef(bundle.image).digest;
   if (ourDigest && theirDigest) {
@@ -1861,10 +1869,10 @@ const valueField = (value) => (value.name ? `${value.field} "${value.name}"` : v
  * (checkout.mjs): its files, and each kind it added or changed. The report
  * says what checked each kind, so a reviewer sees the check grow.
  *
- * `images` is the lock's image pins (`lockedImages` over cluster.lock.toml),
- * so a bundle's image is compared as a placement runs it (ADR-0083).
+ * `lock` is the parsed cluster.lock.toml ({} when there is none), so a
+ * bundle's image is compared as every placement runs it (ADR-0083).
  */
-export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null, images = new Map() } = {}) {
+export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null, lock = {} } = {}) {
   const byType = (type) => facts.filter((f) => f.type === type);
 
   // Workers: Terraform scripts, Terraform Workers with their versions, and
@@ -1971,7 +1979,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
   const sections = declaredSections(facts, kind, { registry, withRun: checkValues, containers });
   const join = joinByName(sections, cluster, env);
   const connections = compareConnections(join, cluster, env, workerBundles, workerJoin.unjoined);
-  const values = checkValues ? compareRuns(join, cluster, env, images) : [];
+  const values = checkValues ? compareRuns(join, cluster, env, lock) : [];
 
   const workerNames = new Set(workers.map((w) => w.name));
   const routes = byType("cloudflare_workers_route").map((f) => {

@@ -260,11 +260,17 @@ from its layout.
      image, so any of them pins the same bytes. The first of them by name is
      the one whose row records what a placement derives from it.
 
-   Compose runs its reference, as before (`resolveBundleImage`). Kubernetes
-   runs the operator's image, the first of the three, and lowers no bundle
-   without one (Still open, below). The microVM placement reads the pin, and
-   the rootfs rows, on the lock row that decided the image (`lockedPin`,
-   `cli/lib/runtime/rootfs-lock.mjs`):
+   Compose and Kubernetes run its reference. Compose writes it as before
+   (`resolveBundleImage`). `decidedImage` reads the decision from
+   `cluster.toml` and its lock for every reader that has the two:
+   - `cluster lower` writes the reference into a workload's manifest, and
+     refuses a bundle that nothing gives an image;
+   - `cluster k8s --locked` refuses a manifest that runs the image by another
+     digest;
+   - `inspect` compares a workload's image with it.
+
+   The microVM placement reads the pin, and the rootfs rows, on the lock row
+   that decided the image (`lockedPin`, `cli/lib/runtime/rootfs-lock.mjs`):
 
    | Decided by | Lock row | Pulled from a registry |
    |---|---|---|
@@ -346,14 +352,15 @@ they record are unchanged.
 - `cli/test/cluster/demo-locks.test.mjs` holds each committed demo lock to its
   `cluster.toml`. Every microVM bundle's image is pinned on the row of the
   reference it declares, and `runtime plan` runs that row's rootfs.
+- `cli/test/cluster/locked.test.mjs` covers a bundle whose image its input
+  names. `cluster lower` writes the image by the lock's digest, and
+  `cluster k8s --locked` refuses the manifest once the lock pins another
+  digest. With nothing to give it an image, lowering refuses it.
+- `cli/test/facts/values.test.mjs` holds `inspect` to the same image, by
+  digest, and to naming no image when two inputs name different ones.
 
 ### Still open
 
 - `runtime import --layout` could record the local build itself, from the
   layout's manifest digest. Today the operator writes the row, or a tool such
   as the demo's `pin-layouts.mjs` does.
-- The Kubernetes placement does not read this decision yet. `cluster lower`
-  writes a workload's image from the operator's image, and refuses a bundle
-  that declares none, so a bundle whose image comes from a producer or an
-  input is not lowered. `cluster k8s --locked` holds a manifest to the
-  operator image's pin only.

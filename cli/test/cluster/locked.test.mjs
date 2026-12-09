@@ -117,20 +117,21 @@ test("kubernetes: every init and app container's image is read, from every workl
   ]);
 });
 
-test("kubernetes: an image with no digest, or a digest other than the lock's pin for its bundle, is refused", () => {
+test("kubernetes: an image with no digest, or its bundle's image by another digest, is refused", () => {
   const manifests = [{ bundle: "web", path: "web.yaml", images: [
     { workload: 'Deployment "web"', container: "web", image: `ghcr.io/acme/web:1@${A}` },
     { workload: 'Deployment "web"', container: "proxy", image: `ghcr.io/acme/proxy@${B}` },
     { workload: 'Deployment "web"', container: "debug", image: "busybox:1" },
   ] }];
-  const declared = new Map([["web", "ghcr.io/acme/web:1"]]);
-  assert.deepEqual(lockedManifestProblems({ manifests, declared, images: new Map([["ghcr.io/acme/web:1", A]]) }), [
+  assert.deepEqual(lockedManifestProblems({ manifests, decided: new Map([["web", `ghcr.io/acme/web:1@${A}`]]) }), [
     'web.yaml: Deployment "web" container "debug" runs busybox:1, which is not pinned by digest. --locked applies only a digest cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)',
   ]);
-  const moved = lockedManifestProblems({ manifests: [{ ...manifests[0], images: manifests[0].images.slice(0, 2) }], declared, images: new Map([["ghcr.io/acme/web:1", B]]) });
+  const moved = lockedManifestProblems({ manifests: [{ ...manifests[0], images: manifests[0].images.slice(0, 2) }], decided: new Map([["web", `ghcr.io/acme/web:1@${B}`]]) });
   assert.deepEqual(moved, [
-    `web.yaml: Deployment "web" container "web" runs ghcr.io/acme/web:1@${A}, but cluster.lock.toml pins ghcr.io/acme/web:1@${B} for bundle "web". Lower it again, or update the manifest (ADR-0083 §5)`,
+    `web.yaml: Deployment "web" container "web" runs ghcr.io/acme/web:1@${A}, but bundle "web" runs ghcr.io/acme/web:1@${B} (ADR-0083 §1). Update the manifest, or remove it and lower it again (ADR-0083 §5)`,
   ]);
+  // A bundle whose image nothing pins holds a container to no digest.
+  assert.deepEqual(lockedManifestProblems({ manifests: [{ ...manifests[0], images: manifests[0].images.slice(0, 1) }], decided: new Map([["web", "ghcr.io/acme/web:1"]]) }), []);
 });
 
 const LOWER = `[metadata]
@@ -168,5 +169,49 @@ test("`cluster k8s --locked` refuses a manifest lowered before its image was pin
     mkdirSync(out, { recursive: true });
     assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], quiet), 0);
     assert.ok(readdirSync(out).length > 0);
+  });
+});
+
+// A bundle that declares no image runs the one its input names (ADR-0038):
+// lowering writes it, by the digest the lock pins, and --locked holds the
+// manifest to it as every placement decides it (ADR-0083 §1).
+const NAMED_BY_INPUT = LOWER.replace('image = "example.com/orders:1"\n', "").replace("[[bundles]]", '[inputs.orders]\nref = "file:///orders/server.json"\n\n[[bundles]]');
+const INPUT_LOCK = `schema = "cloister/lockfile/v1"\n\n[inputs.orders.oci]\nidentifier = "example.com/orders"\ndigest = "${A}"\n`;
+
+test("a bundle whose image its input names is lowered by the lock's digest, and --locked holds its manifest to it", async () => {
+  await inDir({ "cluster.toml": NAMED_BY_INPUT, "cluster.lock.toml": INPUT_LOCK }, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
+    assert.match(manifest, new RegExp(`\\n +image: example\\.com/orders@${A}\\n`));
+    // cluster.toml does not declare it, so the header does not say it does.
+    assert.ok(manifest.includes(
+      "#\n" +
+        "# Its image is the one the inputs that run in it name: cluster.lock.toml records it\n" +
+        "# at [inputs.orders.oci] (ADR-0038, ADR-0089 §5).\n" +
+        "# Its image runs by the digest cluster.lock.toml pins (ADR-0083).\n" +
+        "#\n" +
+        "# `cloister cluster k8s` admits only its declared callers: none.\n",
+    ), manifest);
+    const out = join(dir, "out");
+    assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], quiet), 0);
+
+    // The lock moves on: the manifest lowered before it runs another digest.
+    writeFileSync(join(dir, "cluster.lock.toml"), INPUT_LOCK.replace(A, B));
+    rmSync(out, { recursive: true, force: true });
+    const errors = [];
+    assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], { log: () => {}, errLog: (l) => errors.push(l) }), 1);
+    assert.equal(errors[0],
+      `cloister cluster k8s: orders.yaml: Deployment "orders" container "orders" runs example.com/orders@${A}, but bundle "orders" runs ` +
+        `example.com/orders@${B} (ADR-0083 §1). Update the manifest, or remove it and lower it again (ADR-0083 §5)`);
+  });
+});
+
+test("lowering refuses a bundle nothing gives an image, and says what would", async () => {
+  await inDir({ "cluster.toml": NAMED_BY_INPUT }, async (dir) => {
+    await assert.rejects(lowerDir({ root: dir, env: "local" }), {
+      message: 'bundle "orders" has no image to run: it declares no [bundles.external] image, and no input that runs in it has an image ' +
+        "pinned in cluster.lock.toml. Declare its image, or run `cloister cluster resolve` (ADR-0083 §1)",
+    });
+    assert.equal(existsSync(join(dir, "orders.yaml")), false);
   });
 });

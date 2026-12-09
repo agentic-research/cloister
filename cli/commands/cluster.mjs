@@ -146,14 +146,14 @@ export async function lowerDir({ root, env }) {
   const { parseTomlToCluster, checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
   const { placementFor, requireManifest } = await import("../lib/cluster/connections.mjs");
   const { kubernetesWorkload, knativeWorkload, LOWERED_KINDS } = await import("../lib/cluster/emit-workload.mjs");
-  const { lockedImages } = await import("../lib/oci-artifact.mjs");
   const { parse: parseToml } = await import("smol-toml");
   const cluster = await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8"));
   const bundles = cluster.bundles.map(checkableBundle);
   const connections = cluster.connections ?? [];
-  // The lock's image pins, so a lowered workload runs by digest (ADR-0083 §1).
+  // The lock, from which with cluster.toml a workload's image is decided, as
+  // every placement decides it, and run by digest (ADR-0083 §1).
   const lockPath = resolve(root, "cluster.lock.toml");
-  const images = existsSync(lockPath) ? lockedImages(parseToml(readFileSync(lockPath, "utf8"))) : new Map();
+  const lock = existsSync(lockPath) ? parseToml(readFileSync(lockPath, "utf8")) : {};
   const written = [];
   const kept = [];
   const pending = [];
@@ -164,7 +164,7 @@ export async function lowerDir({ root, env }) {
     const manifest = requireManifest(checkable, env, "cloister cluster lower");
     const dest = resolve(root, manifest);
     if (existsSync(dest)) { kept.push(manifest); continue; }
-    pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, images, declared: cluster }) });
+    pending.push({ manifest, dest, content: (kind === "knative" ? knativeWorkload : kubernetesWorkload)(bundle, { bundles, connections, env, lock, declared: cluster }) });
   }
   // Every manifest is worked out before any is written: a bundle that cannot
   // be lowered stops the run with nothing half-done on disk.
@@ -267,12 +267,13 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
   if (locked) {
     // Before anything is written: a locked lowering applies only pinned images (ADR-0083 §5).
     const { lockedManifestProblems } = await import("../lib/cluster/emit-k8s.mjs");
-    const { lockedImages } = await import("../lib/oci-artifact.mjs");
+    const { decidedImage } = await import("../lib/oci-artifact.mjs");
     const { parse: parseToml } = await import("smol-toml");
     const lockPath = resolve(root, "cluster.lock.toml");
-    const images = existsSync(lockPath) ? lockedImages(parseToml(readFileSync(lockPath, "utf8"))) : new Map();
-    const declared = new Map(cluster.bundles.map((b) => [b.name, b.kind?.external?.image ?? ""]));
-    const problems = lockedManifestProblems({ manifests, declared, images });
+    const lock = existsSync(lockPath) ? parseToml(readFileSync(lockPath, "utf8")) : {};
+    // The image each bundle runs, as every placement decides it (ADR-0083 §1).
+    const decided = new Map(manifests.map(({ bundle }) => [bundle, decidedImage(lock, bundle, cluster).source?.ref ?? ""]));
+    const problems = lockedManifestProblems({ manifests, decided });
     if (problems.length > 0) throw new LockedRefusal(problems);
   }
   // What the containers' own strings say about the graph, and what could not

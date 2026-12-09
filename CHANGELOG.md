@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Kubernetes and `inspect` read a bundle's image from the same decision (ADR-0083, amended 2026-12-09)
+
+- `cluster lower` writes the image every placement runs for a bundle. That
+  is the operator's image, else the image a producer names for the bundle,
+  else the one image the inputs that run in it name, by the digest the
+  lock pins. It wrote the operator's image only, and refused a bundle that
+  declared none. A bundle nothing gives an image is still refused, and the
+  refusal says what would give it one. A lowered manifest's header says
+  where an image it did not take from `cluster.toml` is recorded.
+- `cluster k8s --locked` holds a container to its bundle's image as that
+  decision makes it. Before, only an operator's image was held to its pin.
+  The refusal says which image the bundle runs, and that a manifest is
+  updated, or removed and lowered again, since lowering never overwrites
+  one.
+- `inspect` compares a workload's image with the same image. A bundle
+  whose image its inputs name was not compared. When the inputs name two
+  images the finding is unknown, and it names neither image.
+- `dev/compose-hold.mjs` pulls the images the compose file it starts runs,
+  as compose lists them, instead of reading `cluster.toml`'s.
+
 ### 2026-12 — the microVM placement runs the image every placement runs (ADR-0083, amended 2026-12-09)
 
 - **Breaking: the microVM placement runs the image `cluster.toml` decides

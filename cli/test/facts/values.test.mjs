@@ -249,7 +249,27 @@ test("the lock's pin is the bundle's digest", async () => {
   container(doc, CALLER).planned.image = `${IMAGE}@${DIGEST}`;
   const cluster = await callerImage(IMAGE);
   assert.deepEqual(one(check(doc, cluster), "caller", "image")[0], "unknown");
-  assert.deepEqual(one(check(doc, cluster, { images: new Map([[IMAGE, DIGEST]]) }), "caller", "image"), ["evidenced", "the same digest"]);
+  assert.deepEqual(one(check(doc, cluster, { lock: { images: [{ ref: IMAGE, digest: DIGEST }] } }), "caller", "image"), ["evidenced", "the same digest"]);
+});
+
+test("a bundle whose image its inputs name is held to that image, as every placement runs it", async () => {
+  const doc = plan();
+  container(doc, CALLER).planned.image = `registry.k8s.io/e2e-test-images/agnhost@${DIGEST}`;
+  // The caller declares no image, and the inputs named run in it.
+  const hosting = (...inputs) => clusterOf(plan(), (file) => {
+    delete bundleIn(file, "caller").external.image;
+    file.inputs = Object.fromEntries(inputs.map((name) => [name, { ref: `file:///${name}/server.json`, tenancy: { host: "caller" } }]));
+  });
+  const pinned = (rows) => ({ inputs: Object.fromEntries(rows.map(([name, identifier, digest]) => [name, { oci: { identifier, digest } }])) });
+  const AGNHOST = "registry.k8s.io/e2e-test-images/agnhost";
+  const cluster = await hosting("agnhost");
+  assert.deepEqual(one(check(doc, cluster, { lock: pinned([["agnhost", AGNHOST, DIGEST]]) }), "caller", "image"), ["evidenced", "the same digest"]);
+  assert.deepEqual(one(check(doc, cluster, { lock: pinned([["agnhost", AGNHOST, `sha256:${"b".repeat(64)}`]]) }), "caller", "image"), ["contradicted", "it runs another digest"]);
+  // Without the lock nothing names it.
+  assert.deepEqual(one(check(doc, cluster), "caller", "image"), ["unknown", "cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml"]);
+  // Two images decide neither, and the finding names neither: it names no value.
+  const both = pinned([["agnhost", AGNHOST, DIGEST], ["other", "registry.example.com/other", DIGEST]]);
+  assert.deepEqual(one(check(doc, await hosting("agnhost", "other"), { lock: both }), "caller", "image"), ["unknown", "cluster.toml writes no image for the bundle, and the inputs that run in it name 2 images: a bundle runs one, and nothing decides which"]);
 });
 
 test("inspect reads the lock beside cluster.toml, as `cluster resolve` writes it", async () => {
@@ -284,7 +304,7 @@ test("without a digest on both sides, only the same reference is evidence", asyn
   assert.deepEqual(one(report, "caller", "image"), ["unknown", "the workload's image gives no digest, and a reference is not compared across placements: a registry path is per environment"]);
 
   report = check(plan(), await callerImage(null));
-  assert.deepEqual(one(report, "caller", "image"), ["unknown", "cluster.toml writes no image for the bundle; one derived from an input is not read here"]);
+  assert.deepEqual(one(report, "caller", "image"), ["unknown", "cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml"]);
 });
 
 test("an image the plan withholds is unknown, never another image", async () => {

@@ -51,8 +51,7 @@
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { isPlatform } from "./platform.mjs";
-import { bundleImageSource, imageName, linkedImages, ociBundleClaims, ociPins, parseImageRef } from "../oci-artifact.mjs";
-import { inputHosts } from "../cluster/hosts.mjs";
+import { decidedImage, imageName, ociBundleClaims, parseImageRef } from "../oci-artifact.mjs";
 // The lock's keys for these rows are core's, with the rule that carries them
 // across a regeneration (ADR-0081).
 import { imageTable, LEGACY_ROOTFS_KEYS as LEGACY_KEYS, ROOTFS_KEY } from "../cluster/lockfile.mjs";
@@ -79,8 +78,8 @@ export function rootfsHex(digest) {
 
 /**
  * Where the image `bundle` runs is pinned in a parsed lock. The image is the
- * one every placement runs (`bundleImageSource`, ADR-0083 §1), and its pin
- * is the row that decided it (`kind`):
+ * one every placement runs (`decidedImage`, ADR-0083 §1), and its pin is the
+ * row that decided it (`kind`):
  *
  *   - `images` / `localBuilds`: the operator's image, by the reference
  *     declared, in `[[images]]`, or in `[[localBuilds]]` for a local build
@@ -105,32 +104,17 @@ export function rootfsHex(digest) {
  * @returns {{oci: object|null, kind: string|null, image: string, table: string, rows: string, why: string|null}}
  */
 export function lockedPin(lock, bundle, cluster) {
-  if (!Array.isArray(cluster?.bundles)) {
-    throw new Error("internal: lockedPin reads the image a bundle runs from its cluster, and none was given");
-  }
-  const declared = cluster.bundles.find((candidate) => candidate.name === bundle);
-  const { ociByInput, ociByBundle, images } = ociPins(lock);
-  const hosted = inputHosts(cluster.inputs ?? [], cluster.bundles).byHost.get(bundle) ?? [];
-  const source = bundleImageSource(declared?.kind?.external?.image ?? "", hosted, ociByInput, bundle, ociByBundle, images);
-  if (source === null) {
-    const linked = linkedImages(hosted, ociByInput);
-    const why = linked.size > 1
-      ? `the inputs that run in it name ${linked.size} images (` +
-        `${[...linked].map(([ref, names]) => `${names.join(", ")}: ${ref}`).join("; ")}), and a bundle runs one: ` +
-        `declare its image (ADR-0038, ADR-0089 §5)`
-      : `no input that runs in it has an image pinned in cluster.lock.toml. Declare its image, or run ` +
-        `\`cloister cluster resolve\` (ADR-0083 §1)`;
-    return absent(`bundle "${bundle}" has no image to run: it declares no [bundles.external] image, and ${why}`);
-  }
+  const { source, why } = decidedImage(lock, bundle, cluster);
+  if (source === null) return absent(why);
   if (source.by === "producer") {
-    const claim = ociBundleClaims(lock).get(bundle);
+    const { row } = ociBundleClaims(lock).get(bundle);
     const of = `(bundle "${bundle}")`;
     return {
-      oci: claim.row,
+      oci: row,
       kind: "ociBundles",
-      image: String(claim.row.identifier ?? ""),
-      table: `[[inputs.${claim.input}.ociBundles]] ${of}`,
-      rows: `[[inputs.${claim.input}.ociBundles.${ROOTFS_KEY}]] ${of}`,
+      image: String(row.identifier ?? ""),
+      table: `[[inputs.${source.input}.ociBundles]] ${of}`,
+      rows: `[[inputs.${source.input}.ociBundles.${ROOTFS_KEY}]] ${of}`,
       why: null,
     };
   }
