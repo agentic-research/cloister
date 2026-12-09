@@ -18,7 +18,7 @@
 // each test changes the plan or the draft in one place.
 
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -272,8 +272,9 @@ test("a bundle whose image its inputs name is held to that image, as every place
   assert.deepEqual(one(check(doc, await hosting("agnhost", "other"), { lock: both }), "caller", "image"), ["unknown", "cluster.toml writes no image for the bundle, and the inputs that run in it name 2 images: a bundle runs one, and nothing decides which"]);
 });
 
-test("inspect reads the lock beside cluster.toml, as `cluster resolve` writes it", async () => {
+test("inspect reads the lock beside cluster.toml, as `cluster resolve` writes it", async (t) => {
   const dir = mkdtempSync(join(tmpdir(), "cloister-values-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const doc = plan();
   container(doc, CALLER).planned.image = `${IMAGE}@${DIGEST}`;
   writeFileSync(join(dir, "plan.json"), JSON.stringify(doc));

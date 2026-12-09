@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -136,8 +136,9 @@ test("global color mode applies after the command name", () => {
   assert.doesNotMatch(plain.stdout, /\x1b\[/);
 });
 
-test("runtime operator commands delegate exact arguments to one Rust seam", () => {
+test("runtime operator commands delegate exact arguments to one Rust seam", (t) => {
   const temp = mkdtempSync(resolve(tmpdir(), "cloister-runtime-cli-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
   const record = resolve(temp, "argv.json");
   const fake = resolve(temp, "fake-runtime.mjs");
   writeFileSync(fake, fakeRuntimeSource());
@@ -169,8 +170,9 @@ test("runtime command never falls back when the configured binary is missing", (
   assert.match(result.stderr, /CLOISTER_HOST_RUNTIME_BIN/);
 });
 
-test("runtime command names the first-party install command when no provider exists", () => {
+test("runtime command names the first-party install command when no provider exists", (t) => {
   const temp = mkdtempSync(resolve(tmpdir(), "cloister-runtime-missing-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
   const result = run(["runtime", "doctor"], {
     CLOISTER_LIBEXEC_DIR: temp,
     CLOISTER_HOST_RUNTIME_BIN: "",
@@ -181,8 +183,9 @@ test("runtime command names the first-party install command when no provider exi
   assert.doesNotMatch(result.stderr, /task |runtime:build|rs\/target/);
 });
 
-test("runtime help is available before the provider is installed", () => {
+test("runtime help is available before the provider is installed", (t) => {
   const temp = mkdtempSync(resolve(tmpdir(), "cloister-runtime-help-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
   const result = run(["runtime", "doctor", "--help"], {
     CLOISTER_LIBEXEC_DIR: temp,
     CLOISTER_HOST_RUNTIME_BIN: "",
@@ -192,8 +195,9 @@ test("runtime help is available before the provider is installed", () => {
   assert.doesNotMatch(result.stderr, /runtime install|not installed/i);
 });
 
-test("runtime command executes the digest-verified provider artifact", () => {
+test("runtime command executes the digest-verified provider artifact", (t) => {
   const temp = mkdtempSync(resolve(tmpdir(), "cloister-runtime-provider-"));
+  t.after(() => rmSync(temp, { recursive: true, force: true }));
   const record = resolve(temp, "argv.json");
   const fake = resolve(temp, "cloister-host-runtime");
   writeFileSync(fake, fakeRuntimeSource());

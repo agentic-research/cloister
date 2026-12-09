@@ -7,11 +7,12 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { failedTests, runNodeTests } from "../../lib/dev/test-runner.mjs";
+import { failedTests, runNodeTests, tsxCacheName } from "../../lib/dev/test-runner.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -81,6 +82,59 @@ test("a passing run says nothing more", () => {
   const said = [];
   assert.equal(runNodeTests({ root: ROOT, spawn: fakeNode("ok 1 - a\n1..1\n", 0), log: (line) => said.push(line) }), 0);
   assert.deepEqual(said, []);
+});
+
+// A fake node that, before it writes its results, does what `leave` does in
+// the temp directory it was given.
+const leavingNode = (tap, status, leave) => (exe, args, opts) => {
+  leave(opts.env.TMPDIR);
+  return fakeNode(tap, status)(exe, args);
+};
+
+test("the tests run with a temp directory of the run's own, which holds tsx's cache as a link and is removed after", () => {
+  let seen;
+  const status = runNodeTests({
+    root: ROOT,
+    spawn: leavingNode("ok 1 - a\n1..1\n", 0, (temp) => {
+      seen = { temp, entries: readdirSync(temp), link: readlinkSync(join(temp, tsxCacheName())) };
+    }),
+    log: () => {},
+  });
+  assert.equal(status, 0);
+  assert.notEqual(seen.temp, tmpdir());
+  assert.deepEqual(seen.entries, [tsxCacheName()]);
+  assert.equal(seen.link, join(tmpdir(), tsxCacheName()));
+  assert.equal(existsSync(seen.temp), false);
+});
+
+test("a run whose tests leave anything in the temp directory fails, naming each entry", () => {
+  const said = [];
+  const status = runNodeTests({
+    root: ROOT,
+    spawn: leavingNode("ok 1 - a\n1..1\n", 0, (temp) => {
+      mkdirSync(join(temp, "cloister-leaky-Ab12Cd"));
+      writeFileSync(join(temp, "stray.txt"), "");
+    }),
+    log: (line) => said.push(line),
+  });
+  assert.equal(status, 1);
+  const text = said.join("\n");
+  assert.match(text, /left 2 entries in the temp directory/);
+  assert.match(text, /^ {2}cloister-leaky-Ab12Cd$/m);
+  assert.match(text, /^ {2}stray\.txt$/m);
+});
+
+test("a failing run that also leaves something keeps its status, and says both", () => {
+  const said = [];
+  const status = runNodeTests({
+    root: ROOT,
+    spawn: leavingNode(TAP, 3, (temp) => writeFileSync(join(temp, "stray.txt"), "")),
+    log: (line) => said.push(line),
+  });
+  assert.equal(status, 3);
+  const text = said.join("\n");
+  assert.match(text, /2 failing test\(s\):/);
+  assert.match(text, /left 1 entry in the temp directory/);
 });
 
 test("the terminal still gets the full results, as before", () => {

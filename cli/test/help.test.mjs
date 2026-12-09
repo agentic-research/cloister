@@ -5,10 +5,10 @@
 // configuration first: `runtime inspect --help` asked for an LLO control
 // socket, and `install --help` ran the install bootstrap.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,6 +18,7 @@ import { COMMANDS, renderCommandHelp, renderHelp } from "../surface.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const empty = mkdtempSync(join(tmpdir(), "cloister-help-"));
+after(() => rmSync(empty, { recursive: true, force: true }));
 
 /** The CLI as a user starts it, from an empty directory, with no configuration. */
 const cloister = (args) => spawnSync(process.execPath, [resolve(ROOT, "bin/cloister.mjs"), ...args], {
