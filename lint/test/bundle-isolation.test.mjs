@@ -1181,28 +1181,27 @@ test("Inv 4 — cluster-tier worker with external-server-backed binding passes (
   // The cloister-b65a20 carve-out: a service binding whose target has an
   // `external = (...)` entry in config.capnp is legitimate — it
   // terminates at a workerd-declared address inside the same bundle,
-  // not at another bundle, so no connection is required. cluster.toml
-  // still names it (Inv 16 (b)): a peer that is not a bundle is named by
-  // an input's serviceBinding, as this repository's [inputs.mache] names
-  // MACHE_MCP. The same Worker with no such input is the Inv 16 (b) case.
+  // not at another bundle, so no connection is required. Such a peer is
+  // an input that runs in no bundle, as this repository's [inputs.llo]
+  // is: its serviceBinding is generated onto the Worker of the bundle
+  // whose workerd this is, to an external service (ADR-0075 §17), and
+  // Inv 4 reads the binding the image runs. Declared by hand, the binding
+  // is refused (Inv 16 (a)).
   const scenario = makeScenario({
     clusterTs: clusterTs({
       bundles: [{ name: "tool-w", tier: "cluster", workerdServiceName: "tool-w" }],
       connections: [],
-      inputs: [{ name: "mache", host: "tool-w", serviceBinding: "MACHE_MCP" }],
+      inputs: [{ name: "llo", serviceBinding: "LSP_MCP" }],
     }),
     configCapnp: configCapnp({
-      workers: [{
-        name: "tool-w",
-        bindings: [{ name: "MACHE_MCP", service: "mache-mcp" }],
-        globalOutbound: NO_NETWORK.name,
-      }],
-      services: [{ name: "mache-mcp", external: true }],
+      workers: [{ name: "tool-w", bindings: [], globalOutbound: NO_NETWORK.name }],
     }),
   });
   try {
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 0, `expected clean lint, got status=${r.status}\nstderr:${r.stderr}\nstdout:${r.stdout}`);
+    assert.match(r.stdout, /1 binding\(s\) of inputs that run in no bundle generated the same way/);
+    assert.match(r.stdout, /1 binding\(s\) of cluster-tier Worker\(s\), each of a kind an invariant reads, for Inv 17/);
   } finally {
     scenario.cleanup();
   }
@@ -3161,11 +3160,31 @@ test("Inv 16 (b) — a hypervisor Worker's binding to an external service is nam
   const credential = lintScenario({ cluster: { bundles: [{ ...GATEWAY, holdsCredential: ["KEK_HELPER"] }] }, config });
   assert.equal(credential.status, 0, credential.stderr);
 
+  // A peer that is not a bundle is an input that runs in none, and its
+  // binding is generated (ADR-0075 §17): one written by
+  // hand is a second declaration of the name.
   const input = lintScenario({
     cluster: { bundles: [GATEWAY], inputs: [{ name: "helper", serviceBinding: "KEK_HELPER" }] },
     config,
   });
-  assert.equal(input.status, 0, input.stderr);
+  assert.equal(input.status, 1, input.stderr);
+  assert.match(input.stderr, /Worker "cloister" in config\.capnp declares a binding named "KEK_HELPER", and input "helper" declares serviceBinding "KEK_HELPER" and runs in no bundle, which generates that binding \(Inv 16 \(a\), ADR-0075 §14\)/);
+  assert.equal(input.stderr.match(VIOLATIONS)?.[1], "1", input.stderr);
+  const generated = lintScenario({
+    cluster: { bundles: [GATEWAY], inputs: [{ name: "helper", serviceBinding: "KEK_HELPER" }] },
+    config: { workers: [{ name: "cloister", bindings: [] }] },
+  });
+  assert.equal(generated.status, 0, generated.stderr);
+
+  // An input that runs in a bundle names the env row of a connection to it
+  // (ADR-0089 §5), so its name authorizes no binding by hand, and the
+  // refusal says where the input runs.
+  const inBundle = lintScenario({
+    cluster: { bundles: [GATEWAY, { name: "helper", tier: "cluster" }], inputs: [{ name: "helper", serviceBinding: "KEK_HELPER" }] },
+    config,
+  });
+  assert.equal(inBundle.status, 1, inBundle.stderr);
+  assert.match(inBundle.stderr, /has service binding "KEK_HELPER" \(→ external service "kek-helper"\), and cluster\.toml names it nowhere: no env row of "cloister-router" bound to a connection, no serviceBinding of an input that runs in no bundle, no holdsCredential entry \(Inv 16, ADR-0075 §13\)\. Input "helper" declares it as its serviceBinding and runs in bundle "helper", so it is reached through a connection to "helper" \(ADR-0089 §5\)\./);
 });
 
 test("Inv 16 (b) — a binding to a network service is named too, and a connection generates its own", () => {
@@ -3190,40 +3209,75 @@ test("Inv 16 (b) — a binding to a network service is named too, and a connecti
 });
 
 test("Inv 16 (c) — two names for one external service are refused", () => {
+  // Bindings a bundle's holdsCredential names are the ones written by hand:
+  // a connection's and an input's are generated, each to a service of its own.
   const r = lintScenario({
-    cluster: {
-      bundles: [GATEWAY],
-      inputs: [{ name: "rosary", serviceBinding: "ROSARY_MCP" }, { name: "rosary-legacy", serviceBinding: "ROSARY_LEGACY" }],
-    },
+    cluster: { bundles: [{ ...GATEWAY, holdsCredential: ["KEK_HELPER", "KEK_LEGACY"] }] },
     config: {
       workers: [{ name: "cloister", bindings: [
-        { name: "ROSARY_MCP", service: "rosary-mcp" },
-        { name: "ROSARY_LEGACY", service: "rosary-mcp" },
+        { name: "KEK_HELPER", service: "kek-helper" },
+        { name: "KEK_LEGACY", service: "kek-helper" },
       ] }],
-      services: [{ name: "rosary-mcp", external: true }],
+      services: [{ name: "kek-helper", external: true }],
     },
   });
   assert.equal(r.status, 1, r.stderr);
-  assert.match(r.stderr, /binds external service "rosary-mcp" under 2 names \(ROSARY_MCP, ROSARY_LEGACY\)/);
+  assert.match(r.stderr, /binds external service "kek-helper" under 2 names \(KEK_HELPER, KEK_LEGACY\)/);
+  assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", r.stderr);
 });
 
-test("Inv 16 (d) — an input's serviceBinding is bound, to an external service", () => {
+test("Inv 16 (d) — an input that runs in no bundle is bound by generation, and nothing is declared for it by hand", () => {
+  // The LLO daemon: a peer that is not a bundle (ADR-0075 §17). Its binding
+  // and external service are written onto the host's own Worker, named like
+  // a connection's.
   const cluster = { bundles: [GATEWAY], inputs: [{ name: "llo", serviceBinding: "LSP_MCP" }] };
+  const generated = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }] } });
+  assert.equal(generated.status, 0, generated.stderr);
+  assert.match(generated.stdout, /0 connection binding\(s\) generated onto a Worker, none declared by hand, 1 binding\(s\) of inputs that run in no bundle generated the same way, and 1 input serviceBinding\(s\) bound, once/);
+  assert.match(generated.stdout, /1 external service\(s\) in the image, each unwired/);
+
+  // Declared by hand, as a service binding or a text one, the name is
+  // declared twice; and so is the external service.
+  for (const [binding, services] of [
+    [{ name: "LSP_MCP", service: "llo-mcp" }, [{ name: "llo-mcp", external: true }]],
+    [{ name: "LSP_MCP", text: "" }, []],
+  ]) {
+    const hand = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [binding] }], services } });
+    assert.equal(hand.status, 1, hand.stderr);
+    assert.match(hand.stderr, /Worker "cloister" in config\.capnp declares a binding named "LSP_MCP", and input "llo" declares serviceBinding "LSP_MCP" and runs in no bundle, which generates that binding \(Inv 16 \(a\), ADR-0075 §14\)\. Remove the one in config\.capnp: an input's binding is written from cluster\.toml\./);
+  }
+  const service = lintScenario({ cluster, config: {
+    workers: [{ name: "cloister", bindings: [] }],
+    services: [{ name: "cloister.LSP_MCP", external: true }],
+  } });
+  assert.equal(service.status, 1, service.stderr);
+  assert.match(service.stderr, /config\.capnp declares a service named "cloister\.LSP_MCP", and input "llo" declares serviceBinding "LSP_MCP" and runs in no bundle, which generates that service \(Inv 16 \(a\), ADR-0075 §14\)/);
+  assert.equal(service.stderr.match(VIOLATIONS)?.[1], "1", service.stderr);
+
+  // Two inputs of one name share the binding, and the refusal names both.
+  const two = { bundles: [GATEWAY], inputs: [{ name: "llo", serviceBinding: "LSP_MCP" }, { name: "llo-2", serviceBinding: "LSP_MCP" }] };
+  const shared = lintScenario({ cluster: two, config: { workers: [{ name: "cloister", bindings: [{ name: "LSP_MCP", text: "" }] }] } });
+  assert.match(shared.stderr, /and inputs "llo", "llo-2" declare serviceBinding "LSP_MCP" and run in no bundle, which generates that binding/);
+});
+
+test("Inv 16 (d) — an input that runs in a bundle is bound by a connection to it, to an external service", () => {
+  const cluster = { bundles: [GATEWAY, { name: "llo", tier: "cluster" }], inputs: [{ name: "llo", serviceBinding: "LSP_MCP" }] };
   const unbound = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }] } });
   assert.equal(unbound.status, 1, unbound.stderr);
-  assert.match(unbound.stderr, /input "llo" declares serviceBinding "LSP_MCP", and no Worker in config\.capnp binds that name/);
+  assert.match(unbound.stderr, /input "llo" declares serviceBinding "LSP_MCP", and no Worker in config\.capnp binds that name, so under workerd its backend falls back to its urlBinding through the Worker's own fetch\(\) \(Inv 16, ADR-0075 §13\)\. It runs in bundle "llo", so the binding is the env row of a connection to "llo"/);
 
   const asText = lintScenario({ cluster, config: {
-    workers: [{ name: "cloister", bindings: [{ name: "LSP_MCP", text: "http://127.0.0.1:8384/mcp" }] }],
+    workers: [{ name: "cloister", bindings: [{ name: "LSP_MCP", text: "" }] }],
   } });
   assert.equal(asText.status, 1, asText.stderr);
   assert.match(asText.stderr, /input "llo" declares serviceBinding "LSP_MCP", and Worker "cloister" binds it as a text binding/);
 
-  const bound = lintScenario({ cluster, config: {
-    workers: [{ name: "cloister", bindings: [{ name: "LSP_MCP", service: "llo-mcp" }] }],
-    services: [{ name: "llo-mcp", external: true }],
-  } });
-  assert.equal(bound.status, 0, bound.stderr);
+  const connected = lintScenario({
+    cluster: { ...cluster, connections: [{ from: "cloister-router", to: "llo", binding: "LSP_MCP" }] },
+    config: { workers: [{ name: "cloister", bindings: [] }] },
+  });
+  assert.equal(connected.status, 0, connected.stderr);
+  assert.match(connected.stdout, /1 connection binding\(s\) generated onto a Worker, none declared by hand, 0 binding\(s\) of inputs that run in no bundle generated the same way/);
 });
 
 test("Inv 16 (d) — an input names a binding no connection is read as", () => {
@@ -3240,6 +3294,7 @@ test("Inv 16 (d) — an input names a binding no connection is read as", () => {
   });
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stderr, /input "mache" declares serviceBinding "MACHE_MCP", and no Worker in config\.capnp binds that name/);
+  assert.match(r.stderr, /It runs in bundle "mache", so the binding is the env row of a connection to "mache": give the bundle whose Worker serves its routes a connection to "mache" with an env row named "MACHE_MCP", or name that connection's env row as the input's serviceBinding \(ADR-0075 §14, ADR-0089 §5\)\./);
   assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", r.stderr);
 });
 
@@ -3333,9 +3388,10 @@ test("Inv 16 holds on the SHIPPED tree, and looked at the gateway's names and ad
   // check nothing and pass. The count lines say what was checked.
   const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 16:\n${r.stdout}${r.stderr}`);
-  const m = r.stdout.match(/(\d+) connection binding\(s\) generated onto a Worker, none declared by hand, and (\d+) input serviceBinding\(s\) bound, once, for Inv 16/);
+  const m = r.stdout.match(/(\d+) connection binding\(s\) generated onto a Worker, none declared by hand, (\d+) binding\(s\) of inputs that run in no bundle generated the same way, and (\d+) input serviceBinding\(s\) bound, once, for Inv 16/);
   assert.ok(m, `no Inv 16 count line:\n${r.stdout}`);
-  assert.ok(Number(m[1]) > 0 && Number(m[2]) > 0, `Inv 16 checked nothing on the shipped tree:\n${r.stdout}`);
+  // The llo input runs in no bundle: its binding is the one generated for an input.
+  assert.ok(Number(m[1]) > 0 && Number(m[2]) > 0 && Number(m[3]) > 0, `Inv 16 checked nothing on the shipped tree:\n${r.stdout}`);
   const e = r.stdout.match(/(\d+) external service\(s\) in the image, each unwired until its placement gives the address, and (\d+) text binding\(s\), none a URL/);
   assert.ok(e && Number(e[1]) > 0 && Number(e[2]) > 0, `Inv 16 (e) checked no address on the shipped tree:\n${r.stdout}`);
 });

@@ -13,8 +13,11 @@
 // (cli/lib/cluster/worker-connections.mjs, `hostFlags`), to the service named
 // for the Worker and the binding (`cloister.MACHE_MCP`). A run on this host
 // gives the addresses below: where each peer listens when a contributor
-// starts it on this host with the command named beside it. The two peers that
-// are not bundles keep the names config.capnp gives them.
+// starts it on this host with the command named beside it. A peer that is not
+// a bundle has no placement that knows its address, and this run gives it:
+// the LLO daemon, whose service is written from the llo input the same way
+// (`cloister.LSP_MCP`), and the key helper, which config.capnp declares
+// (`KEK_HELPER`).
 //
 // dev/test/serve-local.test.mjs holds the names to the external services of
 // the config `task build:local` emits from this repository's config.capnp
@@ -44,7 +47,7 @@ export const HOST_ADDRESSES = Object.freeze({
   // `task companion:stub` (dev/stub-companion.mjs).
   "cloister.COMPANION": "127.0.0.1:8385",
   // `leyline daemon --mcp-port 8384`, the LLO daemon (GETTING-STARTED.md §6a).
-  LSP_MCP: "127.0.0.1:8384",
+  "cloister.LSP_MCP": "127.0.0.1:8384",
   // `task helper:start`, the leyline-sign-helper (ADR-0019).
   KEK_HELPER: "127.0.0.1:8786",
 });

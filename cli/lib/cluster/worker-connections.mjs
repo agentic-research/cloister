@@ -45,8 +45,12 @@ const text = (v) => (typeof v === "string" ? v : "");
  */
 export const externalServiceName = (worker, binding) => `${worker}.${binding}`;
 
-/** Letters, digits and underscores, not starting with a digit: `env.<NAME>` in the Worker. */
-function bindingNameProblem(name) {
+/**
+ * Why `name` cannot be a binding's name, or null when it can: letters, digits
+ * and underscores, not starting with a digit, as `env.<NAME>` reads it in the
+ * Worker.
+ */
+export function bindingNameProblem(name) {
   if (name.length === 0) return "it is empty";
   for (let i = 0; i < name.length; i++) {
     const c = name.charCodeAt(i);

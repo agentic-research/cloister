@@ -1036,15 +1036,21 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
        the image ships (`gen/emit-workerd-config.mjs` writes
        `dist/config.capnp`, [ADR-0075](docs/adr/0075-one-graph.md) §14), so
        `config.capnp` declares it nowhere.
-     - When the peer is not a bundle, the binding is an input's
-       `serviceBinding`, and `config.capnp` declares it and an external
-       service of its name at `127.0.0.1:0`, as it does `LSP_MCP`, the `llo`
-       input's binding to the LLO daemon.
+     - When the peer is not a bundle, declare its input with no bundle to
+       run in (no `tenancy.host`, and no bundle of its name), as
+       [`cluster.toml`](cluster.toml) declares `llo`, the LLO daemon. The
+       input's `serviceBinding` names the binding, and the image's build
+       writes it and an external service named for the Worker and the
+       binding (`cloister.LSP_MCP`), so `config.capnp` declares neither
+       ([ADR-0075](docs/adr/0075-one-graph.md) §17). No placement knows
+       where such a peer listens, so each leaves it unwired, at
+       `127.0.0.1:0`; a run on this host gives it (`dev/serve-local.mjs`).
 
      Inv 16 (`lint/bundle-isolation.mjs`) holds both: each input's
-     `serviceBinding` is bound, each binding to an external service is named
-     in `cluster.toml`, and no text binding in `config.capnp` is an http(s)
-     URL.
+     `serviceBinding` is bound, a generated binding is declared nowhere by
+     hand, each other binding to an external service is listed in its
+     bundle's `holdsCredential`, and no text binding in `config.capnp` is an
+     http(s) URL.
    - **On Cloudflare**, the backend reaches its peer through the URL its
      `urlBinding` names, set in `wrangler.toml`'s `[vars]`.
 
