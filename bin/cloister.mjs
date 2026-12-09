@@ -13,13 +13,10 @@ import { helpFor } from "../cli/help.mjs";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 async function bootstrapInstall(argv, io) {
-  const major = Number.parseInt(process.versions.node.split(".")[0], 10);
-  if (!Number.isInteger(major) || major < 22) {
-    io.stderr.write(
-      `cloister install: Node 22 or newer is required; this is Node ${process.versions.node}.\n`,
-    );
-    return 2;
-  }
+  // No check of Node here: pnpm refuses an install on a Node `engines.node`
+  // in package.json does not admit, node_modules installed or not, and names
+  // the range (engineStrict, pnpm-workspace.yaml), which is stated there alone.
+  //
   // Its arguments are refused before pnpm runs, by the parser install.mjs
   // uses, which needs nothing installed (cli/lib/flags.mjs).
   try {

@@ -49,7 +49,9 @@ cloister run --harness claude-code --repo /abs/api --repo /abs/shared
 `cloister` is not on your PATH until you put it there. `which cloister` returning
 nothing is the expected starting state, not a broken install.
 
-Before the first source install, provide Node.js 22 or newer, Rust, and Task.
+Before the first source install, provide a Node.js release that `engines.node`
+in `package.json` admits (the install refuses another, and names the range),
+Rust, and Task.
 You do not need to install pnpm separately; Cloister uses the version pinned by
 the repository.
 

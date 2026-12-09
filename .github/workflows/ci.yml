@@ -43,8 +43,10 @@ jobs:
         # node here probably wants a coordinated bump across the constellation.
         uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          # Wrangler 4.87 requires Node 22+. Keep this aligned with
-          # package.json and the clean-install image.
+          # The newest release of the lowest major `engines.node` in
+          # package.json admits. pnpm refuses an install on a Node that
+          # range does not admit (lint/test/node-range.test.mjs), so a
+          # choice outside it fails at `task deps:node`.
           node-version: '22'
 
       - name: Install pnpm (the version package.json pins)
