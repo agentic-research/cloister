@@ -1022,8 +1022,36 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    requiresSession = true
    ```
 
-3. If the binding (`ROSARY_MCP_URL` or `COMPANION_URL`) isn't already in
-   `wrangler.toml` + `config.capnp` + `src/types.ts`, add it.
+3. Give the backend its peer on both deployment paths. Each path reaches a
+   peer its own way, and declares its own binding:
+   - **Under workerd** (the image every placement runs), the backend reaches
+     its peer through the binding its `serviceBinding` names, at the address
+     the placement gives on workerd's command line. That binding wins when it
+     is bound.
+     - When the peer is a bundle, declare a `[[connections]]` row from
+       `cloister-router` to the peer's port, and an env row on
+       `cloister-router` (`[[bundles.external.env]]`) that names the binding
+       and the connection, as [`cluster.toml`](cluster.toml) does for
+       `ROSARY_BUNDLE`. The image's build writes the binding into the config
+       the image ships (`gen/emit-workerd-config.mjs` writes
+       `dist/config.capnp`, [ADR-0075](docs/adr/0075-one-graph.md) §14), so
+       `config.capnp` declares it nowhere.
+     - When the peer is not a bundle, the binding is an input's
+       `serviceBinding`, and `config.capnp` declares it and an external
+       service of its name at `127.0.0.1:0`, as it does `LSP_MCP`, the `llo`
+       input's binding to the LLO daemon.
+
+     Inv 16 (`lint/bundle-isolation.mjs`) holds both: each input's
+     `serviceBinding` is bound, each binding to an external service is named
+     in `cluster.toml`, and no text binding in `config.capnp` is an http(s)
+     URL.
+   - **On Cloudflare**, the backend reaches its peer through the URL its
+     `urlBinding` names, set in `wrangler.toml`'s `[vars]`.
+
+   A binding `src/` reads by name (`env.X`) is typed in `Env`
+   (`src/types.ts`), and is declared on both paths or listed with its reason
+   in `DECLARED_ASYMMETRY` (`lint/binding-parity.mjs`). `config.capnp`
+   declares such a URL binding as empty text.
 4. Run `task cluster:toml cluster:ts`. `cluster:toml` writes
    `gateway/gateway.json` only once the gateway's own reader accepts it
    (`readGatewayDeclaration`, `src/manifest/declaration.ts`), so it refuses
