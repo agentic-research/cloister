@@ -72,7 +72,7 @@ tasks:
 
   build:local:
     desc: "Build the gateway's code as the image does, into dist/cloister/ (index.js, its wasm modules, and code.capnp), for `task serve:local` (ADR-0090 §1)"
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       # The build the image recipe runs (melange.yaml): wrangler bundles the
       # workerd entry, then code.capnp is written beside it. It builds into an
@@ -93,48 +93,52 @@ tasks:
       - wrangler.toml
       - gen/emit-workerd-code.mjs
       - cli/lib/**/*.mjs
+      # The wasm modules the Worker imports, which worker:wasm provides.
+      - rs/target/llo-wasm/leyline_sign.wasm
+      - rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm
     generates:
       - dist/cloister/index.js
       - dist/cloister/code.capnp
 
   bench:lease:
     desc: "Lease-pipeline microbenchmark (cloister-747d98). Excluded from `task lint`/`task test`. Writes results to stdout — paste into docs/perf/*.md."
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/lease-pipeline.test.ts
 
   bench:dispatch:
     desc: "tools/call dispatch microbenchmark (cloister-e4daae surface 1). Excluded from `task lint`/`task test`."
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/tools-call-dispatch.test.ts
 
   bench:trust-store:
     desc: "TrustStore RPC contention bench (cloister-e4daae surface 2). Excluded from `task lint`/`task test`."
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/trust-store-contention.test.ts
 
   bench:disclosure:
     desc: "Disclosure endpoint throughput bench (cloister-e4daae surface 3). Excluded from `task lint`/`task test`."
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/disclosure-endpoint.test.ts
 
   bench:registry:
     desc: "OCI registry push/pull bench (cloister-3a3b0d). Monolithic + chunked upload, manifest PUT/GET, blob GET — small/medium/large sizes. Excluded from `task lint`/`task test`."
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/oci-registry.test.ts
 
   bench:cold-start:
     desc: "Cold-start cluster boot bench (cloister-e4daae surface 4). External probe — spawns wrangler dev, polls /health."
+    deps: [worker:wasm]
     cmds:
       - node dev/bench-cold-start.mjs
 
   bench:all:
     desc: "Run all perf benches (cloister-e4daae). Slow — opt-in. Writes results to stdout."
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose
       - node dev/bench-cold-start.mjs
@@ -276,6 +280,8 @@ tasks:
 
   smoke:
     desc: End-to-end smoke — spins up leyline + cloister, exercises the full chain
+    # wrangler dev bundles the Worker and the wasm modules it imports.
+    deps: [worker:wasm]
     cmds:
       - bash dev/e2e-smoke.sh
 
@@ -319,7 +325,9 @@ tasks:
 
   apk:
     desc: Build cloister APK via melange (release-style, signed)
-    deps: [apk:keygen]
+    # melange builds from this checkout, and bundles the wasm modules the
+    # Worker imports from where worker:wasm puts them.
+    deps: [apk:keygen, worker:wasm]
     cmds:
       - mkdir -p ./packages
       - |
