@@ -107,20 +107,28 @@ dispatches MCP tool calls to `ToolBackend`s.
 
 ## Worker entry
 
-`src/index.ts` is the composition root. It imports the gateway's
-declaration, `gateway/gateway.json`, reads it with
-`readGatewayDeclaration`, hands the result to `instantiate()`, and
-exports the `default { fetch(...) }` Worker handler
-([ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+The Worker has two entries, one per platform, and one handler
+(`gatewayHandler`, `src/gateway.ts`). It reads the gateway's declaration
+with `readGatewayDeclaration`, hands the result to `instantiate()`, and
+returns the `default { fetch(...) }` Worker handler
+([ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)):
 
 ```ts
 const router = new Router(instantiate(readGatewayDeclaration(declaration, toolSchemas)));
-export default {
-  fetch(request, env, ctx): Promise<Response> {
+return {
+  fetch(request, env): Promise<Response> {
     return router.handle(request, env);
   },
 };
 ```
+
+- `src/index.ts`, the entry the image builds, is the composition root on
+  workerd. The declaration is its cluster directory's: the config
+  `cloister cluster generate` renders, `gateway/config.capnp`, gives it as a
+  binding, and `renderedDeclaration` reads it after comparing the template
+  the config was rendered from with the one the code was built from.
+- `src/cloudflare.ts`, the entry `wrangler.toml` names, imports
+  `gateway/gateway.json`, since a Cloudflare Worker is given no config file.
 
 There is no per-feature flag. The route table is what the manifest says
 it is.
@@ -128,7 +136,7 @@ it is.
 ## See also
 
 - [`../manifest/`](../manifest/) — capnp schema for what we instantiate
-- [`../gateway/gateway.json`](../gateway/gateway.json) — this repository's gateway declaration, generated from `cluster.toml`
+- [`../gateway/`](../gateway/) — this repository's gateway declaration and workerd config, generated from `cluster.toml`
 - [`../wire/`](../wire/) — capnp wire schemas (production + test fixtures)
 - [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — runtime model, sequence diagrams
 - [`../CLAUDE.md`](../CLAUDE.md) — conventions, gotchas, when-to-write-an-ADR rules

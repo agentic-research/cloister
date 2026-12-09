@@ -1,0 +1,244 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The gateway's code, built and staged as the image carries it, and served
+// with the image's command (ADR-0090 §1, §6).
+//
+// gen/emit-workerd-code.mjs is the build melange.yaml and `task build:local`
+// run: wrangler bundles the workerd entry, and code.capnp is written beside
+// what it wrote. This runs that build on this checkout, then the recipe's
+// step that stages it, taken from the parsed recipe and run with the one
+// melange variable it uses set to a directory here. Then it serves this
+// checkout's gateway/ with the staged code, by the image's command
+// (GATEWAY_ARGS, which apko.yaml's `cmd` is held to), and asks the gateway.
+//
+// The gateway's Worker refuses to start on a config that does not fit the
+// code it runs: one rendered from another template, and one no render wrote.
+// Each is run here on the code the build wrote, to its exit.
+//
+// What it does not do: build the image. melange and apko are not part of the
+// gate, so the step's shell runs here, not in melange's.
+//
+// Run with:
+//   node --test gen/test/emit-workerd-code.test.mjs
+
+import { after, test } from "node:test";
+import { strict as assert } from "node:assert";
+import { spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, join, posix } from "node:path";
+import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
+
+import { CODE_IMPORT, GATEWAY_BINDINGS, WORKER_MODULE, codeCapnp, renderGatewayConfig, templateCode, templateDigest } from "../../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
+import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
+import { get, runToExit, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
+
+const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const SCRIPT = join(REPO, "gen", "emit-workerd-code.mjs");
+const TEMPLATE = readFileSync(join(REPO, "config.capnp"), "utf8");
+
+/** The variable melange replaces with the directory a step installs into. */
+const DESTDIR = "${{targets.destdir}}";
+
+/** The directory of the image that holds its code: where `-I` and CODE_IMPORT find code.capnp. */
+const CODE_DIRECTORY = posix.join(GATEWAY_IMPORT_PATH, posix.dirname(CODE_IMPORT));
+
+const work = sandbox("gateway-code-");
+after(() => rmSync(work, { recursive: true, force: true }));
+
+/** Run the build from `cwd` into `dir`. */
+const build = (dir, cwd = REPO) => spawnSync(process.execPath, [SCRIPT, dir], { cwd, encoding: "utf8", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
+
+/** What the build wrote, the first time it is asked for: the build takes a while, and every test below reads the one it wrote. */
+let built;
+function builtCode() {
+  if (built) return built;
+  const dir = join(work, "dist", "cloister");
+  const ran = build(dir);
+  assert.equal(ran.status, 0, `the build failed:\n${ran.stdout}${ran.stderr}`);
+  return (built = { dir, ran });
+}
+
+/** The files of the image's code, staged by the recipe's step into `<root>`, the first time they are asked for. */
+let staged;
+function stagedCode() {
+  if (staged) return staged;
+  builtCode();
+  const target = `${DESTDIR}${CODE_DIRECTORY}`;
+  const steps = parseYaml(readFileSync(join(REPO, "melange.yaml"), "utf8")).pipeline.filter((step) => typeof step.runs === "string" && step.runs.includes(target));
+  assert.equal(steps.length, 1, `${steps.length} steps of melange.yaml's pipeline write ${target}, where the image keeps its code. One does: the step that stages what the build wrote.`);
+  const [step] = steps;
+  const root = join(work, "root");
+  const script = step.runs.replaceAll(DESTDIR, root);
+  assert.ok(!script.includes("${{"), `the step "${step.name}" uses a melange variable other than ${DESTDIR}, so running it here would not be running it:\n${step.runs}`);
+  // melange runs a step's `runs` with a shell that stops at the first
+  // failure, from the workspace root: here, the directory the build wrote
+  // dist/cloister in.
+  const ran = spawnSync("sh", ["-e", "-c", script], { cwd: work, encoding: "utf8" });
+  assert.equal(ran.status, 0, `the step "${step.name}" failed:\n${ran.stdout}${ran.stderr}`);
+  return (staged = { root, step });
+}
+
+/**
+ * The image's command, run on this host: the import path under `root`, and
+ * the config at `config`, for the two GATEWAY_ARGS name in the image. The
+ * rest of the command is the image's own.
+ */
+function imageArgs(root, config) {
+  const args = GATEWAY_ARGS.map((arg) => (arg === `-I${GATEWAY_IMPORT_PATH}` ? `-I${join(root, GATEWAY_IMPORT_PATH)}` : arg === GATEWAY_CONFIG ? config : arg));
+  assert.equal(
+    args.filter((arg, i) => arg !== GATEWAY_ARGS[i]).length,
+    2,
+    `GATEWAY_ARGS (${GATEWAY_ARGS.join(" ")}) no longer names the import path -I${GATEWAY_IMPORT_PATH} and the config ${GATEWAY_CONFIG}, so this would not run the image's command`,
+  );
+  return args;
+}
+
+/**
+ * This checkout's gateway/, given at GATEWAY_MOUNT under `dir` as every
+ * placement gives it, and what a run of it on this host adds to the image's
+ * command: each socket the config serves on a unix socket here, and its
+ * store in a directory here.
+ */
+function cluster(dir) {
+  const mount = join(dir, GATEWAY_MOUNT);
+  cpSync(join(REPO, GATEWAY_DIRECTORY), mount, { recursive: true });
+  const config = join(mount, GATEWAY_FILES.config);
+  const evaluated = evalGatewayConfig(config, REPO);
+  const disks = evaluated.services.filter((s) => s.disk?.writable);
+  assert.equal(disks.length, 1, `the gateway's config has ${disks.length} writable disks; the run here gives one a directory`);
+  mkdirSync(join(dir, "store"));
+  const sockets = evaluated.sockets.map((s) => ({ name: s.name, path: join(dir, `${s.name}.sock`) }));
+  assert.ok(sockets.length > 0, "the gateway's config serves no socket");
+  const flags = [`--directory-path=${disks[0].name}=${join(dir, "store")}`, ...sockets.map((s) => `--socket-addr=${s.name}=unix:${s.path}`)];
+  return { mount, config, flags, sockets: sockets.map((s) => s.path) };
+}
+
+test("the build writes the Worker wrangler bundles and code.capnp beside it, which names each wasm module it wrote", { timeout: 180_000 }, () => {
+  const { dir, ran } = builtCode();
+  const files = readdirSync(dir);
+  assert.ok(files.includes(WORKER_MODULE.file), `the build wrote no ${WORKER_MODULE.file}: ${files.join(", ")}`);
+  const wasm = files.filter((f) => f.endsWith(".wasm")).sort();
+  assert.ok(wasm.length > 0, `the build wrote no wasm module: ${files.join(", ")}`);
+  assert.equal(readFileSync(join(dir, "code.capnp"), "utf8"), codeCapnp(TEMPLATE, wasm));
+  assert.match(ran.stdout, /emit-workerd-code: wrote .*code\.capnp/);
+});
+
+test("the build refuses, before wrangler runs, a directory that holds files, a missing template, and one it cannot read", () => {
+  // A directory an earlier build wrote: code.capnp would name its modules too.
+  const full = join(work, "full");
+  mkdirSync(full);
+  writeFileSync(join(full, "stale.wasm"), "");
+  const refused = build(full);
+  assert.equal(refused.status, 1, refused.stdout + refused.stderr);
+  assert.match(refused.stderr, /holds files already/);
+  assert.deepEqual(readdirSync(full), ["stale.wasm"], "the build wrote into a directory it refused");
+
+  // No checkout here: no template, and no wrangler either, so a refusal
+  // that names the template is one before wrangler.
+  const elsewhere = join(work, "elsewhere");
+  mkdirSync(elsewhere);
+  const lost = build(join(elsewhere, "out"), elsewhere);
+  assert.equal(lost.status, 1, lost.stdout + lost.stderr);
+  assert.match(lost.stderr, /config\.capnp not found: run this from the checkout's root/);
+
+  // A template that marks no built Worker.
+  const unmarked = TEMPLATE.replace("# @cloister:built-modules", "# no marker");
+  assert.notEqual(unmarked, TEMPLATE, "the template holds no built-modules marker to take out");
+  writeFileSync(join(elsewhere, "config.capnp"), unmarked);
+  const why = (() => {
+    try {
+      templateCode(unmarked);
+    } catch (e) {
+      return e.message;
+    }
+    assert.fail("templateCode read a template with no built-modules marker");
+  })();
+  const bad = build(join(elsewhere, "out"), elsewhere);
+  assert.equal(bad.status, 1, bad.stdout + bad.stderr);
+  assert.equal(bad.stderr.trim(), `emit-workerd-code: ${why}`);
+  assert.ok(!existsSync(join(elsewhere, "out")), "the build made its directory for a template it refused");
+});
+
+test("melange.yaml's step stages what the build wrote where the image keeps its code, and no config", { timeout: 180_000 }, () => {
+  const { dir } = builtCode();
+  const { root, step } = stagedCode();
+  const at = join(root, CODE_DIRECTORY);
+  const files = readdirSync(at).sort();
+  const wrote = readdirSync(dir);
+  for (const file of files) {
+    assert.ok(wrote.includes(file), `the step "${step.name}" staged ${file}, which the build did not write`);
+    assert.ok(readFileSync(join(at, file)).equals(readFileSync(join(dir, file))), `the step "${step.name}" staged a ${file} that is not the one the build wrote`);
+  }
+  const modules = ["code.capnp", WORKER_MODULE.file, ...wrote.filter((f) => f.endsWith(".wasm"))].sort();
+  for (const file of modules) assert.ok(files.includes(file), `the step "${step.name}" did not stage ${file}`);
+  assert.ok(!files.includes(GATEWAY_FILES.config), "the image carries a config; a placement gives it one at " + GATEWAY_MOUNT);
+});
+
+test("the staged code serves this checkout's gateway/ by the image's command", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  const dir = join(work, "serve");
+  mkdirSync(dir);
+  const run = cluster(dir);
+  const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health" });
+  try {
+    for (const socket of run.sockets) {
+      const health = await get(socket, "/health");
+      assert.equal(health.status, 200, health.body);
+      assert.equal(JSON.parse(health.body).status, "ok");
+    }
+    // The Durable Objects' store is the directory the run gave it.
+    assert.ok(existsSync(join(dir, "store")));
+  } finally {
+    await stopWorkerd(workerd);
+  }
+});
+
+test("the gateway stops at start on a config rendered from another template, naming both (§6)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  const dir = join(work, "other-template");
+  mkdirSync(dir);
+  const run = cluster(dir);
+  const edited = `${TEMPLATE}# an edit after the image was built\n`;
+  const declaration = await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8"));
+  writeFileSync(run.config, renderGatewayConfig(edited, declaration));
+  const { code, output } = await runToExit([...imageArgs(root, run.config), ...run.flags]);
+  assert.equal(code, 1, output);
+  assert.ok(output.includes(`rendered from template ${templateDigest(edited)}`), output);
+  assert.ok(output.includes(`built from template ${templateDigest(TEMPLATE)}`), output);
+});
+
+test("the gateway stops at start on a config no render wrote, which gives its Worker no declaration", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  const dir = join(work, "by-hand");
+  mkdirSync(join(dir, "store"), { recursive: true });
+  // The image's code, and none of the bindings the render writes.
+  const config = join(dir, "config.capnp");
+  writeFileSync(
+    config,
+    `using Workerd = import "/workerd/workerd.capnp";
+using Code = import "${CODE_IMPORT}";
+
+const config :Workerd.Config = (
+  services = [
+    ( name = "${GATEWAY_WORKER}",
+      worker = (
+        modules = Code.modules,
+        compatibilityDate = Code.compatibilityDate,
+        compatibilityFlags = Code.compatibilityFlags,
+        durableObjectNamespaces = Code.durableObjectNamespaces,
+        durableObjectStorage = (localDisk = "store"),
+      ),
+    ),
+    ( name = "store", disk = ( path = "${join(dir, "store")}", writable = true ) ),
+  ],
+  sockets = [ ( name = "http", address = "unix:${join(dir, "http.sock")}", http = (), service = "${GATEWAY_WORKER}" ) ],
+);
+`,
+  );
+  const { code, output } = await runToExit(imageArgs(root, config));
+  assert.equal(code, 1, output);
+  assert.ok(output.includes(`gives its Worker no ${GATEWAY_BINDINGS.declaration}`), output);
+});

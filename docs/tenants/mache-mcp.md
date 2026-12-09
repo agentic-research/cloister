@@ -98,13 +98,13 @@ operator/log/disclosure-endpoint-facing); it doesn't affect routing.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `MACHE_MCP` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `mache-bundle`, into the config the image ships: a binding to the external service `cloister.MACHE_MCP`, whose address every placement gives on workerd's command line ([ADR-0075 §14, §15](../adr/0075-one-graph.md)). It bypasses the `internet` ACL | The workerd path |
+| `MACHE_MCP` | service binding | Generated from [`cluster.toml`](../../cluster.toml), where it is the gateway's env row bound to connection `mache-bundle`, into the config the gateway's host serves (`gateway/config.capnp`, [ADR-0090 §2](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)): a binding to the external service `cloister.MACHE_MCP`, whose address every placement gives on workerd's command line ([ADR-0075 §14, §15](../adr/0075-one-graph.md)). It bypasses the `internet` ACL | The workerd path |
 | `MACHE_MCP_URL` | `[vars]` URL (`http://localhost:7532/mcp` for `task dev`) | [`wrangler.toml`](../../wrangler.toml); declared empty in [`config.capnp`](../../config.capnp) | The Cloudflare path (Cloudflare Workers can't declare `external` services) |
 
 When a backend has both, the binding wins over the URL var
 ([`mcp-proxy.ts`](../../src/manifest/backends/mcp-proxy.ts)). Under
 workerd the binding is generated from `cluster.toml` and `config.capnp`
-declares the URL var empty, since an address in the image is refused
+declares the URL var empty, since an address in the config is refused
 (Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). On Cloudflare
 there is no `external` service to bind, and the URL var in
 `wrangler.toml` is the path.

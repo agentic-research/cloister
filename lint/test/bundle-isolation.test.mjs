@@ -3058,8 +3058,9 @@ test("ADR-0080 — every shipped process rationale names an exit and opens with 
 //
 // The gateway reads each connection under one name, the env row bound to it.
 // Under workerd that name is a service binding on its Worker, which
-// gen/emit-workerd-config.mjs writes into the config the image ships; the lint
-// reads config.capnp with the same bindings written in. These fixtures follow
+// `cloister cluster generate` writes into the config it renders for the host
+// (ADR-0090 §2); the lint reads config.capnp, its template, with the same
+// bindings written in. These fixtures follow
 // this repository's gateway: cloister-router, hypervisor, whose Worker is
 // "cloister".
 
@@ -3083,11 +3084,11 @@ test("Inv 16 (a) — a connection's binding is generated, and one declared by ha
   };
 
   // config.capnp declares nothing for the connection, and the config the
-  // image runs binds it: every other check reads the generated binding.
+  // host runs binds it: every other check reads the generated binding.
   const generated = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }] } });
   assert.equal(generated.status, 0, generated.stderr);
   assert.match(generated.stdout, /1 connection binding\(s\) generated onto a Worker, none declared by hand/);
-  assert.match(generated.stdout, /1 external service\(s\) in the image, each unwired/);
+  assert.match(generated.stdout, /1 external service\(s\) in the config, each unwired/);
 
   const binding = lintScenario({ cluster, config: {
     workers: [{ name: "cloister", bindings: [{ name: "MACHE_MCP", service: "mache-mcp" }] }],
@@ -3126,7 +3127,7 @@ test("Inv 16 — a connection to a bundle inside the workerd is bound to its Wor
   } });
   assert.equal(inside.status, 0, inside.stderr);
   assert.match(inside.stdout, /1 connection binding\(s\) generated onto a Worker/);
-  assert.match(inside.stdout, /0 external service\(s\) in the image/);
+  assert.match(inside.stdout, /0 external service\(s\) in the config/);
 
   const missing = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }] } });
   assert.equal(missing.status, 1, missing.stderr);
@@ -3234,7 +3235,7 @@ test("Inv 16 (d) — an input that runs in no bundle is bound by generation, and
   const generated = lintScenario({ cluster, config: { workers: [{ name: "cloister", bindings: [] }] } });
   assert.equal(generated.status, 0, generated.stderr);
   assert.match(generated.stdout, /0 connection binding\(s\) generated onto a Worker, none declared by hand, 1 binding\(s\) of inputs that run in no bundle generated the same way, and 1 input serviceBinding\(s\) bound, once/);
-  assert.match(generated.stdout, /1 external service\(s\) in the image, each unwired/);
+  assert.match(generated.stdout, /1 external service\(s\) in the config, each unwired/);
 
   // Declared by hand, as a service binding or a text one, the name is
   // declared twice; and so is the external service.
@@ -3298,7 +3299,7 @@ test("Inv 16 (d) — an input names a binding no connection is read as", () => {
   assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", r.stderr);
 });
 
-test("Inv 16 (e) — an external service in the image carries no address of its own", () => {
+test("Inv 16 (e) — an external service in the config carries no address of its own", () => {
   const cluster = { bundles: [{ ...GATEWAY, holdsCredential: ["KEK_HELPER"] }] };
   const config = (address) => ({
     workers: [{ name: "cloister", bindings: [{ name: "KEK_HELPER", service: "kek-helper" }] }],
@@ -3307,19 +3308,19 @@ test("Inv 16 (e) — an external service in the image carries no address of its 
 
   const loopback = lintScenario({ cluster, config: config("127.0.0.1:8786") });
   assert.equal(loopback.status, 1, loopback.stderr);
-  assert.match(loopback.stderr, /external service "kek-helper" in config\.capnp has address "127\.0\.0\.1:8786"\. An address in the image is dialed wherever the image runs/);
+  assert.match(loopback.stderr, /external service "kek-helper" in config\.capnp has address "127\.0\.0\.1:8786"\. An address in the config is dialed wherever it runs/);
   assert.match(loopback.stderr, /\(Inv 16 \(e\), ADR-0075 §14\)\. Write address = "127\.0\.0\.1:0"/);
   assert.match(loopback.stderr, /--external-addr=kek-helper=<address>/);
 
   const none = lintScenario({ cluster, config: config(null) });
   assert.equal(none.status, 1, none.stderr);
-  assert.match(none.stderr, /external service "kek-helper" in config\.capnp has no address, so workerd will not start an image run with no flags/);
+  assert.match(none.stderr, /external service "kek-helper" in config\.capnp has no address, so workerd will not start a run that gives no flags/);
 
   const unwired = lintScenario({ cluster, config: config(undefined) });
   assert.equal(unwired.status, 0, unwired.stderr);
 });
 
-test("Inv 16 (e) — no text binding in the image is an http(s) URL", () => {
+test("Inv 16 (e) — no text binding in the config is an http(s) URL", () => {
   const cluster = { bundles: [GATEWAY] };
   const config = (text) => ({ workers: [{ name: "cloister", bindings: [{ name: "MACHE_MCP_URL", text }] }] });
 
@@ -3392,7 +3393,7 @@ test("Inv 16 holds on the SHIPPED tree, and looked at the gateway's names and ad
   assert.ok(m, `no Inv 16 count line:\n${r.stdout}`);
   // The llo input runs in no bundle: its binding is the one generated for an input.
   assert.ok(Number(m[1]) > 0 && Number(m[2]) > 0 && Number(m[3]) > 0, `Inv 16 checked nothing on the shipped tree:\n${r.stdout}`);
-  const e = r.stdout.match(/(\d+) external service\(s\) in the image, each unwired until its placement gives the address, and (\d+) text binding\(s\), none a URL/);
+  const e = r.stdout.match(/(\d+) external service\(s\) in the config, each unwired until its placement gives the address, and (\d+) text binding\(s\), none a URL/);
   assert.ok(e && Number(e[1]) > 0 && Number(e[2]) > 0, `Inv 16 (e) checked no address on the shipped tree:\n${r.stdout}`);
 });
 
@@ -3442,7 +3443,7 @@ test("Inv 16 — a Worker inside the host whose connection leaves it is given an
   const generated = lintScenario({ cluster, config });
   assert.equal(generated.status, 0, generated.stderr);
   assert.match(generated.stdout, /1 connection binding\(s\) generated onto a Worker, none declared by hand/);
-  assert.match(generated.stdout, /1 external service\(s\) in the image, each unwired/);
+  assert.match(generated.stdout, /1 external service\(s\) in the config, each unwired/);
 
   // Named for the Worker that binds it: one config.capnp declares under that
   // name is refused, and the binding written by hand on that Worker too.

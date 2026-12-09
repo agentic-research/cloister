@@ -45,7 +45,7 @@ manifest, not from worker bindings directly:
 |---|---|---|
 | `INTERLACE_MASTER_PUBKEY` | env var, referenced by `actor.pubkeyBinding` in [`cluster.toml`](../../cluster.toml)'s `[gateway.actor]` | master public key bytes (SPKI / raw). Empty disables Interlace discovery entirely (per ADR-0007). |
 | `INTERLACE_ROOT_PUBKEY` | env var | the lease gate's trust anchor (ADR-0053). `/oauth/token` needs a lease whatever it holds: with no authority at all the gate is off, and this endpoint still refuses. |
-| `NOTME` | `service = "notme-bot"` in [`config.capnp`](../../config.capnp) | the upstream Signet master CA that **mints** the material the bridge **publishes**. Reachable via `/identity/*`. |
+| `NOTME` | the env row `NOTME` on `cloister-router` in [`cluster.toml`](../../cluster.toml), bound to its `notme` connection; under workerd `cloister cluster generate` writes the binding into `gateway/config.capnp` ([ADR-0075 §14](../adr/0075-one-graph.md)), and on Cloudflare it is `wrangler.toml`'s service binding | the upstream Signet master CA that **mints** the material the bridge **publishes**. Reachable via `/identity/*`. |
 
 The bridge does NOT read a vault slice — public-key material is
 manifest-declared (`actor.pubkeyBinding`), not vault-managed.

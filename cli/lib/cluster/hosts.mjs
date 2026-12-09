@@ -131,6 +131,12 @@ export function placedEnvRows(bundle) {
 /** The arguments a bundle starts with, on a validated bundle or a checkable one. */
 export const argsOf = (bundle) => bundle?.kind?.external?.args ?? bundle?.args ?? [];
 
+/** The directory a joined `-I<dir>` or `--import-path=<dir>` names, or "" for any other argument. */
+export function importPathOf(arg) {
+  if (arg.startsWith("--import-path=")) return arg.slice("--import-path=".length);
+  return arg.startsWith("-I") ? arg.slice(2) : "";
+}
+
 /**
  * What in the command line `host` starts workerd with is not read, as a
  * clause about the host, or null when all of it is.
@@ -142,12 +148,16 @@ export const argsOf = (bundle) => bundle?.kind?.external?.args ?? bundle?.args ?
  * access to all services in the process", and `--socket-addr` moves a
  * listener. Those are not listed here. One shape is read,
  *
- *   serve [--experimental] <config-file>
+ *   serve [--experimental] [-I<dir> | --import-path=<dir>]... <config-file>
  *
  * and anything else is named as not read. `--experimental` permits features
- * the config asks for and opens nothing itself. A second argument that is
- * not an option would name a constant of the config file, and the rails
- * evaluate the one called `config`.
+ * the config asks for and opens nothing itself. An import path names a
+ * directory the config's imports are found under, and opens nothing either:
+ * the gateway's image keeps its code's capnp under one (ADR-0090 §1). It is
+ * read only joined to its directory, one argument, so that a directory given
+ * as the next argument is not taken for the config file. A second argument
+ * that is not an option would name a constant of the config file, and the
+ * rails evaluate the one called `config`.
  */
 export function hostStartProblem(host) {
   const args = argsOf(host);
@@ -156,7 +166,7 @@ export function hostStartProblem(host) {
   if (args[0] !== "serve") return `${who} starts workerd with ${JSON.stringify(args[0])} first, and the command read here is "serve"`;
   const files = [];
   for (const arg of args.slice(1)) {
-    if (arg === "--experimental") continue;
+    if (arg === "--experimental" || importPathOf(text(arg)) !== "") continue;
     if (text(arg).startsWith("-")) return `${who} starts workerd with ${JSON.stringify(arg)}, an option not read here`;
     files.push(arg);
   }

@@ -1,70 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// `task serve:local` gives workerd the address of every external service the
-// emitted config names, and workerd reaches each peer at the address its flag
-// gives (ADR-0075 §14).
+// `task serve:local` runs the gateway on this host as its image runs it: the
+// root's rendered gateway/config.capnp, with the code `task build:local`
+// builds, the address of every external service the config names
+// (ADR-0075 §14), and a directory of this host's for the store (ADR-0090 §2).
 //
-// The second half runs the real workerd binary on a config the real emitter
-// writes from a fixture cluster.toml, against peers this test serves: on a
-// unix socket and on a loopback port. It holds what both placements rely on.
-// compose writes the same flags with its own addresses (cluster.compose.yaml),
-// and this run gives them as dev/serve-local.mjs does.
+// The second half runs the real workerd binary on a config the real render
+// writes from a fixture cluster.toml, with code.capnp as the real build writes
+// it, against peers this test serves: on a unix socket and on a loopback port.
+// It holds what every placement relies on. compose writes the same flags with
+// its own addresses (cluster.compose.yaml), and this run gives them as
+// dev/serve-local.mjs does.
 //
 // Run with:
-//   node --test dev/test/serve-local.test.mjs
+//   node --import tsx --test dev/test/serve-local.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { HOST_ADDRESSES, serveArgs, workerdBinary } from "../serve-local.mjs";
-import { evalWorkerdConfig } from "../../lint/lib/workerd-config.mjs";
-import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
+import { BUILD_IMPORT_PATH, HOST_ADDRESSES, HOST_STORE, STORE_SERVICE, hostStore, serveArgs, workerdBinary } from "../serve-local.mjs";
+import { CODE_IMPORT, GATEWAY_CONFIG_FILE, WORKER_MODULE, codeCapnp, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH } from "../../cli/lib/cluster/gateway-host.mjs";
+import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
+import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
+import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const EMITTER = join(ROOT, "gen/emit-workerd-config.mjs");
-
-/**
- * What wrangler leaves in dist/ for the emitter to read: the Worker's module,
- * and a wasm module (the emitter refuses a dist/ with none). The wasm is the
- * smallest valid module, its magic number and version, which workerd compiles.
- */
-function writeDist(dir, worker) {
-  mkdirSync(join(dir, "dist"), { recursive: true });
-  writeFileSync(join(dir, "dist", "index.js"), worker);
-  writeFileSync(join(dir, "dist", "empty.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
-}
-
-/** Run the emitter in `dir`, as `task build:local` runs it in the repository. */
-function emit(dir) {
-  execFileSync(process.execPath, [EMITTER], {
-    cwd: dir,
-    env: { ...process.env, CLUSTER_TOML: join(dir, "cluster.toml"), CLOISTER_DO_PATH: join(dir, "do") },
-    encoding: "utf8",
-  });
-  return join(dir, "dist", "config.capnp");
-}
 
 // ── The names ─────────────────────────────────────────────────────────────
 
-test("a run on this host gives an address to every external service of the config build:local emits, and to no other", () => {
-  const dir = sandbox("serve-local-names-");
-  try {
-    copyFileSync(join(ROOT, "config.capnp"), join(dir, "config.capnp"));
-    copyFileSync(join(ROOT, "cluster.toml"), join(dir, "cluster.toml"));
-    writeDist(dir, "export default {};\n");
-    const config = evalWorkerdConfig(emit(dir), ROOT);
-    const external = config.services.filter((s) => s.external).map((s) => s.name).sort();
-    assert.ok(external.length > 0, "the emitted config has no external service, so nothing was compared");
-    assert.deepEqual(Object.keys(HOST_ADDRESSES).sort(), external);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("a run on this host gives an address to every external service of the root's rendered config, and to no other", () => {
+  const config = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT);
+  const external = config.services.filter((s) => s.external).map((s) => s.name).sort();
+  assert.ok(external.length > 0, "the rendered config has no external service, so nothing was compared");
+  assert.deepEqual(Object.keys(HOST_ADDRESSES).sort(), external);
+});
+
+test("the store a run on this host moves is the rendered config's one writable disk", () => {
+  // workerd refuses a --directory-path that names no disk service of its
+  // config. A second writable disk would stay at its /data path on this
+  // host, so it fails here until the run gives it a directory too.
+  const config = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT);
+  assert.deepEqual(config.services.filter((s) => s.disk?.writable === true).map((s) => s.name), [STORE_SERVICE]);
 });
 
 test("no address given is the one the image leaves unwired", () => {
@@ -73,25 +55,45 @@ test("no address given is the one the image leaves unwired", () => {
   }
 });
 
-test("workerd's arguments: the config, then a flag per service, then what follows --", () => {
-  assert.deepEqual(serveArgs("dist/config.capnp", { A: "127.0.0.1:1", B: "unix:/run/b.sock" }, ["--verbose"]), [
-    "serve",
-    "dist/config.capnp",
-    "--experimental",
-    "--external-addr=A=127.0.0.1:1",
-    "--external-addr=B=unix:/run/b.sock",
-    "--verbose",
-  ]);
-  assert.deepEqual(serveArgs().slice(0, 3), ["serve", "dist/config.capnp", "--experimental"]);
+test("the store is CLOISTER_DO_PATH, else /data/do, and a path that is not absolute is refused", () => {
+  assert.equal(hostStore({}), HOST_STORE);
+  // As `task do:harden` reads it: empty is unset.
+  assert.equal(hostStore({ CLOISTER_DO_PATH: "" }), HOST_STORE);
+  assert.equal(hostStore({ CLOISTER_DO_PATH: "/var/lib/cloister/do" }), "/var/lib/cloister/do");
+  assert.throws(() => hostStore({ CLOISTER_DO_PATH: "relative/do" }), /^Error: CLOISTER_DO_PATH must be an absolute path, and is "relative\/do"/);
 });
 
-// ── workerd, on an emitted config, given the addresses ────────────────────
+test("workerd's arguments: the image's command with this run's config and import path, then the store, a flag per service, then what follows --", () => {
+  assert.deepEqual(
+    serveArgs({ config: "c.capnp", importPath: "out", store: "/s", addresses: { A: "127.0.0.1:1", B: "unix:/run/b.sock" }, extra: ["--verbose"] }),
+    ["serve", "--experimental", "-Iout", "c.capnp", "--directory-path=do-storage=/s", "--external-addr=A=127.0.0.1:1", "--external-addr=B=unix:/run/b.sock", "--verbose"],
+  );
+  // Given the config and import path the image's command names, and nothing
+  // a placement gives, they are the image's command: a flag the image's
+  // command gains is one this run must give too.
+  assert.deepEqual(serveArgs({ config: GATEWAY_CONFIG, importPath: GATEWAY_IMPORT_PATH, store: null, addresses: {} }), GATEWAY_ARGS);
+  assert.deepEqual(serveArgs().slice(0, 5), ["serve", "--experimental", `-I${BUILD_IMPORT_PATH}`, GATEWAY_CONFIG_FILE, `--directory-path=${STORE_SERVICE}=${HOST_STORE}`]);
+});
+
+// ── workerd, on a rendered config, given the addresses ────────────────────
 
 // The gateway's Worker answers GET /<NAME> with what the peer bound as NAME
-// answers, or with what the dial threw.
-const WORKER = `export default {
+// answers, or with what the dial threw, and GET /STORE with what its Durable
+// Object answers once it has written to its storage.
+const WORKER = `export class Store {
+  constructor(state) {
+    this.state = state;
+  }
+  async fetch() {
+    await this.state.storage.put("written", true);
+    return new Response("stored");
+  }
+}
+
+export default {
   async fetch(request, env) {
     const name = new URL(request.url).pathname.slice(1);
+    if (name === "STORE") return env.STORE.get(env.STORE.idFromName("one")).fetch(request);
     try {
       const res = await env[name].fetch("http://peer.test/");
       return new Response(await res.text(), { status: res.status });
@@ -102,32 +104,35 @@ const WORKER = `export default {
 };
 `;
 
-function template() {
-  return `using Workerd = import "/workerd/workerd.capnp";
+/** A template the render accepts: the gateway's Worker, marked as the build's, with a Durable Object kept in do-storage. */
+const TEMPLATE = `using Workerd = import "/workerd/workerd.capnp";
+
+const config :Workerd.Config = (
+  services = [
+    ( name = "cloister", worker = .gatewayWorker ),
+    # @cloister:connection-services
+    ( name = "${STORE_SERVICE}", disk = ( path = "/data", writable = true ) ),
+  ],
+  sockets = [
+    ( name = "http", address = "*:8787", http = (), service = "cloister" ),
+  ],
+);
 
 const gatewayWorker :Workerd.Worker = (
   compatibilityDate = "${compatibilityDate}",
+  compatibilityFlags = [],
   modules = [
     # @cloister:built-modules
     ( name = "worker", esModule = embed "dist/index.js" ),
   ],
   bindings = [
-    # @cloister:connection-bindings gateway-worker
+    ( name = "STORE", durableObjectNamespace = "Store" ),
+    # @cloister:connection-bindings cloister
   ],
-);
-
-const config :Workerd.Config = (
-  services = [
-    ( name = "gateway-worker", worker = .gatewayWorker ),
-    # @cloister:connection-services
-    ( name = "do-storage", disk = ( path = "/data/do", writable = true ) ),
-  ],
-  sockets = [
-    ( name = "http", address = "127.0.0.1:0", http = (), service = "gateway-worker" ),
-  ],
+  durableObjectNamespaces = [ ( className = "Store", uniqueKey = "serve-local-test-store" ) ],
+  durableObjectStorage = ( localDisk = "${STORE_SERVICE}" ),
 );
 `;
-}
 
 /** A peer bundle with one HTTP port, and the gateway's connection to it, read as `row`. */
 function peer(name, row) {
@@ -175,16 +180,44 @@ hypervisorRationale = "test gateway"
 kind = "external"
 name = "gateway"
 tier = "hypervisor"
-workerdServiceName = "gateway-worker"
+workerdServiceName = "cloister"
 
 [bundles.external]
-args = [ "serve" ]
+args = ${JSON.stringify(GATEWAY_ARGS)}
 image = "cloister:test"
+state = "gateway-store"
 
 ${peers.map((p) => p.row).join("\n")}
+[[bundles.ports]]
+name = "http"
+port = 8787
+appProtocol = "art.http"
+expose = "edge"
+
 ${peers.map((p) => p.bundle).join("\n")}
 ${peers.map((p) => p.connection).join("\n")}
 `;
+}
+
+/**
+ * A directory as a run on this host has it: the code the build writes, under
+ * code/ (code/cloister/code.capnp, beside the Worker's module and a wasm
+ * module, the smallest valid one, which workerd compiles); the config the
+ * render writes for `peers`, under etc/, beside the declaration it embeds;
+ * and the store's directory. Returns the paths serveArgs takes.
+ */
+async function hostRun(dir, peers) {
+  const code = join(dir, "code", ...CODE_IMPORT.split("/").filter((part) => part !== ""));
+  mkdirSync(dirname(code), { recursive: true });
+  writeFileSync(join(dirname(code), WORKER_MODULE.file), WORKER);
+  writeFileSync(join(dirname(code), "empty.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
+  writeFileSync(code, codeCapnp(TEMPLATE, ["empty.wasm"]));
+  mkdirSync(join(dir, "etc"));
+  const config = join(dir, "etc", "config.capnp");
+  writeFileSync(config, renderGatewayConfig(TEMPLATE, await parseTomlToCluster(clusterToml(peers))));
+  writeFileSync(join(dir, "etc", "gateway.json"), "{}\n");
+  mkdirSync(join(dir, "do"));
+  return { config, importPath: join(dir, "code"), store: join(dir, "do") };
 }
 
 /** An HTTP server answering every request with `body`, listening on `at` (a path, or a port on loopback). */
@@ -198,17 +231,13 @@ async function serve(at, body) {
   return server;
 }
 
-test("workerd, serving the emitted config, reaches each peer at the address its flag gives, and no peer without one", { timeout: 60_000 }, async () => {
+test("workerd, serving a rendered config as a run on this host does, reaches each peer at the address its flag gives, no peer without one, and keeps its store where the run says", { timeout: 60_000 }, async () => {
   const binary = workerdBinary();
   const dir = sandbox("serve-local-");
   const servers = [];
   let workerd;
   try {
-    writeFileSync(join(dir, "config.capnp"), template());
-    writeFileSync(join(dir, "cluster.toml"), clusterToml([peer("sock-peer", "SOCK"), peer("tcp-peer", "TCP"), peer("idle-peer", "UNWIRED")]));
-    writeDist(dir, WORKER);
-    mkdirSync(join(dir, "do"));
-    const config = emit(dir);
+    const run = await hostRun(dir, [peer("sock-peer", "SOCK"), peer("tcp-peer", "TCP"), peer("idle-peer", "UNWIRED")]);
 
     servers.push(await serve(join(dir, "peer.sock"), "over a unix socket"));
     const tcp = await serve(0, "over loopback");
@@ -220,8 +249,8 @@ test("workerd, serving the emitted config, reaches each peer at the address its 
     // the "." in the name is the binary's to accept (ADR-0075 §14). TCP is
     // given twice: workerd takes the last, which is how
     // `task serve:local -- --external-addr=…` moves one peer for a run.
-    const addresses = { "gateway-worker.SOCK": `unix:${join(dir, "peer.sock")}`, "gateway-worker.TCP": `unix:${join(dir, "nothing-here.sock")}` };
-    const args = serveArgs(config, addresses, [`--external-addr=gateway-worker.TCP=127.0.0.1:${tcp.address().port}`, `--socket-addr=http=unix:${gateway}`]);
+    const addresses = { "cloister.SOCK": `unix:${join(dir, "peer.sock")}`, "cloister.TCP": `unix:${join(dir, "nothing-here.sock")}` };
+    const args = serveArgs({ ...run, addresses, extra: [`--external-addr=cloister.TCP=127.0.0.1:${tcp.address().port}`, `--socket-addr=http=unix:${gateway}`] });
     workerd = await startWorkerd(args, [gateway], { binary });
 
     assert.deepEqual(await get(gateway, "/SOCK"), { status: 200, body: "over a unix socket" });
@@ -230,6 +259,10 @@ test("workerd, serving the emitted config, reaches each peer at the address its 
     const unwired = await get(gateway, "/UNWIRED");
     assert.equal(unwired.status, 502, `UNWIRED answered: ${unwired.body}`);
     assert.match(unwired.body, /^threw: /);
+
+    // The config keeps the store at /data. The run's flag moved it.
+    assert.deepEqual(await get(gateway, "/STORE"), { status: 200, body: "stored" });
+    assert.ok(readdirSync(run.store).length > 0, `nothing was written to ${run.store}`);
   } finally {
     if (workerd) await stopWorkerd(workerd);
     for (const s of servers) s.close();
@@ -237,20 +270,16 @@ test("workerd, serving the emitted config, reaches each peer at the address its 
   }
 });
 
-test("a flag naming a service the config does not define stops workerd before it serves, naming it", { timeout: 60_000 }, async () => {
+test("a flag naming a service the rendered config does not define stops workerd before it serves, naming it", { timeout: 60_000 }, async () => {
   const binary = workerdBinary();
   const dir = sandbox("serve-local-unknown-");
   try {
-    writeFileSync(join(dir, "config.capnp"), template());
-    writeFileSync(join(dir, "cluster.toml"), clusterToml([peer("sock-peer", "SOCK")]));
-    writeDist(dir, WORKER);
-    mkdirSync(join(dir, "do"));
-    const config = emit(dir);
+    const run = await hostRun(dir, [peer("sock-peer", "SOCK")]);
     const gateway = join(dir, "gateway.sock");
     await assert.rejects(
       // The binding's name alone, as a flag written before the service was
       // named for its Worker would give it, is such a service.
-      startWorkerd(serveArgs(config, { "gateway-worker.SOCK": "127.0.0.1:1", SOCK: "127.0.0.1:1" }, [`--socket-addr=http=unix:${gateway}`]), [gateway], { binary }),
+      startWorkerd(serveArgs({ ...run, addresses: { "cloister.SOCK": "127.0.0.1:1", SOCK: "127.0.0.1:1" }, extra: [`--socket-addr=http=unix:${gateway}`] }), [gateway], { binary }),
       /workerd exited \(\{"code":1,"signal":null\}\) before it served:[\s\S]*did not define any external service named "SOCK"/,
     );
   } finally {

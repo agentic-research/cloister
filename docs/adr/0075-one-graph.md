@@ -750,6 +750,11 @@ emitted config (`dist/config.capnp`, the one the image ships), from
 So the gateway built from a cluster binds that cluster's connections:
 `multi-tenant-smoke`'s `T_ALICE` and `T_BOB` are bound in a gateway built
 from it, which is what §13 found missing.
+*[ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md):
+the image's build writes no config now. `cloister cluster generate` writes
+the bindings and services, by the same module, into the config it renders
+for the cluster directory, `gateway/config.capnp`, which every placement
+gives the gateway's host and the image serves.*
 
 What a binding cannot carry is refused by name. A connection is carried by
 workerd's `http = ()` only when it speaks HTTP/1.1 (`art.http`,
@@ -784,6 +789,9 @@ declares its command in `args`, and the emitter refuses one that does not.
 `cloister-router`'s is its image's
 (`serve --experimental /usr/share/cloister/dist/config.capnp`), and a test
 holds every gateway this repository ships to it.
+*ADR-0090: it is `serve --experimental -I/usr/share
+/etc/cloister/config.capnp` now (`GATEWAY_ARGS`), and the parser holds every
+gateway host's `args` to it.*
 
 **The image dials no address a placement did not give it.** Every external
 service in the gateway's config has the address `127.0.0.1:0`. Nothing can
@@ -856,7 +864,9 @@ ADR-0076, `docs/reference/backend-kinds.md`,
 `dev/e2e-smoke.sh`.
 
 **The rails.** Inv 16 now reads the config the image ships, `config.capnp`
-with the generated bindings added by the same module:
+with the generated bindings added by the same module
+(*ADR-0090: the config the render writes, which
+`cli/test/cluster/gateway-config.test.mjs` holds to this reading*):
 
 - (a) a binding generated for a connection is declared nowhere by hand: a
   binding or service of its name in `config.capnp` is a second declaration;
@@ -965,7 +975,7 @@ identifier after it. No service `config.capnp` declares by hand has a dot
 and no input's binding is generated under a name a connection's has.*
 workerd splits a flag at its first `=`. The pinned workerd serves a config
 with dotted names and moves each by its flag:
-`dev/test/serve-local.test.mjs` and `gen/test/emit-workerd-config.test.mjs`
+`dev/test/serve-local.test.mjs` and `cli/test/cluster/gateway-config.test.mjs`
 run it.
 
 A flag written for the old name stops workerd: `--external-addr=NOTME=…`
@@ -1204,7 +1214,7 @@ recipes do not yet. Holding them to it is ADR-0090 §8's.
 | How the gateway finds its other backends under compose | implemented (§14): compose gives each connection's address on workerd's command line. Not run under compose in CI |
 | How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
-| The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the config the image ships, with no address in the image; Inv 16 reads that config. `task cluster:dev` does not use it yet |
+| The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the gateway's config, `gateway/config.capnp` (ADR-0090), with no address in it; Inv 16 reads that config. `task cluster:dev` does not use it yet |
 | The binding of an input that runs in no bundle | implemented (§17): generated onto the host's own Worker the same way, and refused when declared by hand. Only a host run (`task serve:local`) gives its address |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |

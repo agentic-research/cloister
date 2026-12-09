@@ -35,6 +35,8 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
+import { GATEWAY_BINDINGS } from "../cli/lib/cluster/gateway-config.mjs";
+import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { configConnections, inputBindings, templateWorkers } from "../cli/lib/cluster/workerd-bindings.mjs";
 
@@ -56,6 +58,14 @@ export const DECLARED_ASYMMETRY = {
   ROSARY_BUNDLE: "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches rosary via ROSARY_MCP_URL over HTTP",
   COMPANION:     "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches the companion via COMPANION_URL (or a leylineNet backend's companionUrlBinding) over HTTP",
   KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
+  // The three the render writes onto the gateway's Worker (ADR-0090 §2, §6).
+  // Only the workerd entry, src/index.ts, reads them (renderedDeclaration,
+  // src/gateway.ts). The Cloudflare entry, src/cloudflare.ts, builds
+  // gateway/gateway.json into the Worker with its code, so a template's
+  // digest has nothing to be compared with there.
+  [GATEWAY_BINDINGS.declaration]: "workerd-only: the gateway's declaration, which `cloister cluster generate` embeds in the config it renders (ADR-0090 §2); the Cloudflare entry imports gateway/gateway.json instead",
+  [GATEWAY_BINDINGS.rendered]: "workerd-only: the digest of the template the config was rendered from, which the workerd entry compares with its code's (ADR-0090 §6); the Cloudflare entry is built with its declaration, and compares nothing",
+  [GATEWAY_BINDINGS.built]: "workerd-only: the digest of the template the image's code was built from, written by the render from code.capnp (ADR-0090 §6); the Cloudflare entry is built with its declaration, and compares nothing",
   // Inverse direction from the five above: CF-only, not workerd-only.
   NOTME_RECEIPTS: "wrangler-path-only: an RPC entrypoint binding (notme's ReceiptSigner, ADR-014). Same mechanism as NOTME_JWT below. `task dev` reaches it; `task serve:local` (raw workerd) falls back to RECEIPT_SIGNING_KEY, the Phase-1 env path",
   NOTME_JWT:     "wrangler-path-only: an RPC entrypoint binding (notme's JwtSigner, ADR-015). Under workerd, NOTME is a binding to an external service, the gateway's connection to notme over HTTP (ADR-0075 §14), and an RPC entrypoint binds only to a Worker in the same process, so `task serve:local` has no delegated signing. `task dev` DOES — wrangler's dev registry wires named entrypoints between separately-running `wrangler dev` sessions. VERIFIED, after this comment first claimed CF-only and was wrong: with notme's worker running, cloister's dev session prints `env.NOTME_JWT (notme-bot#JwtSigner) Worker local [connected]`",
@@ -122,12 +132,14 @@ export function bindingsInConfigCapnp(root = ROOT) {
 }
 
 /**
- * Binding names gen/emit-workerd-config.mjs writes into the config the image
- * ships: one per connection a Worker of this config reads, and one per input
- * that runs in no bundle and declares a serviceBinding (ADR-0075 §14), by the
- * same rules, for the Workers config.capnp marks. A Worker in another
- * bundle's workerd is in that bundle's config, and its names are not this
- * path's (ADR-0089). Throws when cluster.toml is missing, as the generator
+ * Binding names `cloister cluster generate` writes into the config it renders
+ * for the gateway's host, gateway/config.capnp (ADR-0090 §2): one per
+ * connection a Worker of this config reads, and one per input that runs in no
+ * bundle and declares a serviceBinding (ADR-0075 §14), by the same rules, for
+ * the Workers config.capnp marks; and, when a bundle hosts the gateway's
+ * Worker, the three the render writes onto it (GATEWAY_BINDINGS). A Worker in
+ * another bundle's workerd is in that bundle's config, and its names are not
+ * this path's (ADR-0089). Throws when cluster.toml is missing, as the render
  * does: without it the workerd path's bindings are not known, and parity
  * would be checked against a guess.
  */
@@ -138,7 +150,8 @@ export async function bindingsGenerated(root = ROOT) {
   }
   const cluster = await parseTomlToCluster(readFileSync(file, "utf8"));
   const workers = templateWorkers(readFileSync(resolve(root, "config.capnp"), "utf8"));
-  return new Set([...configConnections(cluster, workers), ...inputBindings(cluster, workers)].map((r) => r.name));
+  const rendered = gatewayHost(cluster) === null ? [] : Object.values(GATEWAY_BINDINGS);
+  return new Set([...[...configConnections(cluster, workers), ...inputBindings(cluster, workers)].map((r) => r.name), ...rendered]);
 }
 
 /** Every binding on the workerd path: declared in config.capnp, or generated. */

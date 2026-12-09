@@ -204,7 +204,7 @@ See also: [`docs/adr/0061-skills-declared-and-verified.md`](../adr/0061-skills-d
 cloister cluster generate [--dir <path>] [--check]
 ```
 
-Reads cluster.toml once, validates it, then produces canonical cluster.toml, gateway/gateway.json and cluster.compose.yaml, reading the pins of the cluster.lock.toml beside it. If validation or rendering fails, the existing generated files are left alone.
+Reads cluster.toml once, validates it, then produces canonical cluster.toml, gateway/gateway.json, gateway/config.capnp and cluster.compose.yaml, reading the pins of the cluster.lock.toml beside it. gateway/config.capnp is the workerd config of the bundle that runs the gateway, rendered from the config.capnp of the checkout this command runs from: the image built from that checkout serves it, and refuses one rendered from another (ADR-0090). A cluster no bundle of which runs the gateway has none, and one there is removed. If validation or rendering fails, the existing generated files are left alone.
 
 | Flag | | |
 |---|---|---|

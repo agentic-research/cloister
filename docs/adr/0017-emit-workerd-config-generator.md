@@ -40,8 +40,8 @@ before workerd will boot the bundle. The source-of-truth
 content-hashed wasm names cannot be committed there because they
 drift with every Rust source change.
 
-A small build-time generator —
-[`scripts/emit-workerd-config.mjs`](../../gen/emit-workerd-config.mjs) —
+A small build-time generator — `scripts/emit-workerd-config.mjs` (since
+ADR-0090, [`gen/emit-workerd-code.mjs`](../../gen/emit-workerd-code.mjs)) —
 copies the template into `dist/`, injects one `wasm = embed "..."`
 entry per `*.wasm` file wrangler emitted, and rewrites `dist/`-
 prefixed embed paths to be dist-relative. `task build:local` invokes
@@ -311,6 +311,13 @@ Worker wrangler builds, and the script replaces the list that holds it.
   unchanged;
 - a host's config, with the services before the Workers as `config.capnp`
   has them, run on the pinned workerd.
+
+*ADR-0090: the image carries no config, and these cases are
+`cli/test/cluster/gateway-config.test.mjs`'s now. The marked Worker's modules
+go into `code.capnp`, a template the build cannot read stops both the build
+and the render by name, and the rendered config of each cluster directory
+runs on the pinned workerd. `gen/test/emit-workerd-code.test.mjs` runs the
+build and the image recipe's stage step.*
 
 **Still open.** The build writes one Worker's modules. A Worker a host runs
 for another bundle embeds the files `config.capnp` names for it, and

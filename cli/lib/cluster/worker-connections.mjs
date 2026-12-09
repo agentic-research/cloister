@@ -21,9 +21,9 @@
 //     these: it is another workerd.
 //
 // This module says which rows those are, and refuses the ones a service
-// binding cannot carry. The workerd driver writes them into the emitted
-// config (cli/lib/cluster/workerd-bindings.mjs, through
-// gen/emit-workerd-config.mjs); every placement that starts a host writes the
+// binding cannot carry. The workerd driver writes them into the config it
+// renders (cli/lib/cluster/workerd-bindings.mjs, through gateway-config.mjs,
+// which `cloister cluster generate` runs); every placement that starts a host writes the
 // external ones' addresses, through `hostFlags`; the rails read the config
 // with them added. All of them take the rows from here.
 //
@@ -33,6 +33,7 @@
 
 import { BINDING_PROTOCOLS, argsOf, envRowsOf, hostNameIn, hostOf, isHosted } from "./hosts.mjs";
 import { isServiceTarget, targetLabel } from "./connections.mjs";
+import { GATEWAY_ARGS } from "./gateway-host.mjs";
 
 const text = (v) => (typeof v === "string" ? v : "");
 
@@ -74,7 +75,7 @@ export function bindingNameProblem(name) {
  * path), one whose address is kept in a secret (cloister never reads it, so no
  * placement can give it), a name that is not an identifier or is read twice
  * on one Worker, a connection that targets a bundle in the same workerd
- * together with any other bundle (the image's config is one for every env, so
+ * together with any other bundle (the host's workerd config is one for every env, so
  * the binding has one target), a Worker whose binding leaves its host and
  * whose name holds "=" (workerd reads `--external-addr=<service>=<address>`
  * up to its first "="), and a binding whose external service's name is a
@@ -153,7 +154,7 @@ export function workerConnections(cluster, of = () => true) {
       if (inside.length > 0 && targets.length > 1) {
         throw new Error(
           `${where}, which targets ${targets.join(", ")}; ${inside.map((t) => `"${t}"`).join(", ")} ` +
-            `runs in the same workerd, "${host}"'s. The image's config is one for every env, so its binding has one target: ` +
+            `runs in the same workerd, "${host}"'s. Its workerd config is one for every env, so its binding has one target: ` +
             `a connection inside a host targets that bundle alone (ADR-0089 §4)`,
         );
       }
@@ -194,8 +195,7 @@ function hostArgsProblem(host, rows) {
   return (
     `bundle "${host.name}" runs workerd, and ${which} it, so every placement ` +
     `gives the address on workerd's command line, after the bundle's args. A placement's arguments replace the image's ` +
-    `command, so declare that command in args (for the gateway's image: serve --experimental ` +
-    `/usr/share/cloister/dist/config.capnp) (ADR-0075 §14)`
+    `command, so declare that command in args (for the gateway's image: ${GATEWAY_ARGS.join(" ")}) (ADR-0075 §14)`
   );
 }
 

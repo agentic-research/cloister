@@ -84,7 +84,10 @@ had matched each file's text against one pattern, which a binding written over
 two lines, or one whose text is a constant, passed. It reads now:
 
 - `config.capnp`, the workerd config the gateway image ships, as `capnp eval`
-  gives it, with the bindings `gen/emit-workerd-config.mjs` writes into it. A
+  gives it, with the bindings `gen/emit-workerd-config.mjs` writes into it
+  (since [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md),
+  the template of the config `cloister cluster generate` renders, with the
+  bindings the render writes). A
   Worker sees a variable only through a binding. A `CLOISTER_MODE` binding
   must be the text `prod`, so one that takes its value from the process
   environment (`fromEnvironment`) is refused, and the environment a placement

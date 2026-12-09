@@ -11,8 +11,8 @@ MCP over Streamable HTTP (JSON-RPC POST; the legacy HTTP+SSE transport
 is Deprecated per MCP 2026-07-28 and kept only for the 12-month window);
 inside, a typed capnp manifest
 declares routes and backends; outside, the same TypeScript bundle runs
-on `workerd serve config.capnp` locally and on Cloudflare Workers in
-production.
+on workerd, serving the config its cluster directory renders
+(`gateway/config.capnp`), and on Cloudflare Workers in production.
 
 **Core, drivers, features ([ADR-0081](docs/adr/0081-cloister-is-a-core-drivers-and-features.md)).**
 That paragraph describes the workerd gateway, which is one driver plus the MCP
@@ -38,9 +38,10 @@ top-level docs describe *what*.
 
 - **`cluster.toml`** — the declaration at the repo root: bundles, inputs,
   routes, backends and the gateway's identity. Edit this, then
-  `task cluster:toml`, which writes `gateway/gateway.json` (the gateway's
-  declaration, ADR-0090) and `cluster.compose.yaml`. The gateway reads
-  `gateway/gateway.json` when it starts, through `readGatewayDeclaration`
+  `task cluster:toml`, which writes `gateway/` (ADR-0090): the gateway's
+  declaration, `gateway.json`, and the workerd config its image serves,
+  `config.capnp`, which embeds it; and `cluster.compose.yaml`. The gateway
+  reads the declaration when it starts, through `readGatewayDeclaration`
   (`src/manifest/declaration.ts`), the function the CLI runs before it
   writes one. Schemas live at `manifest/cluster.capnp` and
   `manifest/cloister.capnp`. Schema-evolution rules: append-only fields,
@@ -48,17 +49,20 @@ top-level docs describe *what*.
 - **`config.capnp` + `wrangler.toml`** — must stay in sync, now ENFORCED by
   `lint:binding-parity` rather than asserted (`cloister-9aeb3f`). Same
   bindings (`BEAD_STORE`, `NOTME`, `LLO_MCP_URL`, etc.) declared on
-  both paths because workerd-local and CF-prod each parse their own. On the
-  workerd path a connection's binding (`NOTME`, `MACHE_MCP`, …) is not
-  written in `config.capnp`: `gen/emit-workerd-config.mjs` generates it from
-  `cluster.toml` into `dist/config.capnp`, and the placement gives its
-  address on workerd's command line (ADR-0075 §14). So is the binding of an
-  input that runs in no bundle (`LSP_MCP`, the LLO daemon's, §17): only a
-  binding the gateway's code reads whatever the cluster (`KEK_HELPER`) is
-  declared in `config.capnp`. The same script writes
-  the no-network Worker into every config (ADR-0013), and writes the built
-  modules into the one `modules` list the template marks with
-  `# @cloister:built-modules` (ADR-0017): a config has a list for each Worker.
+  both paths because workerd-local and CF-prod each parse their own.
+  `config.capnp` is a template, in two halves (ADR-0090,
+  `cli/lib/cluster/gateway-config.mjs`). The image's build writes its code's
+  half, `code.capnp` (`gen/emit-workerd-code.mjs`): the built modules, which
+  go in the one `modules` list the template marks with
+  `# @cloister:built-modules` (ADR-0017), and the fields that come with them.
+  `cloister cluster generate` renders the rest for one cluster directory into
+  `gateway/config.capnp`, which imports the code: a connection's binding
+  (`NOTME`, `MACHE_MCP`, …), whose address the placement gives on workerd's
+  command line (ADR-0075 §14), the binding of an input that runs in no bundle
+  (`LSP_MCP`, the LLO daemon's, §17), the no-network Worker (ADR-0013), and
+  the declaration. So only a binding the gateway's code reads whatever the
+  cluster (`KEK_HELPER`) is declared in `config.capnp`. Each half records the
+  template's digest, and the gateway refuses to start when they differ.
 - **`docs/adr/`** — every architectural decision lives here. Add a new
   numbered ADR before changing the substrate. **Per-ADR design status is
   GENERATED — see [`docs/adr/INDEX.md`](docs/adr/INDEX.md)**, derived from
@@ -68,10 +72,12 @@ top-level docs describe *what*.
   *Implementation* status (did an ADR actually ship) lives in its tracking
   bead + git, never in prose. Reserved numbers: 0032 (unused), 0037 (secure
   MCP ingress transports).
-- **`src/index.ts`** — composition root. Imports `gateway/gateway.json`,
-  reads it with `readGatewayDeclaration`, hands it to `instantiate()`,
-  exports the Worker. Don't add logic here; add routes / backends in
-  their own files.
+- **`src/index.ts`** — composition root on workerd: reads the declaration
+  its config gives it (`renderedDeclaration`, `src/gateway.ts`) and hands it
+  to `gatewayHandler`, which reads it with `readGatewayDeclaration` and
+  `instantiate()`s it. `src/cloudflare.ts` is the Cloudflare entry, which
+  imports `gateway/gateway.json`. Don't add logic to either; add routes /
+  backends in their own files.
 
 ## Build & test
 
@@ -101,9 +107,9 @@ onto it is `cloister-9170d0`.
 task lint            # tsc + worker tests + script/rail tests, ~2s gate
 task test            # workerd integration (real DOs, real SQLite)
 task verify          # strict CI gate: lint + capnp CLI roundtrip + companion stub
-task cluster:toml cluster:ts  # cluster.toml → gateway/gateway.json + cluster.compose.yaml, then src/generated/cluster.ts (run after cluster.toml edits)
+task cluster:toml cluster:ts  # cluster.toml → gateway/ (gateway.json, config.capnp) + cluster.compose.yaml, then src/generated/cluster.ts (run after cluster.toml edits)
 task dev             # wrangler dev hot-reload on :8787
-task serve:local     # workerd serve directly, each peer at its host port (no CF account needed)
+task build:local serve:local  # the image's code into dist/cloister, then workerd serves gateway/config.capnp, each peer at its host port (no CF account needed)
 task smoke           # end-to-end with leyline + cloister on private ports
 ```
 
@@ -131,7 +137,7 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 13 | Every external bundle declares an `executionMode` the host runtime implements (`microvm` \| `process`), and `process` — a bundle not yet a guest — names its exit (a bead, an issue or an ADR), with no STRUCTURAL / PERMANENT / CONTINGENT / UNDECIDED label | ADR-0048 / ADR-0062 / ADR-0080 / cloister-54b834 |
 | 14 | Bundle tier / kind / httpPort / ipcSocket agrees with what the producing input declares; WARN-level, operator stays authoritative | cloister-d8e8fb |
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
-| 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, and so is the `serviceBinding` of an input that runs in no bundle, on its host's own Worker; each is written from cluster.toml into the config the image ships and declared by hand nowhere, and neither is the no-network Worker's service; every other binding to an `external` or `network` service is listed in its bundle's `holdsCredential`; an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the image is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14, §17 |
+| 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, and so is the `serviceBinding` of an input that runs in no bundle, on its host's own Worker; each is written from cluster.toml into the config the gateway's host serves (`gateway/config.capnp`) and declared by hand nowhere, and neither is the no-network Worker's service; every other binding to an `external` or `network` service is listed in its bundle's `holdsCredential`; an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the config is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14, §17 |
 | 17 | A cluster-tier Worker's bindings are `service` or `text` bindings, the kinds Inv 4 and Inv 16 read. Any other member of workerd's `Binding` is refused, with no list of them | ADR-0013, amended 2026-12-05 |
 | 18 | Every bundle of the config's host that names a Worker (the host's own, or a Worker inside its workerd) is a Worker service `config.capnp` declares | ADR-0089 §2, §3 |
 | 19 | An edge inside a host is held by its binding: `config.capnp` names a Worker the host runs for another bundle once, as its service (the bindings to it are generated from declared connections, and its name anywhere else is refused, with no list of the fields that designate a service); every socket serves the host's own Worker, at a port the host declares, and every listener the host declares (a port row, its `ipcSocket`, its `httpPort`) is a socket the config serves; and an edge inside a host whose config the rail does not read is refused | ADR-0089 §4, amended 2026-12-05 and 2026-12-09 |
@@ -169,15 +175,15 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:silent-swallow` | a bare `catch {}` on the trust/IO surface must surface the error or carry `lint-allow-silent: <reason>` | `cloister-bd7210` |
 | `lint:log-shape` | operational logs on the trust surface are structured (`logEvent`), never ad-hoc strings | `cloister-bd7e51` |
 | `lint:dev-escape` | no committed `[inputs.*] from =` dev-escape (it wins over `ref`) | ADR-0026 |
-| `lint:no-dev-mode` | no configuration this repository ships turns dev mode on: `CLOISTER_MODE` is unset or the literal `prod`, and no `DEV_*` key is set. Each is read by its parser: the workerd config the gateway image ships (evaluated, with the emitter's bindings), `wrangler.toml` (its `keep_vars` refused), and every bundle's env rows in `cluster.toml` and each recipe's. A Cloudflare secret is outside what it reads | ADR-0042 / ADR-0053 |
+| `lint:no-dev-mode` | no configuration this repository ships turns dev mode on: `CLOISTER_MODE` is unset or the literal `prod`, and no `DEV_*` key is set. Each is read by its parser: the template of the gateway's workerd config (evaluated, with the bindings the render writes), `wrangler.toml` (its `keep_vars` refused), and every bundle's env rows in `cluster.toml` and each recipe's. A Cloudflare secret is outside what it reads | ADR-0042 / ADR-0053 |
 | `config:check` | no `.env.local` value silently shadowed by `.dev.vars` under `wrangler dev` | `cloister-21f273` |
 | `lint:upstream-pins` | ONE ley-line-open version across every hand-stated channel (input ref, Cargo deps, generator lock, and each vendored spec fixture) + one full-commit rev across the Cargo pins, which every Cargo.lock records | `cloister-9170d0` |
 | one pnpm (`lint/test/pnpm-pin.test.mjs`) | pnpm's version is written once, as `packageManager` in `package.json`. pnpm records it in `pnpm-lock.yaml` with its checksums, and a frozen install refuses a record of another. No other tracked file writes a version: the workflows use one pinned `pnpm/setup`, which reads `package.json`, and the image recipe and the install image ask npm for what it names, each run by the test. pnpm reads its settings from `pnpm-workspace.yaml`; it takes only registry and auth settings from an `.npmrc`, and this tree has none. `pnpm-lock.yaml` is two YAML documents, so read it through `lint/lib/pnpm-lock.mjs` | `cloister-ca2582` |
 | one workerd (`lint/test/image-workerd.test.mjs`) | `pnpm-lock.yaml` resolves one version of workerd, and the image is built with it: `melange.yaml` writes no version, and the test runs the recipe's step and compares what it installs with the binary the tests run. `workerd`, `wrangler` and the vitest pool are named exactly in `package.json` and move together | ADR-0001, amended 2026-12-06 |
 | one Task (`lint/test/task-pin.test.mjs`) | The gate runs on a Task that runs every task it is asked for. The root Taskfile's `version` is the first release whose JSON task listing leaves a task's up-to-date record alone (3.55.0). Task refuses a Taskfile newer than itself, and an included Taskfile that states another version, so an older Task runs nothing. CI and the install image install one exact release, no older. The test tries both refusals and the listing on the Task that is running | `cloister-ca2582` |
-| `cluster:emit:check-drift` | `cluster.compose.yaml` and `gateway/gateway.json` are what `cloister cluster generate --check` says `cluster.toml` renders — both are generated and committed; `lint:tenant-docs` READS the compose file, and the gateway imports the declaration | `cloister-cb735c` / ADR-0090 |
+| `cluster:emit:check-drift` | `cluster.compose.yaml` and `gateway/` (`gateway.json`, `config.capnp`) are what `cloister cluster generate --check` says `cluster.toml` renders — all generated and committed; `lint:tenant-docs` READS the compose file, and the image serves the config | `cloister-cb735c` / ADR-0090 |
 | `cluster:ts:check-drift` | `src/generated/cluster.ts`, which the rails read, is what `cluster.toml` renders. `gen/cluster-ts.mjs` writes it: it is this repository's own, so `cloister cluster generate` does not write it into a cluster directory | ADR-0087 |
-| `recipes:check` | each recipe ships what its `cluster.toml` renders (canonical `cluster.toml`, `gateway/gateway.json`, `cluster.compose.yaml`), written by the function `cloister cluster generate` uses, from the recipe's files alone. A recipe is a directory with a `cluster.toml`; `task recipes:generate` writes the rest | ADR-0087 / ADR-0090 |
+| `recipes:check` | each recipe ships what its `cluster.toml` renders (canonical `cluster.toml`, `gateway/` with its `gateway.json` and, for a recipe whose gateway runs in a bundle, `config.capnp`, `cluster.compose.yaml`), written by the function `cloister cluster generate` uses, from the recipe's files alone. A recipe is a directory with a `cluster.toml`; `task recipes:generate` writes the rest | ADR-0087 / ADR-0090 |
 | `lint:binding-parity` | a binding read in `src/` is declared on BOTH deployment paths (or carries a declared asymmetry) | `cloister-9aeb3f` |
 | `cluster:jsonschema:check-drift` + `cluster:toml:schema:check` | `schema/cluster.toml.schema.json` (the published cluster.toml schema) matches LLO schema-bridge's output for `cluster.capnp`, reshaped for TOML; the parser refuses any key it does not define | [`docs/reference/cluster-toml-schema.md`](docs/reference/cluster-toml-schema.md) |
 | `lint:structured-parse` | a format with a parser is parsed, not hand-matched (`.capnp` + prose exempt) | `cloister-2fb46a` |

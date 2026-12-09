@@ -28,7 +28,8 @@ services:
     command:
       - "serve"
       - "--experimental"
-      - "/usr/share/cloister/dist/config.capnp"
+      - "-I/usr/share"
+      - "/etc/cloister/config.capnp"
       - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
       - "--external-addr=cloister.NOTME=notme-identity:8788"
       - "--external-addr=cloister.COMPANION=companion:9091"
@@ -39,6 +40,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - cloister-do:/data
+      - ./gateway:/etc/cloister:ro
 
   notme-identity:
     image: notme:0.1.0

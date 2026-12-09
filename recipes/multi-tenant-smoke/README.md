@@ -8,16 +8,19 @@ dispatch" path per threat-model §13.7.1 / §13.7.6.
 ## Operator surface
 
 Edit `cluster.toml` — the operator-readable declaration of bundles,
-connections, storage, and routes. Two files are generated from it and
-ship in the scaffold: `gateway/gateway.json`, the gateway's declaration,
-and `cluster.compose.yaml`. After each edit, run
+connections, storage, and routes. Three files are generated from it and
+ship in the scaffold: the gateway's directory, `gateway/` (its
+declaration, `gateway.json`, and the workerd config its image serves,
+`config.capnp`), and `cluster.compose.yaml`. After each edit, run
 `cloister cluster generate` to rewrite them. It checks the declaration
 with the reader the gateway uses, and leaves the files alone if a check
 fails. `cloister cluster up` refuses a `cluster.compose.yaml` that
-`cluster.toml` no longer renders. The gateway image does not read a
-scaffold's `gateway/gateway.json` yet: it runs cloister's own
-declaration, which it was built with
-([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+`cluster.toml` no longer renders. The gateway runs what `gateway/`
+declares: `cluster.compose.yaml` gives the directory to `cloister-router`,
+read-only, at `/etc/cloister`, where the image's command serves
+`config.capnp` ([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)). `cloister cluster generate` renders the config
+from the template in the cloister checkout it runs from, and the gateway
+refuses to start on an image built from another template.
 
 ## What's included
 
@@ -61,25 +64,21 @@ cloister init --recipe multi-tenant-smoke --out my-cluster
 cd my-cluster
 # Edit `cluster.toml` to swap the placeholder tenant images for real
 # tenant workerds. Then:
-cloister cluster generate   # rewrites gateway/gateway.json and cluster.compose.yaml from cluster.toml
+cloister cluster generate   # rewrites gateway/ and cluster.compose.yaml from cluster.toml
 task up                     # runs cluster.compose.yaml (cloister cluster up --dir .)
 ```
 
-A scaffold's gateway does not start yet. The image's config defines the
-external services cloister's own declaration connects to (see "Operator
-surface"), and workerd refuses the `--external-addr` that
-`cluster.compose.yaml` gives `cloister-router` for each tenant:
-`Config did not define any external service named "cloister.T_ALICE" to
-match the override provided on the command line.` It starts once ADR-0090's
-second slice is built: the image then carries code, and the gateway reads
-the scaffold's `gateway/` directory (§1, §2, §4).
+The gateway starts, and serves the scaffold's `gateway/config.capnp` (see
+"Operator surface"). It defines an external service for each tenant,
+`cloister.T_ALICE` and `cloister.T_BOB`, and `cluster.compose.yaml` gives
+each its address, the socket the tenant's `http` port declares.
 
-The tenants' image is a placeholder. `alice-tenant` and `bob-tenant` name
-the gateway image, which carries no tenant code: each runs a copy of the
-gateway, on port 8787, and nothing listens on the socket its `http` port
-declares. With the second slice they stop at start, since the image then
-serves only the config a placement gives, and a placement gives one to the
-gateway's host alone (§1, §4).
+The tenants do not start. Their image is a placeholder: `alice-tenant` and
+`bob-tenant` name the gateway image, which carries no tenant code. It
+serves only the config a placement gives it at `/etc/cloister`, and a
+placement gives one to the gateway's host alone (ADR-0090 §1, §4), so each
+tenant stops at start, and a request the gateway routes to one fails at
+its dial. Swap in real tenant images to see a request dispatched.
 
 ## Related: `perTenant = true` (cloister-cedcf3 Phase 1)
 

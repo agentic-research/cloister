@@ -179,12 +179,15 @@ tasks:
       - tools/harness-sandbox/Taskfile.yml
       - cluster.toml
       - cluster.lock.toml
-      - gateway/gateway.json
+      # What `cloister cluster generate` writes for this checkout's gateway:
+      # its declaration and the config its host serves (ADR-0090 §2), which
+      # the render and serve:local tests read and serve.
+      - gateway/**
       - manifest/**/*.capnp
-      # The gateway's workerd config, which the emitter and serve:local tests
-      # build from, and the image's command, which every gateway's args restate.
+      # The template of the gateway's Worker, which the build and the render
+      # read, and the image's command, which every gateway's args restate.
       # wrangler.toml is the Cloudflare deployment's, which lint/test's
-      # no-dev-mode reads.
+      # no-dev-mode reads and the build bundles by.
       - config.capnp
       - wrangler.toml
       - apko.yaml

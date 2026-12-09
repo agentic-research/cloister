@@ -41,7 +41,7 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 | `task dev` (wrangler dev, single worker, local) | `http://localhost:8787/mcp` |
 | `task cluster:up` (full topology — cloister + notme + ley-line-open + mache + rosary) | `http://localhost:8787/mcp` (cloister-router is the public face) |
 | `pnpm exec wrangler deploy` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp` |
-| `docker run cloister:0.1.0` (self-hosted OCI image) | `http://<host>:8787/mcp`, typically behind a tunnel — see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
+| `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://<host>:8787/mcp`, typically behind a tunnel — see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
 
 The MCP-spec rule cloister enforces: servers MUST bind to loopback, not
 `0.0.0.0`. That means a self-hosted OCI image isn't directly internet-
@@ -115,7 +115,7 @@ For local dev, leave `INTERLACE_ROOT_PUBKEY` unset and skip auth entirely.
 | `connection refused` on `/mcp` | Cloister isn't running, or it's bound to a different port | `task dev` (port 8787) or `task cluster:up`; check `lsof -i :8787` |
 | `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §5](../../GETTING-STARTED.md#5-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
 | 401 / lease-required | `INTERLACE_ROOT_PUBKEY` is set on the deployment, but the client didn't send `X-Interlace-Lease` | Either unset the env (dev) or wire notme to mint leases (prod) |
-| 503 on `/identity/*` | notme service binding is missing | `cd ../notme/worker && wrangler dev --port 8788` (matches GETTING-STARTED.md §5b); or remove the `notme-bot` service entry from `config.capnp` if running standalone |
+| 503 on `/identity/*` | notme isn't listening where the run reaches it | `cd ../notme/worker && wrangler dev --port 8788` (GETTING-STARTED.md §6b), the address `task serve:local` gives `cloister.NOTME`; run standalone, only `/identity/*` fails |
 | Tool calls hang | Backend (mache, ley-line-open) is unreachable | Check the specific `*_MCP_URL` env — `curl $URL` should return a response |
 | `bead_create` returns `peer_lease_counters not found` | TrustStore DO didn't migrate; happens on fresh installs in dev when SQL schema is rolled forward | Tear down and recreate the cluster volume: `task cluster:down -- DESTROY=1` then `task cluster:up` |
 

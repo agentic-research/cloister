@@ -8,6 +8,40 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The gateway runs what its cluster directory declares (ADR-0090, slice 2)
+
+- The gateway image carries code and no config. Its build writes
+  `code.capnp` beside the modules wrangler bundles
+  (`gen/emit-workerd-code.mjs`): the modules, the compatibility date and
+  flags, and the Durable Object namespaces of the gateway's Worker, with the
+  digest of `config.capnp`, the template they were built from. The image
+  installs them under `/usr/share/cloister`, and its command is
+  `serve --experimental -I/usr/share /etc/cloister/config.capnp`.
+  `gen/emit-workerd-config.mjs` and `dist/config.capnp` retire.
+- `cloister cluster generate` renders `gateway/config.capnp` beside
+  `gateway/gateway.json` when a bundle runs the gateway: the template, with
+  the code's fields imported from the image, each connection's binding and
+  external service, the no-network Worker, a socket for each port the host
+  declares, the declaration as the `json` binding `CLOISTER_GATEWAY`, and the
+  template's digest. `--check`, `recipes:check` and `cluster up` compare it.
+- Two entries. On workerd, `src/index.ts` reads the declaration from
+  `CLOISTER_GATEWAY` once the config's digest and the code's agree, and the
+  Worker stops before it serves when they differ or the config was not
+  rendered. On Cloudflare, `src/cloudflare.ts` (`wrangler.toml`'s `main`)
+  imports `gateway/gateway.json`.
+- The compose lowering mounts the cluster directory's `gateway/` read-only at
+  `/etc/cloister`, and so does `task image:run`. The parser refuses a gateway
+  host whose placements do not give it the directory, and one whose `args`
+  serve another config. Kubernetes and Knative are refused first, since they
+  give no state yet (ADR-0078 §4), and a microVM until the gateway runs as a
+  guest.
+- `task serve:local` serves `gateway/config.capnp` with the code
+  `task build:local` builds into `dist/cloister`, and reads `CLOISTER_DO_PATH`
+  when it starts, so moving the store needs no rebuild.
+- A scaffold's gateway serves its own declaration and connections.
+  `recipes/multi-tenant-smoke`'s tenants, which name the gateway image as a
+  placeholder, stop at start.
+
 ### 2026-12 — An input that runs in no bundle is bound from cluster.toml (ADR-0075 §17)
 
 - The binding an input's `serviceBinding` names, for a peer that is not a

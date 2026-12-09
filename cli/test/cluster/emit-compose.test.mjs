@@ -13,13 +13,13 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { GATEWAY_ARGS } from "../../lib/cluster/gateway-host.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 // ── Test fixtures ────────────────────────────────────────────────────────
 
 /** The gateway image's command (apko.yaml's `cmd`), which a gateway declares in `args`. */
-const GATEWAY_ARGS = ["serve", "--experimental", "/usr/share/cloister/dist/config.capnp"];
 
 /**
  * Minimal cluster shape — one external bundle, no inputs. Lets each

@@ -1,29 +1,47 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// dev/serve-local.mjs — `task serve:local`: workerd on dist/config.capnp, run
-// on this host, with the address of each external service the config names
-// (ADR-0075 §14).
+// dev/serve-local.mjs — `task serve:local`: the gateway on this host, as its
+// image runs it, with the address of each external service its config names
+// (ADR-0075 §14, ADR-0090 §2).
 //
-// The config the image ships writes no address a placement chooses: every
-// external service in it is at 127.0.0.1:0, where nothing can listen. The
-// placement gives each address on workerd's command line,
-// `--external-addr=<service>=<address>`. Every placement that runs the
-// gateway writes one flag per connection, from cluster.toml
-// (cli/lib/cluster/worker-connections.mjs, `hostFlags`), to the service named
-// for the Worker and the binding (`cloister.MACHE_MCP`). A run on this host
-// gives the addresses below: where each peer listens when a contributor
-// starts it on this host with the command named beside it. A peer that is not
-// a bundle has no placement that knows its address, and this run gives it:
-// the LLO daemon, whose service is written from the llo input the same way
-// (`cloister.LSP_MCP`), and the key helper, which config.capnp declares
-// (`KEK_HELPER`).
+// The image serves the config `cloister cluster generate` renders for its
+// cluster, gateway/config.capnp, which takes the gateway's code from the
+// image's code.capnp (ADR-0090 §1). This run serves the same file, from this
+// checkout's gateway/, and gives workerd the code `task build:local` builds
+// into dist/cloister/: `-Idist` is to this run what `-I/usr/share` is to the
+// image (GATEWAY_ARGS, cli/lib/cluster/gateway-host.mjs). The gateway
+// compares the template the config was rendered from with the one the code
+// was built from when it starts (§6): after an edit to config.capnp, run
+// `task cluster:toml` and `task build:local` both.
+//
+// What the config leaves to a placement, this run gives on workerd's command
+// line.
+//
+// - The address of each external service. The config writes none: every
+//   external service in it is at 127.0.0.1:0, where nothing can listen. A
+//   placement gives each one as `--external-addr=<service>=<address>`, from
+//   cluster.toml (cli/lib/cluster/worker-connections.mjs, `hostFlags`), to
+//   the service named for the Worker and the binding (`cloister.MACHE_MCP`).
+//   This run gives the addresses below: where each peer listens when a
+//   contributor starts it on this host with the command named beside it. A
+//   peer that is not a bundle has no placement that knows its address, and
+//   this run gives it: the LLO daemon, whose service is written from the llo
+//   input the same way (`cloister.LSP_MCP`), and the key helper, which
+//   config.capnp declares (`KEK_HELPER`).
+// - Where the Durable Objects are kept. The config keeps them at /data, the
+//   state every placement gives the gateway (ADR-0078 §4). This run keeps
+//   them in a directory of this host's: CLOISTER_DO_PATH, else /data/do,
+//   where host runs have always kept them (ADR-0023), and the directory
+//   `task do:harden` locks down. It is given as
+//   `--directory-path=do-storage=<path>`, and must exist.
 //
 // dev/test/serve-local.test.mjs holds the names to the external services of
-// the config `task build:local` emits from this repository's config.capnp
-// and cluster.toml. Both directions matter. workerd stops before it serves
-// when a flag names a service its config does not define, and an external
-// service with no flag stays at 127.0.0.1:0 and fails at its first dial.
+// the root's gateway/config.capnp, and runs workerd on a rendered config
+// with these arguments. Both directions matter. workerd stops before it
+// serves when a flag names a service its config does not define, and an
+// external service with no flag stays at 127.0.0.1:0 and fails at its first
+// dial.
 //
 // Arguments after `--` (`task serve:local -- …`) go to workerd after these.
 // workerd takes the last `--external-addr` it is given for a service, so
@@ -31,9 +49,12 @@
 // moves one peer for that run.
 
 import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
+import { isAbsolute, join } from "node:path";
 
+import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /** Where each peer of the gateway listens when it runs on this host, by the external service that reaches it. */
@@ -52,19 +73,52 @@ export const HOST_ADDRESSES = Object.freeze({
   KEK_HELPER: "127.0.0.1:8786",
 });
 
+/** The directory `task build:local` writes cloister/code.capnp under, as `-I/usr/share` holds it in the image. */
+export const BUILD_IMPORT_PATH = "dist";
+
+/** The disk service config.capnp keeps the Durable Objects in. */
+export const STORE_SERVICE = "do-storage";
+
+/** Where a run on this host keeps the Durable Objects when CLOISTER_DO_PATH names no directory. */
+export const HOST_STORE = "/data/do";
+
 /**
- * workerd's arguments for a run of `config` on this host.
+ * The directory this run keeps the Durable Objects in: CLOISTER_DO_PATH, or
+ * HOST_STORE when it is unset or empty, as `task do:harden` reads it. Throws
+ * for a path that is not absolute: workerd would resolve it against the
+ * directory it was started in.
  *
- * @param {string} config the config to serve
- * @param {Readonly<Record<string, string>>} addresses service name → address
- * @param {string[]} extra arguments given after `--`, last
+ * @param {Record<string, string | undefined>} env
+ * @returns {string}
+ */
+export function hostStore(env = process.env) {
+  const path = env.CLOISTER_DO_PATH || HOST_STORE;
+  if (!isAbsolute(path)) {
+    throw new Error(`CLOISTER_DO_PATH must be an absolute path, and is ${JSON.stringify(path)}: workerd would resolve it against the directory it was started in`);
+  }
+  return path;
+}
+
+/**
+ * workerd's arguments for a run of a rendered gateway config: the image's
+ * command (GATEWAY_ARGS) with this run's config and import path, then where
+ * the store is kept, a flag per external service, and what follows `--`.
+ *
+ * @param {object} [run]
+ * @param {string} [run.config] the rendered config to serve
+ * @param {string} [run.importPath] the directory that holds cloister/code.capnp
+ * @param {string | null} [run.store] the directory the Durable Objects are kept in, or null to leave the config's
+ * @param {Readonly<Record<string, string>>} [run.addresses] service name → address
+ * @param {string[]} [run.extra] arguments given after `--`, last
  * @returns {string[]}
  */
-export function serveArgs(config = "dist/config.capnp", addresses = HOST_ADDRESSES, extra = []) {
+export function serveArgs({ config = GATEWAY_CONFIG_FILE, importPath = BUILD_IMPORT_PATH, store = HOST_STORE, addresses = HOST_ADDRESSES, extra = [] } = {}) {
   return [
     "serve",
-    config,
     "--experimental",
+    `-I${importPath}`,
+    config,
+    ...(store === null ? [] : [`--directory-path=${STORE_SERVICE}=${store}`]),
     ...Object.entries(addresses).map(([service, address]) => `--external-addr=${service}=${address}`),
     ...extra,
   ];
@@ -84,8 +138,22 @@ export function workerdBinary() {
 }
 
 async function main(argv) {
+  const missing = [
+    [GATEWAY_CONFIG_FILE, "run `task cluster:toml`, which renders it from cluster.toml"],
+    [join(BUILD_IMPORT_PATH, "cloister", "code.capnp"), "run `task build:local`, which builds the gateway's code"],
+  ].filter(([file]) => !existsSync(file));
+  let store;
+  try {
+    store = hostStore();
+  } catch (e) {
+    missing.push([null, e.message]);
+  }
+  if (missing.length > 0) {
+    for (const [file, fix] of missing) console.error(`serve:local: ${file === null ? fix : `${file} not found: ${fix}`}`);
+    process.exit(1);
+  }
   const workerd = workerdBinary();
-  const child = spawn(workerd, serveArgs(undefined, undefined, argv), { stdio: "inherit" });
+  const child = spawn(workerd, serveArgs({ store, extra: argv }), { stdio: "inherit" });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (e) => {
     console.error(`serve:local: could not start ${workerd}: ${e.message}`);

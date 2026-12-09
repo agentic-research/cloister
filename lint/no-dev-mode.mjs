@@ -14,12 +14,16 @@
 //
 // Each configuration is read by its parser, never as text:
 //
-//   - config.capnp, the workerd config the gateway image ships, as `capnp
-//     eval` gives it (lint/lib/workerd-config.mjs), with the bindings
-//     gen/emit-workerd-config.mjs writes into it (withConnectionBindings). A
-//     Worker sees a variable only through a binding, so this is all that any
-//     placement can set for the gateway: the environment a placement gives
-//     the gateway's process reaches the Worker through no binding this admits;
+//   - config.capnp, the template of the workerd config the gateway's host
+//     serves, as `capnp eval` gives it (lint/lib/workerd-config.mjs), with
+//     the bindings `cloister cluster generate` writes into the config it
+//     renders from it (withConnectionBindings). The render writes three more
+//     (GATEWAY_BINDINGS): the declaration and two digests, none a variable;
+//     cli/test/cluster/gateway-config.test.mjs holds each rendered config to
+//     this one with those beside it. A Worker sees a variable only through a
+//     binding, so this is all that any placement can set for the gateway: the
+//     environment a placement gives the gateway's process reaches the Worker
+//     through no binding this admits;
 //   - wrangler.toml, which `wrangler deploy` deploys to Cloudflare: its
 //     `vars`, at the top and in each environment;
 //   - the environment of every bundle in each cluster this repository ships:
@@ -190,7 +194,7 @@ export async function noDevModeProblems(root = ROOT) {
   const config = withConnectionBindings(evalCheckoutConfig(root), own, noNetwork);
   problems.push(...workerdProblems(config, "config.capnp"));
   const bindings = (config.services ?? []).reduce((n, s) => n + (s.worker?.bindings?.length ?? 0), 0);
-  read.push({ file: "config.capnp", entries: bindings, of: "binding(s), as the image ships them" });
+  read.push({ file: "config.capnp", entries: bindings, of: "binding(s), as the gateway's config is rendered with them" });
 
   const wrangler = parseToml(readFileSync(join(root, "wrangler.toml"), "utf8"));
   problems.push(...wranglerProblems(wrangler, "wrangler.toml"));

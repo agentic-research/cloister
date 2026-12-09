@@ -15,7 +15,8 @@ tasks:
       - pnpm exec wrangler build
     sources:
       - src/**/*.ts
-      # The gateway's declaration, which src/index.ts imports (ADR-0090).
+      # The gateway's declaration, which the Cloudflare entry, src/cloudflare.ts
+      # (wrangler.toml's `main`), imports (ADR-0090 §2).
       - gateway/gateway.json
       - tsconfig.json
     generates:
@@ -106,8 +107,8 @@ tasks:
     sources:
       - src/**/*.ts
       - test/**/*.ts
-      # src/index.ts imports the gateway's declaration (ADR-0090), so tsc
-      # reads it.
+      # src/cloudflare.ts imports the gateway's declaration (ADR-0090 §2), so
+      # tsc reads it.
       - gateway/gateway.json
       - tsconfig.json
       - package.json
@@ -115,6 +116,6 @@ tasks:
       - pnpm-workspace.yaml
 
   serve:local:
-    desc: "Run dist/config.capnp on workerd directly, on this host (requires build:local first). Gives each external service the address its peer listens at on this host (dev/serve-local.mjs, ADR-0075 §14); `task serve:local -- --external-addr=SERVICE=ADDR` moves one for the run, where a connection's SERVICE is `cloister.<BINDING>` (ADR-0075 §15)."
+    desc: "Serve gateway/config.capnp on workerd directly, on this host, as the gateway's image serves it: with the code `task build:local` builds into dist/cloister, found by -Idist (ADR-0090 §1, §2). Requires build:local, and the config `task cluster:toml` renders. Its Durable Objects are kept in $CLOISTER_DO_PATH, an absolute path, or /data/do. Gives each external service the address its peer listens at on this host (dev/serve-local.mjs, ADR-0075 §14); `task serve:local -- --external-addr=SERVICE=ADDR` moves one for the run, where a connection's SERVICE is `cloister.<BINDING>` (ADR-0075 §15)."
     cmds:
       - node dev/serve-local.mjs {{.CLI_ARGS}}

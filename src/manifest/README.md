@@ -20,7 +20,7 @@ flowchart LR
     READ["src/manifest/declaration.ts<br/>(readGatewayDeclaration)"]
     TYP["src/manifest/types.ts<br/>(hand-mirror)"]
     RT["src/manifest/runtime.ts<br/>(instantiate)"]
-    IDX["src/index.ts"]
+    IDX["src/gateway.ts<br/>(gatewayHandler: src/index.ts on workerd,<br/>src/cloudflare.ts on Cloudflare)"]
 
     SCH -->|schema-bridge| ZOD
     ZOD --> READ

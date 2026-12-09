@@ -155,10 +155,10 @@ decision, follow the linked ADR: the ADRs are the source of truth for why.
 
 ```mermaid
 graph TB
-    subgraph local ["Local (workerd serve config.capnp)"]
+    subgraph local ["workerd (the image, or task serve:local: serves gateway/config.capnp)"]
         direction TB
         W["Worker<br/>src/index.ts"]
-        subgraph dos ["Durable Objects (SQLite on disk — /data/do)"]
+        subgraph dos ["Durable Objects (SQLite on disk — the gateway's state, /data)"]
             direction LR
             BEAD["BeadStore<br/>per-repo<br/>(ADR-0003)"]
             TRUST["TrustStore<br/>singleton<br/>(ADR-0012)"]
@@ -170,7 +170,7 @@ graph TB
 
     subgraph cf ["Cloudflare (wrangler deploy)"]
         direction TB
-        CW["Worker<br/>src/index.ts"]
+        CW["Worker<br/>src/cloudflare.ts"]
         subgraph cdos ["Durable Objects (CF-managed SQLite)"]
             direction LR
             CBEAD["BeadStore"]
@@ -206,8 +206,10 @@ gateway) are different things, and the ADR-0011 test is applied to each.
 ## From cluster.toml to a running gateway
 
 Nothing in `src/index.ts` names a route or a backend. They are declared, and
-the gateway's declaration (`gateway/gateway.json`) is generated from the
-cluster's ([ADR-0090](adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+the gateway's directory, `gateway/`, is generated from the cluster's
+([ADR-0090](adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)):
+its declaration (`gateway.json`) and the workerd config its image serves
+(`config.capnp`), which gives the Worker the declaration as a binding.
 
 ```mermaid
 graph TB
@@ -220,10 +222,11 @@ graph TB
 
     CTS["src/generated/cluster.ts<br/>read by this repository's rails and tests"]
     GJSON["gateway/gateway.json<br/>routes + backends (ADR-0090)"]
+    GCFG["gateway/config.capnp<br/>the workerd config the image serves,<br/>given at /etc/cloister"]
     COMPOSE["cluster.compose.yaml"]
     READ["readGatewayDeclaration<br/>src/manifest/declaration.ts"]
     RT["manifest/runtime.ts<br/>instantiate()"]
-    WORKER["the Worker<br/>src/index.ts"]
+    WORKER["the Worker<br/>src/index.ts on workerd,<br/>src/cloudflare.ts on Cloudflare"]
 
     INPUTS --> TOML
     TOML --> GEN
@@ -232,14 +235,18 @@ graph TB
     GEN --> MATCH
     GENTS --> CTS
     GEN -->|"read by the gateway's reader before it is written"| GJSON
+    GEN --> GCFG
     GEN --> COMPOSE
-    GJSON -->|"imported by src/index.ts, read at start"| READ
+    GJSON -->|"embedded as the CLOISTER_GATEWAY binding"| GCFG
+    GCFG -->|"workerd: read at start"| READ
+    GJSON -->|"Cloudflare: imported by src/cloudflare.ts"| READ
     READ --> RT
     RT --> WORKER
 ```
 
 - **`cluster.toml` is the only file edited by hand.** `gateway/gateway.json`,
-  `cluster.compose.yaml` and `src/generated/*` are committed and generated.
+  `gateway/config.capnp`, `cluster.compose.yaml` and `src/generated/*` are
+  committed and generated.
   `cloister cluster generate` writes what any cluster directory runs from, and
   a script in `gen/` writes a file only this repository reads (ADR-0087).
   `cluster:emit:check-drift` and `cluster:ts:check-drift` fail `task lint`
@@ -252,15 +259,22 @@ graph TB
   (`src/manifest/check.ts`). `cloister cluster generate` runs the same
   function before it writes the file, so a declaration the gateway would
   refuse is refused where it is made.
+- **The image is code; the cluster directory is configuration.** The image
+  carries the Worker's code and no config. `gateway/config.capnp` imports the
+  code from the image (`code.capnp`), and records the digest of the template
+  it was rendered from, `config.capnp` at the repository root; the code records
+  the template it was built from. The workerd entry, `renderedDeclaration`
+  (`src/gateway.ts`), compares the two when it starts and refuses a config the
+  image's code does not fit, or one `cloister cluster generate` did not render.
 - **The schema is `manifest/cluster.capnp`.** It is projected to a strict zod
   schema, Go types, and the published JSON Schema for `cluster.toml`. The
   parser refuses a key the schema does not define.
 - **Tools arrive as inputs.** An `[inputs.<name>]` row pins a tool's
   `server.json`; its tools become generated backends on `/mcp`. Adding a tool
   family is a row in `cluster.toml`, not a TypeScript file.
-- **Two launch configs are kept in step by a rail.** `config.capnp` (workerd)
-  and `wrangler.toml` (Cloudflare) each declare the bindings; see
-  [Bindings](#bindings).
+- **Two launch configs are kept in step by a rail.** `config.capnp` (workerd,
+  the template `gateway/config.capnp` is rendered from) and `wrangler.toml`
+  (Cloudflare) each declare the bindings; see [Bindings](#bindings).
 
 ## Request routing — two layers
 
@@ -671,8 +685,10 @@ work.
 ## Bindings
 
 Bindings are declared in two files, one per launcher: `config.capnp` for
-`workerd serve` and `wrangler.toml` for Cloudflare. **Those files are the
-list.** `lint:binding-parity` fails when a binding read in `src/` is not
+`workerd serve` (the template the gateway's config, `gateway/config.capnp`,
+is rendered from) and `wrangler.toml` for Cloudflare. **Those files are the
+list**, with the bindings the render writes from `cluster.toml`.
+`lint:binding-parity` fails when a binding read in `src/` is not
 declared on both paths, unless it carries a declared asymmetry, so this
 section names the groups and what each is for, not every entry.
 
@@ -686,6 +702,7 @@ section names the groups and what each is for, not every entry.
 | Vault | `VAULT_KEK_SOURCE`, `VAULT_KEK_TENANT_SCOPED` | where the key-encryption key comes from (a URL spec, ADR-0014) |
 | Operator knobs | `CLOISTER_MODE`, `BEAD_STORAGE_BACKEND`, `ALLOWED_ORIGINS` | dev mode, bead storage path (ADR-0033), CORS allow-list |
 | Dev only | `DEV_CA_MASTER`, `DEV_CA_EPOCH`, `DEV_VAULT_SEED`, `DEV_ALLOWED_SUBS`, `DEV_PASSTHROUGH_SERVICES` | read only when `CLOISTER_MODE=dev`; `lint:no-dev-mode` rejects committed dev material |
+| The gateway's directory (workerd only) | `CLOISTER_GATEWAY`, `CLOISTER_TEMPLATE_RENDERED`, `CLOISTER_TEMPLATE_BUILT` | written by the render into `gateway/config.capnp`: the declaration, and the digests of the template the config was rendered from and the code was built from, compared at start (ADR-0090). On Cloudflare the entry imports the declaration |
 
 Each trust secret is read in exactly one resolver (`lint:lease-gate-source`,
 `lint:trust-env-locality`). New credentials are vault slices on a bundle, not
@@ -715,10 +732,12 @@ recipe lives in `melange.yaml` (APK build) + `apko.yaml` (image compose).
 graph TB
     subgraph cloister_pkg ["cloister image (apko output)"]
         WD["/usr/bin/workerd"]
-        JS["/usr/share/cloister/dist/index.js<br/>(the Worker bundle, with its wasm modules beside it)"]
-        CFG["/usr/share/cloister/dist/config.capnp"]
+        JS["/usr/share/cloister/index.js<br/>(the Worker bundle, with its wasm modules beside it)"]
+        CODE["/usr/share/cloister/code.capnp<br/>(the Worker's code, as constants)"]
+        CFG["/etc/cloister/config.capnp<br/>(the cluster directory's gateway/, given read-only)"]
         DATA["/data<br/>(the gateway's declared state, a volume: Durable Object SQLite)"]
-        WD --- JS
+        CODE --- JS
+        CFG -->|"imports /cloister/code.capnp"| CODE
         WD --- CFG
         WD -.->|"reads / writes"| DATA
     end
@@ -732,12 +751,21 @@ graph TB
 
 What `task image` produces:
 
-- the workerd binary, the Worker bundle and `config.capnp`. The binary is the
+- the workerd binary and the Worker's code: the bundle, its wasm modules and
+  `code.capnp`, which `gen/emit-workerd-code.mjs` writes. The binary is the
   one `pnpm-lock.yaml` resolves, which is the one the tests run
   (`lint/test/image-workerd.test.mjs`)
+- no config. Every placement gives the bundle that runs the gateway its
+  cluster directory's `gateway/` at `/etc/cloister`, read-only (ADR-0090 §4);
+  compose mounts it, and the `cluster.toml` parser refuses to place the
+  gateway where nothing gives it (`assertGatewayHost`,
+  `cli/lib/cluster/gateway-host.mjs`). `gen/test/emit-workerd-code.test.mjs` runs
+  the recipe's stage step and serves `gateway/` with what it installs
 - no shell and no package manager
 - runs as uid 65532, not root
-- starts as `workerd serve --experimental /usr/share/cloister/dist/config.capnp`
+- starts as `workerd serve --experimental -I/usr/share /etc/cloister/config.capnp`
+  (`GATEWAY_ARGS`, `cli/lib/cluster/gateway-host.mjs`, which
+  `cli/test/cluster/gateway-host.test.mjs` holds `apko.yaml` to)
 - declared for two architectures, `x86_64` and `aarch64`. A local
   `task image` builds the host's only
 - packages from the same upstream share a layer, so an update pulls only the

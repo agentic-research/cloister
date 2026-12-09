@@ -23,6 +23,7 @@ import {
   findViolations,
   DECLARED_ASYMMETRY,
 } from "../binding-parity.mjs";
+import { GATEWAY_BINDINGS } from "../../cli/lib/cluster/gateway-config.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -66,6 +67,19 @@ test("the gateway's connections count on the workerd path, from cluster.toml", a
   assert.ok(generated.has("NOTME") && generated.has("MACHE_MCP"), [...generated].join(", "));
   assert.ok(!bindingsInConfigCapnp(ROOT).has("NOTME"), "a connection's binding is not declared by hand");
   assert.ok((await bindingsOnWorkerd(ROOT)).has("NOTME"));
+});
+
+test("the bindings the render writes onto the gateway's Worker count on the workerd path, and are declared workerd-only", async () => {
+  // src/gateway.ts reads them; only the workerd entry calls it (ADR-0090 §6).
+  const read = bindingsReadInSrc(ROOT);
+  const generated = await bindingsGenerated(ROOT);
+  const wr = bindingsInWrangler(ROOT);
+  for (const name of Object.values(GATEWAY_BINDINGS)) {
+    assert.ok(read.has(name), `src/ no longer reads ${name}`);
+    assert.ok(generated.has(name), `${name} is not counted on the workerd path`);
+    assert.ok(!wr.has(name), `${name} is declared in wrangler.toml`);
+    assert.ok(name in DECLARED_ASYMMETRY, `${name} is not declared workerd-only`);
+  }
 });
 
 test("wrangler.toml extraction reads INLINE durable-object tables", () => {

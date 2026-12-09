@@ -4,9 +4,9 @@
  *
  * One name per connection (ADR-0075 §13). The gateway reads its connection to
  * the companion as `COMPANION`, the env row cluster.toml binds to that
- * connection on cloister-router, and the config the image ships binds the
- * same name as a service binding, generated from that connection (ADR-0075
- * §14). workerd dials a service binding's address itself, so the
+ * connection on cloister-router, and the config `cloister cluster generate`
+ * renders for the gateway's host binds the same name as a service binding,
+ * generated from that connection (ADR-0075 §14, ADR-0090 §2). workerd dials a service binding's address itself, so the
  * request is not subject to the Worker's `globalOutbound`. The Worker's own
  * `fetch()` is: config.capnp gives it `internet`, which allows public
  * addresses only, so a loopback URL is refused there

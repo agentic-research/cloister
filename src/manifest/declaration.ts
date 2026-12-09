@@ -6,8 +6,11 @@
 // The declaration is the `Cloister.Gateway` value of manifest/cloister.capnp
 // in capnp's JSON form, which `cloister cluster generate` writes to a cluster
 // directory's gateway/gateway.json. It is read here:
-//   - by the gateway, while its module is evaluated (src/index.ts), so a
-//     missing or bad declaration stops workerd before it serves;
+//   - by the gateway, while its module is evaluated (`gatewayHandler`,
+//     src/gateway.ts): on workerd from the binding the cluster directory's
+//     gateway/config.capnp embeds it in (src/index.ts), and on Cloudflare
+//     from the file built into the Worker (src/cloudflare.ts). A missing or
+//     bad declaration stops the Worker before it serves;
 //   - by `cloister cluster generate`, before it writes the file
 //     (cli/lib/cluster/emit-gateway.mjs);
 //   - by lint:recipes, for each recipe's file.

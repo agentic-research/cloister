@@ -69,6 +69,9 @@ export const LAYERS = Object.freeze({
   // State a bundle keeps across runs, declared once and given at /data by
   // every placement or refused by name (ADR-0078 §4).
   "cli/lib/cluster/state.mjs": "core/declaration",
+  // Which bundle runs the gateway's Worker, and what its declaration must
+  // say so that a placement can give it its rendered config (ADR-0090 §4).
+  "cli/lib/cluster/gateway-host.mjs": "core/declaration",
   "cli/lib/cluster/compose-state.mjs": "driver/compose",
   "cli/lib/cluster/workspace.mjs": "core/declaration",
   // What a declared CPU or memory limit is, as one exact number every
@@ -160,6 +163,11 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/workerd-bindings.mjs": "driver/workerd",
   // The global outbound of a Worker that is given no network (ADR-0013).
   "cli/lib/cluster/workerd-no-network.mjs": "driver/workerd",
+  // Reading a workerd config's text where no capnp compiler runs.
+  "cli/lib/cluster/capnp-text.mjs": "driver/workerd",
+  // The image's code.capnp and a cluster directory's gateway/config.capnp,
+  // both written from config.capnp (ADR-0090 §1, §2).
+  "cli/lib/cluster/gateway-config.mjs": "driver/workerd",
   "cli/lib/cluster/emit-compose.mjs": "driver/compose",
   "cli/lib/cluster/compose-placement.mjs": "driver/compose",
   "cli/lib/cluster/compose-up.mjs": "driver/compose",
@@ -255,7 +263,11 @@ export const LAYERS = Object.freeze({
   "cli/lib/operator-consent.mjs": "feature/cli",
 
   // ── composition roots ──────────────────────────────────────────────────
+  // The gateway's two entries, and what both export and run (ADR-0090).
   "src/index.ts": "root",
+  "src/cloudflare.ts": "root",
+  "src/gateway.ts": "root",
+  "src/durable-objects.ts": "root",
   // Instantiates the gateway's routes and backends from its manifest.
   "src/manifest/runtime.ts": "root",
   "cli/index.mjs": "root",
@@ -269,6 +281,10 @@ export const LAYERS = Object.freeze({
   "vitest.config.ts": "tooling",
   "vitest.bench.config.ts": "tooling",
   "tools/dolt-grpc-demo/": "example",
+  // The starter clusters `cloister init` copies. Their code is the gateway
+  // config `cloister cluster generate` renders from each one's cluster.toml
+  // (ADR-0090 §2).
+  "recipes/": "example",
   "manifest/_traits.capnp": "vendored",
 
   // ── generated: each has its source's layer ─────────────────────────────
@@ -277,8 +293,10 @@ export const LAYERS = Object.freeze({
   "src/generated/cloister.zod.ts": "feature/mcp-gateway",
   "src/generated/tool-schemas.ts": "feature/mcp-gateway",
   "src/generated/cli.zod.ts": "feature/cli",
-  // This repository's own cluster, compiled from cluster.toml.
+  // This repository's own cluster, compiled from cluster.toml, and the
+  // gateway config `cloister cluster generate` renders from it (ADR-0090 §2).
   "src/generated/cluster.ts": "config",
+  "gateway/config.capnp": "config",
 });
 
 /** The kinds a layer name may take. */

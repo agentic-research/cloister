@@ -22,7 +22,7 @@
 // A bundle of kind `workerd` is a Worker inside another bundle's workerd
 // (ADR-0089 §3). It is no workload of its own, so no resource is joined to
 // it by name, and an edge between two bundles of one workerd is a service
-// binding in the config that host's image ships, which no input here is.
+// binding in that host's workerd config, which no input here is.
 //
 // Every join here is exact equality on a mapped attribute. Nothing is matched
 // by guessing at a resource's name.
@@ -1045,7 +1045,7 @@ function compareConnections(join, cluster, env, workerBundles = new Set(), unjoi
       findings.push({
         kind: "unknown",
         connection,
-        reason: `"${connection.from}" and "${connection.to}" run in one workerd, "${shared}"'s, so this edge is a service binding in the workerd config that bundle's image ships, and no input here is a workerd config` +
+        reason: `"${connection.from}" and "${connection.to}" run in one workerd, "${shared}"'s, so this edge is a service binding in that bundle's workerd config, and no input here is a workerd config` +
           (worker === "" ? "" : `. A Worker "${worker}" in the inputs is checked by its bindings (pass --wrangler <file>)`),
       });
       continue;
@@ -1654,7 +1654,7 @@ function compareHostStart(external, run, say) {
  * connection's target in this environment as a variable's is
  * (`compareEnv`): the address of the workload the join names for it, or the
  * Service's cluster DNS name at its port. A binding given no address keeps
- * the one the image's config writes, where nothing answers. An address given
+ * the one its workerd config writes, where nothing answers. An address given
  * after the bundle's args for a service no binding declares stops workerd
  * before it serves, since a config generated from cluster.toml defines no
  * service of that name.

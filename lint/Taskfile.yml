@@ -61,7 +61,7 @@ tasks:
       - lint/smell-rule-kinship.mjs
 
   lint:no-dev-mode:
-    desc: "ADR-0042 safety rail — no configuration this repository ships turns dev mode on: CLOISTER_MODE is unset or \"prod\", and no DEV_* input is set. Each is read by its parser: the workerd config the gateway image ships (config.capnp, evaluated, with the bindings the emitter writes), wrangler.toml (whose keep_vars it refuses), and the bundles' environment in cluster.toml and each recipe's. Dev mode is runtime-only, via `task harness:dev`. No `sources:`: it reads the workerd package's schema, the CLI's cluster parser and the recipes `cloister init` lists, and a list of some of them would let it report \"up to date\" after a change to another."
+    desc: "ADR-0042 safety rail — no configuration this repository ships turns dev mode on: CLOISTER_MODE is unset or \"prod\", and no DEV_* input is set. Each is read by its parser: the template of the workerd config the gateway's host serves (config.capnp, evaluated, with the bindings `cloister cluster generate` renders it with), wrangler.toml (whose keep_vars it refuses), and the bundles' environment in cluster.toml and each recipe's. Dev mode is runtime-only, via `task harness:dev`. No `sources:`: it reads the workerd package's schema, the CLI's cluster parser and the recipes `cloister init` lists, and a list of some of them would let it report \"up to date\" after a change to another."
     cmds:
       - node lint/no-dev-mode.mjs
 

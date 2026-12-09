@@ -52,7 +52,7 @@ const workerConfig = {
   // operator's live harness credentials out of the test Worker without a
   // second copy of deployment configuration.
   wrangler: { configPath: "./test/wrangler.vitest.toml" },
-  main: "./src/index.ts",
+  main: "./src/cloudflare.ts",
   miniflare: {
     serviceBindings: {
       // notme isn't running in unit tests.

@@ -1,0 +1,318 @@
+# gateway/config.capnp — the workerd config of "cloister-router", the bundle that runs
+# the gateway (ADR-0090 §2). Written by `cloister cluster generate` from
+# cluster.toml and config.capnp, the template of the gateway's Worker, in the
+# checkout it ran from. Do not edit it: edit cluster.toml, and run
+# `cloister cluster generate`.
+#
+# The Worker's code is the image's: `Code` is its code.capnp, found under
+# workerd's import path (-I/usr/share). A placement gives this directory to
+# "cloister-router" at /etc/cloister, read-only, and the image serves this file
+# from there.
+
+using Workerd = import "/workerd/workerd.capnp";
+using Code = import "/cloister/code.capnp";
+
+const config :Workerd.Config = (
+  services = [
+    ( name = "cloister",
+      worker = .cloisterWorker,
+    ),
+
+    # Internet egress — used by Workers as `globalOutbound` for any
+    # outbound fetch() that does NOT route through a named service
+    # binding. It is also where workerd sends a Worker that sets no
+    # `globalOutbound`: the schema's default names this service. Per
+    # ADR-0013 a cluster-tier bundle's Worker is not sent here at all:
+    # Inv 1 holds its `globalOutbound` to the no-network Worker
+    # (cli/lib/cluster/workerd-no-network.mjs). For the gateway this
+    # entry stays public-only (the workerd SSRF default) so the only way
+    # to reach an in-cluster upstream is through an explicit
+    # ExternalServer + Service binding declared below. Loopback /
+    # private-network egress is intentionally absent
+    # — earlier shared-netns deployments needed `127.0.0.0/8` here to
+    # reach localhost upstreams; cloister-b65a20 replaced that with
+    # named-service routing so the ACL can stay tight.
+    ( name = "internet",
+      network = (
+        allow = ["public"],
+      ),
+    ),
+
+    # ── External upstreams (workerd-native, ExternalServer) ────────────────
+    # A service binding to an external service is how the Worker reaches a
+    # back-end: workerd dispatches `env[BINDING].fetch(req)` to the service's
+    # address, not through `internet`, so the `internet` ACL stays tight
+    # (`["public"]`). Per ADR-0013 (service-binding-as-syscall) and
+    # cloister-b65a20. `http = ()` is unencrypted HTTP/1.1; see
+    # node_modules/workerd's `workerd.capnp` ExternalServer struct.
+    #
+    # No address here is a placement's (ADR-0075 §14). Each is 127.0.0.1:0,
+    # where nothing can listen, so a service no placement wired fails at the
+    # dial. The placement that runs this config gives the real address on
+    # workerd's command line, `--external-addr=<service>=<address>`: every
+    # placement writes one per connection (cluster.compose.yaml, `cloister
+    # cluster lower`, `cloister runtime plan`), and `task serve:local` gives
+    # the host addresses (dev/serve-local.mjs). Inv 16 (e) holds every
+    # external service here to it.
+    #
+    # Each connection cloister-router declares in cluster.toml, to a bundle
+    # that does not run in this workerd, is an external service named for the
+    # Worker and its env row, `cloister.<row>` (`cloister.NOTME`), so that two
+    # Workers of one config can each read a binding of one name.
+    # `cloister cluster generate` writes them at the marker below into the
+    # cluster directory's gateway/config.capnp. A connection to a
+    # bundle that is a Worker here binds that Worker, and has no service of
+    # its own. So is each input that runs in no bundle and declares a
+    # `serviceBinding` (the llo input's LLO daemon, a host process, as
+    # `cloister.LSP_MCP`). Do not declare one here: Inv 16 (a) refuses it.
+    #
+    # One more service is written at the marker, into every config: the
+    # no-network Worker, named "no-network" (ADR-0013,
+    # cli/lib/cluster/workerd-no-network.mjs). A cluster-tier Worker this
+    # workerd runs names it as its `globalOutbound`, and declares nothing.
+    # Do not declare it here either: Inv 16 (a) refuses that too.
+    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "mache-bundle".
+    ( name = "cloister.MACHE_MCP", external = ( address = "127.0.0.1:0", http = () ) ),
+    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "rosary-bundle".
+    ( name = "cloister.ROSARY_BUNDLE", external = ( address = "127.0.0.1:0", http = () ) ),
+    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "notme".
+    ( name = "cloister.NOTME", external = ( address = "127.0.0.1:0", http = () ) ),
+    # Generated from cluster.toml (ADR-0075 §14): bundle "cloister-router", connection "companion".
+    ( name = "cloister.COMPANION", external = ( address = "127.0.0.1:0", http = () ) ),
+    # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".
+    ( name = "cloister.LSP_MCP", external = ( address = "127.0.0.1:0", http = () ) ),
+    # The global outbound of each Worker that is given no network (ADR-0013).
+    # Written by cli/lib/cluster/workerd-no-network.mjs, into every config.
+    ( name = "no-network",
+      worker = (
+        compatibilityDate = "2025-01-01",
+        modules = [ ( name = "no-network.js", esModule = "// The global outbound of a Worker that is given no network (ADR-0013).\n// Written by cloister, from cli/lib/cluster/workerd-no-network.mjs.\nexport default {\n  fetch() {\n    return new Response(\"This Worker has no network. It reaches a peer through a binding its bundle declares.\", { status: 403 });\n  },\n};\n" ) ],
+        globalOutbound = "no-network",
+      ),
+    ),
+
+    # leyline-sign-helper (ADR-0019) — the vault DO calls it via env.KEK_HELPER
+    # to resolve keystore-backed KEK schemes (keychain://, op://, secret-tool://).
+    # LOCAL-ONLY, like do-storage: the helper is a host binary (`task
+    # helper:start`, 127.0.0.1:8786, which `task serve:local` gives it); CF
+    # prod has no host access + resolves the KEK differently, so this stays
+    # out of wrangler.toml. Closes threat-model §13.9.3 (ADR-0039 Phase 1).
+    ( name = "KEK_HELPER",
+      external = ( address = "127.0.0.1:0", http = () ),
+    ),
+
+    # Local disk for DO SQLite storage (one DB file per BeadStore instance).
+    # /data is the state every placement gives the gateway, which declares it
+    # in cluster.toml (`state`, ADR-0078 §4); lint:bundle-isolation Inv 20
+    # holds the two together. A run on a host gives a directory of the host's
+    # on workerd's command line, `--directory-path=do-storage=<path>`
+    # (dev/serve-local.mjs).
+    ( name = "do-storage",
+      disk = (
+        path = "/data",
+        writable = true,
+      ),
+    ),
+  ],
+
+  # The render writes a socket for each port the gateway's host declares,
+  # named for the port and serving its own Worker (ADR-0090 §2). This one is
+  # the one the rails read, which Inv 19 holds to the root's port.
+  sockets = [
+    # Generated from cluster.toml (ADR-0090 §2): bundle "cloister-router", port "mcp".
+    ( name = "mcp", address = "*:8787", http = (), service = "cloister" ),
+  ],
+);
+
+const cloisterWorker :Workerd.Worker = (
+  compatibilityDate = Code.compatibilityDate,
+  compatibilityFlags = Code.compatibilityFlags,
+
+  # The fields of the Worker's code: the modules wrangler bundles from src/
+  # and each wasm module it imports (ADR-0017), the compatibility date and
+  # flags, and the Durable Object namespaces below. The image build writes
+  # them into code.capnp, and a rendered config reads them from there
+  # (`Code.modules`, ADR-0090 §1). A config holds one `modules` list for each
+  # Worker, and the marker is what says this one is the build's. The entry
+  # written here is the one the rails evaluate this file with.
+  modules = Code.modules,
+
+  bindings = [
+    # BeadStore DO — bundle-layer, per-repo SQLite bead storage.
+    ( name = "BEAD_STORE",
+      durableObjectNamespace = "BeadStore",
+    ),
+
+    # TrustStore DO — hypervisor-layer, singleton per cluster. Holds
+    # peer_lease_counters today; peer_attestations + vault planned per
+    # ADR-0010 / ADR-0011. Added 2026-05-09 after the adversarial review
+    # of the BeadStore/TrustStore split.
+    ( name = "TRUST_STORE",
+      durableObjectNamespace = "TrustStore",
+    ),
+
+    # BlobStore DO — hypervisor-layer, singleton per cluster. Content-
+    # addressed substrate per ADR-0003 phase 1. Cross-DO bead_create
+    # handoff (ADR-0012) relies on idempotent put. Added 2026-05-09
+    # (cloister-960f68).
+    ( name = "BLOB_STORE",
+      durableObjectNamespace = "BlobStore",
+    ),
+
+    # CredentialVault DO — hypervisor-layer singleton vault. Per ADR-0010 +
+    # ADR-0013. Envelope-encrypted (HKDF + AES-256-GCM); plaintext stays
+    # in the DO. Library code lifted from notme/vault (cloister-9ad9eb).
+    # Identity propagation from in-cluster bundles is unresolved until
+    # the first workerd-bundle Worker lands.
+    ( name = "VAULT_STORE",
+      durableObjectNamespace = "CredentialVault",
+    ),
+
+    # CredentialVault KEK URL — picks where the vault DO resolves its
+    # KEK from. MUST be a non-empty URL spec per ADR-0014 v2
+    # (amendment 2026-05-12, cloister-125199). Empty throws at vault-DO
+    # construction time with an actionable error pointing at
+    # `task dev:bootstrap` (cloister-12e706).
+    #
+    # Supported schemes:
+    #   - keychain://name             (macOS, via trust-anchor-helper)
+    #   - secret-tool://name          (Linux libsecret, via helper)
+    #   - file:///path/to/file        (CI, ephemeral file)
+    #   - env://VAR?recipient=<URL>   (age-encrypted carrier; recipient
+    #                                  resolved via another scheme —
+    #                                  never plaintext)
+    #   - http(s)://helper/...        (any HTTP-reachable secret service)
+    #
+    # The legacy `env://VAR=<plaintext>` carrier is gone. Plaintext key
+    # material is not representable in committed config. The
+    # VAULT_KEK_SECRET text binding from v1 has been deleted.
+    ( name = "VAULT_KEK_SOURCE",
+      text = "",
+    ),
+
+    # ── Trust-surface bindings (cloister-9aeb3f) ────────────────────────
+    #
+    # Declared with empty text for the same reason VAULT_KEK_SOURCE is:
+    # plaintext key material is not representable in committed config, but
+    # the BINDING must exist on this path or code reading it gets undefined
+    # where the CF path gets a value. They were present in wrangler.toml and
+    # absent here, which meant the lease gate, disclosure HMAC and receipt
+    # signing could not be exercised under `serve:local` or `task smoke` at
+    # all — a testability gap on exactly the surface the threat model treats
+    # as the contract.
+    #
+    # Empty is NOT a posture change: resolveLeaseGate tests
+    # `!!env.INTERLACE_ROOT_PUBKEY`, so "" reads as absent exactly as before
+    # (ADR-0053 — no authority still enforces, then fails closed at
+    # resolveCABundle). No placement gives them a value yet: workerd's command
+    # line overrides no binding. ADR-0090 §5 binds each to the host's
+    # environment.
+    ( name = "INTERLACE_ROOT_PUBKEY",
+      text = "",
+    ),
+    ( name = "INTERLACE_MASTER_PUBKEY",
+      text = "",
+    ),
+    ( name = "INTERLACE_DISCLOSURE_HMAC_KEY",
+      text = "",
+    ),
+    # Fallback for `[gateway.actor].fingerprint` when the manifest leaves it
+    # empty — "sha256:<64 lowercase hex>" over the master pubkey. Read only by
+    # src/routes/actor-fingerprint.ts.
+    #
+    # Declared because cluster.toml declares the identity routes and does NOT
+    # declare a fingerprint, so without this the routes could never answer on
+    # any deployment. `cloister dev bootstrap` derives it. Empty is still a
+    # legitimate posture: no fingerprint anywhere means this cluster publishes
+    # no identity and the routes 404 by design. What gate-integrity forbids is
+    # declaring the routes with NOTHING able to supply the value.
+    ( name = "INTERLACE_ACTOR_FP",
+      text = "",
+    ),
+    ( name = "RECEIPT_SIGNING_KEY",
+      text = "",
+    ),
+    ( name = "RECEIPT_EPOCH",
+      text = "",
+    ),
+    ( name = "CANONICAL_HOURS_MCP_URL",
+      text = "",
+    ),
+
+    # ── Service bindings (workerd-native) ──────────────────────────────────
+    # Each targets an external service declared above. The HttpForwardBackend
+    # runtime prefers these over the matching `*_URL` text var when both are
+    # set — config.capnp wins locally (workerd-native shape), wrangler.toml's
+    # URL vars win on CF prod (which can't declare external services). Per
+    # cloister-b65a20.
+    #
+    # A binding to a connection is not declared here (ADR-0075 §14). Each env
+    # row of cloister-router bound to a connection in cluster.toml is written
+    # at the marker below by `cloister cluster generate`, as a binding of the
+    # row's name: to the external service named for the Worker and the row
+    # (`cloister.<row>`), or to the target's Worker when the target runs in
+    # this workerd. A binding to a peer that is not a bundle is written there
+    # too, with the name its input's `serviceBinding` declares (the LLO
+    # daemon: LSP_MCP, to `cloister.LSP_MCP`). Inv 16
+    # (lint/bundle-isolation.mjs) holds both.
+    # Generated by `cloister cluster generate` (ADR-0090 §2, §6): the gateway's
+    # declaration, and the digests of the template this config was rendered
+    # with and of the one the image's code was built with. The gateway reads
+    # all three when it starts.
+    ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:2c6940c5061ca0cea8805bae3ad19c1f9a350f9cc1ba2ffa25a9dbaa5242b27b" ),
+    ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
+    # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".
+    ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),
+    # Generated from cluster.toml (ADR-0075 §14): connection "rosary-bundle".
+    ( name = "ROSARY_BUNDLE", service = "cloister.ROSARY_BUNDLE" ),
+    # Generated from cluster.toml (ADR-0075 §14): connection "notme".
+    ( name = "NOTME", service = "cloister.NOTME" ),
+    # Generated from cluster.toml (ADR-0075 §14): connection "companion".
+    ( name = "COMPANION", service = "cloister.COMPANION" ),
+    # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".
+    ( name = "LSP_MCP", service = "cloister.LSP_MCP" ),
+    # Vault DO → leyline-sign-helper for keystore-backed KEK resolution
+    # (ADR-0019 / threat-model §13.9.3, ADR-0039 Phase 1). Local-only;
+    # env.KEK_HELPER is typed `Fetcher | undefined`, so CF prod (no
+    # binding, resolves KEK differently) is handled. It reaches the
+    # vault's key-encryption key, so cluster.toml lists it in
+    # cloister-router's holdsCredential (Inv 2, Inv 16).
+    ( name = "KEK_HELPER",
+      service = "KEK_HELPER",
+    ),
+
+    # The Cloudflare path's URL vars (wrangler.toml's [vars]), declared here
+    # empty so each binding read in src/ is declared on both paths
+    # (lint:binding-parity). Cloudflare has no external services, so a
+    # backend there reaches its peer through the URL its `urlBinding` names.
+    # Under workerd it reaches the peer through its binding above, which wins
+    # when present, at the address the placement gives. A URL here would be
+    # the image's own address for the peer, and the Worker's own fetch() of
+    # it goes through `internet`, which refuses a private address. Inv 16 (e)
+    # refuses an http(s) URL in a text binding here (ADR-0075 §14).
+    ( name = "ROSARY_MCP_URL",
+      text = "",
+    ),
+    # ley-line-open daemon HTTP MCP (ADR-0002), reached here through LSP_MCP.
+    ( name = "LLO_MCP_URL",
+      text = "",
+    ),
+    ( name = "SIGNET_URL",
+      text = "",
+    ),
+    # cloister-companion (ADR-0005), reached here through COMPANION.
+    ( name = "COMPANION_URL",
+      text = "",
+    ),
+    # mache MCP (ADR-0006), reached here through MACHE_MCP.
+    ( name = "MACHE_MCP_URL",
+      text = "",
+    ),
+  ],
+
+  durableObjectNamespaces = Code.durableObjectNamespaces,
+
+  durableObjectStorage = (localDisk = "do-storage"),
+  globalOutbound = "internet",
+);

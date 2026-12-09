@@ -554,6 +554,9 @@ test("hostStartProblem reads one command line, and names anything else as not re
     ["serve", "/etc/workerd/config.capnp"],
     ["serve", "--experimental", "/etc/workerd/config.capnp"],
     ["serve", "/etc/workerd/config.capnp", "--experimental"],
+    // An import path names where the config's imports are found (ADR-0090 §1).
+    ["serve", "--experimental", "-I/usr/share", "/etc/cloister/config.capnp"],
+    ["serve", "--import-path=/usr/share", "-Idist", "c.capnp"],
   ]) assert.equal(start(args), null, args.join(" "));
   // The checkable shape, which the parser's checks read.
   assert.equal(hostStartProblem({ name: "edge", kind: "external", args: ["serve", "c.capnp"] }), null);
@@ -573,6 +576,10 @@ test("hostStartProblem reads one command line, and names anything else as not re
     [["serve", "--verbose", "c.capnp"], notRead("--verbose")],
     [["serve", "--external-addr=PEER=10.0.0.1:80", "c.capnp"], notRead("--external-addr=PEER=10.0.0.1:80")],
     [["serve", "--", "c.capnp"], notRead("--")],
+    // An import path given apart from its directory: the directory would be
+    // read as the config file.
+    [["serve", "-I", "/usr/share", "c.capnp"], notRead("-I")],
+    [["serve", "--import-path", "/usr/share", "c.capnp"], notRead("--import-path")],
     // The config file, once: a second name would be a constant in it.
     [["serve", "--experimental"], '"edge" starts workerd with 0 arguments that are not options, and one is read: its config file'],
     [["serve", "c.capnp", "other"], '"edge" starts workerd with 2 arguments that are not options ("c.capnp", "other"), and one is read: its config file'],
@@ -634,7 +641,7 @@ test("an edge inside a host targets one bundle: the binding is in a config that 
     parse(host(), hosted(), api(), connection("edge", "tool", [["compose", "tool", "fetch"], ["prod", "api", "http"]])),
     literal(
       'connection "tool" (from "edge") targets "tool", which runs in the same workerd as "edge" (host "edge"), and also "api". ' +
-        "The binding is in the image's config, which is one for every environment, so a connection inside a host targets one bundle (ADR-0089 §4)",
+        "The binding is in the host's workerd config, which is one for every environment, so a connection inside a host targets one bundle (ADR-0089 §4)",
     ),
   );
   // The same bundle in two environments is one target.
@@ -797,7 +804,7 @@ const objectsOf = (yaml) => parseAllDocuments(yaml).map((d) => d.toJS());
 /** A lowered file's comment header. */
 const headerOf = (yaml) => yaml.split("\n").filter((line) => line.startsWith("#")).join("\n");
 /** What the host's lowered file says of its row bound to the edge inside it: the one thing the Worker adds. */
-const INSIDE_SECTION = '# Nothing written here:\n#   - binding TOOL: connection "tool" stays inside this bundle\'s workerd, so it is a service binding in the image\'s config\n';
+const INSIDE_SECTION = '# Nothing written here:\n#   - binding TOOL: connection "tool" stays inside this bundle\'s workerd, so it is a service binding in its workerd config\n';
 
 for (const kind of ["kubernetes", "knative"]) {
   test(`cluster lower (${kind}): the host's workload is the one written without the Worker, and the header names the binding`, async () => {

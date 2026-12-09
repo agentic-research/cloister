@@ -26,7 +26,8 @@ services:
     command:
       - "serve"
       - "--experimental"
-      - "/usr/share/cloister/dist/config.capnp"
+      - "-I/usr/share"
+      - "/etc/cloister/config.capnp"
       - "--external-addr=cloister.MACHE_MCP=127.0.0.1:7532"
     networks:
       - solo-cloister-router
@@ -34,6 +35,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - cloister-do:/data
+      - ./gateway:/etc/cloister:ro
 
   mache:
     image: mache:0.8.0

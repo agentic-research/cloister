@@ -7,16 +7,19 @@ rsry over leyline-net.
 ## Operator surface
 
 After scaffolding, edit `cluster.toml` — the operator-readable
-declaration of bundles, connections, storage, and routes. Two files are
-generated from it and ship in the scaffold: `gateway/gateway.json`, the
-gateway's declaration, and `cluster.compose.yaml`. After each edit, run
+declaration of bundles, connections, storage, and routes. Three files are
+generated from it and ship in the scaffold: the gateway's directory,
+`gateway/` (its declaration, `gateway.json`, and the workerd config its
+image serves, `config.capnp`), and `cluster.compose.yaml`. After each edit, run
 `cloister cluster generate` to rewrite them. It checks the declaration
 with the reader the gateway uses, and leaves the files alone if a check
 fails. `cloister cluster up` refuses a `cluster.compose.yaml` that
-`cluster.toml` no longer renders. The gateway image does not read a
-scaffold's `gateway/gateway.json` yet: it runs cloister's own
-declaration, which it was built with
-([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+`cluster.toml` no longer renders. The gateway runs what `gateway/`
+declares: `cluster.compose.yaml` gives the directory to `cloister-router`,
+read-only, at `/etc/cloister`, where the image's command serves
+`config.capnp` ([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)). `cloister cluster generate` renders the config
+from the template in the cloister checkout it runs from, and the gateway
+refuses to start on an image built from another template.
 
 ## Before the identity surface answers
 
@@ -32,12 +35,12 @@ declaration leaves it empty, the gateway reads its `INTERLACE_ACTOR_FP`
 binding instead. The declared value wins when both are present: an
 environment variable must not be able to repoint a committed identity.
 
-A scaffold's gateway reads neither yet, so in a scaffold these routes 404.
-It runs cloister's own declaration, which the image was built with (see
-"Operator surface"), and the image's config binds `INTERLACE_ACTOR_FP` to
-empty text. The gateway reads the scaffold's `gateway/` directory once
-ADR-0090's second slice is built (§2, §4), and takes `INTERLACE_ACTOR_FP`
-from an env row of that name on `cloister-router` once its third is (§5).
+A scaffold's gateway reads the declared fingerprint, from `gateway/` (see
+"Operator surface"); this recipe declares none, so in a scaffold these
+routes 404 until you set one. It does not read `INTERLACE_ACTOR_FP` from the
+scaffold yet: `gateway/config.capnp` binds it to empty text, as the template
+writes it. The gateway takes it from an env row of that name on
+`cloister-router` once ADR-0090's third slice is built (§5).
 
 A cluster with neither set is in a legitimate state: it publishes no
 identity, and the routes 404 by design.
@@ -119,8 +122,9 @@ rows `cloister-router` declares: `NOTME`, `MACHE_MCP` and `COMPANION`.
 `cluster.compose.yaml`, on workerd's command line, and under workerd a
 backend reaches its peer through that binding. `MACHE_MCP_URL` and
 `COMPANION_URL`, which the routes also name, are the URLs the Cloudflare
-deployment reaches them by; the image's config binds them to empty text.
+deployment reaches them by; `gateway/config.capnp` binds them to empty
+text.
 
 `INTERLACE_MASTER_PUBKEY`, the master public key (notme's CA), is a text
-binding the image's config binds to empty text too. A scaffold gives it a
+binding `gateway/config.capnp` binds to empty text too. A scaffold gives it a
 value once ADR-0090's third slice is built (§5).

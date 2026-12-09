@@ -38,6 +38,7 @@ import { hostFlags } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
 import { STATE_PATH } from "./state.mjs";
+import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
 import { composeStateMount } from "./compose-state.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
 
@@ -439,6 +440,10 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, stateVolumes
   // keeps state: a bundle that declares none is given none.
   const state = composeStateMount(b, tenant, serviceName, stateVolumes, doBindPath, exists);
   if (state !== null) mounts.push(state);
+  // The gateway's host is given the cluster directory's gateway/, read-only,
+  // where the image's command reads its config (ADR-0090 §4). The path is
+  // the compose file's own directory's, which compose resolves it against.
+  if (gatewayHost(declared)?.name === b.name) mounts.push(`./${GATEWAY_DIRECTORY}:${GATEWAY_MOUNT}:ro`);
   // A declared workspace is given here, at the path every placement uses
   // (ADR-0078).
   const workspace = workspaceAccess(b);

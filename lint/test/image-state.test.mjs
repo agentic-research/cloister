@@ -38,8 +38,8 @@ function evaluatedConfig() {
   const dir = mkdtempSync(join(tmpdir(), "image-state-"));
   try {
     copyFileSync(join(REPO, "config.capnp"), join(dir, "config.capnp"));
-    mkdirSync(join(dir, "dist"));
-    writeFileSync(join(dir, "dist", "index.js"), "export default {};\n");
+    mkdirSync(join(dir, "dist", "cloister"), { recursive: true });
+    writeFileSync(join(dir, "dist", "cloister", "index.js"), "export default {};\n");
     return evalWorkerdConfig(join(dir, "config.capnp"), REPO);
   } finally {
     rmSync(dir, { recursive: true, force: true });

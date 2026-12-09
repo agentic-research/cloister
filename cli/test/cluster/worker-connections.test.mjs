@@ -136,7 +136,7 @@ test("a connection to a Worker of the same host and to another bundle is refused
   c.connections[1] = connection("cloister-router", "notme", ["notme-identity", "mache"]);
   assert.throws(
     () => workerConnections(c),
-    /reads connection "notme" as "NOTME", which targets "notme-identity", "mache"; "notme-identity" runs in the same workerd, "cloister-router"'s\. The image's config is one for every env, so its binding has one target: a connection inside a host targets that bundle alone \(ADR-0089 §4\)/,
+    /reads connection "notme" as "NOTME", which targets "notme-identity", "mache"; "notme-identity" runs in the same workerd, "cloister-router"'s\. Its workerd config is one for every env, so its binding has one target: a connection inside a host targets that bundle alone \(ADR-0089 §4\)/,
   );
 });
 
