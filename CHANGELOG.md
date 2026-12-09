@@ -8,6 +8,25 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — What a knative bundle's directory applies is created where `cluster k8s` says
+
+- `cluster k8s` writes a knative bundle's directory to be applied in the
+  namespace its Knative Service states (`kubectl apply -n`), and kubectl
+  refuses a namespaced object there that states another. A ConfigMap, Secret
+  or workload in the bundle's manifest that stated another namespace passed
+  the checks, and the apply line failed on it. It is now refused by name, with
+  the namespace the directory is applied in. A Namespace may still be
+  declared, and a Service that states no namespace keeps a directory applied
+  in none, where each object is created in the one it states.
+- A file several bundles name is copied into each of their directories, and
+  each is applied whole, so another bundle's Knative Service in it was
+  created from every one of them. It is now refused unless it is the Service
+  of another bundle placed knative, exactly as that bundle's manifest defines
+  it, and states the namespace of each directory that copies it and is applied
+  in one. A Service no bundle has was created and never checked. One that
+  stated no namespace was created in two: the namespace of the other bundle's
+  directory, and kubectl's current one.
+
 ### 2026-12 — A check is skipped only when it passed on the tree as it is now
 
 - Task skips a task as up to date when the files its `sources:` list are

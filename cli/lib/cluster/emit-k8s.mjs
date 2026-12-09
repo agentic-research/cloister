@@ -50,6 +50,7 @@
 // script that applies each one, and a kind cluster they can be applied to.
 
 import { basename } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { parseAllDocuments } from "yaml";
 
 import { yamlStreamText } from "../yaml-text.mjs";
@@ -1013,6 +1014,63 @@ export function lowerK8s({ bundles: declared, connections: all, env, readManifes
           `objects there: the policies written there are for its pods, and its pods read their ConfigMaps and ` +
           `Secrets there. Give the object another namespace, or move it to that bundle's manifest`,
       );
+    }
+  }
+
+  // What a knative bundle's directory applies, and where. The directory is
+  // applied in the namespace the bundle's Service states (`kubectl apply -n`),
+  // or in none when it states none, and kubectl refuses a namespaced object
+  // there that states another: "the namespace from the provided object ...
+  // does not match" (`RequireNamespace`, k8s.io/cli-runtime pkg/resource, read
+  // at v0.37.3). So each object of the bundle's states that namespace or none,
+  // as each of a kubernetes bundle's states its own (`inspectManifest`). A
+  // Namespace is the one kind read as cluster-scoped: cloister does not read
+  // which kinds are namespaced, and an object of another cluster-scoped kind
+  // needs no namespace.
+  //
+  // A file several bundles name is copied into each of their directories, and
+  // each directory is applied whole. So another Knative Service in a knative
+  // bundle's files is created from its directory too. It must be the Service
+  // of another knative bundle, exactly as that bundle's manifest defines it,
+  // so that what is created is what that bundle's checks read. And it must
+  // land where that bundle's directory puts it: a directory applied in a
+  // namespace would put a Service that states none there, while the Service's
+  // own directory, applied in none, puts it in kubectl's current namespace.
+  const serviceOf = (bundle) => ownFiles.get(bundle).flatMap((f) => f.objects).find((obj) => isObject(obj, KNATIVE_SERVICE));
+  for (const k of checked) {
+    const own = new Set(ownFiles.get(k.bundle).flatMap((f) => f.objects));
+    for (const { label, objects } of manifests.get(k.bundle)) for (const obj of objects) {
+      const stated = obj.metadata?.namespace;
+      const name = JSON.stringify(obj.metadata?.name ?? "<unnamed>");
+      if (own.has(obj) || !isObject(obj, KNATIVE_SERVICE)) {
+        if (k.namespace === "" || isObject(obj, NAMESPACE) || stated === undefined || stated === k.namespace) continue;
+        throw new Error(
+          `${label}: ${obj.kind} ${name} is in namespace ${JSON.stringify(stated)}, but bundle "${k.bundle}"'s directory ` +
+            `is applied in namespace "${k.namespace}", the one its Knative Service states (kubectl apply -n ${k.namespace}), ` +
+            `and kubectl refuses a namespaced object there that states another. Put it in namespace "${k.namespace}" or ` +
+            `state none, or move it to a file this bundle's placement does not name`,
+        );
+      }
+      const owner = checked.find((o) => o.bundle !== k.bundle && isDeepStrictEqual(serviceOf(o.bundle), obj));
+      if (!owner) {
+        throw new Error(
+          `${label}: Knative Service ${name} is not bundle "${k.bundle}"'s, and it is no other bundle's placed "knative" ` +
+            `in env "${env}" as that bundle's manifest defines it. Bundle "${k.bundle}"'s directory copies this file, so ` +
+            `it would create a Service that nothing cloister checks describes. Name this file from the placement of the ` +
+            `bundle whose Service it is, in place of any other definition of it, or remove the Service from the file`,
+        );
+      }
+      if (k.namespace !== "" && stated !== k.namespace) {
+        throw new Error(
+          `${label}: Knative Service ${name} is bundle "${owner.bundle}"'s, and bundle "${k.bundle}"'s directory copies ` +
+            `this file too. That directory is applied in namespace "${k.namespace}" (kubectl apply -n ${k.namespace}), ` +
+            (stated === undefined
+              ? `where it would create the Service, which states no namespace, as well as in kubectl's current namespace, ` +
+                `where bundle "${owner.bundle}"'s directory puts it`
+              : `and kubectl refuses an object there that states namespace ${JSON.stringify(stated)}`) +
+            `. Give the two Services one namespace, or keep each in a file only its own bundle's placement names`,
+        );
+      }
     }
   }
 
