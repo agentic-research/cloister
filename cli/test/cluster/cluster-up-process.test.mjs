@@ -17,7 +17,7 @@ import { connect, createServer } from "node:net";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stringify as stringifyToml } from "smol-toml";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { freePorts } from "./free-ports.mjs";
 
@@ -32,16 +32,20 @@ const TSX = import.meta.resolve("tsx");
 const SOCKET_ONLY_TOML = DEMO_TOML.replace(/^expose = "edge".*$/gm, 'expose = "cluster"');
 assert.ok(!SOCKET_ONLY_TOML.includes('"edge"'), "the socket-only rewrite must remove every edge port");
 
+// The image each demo bundle declares. Each names neither a registry nor a
+// digest, so the lock pins it as a local build, in [[localBuilds]] (ADR-0083 §2).
+const DECLARED = Object.fromEntries(parseToml(DEMO_TOML).bundles.map((b) => [b.name, b.external.image]));
+
 function clusterDir(toml = SOCKET_ONLY_TOML) {
   const dir = mkdtempSync(join(tmpdir(), "cloister-up-proc-"));
   writeFileSync(join(dir, "cluster.toml"), toml);
-  const row = (img, rfs) => ({ identifier: "x", digest: img, rootfs: [{ platform: "linux/arm64", digest: rfs, image: img }] });
+  const row = (ref, img, rfs) => ({ ref, digest: img, rootfs: [{ platform: "linux/arm64", digest: rfs, image: img }] });
   writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml({
     schema: "cloister/lockfile/v1", cluster: "t", version: "0.0.1",
-    inputs: {
-      dolt: { oci: row(`sha256:${"a".repeat(64)}`, `blake3-256:${"b".repeat(64)}`) },
-      orders: { oci: row(`sha256:${"c".repeat(64)}`, `blake3-256:${"d".repeat(64)}`) },
-    },
+    localBuilds: [
+      row(DECLARED.dolt, `sha256:${"a".repeat(64)}`, `blake3-256:${"b".repeat(64)}`),
+      row(DECLARED.orders, `sha256:${"c".repeat(64)}`, `blake3-256:${"d".repeat(64)}`),
+    ],
   }));
   return dir;
 }

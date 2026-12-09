@@ -79,16 +79,14 @@ async function lowered(start, kind, workload) {
   const [container] = spec.containers;
   return { command: container.command ?? [], args: container.args ?? [] };
 }
+// The bundle runs `example.com/tool:1`, so its pin is the [[images]] row for
+// it (ADR-0083, amended 2026-12-09).
 const LOCK = {
-  inputs: {
-    tool: {
-      oci: {
-        identifier: "example.com/tool",
-        digest: `sha256:${"8".repeat(64)}`,
-        rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"9".repeat(64)}`, image: `sha256:${"8".repeat(64)}` }],
-      },
-    },
-  },
+  images: [{
+      ref: "example.com/tool:1",
+      digest: `sha256:${"8".repeat(64)}`,
+      rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"9".repeat(64)}`, image: `sha256:${"8".repeat(64)}` }],
+    }],
 };
 const PLAN_OPTIONS = {
   bundle: "tool", workspace: "/w", controlSocket: "/tmp/tool.sock",

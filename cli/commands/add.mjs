@@ -302,9 +302,11 @@ async function resolveAllAndWriteLockfile(tomlString, lockPath) {
   }
   const doc = buildLockfile(metadata, resolved);
   // The one lock writer: carries a recorded rootfs forward (this used to
-  // rebuild the lock without it, erasing `runtime import --bundle`'s record)
-  // and writes atomically (cloister-991e65).
-  writeLockfile(lockPath, doc);
+  // rebuild the lock without it, erasing `runtime import --bundle`'s record),
+  // keeps the pin of every operator image cluster.toml declares (`add`
+  // resolves inputs only; it used to drop them) and writes atomically
+  // (cloister-991e65).
+  writeLockfile(lockPath, doc, parsed);
 }
 
 // Run when invoked as a script (not when imported by tests).

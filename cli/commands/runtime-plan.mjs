@@ -20,8 +20,9 @@ import { isSha256Digest } from "../lib/oci-artifact.mjs";
 import {
   importCommand,
   lockedPin,
+  pullable,
   isBlake3Digest,
-  lockedRootfsRows,
+  rootfsRows,
   rootfsHex,
   selectRootfs,
 } from "../lib/runtime/rootfs-lock.mjs";
@@ -176,16 +177,19 @@ export function buildLaunchPlan(cluster, lock, options) {
     );
   }
 
-  // The bundle's pin: its multi-image producer's [[inputs.<input>.ociBundles]]
-  // row when one names it, else [inputs.<bundle>.oci] (lockedPin).
-  const pin = lockedPin(lock, options.bundle);
-  const oci = pin?.oci;
-  if (!oci || typeof oci.identifier !== "string" || !oci.identifier.trim()) {
-    throw new Error(`bundle ${JSON.stringify(options.bundle)} has no locked OCI artifact`);
+  // The pin of the image every placement runs for the bundle, which the
+  // cluster decides (ADR-0083 §1): the lock row that decided it (lockedPin).
+  const pin = lockedPin(lock, options.bundle, cluster);
+  const oci = pin.oci;
+  if (oci === null) throw new Error(pin.why);
+  // The host runtime names the image it runs by this (`artifact.image`), and
+  // refuses a plan without it.
+  if (pin.image.trim() === "") {
+    throw new Error(`bundle ${JSON.stringify(options.bundle)}'s image has no name to run it by (${pin.table} identifier)`);
   }
   if (!isSha256Digest(oci.digest)) {
     throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} requires an immutable sha256 digest in cluster.lock.toml`,
+      `bundle ${JSON.stringify(options.bundle)} requires an immutable sha256 digest in cluster.lock.toml (${pin.table})`,
     );
   }
   // The microVM tier runs a CAS rootfs (`blake3-256:`), never an OCI image
@@ -261,7 +265,7 @@ export function buildLaunchPlan(cluster, lock, options) {
     bundle: bundle.name,
     mode: external.executionMode,
     artifact: {
-      image: oci.identifier,
+      image: pin.image,
       digest,
       entrypoint: external.entryPoint,
       args: [...(Array.isArray(external.args) ? external.args : []), ...flags],
@@ -392,9 +396,10 @@ export function lowerEnvironment(bundleName, env, dials = new Map()) {
 function microvmRootfs(lock, pin, options) {
   const bundle = options.bundle;
   const oci = pin.oci;
-  const rows = lockedRootfsRows(lock, bundle, { dir: options.dir });
-  // Where the rows live, for messages: a multi-image bundle's are on its
-  // [[inputs.<input>.ociBundles]] row, not under [inputs.<bundle>.oci].
+  const rows = rootfsRows(pin, bundle, { dir: options.dir });
+  const pulls = pullable(pin);
+  // Where the rows live, for messages: on the row that pins the image
+  // (lockedPin), which a bundle shares with every bundle that runs the image.
   const rowsAt = pin.rows;
   // Nothing recorded: the platform cannot change the answer, so the host
   // runtime is not asked.
@@ -402,7 +407,7 @@ function microvmRootfs(lock, pin, options) {
     throw new Error(
       `bundle "${bundle}" is a microvm bundle with no imported rootfs in cluster.lock.toml ` +
         `(${rowsAt}). Import its pinned image first:\n  ` +
-        importCommand(bundle, options.dir),
+        importCommand(bundle, options.dir, undefined, pulls),
     );
   }
   if (typeof options.guestPlatform !== "function") {
@@ -416,8 +421,8 @@ function microvmRootfs(lock, pin, options) {
     // are listed, not guessed between.
     const policies = [...new Set(rows.map((r) => r.symlinks))];
     const remedy = policies.length === 1
-      ? importCommand(bundle, options.dir, policies[0])
-      : `${importCommand(bundle, options.dir)} --symlinks <policy>\n` +
+      ? importCommand(bundle, options.dir, policies[0], pulls)
+      : `${importCommand(bundle, options.dir, undefined, pulls)} --symlinks <policy>\n` +
         `The recorded rows disagree on --symlinks: ` +
         rows.map((r) => `${r.platform} used ${r.symlinks}`).join("; ");
     throw new Error(
@@ -427,7 +432,7 @@ function microvmRootfs(lock, pin, options) {
         `Import its pinned image on this host:\n  ${remedy}`,
     );
   }
-  const fix = importCommand(bundle, options.dir, recorded.symlinks);
+  const fix = importCommand(bundle, options.dir, recorded.symlinks, pulls);
   if (!isBlake3Digest(recorded.digest)) {
     throw new Error(
       `bundle "${bundle}" records rootfs ${JSON.stringify(recorded.digest)} for ${recorded.platform}, ` +

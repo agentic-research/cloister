@@ -2,8 +2,11 @@
 # cloister-991e65). `cloister cluster up --env local --dir .` starts dolt,
 # waits for its mysql socket, then starts orders. See README.md.
 #
-# The images are built locally (./build.sh), so their digests are pinned into a
-# GENERATED, gitignored cluster.lock.toml beside this file — never committed.
+# The images are local builds (./build.sh): their names have neither a registry
+# nor a digest, so no registry is asked for them (ADR-0083 §2). The build is
+# reproducible, so the committed cluster.lock.toml beside this file pins each
+# one's digest as a [[localBuilds]] row, and `task demo:images:check` holds the
+# pins to a clean build.
 
 [metadata]
 name = "dolt-grpc-demo-microvm"

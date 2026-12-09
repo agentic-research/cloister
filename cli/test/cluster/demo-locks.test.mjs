@@ -3,8 +3,10 @@
 // The dolt-grpc-demo locks are committed (cloister-2af014): the images are
 // built reproducibly, so a clean build pins the same digests. These tests hold
 // the COMMITTED locks to what the demo declares, through the real lock readers:
-//   - every microvm bundle is pinned by sha256 and has a linux/arm64 rootfs row
-//     imported from that pin, which `runtime plan` selects;
+//   - every microvm bundle's image is pinned by sha256 on the row of the
+//     reference it declares ([[localBuilds]] for an image the demo builds,
+//     [[images]] for a published one, ADR-0083), with a linux/arm64 rootfs
+//     row imported from that pin, which `runtime plan` selects;
 //   - the orders image is the same in both demos (same build, same digest);
 //   - the published dolt pin is the digest build.sh pulls, and the one the
 //     k8s manifest runs;
@@ -21,8 +23,9 @@ import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 
 import { planFromToml } from "../../commands/runtime-plan.mjs";
-import { lockedRootfsRows } from "../../lib/runtime/rootfs-lock.mjs";
+import { lockedPin, rootfsRows } from "../../lib/runtime/rootfs-lock.mjs";
 import { isSha256Digest } from "../../lib/oci-artifact.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({
@@ -33,26 +36,28 @@ const DEMO = join(import.meta.dirname, "../../../tools/dolt-grpc-demo");
 const DEMOS = ["microvm", "microvm-published"];
 const ARM = "linux/arm64";
 
-function demo(name) {
+/** One demo: its cluster.toml (text, and validated), its lock, and its microvm bundles as written. */
+async function demo(name) {
   const dir = join(DEMO, name);
   const toml = readFileSync(join(dir, "cluster.toml"), "utf8");
   const lock = parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8"));
+  const cluster = await parseTomlToCluster(toml);
   const bundles = parseToml(toml).bundles.filter((b) => b.external?.executionMode === "microvm");
-  return { dir, toml, lock, bundles };
+  return { dir, toml, lock, cluster, bundles };
 }
 
 for (const name of DEMOS) {
-  test(`${name}: the committed lock pins every microvm bundle with a linux/arm64 row that plan selects`, async () => {
-    const { toml, lock, bundles } = demo(name);
+  test(`${name}: the committed lock pins every microvm bundle's declared image with a linux/arm64 row that plan selects`, async () => {
+    const { toml, lock, cluster, bundles } = await demo(name);
     assert.ok(bundles.length > 0);
     for (const bundle of bundles) {
-      const oci = lock.inputs?.[bundle.name]?.oci;
-      assert.ok(isSha256Digest(oci?.digest), `${bundle.name} is pinned by sha256`);
-      assert.equal(oci.identifier, bundle.external.image, `${bundle.name}'s identifier is its declared image`);
-      const rows = lockedRootfsRows(lock, bundle.name);
-      const arm = rows.find((r) => r.platform === ARM);
+      const pin = lockedPin(lock, bundle.name, cluster);
+      assert.ok(pin.oci, pin.why);
+      assert.equal(pin.oci.ref, bundle.external.image, `${bundle.name}'s row is keyed by its declared image`);
+      assert.ok(isSha256Digest(pin.oci.digest), `${bundle.name} is pinned by sha256`);
+      const arm = rootfsRows(pin, bundle.name).find((r) => r.platform === ARM);
       assert.ok(arm, `${bundle.name} has a ${ARM} row`);
-      assert.equal(arm.image, oci.digest, `${bundle.name}'s row was imported from the pin`);
+      assert.equal(arm.image, pin.oci.digest, `${bundle.name}'s row was imported from the pin`);
       const plan = await planFromToml(toml, lock, {
         bundle: bundle.name,
         workspace: "/w",
@@ -63,19 +68,25 @@ for (const name of DEMOS) {
         guestPlatform: () => ARM, platformAdmits: ADMITS,
       });
       // The plan carries the row's rootfs, not the image digest.
-      assert.notEqual(plan.artifact.digest, oci.digest);
+      assert.equal(plan.artifact.digest, arm.digest);
     }
   });
 }
 
-test("the orders image is the same build in both demos", () => {
-  const [a, b] = DEMOS.map((n) => demo(n).lock.inputs.orders.oci);
-  assert.equal(a.digest, b.digest);
-  assert.deepEqual(lockedRootfsRows({ inputs: { orders: { oci: a } } }, "orders"), lockedRootfsRows({ inputs: { orders: { oci: b } } }, "orders"));
+test("the orders image is the same build in both demos", async () => {
+  const [a, b] = await Promise.all(DEMOS.map(async (n) => {
+    const { lock, cluster } = await demo(n);
+    return lockedPin(lock, "orders", cluster);
+  }));
+  assert.equal(a.oci.digest, b.oci.digest);
+  assert.deepEqual(rootfsRows(a, "orders"), rootfsRows(b, "orders"));
 });
 
-test("the published dolt pin is the digest build.sh pulls and k8s/dolt.yaml runs", () => {
-  const pin = demo("microvm-published").lock.inputs.dolt.oci.digest;
+test("the published dolt pin is the digest build.sh pulls and k8s/dolt.yaml runs", async () => {
+  const { lock, cluster } = await demo("microvm-published");
+  const dolt = lockedPin(lock, "dolt", cluster);
+  assert.equal(dolt.kind, "images", "the published image names its registry, so [[images]] pins it");
+  const pin = dolt.oci.digest;
   // lint-allow-rawparse: shell and k8s YAML carry the digest as plain text; this asserts it appears verbatim.
   const buildSh = readFileSync(join(DEMO, "microvm-published/build.sh"), "utf8");
   // lint-allow-rawparse: same — a verbatim-presence check, no structure read.
@@ -88,19 +99,19 @@ test("the published dolt pin is the digest build.sh pulls and k8s/dolt.yaml runs
 
 /**
  * The entrypoint apko-<bundle>.yaml declares. Only a bundle the demo builds
- * itself has one: pin-layouts records such a pin as `version = "local"`, a
- * published image as "published".
+ * itself has one: its image names neither a registry nor a digest, so it is a
+ * local build, which the lock pins in [[localBuilds]] (ADR-0083 §2).
  */
 function apkoEntrypoint(bundle) {
   const text = readFileSync(join(DEMO, "microvm", `apko-${bundle}.yaml`), "utf8");
   return parseYaml(text)?.entrypoint?.command ?? null;
 }
-const builtLocally = (lock, b) => lock.inputs?.[b.name]?.oci?.version === "local";
+const builtLocally = (lock, cluster, b) => lockedPin(lock, b.name, cluster).kind === "localBuilds";
 
 /** Built bundles whose cluster.toml entryPoint differs from their apko entrypoint. */
-function entrypointDrift(lock, bundles) {
+function entrypointDrift(lock, cluster, bundles) {
   const drift = [];
-  for (const b of bundles.filter((x) => builtLocally(lock, x))) {
+  for (const b of bundles.filter((x) => builtLocally(lock, cluster, x))) {
     const command = apkoEntrypoint(b.name);
     if (command !== b.external.entryPoint) {
       drift.push(`${b.name}: cluster.toml entryPoint ${b.external.entryPoint}, apko-${b.name}.yaml entrypoint ${command}`);
@@ -110,15 +121,15 @@ function entrypointDrift(lock, bundles) {
 }
 
 for (const name of DEMOS) {
-  test(`${name}: every locally built bundle's entryPoint is its apko entrypoint`, () => {
-    const { lock, bundles } = demo(name);
-    assert.ok(bundles.some((b) => builtLocally(lock, b)), "at least one bundle is built by apko here");
-    assert.deepEqual(entrypointDrift(lock, bundles), []);
+  test(`${name}: every locally built bundle's entryPoint is its apko entrypoint`, async () => {
+    const { lock, cluster, bundles } = await demo(name);
+    assert.ok(bundles.some((b) => builtLocally(lock, cluster, b)), "at least one bundle is built by apko here");
+    assert.deepEqual(entrypointDrift(lock, cluster, bundles), []);
   });
 }
 
-test("the entrypoint rail catches a drift", () => {
-  const { lock, bundles } = demo("microvm");
+test("the entrypoint rail catches a drift", async () => {
+  const { lock, cluster, bundles } = await demo("microvm");
   const drifted = bundles.map((b) => (b.name === "orders" ? { ...b, external: { ...b.external, entryPoint: "/orders" } } : b));
-  assert.deepEqual(entrypointDrift(lock, drifted), ["orders: cluster.toml entryPoint /orders, apko-orders.yaml entrypoint /usr/bin/orders"]);
+  assert.deepEqual(entrypointDrift(lock, cluster, drifted), ["orders: cluster.toml entryPoint /orders, apko-orders.yaml entrypoint /usr/bin/orders"]);
 });

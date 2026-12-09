@@ -8,6 +8,41 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — the microVM placement runs the image every placement runs (ADR-0083, amended 2026-12-09)
+
+- **Breaking: the microVM placement runs the image `cluster.toml` decides
+  for a bundle**, as compose does: the operator's image, else the image a
+  producer names for the bundle, else the one image the inputs that run in
+  it name. It read `[inputs.<bundle>.oci]`, an input named after the
+  bundle, whatever the bundle declared. `runtime import`, `runtime plan`
+  and `cluster up` read the pin, and record the rootfs, on the lock row
+  that decided the image:
+  - `[[images]]`, for an operator's image that names a registry or is
+    written by digest;
+  - `[[localBuilds]]`, new, for a local build: a name with neither a
+    registry nor a digest. The operator records the digest of the build to
+    run, its OCI layout's manifest digest;
+  - `[[inputs.<input>.ociBundles]]`, for a producer's image;
+  - `[inputs.<input>.oci]`, for the image the inputs name.
+- **Breaking: a lock that pins a bundle's image only at
+  `[inputs.<bundle>.oci]` is refused**, and the refusal says where the row
+  moves. Both dolt-grpc-demo locks are moved, and the rootfs digests they
+  record are unchanged.
+- `runtime import --bundle` reads the `cluster.toml` beside the lock, and
+  refuses a bundle it does not declare.
+- `runtime import --bundle` without `--layout` pulls what `cluster up`
+  pulls for compose: a pin by its digest, a name with no registry from
+  Docker Hub as Docker reads it, and every byte checked against the digest.
+  A local build is never pulled. The published demo names Dolt
+  `docker.io/dolthub/dolt-sql-server:1.86.1`, which `cluster resolve` pins.
+- `cluster resolve` records every operator image written by digest in
+  `[[images]]`, at that digest, and asks no registry for it.
+- Every command that rewrites the lock keeps the row of each image
+  `cluster.toml` still declares, and drops the rest. `cloister add` rewrote
+  the lock without `[[images]]`.
+- A launch plan's `artifact.image` is the image's name: its registry and
+  repository, with no tag or digest.
+
 ### 2026-12 — state kept across runs is declared on the bundle (ADR-0078 §4)
 
 - **Breaking: `[storage]` is retired, and the parser refuses it.** Compose

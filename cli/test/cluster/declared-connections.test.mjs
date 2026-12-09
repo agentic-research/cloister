@@ -50,6 +50,7 @@ kind = "external"
 tier = "cluster"
 
 [bundles.external]
+image = "ghcr.io/example/dolt:1"
 entryPoint = "/usr/local/bin/dolt"
 executionMode = "${doltMode}"
 
@@ -70,6 +71,7 @@ kind = "external"
 tier = "cluster"
 
 [bundles.external]
+image = "ghcr.io/example/orders:1"
 entryPoint = "/usr/local/bin/orders"
 executionMode = "${ordersMode}"
 
@@ -83,16 +85,16 @@ ${conn}
 `;
 }
 
+// Each bundle's image is pinned by the reference it declares (ADR-0083 §1).
+// `rootfs` rows are what `runtime import --bundle` records, one per
+// platform; a microvm plan runs this host's, never the sha256 image
+// (cloister-991e65, cloister-1c4ef5).
 const lock = {
-  inputs: Object.fromEntries(
-    ["dolt", "orders"].map((name) => [
-      name,
-      // `rootfs` rows are what `runtime import --bundle` records, one per
-      // platform; a microvm plan runs this host's, never the sha256 image
-      // (cloister-991e65, cloister-1c4ef5).
-      { oci: { identifier: `ghcr.io/example/${name}`, digest: `sha256:${"a".repeat(64)}`, rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"b".repeat(64)}`, image: `sha256:${"a".repeat(64)}` }] } },
-    ]),
-  ),
+  images: ["dolt", "orders"].map((name) => ({
+    ref: `ghcr.io/example/${name}:1`,
+    digest: `sha256:${"a".repeat(64)}`,
+    rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"b".repeat(64)}`, image: `sha256:${"a".repeat(64)}` }],
+  })),
 };
 
 /** cluster.toml text → plan, through the full parseTomlToCluster pipeline. */
@@ -474,9 +476,10 @@ for (const [label, edit, pattern] of typos) {
 
 test("confinement.unixSocket written by hand is refused by cluster:toml and by runtime plan", async () => {
   const toml = fixtureToml().replace(
-    '[bundles.external]\nentryPoint = "/usr/local/bin/orders"',
-    '[bundles.confinement.unixSocket]\nallow = [{ path = "/tmp/x.sock", mode = "bind", guestPort = 1 }]\n\n[bundles.external]\nentryPoint = "/usr/local/bin/orders"',
+    '[bundles.external]\nimage = "ghcr.io/example/orders:1"',
+    '[bundles.confinement.unixSocket]\nallow = [{ path = "/tmp/x.sock", mode = "bind", guestPort = 1 }]\n\n[bundles.external]\nimage = "ghcr.io/example/orders:1"',
   );
+  assert.notEqual(toml, fixtureToml(), "the fixture lost the text this test rewrites");
   const pattern = /bundle "orders" declares confinement.unixSocket by hand\. §6 grants are derived from \[\[bundles\.ports\]\] and \[\[connections\]\]/;
   await assert.rejects(parseTomlToCluster(toml), pattern);
   await assert.rejects(plan(toml, "orders"), pattern);

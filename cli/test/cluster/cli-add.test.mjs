@@ -360,3 +360,47 @@ image = "${digest}"
     ], "add must not erase any platform's recorded rootfs");
   });
 });
+
+test("main: adding an input keeps the row of each image cluster.toml declares, and drops one it does not", async () => {
+  const digest = `sha256:${"a".repeat(64)}`;
+  const rootfs = (hex) => ({ platform: "linux/arm64", digest: `blake3-256:${hex.repeat(64)}`, image: digest });
+  const bundle = (name, image) => `[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n\n`;
+  const declared = MINIMAL_CLUSTER_TOML + bundle("api", "ghcr.io/example/api:1") + bundle("app", "example-local/app");
+  await withClusterTomlFixture(declared, async ({ dir, lockPath }) => {
+    writeFileSync(lockPath, `schema = "cloister/lockfile/v1"
+
+[[images]]
+ref = "ghcr.io/example/api:1"
+digest = "${digest}"
+
+[[images.rootfs]]
+platform = "linux/arm64"
+digest = "blake3-256:${"b".repeat(64)}"
+image = "${digest}"
+
+[[images]]
+ref = "ghcr.io/example/gone:1"
+digest = "${digest}"
+
+[[localBuilds]]
+ref = "example-local/app"
+digest = "${digest}"
+
+[[localBuilds.rootfs]]
+platform = "linux/arm64"
+digest = "blake3-256:${"c".repeat(64)}"
+image = "${digest}"
+`);
+    const payloadPath = resolve(dir, "skill.md");
+    writeFileSync(payloadPath, "skill content");
+    assert.equal(await main([`file://${payloadPath}`, "--name", "test-skill"]), 0);
+    const lock = JSON.parse(JSON.stringify(parseToml(readFileSync(lockPath, "utf8"))));
+    assert.ok(lock.inputs["test-skill"], "the new input is locked");
+    // `add` resolves inputs only and re-derives no image, so each declared
+    // image keeps its row as it was (ADR-0083, amended 2026-12-09). It used
+    // to rewrite the lock without [[images]].
+    assert.deepEqual(lock.images, [{ ref: "ghcr.io/example/api:1", digest, rootfs: [rootfs("b")] }],
+      "a declared image keeps its pin and rootfs; one no bundle declares is dropped");
+    assert.deepEqual(lock.localBuilds, [{ ref: "example-local/app", digest, rootfs: [rootfs("c")] }]);
+  });
+});

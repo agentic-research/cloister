@@ -381,13 +381,13 @@ Builds the native confinement helper and host runtime, copies them into ~/.local
 cloister runtime import [--layout <dir>] [--bundle <name> [--dir <cluster>]] [--image <sha256:…>] [--symlinks preserve|refuse|resolve]
 ```
 
-With --bundle, imports that bundle's pinned image (in cluster.lock.toml, the digest of the [[inputs.<input>.ociBundles]] row naming it when its producer publishes several images, else [inputs.<bundle>.oci] digest; --image may be omitted, and must equal it if given) and records the resulting blake3-256 rootfs beside the pin as a rootfs row ([[inputs.<bundle>.oci.rootfs]], or [[inputs.<input>.ociBundles.rootfs]]) for the platform LLO reports (other platforms' rows are kept); `runtime plan` and `cluster up` run the row for the host runtime's guest platform. Idempotent. With --bundle and no --layout, the pinned `identifier@sha256:…` is pulled from its registry (anonymous HTTPS, public images only; a tag-only or unpinned image is refused). Without --bundle, prints LLO's import record and writes nothing.
+With --bundle, imports the image that bundle runs, which cluster.toml decides (ADR-0083 §1), at the digest cluster.lock.toml pins for it, and records the resulting blake3-256 rootfs on that pin's row as a rootfs row for the platform LLO reports (other platforms' rows are kept). The pin is the row that decided the image: [[images]] for an operator's image that names a registry or is written by digest, [[localBuilds]] for a local build (a name with neither), the [[inputs.<input>.ociBundles]] row naming the bundle when a producer publishes several images, else [inputs.<input>.oci] of the input that runs in it. --image may be omitted, and must equal the pinned digest if given. `runtime plan` and `cluster up` run the row for the host runtime's guest platform. Idempotent. With --bundle and no --layout, the pinned `[registry/]repository@sha256:…` is pulled (anonymous HTTPS, public images only; a tag-only or unpinned image is refused), as `cluster up` pulls an image written by digest: a name with no registry is Docker Hub's, and every byte is checked against the digest. A local build is never pulled: it is imported from its layout. Without --bundle, prints LLO's import record and writes nothing.
 
 | Flag | | |
 |---|---|---|
-| `--layout <dir>` |  | an OCI image layout (oci-layout + blobs/sha256); not a docker store. With --bundle, omit it to pull from the registry |
+| `--layout <dir>` |  | an OCI image layout (oci-layout + blobs/sha256); not a docker store. With --bundle, omit it to pull the pinned image by its digest (never a local build) |
 | `--bundle <name>` |  | record the rootfs for this bundle in cluster.lock.toml |
-| `--dir <cluster>` |  | with --bundle: cluster directory holding cluster.lock.toml (default: the current directory) |
+| `--dir <cluster>` |  | with --bundle: cluster directory holding cluster.toml and cluster.lock.toml (default: the current directory) |
 | `--image <sha256:…>` |  | index or manifest digest to import; tags are refused (with --bundle: defaults to the locked digest) |
 | `--symlinks <preserve\|refuse\|resolve>` |  | keep links as links (default), refuse them, or copy in-image targets; recorded in the lock when not the default |
 

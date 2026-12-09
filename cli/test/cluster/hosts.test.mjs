@@ -868,11 +868,14 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
 const ADMITS = tableAdmits({
   "linux/arm64": { admitted: ["linux/arm64", "linux/arm64/v8"], overlapping: ["linux/arm64", "linux/arm64/v8"] },
 });
+// Each bundle declares example.com/<name>:1, an image that names a registry,
+// pinned in [[images]] by that reference (ADR-0083 §1).
 const lock = {
-  inputs: Object.fromEntries(["edge", "api"].map((name) => [
-    name,
-    { oci: { identifier: `ghcr.io/example/${name}`, digest: `sha256:${"a".repeat(64)}`, rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"b".repeat(64)}`, image: `sha256:${"a".repeat(64)}` }] } },
-  ])),
+  images: ["edge", "api"].map((name) => ({
+    ref: `example.com/${name}:1`,
+    digest: `sha256:${"a".repeat(64)}`,
+    rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"b".repeat(64)}`, image: `sha256:${"a".repeat(64)}` }],
+  })),
 };
 const plan = (toml, bundle) => planFromToml(toml, lock, {
   rootfsInCas: () => ({ present: true, casRoot: "/cas" }),

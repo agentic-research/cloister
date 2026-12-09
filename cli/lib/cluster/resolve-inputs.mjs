@@ -68,7 +68,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 import { writeLockfile } from "./lockfile.mjs";
-import { parseImageRef, registryApi } from "../oci-artifact.mjs";
+import { isSha256Digest, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
 
@@ -1310,8 +1310,8 @@ export function buildLockfile(clusterMetadata, resolvedInputs, images = []) {
   }
 
   // ADR-0083 §2: the digest of each operator image that names a registry by
-  // tag. Only emitted when there is one, so a cluster without any stays
-  // byte-unchanged.
+  // tag, and of each written by digest. Only emitted when there is one, so a
+  // cluster without any stays byte-unchanged.
   if (images.length > 0) {
     doc.images = images.map(({ ref, digest }) => ({ ref, digest }));
   }
@@ -1337,6 +1337,26 @@ export function operatorImagesToPin(parsedToml) {
     refs.set(ref, [...(refs.get(ref) ?? []), bundle.name]);
   }
   return refs;
+}
+
+/**
+ * The operator images written by digest (ADR-0083 §2, amended 2026-12-09):
+ * each is recorded in `[[images]]` at the digest written, and no registry is
+ * asked. A compose file or manifest runs the reference as written; the row is
+ * where the microVM placement records the rootfs it imports from the image.
+ * One that names no registry is recorded too: its digest says which bytes it
+ * is, and compose fetches them where Docker reads the name (§4).
+ *
+ * @returns {Array<{ref: string, digest: string}>} in reference order
+ */
+export function operatorImagesWritten(parsedToml) {
+  const rows = new Map();
+  for (const bundle of Array.isArray(parsedToml?.bundles) ? parsedToml.bundles : []) {
+    const ref = typeof bundle?.external?.image === "string" ? bundle.external.image.trim() : "";
+    const { digest } = parseImageRef(ref);
+    if (isSha256Digest(digest)) rows.set(ref, { ref, digest });
+  }
+  return [...rows.values()].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
 }
 
 /**
@@ -1477,7 +1497,8 @@ export async function resolveClusterInputs({
   });
 
   const imageRefs = operatorImagesToPin(parsed);
-  if (specs.length === 0 && imageRefs.size === 0) {
+  const written = operatorImagesWritten(parsed);
+  if (specs.length === 0 && imageRefs.size === 0 && written.length === 0) {
     log(`resolve-inputs: no [inputs.*] declared in ${clusterTomlPath} — nothing to resolve`);
     return { lockfilePath, resolvedCount: 0 };
   }
@@ -1497,9 +1518,11 @@ export async function resolveClusterInputs({
     }
   }
 
-  // ADR-0083 §2: pin each operator image that names a registry by tag.
-  const { pins: images, failures: imageFailures } = await pinOperatorImages(imageRefs, fetchImpl);
-  for (const { ref, digest } of images) log(`  ✓ image ${ref} → ${digest.slice(0, 19)}...`);
+  // ADR-0083 §2: pin each operator image that names a registry by tag; one
+  // written by digest is recorded at that digest.
+  const { pins, failures: imageFailures } = await pinOperatorImages(imageRefs, fetchImpl);
+  for (const { ref, digest } of pins) log(`  ✓ image ${ref} → ${digest.slice(0, 19)}...`);
+  const images = [...pins, ...written].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
   for (const failure of imageFailures) errLog(`  ✗ ${failure}`);
 
   if (failures.length > 0 || imageFailures.length > 0) {
@@ -1512,9 +1535,10 @@ export async function resolveClusterInputs({
 
   const doc = buildLockfile(metadata, resolved, images);
   // Through the one lock writer: it carries every recorded rootfs row forward
-  // while the pin is unchanged (cloister-991e65, cloister-1c4ef5) and writes
-  // atomically.
-  writeLockfile(lockfilePath, doc);
+  // while the pin is unchanged (cloister-991e65, cloister-1c4ef5), keeps the
+  // row of each local build the declaration still names (no registry can
+  // re-derive one), and writes atomically.
+  writeLockfile(lockfilePath, doc, parsed);
   log(`\nresolve-inputs: wrote ${lockfilePath}`);
   return { lockfilePath, resolvedCount: resolved.length };
 }

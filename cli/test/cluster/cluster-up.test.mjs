@@ -21,6 +21,8 @@ import { startOrder, clusterUp, makeChannelDir, bindPaths } from "../../lib/clus
 import {
   importCommand,
   isBlake3Digest,
+  lockedPin,
+  pullable,
   recordRootfs,
 } from "../../lib/runtime/rootfs-lock.mjs";
 import { main as importMain, parseImportArgs, registryReference } from "../../commands/runtime-import.mjs";
@@ -41,12 +43,38 @@ const ADMITS = tableAdmits({
 
 const DEMO = new URL("../../../tools/dolt-grpc-demo/microvm/cluster.toml", import.meta.url);
 const DEMO_TOML = readFileSync(DEMO, "utf8");
+const DEMO_CLUSTER = await parseTomlToCluster(DEMO_TOML);
 const IMG = (c) => `sha256:${c.repeat(64)}`;
 const RFS = (c) => `blake3-256:${c.repeat(64)}`;
 
+// The demo's bundles declare their images, each a local build (a name with no
+// registry), so the lock pins each by a [[localBuilds]] row keyed by the
+// reference declared, and records the rootfs on it (ADR-0083, amended
+// 2026-12-09).
+const DECLARED = new Map(parseToml(DEMO_TOML).bundles.map((b) => [b.name, b.external.image]));
+function declared(bundle) {
+  if (!DECLARED.has(bundle)) throw new Error(`fixture: the demo declares no bundle "${bundle}"`);
+  return DECLARED.get(bundle);
+}
+/** The [[localBuilds]] row of the image `bundle` runs, in a lock given as text or parsed. */
+function built(lock, bundle) {
+  const doc = typeof lock === "string" ? parseToml(lock) : lock;
+  return (doc.localBuilds ?? []).find((row) => row.ref === declared(bundle));
+}
+
+// The demo with dolt's image named by an input that runs in it instead
+// (ADR-0038): dolt declares no image, so the lock pins it as [inputs.dolt.oci],
+// by the image's name in a registry.
+const INPUT_TOML = DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', "") +
+  '\n[inputs.dolt]\nref = "file:///dolt/server.json"\n';
+assert.ok(!("image" in parseToml(INPUT_TOML).bundles.find((b) => b.name === "dolt").external), "fixture edit applied");
+const INPUT_CLUSTER = await parseTomlToCluster(INPUT_TOML);
+const INPUT_ID = "ghcr.io/example/dolt";
+
 // smol-toml gives array-of-table rows a null prototype; compare plain copies.
 const plain = (value) => JSON.parse(JSON.stringify(value));
-const record = (text, rec) => recordRootfs(text, rec, ADMITS);
+// The cluster says which image a bundle runs, so which row records its rootfs.
+const record = (text, rec) => recordRootfs(text, { cluster: DEMO_CLUSTER, ...rec }, ADMITS);
 const ARM = "linux/arm64";
 const AMD = "linux/amd64";
 // What the host runtime's import-oci prints, reduced to what the CLI reads.
@@ -54,8 +82,8 @@ const imported = (c, platform = { os: "linux", architecture: "arm64" }) =>
   ({ rootfs: { algorithm: "blake3-256", value: c.repeat(64) }, image: { platform } });
 
 // Fixture shorthand: `rootfs` (+ optional `rootfsImage`, `rootfsSymlinks`,
-// `platform`) becomes ONE [[inputs.<b>.oci.rootfs]] row for linux/arm64; the
-// row's image defaults to the pinned digest unless a test overrides it.
+// `platform`) becomes ONE rootfs row for linux/arm64 on the image's row; that
+// rootfs row's image defaults to the pinned digest unless a test overrides it.
 // `rows` passes rows through as written.
 function ociRow({ rootfs, rootfsImage, rootfsSymlinks, platform = ARM, rows, ...rest }, hasImage) {
   if (rows) return { ...rest, rootfs: rows };
@@ -66,15 +94,15 @@ function ociRow({ rootfs, rootfsImage, rootfsSymlinks, platform = ARM, rows, ...
   if (rootfsSymlinks !== undefined) row.symlinks = rootfsSymlinks;
   return { ...rest, rootfs: [row] };
 }
+// A lock for the demo: one [[localBuilds]] row for each bundle given, keyed by
+// the image the bundle declares.
 function lockText(rows) {
+  const localBuilds = Object.entries(rows).map(([b, row]) => ({ ref: declared(b), ...ociRow(row, "rootfsImage" in row) }));
   return stringifyToml({
     schema: "cloister/lockfile/v1",
     cluster: "t",
     version: "0.0.1",
-    inputs: Object.fromEntries(Object.entries(rows).map(([b, oci]) => [b, { oci: {
-      identifier: `x/${b}`,
-      ...ociRow(oci, "rootfsImage" in oci),
-    } }])),
+    ...(localBuilds.length > 0 && { localBuilds }),
   });
 }
 
@@ -173,15 +201,15 @@ test("recordRootfs writes a platform row beside the pin, omits the default symli
   const text = lockText({ dolt: { digest: IMG("a") } });
   const first = record(text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM });
   assert.equal(first.changed, true);
-  assert.deepEqual(plain(parseToml(first.text).inputs.dolt.oci.rootfs), [{ platform: ARM, digest: RFS("b"), image: IMG("a") }]);
-  // The TOML is an array of tables under the oci table.
-  assert.match(first.text, /^\[\[inputs\.dolt\.oci\.rootfs\]\]$/m);
+  assert.deepEqual(plain(built(first.text, "dolt").rootfs), [{ platform: ARM, digest: RFS("b"), image: IMG("a") }]);
+  // The TOML is an array of tables under the image's row.
+  assert.match(first.text, /^\[\[localBuilds\.rootfs\]\]$/m);
   const again = record(first.text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM });
   assert.equal(again.changed, false);
   assert.equal(again.text, first.text);
   const resolved = record(first.text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("c"), symlinks: "resolve", platform: ARM });
   assert.equal(resolved.previous, RFS("b"));
-  assert.deepEqual(plain(parseToml(resolved.text).inputs.dolt.oci.rootfs), [
+  assert.deepEqual(plain(built(resolved.text, "dolt").rootfs), [
     { platform: ARM, digest: RFS("c"), image: IMG("a"), symlinks: "resolve" },
   ]);
 });
@@ -190,35 +218,37 @@ test("importing on one platform adds or replaces only that platform's row", () =
   const text = lockText({ dolt: { digest: IMG("a"), rows: [{ platform: ARM, digest: RFS("b"), image: IMG("a") }] } });
   const amd = record(text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("c"), symlinks: "preserve", platform: AMD });
   assert.equal(amd.previous, null);
-  const both = plain(parseToml(amd.text).inputs.dolt.oci.rootfs);
+  const both = plain(built(amd.text, "dolt").rootfs);
   assert.deepEqual(both, [
     { platform: AMD, digest: RFS("c"), image: IMG("a") },
     { platform: ARM, digest: RFS("b"), image: IMG("a") },
   ]);
   const armAgain = record(amd.text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("d"), symlinks: "preserve", platform: ARM });
-  assert.deepEqual(plain(parseToml(armAgain.text).inputs.dolt.oci.rootfs), [
+  assert.deepEqual(plain(built(armAgain.text, "dolt").rootfs), [
     { platform: AMD, digest: RFS("c"), image: IMG("a") },
     { platform: ARM, digest: RFS("d"), image: IMG("a") },
   ], "the amd64 row is untouched");
   // A variant is kept exactly as LLO reported it. linux/arm64/v8 overlaps
   // linux/arm64 (one host selects both), so it REPLACES that row.
   const v8 = record(text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("e"), symlinks: "preserve", platform: "linux/arm64/v8" });
-  assert.deepEqual(plain(parseToml(v8.text).inputs.dolt.oci.rootfs), [{ platform: "linux/arm64/v8", digest: RFS("e"), image: IMG("a") }]);
+  assert.deepEqual(plain(built(v8.text, "dolt").rootfs), [{ platform: "linux/arm64/v8", digest: RFS("e"), image: IMG("a") }]);
 });
 
 test("a re-import replaces the old flat record with a platform row", () => {
+  // The flat shape was only ever written under an input's [inputs.<input>.oci].
   const legacy = stringifyToml({ inputs: { dolt: { oci: {
-    identifier: "x/dolt", digest: IMG("a"), rootfs: RFS("b"), rootfsImage: IMG("a"), rootfsSymlinks: "resolve",
+    identifier: INPUT_ID, digest: IMG("a"), rootfs: RFS("b"), rootfsImage: IMG("a"), rootfsSymlinks: "resolve",
   } } } });
-  const r = record(legacy, { bundle: "dolt", image: IMG("a"), rootfs: RFS("c"), symlinks: "resolve", platform: ARM });
+  const r = record(legacy, { cluster: INPUT_CLUSTER, bundle: "dolt", image: IMG("a"), rootfs: RFS("c"), symlinks: "resolve", platform: ARM });
   assert.equal(r.previous, RFS("b"));
   assert.deepEqual(plain(parseToml(r.text).inputs.dolt.oci), {
-    identifier: "x/dolt", digest: IMG("a"), rootfs: [{ platform: ARM, digest: RFS("c"), image: IMG("a"), symlinks: "resolve" }],
+    identifier: INPUT_ID, digest: IMG("a"), rootfs: [{ platform: ARM, digest: RFS("c"), image: IMG("a"), symlinks: "resolve" }],
   });
 });
 
 const recordRefusals = [
-  ["no pinned image", lockText({}), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, /cluster.lock.toml pins no image for bundle "dolt" \(\[inputs.dolt.oci\] digest, or an \[\[inputs.<input>.ociBundles\]\] row naming it\)/],
+  ["no row for a local build", lockText({}), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, /bundle "dolt" runs image dolt-grpc-demo\/dolt, a local build: it names no registry and writes no digest, so no registry is asked for it \(ADR-0083 §2\), and cluster.lock.toml records no build of it\. Record the build to run as a \[\[localBuilds\]\] row with ref = "dolt-grpc-demo\/dolt" and digest = its OCI layout's manifest digest$/],
+  ["a row with no digest", lockText({ dolt: {} }), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, /cluster.lock.toml pins no digest for bundle "dolt"'s image \(\[\[localBuilds\]\] \(ref "dolt-grpc-demo\/dolt"\) digest\); record the digest of the build to run before importing$/],
   ["a different image", lockText({ dolt: { digest: IMG("a") } }), { bundle: "dolt", image: IMG("c"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, /--image sha256:c+ is not bundle "dolt"'s locked image sha256:a+/],
   ["a non-blake3 rootfs", lockText({ dolt: { digest: IMG("a") } }), { bundle: "dolt", image: IMG("a"), rootfs: IMG("b"), symlinks: "preserve", platform: ARM }, /the importer returned rootfs "sha256:b+", not a blake3-256 digest/],
   ["an unknown symlink mode", lockText({ dolt: { digest: IMG("a") } }), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "follow", platform: ARM }, /--symlinks must be one of preserve, refuse, resolve/],
@@ -313,11 +343,53 @@ test("cluster resolve's lock rewrite carries a recorded rootfs forward (carryRoo
   const dir = mkdtempSync(join(tmpdir(), "cloister-carry-"));
   try {
     const path = join(dir, "cluster.lock.toml");
-    writeFileSync(path, lockText({ dolt: { digest: IMG("a"), rootfs: RFS("b") }, orders: { digest: IMG("c"), rootfs: RFS("d") } }));
-    const doc = { inputs: { dolt: { oci: { identifier: "x/dolt", digest: IMG("a") } }, orders: { oci: { identifier: "x/orders", digest: IMG("e") } } } };
-    carryRootfsFromPreviousLock(path, doc);
+    const pinned = (b, row) => ({ oci: { identifier: `ghcr.io/example/${b}`, ...ociRow(row, false) } });
+    writeFileSync(path, stringifyToml({ inputs: {
+      dolt: pinned("dolt", { digest: IMG("a"), rootfs: RFS("b") }),
+      orders: pinned("orders", { digest: IMG("c"), rootfs: RFS("d") }),
+    } }));
+    const doc = { inputs: {
+      dolt: { oci: { identifier: "ghcr.io/example/dolt", digest: IMG("a") } },
+      orders: { oci: { identifier: "ghcr.io/example/orders", digest: IMG("e") } },
+    } };
+    // A cluster.toml that declares no operator image: only the inputs' rows carry.
+    carryRootfsFromPreviousLock(path, doc, {});
     assert.deepEqual(doc.inputs.dolt.oci.rootfs, [{ platform: ARM, digest: RFS("b"), image: IMG("a") }]);
     assert.equal(doc.inputs.orders.oci.rootfs, undefined, "a new image digest drops the stale rootfs");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a lock rewrite keeps the row of each image cluster.toml declares, carrying its rootfs while its digest holds", () => {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-carry-"));
+  try {
+    const path = join(dir, "cluster.lock.toml");
+    const DB = "ghcr.io/example/db:1";
+    const ORDERS = "dolt-grpc-demo/orders";
+    const dbRow = { ref: DB, digest: IMG("a"), rootfs: [{ platform: ARM, digest: RFS("b"), image: IMG("a") }] };
+    const ordersRow = { ref: ORDERS, digest: IMG("d"), rootfs: [{ platform: ARM, digest: RFS("e"), image: IMG("d") }] };
+    writeFileSync(path, stringifyToml({
+      images: [dbRow, { ref: "ghcr.io/example/gone:1", digest: IMG("c") }],
+      localBuilds: [ordersRow],
+    }));
+    const toml = { bundles: [
+      { name: "db", external: { image: DB } },
+      { name: "orders", external: { image: ORDERS } },
+      { name: "web", external: { image: "ghcr.io/example/web:2" } },
+    ] };
+    // A writer that resolves no image (`cloister add`) keeps every declared image's row as it was.
+    const kept = carryRootfsFromPreviousLock(path, {}, toml);
+    assert.deepEqual(plain(kept), { images: [dbRow], localBuilds: [ordersRow] },
+      "an image no bundle declares is dropped, and one the lock never pinned is not invented");
+    // resolve writes the rows it derives: a held digest carries the rootfs, a moved one drops it.
+    const held = carryRootfsFromPreviousLock(path, { images: [{ ref: DB, digest: IMG("a") }] }, toml);
+    assert.deepEqual(plain(held.images), [dbRow]);
+    const moved = carryRootfsFromPreviousLock(path, { images: [{ ref: DB, digest: IMG("f") }] }, toml);
+    assert.deepEqual(plain(moved.images), [{ ref: DB, digest: IMG("f") }]);
+    assert.deepEqual(plain(moved.localBuilds), [ordersRow], "no writer re-derives a local build");
+    // A writer that does not say what the lock is for is a bug, not an empty declaration.
+    assert.throws(() => carryRootfsFromPreviousLock(path, {}), /internal: a regenerated lock keeps the images its cluster.toml declares, and none was given/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -332,9 +404,12 @@ test("isBlake3Digest is exact", () => {
 
 // ── runtime import --bundle ──────────────────────────────────────────────
 
-function importFixture(oci) {
+// An import dir for the demo: its cluster.toml, which says which image each
+// bundle runs, and a lock pinning dolt's (none when `row` is null).
+function importFixture(row) {
   const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
-  writeFileSync(join(dir, "cluster.lock.toml"), lockText(oci === null ? {} : { dolt: oci }));
+  writeFileSync(join(dir, "cluster.toml"), DEMO_TOML);
+  writeFileSync(join(dir, "cluster.lock.toml"), lockText(row === null ? {} : { dolt: row }));
   return dir;
 }
 function capture() {
@@ -355,7 +430,7 @@ test("runtime import --bundle derives --image from the lock, imports, and record
     });
     assert.equal(code, 0, out.err.join("\n"));
     assert.deepEqual(calls, [["import-oci", "--layout", "/layouts/dolt", "--image", IMG("a"), "--symlinks", "preserve"]]);
-    assert.deepEqual(plain(parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8")).inputs.dolt.oci.rootfs), [
+    assert.deepEqual(plain(built(readFileSync(join(dir, "cluster.lock.toml"), "utf8"), "dolt").rootfs), [
       { platform: ARM, digest: RFS("b"), image: IMG("a") },
     ]);
     // Idempotent: a second import leaves the lock untouched and says so.
@@ -390,17 +465,28 @@ test("runtime import --bundle refuses a different --image BEFORE importing anyth
   }
 });
 
-test("runtime import --bundle refuses a bundle the lock does not pin, and a missing lock", async () => {
+test("runtime import --bundle refuses a bundle the lock does not pin, an undeclared bundle, and a missing lock or cluster.toml", async () => {
   const dir = importFixture(null);
   try {
     const { out, deps } = capture();
     assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...deps, importOci: () => assert.fail("no import") }), 1);
-    assert.match(out.err.join("\n"), /cluster.lock.toml pins no image for bundle "dolt"/);
+    assert.match(out.err.join("\n"), /bundle "dolt" runs image dolt-grpc-demo\/dolt, a local build: .*cluster.lock.toml records no build of it\. Record the build to run as a \[\[localBuilds\]\] row with ref = "dolt-grpc-demo\/dolt"/);
+    const undeclared = capture();
+    assert.equal(await importMain(["--bundle", "web", "--dir", dir, "--layout", "/l"], { ...undeclared.deps, importOci: () => assert.fail("no import") }), 1);
+    assert.match(undeclared.out.err.join("\n"), /bundle "web" is not declared in .*cluster\.toml/);
     const empty = mkdtempSync(join(tmpdir(), "cloister-nolock-"));
-    const second = capture();
-    assert.equal(await importMain(["--bundle", "dolt", "--dir", empty, "--layout", "/l"], second.deps), 1);
-    assert.match(second.out.err.join("\n"), /no cluster.lock.toml in .*; --bundle records into the cluster's lock/);
-    rmSync(empty, { recursive: true, force: true });
+    try {
+      const second = capture();
+      assert.equal(await importMain(["--bundle", "dolt", "--dir", empty, "--layout", "/l"], second.deps), 1);
+      assert.match(second.out.err.join("\n"), /no cluster.lock.toml in .*; --bundle records into the cluster's lock/);
+      // A lock alone does not say which image the bundle runs.
+      writeFileSync(join(empty, "cluster.lock.toml"), lockText({ dolt: { digest: IMG("a") } }));
+      const third = capture();
+      assert.equal(await importMain(["--bundle", "dolt", "--dir", empty, "--layout", "/l"], { ...third.deps, importOci: () => assert.fail("no import") }), 1);
+      assert.match(third.out.err.join("\n"), /no cluster.toml in .*; it says which image bundle "dolt" runs/);
+    } finally {
+      rmSync(empty, { recursive: true, force: true });
+    }
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -422,7 +508,7 @@ test("a microvm plan carries the recorded blake3 rootfs, never the sha256 image"
   const lock = parseToml(lockText({ dolt: { digest: IMG("a"), rootfs: RFS("b") }, orders: { digest: IMG("c"), rootfs: RFS("d") } }));
   const p = await planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) });
   assert.equal(p.artifact.digest, RFS("b"));
-  assert.equal(p.artifact.image, "x/dolt");
+  assert.equal(p.artifact.image, "dolt-grpc-demo/dolt", "the image's name, as the bundle declares it");
 });
 
 test("a microvm plan with no recorded rootfs is refused with the exact import command", async () => {
@@ -431,8 +517,9 @@ test("a microvm plan with no recorded rootfs is refused with the exact import co
     // With nothing recorded, neither the CAS nor the host runtime is asked.
     planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => assert.fail("not asked"), platformAdmits: ADMITS }),
     (e) => {
-      assert.match(e.message, /bundle "dolt" is a microvm bundle with no imported rootfs in cluster.lock.toml \(\[\[inputs.dolt.oci.rootfs\]\]\)\. Import its pinned image first:/);
-      assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo [--layout <oci-layout-dir>]"), e.message);
+      assert.match(e.message, /bundle "dolt" is a microvm bundle with no imported rootfs in cluster.lock.toml \(\[\[localBuilds.rootfs\]\] \(ref "dolt-grpc-demo\/dolt"\)\)\. Import its pinned image first:/);
+      // A local build is never pulled, so the command names the layout it is imported from.
+      assert.ok(e.message.endsWith("cloister runtime import --bundle dolt --dir demo --layout <oci-layout-dir>"), e.message);
       return true;
     },
   );
@@ -444,7 +531,7 @@ test("a recorded rootfs missing from the CAS is refused the same way, naming the
     planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: false, casRoot: "/cas" }) }),
     (e) => {
       assert.match(e.message, /bundle "dolt"'s linux\/arm64 rootfs blake3-256:b+ is recorded in cluster.lock.toml but is not in the CAS \(\/cas\)/);
-      assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo [--layout <oci-layout-dir>] --symlinks resolve"), e.message);
+      assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo --layout <oci-layout-dir> --symlinks resolve"), e.message);
       return true;
     },
   );
@@ -468,18 +555,22 @@ name = "batch"
 kind = "external"
 tier = "cluster"
 [bundles.external]
+image = "ghcr.io/example/batch:1"
 entryPoint = "/bin/batch"
 executionMode = "process"
 executionModeRationale = "test"
 `;
-  const lock = parseToml(lockText({ batch: { digest: IMG("a") } }));
+  const lock = { images: [{ ref: "ghcr.io/example/batch:1", digest: IMG("a") }] };
   const p = await planFromToml(toml, lock, { ...PLAN_OPTS, bundle: "batch" });
   assert.equal(p.artifact.digest, IMG("a"));
+  assert.equal(p.artifact.image, "ghcr.io/example/batch", "the image's name, without its tag");
 });
 
-test("importCommand spells --dir and a non-default symlink mode only when needed", () => {
+test("importCommand spells --dir, a non-default symlink mode, and a layout it must import from only when needed", () => {
   assert.equal(importCommand("dolt", "."), "cloister runtime import --bundle dolt [--layout <oci-layout-dir>]");
   assert.equal(importCommand("dolt", "x", "resolve"), "cloister runtime import --bundle dolt --dir x [--layout <oci-layout-dir>] --symlinks resolve");
+  // An image no registry is asked for is imported from its layout.
+  assert.equal(importCommand("dolt", "x", "resolve", false), "cloister runtime import --bundle dolt --dir x --layout <oci-layout-dir> --symlinks resolve");
 });
 
 // ── cluster up supervision, with a fake host runtime ─────────────────────
@@ -633,8 +724,8 @@ test("a rootfs row imported from a different image than the current pin is refus
   await assert.rejects(
     planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) }),
     (e) => {
-      assert.match(e.message, /bundle "dolt"'s linux\/arm64 rootfs blake3-256:b+ was imported from sha256:a+ \(\[\[inputs.dolt.oci.rootfs\]\] image\), but the lock now pins sha256:c+/);
-      assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo [--layout <oci-layout-dir>]"), e.message);
+      assert.match(e.message, /bundle "dolt"'s linux\/arm64 rootfs blake3-256:b+ was imported from sha256:a+ \(\[\[localBuilds.rootfs\]\] \(ref "dolt-grpc-demo\/dolt"\) image\), but the lock now pins sha256:c+/);
+      assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo --layout <oci-layout-dir>"), e.message);
       return true;
     },
   );
@@ -652,7 +743,7 @@ test("a hand-edited row symlinks is refused before it is echoed into a command",
   const lock = parseToml(lockText({ dolt: { digest: IMG("a"), rootfs: RFS("b"), rootfsSymlinks: "x; rm -rf ~" } }));
   await assert.rejects(
     planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: false, casRoot: "/cas" }) }),
-    /\[\[inputs.dolt.oci.rootfs\]\] row 1 records symlinks = "x; rm -rf ~"; it must be one of preserve, refuse, resolve/,
+    /\[\[localBuilds.rootfs\]\] \(ref "dolt-grpc-demo\/dolt"\) row 1 records symlinks = "x; rm -rf ~"; it must be one of preserve, refuse, resolve/,
   );
 });
 
@@ -662,18 +753,25 @@ test("a hand-edited row symlinks is refused before it is echoed into a command",
 // resolve-inputs records that as [[inputs.<input>.ociBundles]] rows. Its
 // input-level oci is merely its FIRST artifact; here that is neither bundle's
 // image, so a reader that fell back to it would run the wrong rootfs and fail
-// these tests.
+// these tests. Neither bundle declares an image: an operator's image decides
+// before a producer's (ADR-0083 §1).
+
+const PRODUCER_TOML = DEMO_TOML
+  .replace('image = "dolt-grpc-demo/dolt"\n', "")
+  .replace('image = "dolt-grpc-demo/orders"\n', "") +
+  '\n[inputs.producer]\nref = "file:///producer/server.json"\n';
+assert.ok(parseToml(PRODUCER_TOML).bundles.every((b) => !("image" in b.external)), "fixture edit applied");
 
 function producerLock({ dolt, orders } = {}) {
   const entry = (bundle, c, rows) =>
-    ({ bundle, identifier: `x/${bundle}`, digest: IMG(c), ...(rows ? { rootfs: rows } : {}) });
+    ({ bundle, identifier: `ghcr.io/example/${bundle}`, digest: IMG(c), ...(rows ? { rootfs: rows } : {}) });
   return {
     schema: "cloister/lockfile/v1",
     cluster: "t",
     version: "0.0.1",
     inputs: {
       producer: {
-        oci: { identifier: "x/producer", digest: IMG("9") },
+        oci: { identifier: "ghcr.io/example/producer", digest: IMG("9") },
         ociBundles: [entry("orders", "c", orders), entry("dolt", "a", dolt)],
       },
     },
@@ -684,15 +782,15 @@ const ociBundlesOf = (lock) =>
 
 test("a bundle pinned through [[inputs.<input>.ociBundles]] plans from that row's rootfs", async () => {
   const lock = parseToml(stringifyToml(producerLock({ dolt: [{ platform: ARM, digest: RFS("b"), image: IMG("a") }] })));
-  const p = await planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) });
+  const p = await planFromToml(PRODUCER_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) });
   assert.equal(p.artifact.digest, RFS("b"));
-  assert.equal(p.artifact.image, "x/dolt", "the bundle's own image, not the producer's first artifact");
+  assert.equal(p.artifact.image, "ghcr.io/example/dolt", "the bundle's own image, not the producer's first artifact");
 });
 
 test("a refusal for an [[inputs.<input>.ociBundles]] pin names that row, not [inputs.<bundle>.oci]", async () => {
   const opts = { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) };
   await assert.rejects(
-    planFromToml(DEMO_TOML, parseToml(stringifyToml(producerLock())), opts),
+    planFromToml(PRODUCER_TOML, parseToml(stringifyToml(producerLock())), opts),
     (e) => {
       assert.match(e.message, /bundle "dolt" is a microvm bundle with no imported rootfs in cluster.lock.toml \(\[\[inputs.producer.ociBundles.rootfs\]\] \(bundle "dolt"\)\)\. Import its pinned image first:/);
       assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo [--layout <oci-layout-dir>]"), e.message);
@@ -702,12 +800,12 @@ test("a refusal for an [[inputs.<input>.ociBundles]] pin names that row, not [in
   // A row imported from another image than the one the producer pins now.
   const stale = producerLock({ dolt: [{ platform: ARM, digest: RFS("b"), image: IMG("e") }] });
   await assert.rejects(
-    planFromToml(DEMO_TOML, parseToml(stringifyToml(stale)), opts),
+    planFromToml(PRODUCER_TOML, parseToml(stringifyToml(stale)), opts),
     /was imported from sha256:e+ \(\[\[inputs.producer.ociBundles.rootfs\]\] \(bundle "dolt"\) image\), but the lock now pins sha256:a+/,
   );
   const badRow = producerLock({ dolt: [{ platform: "arm64", digest: RFS("b"), image: IMG("a") }] });
   await assert.rejects(
-    planFromToml(DEMO_TOML, parseToml(stringifyToml(badRow)), opts),
+    planFromToml(PRODUCER_TOML, parseToml(stringifyToml(badRow)), opts),
     /\[\[inputs.producer.ociBundles.rootfs\]\] \(bundle "dolt"\) row 1 has platform "arm64", not os\/architecture\[\/variant\]/,
   );
 });
@@ -716,6 +814,7 @@ test("runtime import --bundle records the rootfs on the [[inputs.<input>.ociBund
   const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
   try {
     const lockPath = join(dir, "cluster.lock.toml");
+    writeFileSync(join(dir, "cluster.toml"), PRODUCER_TOML);
     writeFileSync(lockPath, stringifyToml(producerLock()));
     const calls = [];
     const { out, deps } = capture();
@@ -724,7 +823,7 @@ test("runtime import --bundle records the rootfs on the [[inputs.<input>.ociBund
       ...deps,
       importOci: (args) => { calls.push(args); return imported("b"); },
     }), 0, out.err.join("\n"));
-    assert.deepEqual(calls, [["import-oci", "--from-registry", `x/dolt@${IMG("a")}`, "--symlinks", "preserve"]]);
+    assert.deepEqual(calls, [["import-oci", "--from-registry", `ghcr.io/example/dolt@${IMG("a")}`, "--symlinks", "preserve"]]);
     const after = parseToml(readFileSync(lockPath, "utf8"));
     const rows = ociBundlesOf(after);
     assert.deepEqual(rows.dolt.rootfs, [{ platform: ARM, digest: RFS("b"), image: IMG("a") }]);
@@ -732,7 +831,7 @@ test("runtime import --bundle records the rootfs on the [[inputs.<input>.ociBund
     assert.equal(after.inputs.producer.oci.rootfs, undefined, "never recorded on the producer's first-artifact pin");
     assert.equal(after.inputs.dolt, undefined, "no [inputs.dolt] is invented");
     // What import wrote is what plan runs.
-    const p = await planFromToml(DEMO_TOML, after, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) });
+    const p = await planFromToml(PRODUCER_TOML, after, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) });
     assert.equal(p.artifact.digest, RFS("b"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -749,13 +848,13 @@ test("a lock regeneration carries an [[inputs.<input>.ociBundles]] row's rootfs 
     })));
     // Regenerated with the bundles in the other order, and orders' image moved.
     const doc = { inputs: { producer: {
-      oci: { identifier: "x/producer", digest: IMG("9") },
+      oci: { identifier: "ghcr.io/example/producer", digest: IMG("9") },
       ociBundles: [
-        { bundle: "dolt", identifier: "x/dolt", digest: IMG("a") },
-        { bundle: "orders", identifier: "x/orders", digest: IMG("e") },
+        { bundle: "dolt", identifier: "ghcr.io/example/dolt", digest: IMG("a") },
+        { bundle: "orders", identifier: "ghcr.io/example/orders", digest: IMG("e") },
       ],
     } } };
-    carryRootfsFromPreviousLock(path, doc);
+    carryRootfsFromPreviousLock(path, doc, parseToml(PRODUCER_TOML));
     const [dolt, orders] = doc.inputs.producer.ociBundles;
     assert.deepEqual(plain(dolt.rootfs), [{ platform: ARM, digest: RFS("b"), image: IMG("a") }]);
     assert.equal(orders.rootfs, undefined, "a moved pin drops its rows");
@@ -767,14 +866,15 @@ test("a lock regeneration carries an [[inputs.<input>.ociBundles]] row's rootfs 
 
 test("two producers naming one bundle are refused by name: which one runs it would be a guess", async () => {
   const lock = producerLock();
-  lock.inputs.other = { ociBundles: [{ bundle: "dolt", identifier: "y/dolt", digest: IMG("f") }] };
+  lock.inputs.other = { ociBundles: [{ bundle: "dolt", identifier: "ghcr.io/other/dolt", digest: IMG("f") }] };
   const pattern = /bundle "dolt" is pinned by two multi-image producers, \[\[inputs.producer.ociBundles\]\] and \[\[inputs.other.ociBundles\]\]; which one runs it would be a guess/;
   await assert.rejects(
-    planFromToml(DEMO_TOML, parseToml(stringifyToml(lock)), { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) }),
+    planFromToml(PRODUCER_TOML, parseToml(stringifyToml(lock)), { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) }),
     pattern,
   );
   const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
   try {
+    writeFileSync(join(dir, "cluster.toml"), PRODUCER_TOML);
     writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml(lock));
     const { out, deps } = capture();
     assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...deps, importOci: () => assert.fail("no import") }), 1);
@@ -799,7 +899,7 @@ test("runtime import re-reads the lock after importing and refuses if the pin mo
     });
     assert.equal(code, 1);
     assert.match(out.err.join("\n"), /bundle "dolt"'s pin changed in cluster.lock.toml while importing \(was sha256:a+\); the rootfs was NOT recorded/);
-    const after = parseToml(readFileSync(lockPath, "utf8")).inputs.dolt.oci;
+    const after = built(readFileSync(lockPath, "utf8"), "dolt");
     assert.equal(after.digest, IMG("c"));
     assert.equal(after.rootfs, undefined, "nothing recorded against the new pin");
   } finally {
@@ -815,8 +915,8 @@ test("runtime import records the pinned image in the row beside the rootfs", asy
       ...deps,
       importOci: () => (imported("b")),
     });
-    const oci = parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8")).inputs.dolt.oci;
-    assert.equal(oci.rootfs[0].image, IMG("a"));
+    const row = built(readFileSync(join(dir, "cluster.lock.toml"), "utf8"), "dolt");
+    assert.equal(row.rootfs[0].image, IMG("a"));
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -837,9 +937,11 @@ test("a spawn failure is reported without a pid, and the rest are stopped", asyn
 
 // ── registry source (cloister-727354) ─────────────────────────────────────
 
-test("runtime import --bundle with no --layout pulls the pinned identifier@digest from its registry", async () => {
-  const dir = importFixture({ digest: IMG("a") });
+test("runtime import --bundle with no --layout pulls an input's pinned identifier@digest from its registry", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
   try {
+    writeFileSync(join(dir, "cluster.toml"), INPUT_TOML);
+    writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml({ inputs: { dolt: { oci: { identifier: INPUT_ID, digest: IMG("a") } } } }));
     const calls = [];
     const { out, deps } = capture();
     const code = await importMain(["--bundle", "dolt", "--dir", dir, "--symlinks", "resolve"], {
@@ -847,7 +949,7 @@ test("runtime import --bundle with no --layout pulls the pinned identifier@diges
       importOci: (args) => { calls.push(args); return imported("b"); },
     });
     assert.equal(code, 0, out.err.join("\n"));
-    assert.deepEqual(calls, [["import-oci", "--from-registry", `x/dolt@${IMG("a")}`, "--symlinks", "resolve"]]);
+    assert.deepEqual(calls, [["import-oci", "--from-registry", `${INPUT_ID}@${IMG("a")}`, "--symlinks", "resolve"]]);
     const oci = plain(parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8")).inputs.dolt.oci);
     assert.deepEqual(oci.rootfs, [{ platform: ARM, digest: RFS("b"), image: IMG("a"), symlinks: "resolve" }]);
   } finally {
@@ -855,13 +957,62 @@ test("runtime import --bundle with no --layout pulls the pinned identifier@diges
   }
 });
 
-test("a registry pull is refused for an identifier carrying a tag or digest, or an unpinned image", () => {
-  assert.equal(registryReference("d", { identifier: "ghcr.io:443/o/app", digest: IMG("a") }), `ghcr.io:443/o/app@${IMG("a")}`,
+test("runtime import --bundle with no --layout pulls an operator's image by registry/repository@digest, and records on its [[images]] row", async () => {
+  const REF = "ghcr.io/example/dolt:1.86.1";
+  const toml = DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', `image = "${REF}"\n`);
+  assert.equal(parseToml(toml).bundles.find((b) => b.name === "dolt").external.image, REF, "fixture edit applied");
+  const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
+  try {
+    writeFileSync(join(dir, "cluster.toml"), toml);
+    writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml({ images: [{ ref: REF, digest: IMG("a") }] }));
+    const calls = [];
+    const { out, deps } = capture();
+    const code = await importMain(["--bundle", "dolt", "--dir", dir, "--symlinks", "resolve"], {
+      ...deps,
+      importOci: (args) => { calls.push(args); return imported("b"); },
+    });
+    assert.equal(code, 0, out.err.join("\n"));
+    // The reference's tag says nothing the lock's digest does not.
+    assert.deepEqual(calls, [["import-oci", "--from-registry", `ghcr.io/example/dolt@${IMG("a")}`, "--symlinks", "resolve"]]);
+    assert.deepEqual(plain(parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8")).images), [
+      { ref: REF, digest: IMG("a"), rootfs: [{ platform: ARM, digest: RFS("b"), image: IMG("a"), symlinks: "resolve" }] },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runtime import --bundle never asks a registry for a local build: with no --layout it is refused", async () => {
+  const dir = importFixture({ digest: IMG("a") });
+  try {
+    const { out, deps } = capture();
+    assert.equal(await importMain(["--bundle", "dolt", "--dir", dir], { ...deps, importOci: () => assert.fail("no import") }), 1);
+    assert.match(out.err.join("\n"), /bundle "dolt" runs dolt-grpc-demo\/dolt, a local build: it names no registry and writes no digest, and no registry is asked for one \(ADR-0083 §2, §4\); import it from its OCI layout with --layout/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a registry pull is refused for an identifier carrying a tag or digest, an unpinned image, or a local build", () => {
+  const input = (oci) => ({ oci, kind: "oci", table: "[inputs.d.oci]" });
+  assert.equal(registryReference("d", input({ identifier: "ghcr.io:443/o/app", digest: IMG("a") })), `ghcr.io:443/o/app@${IMG("a")}`,
     "a registry port is not a tag");
-  assert.throws(() => registryReference("d", { identifier: "o/app:1.2", digest: IMG("a") }), /carries a tag or digest of its own/);
-  assert.throws(() => registryReference("d", { identifier: `o/app@${IMG("b")}`, digest: IMG("a") }), /carries a tag or digest of its own/);
-  assert.throws(() => registryReference("d", { identifier: "o/app", digest: "" }), /not pinned by an immutable sha256 digest .* never pulled/);
-  assert.throws(() => registryReference("d", { identifier: "", digest: IMG("a") }), /has no \[inputs.d.oci\] identifier/);
+  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o/app:1.2", digest: IMG("a") })), /carries a tag or digest of its own/);
+  assert.throws(() => registryReference("d", input({ identifier: `ghcr.io/o/app@${IMG("b")}`, digest: IMG("a") })), /carries a tag or digest of its own/);
+  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o/app", digest: "" })), /not pinned by an immutable sha256 digest .* never pulled/);
+  assert.throws(() => registryReference("d", input({ identifier: "", digest: IMG("a") })), /has no \[inputs.d.oci\] identifier/);
+  // A name with no registry is pulled by its digest where Docker reads it, from
+  // Docker Hub, as compose pulls one (ADR-0083 §4); the importer verifies the bytes.
+  assert.equal(registryReference("d", input({ identifier: "o/app", digest: IMG("a") })), `o/app@${IMG("a")}`);
+  // An operator's image is pulled by its reference's registry and repository, at the row's digest.
+  const REF = "docker.io/dolthub/dolt-sql-server:1.86.1";
+  assert.equal(registryReference("d", { oci: { ref: REF, digest: IMG("a") }, kind: "images", table: `[[images]] (ref "${REF}")` }),
+    `docker.io/dolthub/dolt-sql-server@${IMG("a")}`);
+  const WRITTEN = `dolthub/dolt-sql-server:1.86.1@${IMG("a")}`;
+  assert.equal(registryReference("d", { oci: { ref: WRITTEN, digest: IMG("a") }, kind: "images", table: `[[images]] (ref "${WRITTEN}")` }),
+    `dolthub/dolt-sql-server@${IMG("a")}`);
+  assert.throws(() => registryReference("d", { oci: { ref: "o/app", digest: IMG("a") }, kind: "localBuilds", table: '[[localBuilds]] (ref "o/app")' }),
+    /bundle "d" runs o\/app, a local build: it names no registry and writes no digest, and no registry is asked for one \(ADR-0083 §2, §4\); import it from its OCI layout with --layout/);
 });
 
 // ── one rootfs row per platform (cloister-1c4ef5) ─────────────────────────
@@ -893,19 +1044,20 @@ test("no row for this host's platform is refused with the import command, naming
   await assert.rejects(
     planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "orders", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => AMD, platformAdmits: ADMITS }),
     (e) => {
-      assert.match(e.message, /bundle "orders" is a microvm bundle with no imported rootfs for this host's guest platform linux\/amd64 in cluster.lock.toml \(\[\[inputs.orders.oci.rootfs\]\]\) \(it records linux\/arm64\)\. Import its pinned image on this host:/);
-      assert.ok(e.message.endsWith("cloister runtime import --bundle orders --dir demo [--layout <oci-layout-dir>]"), e.message);
+      assert.match(e.message, /bundle "orders" is a microvm bundle with no imported rootfs for this host's guest platform linux\/amd64 in cluster.lock.toml \(\[\[localBuilds.rootfs\]\] \(ref "dolt-grpc-demo\/orders"\)\) \(it records linux\/arm64\)\. Import its pinned image on this host:/);
+      assert.ok(e.message.endsWith("cloister runtime import --bundle orders --dir demo --layout <oci-layout-dir>"), e.message);
       return true;
     },
   );
 });
 
 test("the old flat rootfs shape is refused by name with the re-import command, never migrated", async () => {
+  // The flat shape was only ever written under an input's [inputs.<input>.oci].
   const lock = { inputs: { dolt: { oci: {
-    identifier: "x/dolt", digest: IMG("a"), rootfs: RFS("b"), rootfsImage: IMG("a"), rootfsSymlinks: "resolve",
+    identifier: INPUT_ID, digest: IMG("a"), rootfs: RFS("b"), rootfsImage: IMG("a"), rootfsSymlinks: "resolve",
   } } } };
   await assert.rejects(
-    planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => assert.fail("not consulted"), platformAdmits: ADMITS }),
+    planFromToml(INPUT_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => assert.fail("not consulted"), platformAdmits: ADMITS }),
     (e) => {
       assert.match(e.message, /bundle "dolt" records its rootfs in the old flat shape \(\[inputs.dolt.oci\] rootfs = "…" \/ rootfsImage\), which does not say which platform it is for, so it is not migrated/);
       assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo [--layout <oci-layout-dir>] --symlinks resolve"), e.message);
@@ -934,7 +1086,7 @@ test("malformed rows are refused by row: bad platform, repeated platform, not a 
     const lock = parseToml(lockText({ dolt: { digest: IMG("a"), rows } }));
     await assert.rejects(planFromToml(DEMO_TOML, lock, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) }), pattern);
   }
-  const notList = { inputs: { dolt: { oci: { identifier: "x/dolt", digest: IMG("a"), rootfs: { platform: ARM } } } } };
+  const notList = { localBuilds: [{ ref: declared("dolt"), digest: IMG("a"), rootfs: { platform: ARM } }] };
   await assert.rejects(planFromToml(DEMO_TOML, notList, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) }), /rootfs must be a list of rows/);
 });
 
@@ -945,17 +1097,16 @@ test("runtime import on one platform keeps the other platform's row; a pin chang
     const { out, deps } = capture();
     assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...deps, importOci: () => imported("b") }), 0, out.err.join("\n"));
     assert.match(out.log.join("\n"), /dolt \(linux\/arm64\): sha256:a+ → blake3-256:b+; recorded in/);
-    assert.deepEqual(plain(parseToml(readFileSync(lockPath, "utf8")).inputs.dolt.oci.rootfs), [
+    assert.deepEqual(plain(built(readFileSync(lockPath, "utf8"), "dolt").rootfs), [
       { platform: AMD, digest: RFS("c"), image: IMG("a") },
       { platform: ARM, digest: RFS("b"), image: IMG("a") },
     ]);
-    // A regeneration that keeps the pin keeps both; one that moves it drops both.
-    const keep = { inputs: { dolt: { oci: { identifier: "x/dolt", digest: IMG("a") } } } };
-    carryRootfsFromPreviousLock(lockPath, keep);
-    assert.equal(keep.inputs.dolt.oci.rootfs.length, 2);
-    const moved = { inputs: { dolt: { oci: { identifier: "x/dolt", digest: IMG("f") } } } };
-    carryRootfsFromPreviousLock(lockPath, moved);
-    assert.equal(moved.inputs.dolt.oci.rootfs, undefined);
+    // A regeneration keeps the build's row with both platforms' rows, since no
+    // writer re-derives a local build; a row written at another digest drops both.
+    const keep = carryRootfsFromPreviousLock(lockPath, {}, parseToml(DEMO_TOML));
+    assert.equal(built(keep, "dolt").rootfs.length, 2);
+    const moved = carryRootfsFromPreviousLock(lockPath, { localBuilds: [{ ref: declared("dolt"), digest: IMG("f") }] }, parseToml(DEMO_TOML));
+    assert.equal(built(moved, "dolt").rootfs, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -989,7 +1140,7 @@ test("the no-row remedy carries the recorded rows' common --symlinks, or lists t
   await assert.rejects(
     planFromToml(DEMO_TOML, same, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => AMD, platformAdmits: ADMITS }),
     (e) => {
-      assert.ok(e.message.endsWith("cloister runtime import --bundle dolt --dir demo [--layout <oci-layout-dir>] --symlinks resolve"), e.message);
+      assert.ok(e.message.endsWith("cloister runtime import --bundle dolt --dir demo --layout <oci-layout-dir> --symlinks resolve"), e.message);
       return true;
     },
   );
@@ -1000,7 +1151,7 @@ test("the no-row remedy carries the recorded rows' common --symlinks, or lists t
   await assert.rejects(
     planFromToml(DEMO_TOML, differ, { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => AMD, platformAdmits: ADMITS }),
     (e) => {
-      assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo [--layout <oci-layout-dir>] --symlinks <policy>\n"), e.message);
+      assert.ok(e.message.includes("cloister runtime import --bundle dolt --dir demo --layout <oci-layout-dir> --symlinks <policy>\n"), e.message);
       assert.match(e.message, /The recorded rows disagree on --symlinks: linux\/arm64 used resolve; linux\/riscv64 used preserve$/);
       return true;
     },
@@ -1017,7 +1168,7 @@ test("an import replaces every row its platform overlaps, so a variant mismatch 
   ] } });
   const r = record(text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("e"), symlinks: "preserve", platform: ARM });
   assert.equal(r.previous, RFS("b"));
-  const rows = plain(parseToml(r.text).inputs.dolt.oci.rootfs);
+  const rows = plain(built(r.text, "dolt").rootfs);
   assert.deepEqual(rows, [
     { platform: AMD, digest: RFS("c"), image: IMG("a") },
     { platform: "linux/arm/v7", digest: RFS("d"), image: IMG("a") },
@@ -1028,28 +1179,29 @@ test("an import replaces every row its platform overlaps, so a variant mismatch 
   assert.equal(plan.artifact.digest, RFS("e"));
   // Non-overlapping variants of one architecture stay separate rows.
   const v6 = record(r.text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("f"), symlinks: "preserve", platform: "linux/arm/v6" });
-  assert.deepEqual(plain(parseToml(v6.text).inputs.dolt.oci.rootfs).map((x) => x.platform), [AMD, "linux/arm/v6", "linux/arm/v7", ARM]);
+  assert.deepEqual(plain(built(v6.text, "dolt").rootfs).map((x) => x.platform), [AMD, "linux/arm/v6", "linux/arm/v7", ARM]);
   // Re-recording the identical row is still a no-op.
   assert.equal(record(r.text, { bundle: "dolt", image: IMG("a"), rootfs: RFS("e"), symlinks: "preserve", platform: ARM }).changed, false);
 });
 
 test("rows mixed with flat keys are refused by name at import and at plan, never collapsed", async () => {
   const mixed = stringifyToml({ inputs: { dolt: { oci: {
-    identifier: "x/dolt", digest: IMG("a"), rootfsImage: IMG("a"),
+    identifier: INPUT_ID, digest: IMG("a"), rootfsImage: IMG("a"),
     rootfs: [{ platform: AMD, digest: RFS("c"), image: IMG("a") }],
   } } } });
   const pattern = /bundle "dolt" records BOTH \[\[inputs\.dolt\.oci\.rootfs\]\] rows and the old flat key\(s\) rootfsImage in \[inputs\.dolt\.oci\]\. A lock holds one shape; the rows are the current one\. Remove rootfsImage from \[inputs\.dolt\.oci\] by hand/;
   assert.throws(
-    () => record(mixed, { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }),
+    () => record(mixed, { cluster: INPUT_CLUSTER, bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }),
     pattern,
   );
   await assert.rejects(
-    planFromToml(DEMO_TOML, parseToml(mixed), { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => assert.fail("not asked"), platformAdmits: ADMITS }),
+    planFromToml(INPUT_TOML, parseToml(mixed), { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => assert.fail("not consulted"), guestPlatform: () => assert.fail("not asked"), platformAdmits: ADMITS }),
     pattern,
   );
   // Through the real import command: refused, and the lock is untouched.
   const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
   try {
+    writeFileSync(join(dir, "cluster.toml"), INPUT_TOML);
     writeFileSync(join(dir, "cluster.lock.toml"), mixed);
     const { out, deps } = capture();
     assert.equal(await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], { ...deps, importOci: () => imported("b") }), 1);
@@ -1142,4 +1294,111 @@ test("cluster up refuses a microvm → kubernetes edge by name, exit 1, and star
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// ── which lock row pins the image a bundle runs (ADR-0083, amended 2026-12-09) ──
+
+const pinOf = (pin) => ({ kind: pin.kind, image: pin.image, table: pin.table, rows: pin.rows, digest: pin.oci?.digest ?? null });
+const withDolt = (ref) => DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', `image = "${ref}"\n`);
+
+test("lockedPin: an operator's image that names a registry is pinned by its [[images]] row", async () => {
+  const REF = "ghcr.io/example/dolt:1.86.1";
+  const cluster = await parseTomlToCluster(withDolt(REF));
+  assert.equal(cluster.bundles.find((b) => b.name === "dolt").kind.external.image, REF, "fixture edit applied");
+  const pin = lockedPin({ images: [{ ref: REF, digest: IMG("a") }] }, "dolt", cluster);
+  assert.deepEqual(pinOf(pin), {
+    kind: "images", image: "ghcr.io/example/dolt", table: `[[images]] (ref "${REF}")`, rows: `[[images.rootfs]] (ref "${REF}")`, digest: IMG("a"),
+  });
+  assert.equal(pullable(pin), true);
+  const none = lockedPin({}, "dolt", cluster);
+  assert.equal(none.oci, null);
+  assert.equal(none.why, `bundle "dolt" runs image ${REF}, which cluster.lock.toml does not pin (no [[images]] row for it). Run \`cloister cluster resolve\` (ADR-0083 §2)`);
+  // Before the amendment a lock could hold the image at [inputs.<bundle>.oci]; the refusal says where it moves.
+  const old = lockedPin({ inputs: { dolt: { oci: { identifier: "ghcr.io/example/dolt", digest: IMG("a") } } } }, "dolt", cluster);
+  assert.equal(old.oci, null);
+  assert.equal(old.why, `bundle "dolt" runs image ${REF}, which cluster.lock.toml does not pin (no [[images]] row for it). ` +
+    "cluster.lock.toml holds it at [inputs.dolt.oci], where the microVM placement read a bundle's image before ADR-0083's " +
+    `2026-12-09 amendment: move that row's digest and rootfs rows to an [[images]] row with ref = "${REF}", then run ` +
+    "`cloister cluster resolve`, which keeps the rootfs rows while the digest holds (ADR-0083 §2)");
+});
+
+test("lockedPin: a local build is pinned by its [[localBuilds]] row, and is never pulled", () => {
+  const pin = lockedPin(parseToml(lockText({ dolt: { digest: IMG("a") } })), "dolt", DEMO_CLUSTER);
+  assert.deepEqual(pinOf(pin), {
+    kind: "localBuilds", image: "dolt-grpc-demo/dolt",
+    table: '[[localBuilds]] (ref "dolt-grpc-demo/dolt")', rows: '[[localBuilds.rootfs]] (ref "dolt-grpc-demo/dolt")', digest: IMG("a"),
+  });
+  assert.equal(pullable(pin), false);
+  // Before the amendment the demo's lock held each build at [inputs.<bundle>.oci]; the refusal says where it moves.
+  const old = lockedPin({ inputs: { dolt: { oci: { identifier: "dolt-grpc-demo/dolt", digest: IMG("a") } } } }, "dolt", DEMO_CLUSTER);
+  assert.equal(old.oci, null);
+  assert.match(old.why, /records no build of it\. Record the build to run as a \[\[localBuilds\]\] row with ref = "dolt-grpc-demo\/dolt" and digest = its OCI layout's manifest digest\. cluster\.lock\.toml holds it at \[inputs\.dolt\.oci\], where the microVM placement read a bundle's image before ADR-0083's 2026-12-09 amendment; move that row's digest and rootfs rows to the \[\[localBuilds\]\] row$/);
+});
+
+test("lockedPin: the digest a declaration writes is what runs, and a row recording another is refused", async () => {
+  const pulled = `ghcr.io/example/dolt@${IMG("a")}`;
+  const refused = lockedPin({ images: [{ ref: pulled, digest: IMG("b") }] }, "dolt", await parseTomlToCluster(withDolt(pulled)));
+  assert.equal(refused.oci, null);
+  assert.equal(refused.why, `bundle "dolt" runs image ${pulled}, which writes digest ${IMG("a")}, but cluster.lock.toml records "${IMG("b")}" for it ([[images]] (ref "${pulled}")). The digest the declaration writes is what runs: run \`cloister cluster resolve\``);
+  // A name with no registry written by digest is not a local build: the digest
+  // says which bytes it is, and they are pulled where Docker reads the name (§4).
+  const hub = `dolthub/dolt-sql-server:1.86.1@${IMG("a")}`;
+  const hubCluster = await parseTomlToCluster(withDolt(hub));
+  const pin = lockedPin({ images: [{ ref: hub, digest: IMG("a") }] }, "dolt", hubCluster);
+  assert.deepEqual(pinOf(pin), {
+    kind: "images", image: "dolthub/dolt-sql-server", table: `[[images]] (ref "${hub}")`, rows: `[[images.rootfs]] (ref "${hub}")`, digest: IMG("a"),
+  });
+  assert.equal(pullable(pin), true);
+  assert.match(lockedPin({ images: [{ ref: hub, digest: IMG("b") }] }, "dolt", hubCluster).why,
+    /records "sha256:b+" for it \(\[\[images\]\] \(ref "dolthub\/dolt-sql-server:1\.86\.1@sha256:a+"\)\)\. The digest the declaration writes is what runs: run `cloister cluster resolve`$/);
+  // No [[localBuilds]] row stands in for it.
+  assert.equal(lockedPin({ localBuilds: [{ ref: hub, digest: IMG("a") }] }, "dolt", hubCluster).why,
+    `bundle "dolt" runs image ${hub}, which cluster.lock.toml does not pin (no [[images]] row for it). Run \`cloister cluster resolve\` (ADR-0083 §2)`);
+});
+
+test("lockedPin: with no operator image a producer's row decides, before the inputs that run in the bundle", async () => {
+  const cluster = await parseTomlToCluster(PRODUCER_TOML + '\n[inputs.dolt]\nref = "file:///dolt/server.json"\n');
+  const lock = producerLock();
+  lock.inputs.dolt = { oci: { identifier: INPUT_ID, digest: IMG("c") } };
+  assert.deepEqual(pinOf(lockedPin(lock, "dolt", cluster)), {
+    kind: "ociBundles", image: "ghcr.io/example/dolt",
+    table: '[[inputs.producer.ociBundles]] (bundle "dolt")', rows: '[[inputs.producer.ociBundles.rootfs]] (bundle "dolt")', digest: IMG("a"),
+  });
+  // An operator's image decides before both.
+  const operator = await parseTomlToCluster(DEMO_TOML + '\n[inputs.dolt]\nref = "file:///dolt/server.json"\n');
+  const all = { ...lock, localBuilds: [{ ref: declared("dolt"), digest: IMG("e") }] };
+  assert.deepEqual(pinOf(lockedPin(all, "dolt", operator)), {
+    kind: "localBuilds", image: "dolt-grpc-demo/dolt",
+    table: '[[localBuilds]] (ref "dolt-grpc-demo/dolt")', rows: '[[localBuilds.rootfs]] (ref "dolt-grpc-demo/dolt")', digest: IMG("e"),
+  });
+});
+
+test("lockedPin: the inputs that run in a bundle name one image, recorded on the first of them by name, or none", async () => {
+  const hosted = (name) => `\n[inputs.${name}]\nref = "file:///${name}/server.json"\n\n[inputs.${name}.tenancy]\nhost = "dolt"\n`;
+  const cluster = await parseTomlToCluster(INPUT_TOML + hosted("alpha"));
+  const same = { inputs: { dolt: { oci: { identifier: INPUT_ID, digest: IMG("a") } }, alpha: { oci: { identifier: INPUT_ID, digest: IMG("a") } } } };
+  assert.deepEqual(pinOf(lockedPin(same, "dolt", cluster)), {
+    kind: "oci", image: INPUT_ID, table: "[inputs.alpha.oci]", rows: "[[inputs.alpha.oci.rootfs]]", digest: IMG("a"),
+  });
+  const two = { inputs: { dolt: { oci: { identifier: INPUT_ID, digest: IMG("a") } }, alpha: { oci: { identifier: "ghcr.io/example/alpha", digest: IMG("b") } } } };
+  const refused = lockedPin(two, "dolt", cluster);
+  assert.equal(refused.oci, null);
+  assert.match(refused.why, /^bundle "dolt" has no image to run: it declares no \[bundles\.external\] image, and the inputs that run in it name 2 images \(.+\), and a bundle runs one: declare its image \(ADR-0038, ADR-0089 §5\)$/);
+  const bare = await parseTomlToCluster(DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', ""));
+  assert.equal(lockedPin({}, "dolt", bare).why,
+    'bundle "dolt" has no image to run: it declares no [bundles.external] image, and no input that runs in it has an image pinned in cluster.lock.toml. Declare its image, or run `cloister cluster resolve` (ADR-0083 §1)');
+});
+
+test("lockedPin is given the cluster: which image a bundle runs is the declaration's to say", () => {
+  assert.throws(() => lockedPin({}, "dolt"), /internal: lockedPin reads the image a bundle runs from its cluster, and none was given/);
+});
+
+test("pullable: every pin but a local build's is pulled, by its digest", () => {
+  assert.equal(pullable({ kind: "images", oci: { ref: "ghcr.io/example/dolt:1", digest: IMG("a") } }), true);
+  assert.equal(pullable({ kind: "images", oci: { ref: `example/dolt@${IMG("a")}`, digest: IMG("a") } }), true);
+  assert.equal(pullable({ kind: "localBuilds", oci: { ref: "dolt-grpc-demo/dolt", digest: IMG("a") } }), false);
+  assert.equal(pullable({ kind: "oci", oci: { identifier: INPUT_ID } }), true);
+  // Docker Hub's, as Docker and LLO's importer read the name; the digest fixes the bytes (ADR-0083 §4).
+  assert.equal(pullable({ kind: "ociBundles", oci: { identifier: "example/dolt" } }), true);
+  assert.equal(pullable({ kind: null, oci: null }), false);
 });

@@ -3,22 +3,20 @@ schema = "cloister/lockfile/v1"
 cluster = "dolt-grpc-demo-published"
 version = "0.0.1"
 
-[inputs.orders.oci]
-identifier = "dolt-grpc-demo/orders"
-version = "local"
-digest = "sha256:6f0a750d0aa418040f0b73b93a6129a67e676aae47de1a73bb3188a6efc1e699"
-
-[[inputs.orders.oci.rootfs]]
-platform = "linux/arm64"
-digest = "blake3-256:ff86a9c179d02dedf2c864646967ee277dbc61c7f6e81434401cf2afd950ed1d"
-image = "sha256:6f0a750d0aa418040f0b73b93a6129a67e676aae47de1a73bb3188a6efc1e699"
-
-[inputs.dolt.oci]
-identifier = "dolthub/dolt-sql-server"
-version = "published"
+[[images]]
+ref = "docker.io/dolthub/dolt-sql-server:1.86.1"
 digest = "sha256:d492a79d22bc4bca51aa054293af95734a93ae005c22c80751148814379c8242"
 
-[[inputs.dolt.oci.rootfs]]
+[[images.rootfs]]
 platform = "linux/arm64"
 digest = "blake3-256:d83333de379ad072fd16744456baa136aeeecea06ac224413310fc1eae31ad07"
 image = "sha256:d492a79d22bc4bca51aa054293af95734a93ae005c22c80751148814379c8242"
+
+[[localBuilds]]
+ref = "dolt-grpc-demo/orders"
+digest = "sha256:6f0a750d0aa418040f0b73b93a6129a67e676aae47de1a73bb3188a6efc1e699"
+
+[[localBuilds.rootfs]]
+platform = "linux/arm64"
+digest = "blake3-256:ff86a9c179d02dedf2c864646967ee277dbc61c7f6e81434401cf2afd950ed1d"
+image = "sha256:6f0a750d0aa418040f0b73b93a6129a67e676aae47de1a73bb3188a6efc1e699"

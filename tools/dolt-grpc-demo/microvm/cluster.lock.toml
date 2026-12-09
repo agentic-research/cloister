@@ -3,22 +3,20 @@ schema = "cloister/lockfile/v1"
 cluster = "dolt-grpc-demo-microvm"
 version = "0.0.1"
 
-[inputs.dolt.oci]
-identifier = "dolt-grpc-demo/dolt"
-version = "local"
+[[localBuilds]]
+ref = "dolt-grpc-demo/dolt"
 digest = "sha256:5be0f3a6f16847786a7c5df5d8949406cfcd66c238d8be9a707b0338ad283c51"
 
-[[inputs.dolt.oci.rootfs]]
+[[localBuilds.rootfs]]
 platform = "linux/arm64"
 digest = "blake3-256:4bf1382e8dda0e0bbbceea80f84d79670f4c81e91db95c9d697ed65fd340723e"
 image = "sha256:5be0f3a6f16847786a7c5df5d8949406cfcd66c238d8be9a707b0338ad283c51"
 
-[inputs.orders.oci]
-identifier = "dolt-grpc-demo/orders"
-version = "local"
+[[localBuilds]]
+ref = "dolt-grpc-demo/orders"
 digest = "sha256:6f0a750d0aa418040f0b73b93a6129a67e676aae47de1a73bb3188a6efc1e699"
 
-[[inputs.orders.oci.rootfs]]
+[[localBuilds.rootfs]]
 platform = "linux/arm64"
 digest = "blake3-256:ff86a9c179d02dedf2c864646967ee277dbc61c7f6e81434401cf2afd950ed1d"
 image = "sha256:6f0a750d0aa418040f0b73b93a6129a67e676aae47de1a73bb3188a6efc1e699"

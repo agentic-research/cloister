@@ -65,6 +65,10 @@ and Kubernetes. The microVM placement already runs from the lock. In order:
 A pinned image is written `name:tag@sha256:…`. Docker and Kubernetes run the
 digest, and the tag stays readable.
 
+> **Amended 2026-12-09.** The microVM placement ran from the lock, but it did
+> not run this image: it read an input named after the bundle. It now reads
+> the same decision. See the amendment at the end.
+
 ### 2. `cluster resolve` pins operator images too
 
 `cluster resolve` already pins inputs. It now also pins every operator image
@@ -212,3 +216,144 @@ between a development loop that updates the lock and a build that must not.
   tag.
 - **Keep the record in a state file.** It would disagree with the containers
   the moment someone ran compose by hand. Labels are on the thing that runs.
+
+## Amendment 2026-12-09 — the microVM placement runs the image every placement runs
+
+§1 said one resolution serves compose and Kubernetes, and that the microVM
+placement already ran from the lock. It did run from the lock, but it did not
+run the same image.
+
+### What was there
+
+| Placement | Which image | Read by |
+|---|---|---|
+| compose | The operator's `[bundles.external] image`, else the image a multi-image producer names for the bundle, else the one image the inputs that run in it name | `resolveBundleImage` |
+| Kubernetes | The image in the manifest a bundle names. `cluster lower` writes it from the operator's image, and `cluster k8s --locked` holds it to that image's pin | `pinnedImage` |
+| microVM | The image pinned at `[inputs.<bundle>.oci]`: an input named after the bundle, whatever the bundle declares | `lockedPin` |
+
+Three things followed:
+
+- A bundle that declared an image and also had an input of its own name could
+  run one image under compose and another as a microVM.
+- A bundle whose image came from an input with another name (`tenancy.host`,
+  [ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §5) had no
+  microVM pin at all.
+- The microVM demo's lock wrote each local build at `[inputs.<bundle>.oci]`
+  by hand, with no input declared, because that was where the placement
+  looked.
+
+Nothing in the lock said that the demo's rows were local builds, so
+`runtime import --bundle` without `--layout` asked Docker Hub for them. LLO's
+importer reads a name with no registry as Docker Hub's, as Docker does, and
+verifies every byte it fetches against the pinned digest
+(`ley-line-open:rs/ll-open/runtime/src/artifacts/registry.rs`). No other image
+could run, but the pull failed where it should have said to import the build
+from its layout.
+
+### Decision
+
+1. **One decision.** `bundleImageSource` (`cli/lib/oci-artifact.mjs`)
+   returns the image a bundle runs and what decided it, in this order:
+   - the operator's image;
+   - else the image a producer names for the bundle;
+   - else the one image the inputs that run in the bundle name. They name one
+     image, so any of them pins the same bytes. The first of them by name is
+     the one whose row records what a placement derives from it.
+
+   Compose runs its reference, as before (`resolveBundleImage`). Kubernetes
+   runs the operator's image, the first of the three, and lowers no bundle
+   without one (Still open, below). The microVM placement reads the pin, and
+   the rootfs rows, on the lock row that decided the image (`lockedPin`,
+   `cli/lib/runtime/rootfs-lock.mjs`):
+
+   | Decided by | Lock row | Pulled from a registry |
+   |---|---|---|
+   | An operator's image that names a registry, or one written by digest | `[[images]]`, keyed by the reference declared | Yes |
+   | An operator's image with neither: a local build | `[[localBuilds]]`, keyed by the reference declared | Never |
+   | A producer's image for the bundle | `[[inputs.<input>.ociBundles]]` | Yes |
+   | The image the inputs that run in the bundle name | `[inputs.<input>.oci]` | Yes |
+
+   An image is pulled by the row's digest (decision 6).
+
+2. **The rootfs rows belong to the image.** They are recorded on the row that
+   pins it, so two bundles that run one image run one rootfs.
+3. **`[[localBuilds]]` records a local build for the microVM placement
+   only.** A local build is what §2 and §4 call a bare name: a reference with
+   no registry and no digest written. The rootfs is imported from the build's
+   OCI layout, so the lock says which build. The operator records the digest
+   of the build to run, the layout's manifest digest, and a missing row is
+   refused with the line to write. Compose and Kubernetes never read the
+   table: §4 resolves a local build when it runs, and §3's renders do not
+   change.
+
+   The Alternatives below reject recording local digests in the committed
+   lock, because a build's digest is a fact about one machine. That still
+   holds. Whether a lock that records one is committed is the operator's
+   call. The dolt-grpc-demo commits its locks because its builds reproduce,
+   which `task demo:images:check` holds by building from a clean export.
+4. **`cluster resolve` records every operator image written by digest.** It
+   is recorded in `[[images]]` at the digest written, whether or not the
+   reference names a registry, and no registry is asked. As accepted, §2
+   pinned only an image written by tag. The row is where the image's rootfs is
+   recorded. A row that records a digest other than the one the reference
+   writes is refused, because the declaration's digest is what runs.
+5. **Every command that rewrites the lock keeps the declared images' rows.**
+   `writeLockfile` takes the `cluster.toml` the lock is for. For each image
+   it still declares, it keeps one `[[images]]` or `[[localBuilds]]` row:
+   - the row the writer derived, carrying the previous row's rootfs rows
+     while the digest holds (`carryDerived`);
+   - else the previous row as it was.
+
+   A row for an image no bundle declares is dropped. Before this, `cloister
+   add`, which resolves inputs only, rewrote the lock without `[[images]]`.
+   No writer can re-derive a local build.
+6. **The microVM placement pulls what compose pulls (§4).** `runtime import
+   --bundle` without `--layout` pulls a pin by its digest, as
+   `[registry/]repository@digest`. A name with no registry is Docker Hub's, as
+   Docker reads it. LLO's importer reads it the same way and verifies every
+   byte against the digest, so no other image can take its place. A local
+   build is never pulled: the command refuses it and says to import it from
+   its layout. A tag is still resolved only against a registry the reference
+   names (§2). So the published demo names its Dolt image
+   `docker.io/dolthub/dolt-sql-server:1.86.1`, which `cluster resolve` pins,
+   and LLO's importer asks `registry-1.docker.io` for it.
+7. **The launch plan names the image.** `artifact.image` is the image's name,
+   its registry and repository with no tag or digest (`imageName`). It is an
+   input's or producer's identifier, or the operator's reference without its
+   tag. The host runtime refuses a plan without one, and so does
+   `runtime plan`.
+
+### Migration
+
+A lock that pins a bundle's image only at `[inputs.<bundle>.oci]` is
+refused, and the refusal says where the row moves: its digest and rootfs rows
+go to the `[[localBuilds]]` or `[[images]]` row whose `ref` is the image the
+bundle declares. Both dolt-grpc-demo locks are moved, and the rootfs digests
+they record are unchanged.
+
+### What holds it
+
+- `cli/test/cluster/cluster-up.test.mjs` covers:
+  - `lockedPin` for each kind of row, and each refusal;
+  - the order of the decision;
+  - `pullable` and `registryReference`;
+  - a lock rewrite that keeps the declared rows;
+  - `runtime import`, `runtime plan` and `cluster up` against the demo's own
+    `cluster.toml`.
+- `cli/test/cluster/image-pins.test.mjs` holds `cluster resolve` to recording
+  each image written by digest, with a registry or without one, and asking no
+  registry for it.
+- `cli/test/cluster/demo-locks.test.mjs` holds each committed demo lock to its
+  `cluster.toml`. Every microVM bundle's image is pinned on the row of the
+  reference it declares, and `runtime plan` runs that row's rootfs.
+
+### Still open
+
+- `runtime import --layout` could record the local build itself, from the
+  layout's manifest digest. Today the operator writes the row, or a tool such
+  as the demo's `pin-layouts.mjs` does.
+- The Kubernetes placement does not read this decision yet. `cluster lower`
+  writes a workload's image from the operator's image, and refuses a bundle
+  that declares none, so a bundle whose image comes from a producer or an
+  input is not lowered. `cluster k8s --locked` holds a manifest to the
+  operator image's pin only.

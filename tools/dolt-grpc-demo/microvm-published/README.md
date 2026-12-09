@@ -4,8 +4,11 @@ The same two services as [`../microvm`](../microvm/README.md). Here `dolt` is
 **`dolthub/dolt-sql-server` 1.86.1 as published**: pinned by its multi-arch
 index digest (the one [`../k8s/dolt.yaml`](../k8s/dolt.yaml) uses) and pulled
 from Docker Hub by `cloister runtime import --bundle dolt` with no `--layout`
-(`cloister-727354`). `orders` is built reproducibly with `../microvm`'s melange
-+ apko build (`cloister-2af014`).
+(`cloister-727354`). `cluster.toml` names it with its registry,
+`docker.io/dolthub/dolt-sql-server:1.86.1`, so `cloister cluster resolve` pins
+the tag: a name with neither a registry nor a digest is a local build, which
+cloister never looks up in a registry (ADR-0083 §2). `orders` is built
+reproducibly with `../microvm`'s melange + apko build (`cloister-2af014`).
 
 ## From a clean checkout
 
@@ -16,15 +19,15 @@ tools/dolt-grpc-demo/microvm-published/build.sh
 node bin/cloister.mjs cluster up --env local --dir tools/dolt-grpc-demo/microvm-published
 ```
 
-`build.sh` builds orders' layout, pins orders' layout digest and Dolt's
-published digest into [`cluster.lock.toml`](cluster.lock.toml), then imports
-both. The lock is committed: both pins are the same on every checkout (see
-`../microvm`'s reproducibility limit for the orders image). Dolt's import is a
-registry pull:
+`build.sh` builds orders' layout, pins orders' layout digest (a
+`[[localBuilds]]` row) and Dolt's published digest (an `[[images]]` row) into
+[`cluster.lock.toml`](cluster.lock.toml), then imports both. The lock is
+committed: both pins are the same on every checkout (see `../microvm`'s
+reproducibility limit for the orders image). Dolt's import is a registry pull:
 
 ```
 cloister runtime import --bundle dolt --dir …
-→ dolthub/dolt-sql-server@sha256:d492a79d… → blake3-256:d83333de…
+→ docker.io/dolthub/dolt-sql-server@sha256:d492a79d… → blake3-256:d83333de…
 ```
 
 The lock records it as the row for the platform LLO reported from the image's
@@ -32,7 +35,7 @@ config (`cloister-1c4ef5`). On an amd64 host the same import adds a
 `linux/amd64` row beside it:
 
 ```toml
-[[inputs.dolt.oci.rootfs]]
+[[images.rootfs]]
 platform = "linux/arm64"
 digest = "blake3-256:d83333de379ad072fd16744456baa136aeeecea06ac224413310fc1eae31ad07"
 image = "sha256:d492a79d22bc4bca51aa054293af95734a93ae005c22c80751148814379c8242"

@@ -60,7 +60,9 @@ node bin/cloister.mjs cluster up --env local --dir tools/dolt-grpc-demo/microvm
      marker) and deletes only what it creates; it refuses any other
      non-empty directory.
 2. **Pins each layout's digest** (from its own `index.json`) into
-   [`cluster.lock.toml`](cluster.lock.toml) as `[inputs.<bundle>.oci]`. The
+   [`cluster.lock.toml`](cluster.lock.toml) as the `[[localBuilds]]` row for
+   the image the bundle declares: a bare name such as `dolt-grpc-demo/dolt`
+   is a local build, which no registry is asked for (ADR-0083 §2). The
    lock is committed: a clean build pins the same digests, so `build.sh`
    leaves it unchanged. If a pin does change, `pin-layouts` prints a
    `WARNING` naming the old and new digest, and `git diff` shows it.
@@ -69,7 +71,7 @@ node bin/cloister.mjs cluster up --env local --dir tools/dolt-grpc-demo/microvm
    (LLO v0.30.0, ley-line-open-4f08ea) keeps them as links, which is the
    importer's default. The
    import records the `blake3-256:` rootfs as a
-   `[[inputs.<bundle>.oci.rootfs]]` row for this host's platform
+   `[[localBuilds.rootfs]]` row for this host's platform
    (`platform = "linux/arm64"` on Apple silicon). Re-running it is
    idempotent: an unchanged image prints `already recorded`.
 

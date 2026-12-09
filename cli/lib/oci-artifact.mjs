@@ -45,6 +45,29 @@ export function parseImageRef(ref) {
 }
 
 /**
+ * The repository a reference names, with its registry and without its tag or
+ * digest: `ghcr.io/acme/db:1@sha256:…` → `ghcr.io/acme/db`. An input's
+ * locked `identifier` is this name too.
+ */
+export function imageName(ref) {
+  const { registry, repository } = parseImageRef(ref);
+  return registry === null ? repository : `${registry}/${repository}`;
+}
+
+/**
+ * True for a local build: a bare name, a reference that names no registry and
+ * writes no digest (ADR-0083 §2, §4). No registry is asked for it, so the
+ * machine that built it is the only one that can say which bytes it is. A
+ * reference written by digest is not one, whatever it names: its digest says
+ * which bytes it is, and they are fetched where Docker reads the name.
+ */
+export function isLocalBuild(ref) {
+  if (typeof ref !== "string" || ref.trim() === "") return false;
+  const { registry, digest } = parseImageRef(ref);
+  return registry === null && digest === null;
+}
+
+/**
  * Where a registry's API answers for a repository. Docker Hub's API is at
  * registry-1.docker.io, not docker.io, and its one-component names live under
  * `library/`. Docker applies both rules, so a reference that names docker.io
@@ -116,10 +139,35 @@ export function linkedImages(inputNames, ociByInput) {
 }
 
 export function resolveBundleImage(operatorImage, colocatedInputs, ociByInput, bundleName = "", ociByBundle = new Map(), images = new Map()) {
+  return bundleImageSource(operatorImage, colocatedInputs, ociByInput, bundleName, ociByBundle, images)?.ref ?? null;
+}
+
+/**
+ * The image a bundle runs, and what decides it: one decision for every
+ * placement (ADR-0083 §1, amended 2026-12-09). Compose and Kubernetes run
+ * `ref`. The microVM placement runs the rootfs recorded on the lock row that
+ * `by` names (`lockedPin`, runtime/rootfs-lock.mjs). In order:
+ *
+ *   1. `by: "operator"`: the operator's image, `declared` as written, run by
+ *      the lock's digest when the lock pins it;
+ *   2. `by: "producer"`: else the image a multi-image producer names for
+ *      this bundle;
+ *   3. `by: "input"`: else the one image the inputs that run in the bundle
+ *      name. `input` is the first of them by name: they name one image, so
+ *      any of them pins the same bytes, and the rule says whose row records
+ *      what a placement derives from it. Two images derive neither.
+ *
+ * Null when nothing names an image.
+ *
+ * @param {string} operatorImage the bundle's `[bundles.external] image`, or ""
+ * @param {string[]} colocatedInputs the inputs whose host is the bundle
+ * @returns {{ref: string, by: "operator", declared: string} |
+ *           {ref: string, by: "producer"} |
+ *           {ref: string, by: "input", input: string} | null}
+ */
+export function bundleImageSource(operatorImage, colocatedInputs, ociByInput, bundleName = "", ociByBundle = new Map(), images = new Map()) {
   const override = typeof operatorImage === "string" ? operatorImage.trim() : "";
-  // The operator's image wins, run by the lock's digest when the lock pins it
-  // (ADR-0083 §1).
-  if (override) return pinnedImage(override, images) ?? override;
+  if (override) return { ref: pinnedImage(override, images) ?? override, by: "operator", declared: override };
   // A multi-image producer names WHICH bundle runs WHICH image, and that
   // mapping is not derivable from the addresses: notme's `notme-identity`
   // bundle runs image `.../notme`. Basename matching would bind it to nothing
@@ -128,10 +176,12 @@ export function resolveBundleImage(operatorImage, colocatedInputs, ociByInput, b
   // first artifact (cloister-370eac).
   if (bundleName) {
     const byBundle = ociImageRef(ociByBundle.get(bundleName));
-    if (byBundle) return byBundle;
+    if (byBundle) return { ref: byBundle, by: "producer" };
   }
   const linked = linkedImages(colocatedInputs, ociByInput);
-  return linked.size === 1 ? [...linked.keys()][0] : null;
+  if (linked.size !== 1) return null;
+  const [[ref, names]] = linked;
+  return { ref, by: "input", input: [...names].sort()[0] };
 }
 
 /**

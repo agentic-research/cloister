@@ -54,16 +54,13 @@ test("compose gives a declared workspace at /work, read-only for read", async ()
 });
 
 test("a microvm plan carries the declared workspace for the host runtime, and only when declared", async () => {
+  // The bundle runs `tool:1`, a local build: its pin is its [[localBuilds]] row.
   const lock = {
-    inputs: {
-      tool: {
-        oci: {
-          identifier: "ghcr.io/example/tool",
-          digest: `sha256:${"8".repeat(64)}`,
-          rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"9".repeat(64)}`, image: `sha256:${"8".repeat(64)}` }],
-        },
-      },
-    },
+    localBuilds: [{
+      ref: "tool:1",
+      digest: `sha256:${"8".repeat(64)}`,
+      rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"9".repeat(64)}`, image: `sha256:${"8".repeat(64)}` }],
+    }],
   };
   const options = {
     bundle: "tool", workspace: "/w", controlSocket: "/tmp/tool.sock",
