@@ -21,7 +21,8 @@
 //   - plans: emitted in memory by `buildLaunchPlan`, the code path behind
 //     `runtime plan`, then handed to the host runtime as a 0600 file.
 //   - host TCP: a port declared `expose = "edge"` is published on
-//     127.0.0.1:<port> and relayed to the bundle's bind socket
+//     127.0.0.1:<port>, or at the hostPort its placement row names, and
+//     relayed to the bundle's bind socket
 //     (edge-relay.mjs). Every edge port is reserved before anything starts (a
 //     busy one is refused by name), relays once its bundle is bound, and is
 //     closed before the runs are stopped. `cluster` stays socket-only.
@@ -277,7 +278,7 @@ export async function clusterUp({ root, env, deps = {} }) {
     // Host TCP for expose = "edge": reserved first, before any plan is built or
     // the host runtime is called, so a busy port is refused by name with
     // nothing to tear down.
-    edgeListeners = await (deps.openEdge ?? openEdgeListeners)(edgePorts(cluster, order, channelDir), { errLog });
+    edgeListeners = await (deps.openEdge ?? openEdgeListeners)(edgePorts(cluster, order, channelDir, env), { errLog });
     const plans = order.map((name) => {
       const opts = parsePlanArgs([name, "--workspace", absRoot, "--env", env, "--channel-dir", channelDir]);
       return buildLaunchPlan(cluster, lock, { ...opts, dir: shownDir, rootfsInCas, guestPlatform, platformAdmits, readManifest, nodePortReader: deps.nodePortReader });

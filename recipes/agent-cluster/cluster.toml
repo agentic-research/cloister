@@ -29,6 +29,10 @@ name = "NOTME"
 connection = "companion"
 name = "COMPANION"
 
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "edge"

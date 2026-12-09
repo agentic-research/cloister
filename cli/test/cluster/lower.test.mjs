@@ -398,11 +398,11 @@ test("on Kubernetes a dialled port becomes the Service port, and the bundle's po
 
 const portRefusals = [
   ["a dialled port on a constructed placement", (t) => t.replace('kind = "kubernetes"\nmanifest = "payments.yaml"', 'kind = "compose"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 80'),
-    /bundle "payments" placement env "local": kind "compose" takes no ports rows/],
+    /bundle "payments" placement env "local": kind "compose" is constructed by cloister, and nothing sits in front of the workload: a peer dials the number it listens on, and the port is reached as the bundle's port says\. Its ports row sets only hostPort \(port and expose are for forwarded kinds: kubernetes, knative, cloudRun\)/],
   ["a dialled port for a port the bundle does not have", (t) => t.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "grpc"\nport = 80'),
     /ports row names "grpc", which is not a port of bundle "payments" \(it declares: http\)/],
   ["a dialled port that is not a port number", (t) => t.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 0'),
-    /ports row for "http" sets neither port nor expose, so it says nothing/],
+    /ports row for "http" sets none of port, expose and hostPort, so it says nothing/],
   ["the same port dialled twice", (t) => t.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 80\n\n[[bundles.placements.ports]]\nname = "http"\nport = 81'),
     /ports row for "http" appears more than once/],
 ];
@@ -432,7 +432,7 @@ test("a draft placed on Knative sets each port's dialled number, and keeps a job
   const draft = draftCluster(importFacts(JSON.parse(readFileSync(PLAN, "utf8"))), { env: "prod", local: "local", localKind: "knative" });
   const cluster = await parseTomlToCluster(draft.toml);
   const local = (name) => cluster.bundles.find((b) => b.name === name).placements.find((p) => p.env === "local");
-  assert.deepEqual([local("reconciler").kind, local("reconciler").ports], ["knative", [{ name: "h2c", port: 80, expose: "" }]]);
+  assert.deepEqual([local("reconciler").kind, local("reconciler").ports], ["knative", [{ name: "h2c", port: 80, expose: "", hostPort: 0 }]]);
   assert.deepEqual([local("sweep").kind, local("sweep").ports], ["kubernetes", []]);
   assert.ok(draft.notes.some((n) => n === '"sweep": runs to completion, so it is placed "kubernetes" for "local", not "knative"'));
   assert.throws(() => draftCluster(importFacts(JSON.parse(readFileSync(PLAN, "utf8"))), { env: "prod", local: "local", localKind: "nomad" }), /--local-kind "nomad" is not one of kubernetes, knative/);
@@ -804,7 +804,7 @@ test("a service that is public in the plan is drafted edge there and cluster on 
   const cluster = await parseTomlToCluster(draft.toml);
   const reconciler = cluster.bundles.find((b) => b.name === "reconciler");
   assert.equal(reconciler.ports[0].expose, "edge");
-  assert.deepEqual(reconciler.placements.find((p) => p.env === "local").ports, [{ name: "h2c", port: 0, expose: "cluster" }]);
+  assert.deepEqual(reconciler.placements.find((p) => p.env === "local").ports, [{ name: "h2c", port: 0, expose: "cluster", hostPort: 0 }]);
   assert.ok(draft.notes.some((n) => /"reconciler": its ingress is INGRESS_TRAFFIC_ALL.*For "local" it is drafted expose = "cluster": internal there$/.test(n)), draft.notes.join("\n"));
   // The whole flow, which an edge port on kubernetes would have stopped.
   await inDir(draft.toml, async (dir) => {

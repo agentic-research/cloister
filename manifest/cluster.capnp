@@ -324,13 +324,15 @@ struct PlacementSpec $Traits.doc("Where a bundle runs in one environment.") {
   # `cluster lower` and `cluster k8s` then refuse the row by name, and
   # `inspect` checks it against the plan (ADR-0070 §2 amendment 2026-11-19).
   manifest @2 :Text $Traits.doc("Path, relative to the cluster directory, to the rendered manifest, for 'kubernetes' and 'knative'. Omit it when a plan describes the placement. Not allowed for 'microvm' or 'compose'.");
-  # The number a peer DIALS a port on in this placement, when it is not the
-  # number the workload listens on (ADR-0074 §7). A bundle's port is what the
-  # process binds. Some placements put something in front of it: a Knative
-  # Service is dialled on 80 whatever its container listens on, and a
-  # Kubernetes Service may map any port to a targetPort. Forwarded kinds
-  # only. A port with no row here is dialled on its own number.
-  ports @3 :List(PlacementPort) $Traits.doc("Ports that are dialled on a different number in this placement than the workload listens on. Forwarded kinds only.");
+  # What is different about a port in this placement (ADR-0074 §7). A
+  # bundle's port is what the process binds. Some placements put something in
+  # front of it: a Knative Service is dialled on 80 whatever its container
+  # listens on, and a Kubernetes Service may map any port to a targetPort. A
+  # forwarded kind's row may say the number a peer dials and whether the port
+  # can be reached from outside. A compose or microvm row may say only the
+  # host port an edge port is published on (ADR-0069 §2, amendment
+  # 2026-12-09). A port with no row is as the bundle's port says.
+  ports @3 :List(PlacementPort) $Traits.doc("Ports that are different in this placement: dialled on another number or reached differently (forwarded kinds), or published on another host port (compose and microvm).");
   # What this bundle is CALLED in what describes this placement, when that is
   # not the bundle's own name (ADR-0074 §4). A service is often `orders` on a
   # developer's cluster and `orders-api-prod` in the cloud. A bundle and a
@@ -393,14 +395,23 @@ struct PlacementSecret $Traits.doc("What one secret the bundle reads is called i
   secretKey @2 :Text $Traits.doc("The key or version read in this environment. Empty means the one its env row reads.");
 }
 
-struct PlacementPort $Traits.doc("What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or both.") {
+struct PlacementPort $Traits.doc("What is different about one port in one placement: the number it is dialled on, whether it can be reached from outside, or the host port it is published on.") {
   name @0 :Text $Traits.doc("The name of one of the bundle's ports.");
-  port @1 :UInt16 $Traits.doc("The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number.");
+  port @1 :UInt16 $Traits.doc("The number a peer dials in this placement. The workload still listens on the bundle port's own number. 0 means the same number. Forwarded kinds only.");
   # Whether the port can be reached from outside in THIS placement, when that
   # differs from the bundle's port. A service that is public in production is
   # usually internal on a developer's cluster: the bundle's port says "edge",
   # and the local placement's row says "cluster". Empty means as the port says.
-  expose @2 :Text $Traits.doc("'cluster' or 'edge' for this placement only. Empty means as the bundle's port says.");
+  expose @2 :Text $Traits.doc("'cluster' or 'edge' for this placement only. Empty means as the bundle's port says. Forwarded kinds only.");
+  # The port on the host an edge port is published on, when it is not the
+  # port's own number (ADR-0069 §2, amendment 2026-12-09). Compose publishes
+  # 127.0.0.1:<hostPort> to the container's port, and `cluster up` relays it
+  # to a microVM's bind socket. The workload still listens on the bundle
+  # port's number, and a peer in the placement still dials it there: only the
+  # host's side moves. A forwarded kind publishes nothing on a host port, so
+  # it takes none. In one environment each host port publishes one bundle
+  # port. Append-only ordinal per ADR-0004.
+  hostPort @3 :UInt16 $Traits.doc("The host port an edge port is published on, at 127.0.0.1, in a compose or microvm placement. The workload still listens on the bundle port's own number. 0 means the same number.");
 }
 
 # ── PortSpec (ADR-0069 §1 / cloister-991e65) ─────────────────────────────
@@ -418,9 +429,10 @@ struct PortSpec $Traits.doc("One named inbound port: a TCP port, or a unix socke
   # §2 defines them). "none": no channel, not a connection target. "cluster":
   # reachable only through declared connections. "edge": that, plus from
   # outside — on microvm, `cluster up` publishes it on the host at
-  # 127.0.0.1:<port> (loopback only); compose does the same, and publishes
-  # no other port; `cluster k8s` refuses it, not lowered. A socket port is
-  # never "edge": publishing is of a TCP number.
+  # 127.0.0.1:<port> (loopback only), or at the `hostPort` its placement row
+  # names; compose does the same, and publishes no other port; `cluster k8s`
+  # refuses it, not lowered. A socket port is never "edge": publishing is of
+  # a TCP number.
   expose @3 :Text $Traits.doc("Who may reach the port. 'none': nobody, and it cannot be a connection target. 'cluster': only through declared connections. 'edge': also from outside. Empty means 'none'.");
   # The listener is a unix socket at this path, not a TCP number (ADR-0075
   # §9). Compose mounts the socket's directory into the bundle and into each

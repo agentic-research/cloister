@@ -38,21 +38,26 @@ export const PUBLISH_ADDRESS = "127.0.0.1";
 
 /**
  * One entry of a compose `ports:` list: a container port published on the
- * host's loopback. `init --port` rewrites the host half, so it builds the
- * text to look for from this and cannot drift from what the emitter writes.
+ * host's loopback, at a host port that is the container port's own unless the
+ * placement's ports row names another (ADR-0069 §2, amendment 2026-12-09).
  */
 export function publishedPort(hostPort, containerPort) {
   return `"${PUBLISH_ADDRESS}:${hostPort}:${containerPort}"`;
 }
 
 /**
- * The ports of a bundle that compose publishes on the host: those it
+ * The ports of a bundle that are published on the host in `env`: those it
  * declares with `expose = "edge"`, the one value that means "also from
- * outside" (ADR-0069 §2). `httpPort` alone publishes nothing: it says where
+ * outside" (ADR-0069 §2), where its placement there publishes on the host.
+ * `port` is the number the bundle listens on, and `hostPort` the one it is
+ * published on (`portsFor`). `httpPort` alone publishes nothing: it says where
  * the bundle listens, and nothing about the host.
+ *
+ * @param {object} bundle a bundle as the parser returns it
+ * @param {string} env
  */
-export function edgePortsOf(bundle) {
-  return (bundle?.ports ?? []).filter((p) => p.expose === "edge").map((p) => ({ name: p.name, port: p.port }));
+export function edgePortsOf(bundle, env) {
+  return portsFor(checkableBundle(bundle), env).filter((p) => p.hostPort !== 0).map((p) => ({ name: p.name, port: p.listen, hostPort: p.hostPort }));
 }
 
 /**

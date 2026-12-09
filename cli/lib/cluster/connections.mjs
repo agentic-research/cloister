@@ -570,32 +570,47 @@ function assertPlacements(b) {
       }
       named.add(path);
     }
-    // The number a port is dialled on here, when it is not the one the
-    // workload listens on (ADR-0074 §7).
-    const dialled = new Set();
+    // What is different about a port here (ADR-0074 §7): on a forwarded kind,
+    // the number it is dialled on and whether it can be reached from outside;
+    // on a constructed kind, the host port an edge port is published on
+    // (ADR-0069 §2, amendment 2026-12-09).
+    const rows = new Set();
     for (const row of p.ports ?? []) {
-      if (!FORWARDED_KINDS.includes(p.kind)) {
-        throw new Error(
-          `${where}: kind "${p.kind}" takes no ports rows. A port is dialled on another number only ` +
-            `where something sits in front of the workload (forwarded kinds: ${FORWARDED_KINDS.join(", ")})`,
-        );
-      }
       const declared = (b.ports ?? []).find((x) => x.name === row.name);
       if (!declared) {
         throw new Error(`${where}: ports row names "${row.name}", which is not a port of bundle "${b.name}" (it declares: ${(b.ports ?? []).map((x) => x.name).join(", ") || "none"})`);
       }
-      if (dialled.has(row.name)) throw new Error(`${where}: ports row for "${row.name}" appears more than once`);
-      dialled.add(row.name);
-      if (isSocketPort(declared)) {
-        throw new Error(`${where}: port "${row.name}" is a unix socket, which is not dialled on a number, and a "${p.kind}" placement does not carry one (ADR-0075 §11)`);
-      }
+      if (rows.has(row.name)) throw new Error(`${where}: ports row for "${row.name}" appears more than once`);
+      rows.add(row.name);
       const number = row.port ?? 0;
       const expose = text(row.expose);
-      if (number === 0 && expose === "") {
-        throw new Error(`${where}: ports row for "${row.name}" sets neither port nor expose, so it says nothing`);
+      const hostPort = row.hostPort ?? 0;
+      if (number === 0 && expose === "" && hostPort === 0) {
+        throw new Error(`${where}: ports row for "${row.name}" sets none of port, expose and hostPort, so it says nothing`);
+      }
+      if (CONSTRUCTED_KINDS.includes(p.kind) && (number !== 0 || expose !== "")) {
+        throw new Error(
+          `${where}: kind "${p.kind}" is constructed by cloister, and nothing sits in front of the workload: a peer dials ` +
+            `the number it listens on, and the port is reached as the bundle's port says. Its ports row sets only hostPort ` +
+            `(port and expose are for forwarded kinds: ${FORWARDED_KINDS.join(", ")})`,
+        );
+      }
+      if (FORWARDED_KINDS.includes(p.kind) && hostPort !== 0) {
+        throw new Error(
+          `${where}: kind "${p.kind}" publishes nothing on a host port, so it takes no hostPort. hostPort is the port on ` +
+            `the host that compose, or \`cluster up\` for a microVM, publishes an edge port on (ADR-0069 §2)`,
+        );
+      }
+      // On a constructed kind a socket port's row can only set hostPort, and a
+      // socket is never an edge port, which the refusal below says.
+      if (FORWARDED_KINDS.includes(p.kind) && isSocketPort(declared)) {
+        throw new Error(`${where}: port "${row.name}" is a unix socket, which is not dialled on a number, and a "${p.kind}" placement does not carry one (ADR-0075 §11)`);
       }
       if (!Number.isInteger(number) || number < 0 || number > 65535) {
         throw new Error(`${where}: port "${row.name}" is dialled on ${JSON.stringify(row.port)}, which is not a port number (1-65535)`);
+      }
+      if (!Number.isInteger(hostPort) || hostPort < 0 || hostPort > 65535) {
+        throw new Error(`${where}: port "${row.name}" is published on host port ${JSON.stringify(row.hostPort)}, which is not a port number (1-65535)`);
       }
       if (expose !== "" && !PLACEMENT_EXPOSE.includes(expose)) {
         throw new Error(`${where}: port "${row.name}" expose ${JSON.stringify(expose)} is not one of ${PLACEMENT_EXPOSE.join(", ")}`);
@@ -603,6 +618,10 @@ function assertPlacements(b) {
       // Only a port that is reachable at all can be reachable differently here.
       if (expose !== "" && !isExposed(declared)) {
         throw new Error(`${where}: port "${row.name}" has expose = "${declared.expose || "none"}" on the bundle, so no placement can open it; set the bundle port's expose first`);
+      }
+      // Only an edge port is published on the host.
+      if (hostPort !== 0 && declared.expose !== "edge") {
+        throw new Error(`${where}: port "${row.name}" has expose = "${declared.expose || "none"}", so nothing publishes it on the host and a hostPort says nothing. Only an edge port is published (ADR-0069 §2)`);
       }
     }
     const numbers = new Map();
@@ -621,19 +640,59 @@ function assertPlacements(b) {
  * DIALLED there, `listen` is the number the workload binds, and `expose` is
  * whether it can be reached from outside there. They differ from the bundle's
  * own only where the env's placement row says so (ADR-0074 §7).
+ *
+ * `hostPort` is the port on the host it is published on there, and 0 when
+ * nothing publishes it on a host: only an edge port of a bundle placed compose
+ * or microvm is, at its row's hostPort or else its own number (ADR-0069 §2,
+ * amendment 2026-12-09).
  */
 export function portsFor(b, env) {
   const row = (b.placements ?? []).find((p) => p.env === env);
+  const onHost = CONSTRUCTED_KINDS.includes(placementFor(b, env));
   return (b.ports ?? []).map((port) => {
     const override = (row?.ports ?? []).find((x) => x.name === port.name);
+    // Whether it can be reached from outside in this placement.
+    const expose = override?.expose ? override.expose : port.expose;
     return {
       ...port,
       listen: port.port,
       port: override?.port ? override.port : port.port,
-      // Whether it can be reached from outside in this placement.
-      expose: override?.expose ? override.expose : port.expose,
+      expose,
+      hostPort: onHost && expose === "edge" && !isSocketPort(port) ? (override?.hostPort || port.port) : 0,
     };
   });
+}
+
+/**
+ * Every port published on the host in `env`, at its host port (`portsFor`).
+ * A host port publishes one bundle port, so two on one are refused by name:
+ * compose would start the first and fail on the second, and `cluster up`
+ * could relay only one.
+ *
+ * @param {Array} bundles normalized bundles
+ * @param {string} env
+ * @returns {Array<{bundle: string, name: string, listen: number, hostPort: number, appProtocol: string}>}
+ */
+export function publishedPorts(bundles, env) {
+  const published = [];
+  const byHostPort = new Map();
+  for (const b of bundles) {
+    for (const p of portsFor(b, env)) {
+      if (p.hostPort === 0) continue;
+      const prior = byHostPort.get(p.hostPort);
+      if (prior) {
+        throw new Error(
+          `env "${env}": host port 127.0.0.1:${p.hostPort} is wanted by both ${prior.bundle}.${prior.name} and ` +
+            `${b.name}.${p.name} (expose = "edge"); one host port publishes one bundle port. Give one of them a ` +
+            `hostPort in its placement's ports row (ADR-0069 §2)`,
+        );
+      }
+      const entry = { bundle: b.name, name: p.name, listen: p.listen, hostPort: p.hostPort, appProtocol: p.appProtocol };
+      byHostPort.set(p.hostPort, entry);
+      published.push(entry);
+    }
+  }
+  return published;
 }
 
 /** What a placement row may say a port's expose is there. */
@@ -1059,6 +1118,9 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       }
     }
   }
+  // One host port publishes one bundle port, in each environment cluster.toml
+  // names and in the one the compose file is written for.
+  for (const env of new Set([COMPOSE_ENV, ...environmentsOf(cluster)])) publishedPorts(bundles, env);
 
   const seen = new Set();
   const edges = new Map();

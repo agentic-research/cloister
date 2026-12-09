@@ -408,8 +408,10 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, stateVolumes
   // `edge` port. A port published on every interface is reachable from
   // EVERY container through the host's address, whatever network that
   // container is on, which would undo the per-connection networks above. An
-  // operator who wants the port on the LAN says so in a compose overlay.
-  const edge = edgePortsOf(b);
+  // operator who wants the port on the LAN says so in a compose overlay. The
+  // host port is the port's own number unless the bundle's placement row
+  // names another (ADR-0069 §2, amendment 2026-12-09); the container's stays.
+  const edge = edgePortsOf(b, netPlan.env);
   if (edge.length > 0 && nsHost) {
     throw new Error(`emit-compose: bundle "${b.name}" declares ${edge.map((p) => `port "${p.name}"`).join(", ")} with expose = "edge", but it runs inside "${nsHost}"'s network namespace and has no ports of its own to publish. Declare the port on "${nsHost}"`);
   }
@@ -421,7 +423,7 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, stateVolumes
   }
   if (edge.length > 0) {
     lines.push(`    ports:`);
-    for (const p of edge) lines.push(`      - ${publishedPort(p.port, p.port)}`);
+    for (const p of edge) lines.push(`      - ${publishedPort(p.hostPort, p.port)}`);
   }
   if (ext.httpPort > 0 && !nsHost && !edge.some((p) => p.port === ext.httpPort)) {
     // The bundle's own port row for this listener, when it declares one.

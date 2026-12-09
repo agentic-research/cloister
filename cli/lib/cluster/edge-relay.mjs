@@ -4,8 +4,9 @@
 // `cloister cluster up` (ADR-0069 §2, cloister-991e65).
 //
 // A port declared `expose = "edge"` is published on the HOST as TCP at
-// 127.0.0.1:<port> — loopback only, never 0.0.0.0 — and every connection is
-// relayed to that bundle's bind socket, the same §6 channel a declared
+// 127.0.0.1:<port> — loopback only, never 0.0.0.0 — or at the `hostPort` the
+// bundle's placement row names (ADR-0069 §2, amendment 2026-12-09), and every
+// connection is relayed to that bundle's bind socket, the same §6 channel a declared
 // connection reaches. `cluster` stays socket-only, `none` stays unreachable.
 // On a developer machine "edge" means exactly this: any local user or process
 // on the host can reach the port, and `up` prints so.
@@ -36,7 +37,7 @@
 import { createServer as netCreateServer, connect as netConnect } from "node:net";
 import { join } from "node:path";
 
-import { isExposed } from "./connections.mjs";
+import { checkableBundle, publishedPorts } from "./connections.mjs";
 
 /** Host address of every edge listener. Loopback only, never all interfaces. */
 export const EDGE_HOST = "127.0.0.1";
@@ -47,40 +48,27 @@ export function isEdge(port) {
 }
 
 /**
- * The edge ports of the bundles `up` starts, with the bind socket each relays
- * to. Refuses two bundles publishing the same host port, by name.
+ * The edge ports of the bundles `up` starts in `env`, with the bind socket
+ * each relays to. `port` is the host port it is published on: the one
+ * `publishedPorts` gives, which refuses two bundle ports on one host port,
+ * whichever placement publishes them.
  *
  * @param {object} cluster parsed cluster
  * @param {string[]} order bundles `up` starts
  * @param {string} channelDir
+ * @param {string} env
  * @returns {Array<{bundle: string, name: string, port: number, appProtocol: string, socketPath: string}>}
  */
-export function edgePorts(cluster, order, channelDir) {
-  const edges = [];
-  const byPort = new Map();
-  for (const bundle of order) {
-    const ports = cluster.bundles.find((b) => b.name === bundle)?.ports ?? [];
-    for (const p of ports.filter((x) => isExposed(x) && isEdge(x))) {
-      const prior = byPort.get(p.port);
-      if (prior) {
-        throw new Error(
-          `host port ${EDGE_HOST}:${p.port} is wanted by both ${prior.bundle}.${prior.name} and ` +
-            `${bundle}.${p.name} (expose = "edge"); one host port can publish one bundle port`,
-        );
-      }
-      const edge = {
-        bundle,
-        name: p.name,
-        port: p.port,
-        appProtocol: p.appProtocol,
-        // The bundle's bind grant for this port (runtime-plan's naming).
-        socketPath: join(channelDir, `${bundle}.${p.name}.sock`),
-      };
-      byPort.set(p.port, edge);
-      edges.push(edge);
-    }
-  }
-  return edges;
+export function edgePorts(cluster, order, channelDir, env) {
+  const published = publishedPorts(cluster.bundles.map(checkableBundle), env);
+  return order.flatMap((bundle) => published.filter((p) => p.bundle === bundle).map((p) => ({
+    bundle,
+    name: p.name,
+    port: p.hostPort,
+    appProtocol: p.appProtocol,
+    // The bundle's bind grant for this port (runtime-plan's naming).
+    socketPath: join(channelDir, `${bundle}.${p.name}.sock`),
+  })));
 }
 
 /** `edge: 127.0.0.1:3306 → dolt.mysql (art.mysql)` */

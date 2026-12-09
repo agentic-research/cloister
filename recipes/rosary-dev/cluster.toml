@@ -29,6 +29,10 @@ name = "ROSARY_BUNDLE"
 connection = "notme"
 name = "NOTME"
 
+[[bundles.placements]]
+env = "compose"
+kind = "compose"
+
 [[bundles.ports]]
 appProtocol = "art.http"
 expose = "edge"
