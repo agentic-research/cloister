@@ -8,6 +8,26 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The actor's key is bound under the declaration's name, and a binding nothing reads is refused
+
+- `config.capnp` declared the actor's public key for every gateway as
+  `INTERLACE_MASTER_PUBKEY`, though `[gateway.actor].pubkeyBinding` names it.
+  `cloister cluster generate` now binds the text the declaration names there,
+  as it binds a configuration value (ADR-0090 §5): taken from the gateway
+  host's environment when the host declares an env row of that name, and the
+  empty text when it declares none. It refuses a name the config binds as
+  something else, and one a Worker cannot read as `env.<name>`.
+- `cloister cluster generate` refuses an `httpProxy` route where it renders a
+  workerd config. The route reaches its upstream through a URL var, which a
+  workerd config does not hold, so under workerd it reached nothing. Its
+  `urlBinding` is typed as Cloudflare's alone.
+- `lint:binding-parity` refuses a binding a path declares that no code reads
+  by name and the cluster directory's declaration names for no field of that
+  path, since a value given to it changes nothing (ADR-0090 §8, amended a
+  third time).
+- `task cluster:dev` passes `CLUSTER_DEV_INTERLACE_MASTER_PUBKEY` under the
+  name the declaration gives the actor's key.
+
 ### 2026-12 — `lint:binding-parity` holds each name the declaration gives
 
 - The code reads a backend's binding and URL var, the actor's key and a

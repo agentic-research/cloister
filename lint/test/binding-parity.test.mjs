@@ -23,6 +23,7 @@ import {
   findViolations,
   DECLARED_ASYMMETRY,
   isDevModeName,
+  unreadBindingViolations,
 } from "../binding-parity.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, envReads } from "../lib/env-reads.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
@@ -110,9 +111,10 @@ async function checkout({
   writeFileSync(resolve(dir, "config.capnp"), template(original));
   if (render) {
     const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
+    const value = declaration?.value ?? {};
     mkdirSync(resolve(dir, GATEWAY_DIRECTORY));
-    writeFileSync(resolve(dir, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), `${JSON.stringify(declaration?.value ?? {})}\n`);
-    writeFileSync(resolve(dir, GATEWAY_CONFIG_FILE), rendered(renderGatewayConfig(renderFrom(original), cluster)));
+    writeFileSync(resolve(dir, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), `${JSON.stringify(value)}\n`);
+    writeFileSync(resolve(dir, GATEWAY_CONFIG_FILE), rendered(renderGatewayConfig(renderFrom(original), cluster, value)));
   }
   for (const [path, text] of Object.entries(files)) {
     mkdirSync(dirname(resolve(dir, path)), { recursive: true });
@@ -399,14 +401,14 @@ test("a recipe's declaration is held on the workerd path its config gives, and o
   // A recipe ships no wrangler.toml. One whose gateway runs in no bundle
   // renders no config, so nothing binds what it names.
   const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
-  const config = renderGatewayConfig(readFileSync(resolve(ROOT, "config.capnp"), "utf8"), cluster);
-  const ghost = JSON.stringify({ backends: [{ binding: "GHOST_SERVICE", url: "NOPE_URL", peer: "MACHE_MCP" }] });
+  const ghost = { backends: [{ binding: "GHOST_SERVICE", url: "NOPE_URL", peer: "MACHE_MCP" }] };
+  const config = renderGatewayConfig(readFileSync(resolve(ROOT, "config.capnp"), "utf8"), cluster, ghost);
   const files = {
     "recipes/served/cluster.toml": "",
-    "recipes/served/gateway/gateway.json": ghost,
+    "recipes/served/gateway/gateway.json": JSON.stringify(ghost),
     "recipes/served/gateway/config.capnp": config,
     "recipes/unserved/cluster.toml": "",
-    "recipes/unserved/gateway/gateway.json": ghost,
+    "recipes/unserved/gateway/gateway.json": JSON.stringify(ghost),
   };
   const value = { backends: [{ binding: "NOTME", url: "LLO_MCP_URL", peer: "MACHE_MCP" }] };
   await inCheckout({ wrangler: BACKENDS_WRANGLER, declaration: { types: BACKENDS_TYPES, value }, files }, (dir) => {
@@ -558,6 +560,47 @@ test("without one gateway Worker in a rendered config, the rail does not guess",
   });
   await inCheckout({ rendered: (text) => replaceOnce(text, `    ( name = "${GATEWAY_WORKER}",\n`, '    ( name = "router",\n') }, (dir) => {
     assert.throws(() => bindingsOnWorkerd(dir), new RegExp(`declares 0 Worker services named "${GATEWAY_WORKER}"`));
+  });
+});
+
+// ── The converse: a binding nothing reads ─────────────────────────────────
+//
+// A binding no code reads by name, and no declaration names for its path, is
+// one a value given to it changes nothing on: the actor's key was one under
+// workerd, bound in the template under a name the declaration may not give.
+
+test("each binding the shipped tree's paths declare is read by name, or named by its directory's declaration for that path", () => {
+  const { reads, declaredNames } = envReads(ROOT);
+  const { violations, held } = unreadBindingViolations(ROOT, clusterDirectories(ROOT), reads, declaredNames);
+  assert.deepEqual(lines(violations), []);
+  assert.ok(held > 100, `only ${held} bindings held`);
+});
+
+test("a binding no code reads and no declaration names for its path is refused on that path", async () => {
+  // The shipped code's reads and the shipped declaration, so that what a
+  // checkout adds is all that is unread.
+  const { reads, declaredNames } = envReads(ROOT);
+  const declaration = { ...EMPTY_DECLARATION, value: JSON.parse(readFileSync(resolve(ROOT, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8")) };
+  const wrangler = readFileSync(resolve(ROOT, "wrangler.toml"), "utf8");
+  const unread = (dir) => lines(unreadBindingViolations(dir, clusterDirectories(dir), reads, declaredNames).violations);
+  const problem = (path) => `is a binding the ${path} path declares, which no code reads by name and gateway/gateway.json names in no field that path binds, ` +
+    "so nothing reads it: a value given to it changes nothing. Remove it, or name it where its reader takes it";
+  await inCheckout({ wrangler, declaration }, (dir) => {
+    assert.deepEqual(unread(dir), []);
+  });
+  // A text nothing reads, on each path; and a backend's URL var, which the
+  // declaration names for Cloudflare alone, declared under workerd too.
+  const bindUrl = (text) => replaceOnce(text, '    ( name = "RECEIPT_EPOCH",', '    ( name = "LLO_MCP_URL",\n      text = "",\n    ),\n    ( name = "RECEIPT_EPOCH",');
+  await inCheckout({
+    wrangler: replaceOnce(wrangler, "\n[vars]\n", '\n[vars]\nGHOST_VAR = ""\n'),
+    template: (text) => bindUrl(declareGhost(text)),
+    declaration,
+  }, (dir) => {
+    assert.deepEqual(unread(dir), [
+      `GHOST_BINDING in ${GATEWAY_CONFIG_FILE}: ${problem("workerd")}`,
+      `LLO_MCP_URL in ${GATEWAY_CONFIG_FILE}: ${problem("workerd")}`,
+      `GHOST_VAR in wrangler.toml: ${problem("cloudflare")}`,
+    ]);
   });
 });
 

@@ -25,6 +25,20 @@ function readOptional(file) {
 }
 
 /**
+ * What `cloister cluster generate` writes into `gateway/` for `cluster`, whose
+ * lock's generated backends are `generatedBackends`: the gateway's
+ * declaration, and the workerd config of the bundle that runs the gateway's
+ * Worker, which embeds it (null when no bundle does). Throws the render's
+ * refusal.
+ */
+export async function renderGateway(cluster, generatedBackends, { template = GATEWAY_TEMPLATE, warn = console.warn } = {}) {
+  const gateway = await renderGatewayDeclaration(cluster, generatedBackends, { warn });
+  // The config embeds the declaration, and binds the names it gives.
+  const gatewayConfig = gatewayHost(cluster) === null ? null : renderGatewayConfig(readFileSync(template, "utf8"), cluster, JSON.parse(gateway));
+  return { gateway, gatewayConfig };
+}
+
+/**
  * Write, or with `check` only compare, what a cluster directory runs from:
  * canonical cluster.toml, the gateway's declaration (gateway/gateway.json,
  * ADR-0090), the workerd config of the bundle that runs the gateway
@@ -82,10 +96,9 @@ export async function generateClusterArtifacts({
   // Compute every projection before touching any destination. A parse or
   // render failure therefore leaves the previous generated set intact.
   let gateway;
-  let gatewayConfig = null;
+  let gatewayConfig;
   try {
-    gateway = await renderGatewayDeclaration(cluster, generatedBackends, { warn });
-    if (gatewayHost(cluster) !== null) gatewayConfig = renderGatewayConfig(readFileSync(template, "utf8"), cluster);
+    ({ gateway, gatewayConfig } = await renderGateway(cluster, generatedBackends, { template, warn }));
   } catch (error) {
     throw new ClusterGenerationError(`${paths.toml}: ${error.message}`);
   }

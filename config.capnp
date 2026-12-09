@@ -214,11 +214,12 @@ const cloisterWorker :Workerd.Worker = (
     # Empty or null is NOT a posture change: resolveLeaseGate tests
     # `!!env.INTERLACE_ROOT_PUBKEY`, so either reads as absent (ADR-0053 — no
     # authority still enforces, then fails closed at resolveCABundle).
+    #
+    # The actor's public key is not declared here: its binding's name is the
+    # declaration's (`[gateway.actor].pubkeyBinding`), and `cloister cluster
+    # generate` writes it as it writes these (ADR-0090 §8).
     ( name = "INTERLACE_ROOT_PUBKEY",
       fromEnvironment = "INTERLACE_ROOT_PUBKEY",
-    ),
-    ( name = "INTERLACE_MASTER_PUBKEY",
-      fromEnvironment = "INTERLACE_MASTER_PUBKEY",
     ),
     ( name = "INTERLACE_DISCLOSURE_HMAC_KEY",
       fromEnvironment = "INTERLACE_DISCLOSURE_HMAC_KEY",

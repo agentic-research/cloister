@@ -228,7 +228,7 @@ class HttpProxyRoute implements EdgeRoute {
   private readonly subpathPattern: URLPattern;
   constructor(
     private readonly path:        string,
-    private readonly urlBinding:  BindingName<"text">,
+    private readonly urlBinding:  BindingName<"text", "cloudflare">,
     private readonly stripPrefix: string,
   ) {
     // URLPattern matches `<path>` exactly via `exactPattern` and any

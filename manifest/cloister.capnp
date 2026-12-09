@@ -241,7 +241,9 @@ struct Route {
     # <path>/* → service binding (Fetcher), with optional prefix strip.
     serviceBindingProxy @3 :ServiceBindingProxySpec;
 
-    # <path>/* → HTTP forward to a URL (read from env var binding).
+    # <path>/* → HTTP forward to a URL (read from env var binding). Cloudflare's
+    # alone: a workerd config holds no URL, so `cloister cluster generate`
+    # refuses one where it renders a config (ADR-0090 §8).
     httpProxy           @4 :HttpProxySpec;
 
     # GET <path> → Interlace `.well-known` discovery doc, body synthesized
@@ -629,7 +631,8 @@ struct ServiceBindingProxySpec {
 }
 
 struct HttpProxySpec {
-  # Name of the text-var binding holding the upstream URL.
+  # Name of the text-var binding holding the upstream URL, which Cloudflare
+  # binds; a workerd config holds no URL (ADR-0090 §5).
   urlBinding  @0 :Text;
 
   # Prefix to strip before forwarding (or empty).

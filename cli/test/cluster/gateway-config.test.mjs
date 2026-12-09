@@ -61,6 +61,10 @@ const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RAIL = join(REPO, "lint", "bundle-isolation.mjs");
 const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const TEMPLATE = readFileSync(join(REPO, "config.capnp"), "utf8");
+/** The declaration a config embeds, gateway/gateway.json, of the cluster directory `where`. */
+const declarationIn = (where) => JSON.parse(readFileSync(join(REPO, where, "gateway", GATEWAY_FILES.declaration), "utf8"));
+/** A declaration that names no binding the render writes, for a config whose declaration a test does not read. */
+const NO_NAMES = Object.freeze({});
 
 /** The smallest valid wasm module, its magic number and version, which workerd compiles. */
 const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
@@ -165,7 +169,7 @@ for (const where of DECLARATIONS) {
     const dir = sandbox("gateway-render-");
     try {
       const declaration = readFileSync(join(REPO, where, "gateway", GATEWAY_FILES.declaration), "utf8");
-      const rendered = evalGatewayConfig(writeRendered(dir, renderGatewayConfig(TEMPLATE, cluster), declaration), REPO);
+      const rendered = evalGatewayConfig(writeRendered(dir, renderGatewayConfig(TEMPLATE, cluster, JSON.parse(declaration)), declaration), REPO);
 
       // The declaration, and the digests of the template it was rendered
       // with and of the one the code was built with: one template here.
@@ -193,7 +197,7 @@ test("each cluster directory's committed gateway config is what its cluster.toml
   // CLI; this reads the files the host run and compose serve.
   for (const where of DECLARATIONS) {
     const cluster = await parseTomlToCluster(readFileSync(join(REPO, where, "cluster.toml"), "utf8"));
-    assert.equal(readFileSync(join(REPO, where, GATEWAY_CONFIG_FILE), "utf8"), renderGatewayConfig(TEMPLATE, cluster), where);
+    assert.equal(readFileSync(join(REPO, where, GATEWAY_CONFIG_FILE), "utf8"), renderGatewayConfig(TEMPLATE, cluster, declarationIn(where)), where);
   }
 });
 
@@ -203,7 +207,7 @@ test("a config rendered from one template and code built from another carry diff
   try {
     const edited = `${TEMPLATE}# an edit after the image was built\n`;
     writeCode(join(dir, "code"), TEMPLATE);
-    const rendered = evalWorkerdConfig(writeRendered(dir, renderGatewayConfig(edited, cluster)), REPO, [join(dir, "code")]);
+    const rendered = evalWorkerdConfig(writeRendered(dir, renderGatewayConfig(edited, cluster, declarationIn("."))), REPO, [join(dir, "code")]);
     const bindings = rendered.services.find((s) => s.name === GATEWAY_WORKER).worker.bindings;
     const text = (name) => bindings.find((b) => b.name === name).text;
     assert.equal(text(GATEWAY_BINDINGS.rendered), templateDigest(edited));
@@ -313,7 +317,7 @@ test("the image's code goes into the Worker whose modules list holds the marker,
   const dir = sandbox("gateway-marked-");
   try {
     writeCode(join(dir, "code"), BASE, { worker: "/* built */" });
-    const text = renderGatewayConfig(BASE, await parseTomlToCluster(GATEWAY_CLUSTER));
+    const text = renderGatewayConfig(BASE, await parseTomlToCluster(GATEWAY_CLUSTER), NO_NAMES);
     const rendered = evalWorkerdConfig(writeRendered(dir, text), REPO, [join(dir, "code")]);
     assert.deepEqual(modulesOf(rendered, GATEWAY_WORKER).map((m) => m.name), ["worker", "stub.wasm"]);
     assert.equal(modulesOf(rendered, GATEWAY_WORKER)[0].esModule, "/* built */");
@@ -352,7 +356,7 @@ test("a template whose built Worker cannot be read stops the build and the rende
   ];
   for (const [label, template, message] of cases) {
     assert.throws(() => codeCapnp(template, []), message, `${label}: the build`);
-    assert.throws(() => renderGatewayConfig(template, cluster), message, `${label}: the render`);
+    assert.throws(() => renderGatewayConfig(template, cluster, NO_NAMES), message, `${label}: the render`);
   }
 });
 
@@ -367,9 +371,9 @@ test("a template the render cannot write the gateway's config from is refused, n
     ["a socket written in the template", base("  sockets = [],", `  sockets = [ ( name = "http", address = "*:8787", http = (), service = "${GATEWAY_WORKER}" ) ],`), /config\.capnp line \d+ writes a socket, and the render writes the sockets list: one socket for each port the gateway's host declares/],
     ["two schema imports", base(`using Workerd = import "/workerd/workerd.capnp";\n`, `using Workerd = import "/workerd/workerd.capnp";\nusing Workerd = import "/workerd/workerd.capnp";\n`), /config\.capnp has 2 `using Workerd = import "\/workerd\/workerd\.capnp";` line\(s\)/],
   ];
-  for (const [label, template, message] of cases) assert.throws(() => renderGatewayConfig(template, cluster), message, label);
+  for (const [label, template, message] of cases) assert.throws(() => renderGatewayConfig(template, cluster, NO_NAMES), message, label);
   // A comment may name a binding the render writes.
-  assert.doesNotThrow(() => renderGatewayConfig(base("# A comment may say modules", `# ${GATEWAY_BINDINGS.declaration} is the render's. A comment may say modules`), cluster));
+  assert.doesNotThrow(() => renderGatewayConfig(base("# A comment may say modules", `# ${GATEWAY_BINDINGS.declaration} is the render's. A comment may say modules`), cluster, NO_NAMES));
 });
 
 test("a cluster whose gateway host its config cannot serve is refused, naming the bundle and the port", async () => {
@@ -383,7 +387,7 @@ test("a cluster whose gateway host its config cannot serve is refused, naming th
     ["an httpPort that is no port", withHost((b) => ({ ...b, kind: { external: { ...b.kind.external, httpPort: 9999 } } })), /its httpPort 9999 is none of its ports/],
     ["an ipcSocket that is no port", withHost((b) => ({ ...b, kind: { external: { ...b.kind.external, ipcSocket: "/run/x.sock" } } })), /its ipcSocket "\/run\/x\.sock" is none of its ports/],
   ];
-  for (const [label, cluster, message] of cases) assert.throws(() => renderGatewayConfig(BASE, cluster), message, label);
+  for (const [label, cluster, message] of cases) assert.throws(() => renderGatewayConfig(BASE, cluster, NO_NAMES), message, label);
 });
 
 // ── Configuration values: the host's environment (§5) ──────────────────────
@@ -406,7 +410,7 @@ test("a binding the template takes from the environment stays so when the gatewa
   const dir = sandbox("gateway-environment-");
   try {
     writeCode(join(dir, "code"), ENVIRONMENT_BASE);
-    const rendered = evalWorkerdConfig(writeRendered(dir, renderGatewayConfig(ENVIRONMENT_BASE, cluster)), REPO, [join(dir, "code")]);
+    const rendered = evalWorkerdConfig(writeRendered(dir, renderGatewayConfig(ENVIRONMENT_BASE, cluster, NO_NAMES)), REPO, [join(dir, "code")]);
     const bindings = rendered.services.find((s) => s.name === GATEWAY_WORKER).worker.bindings;
     assert.deepEqual(bindings.find((b) => b.name === "LEVEL"), { name: "LEVEL", fromEnvironment: "LEVEL" });
     assert.deepEqual(bindings.find((b) => b.name === "KEY"), { name: "KEY", text: "" });
@@ -414,7 +418,7 @@ test("a binding the template takes from the environment stays so when the gatewa
     rmSync(dir, { recursive: true, force: true });
   }
   // A secret row is a value too: the placement sets it, from its store.
-  const secret = renderGatewayConfig(ENVIRONMENT_BASE, await parseTomlToCluster(withRows(["KEY", 'secret = "gateway-key"'])));
+  const secret = renderGatewayConfig(ENVIRONMENT_BASE, await parseTomlToCluster(withRows(["KEY", 'secret = "gateway-key"'])), NO_NAMES);
   assert.match(secret, /\( name = "KEY",\n\s*# a comment between the fields\n\s*fromEnvironment = "KEY",/);
   assert.match(secret, /\( name = "LEVEL", text = "" \)/);
   // The template this checkout builds takes the gateway's configuration
@@ -431,7 +435,6 @@ test("a binding the template takes from the environment stays so when the gatewa
     "VAULT_KEK_SOURCE",
     "VAULT_KEK_TENANT_SCOPED",
     "INTERLACE_ROOT_PUBKEY",
-    "INTERLACE_MASTER_PUBKEY",
     "INTERLACE_DISCLOSURE_HMAC_KEY",
     "INTERLACE_ACTOR_FP",
     "RECEIPT_SIGNING_KEY",
@@ -449,7 +452,7 @@ test("a value the render cannot hold to the host's declaration is refused, namin
       "a value no binding reads",
       ENVIRONMENT_BASE,
       await parseTomlToCluster(withRows(["MODE", 'value = "dev"'])),
-      /bundle "gateway" runs the gateway, and its env row "MODE" is bound to no connection, so it is a value of the gateway's configuration, and config\.capnp takes none of that name from its environment: it takes "LEVEL", "KEY"\. A Worker reads a variable only through a binding \(ADR-0090 §5\)/,
+      /bundle "gateway" runs the gateway, and its env row "MODE" is bound to no connection, so it is a value of the gateway's configuration, and neither config\.capnp nor gateway\.json takes one of that name from its environment: they take "LEVEL", "KEY"\. A Worker reads a variable only through a binding \(ADR-0090 §5, §8\)/,
     ],
     [
       "a variable of another name",
@@ -470,9 +473,63 @@ test("a value the render cannot hold to the host's declaration is refused, namin
       /config\.capnp line \d+ takes a value from the environment, and only a binding in the list of the built Worker's bindings may/,
     ],
   ];
-  for (const [label, template, c, message] of cases) assert.throws(() => renderGatewayConfig(template, c), message, label);
+  for (const [label, template, c, message] of cases) assert.throws(() => renderGatewayConfig(template, c, NO_NAMES), message, label);
   // A comment may say fromEnvironment.
-  assert.doesNotThrow(() => renderGatewayConfig(ENVIRONMENT_BASE.replace("# A comment may say modules", "# A comment may say fromEnvironment = and modules"), cluster));
+  assert.doesNotThrow(() => renderGatewayConfig(ENVIRONMENT_BASE.replace("# A comment may say modules", "# A comment may say fromEnvironment = and modules"), cluster, NO_NAMES));
+});
+
+// ── A text the declaration names (§8) ──────────────────────────────────────
+
+/** A declaration that names ACTOR_KEY as the binding of the actor's public key. */
+const NAMES_KEY = Object.freeze({ actor: { algorithm: "ed25519", pubkeyBinding: "ACTOR_KEY" } });
+
+test("the text the declaration names for the actor's key is bound as a configuration value is: from the environment when the host declares it, else the empty text (§8)", async () => {
+  const dir = sandbox("gateway-declared-");
+  try {
+    writeCode(join(dir, "code"), BASE);
+    const bindingsOf = (text) =>
+      evalWorkerdConfig(writeRendered(dir, text, `${JSON.stringify(NAMES_KEY)}\n`), REPO, [join(dir, "code")]).services.find((s) => s.name === GATEWAY_WORKER).worker.bindings;
+    const key = (bindings) => bindings.filter((b) => b.name === "ACTOR_KEY");
+    assert.deepEqual(key(bindingsOf(renderGatewayConfig(BASE, await parseTomlToCluster(GATEWAY_CLUSTER), NAMES_KEY))), [{ name: "ACTOR_KEY", text: "" }]);
+    // The host's value row is taken: the declaration reads it.
+    const given = await parseTomlToCluster(withRows(["ACTOR_KEY", 'value = "a key"']));
+    assert.deepEqual(key(bindingsOf(renderGatewayConfig(BASE, given, NAMES_KEY))), [{ name: "ACTOR_KEY", fromEnvironment: "ACTOR_KEY" }]);
+    // A declaration that names no key binds none, and a value row nothing takes is refused.
+    assert.deepEqual(key(bindingsOf(renderGatewayConfig(BASE, await parseTomlToCluster(GATEWAY_CLUSTER), { actor: { algorithm: "ed25519" } }))), []);
+    assert.throws(() => renderGatewayConfig(BASE, given, NO_NAMES), /its env row "ACTOR_KEY" is bound to no connection/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // A name the template binds as a text keeps that binding, and gets no other.
+  const kept = renderGatewayConfig(ENVIRONMENT_BASE, await parseTomlToCluster(GATEWAY_CLUSTER), { actor: { pubkeyBinding: "KEY" } });
+  assert.equal(kept.match(/name = "KEY"/g)?.length, 1, kept);
+});
+
+test("a text the declaration names that the config binds as something else, or cannot bind, is refused, naming why (§8)", async () => {
+  const cluster = await parseTomlToCluster(GATEWAY_CLUSTER);
+  const named = (name) => ({ actor: { pubkeyBinding: name } });
+  const store = base(`    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`, `    ( name = "STORE", durableObjectNamespace = "Store" ),\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`);
+  const cases = [
+    ["a connection's binding", BASE, named("PEER"), /gateway\.json names "PEER" as actor\.pubkeyBinding, which the gateway's Worker reads as a text, and "PEER" is the binding of connection "peer", a service \(ADR-0075 §14\)\. Name another in cluster\.toml's \[gateway\.actor\] \(ADR-0090 §8\)/],
+    ["a binding the render writes", BASE, named(GATEWAY_BINDINGS.declaration), /and "CLOISTER_GATEWAY" is a binding the render writes \(ADR-0090 §2, §6\)/],
+    ["a binding the template writes as another kind", store, named("STORE"), /and "STORE" is a binding config\.capnp writes as durableObjectNamespace/],
+    ["a name no binding can have", BASE, named("ACTOR-KEY"), /gateway\.json names "ACTOR-KEY" as actor\.pubkeyBinding, and a binding is read as env\.<name>, and character "-" at 5 is not a letter, digit or underscore/],
+    ["no declaration", BASE, undefined, /the render takes the declaration its config embeds, gateway\/gateway\.json, as an object, and binds the names it gives; it was given undefined/],
+    ["a declaration that is a list", BASE, [], /it was given an array/],
+  ];
+  for (const [label, template, declaration, message] of cases) assert.throws(() => renderGatewayConfig(template, cluster, declaration), message, label);
+});
+
+test("an httpProxy route is refused: it reaches its upstream by a URL var, which a workerd config cannot hold (§5)", async () => {
+  const cluster = await parseTomlToCluster(GATEWAY_CLUSTER);
+  const route = (kind) => ({ routes: [{ path: "/proxy", kind }] });
+  assert.throws(
+    () => renderGatewayConfig(BASE, cluster, route({ httpProxy: { urlBinding: "UPSTREAM_URL", stripPrefix: "/proxy" } })),
+    /gateway\.json declares the route "\/proxy" as httpProxy, which reaches its upstream by the URL var "UPSTREAM_URL", and a workerd config holds no URL, so under workerd the route would reach nothing \(ADR-0090 §5\)\. Declare it as serviceBindingProxy, whose binding a connection of "gateway" gives \(ADR-0075 §14\)/,
+  );
+  // In its minimal form, a route whose fields are all empty is the kind alone.
+  assert.throws(() => renderGatewayConfig(BASE, cluster, route({ httpProxy: {} })), /as httpProxy, which reaches its upstream by the URL var ""/);
+  assert.doesNotThrow(() => renderGatewayConfig(BASE, cluster, route({ serviceBindingProxy: { binding: "PEER", upstreamHost: "peer", stripPrefix: "/proxy" } })));
 });
 
 test("a connection the gateway's binding cannot carry is refused with the rule's message, by the parser and by the render", async () => {
@@ -486,7 +543,7 @@ test("a connection the gateway's binding cannot carry is refused with the rule's
   const unparsed = structuredClone(parsed);
   unparsed.connections.find((c) => c.name === "peer").appProtocol = "art.grpc";
   unparsed.bundles.find((b) => b.name === "peer").ports[0].appProtocol = "art.grpc";
-  assert.throws(() => renderGatewayConfig(BASE, unparsed), message);
+  assert.throws(() => renderGatewayConfig(BASE, unparsed, NO_NAMES), message);
 });
 
 // ── The graph, held to what generate writes, for a host (ADR-0089 §4, Rails) ─
