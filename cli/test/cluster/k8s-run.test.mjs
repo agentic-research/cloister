@@ -232,8 +232,10 @@ test("every shell word is read back by sh as the value it was written from", () 
 /** The comment lines a kind config opens with, and the YAML after them. */
 function split(text) {
   const lines = text.split("\n");
-  const body = lines.findIndex((line) => !line.startsWith("#"));
-  return { comments: lines.slice(0, body), body: lines.slice(body) };
+  const end = lines.findIndex((line) => !line.startsWith("#"));
+  // The comment, one empty line, then the config.
+  assert.equal(lines[end], "");
+  return { comments: lines.slice(0, end), body: lines.slice(end + 1) };
 }
 
 const BRIDGED = [

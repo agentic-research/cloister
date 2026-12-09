@@ -12,17 +12,17 @@
 //
 // The file is a YAML document the `yaml` package serializes, not text put
 // together line by line, so no value can end a quoted scalar, start a line of
-// its own, or leave a comment. A string is written plain only when a YAML 1.1
-// reader and a YAML 1.2 reader both read the plain text back as the same
-// string: compose's reader, Go's yaml.v3, takes number forms from both
-// versions, and reads `0755` as 493. Every other string is double-quoted.
+// its own, or leave a comment. A string is written plain only where every
+// reader reads it as itself (yaml-text.mjs).
 //
-// Before the text is returned it is read back, by both versions and by
-// compose's interpolation, and a text that does not mean the document it was
-// built from is refused. So no value reaches compose other than as written.
+// Before the text is returned it is read back, by a YAML 1.1 and a YAML 1.2
+// reader and by compose's interpolation, and a text that does not mean the
+// document it was built from is refused. So no value reaches compose other
+// than as written.
 
-import { isDeepStrictEqual } from "node:util";
-import { Document, Pair, Scalar, YAMLMap, YAMLSeq, parse, parseDocument } from "yaml";
+import { Pair, Scalar, YAMLMap, YAMLSeq } from "yaml";
+
+import { assertReadAsWritten, commentText, documentText, readYaml, stringScalar } from "../yaml-text.mjs";
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -110,31 +110,10 @@ function escaped(text) {
   return text.replaceAll("$", () => "$$");
 }
 
-/** Whether YAML version `version` reads `text`, as a plain scalar, as itself. */
-function readsAsItself(text, version) {
-  try {
-    return parse(text, { version }) === text;
-  } catch {
-    // Text that YAML cannot read as a scalar at all is not written plain.
-    return false;
-  }
-}
-
-function stringNode(text, alwaysQuoted) {
-  const node = new Scalar(text);
-  if (alwaysQuoted || !(readsAsItself(text, "1.1") && readsAsItself(text, "1.2"))) node.type = Scalar.QUOTE_DOUBLE;
-  return node;
-}
-
-/** One comment's text, as the `yaml` package writes it: a line of only " " is a lone "#". */
-function commentText(lines) {
-  return lines.map((line) => ` ${line}`).join("\n");
-}
-
 function toNode(value) {
-  if (value instanceof Interpolation) return stringNode(value.text, true);
-  if (value instanceof Quoted) return stringNode(escaped(value.value), true);
-  if (typeof value === "string") return stringNode(escaped(value), false);
+  if (value instanceof Interpolation) return stringScalar(value.text, { quoted: true });
+  if (value instanceof Quoted) return stringScalar(escaped(value.value), { quoted: true });
+  if (typeof value === "string") return stringScalar(escaped(value));
   if (typeof value === "boolean" || typeof value === "bigint") return new Scalar(value);
   if (typeof value === "number") {
     if (!Number.isSafeInteger(value)) throw new Error(`compose-file: ${value} is not an integer this file writes exactly`);
@@ -148,7 +127,7 @@ function toNode(value) {
   if (value instanceof ComposeMap) {
     const map = new YAMLMap();
     for (const { key, value: v, notes, spaceBefore } of value.entries) {
-      const k = stringNode(key, false);
+      const k = stringScalar(key, { key: true });
       if (notes.length > 0) k.commentBefore = commentText(notes);
       if (spaceBefore) k.spaceBefore = true;
       map.items.push(new Pair(k, toNode(v)));
@@ -208,9 +187,7 @@ function composeValues(value, env) {
  * one YAML document of unique keys.
  */
 export function readCompose(text, { env = {}, version = "1.2" } = {}) {
-  const doc = parseDocument(text, { version, uniqueKeys: true, intAsBigInt: true });
-  if (doc.errors.length > 0) throw new Error(`not one YAML document: ${doc.errors[0].message}`);
-  return composeValues(doc.toJS({ maxAliasCount: 0 }), env);
+  return composeValues(readYaml(text, { version }), env);
 }
 
 /**
@@ -223,30 +200,8 @@ export function readCompose(text, { env = {}, version = "1.2" } = {}) {
  * @param {ComposeMap} root
  */
 export function composeText(header, root) {
-  const doc = new Document();
-  if (header.length > 0) doc.commentBefore = commentText(header);
-  doc.contents = toNode(root);
-  const text = doc.toString({ lineWidth: 0, doubleQuotedAsJSON: true });
-  const meant = meaning(root, {});
-  for (const version of ["1.1", "1.2"]) {
-    const read = readCompose(text, { version });
-    if (!isDeepStrictEqual(read, meant)) {
-      throw new Error(`compose-file: a YAML ${version} reader does not read the file as written: ${firstDifference(read, meant) ?? "the documents differ"}`);
-    }
-  }
-  return text;
-}
-
-/** The path to the first place two documents differ, and what each holds there. */
-function firstDifference(read, meant, path = "") {
-  if (isDeepStrictEqual(read, meant)) return null;
-  const isObject = (v) => v !== null && typeof v === "object";
-  if (isObject(read) && isObject(meant) && Array.isArray(read) === Array.isArray(meant)) {
-    for (const key of new Set([...Object.keys(meant), ...Object.keys(read)])) {
-      const found = firstDifference(read[key], meant[key], `${path}/${key}`);
-      if (found !== null) return found;
-    }
-  }
-  const show = (v) => (typeof v === "bigint" ? `${v}` : JSON.stringify(v));
-  return `at ${path || "/"}, ${show(read)} where ${show(meant)} was written`;
+  return assertReadAsWritten(documentText(header, toNode(root)), meaning(root, {}), {
+    read: (text, version) => readCompose(text, { version }),
+    what: "compose-file",
+  });
 }

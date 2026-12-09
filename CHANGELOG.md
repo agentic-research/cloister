@@ -8,6 +8,38 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Every value reaches a Kubernetes container as declared (ADR-0074 §7)
+
+- kubelet expands `$(NAME)` in a container's command, args and env values
+  from the container's environment, and reads `$$` as one `$`. The
+  Kubernetes and Knative lowering wrote each value as `cluster.toml` declares
+  it, so one with `$(NAME)` in it reached the process as kubelet filled it
+  in. The lowering doubles each `$` now (`kubeletLiteral`,
+  `cli/lib/cluster/kubelet-values.mjs`), and the process gets the declared
+  value. `cluster k8s` reads an operator's manifest with kubelet's own pass,
+  one left to right. It read `$$$(NAME)` and an unclosed `$(` differently.
+- kubectl and kind read YAML with Go's YAML 1.1 reader, and the lowering and
+  `cluster k8s` wrote YAML 1.2, so `no`, `0755` or `1_000` written plain
+  reached kubectl as a boolean or a number. Every file both write is written
+  by `cli/lib/yaml-text.mjs`, which the compose file now shares. A string is
+  plain only when it is printable ASCII, does not start with a digit, a sign
+  or a dot (Go's readers take `0X1F` and `1e_3` for numbers), and a YAML 1.1
+  and a 1.2 reader both read it as itself, as a key where it is one (`<<` is
+  a merge key). A character a reader takes for a line break, or refuses, is
+  written as its escape, in a value and in a header comment. Each file is
+  read back by both versions before it is returned. One committed compose
+  value starts with a dot and is quoted now: the gateway's mount of
+  `gateway/`.
+- Deciding whether a string is written plain printed a YAML warning for a
+  directive (`%x`) or an unknown tag (`!x`). The warning is read now, and
+  nothing is printed.
+- CI's lowered-kind job runs a bundle declared with every string of
+  `cli/test/fixtures/awkward-strings.mjs` that a command line can hold, and
+  references to names its environment holds, and reads its process's command
+  line and environment back from `/proc` (`dev/process-values.mjs`). `task
+  lint` runs the same check on a model of kubelet. The compose-hold job
+  declares the strings Go's readers read differently from both YAML versions.
+
 ### 2026-12 — Every value reaches compose as written (ADR-0074 §4)
 
 - Compose interpolates every value of a compose file, so a `$` in a bundle's

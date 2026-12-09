@@ -35,7 +35,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - cloister-do:/data
-      - ./gateway:/etc/cloister:ro
+      - "./gateway:/etc/cloister:ro"
 
   mache:
     image: mache:0.8.0

@@ -35,10 +35,16 @@
 // with no scheme, since workerd's external service speaks HTTP to it
 // (`hostFlags`, ADR-0075 §14).
 //
+// Each value reaches the container as cluster.toml declares it. kubelet
+// expands `$(NAME)` in a container's command, args and env values, so each is
+// written through `kubeletLiteral` (kubelet-values.mjs), and the file is
+// written so that a YAML 1.1 reader, as kubectl's is, reads every string as a
+// string (`yamlStreamText`, yaml-text.mjs).
+//
 // The output is a file for the operator to read and apply. Nothing is applied.
 
-import { stringify as stringifyYaml } from "yaml";
-
+import { yamlStreamText } from "../yaml-text.mjs";
+import { kubeletLiteral } from "./kubelet-values.mjs";
 import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, placementFor, portsFor, secretIn, serviceHost, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
@@ -144,7 +150,7 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
     const source = envSource(row);
     if (source === "connection") {
       const c = connections.find((x) => x.from === name && x.name === row.connection);
-      rows.push({ name: row.name, value: `${clusterAddress(c, env, byName, kind, `${where} env "${row.name}"`)}${row.path ?? ""}` });
+      rows.push({ name: row.name, value: kubeletLiteral(`${clusterAddress(c, env, byName, kind, `${where} env "${row.name}"`)}${row.path ?? ""}`) });
       bound.push(`env ${row.name}: the address of connection "${row.connection}"${row.path ? `, with "${row.path}" appended` : ""}`);
     } else if (source === "secret") {
       // The secret as this environment calls it (ADR-0074 §4).
@@ -169,16 +175,16 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
             : ""),
       );
     } else {
-      rows.push({ name: row.name, value: row.value });
+      rows.push({ name: row.name, value: kubeletLiteral(row.value) });
       literal.push(`env ${row.name}`);
     }
   }
   return { rows, literal, bound, secrets, inside, flags };
 }
 
-/** The header every lowered manifest starts with: where each part came from. */
+/** The header every lowered manifest starts with, a comment line each: where each part came from. */
 function headerOf({ name, env, what, external, source, literal, bound, secrets, inside, tail, pinnedBy, resources = {} }) {
-  const section = (title, items) => (items.length ? [`# ${title}`, ...items.map((i) => `#   - ${i}`)] : []);
+  const section = (title, items) => (items.length ? [title, ...items.map((i) => `  - ${i}`)] : []);
   // An image an input names is not declared in cluster.toml, so a bundle may
   // have nothing in these.
   const sections = [
@@ -191,15 +197,14 @@ function headerOf({ name, env, what, external, source, literal, bound, secrets, 
     ...section("For you to provide:", secrets),
   ];
   return [
-    `# LOWERED. Written by \`cloister cluster lower\` from cluster.toml, for env "${env}".`,
-    `# "${name}" as ${what}. Read it before you apply it.`,
-    "#",
-    ...imageLines(source, pinnedBy),
-    "#",
-    ...(sections.length ? [...sections, "#"] : []),
-    ...tail.map((line) => (line === "" ? "#" : `# ${line}`)),
+    `LOWERED. Written by \`cloister cluster lower\` from cluster.toml, for env "${env}".`,
+    `"${name}" as ${what}. Read it before you apply it.`,
     "",
-  ].join("\n");
+    ...imageLines(source, pinnedBy),
+    "",
+    ...(sections.length ? [...sections, ""] : []),
+    ...tail,
+  ];
 }
 
 /**
@@ -210,21 +215,21 @@ function imageLines(source, pinnedBy) {
   const named = {
     operator: [],
     producer: [
-      `# Its image is the one input "${source.input}" publishes for it: cluster.lock.toml records`,
-      `# it at [[inputs.${source.input}.ociBundles]] (ADR-0038).`,
+      `Its image is the one input "${source.input}" publishes for it: cluster.lock.toml records`,
+      `it at [[inputs.${source.input}.ociBundles]] (ADR-0038).`,
     ],
     input: [
-      "# Its image is the one the inputs that run in it name: cluster.lock.toml records it",
-      `# at [inputs.${source.input}.oci] (ADR-0038, ADR-0089 §5).`,
+      "Its image is the one the inputs that run in it name: cluster.lock.toml records it",
+      `at [inputs.${source.input}.oci] (ADR-0038, ADR-0089 §5).`,
     ],
   }[source.by];
   return [
     ...named,
     ...(pinnedBy
-      ? [`# Its image runs by the digest ${pinnedBy} (ADR-0083).`]
+      ? [`Its image runs by the digest ${pinnedBy} (ADR-0083).`]
       : [
-        `# Its image ${source.ref} is not pinned by digest: it runs whatever its tag names`,
-        "# when the pod starts. `cloister cluster resolve` pins one that names a registry (ADR-0083).",
+        `Its image ${source.ref} is not pinned by digest: it runs whatever its tag names`,
+        "when the pod starts. `cloister cluster resolve` pins one that names a registry (ADR-0083).",
       ]),
   ];
 }
@@ -265,14 +270,16 @@ function resourcesOf(bundle) {
 
 /**
  * A container's `command` and `args`, from the bundle's start (`startOf`),
- * each only when it has one. `flags` follow the bundle's args: the addresses
- * of a Worker host's bindings (`hostFlags`), which refuses a host that has
- * flags and no args.
+ * each only when it has one, and each item as kubelet passes it on
+ * (`kubeletLiteral`). `flags` follow the bundle's args: the addresses of a
+ * Worker host's bindings (`hostFlags`), which refuses a host that has flags and
+ * no args.
  */
 function started(external, flags = []) {
   const start = startOf(external);
-  const args = [...start.args, ...flags];
-  return { ...(start.command.length ? { command: start.command } : {}), ...(args.length ? { args } : {}) };
+  const command = start.command.map(kubeletLiteral);
+  const args = [...start.args, ...flags].map(kubeletLiteral);
+  return { ...(command.length ? { command } : {}), ...(args.length ? { args } : {}) };
 }
 
 /**
@@ -376,7 +383,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
     what: `a ${job ? "Job" : "Deployment"}${ports.length ? " and a Service" : ""}`,
     tail: admitted(name, callers, bridgedConnections(bundles, connections, env).filter((e) => e.to === name)),
   });
-  return `${header}\n${objects.map((o) => stringifyYaml(o)).join("---\n")}`;
+  return yamlStreamText(header, objects, `the manifest lowered for "${name}"`);
 }
 
 /**
@@ -434,5 +441,5 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
       "Inside the cluster nothing enforces which caller may reach it: that needs a mesh.",
     ],
   });
-  return `${header}\n${stringifyYaml(service)}`;
+  return yamlStreamText(header, [service], `the manifest lowered for "${name}"`);
 }

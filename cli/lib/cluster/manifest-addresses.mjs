@@ -15,6 +15,8 @@
 // Secret in the manifest is read here for the address in it. Only the host and
 // port that were recognised reach a message.
 
+import { kubeletExpand } from "./kubelet-values.mjs";
+
 /**
  * A Kubernetes object is identified by its API GROUP and kind, never by kind
  * alone: `Service` is a core object and also a Knative one, and the two share
@@ -141,15 +143,9 @@ function entriesOf(obj) {
   return out;
 }
 
-/** A variable reference: a dollar sign, an optional second one (the escape), then a parenthesised name. */
-const VARIABLE = /\$(\$?)\(([^)]+)\)/g;
-
-/** A reference expands from the variables defined so far. The escaped form is the literal reference. An unknown name is left as written. */
+/** `text` as kubelet expands it, from the variables defined so far (`kubeletExpand`). */
 function expand(text, env) {
-  return text.replace(VARIABLE, (whole, escaped, name) => {
-    if (escaped) return whole.slice(1);
-    return env.has(name) ? env.get(name).value : whole;
-  });
+  return kubeletExpand(text, (name) => env.get(name)?.value);
 }
 
 /**

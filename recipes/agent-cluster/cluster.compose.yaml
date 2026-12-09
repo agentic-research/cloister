@@ -40,7 +40,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - cloister-do:/data
-      - ./gateway:/etc/cloister:ro
+      - "./gateway:/etc/cloister:ro"
 
   notme-identity:
     image: notme:0.1.0
