@@ -8,6 +8,27 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `cluster resolve` reads an oci entry in the MCP server.json format's current form, and pins every image it records (ADR-0041, amended 2026-12-09)
+
+- Since schema 2025-10-11 the MCP server.json format writes an oci package's
+  tag inside `identifier` (`ghcr.io/owner/image:1.0.0`) and does not use
+  `version` for it. `cluster resolve` asked a registry for a digest only when
+  `version` was set, so an entry in that form was neither pinned nor refused,
+  and the lock ran its tag. It now reads both forms, and the lock records the
+  image's name, its tag and its digest apart, whichever form the document
+  writes. An entry with no tag asks for `latest`, as Docker reads it. One
+  that states its tag or digest two ways that disagree is refused.
+- Every image the lock records is pinned by digest, or refused: the input's
+  own and each one a bundle in the producer's topology block runs. A
+  producer's second image kept its tag when the registry did not resolve it,
+  with nothing to say why. Under a `mutableTagReason` its row now records
+  `unresolved`, as the first image's does.
+- An identifier that names no registry and writes no digest (`acme/db:1.0`)
+  is refused before any registry is asked, whatever the input states. The
+  probe read its first path component as a host.
+- A bundle in the topology block is matched to its image before any registry
+  is asked.
+
 ### 2026-12 — Kubernetes and `inspect` read a bundle's image from the same decision (ADR-0083, amended 2026-12-09)
 
 - `cluster lower` writes the image every placement runs for a bundle. That
