@@ -100,7 +100,7 @@ export interface CoreEnv {
   /// every receipt's `actor_fp` field. When unset, derived from the
   /// pubkey at startup. Pinning it via binding lets the operator
   /// publish a stable fingerprint across pubkey reloads in dev.
-  RECEIPT_ACTOR_FP?: string;
+  RECEIPT_ACTOR_FP?: string | null;
   /// Interlace receipt signing delegated to notme's `ReceiptSigner` RPC
   /// entrypoint (notme ADR-014 / cloister-35ccf7). Its OWN binding, NOT an
   /// `entrypoint` pinned on `NOTME` above — that binding is live for the
@@ -142,7 +142,7 @@ export interface CoreEnv {
   /// or unset, derives one KEK for the cluster. Pinned in the vault's own
   /// storage on first use, like VAULT_KEK_SOURCE, because flipping it changes
   /// the derived key. See `src/vault-store.ts` §"Tenant-scoped KEK".
-  VAULT_KEK_TENANT_SCOPED?: string;
+  VAULT_KEK_TENANT_SCOPED?: string | null;
   /// Workerd disk-service binding for `file://` KEK sources. The
   /// bound directory holds the keyfile; `file:///kek.bin` resolves
   /// to a GET against that disk service for `/kek.bin`. Optional —

@@ -424,16 +424,21 @@ test("a binding the template takes from the environment stays so when the gatewa
   // (test/vault-store.test.ts, test/routes/lease-gate.test.ts,
   // test/storage/ca-bundle-source.test.ts,
   // test/routes/well-known-identity.test.ts, test/routes/disclosure.test.ts,
-  // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts).
+  // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts,
+  // test/routes/bead-create-orchestrator-backend.test.ts, test/cors.test.ts).
   // A value added here gets one.
   assert.deepEqual(templateEnvironment(TEMPLATE), [
     "VAULT_KEK_SOURCE",
+    "VAULT_KEK_TENANT_SCOPED",
     "INTERLACE_ROOT_PUBKEY",
     "INTERLACE_MASTER_PUBKEY",
     "INTERLACE_DISCLOSURE_HMAC_KEY",
     "INTERLACE_ACTOR_FP",
     "RECEIPT_SIGNING_KEY",
     "RECEIPT_EPOCH",
+    "RECEIPT_ACTOR_FP",
+    "BEAD_STORAGE_BACKEND",
+    "ALLOWED_ORIGINS",
   ]);
 });
 

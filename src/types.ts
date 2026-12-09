@@ -189,10 +189,13 @@ export interface Env extends CoreEnv {
   /// Both paths preserve the §13.4 audit chain via the bead_id column on
   /// TrustStore's peer_attestations (sub-bead 1, cloister-dea77c).
   /// Empty / unset / unrecognized → defaults to "do" for back-compat.
-  BEAD_STORAGE_BACKEND?: string;
-  /// Comma-separated list of allowed CORS origins. "*" (default) is wildcard
-  /// — fine for local dev, tighten before prod. Example: "https://notme.bot,http://localhost:*"
-  ALLOWED_ORIGINS?: string;
+  /// Taken from the environment under workerd, like CoreEnv's configuration
+  /// (ADR-0090 §5), so it may be null, which reads as unset.
+  BEAD_STORAGE_BACKEND?: string | null;
+  /// Comma-separated list of allowed CORS origins. Empty, null or "*" admits
+  /// any origin — fine for local dev, tighten before prod. Example:
+  /// "https://notme.bot,http://localhost:*"
+  ALLOWED_ORIGINS?: string | null;
   /// HMAC key (base64-standard or base64url, 32+ bytes) used to sign
   /// disclosure-endpoint cursors (cloister-bdef0c / threat model §9.4).
   /// Same key on every replica so cursors round-trip across instances.

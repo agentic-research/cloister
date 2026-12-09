@@ -28,6 +28,12 @@ describe("pickAllowedOrigin (default = wildcard)", () => {
   it("treats whitespace as unset", () => {
     expect(pickAllowedOrigin(req("https://x"), "   ")).toBe("https://x");
   });
+
+  it("treats empty and null as unset: null is what workerd binds when the gateway's host declares the value and its process lacks the variable (ADR-0090 §5)", () => {
+    expect(pickAllowedOrigin(req("https://x"), "")).toBe("https://x");
+    expect(pickAllowedOrigin(req("https://x"), null)).toBe("https://x");
+    expect(pickAllowedOrigin(req(), null)).toBe("*");
+  });
 });
 
 describe("pickAllowedOrigin (allowlist)", () => {

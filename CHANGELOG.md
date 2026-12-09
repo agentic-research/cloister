@@ -8,6 +8,24 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Every value the gateway reads is declared on both paths (ADR-0090 §5)
+
+- `VAULT_KEK_TENANT_SCOPED`, `RECEIPT_ACTOR_FP`, `BEAD_STORAGE_BACKEND` and
+  `ALLOWED_ORIGINS` were read in `src/` and declared in neither
+  `config.capnp` nor `wrangler.toml`, so under workerd nothing could set
+  them. `config.capnp` takes each `fromEnvironment`, as it takes the seven
+  values before them, and `wrangler.toml` declares each empty in `[vars]`.
+  None is a secret: a deployment writes its value there. One a deployment
+  set as a Cloudflare secret moves to `[vars]`, since a deploy replaces a
+  remote secret with the var of its name (wrangler's deploy check says so,
+  and runs only when wrangler is interactive or given `--strict`).
+- Each reads `null` as unset, with a test, and the receipt fingerprint pin
+  has its first tests. `kekTenantScoped` (`src/vault-store.ts`) is the one
+  reading of the vault's per-tenant flag, for the pin and the key alike.
+- `lint:binding-parity` refuses a name read in `src/` that neither path
+  declares. It skipped one before. Dev mode's names (`CLOISTER_MODE`,
+  `DEV_*`) are the exception: only a dev run supplies them.
+
 ### 2026-12 — The gateway's configuration values come from its host's environment (ADR-0090 §5)
 
 - `config.capnp` takes each value of one deployment from the environment:

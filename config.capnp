@@ -186,6 +186,13 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "VAULT_KEK_SOURCE",
       fromEnvironment = "VAULT_KEK_SOURCE",
     ),
+    # "1" derives the vault's KEK per tenant (ADR-0030 §A3); anything else,
+    # empty or null derives one for the cluster. The vault pins it on first
+    # use, beside the source, and refuses to derive its key when it changes,
+    # since the key would change with it.
+    ( name = "VAULT_KEK_TENANT_SCOPED",
+      fromEnvironment = "VAULT_KEK_TENANT_SCOPED",
+    ),
 
     # ── Configuration values (cloister-9aeb3f, ADR-0090 §5) ─────────────
     #
@@ -234,6 +241,21 @@ const cloisterWorker :Workerd.Worker = (
     ),
     ( name = "RECEIPT_EPOCH",
       fromEnvironment = "RECEIPT_EPOCH",
+    ),
+    # The fingerprint receipts carry, 64 hex digits, when the operator pins
+    # it. Empty or null derives it from the signer's public key.
+    ( name = "RECEIPT_ACTOR_FP",
+      fromEnvironment = "RECEIPT_ACTOR_FP",
+    ),
+    # Two settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
+    # empty or null; and the origins CORS admits, comma-separated, any origin
+    # when empty or null. Not secrets, but values of one deployment all the
+    # same.
+    ( name = "BEAD_STORAGE_BACKEND",
+      fromEnvironment = "BEAD_STORAGE_BACKEND",
+    ),
+    ( name = "ALLOWED_ORIGINS",
+      fromEnvironment = "ALLOWED_ORIGINS",
     ),
 
     # ── Service bindings (workerd-native) ──────────────────────────────────

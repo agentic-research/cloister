@@ -31,7 +31,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { DeclaredService } from "../vault/src/inject";
-import { kekSourceSpec } from "../src/vault-store";
+import { kekSourceSpec, kekTenantScoped } from "../src/vault-store";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {
@@ -540,6 +540,22 @@ describe("kekSourceSpec: the one reading of VAULT_KEK_SOURCE", () => {
     expect(kekSourceSpec({})).toBe("");
     expect(kekSourceSpec({ VAULT_KEK_SOURCE: "" })).toBe("");
     expect(kekSourceSpec({ VAULT_KEK_SOURCE: null })).toBe("");
+  });
+});
+
+describe("kekTenantScoped: the one reading of VAULT_KEK_TENANT_SCOPED", () => {
+  it("is true for \"1\", trimmed, and nothing else", () => {
+    expect(kekTenantScoped({ VAULT_KEK_TENANT_SCOPED: "1" })).toBe(true);
+    expect(kekTenantScoped({ VAULT_KEK_TENANT_SCOPED: " 1\n" })).toBe(true);
+    for (const value of ["0", "true", "yes", "11"]) {
+      expect(kekTenantScoped({ VAULT_KEK_TENANT_SCOPED: value }), value).toBe(false);
+    }
+  });
+
+  it("is false when none is given: unset, empty, or null, which workerd binds when the gateway's host declares the value and its process lacks the variable (ADR-0090 §5)", () => {
+    expect(kekTenantScoped({})).toBe(false);
+    expect(kekTenantScoped({ VAULT_KEK_TENANT_SCOPED: "" })).toBe(false);
+    expect(kekTenantScoped({ VAULT_KEK_TENANT_SCOPED: null })).toBe(false);
   });
 });
 

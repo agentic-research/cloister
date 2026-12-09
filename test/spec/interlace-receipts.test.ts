@@ -214,6 +214,48 @@ describe("integration: receipt emission on POST /mcp", () => {
     expect(decoded.value.commitment.epoch).toBe(1);
   });
 
+  it("carries the fingerprint RECEIPT_ACTOR_FP pins, and the signer's derived one when it is unset, empty, null (ADR-0090 §5) or not 64 hex digits", async () => {
+    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
+    const bundle = await makeBundleResponder(rootKey);
+    const responder = async (req: Request) => {
+      if (new URL(req.url).pathname === "/internal/ca-bundle") {
+        return new Response(JSON.stringify(bundle), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const derived = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", PUB as BufferSource)));
+    const cases: Array<[string | null | undefined, number[]]> = [
+      ["ab".repeat(32), Array(32).fill(0xab)],
+      ["AB".repeat(32), Array(32).fill(0xab)],
+      [undefined, derived],
+      ["", derived],
+      [null, derived],
+      ["ab".repeat(31), derived],
+      ["zz".repeat(32), derived],
+    ];
+    for (const [value, expected] of cases) {
+      const testEnv = envWith({
+        INTERLACE_ROOT_PUBKEY: publicKeyB64,
+        RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
+        RECEIPT_ACTOR_FP:      value,
+      }, responder);
+      if (value === undefined) delete testEnv.RECEIPT_ACTOR_FP;
+      const route = new McpEdgeRoute([NOOP_BACKEND]);
+      const { request } = await signedMcpRequest({
+        method: "tools/call",
+        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        url: "https://example.com/mcp",
+        tsMs: Date.now(),
+      });
+      const resp = await route.handle(request, testEnv);
+      expect(resp.status, String(value)).toBe(200);
+      const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
+      expect(decoded.ok, String(value)).toBe(true);
+      if (!decoded.ok) return;
+      expect(Array.from(decoded.value.commitment.actorFp), String(value)).toEqual(expected);
+    }
+  });
+
   it("does NOT emit a receipt on a 401 lease-rejection response", async () => {
     const { publicKeyB64 } = await makeRootKey();
     // NOTME returns nothing useful — but the route should still 401

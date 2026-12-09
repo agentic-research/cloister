@@ -1,7 +1,9 @@
 /**
  * CORS allowlist — env-driven, dev-default-wildcard.
  *
- * Reads `ALLOWED_ORIGINS` (comma-separated). When unset or "*", returns the
+ * Reads `ALLOWED_ORIGINS` (comma-separated). When unset, empty, null (which
+ * workerd binds to a value the gateway's host declares and its process lacks,
+ * ADR-0090 §5) or "*", returns the
  * request's Origin header verbatim (or "*" when there's no Origin) — this is
  * the dev-friendly default that matches today's behavior.
  *
@@ -18,7 +20,7 @@ export type AllowOrigin = "*" | string;
 
 export function pickAllowedOrigin(
   request: Request,
-  allowedOrigins: string | undefined,
+  allowedOrigins: string | null | undefined,
 ): AllowOrigin {
   const origin = request.headers.get("Origin");
   const list = (allowedOrigins ?? "").trim();

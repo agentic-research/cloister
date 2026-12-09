@@ -20,6 +20,7 @@ import {
   bindingsInWrangler,
   findViolations,
   DECLARED_ASYMMETRY,
+  isDevModeName,
 } from "../binding-parity.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
@@ -139,6 +140,32 @@ test("a binding read in src/ but present on only one path is a violation", async
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("a binding read in src/ and declared on neither path is a violation, unless it is one of dev mode's names", async () => {
+  // Four values were read and declared nowhere, while the rail skipped such a
+  // name: no deployment could set them. DEVICE_ID is not one of dev mode's
+  // names, though it starts like one: lint:no-dev-mode reads DEV_*.
+  const dir = await checkout({ reads: ["GHOST_BINDING", "CLOISTER_MODE", "DEV_GHOST", "DEVICE_ID"] });
+  try {
+    assert.deepEqual(findViolations(dir), [
+      { name: "DEVICE_ID", missingFrom: `wrangler.toml and ${GATEWAY_CONFIG_FILE}` },
+      { name: "GHOST_BINDING", missingFrom: `wrangler.toml and ${GATEWAY_CONFIG_FILE}` },
+    ]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("the names the shipped tree reads and declares on neither path are dev mode's, and it reads some", () => {
+  // The exception is not vacuous: src/ reads CLOISTER_MODE and the DEV_*
+  // inputs, and no deployment path declares one.
+  const cfg = bindingsOnWorkerd(ROOT);
+  const wr = bindingsInWrangler(ROOT);
+  const nowhere = [...bindingsReadInSrc(ROOT)].filter((name) => !cfg.has(name) && !wr.has(name) && !(name in DECLARED_ASYMMETRY));
+  assert.ok(nowhere.includes("CLOISTER_MODE"), `src/ reads CLOISTER_MODE and no path declares it; got ${nowhere.join(", ")}`);
+  assert.ok(nowhere.some((name) => name.startsWith("DEV_")), `src/ reads a DEV_* input; got ${nowhere.join(", ")}`);
+  assert.deepEqual(nowhere.filter((name) => !isDevModeName(name)), []);
 });
 
 test("a binding the template declares is on the workerd path once the render writes it, and not before", async () => {
