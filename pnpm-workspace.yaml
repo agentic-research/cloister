@@ -20,6 +20,14 @@ packages:
 # this file; the user's own config.yaml does not.
 packageImportMethod: hardlink
 
+# Node is stated once, as `engines.node` in package.json, and this holds every
+# install to it. pnpm refuses an install on a Node that range does not admit,
+# and an install of a dependency that declares it does not run on the Node
+# installing it, where an optional one is left out. Without it pnpm warns and
+# installs both. lint/test/node-range.test.mjs holds the range to what every
+# locked dependency declares, and runs an install outside it.
+engineStrict: true
+
 # One workerd (ADR-0001, amended 2026-12-06). miniflare depends on an exact
 # workerd, and wrangler and @cloudflare/vitest-pool-workers on an exact
 # miniflare, so package.json names all three exactly and they move together:

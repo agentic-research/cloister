@@ -221,7 +221,9 @@ records the direction and what exists.
 
 ## Install
 
-You need Node.js 22 or newer, Rust, [Task](https://taskfile.dev) 3.55 or newer,
+You need a Node.js release that `engines.node` in [package.json](package.json)
+admits (the install refuses another, and names the range), Rust,
+[Task](https://taskfile.dev) 3.55 or newer,
 and the Cap'n Proto compiler with its standard schemas (`brew install capnp` on macOS;
 `apt-get install capnproto libcapnp-dev` on Debian/Ubuntu, where the compiler
 and the schemas are separate packages). On Linux the install also links
