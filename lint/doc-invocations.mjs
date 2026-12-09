@@ -30,6 +30,14 @@
 //       itself reports (`task --list-all --json`): the Taskfiles are not
 //       re-parsed here.
 //
+// A file `cloister init` copies into a scaffold (each recipe's README) is
+// read where it ends up: in a cluster directory, beside the scaffold's
+// Taskfile (recipes/_shared/Taskfile.yml). There a `task …` line names a task
+// of that Taskfile alone, and a `cloister …` line names no command declared
+// to work on a Cloister checkout (`worksIn: "checkout"`). Every other document
+// may name the repository's tasks or a scaffold's, since the docs tell a user
+// to run both.
+//
 // What it does not prove: that a documented command succeeds, or, for a
 // command that does not declare its arguments yet, that its positionals are
 // right. A command whose entry declares no flags has its words checked and its
@@ -42,6 +50,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseShell } from "shell-quote";
 
+import { RECIPE_FILES, SHARED_FILES, listRecipes } from "../cli/commands/init.mjs";
 import { FlagsError, parseFlags } from "../cli/lib/flags.mjs";
 import { COMMANDS, GLOBAL_OPTIONS, commandFor } from "../cli/surface.mjs";
 import { isDatedRecord } from "./lib/dated-records.mjs";
@@ -49,6 +58,9 @@ import { listedTasks } from "./lib/task-list.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_FENCES = new Set(["sh", "bash", "shell", "console"]);
+
+/** The directory whose files `cloister init` copies into every scaffold. */
+const SHARED = "recipes/_shared";
 
 /** The markdown files whose invocations are held to the CLI. */
 export function gatedDocs(root = ROOT) {
@@ -161,15 +173,29 @@ export function cloisterArgs(argv) {
 
 const GLOBAL_FLAGS = new Set(GLOBAL_OPTIONS.map((o) => o.flag));
 
-/** Why `args` (after `cloister`) is not a declared invocation, or null when it is. */
-export function cloisterProblem(args) {
-  // Global options may sit before the command words.
+/** `args` (after `cloister`) without the global options that may sit before the command words. */
+function withoutGlobalOptions(args) {
   let i = 0;
   while (i < args.length && GLOBAL_FLAGS.has(args[i].split("=")[0])) {
     const option = GLOBAL_OPTIONS.find((o) => o.flag === args[i].split("=")[0]);
     i += option.value && !args[i].includes("=") ? 2 : 1;
   }
-  const rest = args.slice(i);
+  return args.slice(i);
+}
+
+/** The command `args` (after `cloister`) runs, as declared, or undefined. */
+function declaredCommand(args) {
+  const words = [];
+  for (const a of withoutGlobalOptions(args)) {
+    if (a.startsWith("-")) break;
+    words.push(a);
+  }
+  return words.length ? commandFor(words) : undefined;
+}
+
+/** Why `args` (after `cloister`) is not a declared invocation, or null when it is. */
+export function cloisterProblem(args) {
+  const rest = withoutGlobalOptions(args);
   const words = [];
   for (const a of rest) {
     if (a.startsWith("-")) break;
@@ -243,52 +269,104 @@ function parsedProblem(declared, after) {
  * (recipes/_shared/), since the docs tell a user to run those inside one.
  */
 export function taskNames(root = ROOT) {
-  return new Set([...listedTasks(root), ...listedTasks(resolve(root, "recipes/_shared"), ["--taskfile", "Taskfile.yml"])]);
+  return new Set([...listedTasks(root), ...scaffoldTaskNames(root)]);
 }
 
-/** Why `args` (after `task`) names a task that does not exist, or null. */
-export function taskProblem(args, names) {
+/** The tasks a scaffold has: those of the Taskfile `cloister init` copies into it, as Task lists them. */
+export function scaffoldTaskNames(root = ROOT) {
+  return new Set(listedTasks(resolve(root, SHARED), ["--taskfile", "Taskfile.yml"]));
+}
+
+/**
+ * The markdown files `cloister init` copies into a scaffold, as paths in this
+ * repository: each recipe's own (RECIPE_FILES, from each recipe it lists),
+ * and those every scaffold gets (SHARED_FILES).
+ */
+export function scaffoldDocs(root = ROOT) {
+  const markdown = (f) => f.endsWith(".md");
+  return [
+    ...listRecipes(resolve(root, "recipes")).flatMap((r) => RECIPE_FILES.filter(markdown).map((f) => `recipes/${r}/${f}`)),
+    ...SHARED_FILES.filter(markdown).map((f) => `${SHARED}/${f}`),
+  ];
+}
+
+/**
+ * Why `args` (after `task`) names a task that does not exist, or null. In a
+ * document read in a scaffold (`scaffold`), `names` is the scaffold's tasks.
+ */
+export function taskProblem(args, names, { scaffold = false } = {}) {
   for (const a of args) {
     if (a === "--") break; // arguments to the task
     if (a.startsWith("-")) return null; // `task --list`, `task -f …`: Task's own flags; not a task name
     if (a.includes("=")) continue; // `task foo VAR=value`
-    if (!names.has(a)) return `\`task ${a}\` is not a task (task --list-all)`;
+    if (!names.has(a)) {
+      return scaffold
+        ? `\`task ${a}\` is not a task a scaffold has: \`cloister init\` copies this file into a cluster directory, beside ${SHARED}/Taskfile.yml`
+        : `\`task ${a}\` is not a task (task --list-all)`;
+    }
   }
   return null;
+}
+
+/** Why `args` (after `cloister`) names a command a cluster directory cannot run, or null. */
+export function scaffoldCloisterProblem(args) {
+  const declared = declaredCommand(args);
+  if (declared?.worksIn !== "checkout") return null;
+  return `\`cloister ${declared.name}\` works on a Cloister checkout, and \`cloister init\` copies this file into a cluster directory`;
+}
+
+/**
+ * Every invocation in one markdown text that does not hold, as
+ * `{ line, text, problem }`. `names` are the tasks it may name; `scaffold`
+ * says the text is read in a scaffold.
+ */
+export function invocationProblems(markdown, { names, scaffold = false }) {
+  const found = [];
+  let checked = 0;
+  let flagsUnchecked = 0;
+  for (const { line, text } of shellFences(markdown)) {
+    let commands;
+    try {
+      commands = simpleCommands(text);
+    } catch (error) {
+      found.push({ line, text, problem: `not a shell line: ${error.message}` });
+      continue;
+    }
+    for (const argv of commands) {
+      const cloister = cloisterArgs(argv);
+      if (cloister) {
+        checked += 1;
+        const declared = declaredCommand(cloister);
+        if (declared && !declared.flags) flagsUnchecked += 1;
+        const problem = cloisterProblem(cloister) ?? (scaffold ? scaffoldCloisterProblem(cloister) : null);
+        if (problem) found.push({ line, text, problem });
+      } else if (basename(argv[0]) === "task") {
+        checked += 1;
+        const problem = taskProblem(argv.slice(1), names, { scaffold });
+        if (problem) found.push({ line, text, problem });
+      }
+    }
+  }
+  return { found, checked, flagsUnchecked };
 }
 
 /** Every documented invocation that does not hold, as `{ file, line, text, problem }`. */
 export function problems(root = ROOT) {
   const names = taskNames(root);
+  const inScaffold = new Set(scaffoldDocs(root));
+  const scaffoldNames = scaffoldTaskNames(root);
   const found = [];
   let checked = 0;
   let flagsUnchecked = 0;
   for (const file of gatedDocs(root)) {
-    const markdown = readFileSync(resolve(root, file), "utf8");
-    for (const { line, text } of shellFences(markdown)) {
-      let commands;
-      try {
-        commands = simpleCommands(text);
-      } catch (error) {
-        found.push({ file, line, text, problem: `not a shell line: ${error.message}` });
-        continue;
-      }
-      for (const argv of commands) {
-        const cloister = cloisterArgs(argv);
-        if (cloister) {
-          checked += 1;
-          const words = cloister.filter((a) => !a.startsWith("-"));
-          const declared = commandFor(words);
-          if (declared && !declared.flags) flagsUnchecked += 1;
-          const problem = cloisterProblem(cloister);
-          if (problem) found.push({ file, line, text, problem });
-        } else if (basename(argv[0]) === "task") {
-          checked += 1;
-          const problem = taskProblem(argv.slice(1), names);
-          if (problem) found.push({ file, line, text, problem });
-        }
-      }
-    }
+    const scaffold = inScaffold.has(file);
+    const read = invocationProblems(readFileSync(resolve(root, file), "utf8"), {
+      names: scaffold ? scaffoldNames : names,
+      scaffold,
+    });
+    found.push(...read.found.map((p) => ({ file, ...p })));
+    checked += read.checked;
+    flagsUnchecked += read.flagsUnchecked;
   }
   return { found, checked, flagsUnchecked };
 }

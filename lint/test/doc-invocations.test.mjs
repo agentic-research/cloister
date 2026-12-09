@@ -8,7 +8,21 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 
-import { cloisterArgs, cloisterProblem, problems, shellFences, simpleCommands, taskNames, taskProblem } from "../doc-invocations.mjs";
+import {
+  cloisterArgs,
+  cloisterProblem,
+  gatedDocs,
+  invocationProblems,
+  problems,
+  scaffoldCloisterProblem,
+  scaffoldDocs,
+  scaffoldTaskNames,
+  shellFences,
+  simpleCommands,
+  taskNames,
+  taskProblem,
+} from "../doc-invocations.mjs";
+import { listRecipes } from "../../cli/commands/init.mjs";
 import { COMMANDS } from "../../cli/surface.mjs";
 
 test("every documented invocation in the shipped docs holds, and there are many", () => {
@@ -105,6 +119,45 @@ test("a task invocation names tasks Task knows, including a scaffold's", () => {
   assert.equal(taskProblem(["test", "--", "-run", "X"], names), null);
   assert.equal(taskProblem(["init", "--", "--recipe", "x"], names), null);
   assert.match(taskProblem(["plan:bundle"], names), /`task plan:bundle` is not a task/);
+});
+
+test("the documents cloister init copies into a scaffold are every recipe's README, and the gate reads each", () => {
+  const docs = scaffoldDocs();
+  assert.deepEqual(docs, listRecipes("recipes").map((r) => `recipes/${r}/README.md`));
+  assert.ok(docs.length >= 4, `only ${docs.length} scaffold documents`);
+  const gated = new Set(gatedDocs());
+  assert.deepEqual(docs.filter((f) => !gated.has(f)), [], "a scaffold document the gate does not read");
+});
+
+test("a document read in a scaffold names the scaffold's tasks, and no command that works on a checkout", () => {
+  const scaffold = scaffoldTaskNames();
+  assert.ok(scaffold.has("up") && scaffold.has("down") && scaffold.has("pull"), "the tasks cloister init gives a scaffold");
+  assert.ok(!scaffold.has("lint") && !scaffold.has("dev"), "the repository's tasks are not a scaffold's");
+  const md = [
+    "```sh",
+    "cd <out>",
+    "task up",
+    "task down -- --destroy",
+    "cloister cluster up --dir .",
+    "cloister cluster generate",
+    "task dev",
+    "task cluster:up",
+    "cloister dev bootstrap",
+    "cloister --color never dev serve --dir .",
+    "```",
+  ].join("\n");
+  const inScaffold = invocationProblems(md, { names: scaffold, scaffold: true });
+  assert.deepEqual(inScaffold.found.map((p) => [p.line, p.problem]), [
+    [7, "`task dev` is not a task a scaffold has: `cloister init` copies this file into a cluster directory, beside recipes/_shared/Taskfile.yml"],
+    [8, "`task cluster:up` is not a task a scaffold has: `cloister init` copies this file into a cluster directory, beside recipes/_shared/Taskfile.yml"],
+    [9, "`cloister dev bootstrap` works on a Cloister checkout, and `cloister init` copies this file into a cluster directory"],
+    [10, "`cloister dev serve` works on a Cloister checkout, and `cloister init` copies this file into a cluster directory"],
+  ]);
+  assert.equal(inScaffold.checked, 8);
+  // The same lines in a document read in the checkout hold: the repository
+  // has those tasks, and a checkout is where `cloister dev` works.
+  assert.deepEqual(invocationProblems(md, { names: taskNames(), scaffold: false }).found, []);
+  assert.equal(scaffoldCloisterProblem(["cluster", "up", "--dir", "."]), null);
 });
 
 test("every declared flag is a bare --name, with its placeholder in `value`", () => {

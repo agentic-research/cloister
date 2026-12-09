@@ -87,7 +87,11 @@ export const HARNESS_ENV = Object.freeze({
  *   A positional, named `<like-this>`; only a command's last may be repeatable.
  * @typedef {{name: string, usage: string, summary: string, detail?: string,
  *            arguments?: Argument[], flags?: Flag[], examples?: string[],
- *            seeAlso?: string}} Command
+ *            seeAlso?: string, standalone?: boolean, worksIn?: "checkout"}} Command
+ *   `worksIn: "checkout"`: the directory the command works on (`--dir`, by
+ *   default the current one) is a Cloister checkout, and the command refuses
+ *   another (cli/lib/dev/checkout.mjs). A document `cloister init` copies into
+ *   a cluster directory names no such command (lint/doc-invocations.mjs).
  */
 
 /** Global flags are plain declaration data so terminal help and Markdown agree. */
@@ -157,6 +161,7 @@ export const COMMANDS = [
   },
   {
     name: "dev bootstrap",
+    worksIn: "checkout",
     usage: "cloister dev bootstrap [--dir <checkout>]",
     summary: "Prepare a checkout for local development",
     detail:
@@ -169,6 +174,7 @@ export const COMMANDS = [
   },
   {
     name: "dev serve",
+    worksIn: "checkout",
     usage: "cloister dev serve [--dir <checkout>]",
     summary: "Run Cloister locally on port 8787",
     detail:
@@ -180,6 +186,7 @@ export const COMMANDS = [
   },
   {
     name: "dev test",
+    worksIn: "checkout",
     usage: "cloister dev test [--dir <checkout>]",
     summary: "Run every repository Node test discovered by convention",
     detail:

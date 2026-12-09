@@ -101,7 +101,7 @@ test("a digest failure on the LLO asset stops the start", async () => {
 test("dev serve does not start the router when the wasm cannot be provided", async () => {
   let started = false;
   let err = "";
-  const code = await devMain(["serve", "--dir", "/tmp/cloister"], {
+  const code = await devMain(["serve", "--dir", ROOT], {
     ensureWorkerArtifacts: async () => { throw new Error("building cloister_cas.wasm failed"); },
     startLocalRouter: () => { started = true; return {}; },
     waitForChild: async () => 0,

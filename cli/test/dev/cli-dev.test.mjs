@@ -2,19 +2,37 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { main } from "../../commands/dev.mjs";
+import { main as cli } from "../../index.mjs";
+import { checkoutProblem } from "../../lib/dev/checkout.mjs";
+import { COMMANDS } from "../../surface.mjs";
+
+/** This repository: a Cloister checkout. */
+const CHECKOUT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+
+/** A directory holding the given files, removed after the test. */
+function directory(t, files) {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-dev-dir-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [name, body] of Object.entries(files)) writeFileSync(join(dir, name), body);
+  return dir;
+}
 
 test("dev bootstrap accepts an explicit checkout directory", async () => {
   const calls = [];
-  const code = await main(["bootstrap", "--dir", "/tmp/cloister"], {
+  const code = await main(["bootstrap", "--dir", CHECKOUT], {
     bootstrapLocalDev: async (options) => calls.push(options),
     log: () => {},
     errLog: () => {},
     env: { FIXTURE: "1" },
   });
   assert.equal(code, 0);
-  assert.equal(calls[0].root, "/tmp/cloister");
+  assert.equal(calls[0].root, CHECKOUT);
   assert.deepEqual(calls[0].env, { FIXTURE: "1" });
 });
 
@@ -22,7 +40,7 @@ test("dev serve starts the first-party router and waits for its exit", async () 
   const child = { pid: 42 };
   let started;
   let ensured;
-  const code = await main(["serve", "--dir", "/tmp/cloister"], {
+  const code = await main(["serve", "--dir", CHECKOUT], {
     ensureWorkerArtifacts: async (options) => { ensured = options; },
     startLocalRouter: (options) => { started = options; return child; },
     waitForChild: async (value) => {
@@ -33,15 +51,15 @@ test("dev serve starts the first-party router and waits for its exit", async () 
     errLog: () => {},
     env: {},
   });
-  assert.equal(started.root, "/tmp/cloister");
+  assert.equal(started.root, CHECKOUT);
   // The Worker's wasm must be provided BEFORE the router starts (cloister-1b92fa).
-  assert.equal(ensured.root, "/tmp/cloister");
+  assert.equal(ensured.root, CHECKOUT);
   assert.equal(code, 7);
 });
 
 test("dev test invokes one deterministic first-party runner", async () => {
   const calls = [];
-  const code = await main(["test", "--dir", "/tmp/cloister"], {
+  const code = await main(["test", "--dir", CHECKOUT], {
     runNodeTests: (options) => {
       calls.push(options);
       return 9;
@@ -51,8 +69,42 @@ test("dev test invokes one deterministic first-party runner", async () => {
     env: { FIXTURE: "1" },
   });
   assert.equal(code, 9);
-  assert.equal(calls[0].root, "/tmp/cloister");
+  assert.equal(calls[0].root, CHECKOUT);
   assert.deepEqual(calls[0].env, { FIXTURE: "1" });
+});
+
+test("a checkout is a directory whose package.json names the package this CLI's checkout names", (t) => {
+  assert.equal(checkoutProblem(CHECKOUT), null);
+  const cluster = directory(t, { "cluster.toml": "" });
+  assert.equal(checkoutProblem(cluster), `${cluster} is not a Cloister checkout: it has no package.json`);
+  const other = directory(t, { "package.json": JSON.stringify({ name: "my-worker" }) });
+  assert.equal(
+    checkoutProblem(other),
+    `${other} is not a Cloister checkout: its package.json names "my-worker", and a checkout's names "cloister"`,
+  );
+  // A CLI whose own checkout names no package recognises none, rather than
+  // every directory that has no package.json either.
+  const unnamed = directory(t, { "package.json": "{}" });
+  assert.throws(() => checkoutProblem(cluster, unnamed), /names no package, so a checkout cannot be recognised/);
+});
+
+test("every command declared to work on a checkout refuses a cluster directory, and writes nothing there", async (t) => {
+  const declared = COMMANDS.filter((c) => c.worksIn === "checkout");
+  assert.deepEqual(declared.map((c) => c.name), ["dev bootstrap", "dev serve", "dev test"]);
+  for (const command of declared) {
+    const cluster = directory(t, { "cluster.toml": "" });
+    let stderr = "";
+    const code = await cli([...command.name.split(" "), "--dir", cluster], {
+      stdout: { write: () => true },
+      stderr: { write: (s) => { stderr += s; return true; } },
+      env: { NO_COLOR: "1" },
+    });
+    assert.equal(code, 2, `${command.name}: ${stderr}`);
+    assert.match(stderr, new RegExp(`cloister ${command.name}: ${cluster} is not a Cloister checkout: it has no package\\.json`));
+    assert.match(stderr, /A cluster directory runs with `cloister cluster up`/);
+    assert.deepEqual(readdirSync(cluster), ["cluster.toml"], `${command.name} wrote into the cluster directory`);
+    assert.equal(existsSync(join(cluster, ".env.local")), false);
+  }
 });
 
 test("dev help has no bootstrap, router, or test side effects", async () => {

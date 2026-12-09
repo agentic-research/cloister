@@ -251,9 +251,11 @@ test("PROPERTY: every recipe on disk is instantiable by the init CLI", async () 
 // A recipe cannot carry a literal fingerprint — it is SHA-256 over a specific
 // deployment's master key, and a scaffolded placeholder would publish a `kid`
 // no verifier resolves, which is worse than the 404 it replaces. What a recipe
-// CAN do is say how the value arrives: `cloister dev bootstrap` derives it into
-// INTERLACE_ACTOR_FP, which src/routes/actor-fingerprint.ts accepts as the
-// fallback.
+// CAN do is say how the value arrives: `[gateway.actor].fingerprint` in its
+// cluster.toml, or the INTERLACE_ACTOR_FP binding src/routes/actor-fingerprint.ts
+// accepts as the fallback. Its README is read in a scaffold, where
+// `cloister dev bootstrap` does not run (it works on a checkout, and
+// lint:doc-invocations refuses it there), so the README names one of those two.
 //
 // So the property is on the DOCS, which is where the lie actually was.
 // agent-cluster's README promised "the well-known discovery surface enabled"
@@ -287,7 +289,7 @@ test("PROPERTY: no recipe declares an identity route it cannot answer", () => {
     // No literal, so the README must say where the fingerprint comes from.
     const readmePath = resolve(recipesRoot, name, "README.md");
     const readme = existsSync(readmePath) ? readFileSync(readmePath, "utf8") : "";
-    if (readme.includes("INTERLACE_ACTOR_FP") || readme.includes("dev bootstrap")) continue;
+    if (readme.includes("INTERLACE_ACTOR_FP") || readme.includes("[gateway.actor].fingerprint")) continue;
 
     offenders.push(
       `recipes/${name} declares ${declared.join(", ")} with no ` +

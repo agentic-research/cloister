@@ -6,8 +6,9 @@ import { resolve } from "node:path";
 import { bootstrapLocalDev as defaultBootstrapLocalDev } from "../lib/dev/bootstrap.mjs";
 import { startLocalRouter as defaultStartLocalRouter } from "../lib/dev/router.mjs";
 import { ensureWorkerArtifacts as defaultEnsureWorkerArtifacts } from "../lib/dev/worker-artifacts.mjs";
+import { checkoutProblem } from "../lib/dev/checkout.mjs";
 import { runNodeTests as defaultRunNodeTests } from "../lib/dev/test-runner.mjs";
-import { renderCommandHelp } from "../surface.mjs";
+import { commandFor, renderCommandHelp } from "../surface.mjs";
 
 export class DevUsageError extends Error {}
 
@@ -81,6 +82,19 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
 
   try {
+    // Each dev command works on a checkout, as its declaration says: in a
+    // cluster directory bootstrap wrote an .env.local nothing there reads.
+    if (commandFor(["dev", args.subcommand])?.worksIn === "checkout") {
+      const problem = checkoutProblem(args.root);
+      if (problem) {
+        errLog(
+          `cloister dev ${args.subcommand}: ${problem}.\n` +
+          "  `cloister dev` works on a Cloister checkout (--dir, by default the current directory).\n" +
+          "  A cluster directory runs with `cloister cluster up`.",
+        );
+        return 2;
+      }
+    }
     if (args.subcommand === "bootstrap") {
       await (deps.bootstrapLocalDev ?? defaultBootstrapLocalDev)({
         root: args.root,
