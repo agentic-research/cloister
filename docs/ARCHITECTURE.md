@@ -711,6 +711,20 @@ Each trust secret is read in exactly one resolver (`lint:lease-gate-source`,
 `lint:trust-env-locality`). New credentials are vault slices on a bundle, not
 new `[vars]` entries (ADR-0010).
 
+**Where a configuration value comes from under workerd.** The trust anchors,
+the receipt key and epoch, `INTERLACE_ACTOR_FP` and `VAULT_KEK_SOURCE` are
+values of one deployment, so `config.capnp` takes each `fromEnvironment`. The
+render keeps that when the gateway's host (`cloister-router`) declares an env
+row of the binding's name in `cluster.toml`, bound to no connection, and the
+placement sets the row as a variable of the gateway's process. It binds one
+the host does not declare to the empty text, and one the host declares and
+the process lacks reads as `null`. The code reads either as unset
+([ADR-0090](adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+§5). Compose writes a literal row into the compose file and refuses a secret
+one, so under compose a value is a literal or absent until compose gives a
+secret. `task serve:local` sets each literal over the shell's environment,
+which gives the secrets.
+
 **Environment of the signing helper.** `leyline-sign-helper` is a separate
 host process that holds the master signing key (ADR-0019). These variables
 are read by that binary, not by the Worker, so they are in neither

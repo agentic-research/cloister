@@ -196,6 +196,41 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
   }
 });
 
+test("a value of the gateway's configuration is read from its host's environment when the host declares it, and never when it does not (§5)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  // The identity bridge answers by the actor's fingerprint, which cluster.toml
+  // leaves to INTERLACE_ACTOR_FP, and is disabled, a 404, without one.
+  const name = "INTERLACE_ACTOR_FP";
+  const fingerprint = `sha256:${"ab".repeat(32)}`;
+  // The parser freezes what it returns; the row is added to a copy, as a
+  // cluster.toml that declares it would parse.
+  const declaration = structuredClone(await parseTomlToCluster(readFileSync(join(REPO, "cluster.toml"), "utf8")));
+  assert.equal(declaration.gateway.actor.fingerprint, "", "cluster.toml declares the actor's fingerprint, so the bridge would not read the environment");
+  const host = declaration.bundles.find((b) => b.workerdServiceName === GATEWAY_WORKER && b.kind.external);
+  host.kind.external.env.push({ name, value: fingerprint, connection: "", path: "", secret: "", secretKey: "" });
+  // workerd's environment is the run's alone, so a variable it is not given is unset.
+  const { [name]: _, ...ambient } = process.env;
+  const runs = [
+    ["declared, and set by the placement", renderGatewayConfig(TEMPLATE, declaration), { [name]: fingerprint }, 200],
+    ["declared, and not set: workerd binds null", renderGatewayConfig(TEMPLATE, declaration), {}, 404],
+    ["set, and not declared: this checkout's config binds the empty text", null, { [name]: fingerprint }, 404],
+  ];
+  for (const [i, [label, text, env, status]] of runs.entries()) {
+    const dir = join(work, `environment-${i}`);
+    mkdirSync(dir);
+    const run = cluster(dir);
+    if (text !== null) writeFileSync(run.config, text);
+    const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: { ...ambient, ...env } });
+    try {
+      const got = await get(run.sockets[0], "/.well-known/openid-configuration");
+      assert.equal(got.status, status, `${label}: ${got.body}`);
+      if (status === 404) assert.equal(got.body, "identity bridge disabled", label);
+    } finally {
+      await stopWorkerd(workerd);
+    }
+  }
+});
+
 test("the gateway stops at start on a config rendered from another template, naming both (§6)", { timeout: 180_000 }, async () => {
   const { root } = stagedCode();
   const dir = join(work, "other-template");

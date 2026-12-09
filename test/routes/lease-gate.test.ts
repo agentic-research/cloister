@@ -25,12 +25,18 @@ describe("resolveLeaseGate (ADR-0053)", () => {
       env: { CLOISTER_MODE: "dev" }, mode: "off" },
     { name: "rule 3: dev + EMPTY anchor → off (empty == unset)",
       env: { CLOISTER_MODE: "dev", INTERLACE_ROOT_PUBKEY: "" }, mode: "off" },
+    // workerd binds null when the gateway's host declares the value and its
+    // process lacks the variable (ADR-0090 §5): unset, as empty is.
+    { name: "rule 3: dev + NULL anchor → off (null == unset)",
+      env: { CLOISTER_MODE: "dev", INTERLACE_ROOT_PUBKEY: null }, mode: "off" },
     { name: "rule 4: prod + INTERLACE_ROOT_PUBKEY → enforce",
       env: { INTERLACE_ROOT_PUBKEY: "k" }, mode: "enforce" },
     { name: "rule 5: prod + no authority → enforce (fail-closed, NOT silent-off)",
       env: {}, mode: "enforce" },
     { name: "rule 5: prod + EMPTY anchor → enforce (THE empty-value fix)",
       env: { INTERLACE_ROOT_PUBKEY: "" }, mode: "enforce" },
+    { name: "rule 5: prod + NULL anchor → enforce (null == unset)",
+      env: { INTERLACE_ROOT_PUBKEY: null }, mode: "enforce" },
     { name: "rule 6: prod + DEV_CA_MASTER only → enforce (devCaBundle ignores it)",
       env: { DEV_CA_MASTER: "k" }, mode: "enforce" },
     { name: "CLOISTER_MODE=prod is not dev → enforce",

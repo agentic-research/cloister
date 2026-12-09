@@ -1507,7 +1507,8 @@ function unreadPhrase(parts) {
 function compareEnv(b, shown, join, cluster, env, say) {
   if (shown === null) return;
   const declared = new Set();
-  // A bundle that names a Worker declares no variable: its rows are bindings.
+  // A bundle that names a Worker declares no variable but the gateway's
+  // configuration values (ADR-0090 §5): its other rows are service bindings.
   for (const row of placedEnvRows(b)) {
     declared.add(row.name);
     const one = (kind, basis) => say(row.name, kind, basis);
@@ -1596,14 +1597,15 @@ function compareEnv(b, shown, join, cluster, env, say) {
     if (variable.address.path !== (row.path ?? "")) { one("contradicted", { reason: "the path after the address differs" }); continue; }
     one("evidenced", { matched: `the address of ${join.lookedFor(target.bundle)}, the target of connection "${row.connection}", with the same path` });
   }
-  // A bundle that names a Worker: each of its rows is a binding of that Worker.
-  const bindings = new Set((b.workerdServiceName ?? "") === "" ? [] : envRowsOf(b).map((row) => row.name));
+  // A bundle that names a Worker: each of its rows bound to a connection is a
+  // service binding of that Worker, which no variable sets.
+  const bindings = new Set((b.workerdServiceName ?? "") === "" ? [] : envRowsOf(b).filter((row) => (row.connection ?? "") !== "").map((row) => row.name));
   for (const name of shown.rows.keys()) {
     if (declared.has(name)) continue;
     say(name, "undeclared", {
       reason: bindings.has(name)
-        ? `the bundle reads it as a binding of the Worker "${b.workerdServiceName}", which workerd gives it from its config and not from a variable: ` +
-          "a Worker reads none, and a binding's address is on workerd's command line (ADR-0075 §14)"
+        ? `the bundle reads it as a service binding of the Worker "${b.workerdServiceName}", which workerd gives it from its config and not from a variable: ` +
+          "a binding's address is on workerd's command line (ADR-0075 §14)"
         : "the workload sets it, and the bundle declares no such variable",
     });
   }

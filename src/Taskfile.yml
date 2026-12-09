@@ -116,6 +116,6 @@ tasks:
       - pnpm-workspace.yaml
 
   serve:local:
-    desc: "Serve gateway/config.capnp on workerd directly, on this host, as the gateway's image serves it: with the code `task build:local` builds into dist/cloister, found by -Idist (ADR-0090 §1, §2). Requires build:local, and the config `task cluster:toml` renders. Its Durable Objects are kept in $CLOISTER_DO_PATH, an absolute path, or /data/do. Gives each external service the address its peer listens at on this host (dev/serve-local.mjs, ADR-0075 §14); `task serve:local -- --external-addr=SERVICE=ADDR` moves one for the run, where a connection's SERVICE is `cloister.<BINDING>` (ADR-0075 §15)."
+    desc: "Serve gateway/config.capnp on workerd directly, on this host, as the gateway's image serves it: with the code `task build:local` builds into dist/cloister, found by -Idist (ADR-0090 §1, §2). Requires build:local, and the config `task cluster:toml` renders. Its Durable Objects are kept in $CLOISTER_DO_PATH, an absolute path, or /data/do. Gives each external service the address its peer listens at on this host (dev/serve-local.mjs, ADR-0075 §14); `task serve:local -- --external-addr=SERVICE=ADDR` moves one for the run, where a connection's SERVICE is `cloister.<BINDING>` (ADR-0075 §15). workerd's environment is this shell's, with each literal value cloister-router declares set over it; a secret one comes from the shell (ADR-0090 §5)."
     cmds:
       - node dev/serve-local.mjs {{.CLI_ARGS}}

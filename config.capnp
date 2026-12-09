@@ -180,35 +180,41 @@ const cloisterWorker :Workerd.Worker = (
     # The legacy `env://VAR=<plaintext>` carrier is gone. Plaintext key
     # material is not representable in committed config. The
     # VAULT_KEK_SECRET text binding from v1 has been deleted.
+    #
+    # A configuration value, so it is taken from the environment, as the
+    # bindings below are.
     ( name = "VAULT_KEK_SOURCE",
-      text = "",
+      fromEnvironment = "VAULT_KEK_SOURCE",
     ),
 
-    # ── Trust-surface bindings (cloister-9aeb3f) ────────────────────────
+    # ── Configuration values (cloister-9aeb3f, ADR-0090 §5) ─────────────
     #
-    # Declared with empty text for the same reason VAULT_KEK_SOURCE is:
-    # plaintext key material is not representable in committed config, but
-    # the BINDING must exist on this path or code reading it gets undefined
-    # where the CF path gets a value. They were present in wrangler.toml and
-    # absent here, which meant the lease gate, disclosure HMAC and receipt
-    # signing could not be exercised under `serve:local` or `task smoke` at
-    # all — a testability gap on exactly the surface the threat model treats
-    # as the contract.
+    # A value of one deployment, not of the code, so none is written here:
+    # plaintext key material is not representable in committed config. Each
+    # binding takes its value from the environment of the process that runs
+    # the gateway. The gateway's host declares the value as an env row of the
+    # binding's name, bound to no connection, in cluster.toml, and every
+    # placement sets it as a variable of that process. `cloister cluster
+    # generate` binds each one the host does not declare to the empty text,
+    # so the Worker reads no variable the declaration does not name. One the
+    # host declares and the process lacks reads as null.
     #
-    # Empty is NOT a posture change: resolveLeaseGate tests
-    # `!!env.INTERLACE_ROOT_PUBKEY`, so "" reads as absent exactly as before
-    # (ADR-0053 — no authority still enforces, then fails closed at
-    # resolveCABundle). No placement gives them a value yet: workerd's command
-    # line overrides no binding. ADR-0090 §5 binds each to the host's
-    # environment.
+    # They were present in wrangler.toml and absent here, which meant the
+    # lease gate, disclosure HMAC and receipt signing could not be exercised
+    # under `serve:local` or `task smoke` at all — a testability gap on
+    # exactly the surface the threat model treats as the contract.
+    #
+    # Empty or null is NOT a posture change: resolveLeaseGate tests
+    # `!!env.INTERLACE_ROOT_PUBKEY`, so either reads as absent (ADR-0053 — no
+    # authority still enforces, then fails closed at resolveCABundle).
     ( name = "INTERLACE_ROOT_PUBKEY",
-      text = "",
+      fromEnvironment = "INTERLACE_ROOT_PUBKEY",
     ),
     ( name = "INTERLACE_MASTER_PUBKEY",
-      text = "",
+      fromEnvironment = "INTERLACE_MASTER_PUBKEY",
     ),
     ( name = "INTERLACE_DISCLOSURE_HMAC_KEY",
-      text = "",
+      fromEnvironment = "INTERLACE_DISCLOSURE_HMAC_KEY",
     ),
     # Fallback for `[gateway.actor].fingerprint` when the manifest leaves it
     # empty — "sha256:<64 lowercase hex>" over the master pubkey. Read only by
@@ -221,16 +227,13 @@ const cloisterWorker :Workerd.Worker = (
     # no identity and the routes 404 by design. What gate-integrity forbids is
     # declaring the routes with NOTHING able to supply the value.
     ( name = "INTERLACE_ACTOR_FP",
-      text = "",
+      fromEnvironment = "INTERLACE_ACTOR_FP",
     ),
     ( name = "RECEIPT_SIGNING_KEY",
-      text = "",
+      fromEnvironment = "RECEIPT_SIGNING_KEY",
     ),
     ( name = "RECEIPT_EPOCH",
-      text = "",
-    ),
-    ( name = "CANONICAL_HOURS_MCP_URL",
-      text = "",
+      fromEnvironment = "RECEIPT_EPOCH",
     ),
 
     # ── Service bindings (workerd-native) ──────────────────────────────────
@@ -285,6 +288,12 @@ const cloisterWorker :Workerd.Worker = (
     ),
     # mache MCP (ADR-0006), reached here through MACHE_MCP.
     ( name = "MACHE_MCP_URL",
+      text = "",
+    ),
+    # canonical-hours MCP (docs/tenants/canonical-hours-mcp.md). Its input
+    # declares a urlBinding and no serviceBinding, so under workerd no binding
+    # reaches it yet.
+    ( name = "CANONICAL_HOURS_MCP_URL",
       text = "",
     ),
   ],

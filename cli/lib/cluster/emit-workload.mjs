@@ -24,9 +24,11 @@
 // the workload listens on: a Knative Service is dialled on 80 whatever its
 // container binds.
 //
-// A bundle that names a Worker has no variable to write: a Worker reads none,
-// and each of its env rows is a service binding in its host's workerd config.
-// One whose connection stays inside the bundle's workerd has no address, and
+// A bundle that names a Worker writes no variable for a service binding: each
+// of its env rows bound to a connection is one, in its host's workerd config.
+// The gateway's host writes its configuration values, which its config takes
+// from its environment (ADR-0090 §5), as any bundle writes its variables.
+// A binding whose connection stays inside the bundle's workerd has no address, and
 // the header says so (ADR-0089 §4). One that leaves it is given its address
 // on workerd's command line, after the bundle's args, as
 // `--external-addr=<service>=<host>:<port>`: the same host and port as above,

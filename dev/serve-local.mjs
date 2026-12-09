@@ -36,6 +36,13 @@
 //   `task do:harden` locks down. It is given as
 //   `--directory-path=do-storage=<path>`, and must exist.
 //
+// And in workerd's environment, the gateway's configuration values
+// (ADR-0090 §5). The config takes each one cloister-router declares in
+// cluster.toml from the environment, and binds every other to the empty text.
+// A placement sets a declared literal, and so does this run, over this
+// shell's variable of that name. A declared secret is read from this shell,
+// where a run on this host keeps it (`serveEnvironment`).
+//
 // dev/test/serve-local.test.mjs holds the names to the external services of
 // the root's gateway/config.capnp, and runs workerd on a rendered config
 // with these arguments. Both directions matter. workerd stops before it
@@ -49,12 +56,15 @@
 // moves one peer for that run.
 
 import { spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
+import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
+import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
+import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /** Where each peer of the gateway listens when it runs on this host, by the external service that reaches it. */
@@ -97,6 +107,26 @@ export function hostStore(env = process.env) {
     throw new Error(`CLOISTER_DO_PATH must be an absolute path, and is ${JSON.stringify(path)}: workerd would resolve it against the directory it was started in`);
   }
   return path;
+}
+
+/**
+ * workerd's environment for a run on this host: `env`, with each
+ * configuration value the gateway's host declares as a literal set to it, as
+ * a placement sets it (ADR-0090 §5). A value it declares as a secret is left
+ * as `env` has it. One it does not declare is the empty text in its config,
+ * so `env`'s variable of that name is never read.
+ *
+ * @param {object} cluster a parsed cluster
+ * @param {Record<string, string | undefined>} env
+ * @returns {Record<string, string | undefined>}
+ */
+export function serveEnvironment(cluster, env = process.env) {
+  const host = gatewayHost(cluster);
+  const out = { ...env };
+  for (const row of host === null ? [] : gatewayValueRows(host)) {
+    if (typeof row.value === "string" && row.value !== "") out[row.name] = row.value;
+  }
+  return out;
 }
 
 /**
@@ -152,8 +182,9 @@ async function main(argv) {
     for (const [file, fix] of missing) console.error(`serve:local: ${file === null ? fix : `${file} not found: ${fix}`}`);
     process.exit(1);
   }
+  const cluster = await parseTomlToCluster(readFileSync("cluster.toml", "utf8"));
   const workerd = workerdBinary();
-  const child = spawn(workerd, serveArgs({ store, extra: argv }), { stdio: "inherit" });
+  const child = spawn(workerd, serveArgs({ store, extra: argv }), { stdio: "inherit", env: serveEnvironment(cluster) });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (e) => {
     console.error(`serve:local: could not start ${workerd}: ${e.message}`);

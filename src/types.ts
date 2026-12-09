@@ -198,7 +198,7 @@ export interface Env extends CoreEnv {
   /// Same key on every replica so cursors round-trip across instances.
   /// Empty disables disclosure responses (dev only — production MUST
   /// have it set).
-  INTERLACE_DISCLOSURE_HMAC_KEY?: string;
+  INTERLACE_DISCLOSURE_HMAC_KEY?: string | null;
   /// ── Dev-mode overlays (ADR-0042; `CLOISTER_MODE` is in CoreEnv) ──────
   /// Dev authz overlay (JSON array of peerFp strings, or comma-separated).
   /// When `CLOISTER_MODE === "dev"`, the vault-proxy route overlays these onto

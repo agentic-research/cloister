@@ -28,10 +28,14 @@
 // with them added. All of them take the rows from here.
 //
 // The parser holds every Worker's rows to these refusals when the file is
-// read. A Worker has no environment, so a row of it that is not a binding is
-// read by nothing in any placement (ADR-0075 §14, ADR-0089 §3).
+// read. A Worker reads a variable only through a binding its config takes
+// from the environment, and the one config cloister renders is the gateway's
+// (ADR-0090 §5). So a row of the gateway's host bound to no connection is a
+// value of its configuration, which `renderGatewayConfig` holds to the
+// template's bindings, and a row of any other Worker that is not a service
+// binding is read by nothing in any placement (ADR-0075 §14, ADR-0089 §3).
 
-import { BINDING_PROTOCOLS, argsOf, envRowsOf, hostNameIn, hostOf, isHosted } from "./hosts.mjs";
+import { BINDING_PROTOCOLS, argsOf, envRowsOf, hostNameIn, hostOf, isHosted, runsGateway } from "./hosts.mjs";
 import { isServiceTarget, targetLabel } from "./connections.mjs";
 import { GATEWAY_ARGS } from "./gateway-host.mjs";
 
@@ -65,11 +69,13 @@ export function bindingNameProblem(name) {
 
 /**
  * Every service binding a Worker gets from its bundle's connections, in
- * bundle order and then row order.
+ * bundle order and then row order. A row of the gateway's host bound to no
+ * connection is a value of its configuration (ADR-0090 §5), not a service
+ * binding, and is left out, its name held to an identifier.
  *
  * Throws, naming the bundle, the row and the connection, for a row a service
- * binding cannot carry: one bound to no connection (a Worker reads no
- * environment variable), one whose connection speaks a protocol the binding
+ * binding cannot carry: one of any other Worker bound to no connection (no
+ * config cloister renders reads it), one whose connection speaks a protocol the binding
  * does not carry, one that appends a path (a binding's target is a Worker, or
  * an address that is a host and port or a socket; the Worker writes the
  * path), one whose address is kept in a secret (cloister never reads it, so no
@@ -109,11 +115,19 @@ export function workerConnections(cluster, of = () => true) {
     const who = `bundle "${b.name}" (the Worker "${worker}" in "${host}"'s workerd)`;
     for (const row of envRowsOf(b)) {
       const connection = text(row.connection);
+      if (connection === "" && runsGateway(b)) {
+        // The template's binding of the row's name takes it from the host's
+        // environment, and the render refuses a row no binding reads.
+        const problem = bindingNameProblem(text(row.name));
+        if (problem) throw new Error(`${who} declares env row "${row.name}", a value of the gateway's configuration, read through a binding of its name as env.<name>, and ${problem} (ADR-0090 §5)`);
+        continue;
+      }
       if (connection === "") {
         throw new Error(
-          `${who} declares env row "${row.name}" bound to no connection. A Worker has no environment: it reads the ` +
-            `bindings its workerd config declares, and the one a row writes there is a service binding to a ` +
-            `connection, so nothing would read this row. Bind it to a connection, or remove it (ADR-0075 §14)`,
+          `${who} declares env row "${row.name}" bound to no connection. A Worker reads the bindings its workerd config ` +
+            `declares, and the one a row writes there is a service binding to a connection. Only the gateway's config ` +
+            `takes a value from its host's environment, the one cloister renders, so nothing would read this row. Bind ` +
+            `it to a connection, or remove it (ADR-0075 §14, ADR-0090 §5)`,
         );
       }
       const where = `${who} reads connection "${connection}" as "${row.name}"`;
@@ -202,11 +216,12 @@ function hostArgsProblem(host, rows) {
 /**
  * What the parser holds every Worker to (ADR-0075 §14, ADR-0089 §3): each
  * env row of a bundle that names a Worker is a binding `workerConnections`
- * accepts, and a host with a binding that leaves its workerd declares the
- * command its image starts workerd with. A Worker reads no variable, so a row
- * a binding cannot carry is read by nothing in any placement, and a host with
- * no args would be started with no config. Both are refused when the file is
- * read, not by whichever placement lowers it first.
+ * accepts, or a value of the gateway's configuration (ADR-0090 §5), and a
+ * host with a binding that leaves its workerd declares the command its image
+ * starts workerd with. A row a binding cannot carry is read by nothing in any
+ * placement, and a host with no args would be started with no config. Both
+ * are refused when the file is read, not by whichever placement lowers it
+ * first.
  *
  * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster
  */
@@ -242,7 +257,9 @@ export function hostBindings(cluster, host) {
  * `hostBindings`. workerd then gives that external service the address, in
  * place of the `127.0.0.1:0` the generated config writes, which nothing can
  * answer (ADR-0075 §14). Every placement that starts a host writes them, and
- * none writes a variable for a binding: a Worker reads none.
+ * none writes a variable for a service binding: the only variables a host's
+ * Worker reads are the gateway's configuration values (`placedEnvRows`,
+ * ADR-0090 §5).
  *
  * `addressOf(row)` is the placement's: where the row's connection is reached
  * from where it runs the host, as workerd reads an address (`<host>:<port>`,

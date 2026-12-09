@@ -65,7 +65,7 @@ type FetchResponder = (req: Request) => Promise<Response> | Response;
 const RAW_PUBKEY_B64_32 = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";
 
 function envWith(
-  extras: Record<string, string> = {},
+  extras: Record<string, string | null> = {},
   notme?: FetchResponder,
   jwtSigner?: Env["NOTME_JWT"],
 ): Env {
@@ -243,6 +243,12 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
       makeReq(PATH_JWKS),
       envWith({ INTERLACE_MASTER_PUBKEY: "" }),
     );
+    expect(res.status).toBe(503);
+  });
+
+  it("503s when the pubkey binding is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
+    const route = new WellKnownIdentityBridgeRoute(makeManifest());
+    const res = await route.handle(makeReq(PATH_JWKS), envWith({ INTERLACE_MASTER_PUBKEY: null }));
     expect(res.status).toBe(503);
   });
 });

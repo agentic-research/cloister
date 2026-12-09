@@ -244,12 +244,14 @@ export function buildLaunchPlan(cluster, lock, options) {
     ? { ...baseConfinement, unixSocket: { allow: grants } }
     : baseConfinement;
 
-  // A bundle that names a Worker has no variable: each of its rows is a
-  // binding in its host's workerd config. One inside the workerd has no
-  // address, and no grant presents it. One that leaves it is dialled at the
-  // guest port its grant presents, which workerd is given on its command
-  // line, after the bundle's args (`hostFlags`, ADR-0075 §14), whichever
-  // Worker of the workerd reads it (ADR-0089 §4).
+  // A bundle that names a Worker has no variable for a connection: each row
+  // bound to one is a service binding in its host's workerd config. One
+  // inside the workerd has no address, and no grant presents it. One that
+  // leaves it is dialled at the guest port its grant presents, which workerd
+  // is given on its command line, after the bundle's args (`hostFlags`,
+  // ADR-0075 §14), whichever Worker of the workerd reads it (ADR-0089 §4).
+  // The gateway's host has variables too: its configuration values, which
+  // its config takes from its environment (ADR-0090 §5).
   const environment = lowerEnvironment(bundle.name, placedEnvRows(bundle), dials);
   const flags = hostFlags(cluster, bundle, (r) => {
     const dial = dials.get(connectionKey(r.bundle, r.connection));

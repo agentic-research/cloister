@@ -355,6 +355,14 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
     expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
   });
 
+  it("returns 404 when the HMAC key is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
+    await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
+    const route = new DisclosureRoute();
+    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv({ INTERLACE_DISCLOSURE_HMAC_KEY: null }));
+    expect(res.status).toBe(404);
+    expect((await res.text()).length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+  });
+
   it("returns 404 for an empty fingerprint segment", async () => {
     const route = new DisclosureRoute();
     const res = await route.handle(makeReq(`/interlace/peers/`), makeEnv());

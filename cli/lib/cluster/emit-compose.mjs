@@ -33,7 +33,7 @@ import { linkedImages, ociPins, parseImageRef, resolveBundleImage } from "../oci
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
 import { STRENGTHS, envSource, startOf, tenantInstances } from "./connections.mjs";
-import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
+import { hostNameOf, inputHosts, placedEnvRows, runsGateway } from "./hosts.mjs";
 import { hostFlags } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
@@ -465,14 +465,23 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, stateVolumes
     const ownSocket = bindPath(serviceName, udsPlan);
     if (ownSocket) envVars.push(`TENANT_SOCKET=${ownSocket}`);
   }
-  // A Worker's rows are its bindings, above, and none is a variable.
+  // A Worker's rows bound to connections are its bindings, above, and none
+  // is a variable. The gateway's host's configuration values are, since its
+  // config takes them from its environment (ADR-0090 §5).
   for (const e of placedEnvRows(b)) {
     const source = envSource(e);
     const where = `emit-compose: bundle "${b.name}" env "${e.name}"`;
     if (source === "secret") {
       // Written as an empty value this would start the service with the
-      // variable set to nothing, and nothing would say so.
-      throw new Error(`${where} takes its value from secret "${e.secret}", and compose has no secret store cloister writes to. Set it in a compose overlay, or give the row a literal value`);
+      // variable set to nothing, and nothing would say so. An overlay cannot
+      // give the gateway's value either: its config reads only a value its
+      // host declares, and this refusal is of that declaration.
+      throw new Error(
+        `${where} takes its value from secret "${e.secret}", and compose has no secret store cloister writes to. ` +
+          (runsGateway(b)
+            ? "It is a value of the gateway's configuration, which its config reads only when its host declares it, so a compose overlay cannot give it either. Under compose it is a literal value or absent until compose gives a secret (ADR-0074 §4, ADR-0090 §5)"
+            : "Set it in a compose overlay, or give the row a literal value"),
+      );
     }
     if (source === "connection") {
       const edge = connectionEdgeOf(b.name, e.connection, netPlan);

@@ -22,7 +22,7 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BUILD_IMPORT_PATH, HOST_ADDRESSES, HOST_STORE, STORE_SERVICE, hostStore, serveArgs, workerdBinary } from "../serve-local.mjs";
+import { BUILD_IMPORT_PATH, HOST_ADDRESSES, HOST_STORE, STORE_SERVICE, hostStore, serveArgs, serveEnvironment, workerdBinary } from "../serve-local.mjs";
 import { CODE_IMPORT, GATEWAY_CONFIG_FILE, WORKER_MODULE, codeCapnp, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
@@ -196,6 +196,17 @@ ${peers.map((p) => p.bundle).join("\n")}
 ${peers.map((p) => p.connection).join("\n")}
 `;
 }
+
+test("workerd's environment is this shell's, with each literal value the gateway's host declares set over it, and a secret left to the shell (ADR-0090 §5)", async () => {
+  const toml = clusterToml([]).replace(
+    'state = "gateway-store"\n',
+    'state = "gateway-store"\n\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "debug"\n\n[[bundles.external.env]]\nname = "KEY"\nsecret = "gateway-key"\n',
+  );
+  const cluster = await parseTomlToCluster(toml);
+  const shell = { LEVEL: "from the shell", KEY: "from the shell", OTHER: "x" };
+  assert.deepEqual(serveEnvironment(cluster, shell), { LEVEL: "debug", KEY: "from the shell", OTHER: "x" });
+  assert.equal(shell.LEVEL, "from the shell", "the shell's environment was changed");
+});
 
 /**
  * A directory as a run on this host has it: the code the build writes, under

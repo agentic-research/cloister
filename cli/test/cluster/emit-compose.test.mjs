@@ -93,6 +93,30 @@ function statefulCluster(state = "cloister-do") {
   return cluster;
 }
 
+// ── The gateway's configuration values (ADR-0090 §5) ──────────────────────
+
+test("emitCompose: the gateway's host gets each literal value of its configuration as a variable, and a secret one is refused", () => {
+  const cluster = baseCluster();
+  const row = (name, fields) => ({ name, value: "", connection: "", path: "", secret: "", secretKey: "", ...fields });
+  cluster.bundles[0].kind.external.env = [row("INTERLACE_ACTOR_FP", { value: "sha256:abc" })];
+  const out = emitCompose(cluster);
+  assert.match(out, /^ {4}environment:\n {6}- "INTERLACE_ACTOR_FP=sha256:abc"$/m);
+  // Its config takes the value from workerd's environment; a secret has
+  // nowhere to come from under compose, which no store of cloister's serves,
+  // and an overlay cannot give one the config does not read.
+  cluster.bundles[0].kind.external.env = [row("RECEIPT_SIGNING_KEY", { secret: "receipt-key" })];
+  assert.throws(
+    () => emitCompose(cluster),
+    /emit-compose: bundle "cloister-router" env "RECEIPT_SIGNING_KEY" takes its value from secret "receipt-key", and compose has no secret store cloister writes to\. It is a value of the gateway's configuration, which its config reads only when its host declares it, so a compose overlay cannot give it either/,
+  );
+  // A host whose own Worker is not the gateway's reads no variable, and the
+  // emitter refuses the row by the parser's rule.
+  const other = baseCluster();
+  other.bundles[0].workerdServiceName = "edge";
+  other.bundles[0].kind.external.env = [row("LEVEL", { value: "debug" })];
+  assert.throws(() => emitCompose(other), /declares env row "LEVEL" bound to no connection\. A Worker reads the bindings its workerd config declares/);
+});
+
 test("emitCompose: a declared state → its named volume at /data + a top-level declaration", () => {
   const out = emitCompose(statefulCluster());
   assert.match(out, /^ {6}- cloister-do:\/data$/m);

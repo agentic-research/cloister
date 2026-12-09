@@ -62,7 +62,12 @@ top-level docs describe *what*.
   (`LSP_MCP`, the LLO daemon's, §17), the no-network Worker (ADR-0013), a
   socket for each port the gateway's host declares (it refuses one written in
   the template), and the declaration. So only a binding the gateway's code
-  reads whatever the cluster (`KEK_HELPER`) is declared in `config.capnp`.
+  reads whatever the cluster is declared in `config.capnp`: `KEK_HELPER`, and
+  each configuration value (`INTERLACE_ROOT_PUBKEY`, `RECEIPT_SIGNING_KEY`,
+  …), taken `fromEnvironment`. The render keeps a value so when the gateway's
+  host declares an env row of its name bound to no connection, which the
+  placement sets as a variable, and binds the empty text when it declares
+  none (ADR-0090 §5).
   Each half records the template's digest, and the gateway refuses to start
   when they differ.
 - **`docs/adr/`** — every architectural decision lives here. Add a new

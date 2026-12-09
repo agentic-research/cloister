@@ -752,9 +752,7 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
    */
   #assertKekSourceSpecPinned(): void {
     const env = this.env as Env;
-    const currentSpec = typeof env.VAULT_KEK_SOURCE === "string"
-      ? env.VAULT_KEK_SOURCE.trim()
-      : "";
+    const currentSpec = kekSourceSpec(env);
     const currentTenantScoped = typeof env.VAULT_KEK_TENANT_SCOPED === "string"
       && env.VAULT_KEK_TENANT_SCOPED.trim() === "1"
       ? "1"
@@ -854,9 +852,7 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
   #resolveKekSource(): KekSource {
     const env = this.env as Env;
     const kekEnv = this.env as unknown as Record<string, unknown>;
-    const explicit = typeof env.VAULT_KEK_SOURCE === "string"
-      ? env.VAULT_KEK_SOURCE.trim()
-      : "";
+    const explicit = kekSourceSpec(env);
     if (explicit.length === 0) {
       throw new Error(
         "vault: VAULT_KEK_SOURCE is unset — per ADR-0014 v2, the vault DO " +
@@ -957,6 +953,16 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
       .toArray()
       .map((r) => (r as unknown as { service: string }).service);
   }
+}
+
+/**
+ * The KEK source spec the environment gives, trimmed, and "" when it gives
+ * none. The pin and the KEK are both derived from this one reading. Under
+ * workerd the binding is null when the gateway's host declares the value and
+ * its process lacks the variable (ADR-0090 §5), which is none as well.
+ */
+export function kekSourceSpec(env: Pick<Env, "VAULT_KEK_SOURCE">): string {
+  return typeof env.VAULT_KEK_SOURCE === "string" ? env.VAULT_KEK_SOURCE.trim() : "";
 }
 
 /**
