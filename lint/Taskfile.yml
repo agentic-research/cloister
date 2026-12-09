@@ -140,6 +140,11 @@ tasks:
     cmds:
       - node lint/conflict-markers.mjs
 
+  lint:shell:
+    desc: "Every tracked shell script passes ShellCheck (cloister-ca2582): a file named .sh or .bash, or whose first line names a shell, so a new script is checked with no list to add it to, and one in a shell ShellCheck does not read is refused. A finding that is meant keeps a `# shellcheck disable=SCnnnn` directive with its reason; no .shellcheckrc and no SHELLCHECK_OPTS is read. Needs ShellCheck on PATH."
+    cmds:
+      - node lint/shell.mjs
+
   lint:replacement-text:
     desc: "A replacement that is a value is passed as a function, `() => value` (cloister-ca2582). String.prototype.replace and replaceAll read `$&`, `$1`, `$$` and the like in replacement text, so a HOME holding `$&` expanded `~` into the `~` it matched. Every tracked script is read with TypeScript's parser, and a replacement must be a function, literal text, or a choice between them."
     cmds:

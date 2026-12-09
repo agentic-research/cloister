@@ -167,22 +167,21 @@ connects() { # <namespace> <pod or deployment/name> <host:port> [container]
   k exec -n "$1" "$2" ${4:+-c "$4"} -- /agnhost connect --timeout=3s "$3" >/dev/null 2>&1
 }
 must_connect() { # <what> <namespace> <target> <host:port> [container]
-  local i
-  for i in $(seq 1 30); do
+  for _ in $(seq 1 30); do
     if connects "$2" "$3" "$4" "${5:-}"; then echo "ok: $1"; return 0; fi
     sleep 2
   done
   fail "$1: could not reach $4, though cluster.toml declares the connection"
 }
 must_be_refused() { # <what> <namespace> <target> <host:port>
-  local i refused=0
-  for i in $(seq 1 15); do
+  local refused=0
+  for _ in $(seq 1 15); do
     if ! connects "$2" "$3" "$4"; then refused=1; break; fi
     sleep 2
   done
   [ "$refused" = "1" ] || fail "$1: reached $4 with no declared connection: the cluster is not enforcing the NetworkPolicy"
   # Refused once is not enough if it was a blip: it must stay refused.
-  for i in 1 2 3; do
+  for _ in 1 2 3; do
     if connects "$2" "$3" "$4"; then fail "$1: was refused and then got through: the denial does not hold"; fi
   done
   echo "ok: $1"
@@ -345,6 +344,7 @@ if [ "$SCENARIO" != "knative" ]; then
     # applied before the workload that reads it. The address is read here from
     # inside the pod: it is what the cluster gave the container.
     k rollout status deployment/reader -n reader --timeout=180s
+    # shellcheck disable=SC2016 # $SERVER_URL is the container's, for its own shell
     reader_url="$(k exec -n reader deployment/reader -- sh -c 'printf %s "$SERVER_URL"')"
     [ -n "$reader_url" ] || fail "reader's container has no SERVER_URL: the Secret its placement row lists did not reach it"
     printf 'deployment/reader was given SERVER_URL=%s, from Secret "reader-env"\n' "$reader_url"
@@ -487,6 +487,7 @@ else
   given_hostport client deployment/client WEB_URL .spec.template.spec >/dev/null
   served=""
   for _ in $(seq 1 30); do
+    # shellcheck disable=SC2016 # $WEB_URL is the container's, for its own shell
     served="$(k exec -n client deployment/client -- sh -c 'curl -fsS --max-time 20 "$WEB_URL/hostname"' 2>/dev/null || true)"
     case "$served" in web-*) break ;; esac
     sleep 2

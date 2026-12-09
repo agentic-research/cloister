@@ -57,13 +57,14 @@ done
 tool_version() { # <tool>: its GitVersion, as `<tool> version` prints it
   "$1" version 2>/dev/null | awk '$1 == "GitVersion:" { print $2; exit }'
 }
-for pin in "melange $MELANGE_VERSION" "apko $APKO_VERSION"; do
-  set -- $pin
+require_version() { # <tool> <version>: the version that built the committed pins
   have=$(tool_version "$1") || true
   if [ "$have" != "$2" ]; then
     die "$1 ${have:-(not found)} is not $1 $2, which built the committed pins. $1's version reaches the image digests, so a build with another version would not reproduce them. Install $1 $2, or, to move the pins deliberately, change the version in $REL/build-images.sh and commit the locks it produces."
   fi
-done
+}
+require_version melange "$MELANGE_VERSION"
+require_version apko "$APKO_VERSION"
 if [ -e "$OUT_ARG" ]; then
   [ -d "$OUT_ARG" ] || die "$OUT_ARG is not a directory"
   if [ ! -e "$OUT_ARG/$MARKER" ] && [ -n "$(ls -A "$OUT_ARG")" ]; then
