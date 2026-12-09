@@ -4,7 +4,8 @@
 // The reproducibility rail for the demo images (cloister-2af014): build both
 // images from a CLEAN export of the committed tree (`git archive HEAD`, so
 // nothing local leaks in), then require each image digest to equal the pin in
-// every committed demo lock that names it. Exits 1 on any difference, naming
+// every committed demo lock that names it: the `[[localBuilds]]` row for the
+// image its bundle declares. Exits 1 on any difference, naming
 // it. Needs melange + apko (+ a container runtime for melange on macOS), so
 // it is `task demo:images:check`, not part of `task lint`.
 //
@@ -49,9 +50,12 @@ try {
   }
   const failures = [];
   for (const [demo, images] of Object.entries(LOCKS)) {
-    const lock = parseToml(execFileSync("git", ["-C", REPO, "show", `${ref}:tools/dolt-grpc-demo/${demo}/cluster.lock.toml`], { encoding: "utf8" }));
+    const show = (file) => execFileSync("git", ["-C", REPO, "show", `${ref}:tools/dolt-grpc-demo/${demo}/${file}`], { encoding: "utf8" });
+    const lock = parseToml(show("cluster.lock.toml"));
+    const cluster = parseToml(show("cluster.toml"));
     for (const image of images) {
-      const pinned = lock.inputs?.[image]?.oci?.digest;
+      const declared = cluster.bundles.find((b) => b.name === image)?.external?.image;
+      const pinned = (lock.localBuilds ?? []).find((row) => row?.ref === declared)?.digest;
       const line = `${demo}/${image}: built ${built[image]}, ${demo}/cluster.lock.toml pins ${pinned}`;
       console.log(`${pinned === built[image] ? "ok  " : "DIFF"} ${line}`);
       if (pinned !== built[image]) failures.push(line);

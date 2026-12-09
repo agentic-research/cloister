@@ -268,15 +268,33 @@ carried over. Re-import each bundle (`runtime plan` prints the exact command),
 then delete the old `~/.local/state/cloister/cas` yourself to get the space
 back.
 
-For a bundle in `cluster.toml`, import with `--bundle`. It imports the image the
-lock pins (`[inputs.<bundle>.oci] digest`; `--image` may be omitted, and must
-match if given) and records the result beside the pin, as one row for the
-platform it was imported for:
+For a bundle in `cluster.toml`, import with `--bundle`. It imports the image
+the bundle runs, which `cluster.toml` decides
+([ADR-0083](docs/adr/0083-every-placement-runs-images-by-digest-resolved-for-you.md)
+§1), at the digest the lock pins for it (`--image` may be omitted, and must
+match if given). It records the result on the row that pins the image, as one
+row for the platform it was imported for. That row is the one that decided
+the image:
+
+- `[[images]]`: an operator's image that names a registry, or one written by
+  digest. `cluster resolve` pins it, and records one written by digest at
+  that digest.
+- `[[localBuilds]]`: a local build, an image whose name has no registry and
+  writes no digest. No registry is asked for it, so you record the digest of
+  the build to run (its OCI layout's manifest digest). The refusal says so
+  when the row is missing.
+- `[[inputs.<input>.ociBundles]]`: the image a producer that publishes several
+  names for the bundle.
+- `[inputs.<input>.oci]`: the image of the input that runs in the bundle.
 
 ```sh
 cloister runtime import --bundle dolt --dir <cluster-dir> --layout <oci-layout-dir>
 # cluster.lock.toml:
-#   [[inputs.dolt.oci.rootfs]]
+#   [[localBuilds]]
+#   ref = "dolt-grpc-demo/dolt"
+#   digest = "sha256:…"
+#
+#   [[localBuilds.rootfs]]
 #   platform = "linux/arm64"
 #   digest = "blake3-256:…"
 #   image = "sha256:…"
@@ -287,9 +305,13 @@ this host's platform only. `platform` is what LLO read from the image's own
 config, never typed. Importing the same lock on an amd64 host adds a
 `linux/amd64` row and keeps the arm64 one, so one lock serves both.
 
-Leave out `--layout` to pull the pinned `identifier@sha256:…` from its registry
-instead. The pull is anonymous HTTPS, so only public images work, and a
-tag-only or unpinned image is refused:
+Leave out `--layout` to pull the pinned image instead, as
+`[registry/]repository@sha256:…`. The pull is anonymous HTTPS, so only public
+images work, and a tag-only or unpinned image is refused. It is pulled as
+`cluster up` pulls an image written by digest: a name with no registry is
+Docker Hub's, as Docker reads it, and every byte is checked against the
+digest. A local build is never pulled, so it is always imported from its
+layout:
 
 ```sh
 cloister runtime import --bundle dolt --dir <cluster-dir>
@@ -300,9 +322,11 @@ runtime boots (`cloister-host-runtime guest-platform`), never the `sha256:`
 image. A microvm bundle with no row for this platform, or whose rootfs is not
 in the store, is refused, and the refusal prints the `runtime import` command
 to run. `cluster resolve` keeps every row while the image digest is unchanged,
-and drops them all when the image moves.
+and drops them all when the image moves. Every command that rewrites the lock
+keeps the row of each image `cluster.toml` still declares, so a local build's
+row survives a `cluster resolve`.
 
-A lock written before rows existed (`[inputs.<bundle>.oci] rootfs =
+A lock written before rows existed (`[inputs.<input>.oci] rootfs =
 "blake3-256:…"` with `rootfsImage`) is refused by name. It does not say which
 platform its rootfs is for, so it is not migrated. Re-run the `runtime import`
 command the refusal prints; that replaces it with a row.

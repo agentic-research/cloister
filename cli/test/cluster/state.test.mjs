@@ -120,7 +120,10 @@ test("a launch plan refuses a bundle that declares state, naming what it lacks",
   // A bundle that declares none is not refused for it: its plan goes on to
   // the lock, and is refused there for this fixture's empty one.
   const stateless = await parseTomlToCluster(toml(bundle({ mode: "microvm" })));
-  assert.throws(() => buildLaunchPlan(stateless, {}, { bundle: "store" }), /^Error: bundle "store" has no locked OCI artifact$/);
+  assert.throws(
+    () => buildLaunchPlan(stateless, {}, { bundle: "store" }),
+    /^Error: bundle "store" runs image store:1, a local build: .* cluster\.lock\.toml records no build of it/,
+  );
 });
 
 test("a tenant's state is <state>-<tenant>, held to the same rule", () => {

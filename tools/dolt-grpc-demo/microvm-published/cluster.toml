@@ -20,7 +20,7 @@ kind = "external"
 tier = "cluster"
 
 [bundles.external]
-image = "dolthub/dolt-sql-server"
+image = "docker.io/dolthub/dolt-sql-server:1.86.1"
 entryPoint = "/usr/bin/tini"
 executionMode = "microvm"
 args = ["--", "/usr/local/bin/docker-entrypoint.sh"]

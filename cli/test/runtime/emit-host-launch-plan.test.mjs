@@ -49,6 +49,12 @@ name = "mcp"
 port = 7532
 appProtocol = "art.http"
 expose = "cluster"
+
+# The bundle declares no image: it runs the one its input names, which runs in
+# the bundle of its name, pinned at [inputs.mache.oci] (ADR-0038, ADR-0083 §1).
+[inputs.mache]
+ref = "github://agentic-research/mache/server.json@a585418c2eb11d32e2b166091716645c731bbcdc"
+version = "0.17.0"
 `;
 const cluster = await parseTomlToCluster(CLUSTER_TOML);
 
@@ -320,6 +326,10 @@ appProtocol = "art.mysql"
 env = "local"
 bundle = "db"
 port = "sql"
+
+[inputs.mache]
+ref = "github://agentic-research/mache/server.json@a585418c2eb11d32e2b166091716645c731bbcdc"
+version = "0.17.0"
 `;
 const DB_MANIFEST = "apiVersion: v1\nkind: Service\nmetadata:\n  name: db\nspec:\n  type: NodePort\n  selector:\n    app: db\n  ports:\n    - name: sql\n      port: 3306\n      nodePort: 30306\n      appProtocol: art.mysql\n";
 const bridgeOptions = {

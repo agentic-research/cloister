@@ -5,19 +5,21 @@
 // cloister-2af014). Usage: node pin-layouts.mjs <bundle>=<layout-dir> ...
 //
 // The images are built reproducibly (build-images.sh), so the digests are the
-// same on every checkout and the lock is committed. This writes the lock in
-// the shape `cluster resolve` writes — `[inputs.<bundle>.oci] identifier /
-// version / digest` — reading each digest from the layout's own index.json
-// rather than from any build log. Every rootfs row already recorded for an
-// unchanged digest (one per platform) is kept, so a rebuild that reproduces
-// the pins leaves the lock byte-for-byte unchanged.
+// same on every checkout and the lock is committed. Each bundle's image is
+// recorded by the reference its `[bundles.external] image` declares, in the
+// lock's table for it (ADR-0083, amended 2026-12-09): `[[localBuilds]]` for a
+// local build, `[[images]]` for one that names a registry or is written by
+// digest. Each digest is read from the layout's own index.json rather than
+// from any build log. Every rootfs row already recorded for an unchanged
+// digest (one per platform) is kept, so a rebuild that reproduces the pins
+// leaves the lock byte-for-byte unchanged.
 
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
-import { writeLockfile } from "../../../cli/lib/cluster/lockfile.mjs";
+import { imageTable, IMAGE_TABLES, writeLockfile } from "../../../cli/lib/cluster/lockfile.mjs";
 
 // Usage: node pin-layouts.mjs [--dir <cluster-dir>] <bundle>=<layout-dir | sha256:…> ...
 //   <bundle>=<layout-dir>  pin a locally built layout's digest (from its index.json)
@@ -31,7 +33,7 @@ const HERE = dirFlag >= 0
 const cluster = parseToml(readFileSync(join(HERE, "cluster.toml"), "utf8"));
 const lockPath = join(HERE, "cluster.lock.toml");
 
-const inputs = {};
+const rows = [];
 for (const arg of argv) {
   const [bundle, source] = arg.split("=");
   const decl = cluster.bundles.find((b) => b.name === bundle);
@@ -46,12 +48,7 @@ for (const arg of argv) {
     }
     digest = index.manifests[0].digest;
   }
-  const oci = {
-    identifier: decl.external.image,
-    version: source.startsWith("sha256:") ? "published" : "local",
-    digest,
-  };
-  inputs[bundle] = { oci };
+  rows.push({ bundle, table: imageTable(decl.external.image), row: { ref: decl.external.image, digest } });
 }
 
 const doc = {
@@ -62,21 +59,24 @@ const doc = {
   schema: "cloister/lockfile/v1",
   cluster: cluster.metadata.name,
   version: cluster.metadata.version,
-  inputs,
 };
+for (const table of IMAGE_TABLES) {
+  const written = rows.filter((r) => r.table === table).map((r) => r.row);
+  if (written.length > 0) doc[table] = written;
+}
 // A pin that moves is the demo no longer reproducing its committed lock (or a
 // deliberate rebuild). Say so loudly before writing; git diff then shows it.
 let previous = {};
 try {
-  previous = parseToml(readFileSync(lockPath, "utf8")).inputs ?? {};
+  previous = parseToml(readFileSync(lockPath, "utf8"));
 } catch (error) {
   if (error.code !== "ENOENT") throw error;
 }
-for (const [b, row] of Object.entries(inputs)) {
-  const before = previous[b]?.oci?.digest;
-  if (before && before !== row.oci.digest) {
+for (const { bundle, table, row } of rows) {
+  const before = (previous[table] ?? []).find((r) => r?.ref === row.ref)?.digest;
+  if (before && before !== row.digest) {
     console.error(
-      `pin-layouts: WARNING: ${b}'s pin changed: ${before} → ${row.oci.digest}. If this was not a ` +
+      `pin-layouts: WARNING: ${bundle}'s pin changed: ${before} → ${row.digest}. If this was not a ` +
         "deliberate change to the image, the build did not reproduce the committed lock " +
         "(tools/dolt-grpc-demo/microvm/README.md, reproducibility limit).",
     );
@@ -84,7 +84,8 @@ for (const [b, row] of Object.entries(inputs)) {
 }
 
 // The one lock writer: carries every rootfs row already recorded for an
-// unchanged image, and writes atomically.
-writeLockfile(lockPath, doc);
+// unchanged image, keeps the row of every other image cluster.toml declares,
+// and writes atomically.
+writeLockfile(lockPath, doc, cluster);
 console.log(`pin-layouts: wrote ${lockPath}`);
-for (const [b, row] of Object.entries(inputs)) console.log(`  ${b}: ${row.oci.digest}`);
+for (const { bundle, row } of rows) console.log(`  ${bundle}: ${row.ref} ${row.digest}`);

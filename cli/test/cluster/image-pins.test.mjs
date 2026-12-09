@@ -74,6 +74,13 @@ kind = "external"
 image = "ghcr.io/acme/db@${DIGEST}"
 
 [[bundles]]
+name = "hub-written"
+kind = "external"
+
+[bundles.external]
+image = "bitnami/redis:7@${DIGEST}"
+
+[[bundles]]
 name = "cache"
 kind = "external"
 
@@ -117,16 +124,24 @@ test("an image that names a registry is pinned; a bare or implied-Docker-Hub nam
   assert.equal(parseImageRef("bitnami/redis:7").registry, null);
 });
 
-test("cluster resolve records the registry's digest in [[images]], asking only that registry", async () => {
+test("cluster resolve records the registry's digest in [[images]], asking only that registry, and an image written by digest at that digest", async () => {
   await inDir({ "cluster.toml": RESOLVE_TOML }, async (dir) => {
     const { asked, fetchImpl } = registry(DIGEST);
     await resolveClusterInputs({ root: dir, fetchImpl, env: {}, ...quiet });
     const lock = parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8"));
+    // The row of an image written by digest is where the microVM placement
+    // records the rootfs it imports from it (ADR-0083, amended 2026-12-09).
+    // One that names no registry is recorded too: its digest says which bytes
+    // it is, and no registry is asked for it.
     assert.deepEqual(lock.images.map((row) => ({ ...row })), [
+      { ref: `bitnami/redis:7@${DIGEST}`, digest: DIGEST },
       { ref: "docker.io/redis:7", digest: DIGEST },
       { ref: "ghcr.io/acme/api:1.4", digest: DIGEST },
+      { ref: `ghcr.io/acme/db@${DIGEST}`, digest: DIGEST },
       { ref: "ghcr.io/acme/edge", digest: DIGEST },
     ]);
+    // A local build has no row until one is recorded where it is built.
+    assert.equal(lock.localBuilds, undefined);
     // Docker Hub is asked where Docker asks, and an image with no tag is `latest`.
     assert.deepEqual(asked, [
       "https://registry-1.docker.io/v2/library/redis/manifests/7",

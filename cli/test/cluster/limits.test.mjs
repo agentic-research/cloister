@@ -208,16 +208,14 @@ test("Kubernetes and Knative are given the limits as declared, and no requests, 
   assert.doesNotMatch(none, /resources|limit/);
 });
 
+// The bundle runs `tool:1`, a local build, so its pin is the [[localBuilds]]
+// row for it (ADR-0083, amended 2026-12-09).
 const lock = {
-  inputs: {
-    tool: {
-      oci: {
-        identifier: "ghcr.io/example/tool",
-        digest: `sha256:${"8".repeat(64)}`,
-        rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"9".repeat(64)}`, image: `sha256:${"8".repeat(64)}` }],
-      },
-    },
-  },
+  localBuilds: [{
+      ref: "tool:1",
+      digest: `sha256:${"8".repeat(64)}`,
+      rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"9".repeat(64)}`, image: `sha256:${"8".repeat(64)}` }],
+    }],
 };
 const planOptions = {
   bundle: "tool", workspace: "/w", controlSocket: "/tmp/tool.sock",

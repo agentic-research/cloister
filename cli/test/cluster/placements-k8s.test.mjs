@@ -28,6 +28,7 @@ import { emitK8sDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
+import { parseImageRef } from "../../lib/oci-artifact.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({
@@ -642,8 +643,14 @@ test("hostNetwork false, and a hostPort of 0 or null, are not set", async () => 
 
 // ── runtime plan sees placements too ─────────────────────────────────────
 
+// Each image is pinned by the reference declared (ADR-0083 §2). DOLT_IMAGE
+// writes its digest, so an [[images]] row records it at that digest;
+// dolt-grpc-demo:dev names neither a registry nor a digest, so it is a local
+// build, pinned in [[localBuilds]].
+const pinRow = (ref, digest) => ({ ref, digest, rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"b".repeat(64)}`, image: digest }] });
 const lock = {
-  inputs: Object.fromEntries(["dolt", "orders"].map((n) => [n, { oci: { identifier: `x/${n}`, digest: `sha256:${"a".repeat(64)}`, rootfs: [{ platform: "linux/arm64", digest: `blake3-256:${"b".repeat(64)}`, image: `sha256:${"a".repeat(64)}` }] } }])),
+  images: [pinRow(DOLT_IMAGE, parseImageRef(DOLT_IMAGE).digest)],
+  localBuilds: [pinRow("dolt-grpc-demo:dev", `sha256:${"a".repeat(64)}`)],
 };
 /** cluster.toml text → plan, through parseTomlToCluster (the only path). */
 function plan(toml, bundle) {
