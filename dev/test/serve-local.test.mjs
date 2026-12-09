@@ -223,7 +223,8 @@ async function hostRun(dir, peers) {
   writeFileSync(code, codeCapnp(TEMPLATE, ["empty.wasm"]));
   mkdirSync(join(dir, "etc"));
   const config = join(dir, "etc", "config.capnp");
-  writeFileSync(config, renderGatewayConfig(TEMPLATE, await parseTomlToCluster(clusterToml(peers))));
+  // The declaration the config embeds is the empty one, which names no binding.
+  writeFileSync(config, renderGatewayConfig(TEMPLATE, await parseTomlToCluster(clusterToml(peers)), {}));
   writeFileSync(join(dir, "etc", "gateway.json"), "{}\n");
   mkdirSync(join(dir, "do"));
   return { config, importPath: join(dir, "code"), store: join(dir, "do") };

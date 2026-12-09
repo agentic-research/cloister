@@ -1153,7 +1153,11 @@ Implement `EdgeRoute` in `src/routes/`, register it in
 `src/manifest/runtime.ts` if you want it manifest-driven, or for a
 one-off path tweak just declare it as a `[[routes]]` table in
 `cluster.toml` under one of the existing route kinds (`health`,
-`httpProxy`, `serviceBindingProxy`).
+`serviceBindingProxy`, `httpProxy`). An `httpProxy` route reaches its
+upstream through a URL var, which a workerd config does not hold, so it runs
+on Cloudflare alone: `cloister cluster generate` refuses one where it renders
+the gateway's workerd config
+([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) §8).
 
 ## 14. Where to go from here
 

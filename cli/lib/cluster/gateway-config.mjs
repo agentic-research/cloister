@@ -20,7 +20,8 @@
 // embedding gateway/gateway.json beside it; each connection's binding and
 // external service (workerd-bindings.mjs, ADR-0075 §14); a socket for each
 // port the host declares, serving its own Worker; each configuration value
-// the host gives, bound to its environment (§5); and the digest of the
+// the host gives, bound to its environment (§5), and so the text binding the
+// declaration names for the actor's public key (§8); and the digest of the
 // template it was rendered with. The gateway compares the two digests when it
 // starts and refuses to start when they differ (§6): a binding the code reads
 // comes from the template, and so does a Durable Object namespace a binding
@@ -34,7 +35,8 @@ import { createHash } from "node:crypto";
 import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStructs, markerLines, plainString, structFields } from "./capnp-text.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
 import { BINDING_PROTOCOLS, gatewayValueRows } from "./hosts.mjs";
-import { BINDINGS_MARKER, SERVICES_MARKER, emitConnectionBindings } from "./workerd-bindings.mjs";
+import { bindingNameProblem } from "./worker-connections.mjs";
+import { BINDINGS_MARKER, SERVICES_MARKER, configConnections, emitConnectionBindings, inputBindings } from "./workerd-bindings.mjs";
 import { capnpString } from "./workerd-no-network.mjs";
 
 /** The line inside the `modules` list of the Worker the build writes (ADR-0017). */
@@ -277,6 +279,47 @@ export function templateEnvironment(template) {
   return environmentBindings(template, kind, builtWorker(template, kind).fields.bindings).map((b) => b.name);
 }
 
+/**
+ * The bindings of the built Worker the template writes, each as its name (null
+ * for one that is not a plain string) and the member of workerd's
+ * `Worker.Binding` it sets ("nothing" for none).
+ */
+function templateBindings(template, kind, bindings) {
+  return listStructs(template, kind, bindings.valueStart).map((open) => {
+    const fields = structFields(template, kind, open);
+    const name = fields.find((f) => f.name === "name");
+    return { name: name === undefined ? null : plainString(template, kind, name), member: fields.find((f) => f.name !== "name")?.name ?? "nothing" };
+  });
+}
+
+/**
+ * The text bindings `declaration` names that the gateway's Worker reads under
+ * workerd, each as the field that names it and the name (ADR-0090 §8,
+ * amended a third time): the fields typed `BindingName<"text", P>` with
+ * "workerd" in `P` (src/core-env.ts). The actor's public key is the one. A
+ * field of that type this leaves out is refused by lint:binding-parity, which
+ * holds each name such a field gives to the config the render writes.
+ *
+ * Throws for a declaration that is not an object, and for a name that is not
+ * a string a binding can have.
+ *
+ * @param {unknown} declaration gateway/gateway.json, parsed
+ * @returns {Array<{field: string, name: string}>}
+ */
+function declaredTextNames(declaration) {
+  if (declaration === null || typeof declaration !== "object" || Array.isArray(declaration)) {
+    throw new TypeError(
+      `the render takes the declaration its config embeds, gateway/gateway.json, as an object, and binds the names it gives; ` +
+        `it was given ${declaration === null ? "null" : Array.isArray(declaration) ? "an array" : typeof declaration} (ADR-0090 §8)`,
+    );
+  }
+  const name = declaration.actor?.pubkeyBinding ?? "";
+  if (name === "") return [];
+  const problem = typeof name === "string" ? bindingNameProblem(name) : `it is ${JSON.stringify(name)}, not a string`;
+  if (problem) throw new Error(`gateway.json names ${JSON.stringify(name)} as actor.pubkeyBinding, and a binding is read as env.<name>, and ${problem} (ADR-0090 §8)`);
+  return [{ field: "actor.pubkeyBinding", name }];
+}
+
 /** The indentation of the line `offset` is on. */
 function indentAt(src, offset) {
   const start = lineStart(src, offset);
@@ -296,7 +339,7 @@ function headerEnd(src, kind) {
 /**
  * gateway/config.capnp for `cluster`, rendered from `template` (§2): the
  * workerd config of the bundle that runs the gateway, which a placement gives
- * it at /etc/cloister beside gateway.json.
+ * it at /etc/cloister beside gateway.json, `declaration`, which it embeds.
  *
  * A binding the template takes from the environment (§5) stays so when the
  * host declares an env row of its name bound to no connection, which every
@@ -304,21 +347,32 @@ function headerEnd(src, kind) {
  * to the empty text, so the Worker reads no variable the declaration does
  * not name.
  *
+ * A text binding the declaration names (`declaredTextNames`, §8) is the
+ * declaration's, so the template writes none: the render writes it, taken
+ * from the environment when the host declares the value and the empty text
+ * when it does not, as the template's are. It writes none for a name the
+ * template binds as a text, whose binding stands.
+ *
  * Throws, by name: for a cluster no bundle of which runs the gateway; for a
  * template whose built Worker is not the gateway's, that embeds a file
  * anywhere but in that Worker's modules (a path in the rendered config is
  * read from gateway/, not from the checkout), that writes a socket (the
  * render writes the list, so one written there would serve nothing), or that
  * takes a value from the environment other than as `environmentBindings`
- * reads one; for a configuration value of the host's the template takes from
- * no binding; for a port its socket cannot serve; and for a connection the
- * bindings cannot carry (emitConnectionBindings).
+ * reads one; for a configuration value of the host's that neither the
+ * template nor the declaration takes; for a name the declaration gives a text
+ * that the config binds as something else (the template, a connection, an
+ * input, or the render itself); for an `httpProxy` route, whose URL var a
+ * workerd config cannot hold (§5); for a port its socket cannot serve; and
+ * for a connection the bindings cannot carry (emitConnectionBindings).
  *
  * @param {string} template config.capnp's text
  * @param {object} cluster a parsed cluster
+ * @param {object} declaration the declaration the config embeds, gateway/gateway.json, parsed
  * @returns {string}
  */
-export function renderGatewayConfig(template, cluster) {
+export function renderGatewayConfig(template, cluster, declaration) {
+  const textNames = declaredTextNames(declaration);
   const host = gatewayHost(cluster);
   if (host === null) {
     throw new Error(`no bundle runs the gateway: none names its own Worker "${GATEWAY_WORKER}" (ADR-0090 §2)`);
@@ -375,16 +429,53 @@ export function renderGatewayConfig(template, cluster) {
   }
   const usingEnd = template.split("\n").slice(0, usingAt + 1).join("\n").length;
 
+  // A route that reaches its upstream by a URL var alone reaches nothing here:
+  // a workerd config holds no URL, and an address is a connection's (§5).
+  for (const route of declaration.routes ?? []) {
+    if (route?.kind?.httpProxy === undefined) continue;
+    throw new Error(
+      `gateway.json declares the route "${route.path}" as httpProxy, which reaches its upstream by the URL var ` +
+        `${JSON.stringify(route.kind.httpProxy?.urlBinding ?? "")}, and a workerd config holds no URL, so under workerd the route ` +
+        `would reach nothing (ADR-0090 §5). Declare it as serviceBindingProxy, whose binding a connection of "${host.name}" gives (ADR-0075 §14)`,
+    );
+  }
+
+  // §8: a text the declaration names is bound here, as a value of the
+  // configuration is, unless the template binds it as a text already.
+  const written = [];
+  if (textNames.length > 0) {
+    const bound = templateBindings(template, kind, built.fields.bindings);
+    const generated = new Map([
+      ...Object.values(GATEWAY_BINDINGS).map((name) => [name, "a binding the render writes (ADR-0090 §2, §6)"]),
+      ...configConnections(cluster, [built.worker])
+        .filter((r) => r.worker === built.worker)
+        .map((r) => [r.name, `the binding of connection "${r.connection}", a service (ADR-0075 §14)`]),
+      ...inputBindings(cluster, [built.worker]).map((r) => [r.name, `the binding of ${r.inputs.length === 1 ? "input" : "inputs"} ${r.inputs.map((i) => `"${i}"`).join(", ")}, a service (ADR-0075 §17)`]),
+    ]);
+    for (const { field, name } of textNames) {
+      const where = `gateway.json names "${name}" as ${field}, which the gateway's Worker reads as a text`;
+      const other = bound.find((b) => b.name === name && b.member !== "text" && b.member !== "fromEnvironment");
+      if (generated.has(name) || other !== undefined) {
+        throw new Error(
+          `${where}, and "${name}" is ${generated.get(name) ?? `a binding config.capnp writes as ${other.member}`}. ` +
+            `Name another in cluster.toml's [gateway.actor] (ADR-0090 §8)`,
+        );
+      }
+      if (!bound.some((b) => b.name === name)) written.push({ field, name });
+    }
+  }
+
   // §5: a configuration value is the host's, and only a declared one is read.
   const environment = environmentBindings(template, kind, built.fields.bindings);
   const given = new Set(gatewayValueRows(host).map((row) => row.name));
   for (const name of given) {
-    if (environment.some((b) => b.name === name)) continue;
+    if (environment.some((b) => b.name === name) || written.some((w) => w.name === name)) continue;
+    const takes = [...environment.map((b) => b.name), ...written.map((w) => w.name)];
     throw new Error(
       `bundle "${host.name}" runs the gateway, and its env row "${name}" is bound to no connection, so it is a value of ` +
-        `the gateway's configuration, and config.capnp takes none of that name from its environment` +
-        (environment.length === 0 ? "" : `: it takes ${environment.map((b) => `"${b.name}"`).join(", ")}`) +
-        `. A Worker reads a variable only through a binding (ADR-0090 §5)`,
+        `the gateway's configuration, and neither config.capnp nor gateway.json takes one of that name from its environment` +
+        (takes.length === 0 ? "" : `: they take ${takes.map((n) => `"${n}"`).join(", ")}`) +
+        `. A Worker reads a variable only through a binding (ADR-0090 §5, §8)`,
     );
   }
 
@@ -412,7 +503,8 @@ export function renderGatewayConfig(template, cluster) {
         `# A binding the template takes from the environment is a value of the`,
         `# gateway's configuration (ADR-0090 §5). It is taken \`fromEnvironment\` here`,
         `# when "${host.name}" declares the value, which the placement sets in its`,
-        `# environment, and is the empty text when it does not.`,
+        `# environment, and is the empty text when it does not.${written.length === 0 ? "" : " So is a text"}`,
+        ...(written.length === 0 ? [] : [`# binding gateway.json names, the actor's public key (§8).`]),
         ``,
         ``,
       ].join("\n"),
@@ -443,6 +535,11 @@ export function renderGatewayConfig(template, cluster) {
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.declaration}", json = embed ${capnpString(GATEWAY_FILES.declaration)} ),`,
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.rendered}", text = ${capnpString(templateDigest(template))} ),`,
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.built}", text = Code.templateDigest ),`,
+        ...written.flatMap(({ field, name }) => [
+          `${bindingIndent}# Named by gateway.json's ${field} (ADR-0090 §8).`,
+          `${bindingIndent}# ${given.has(name) ? `"${host.name}" declares its value, which the placement sets (§5).` : `"${host.name}" declares no value of that name, so it is empty (§5).`}`,
+          `${bindingIndent}( name = ${capnpString(name)}, ${given.has(name) ? `fromEnvironment = ${capnpString(name)}` : 'text = ""'} ),`,
+        ]),
         ``,
       ].join("\n"),
     },

@@ -50,9 +50,11 @@
  *                                       # pass --var INTERLACE_ROOT_PUBKEY:B64
  *                                       # to the router's wrangler dev process
  *   CLUSTER_DEV_INTERLACE_MASTER_PUBKEY=B64
- *                                       # pass --var INTERLACE_MASTER_PUBKEY:B64
- *                                       # (either is refused when cluster.toml
- *                                       # gives the router that value)
+ *                                       # pass --var <name>:B64, the name
+ *                                       # [gateway.actor].pubkeyBinding gives
+ *                                       # the actor's public key (either is
+ *                                       # refused when cluster.toml gives the
+ *                                       # router that value)
  *   CLUSTER_DEV_RUN_DIR=/path           # default /tmp/cloister-dev/run
  *   CLUSTER_DEV_DO_DIR=/path            # default $HOME/.cache/cloister-dev/do
  *   CLUSTER_DEV_DRY_RUN=1               # print the plan, don't spawn anything
@@ -387,21 +389,29 @@ function gatewayVarArgs(b) {
 }
 
 function interlaceWranglerVarArgs(b) {
+  // The actor's public key is read through the binding the declaration names
+  // ([gateway.actor].pubkeyBinding, ADR-0090 §8), so its value goes under
+  // that name.
+  const actorKey = cluster.gateway?.actor?.pubkeyBinding ?? "";
+  if (actorKey === "" && ENV.CLUSTER_DEV_INTERLACE_MASTER_PUBKEY !== undefined) {
+    console.error("cluster-dev: CLUSTER_DEV_INTERLACE_MASTER_PUBKEY is set, and cluster.toml names no binding for the actor's public key ([gateway.actor].pubkeyBinding): unset it (ADR-0090 §8)");
+    process.exit(1);
+  }
   const pairs = [
-    ["INTERLACE_ROOT_PUBKEY", ENV.CLUSTER_DEV_INTERLACE_ROOT_PUBKEY],
-    ["INTERLACE_MASTER_PUBKEY", ENV.CLUSTER_DEV_INTERLACE_MASTER_PUBKEY],
+    ["INTERLACE_ROOT_PUBKEY", "CLUSTER_DEV_INTERLACE_ROOT_PUBKEY"],
+    ...(actorKey === "" ? [] : [[actorKey, "CLUSTER_DEV_INTERLACE_MASTER_PUBKEY"]]),
   ];
   // One name with two sources is refused, so a dev override never replaces
   // a value cluster.toml declares without saying so.
   const declared = new Set(placedEnvRows(b).map((row) => row.name));
-  for (const [name, value] of pairs) {
-    if (value !== undefined && declared.has(name)) {
-      console.error(`cluster-dev: CLUSTER_DEV_${name} is set, and cluster.toml gives ${name} to ${b.name}: unset one (ADR-0090 §5)`);
+  for (const [name, variable] of pairs) {
+    if (ENV[variable] !== undefined && declared.has(name)) {
+      console.error(`cluster-dev: ${variable} is set, and cluster.toml gives ${name} to ${b.name}: unset one (ADR-0090 §5)`);
       process.exit(1);
     }
   }
-  return pairs.flatMap(([name, value]) =>
-    value === undefined ? [] : ["--var", `${name}:${value}`],
+  return pairs.flatMap(([name, variable]) =>
+    ENV[variable] === undefined ? [] : ["--var", `${name}:${ENV[variable]}`],
   );
 }
 
