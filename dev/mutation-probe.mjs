@@ -221,7 +221,7 @@ function runMutant(m) {
     };
   }
   try {
-    writeFileSync(abs, original.replace(m.anchor, m.replace));
+    writeFileSync(abs, original.replace(m.anchor, () => m.replace));
     const [cmd, args] = m.run();
     const r = spawnSync(cmd, args.filter((a) => a !== ""), {
       cwd: REPO_ROOT,

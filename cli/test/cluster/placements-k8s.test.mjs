@@ -64,7 +64,7 @@ function docs(text) {
 function placeAs(toml, manifest, replacement) {
   const row = `[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "${manifest}"\n`;
   assert.ok(toml.includes(row), `fixture lost its ${manifest} placement row`);
-  return toml.replace(row, replacement);
+  return toml.replace(row, () => replacement);
 }
 
 const MICROVM = () => `[[bundles.placements]]\nenv = "local"\nkind = "microvm"\n`;
@@ -73,7 +73,7 @@ const MICROVM = () => `[[bundles.placements]]\nenv = "local"\nkind = "microvm"\n
 function asMicrovm(toml, bundle, image) {
   return toml.replace(
     `[bundles.external]\nimage = "${image}"\n`,
-    `[bundles.external]\nimage = "${image}"\nentryPoint = "/bin/${bundle}"\nexecutionMode = "microvm"\n`,
+    () => `[bundles.external]\nimage = "${image}"\nentryPoint = "/bin/${bundle}"\nexecutionMode = "microvm"\n`,
   );
 }
 
@@ -111,7 +111,7 @@ function microvmBoth(minStrength) {
   t = asMicrovm(t, "orders", "dolt-grpc-demo:dev");
   t = placeAs(t, "dolt.yaml", MICROVM());
   t = placeAs(t, "orders.yaml", MICROVM());
-  return t.replace('minStrength = "policy"', `minStrength = "${minStrength}"`);
+  return t.replace('minStrength = "policy"', () => `minStrength = "${minStrength}"`);
 }
 
 test("microvm ↔ microvm meets minStrength capability", async () => {
@@ -363,7 +363,7 @@ const NODEPORT_SERVICE = `spec:
 `;
 const NODEPORT_DOLT = MANIFESTS["dolt.yaml"].replace(
   /spec:\n  selector:\n    app: dolt\n  ports:\n    - name: mysql\n      port: 3306\n      targetPort: 3306\n      appProtocol: art.mysql\n/,
-  NODEPORT_SERVICE,
+  () => NODEPORT_SERVICE,
 );
 assert.ok(NODEPORT_DOLT.includes("nodePort: 30306"), "fixture lost its Service");
 
@@ -492,7 +492,7 @@ const MYSQL_PORT = '[[bundles.ports]]\nname = "mysql"\nport = 3306\nappProtocol 
 /** dolt with a second port, "admin". */
 function withAdmin(toml) {
   assert.ok(toml.includes(MYSQL_PORT), "fixture lost dolt's port");
-  return toml.replace(MYSQL_PORT, `${MYSQL_PORT}\n[[bundles.ports]]\nname = "admin"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\n`);
+  return toml.replace(MYSQL_PORT, () => `${MYSQL_PORT}\n[[bundles.ports]]\nname = "admin"\nport = 8080\nappProtocol = "art.http"\nexpose = "cluster"\n`);
 }
 
 test("an in-cluster edge into the port a microvm bundle dials is none, and minStrength policy is refused, saying why", async () => {
@@ -529,7 +529,7 @@ test("cluster graph reports the same strength as the build: every edge into dolt
 function doltService(head) {
   const from = "spec:\n  selector:\n    app: dolt\n";
   assert.ok(MANIFESTS["dolt.yaml"].includes(from), "fixture lost its Service");
-  return { ...MANIFESTS, "dolt.yaml": MANIFESTS["dolt.yaml"].replace(from, `spec:\n${head}  selector:\n    app: dolt\n`) };
+  return { ...MANIFESTS, "dolt.yaml": MANIFESTS["dolt.yaml"].replace(from, () => `spec:\n${head}  selector:\n    app: dolt\n`) };
 }
 
 const publishing = [
@@ -580,7 +580,7 @@ const DOLT_PORT = "            - name: mysql\n              containerPort: 3306\
 /** dolt.yaml with `pod` written at the top of its Deployment's pod spec, and `port` under its container port. */
 function doltPod({ pod = "", port = "" }, base = MANIFESTS["dolt.yaml"]) {
   assert.ok(base.includes(DOLT_POD) && base.includes(DOLT_PORT), "fixture lost its pod spec");
-  return base.replace(DOLT_POD, `    spec:\n${pod}      containers:\n        - name: dolt\n`).replace(DOLT_PORT, `${DOLT_PORT}${port}`);
+  return base.replace(DOLT_POD, () => `    spec:\n${pod}      containers:\n        - name: dolt\n`).replace(DOLT_PORT, () => `${DOLT_PORT}${port}`);
 }
 const HOST_NETWORK = /bundle "dolt" manifest dolt\.yaml: Deployment "dolt" sets hostNetwork true, so its pods "use the host's network namespace" \(PodSpec, core\/v1\)\. What they send comes from their node, which NetworkPolicy always admits \("the pod's local node": NetworkPolicySpec\.ingress, networking\/v1\), so they reach every pod on that node, whatever was declared, and what they serve is on the node's addresses, outside the cluster's network\. No edge into a pod on that node would be held at "policy" \(ADR-0070 §3\)\. Remove hostNetwork from bundle "dolt"'s manifest/;
 
@@ -1607,7 +1607,7 @@ test("the kubernetes demo: its args name the database, which is the declared con
   ]);
   assert.deepEqual(unreferenced, []);
   // The wrong port in the same argument fails the build; so does a peer with no declared edge.
-  const edit = (from, to) => ({ ...MANIFESTS, "orders.yaml": MANIFESTS["orders.yaml"].replace(from, to) });
+  const edit = (from, to) => ({ ...MANIFESTS, "orders.yaml": MANIFESTS["orders.yaml"].replace(from, () => to) });
   assert.throws(
     () => lowerK8s({ ...opts, readManifest: (p) => edit("svc.cluster.local:3306", "svc.cluster.local:3307")[p] }),
     /bundle "orders" manifest orders.yaml: container "orders" args names dolt\.dolt\.svc\.cluster\.local:3307 \(bundle "dolt"\), but the declared connection "orders-db" reaches port 3306/,
@@ -1646,7 +1646,7 @@ const asList = (...docs) => {
   const items = docs.flatMap((text) => parseAllDocuments(text).map((d) => d.toJS()).filter(Boolean));
   return `apiVersion: v1\nkind: List\nmetadata:\n  resourceVersion: ""\nitems: ${JSON.stringify(items)}\n`;
 };
-const shared = (file) => knToml().replaceAll('manifest = "workqueue.yaml"', `manifest = "${file}"`).replaceAll('manifest = "reconciler.yaml"', `manifest = "${file}"`);
+const shared = (file) => knToml().replaceAll('manifest = "workqueue.yaml"', () => `manifest = "${file}"`).replaceAll('manifest = "reconciler.yaml"', () => `manifest = "${file}"`);
 
 test("a kubectl List export is unwrapped, and bundles sharing one file each take the Service with their name", async () => {
   const stack = asList(ksvc("workqueue", { env: [["RECONCILER_URL", lit("http://reconciler.platform.svc")]] }), ksvc("reconciler"));

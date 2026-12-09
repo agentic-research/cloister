@@ -1015,7 +1015,7 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
       service: sv.service,
       envVar,
       port: COMPANION_PORT_BASE + i,
-      dir: dir ? dir.replace(/^~(?=$|\/)/, env.HOME ?? homedir()) : null,
+      dir: dir ? dir.replace(/^~(?=$|\/)/, () => env.HOME ?? homedir()) : null,
     };
   });
 }

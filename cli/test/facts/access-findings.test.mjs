@@ -33,6 +33,18 @@ test("a connection whose caller the plan grants invoker is evidenced, by the cal
   assert.deepEqual(granted, { kind: "evidenced", access: { from: "workqueue", to: "reconciler", name: "reconciler", env: "prod", label: "invoker" }, principal: WORKQUEUE });
 });
 
+test("a principal holds the plan's service account as written, whatever it holds", async () => {
+  // The identity rule writes the value into its principal ("serviceAccount:{}").
+  // As replacement text, the `$&` in it read as the matched "{}".
+  const doc = plan();
+  const account = "work$&queue$'@example-project.iam.gserviceaccount.com";
+  resourcesOf(doc).find((r) => r.address === "google_cloud_run_v2_service.workqueue").values.template[0].service_account = account;
+  resourcesOf(doc).find((r) => r.type === "google_cloud_run_v2_service_iam_member").values.member = `serviceAccount:${account}`;
+  const granted = accessFindings(doc, await drafted()).find((f) => f.access.from === "workqueue");
+  assert.equal(granted.kind, "evidenced");
+  assert.equal(granted.principal, `serviceAccount:${account}`);
+});
+
 test("a caller with no row is unknown, and the reason says a row elsewhere would not be seen", async () => {
   const sweep = accessFindings(plan(), await drafted()).find((f) => f.access.from === "sweep");
   assert.equal(sweep.kind, "unknown");
@@ -113,7 +125,7 @@ test("that secret is named as its placement in the environment names it (ADR-007
   const named = "projects/example-project/secrets/RECONCILER_URL";
   const cluster = await drafted((toml) => toml
     .replace('name = "RECONCILER_URL"\nconnection = "reconciler"', 'name = "RECONCILER_URL"\nsecret = "reconciler-url"\nconnection = "reconciler"')
-    .replace('env = "prod"\nkind = "cloudRun"\n\n[[bundles]]\nname = "sweep"', `env = "prod"\nkind = "cloudRun"\n\n[[bundles.placements.secrets]]\nvariable = "RECONCILER_URL"\nsecret = "${named}"\n\n[[bundles]]\nname = "sweep"`));
+    .replace('env = "prod"\nkind = "cloudRun"\n\n[[bundles]]\nname = "sweep"', () => `env = "prod"\nkind = "cloudRun"\n\n[[bundles.placements.secrets]]\nvariable = "RECONCILER_URL"\nsecret = "${named}"\n\n[[bundles]]\nname = "sweep"`));
   assert.equal(cluster.bundles.find((b) => b.name === "workqueue").placements.find((p) => p.env === "prod").secrets.length, 1, "the secrets row was not added");
   const doc = plan();
   delete doc.configuration.root_module.resources.find((r) => r.address === "google_cloud_run_v2_service.workqueue").expressions.template;

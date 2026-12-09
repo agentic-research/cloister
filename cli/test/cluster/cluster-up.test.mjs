@@ -959,7 +959,7 @@ test("runtime import --bundle with no --layout pulls an input's pinned identifie
 
 test("runtime import --bundle with no --layout pulls an operator's image by registry/repository@digest, and records on its [[images]] row", async () => {
   const REF = "ghcr.io/example/dolt:1.86.1";
-  const toml = DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', `image = "${REF}"\n`);
+  const toml = DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', () => `image = "${REF}"\n`);
   assert.equal(parseToml(toml).bundles.find((b) => b.name === "dolt").external.image, REF, "fixture edit applied");
   const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
   try {
@@ -1299,7 +1299,7 @@ test("cluster up refuses a microvm → kubernetes edge by name, exit 1, and star
 // ── which lock row pins the image a bundle runs (ADR-0083, amended 2026-12-09) ──
 
 const pinOf = (pin) => ({ kind: pin.kind, image: pin.image, table: pin.table, rows: pin.rows, digest: pin.oci?.digest ?? null });
-const withDolt = (ref) => DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', `image = "${ref}"\n`);
+const withDolt = (ref) => DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', () => `image = "${ref}"\n`);
 
 test("lockedPin: an operator's image that names a registry is pinned by its [[images]] row", async () => {
   const REF = "ghcr.io/example/dolt:1.86.1";

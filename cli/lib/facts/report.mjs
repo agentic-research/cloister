@@ -229,7 +229,7 @@ function dialsOf(fact, entry, facts, kind, addressed) {
 function principalOf(fact, rule) {
   if (!rule) return "";
   const value = fact.attrs[rule.attr];
-  return typeof value === "string" && value !== "" ? rule.principal.replace("{}", value) : "";
+  return typeof value === "string" && value !== "" ? rule.principal.replace("{}", () => value) : "";
 }
 
 /**

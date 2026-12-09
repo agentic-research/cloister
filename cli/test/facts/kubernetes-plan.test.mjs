@@ -354,8 +354,8 @@ async function renamedCluster({ bundle = "server", as = "api", env = "prod", row
   const { parseTomlToCluster } = await import("../../lib/cluster/toml-to-cluster.mjs");
   let toml = draftCluster(importFacts(plan()), { env: "prod" }).toml;
   // Everywhere the bundle is named: its own row, and each connection's target.
-  toml = toml.replaceAll(`name = "${bundle}"\nkind = "external"`, `name = "${as}"\nkind = "external"`)
-    .replaceAll(`bundle = "${bundle}"`, `bundle = "${as}"`);
+  toml = toml.replaceAll(`name = "${bundle}"\nkind = "external"`, () => `name = "${as}"\nkind = "external"`)
+    .replaceAll(`bundle = "${bundle}"`, () => `bundle = "${as}"`);
   const at = toml.indexOf(`name = "${as}"\nkind = "external"`);
   const row = toml.indexOf(`env = "${env}"\nkind = "kubernetes"\n`, at) + `env = "${env}"\nkind = "kubernetes"\n`.length;
   toml = toml.slice(0, row) + (rowName === null ? "" : `name = ${JSON.stringify(rowName)}\n`) + toml.slice(row);

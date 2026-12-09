@@ -217,7 +217,7 @@ test("an input's external service may not take the name of a Worker in the same 
 
 test("an input's binding needs the marker of the host's own Worker", () => {
   const cluster = withInputs([{ name: "llo", serviceBinding: "LSP_MCP" }], { bundles: [bundle("cloister-router", { worker: "cloister" })], connections: [] });
-  const noMarker = TEMPLATE.replace(`${BINDINGS_MARKER} cloister`, `${BINDINGS_MARKER} notme`);
+  const noMarker = TEMPLATE.replace(`${BINDINGS_MARKER} cloister`, () => `${BINDINGS_MARKER} notme`);
   const withNotme = { ...cluster, bundles: [...cluster.bundles, hosted("notme-identity", "cloister-router", { worker: "notme" })] };
   assert.throws(() => emitConnectionBindings(noMarker, withNotme), /input "llo" declares serviceBinding "LSP_MCP", which is written onto Worker "cloister", and config\.capnp has no "# @cloister:connection-bindings cloister" line/);
 });

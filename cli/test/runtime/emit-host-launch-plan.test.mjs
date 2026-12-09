@@ -254,8 +254,8 @@ test("buildLaunchPlan refuses a malformed environment by bundle and name, never 
 // by the TOML layer, so the plan carried no environment and nothing said so.
 test("planFromToml refuses an env that is not { name, value } rows, never dropping it", async () => {
   const secret = "s3cret-value";
-  const withExternal = (line) => CLUSTER_TOML.replace('executionMode = "microvm"', `executionMode = "microvm"\n${line}`);
-  const withTail = (tail) => CLUSTER_TOML.replace("[[bundles.ports]]", `${tail}\n[[bundles.ports]]`);
+  const withExternal = (line) => CLUSTER_TOML.replace('executionMode = "microvm"', () => `executionMode = "microvm"\n${line}`);
+  const withTail = (tail) => CLUSTER_TOML.replace("[[bundles.ports]]", () => `${tail}\n[[bundles.ports]]`);
   const cases = [
     ["a KEY = value table", withTail(`[bundles.external.env]\nGREETING = "${secret}"\n`), /env must be a list of \{ name, value \} rows/],
     ["a string", withExternal(`env = "GREETING=${secret}"`), /env must be a list of \{ name, value \} rows/],

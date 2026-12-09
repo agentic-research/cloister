@@ -233,7 +233,7 @@ test("a secret reference that is not the declared one is unknown: another name, 
     await inDir(HAND, async (dir) => {
       await lowerDir({ root: dir, env: "local" });
       const before = readFileSync(join(dir, "orders.yaml"), "utf8");
-      const after = before.replace(from, to);
+      const after = before.replace(from, () => to);
       assert.notEqual(after, before, `${what}: the lowered manifest is not written the way this test rewrites`);
       writeFileSync(join(dir, "orders.yaml"), after);
       const lenient = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
@@ -951,7 +951,7 @@ const exposeRefusals = [
 ];
 for (const [label, row, pattern] of exposeRefusals) {
   test(`cluster.toml refuses by name: ${label}`, async () => {
-    await assert.rejects(parseTomlToCluster(HAND.replace('manifest = "payments.yaml"', `manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\n${row}`)), pattern);
+    await assert.rejects(parseTomlToCluster(HAND.replace('manifest = "payments.yaml"', () => `manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\n${row}`)), pattern);
   });
 }
 
@@ -1151,8 +1151,8 @@ const GCP_SECRET = "projects/shop-prod/secrets/ORDERS_DB";
 const SECRET_ROW = (fields) => `\n\n[[bundles.placements.secrets]]\n${fields}`;
 /** `toml` with orders' DB_PASSWORD read as GCP reads it, and its local placement given `fields`, if any. */
 const renamed = (toml, fields = 'variable = "DB_PASSWORD"\nsecret = "orders-db"\nsecretKey = "password"') => toml
-  .replace('secret = "orders-db"', `secret = "${GCP_SECRET}"\nsecretKey = "3"`)
-  .replace('manifest = "orders.yaml"', `manifest = "orders.yaml"${fields === null ? "" : SECRET_ROW(fields)}`);
+  .replace('secret = "orders-db"', () => `secret = "${GCP_SECRET}"\nsecretKey = "3"`)
+  .replace('manifest = "orders.yaml"', () => `manifest = "orders.yaml"${fields === null ? "" : SECRET_ROW(fields)}`);
 
 test("the secret fixtures really were rewritten", () => {
   for (const toml of [HAND, KNATIVE]) {
@@ -1218,7 +1218,7 @@ test("a placement's secrets rows survive the canonical round trip, and stating o
 });
 
 const secretRefusals = [
-  ["a secrets row on a placement cloister constructs", (t) => t.replace('kind = "kubernetes"\nmanifest = "orders.yaml"', `kind = "compose"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "orders-db"')}`),
+  ["a secrets row on a placement cloister constructs", (t) => t.replace('kind = "kubernetes"\nmanifest = "orders.yaml"', () => `kind = "compose"${SECRET_ROW('variable = "DB_PASSWORD"\nsecret = "orders-db"')}`),
     /bundle "orders" placement env "local": kind "compose" is constructed by cloister, which lowers no secret for it; it takes no `secrets` \(secrets is for forwarded kinds: kubernetes, knative, cloudRun\)/],
   ["a secrets row that names no variable", (t) => renamed(t, 'secret = "orders-db"'), /bundle "orders" placement env "local": a secrets row names no variable/],
   ["a secrets row for a variable the bundle does not declare", (t) => renamed(t, 'variable = "DB_PASS"\nsecret = "orders-db"'),
@@ -1242,7 +1242,7 @@ test("a placement's name for a secret holds in its own environment and no other"
   // prod's row comes first, so a reading that took any placement's row would take prod's.
   const LOCAL = '[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "orders.yaml"';
   const PROD = `[[bundles.placements]]\nenv = "prod"\nkind = "cloudRun"\nname = "orders-prod"${SECRET_ROW(`variable = "DB_PASSWORD"\nsecret = "${GCP_SECRET}"\nsecretKey = "3"`)}`;
-  const toml = HAND.replace(LOCAL, `${PROD}\n\n${LOCAL}`);
+  const toml = HAND.replace(LOCAL, () => `${PROD}\n\n${LOCAL}`);
   assert.notEqual(toml, HAND);
   const orders = (await parseTomlToCluster(toml)).bundles.find((b) => b.name === "orders");
   assert.deepEqual(orders.placements.map((p) => p.env), ["prod", "local"]);
@@ -1258,7 +1258,7 @@ test("a placement's name for a secret holds in its own environment and no other"
 });
 
 test("`cluster k8s` names the secret that holds an address as this environment calls it", async () => {
-  const toml = IN_SECRET.replace('manifest = "orders.yaml"', `manifest = "orders.yaml"${SECRET_ROW('variable = "PAYMENTS_URL"\nsecret = "payments-url-local"')}`);
+  const toml = IN_SECRET.replace('manifest = "orders.yaml"', () => `manifest = "orders.yaml"${SECRET_ROW('variable = "PAYMENTS_URL"\nsecret = "payments-url-local"')}`);
   assert.notEqual(toml, IN_SECRET);
   await inDir(toml, async (dir) => {
     await lowerDir({ root: dir, env: "local" });

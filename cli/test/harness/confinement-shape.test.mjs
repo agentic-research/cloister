@@ -339,6 +339,17 @@ test("companion Workers: the env knob supplies the path, and ~ expands", () => {
   assert.equal(w.dir, "/Users/x/somewhere/worker");
 });
 
+test("companion Workers: ~ expands to HOME as written, whatever it holds", () => {
+  // String.prototype.replace reads `$&`, `$'` and `$$` in replacement text: a
+  // HOME passed as the replacement came back with the matched "~" in it.
+  const home = "/Users/a$&b$'c$$d";
+  const [w] = resolveCompanionWorkers(
+    '[[services]]\nbinding = "NOTME"\nservice = "notme-bot"\n',
+    { CLOISTER_WORKER_DIR_NOTME_BOT: "~/w", HOME: home },
+  );
+  assert.equal(w.dir, `${home}/w`);
+});
+
 test("no companion Worker can take cloister's port or the shim's", () => {
   // The bug this exists for: `wrangler dev` defaults to 8787 for EVERY worker,
   // and neither cloister's wrangler.toml nor notme's declares a port. An
