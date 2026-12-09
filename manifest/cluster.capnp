@@ -422,6 +422,11 @@ struct PlacementPort $Traits.doc("What is different about one port in one placem
 # two (ADR-0075 §9). Names, numbers and sockets are each unique per bundle —
 # checked by toml-to-cluster, since capnp cannot.
 struct PortSpec $Traits.doc("One named inbound port: a TCP port, or a unix socket.") {
+  # An IANA service name, the rule Kubernetes holds a container port's name
+  # to (`IsValidPortName`): at most 15 characters of a-z, 0-9 and hyphen,
+  # with a letter, and no hyphen at either end or two in a row. The lowering
+  # writes it as the container port's name on kubernetes, and the parser
+  # refuses any other name (`portNameProblem`, cli/lib/cluster/connections.mjs).
   name @0 :Text $Traits.doc("The port's name. Unique per bundle. Connections refer to it.");
   port @1 :UInt16 $Traits.doc("The TCP port number. Unique per bundle. 0 when the port is a unix socket.");
   # ADR-0030 §A4 label (`art.*` blessed set or `x-<vendor>-*`). A connection to

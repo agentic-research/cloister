@@ -197,6 +197,26 @@ name = "a.b"
 port = 9000
 appProtocol = "art.http"
 ` }, /a port name contains "\."/],
+  // A port's name is a container port's name in a kubernetes placement, which
+  // Kubernetes holds to an IANA service name (IsValidPortName).
+  ["port name of 16 characters", { extraOrdersPorts: `
+[[bundles.ports]]
+name = "admin-http-plain"
+port = 9000
+appProtocol = "art.http"
+` }, /a port name is 16 characters \(at most 15\) \(got "admin-http-plain"\)\. A port's name is its container port's name in a kubernetes placement, which Kubernetes holds to an IANA service name/],
+  ["port name with no letter", { extraOrdersPorts: `
+[[bundles.ports]]
+name = "9000"
+port = 9000
+appProtocol = "art.http"
+` }, /a port name has no letter \(got "9000"\)/],
+  ["port name with two hyphens in a row", { extraOrdersPorts: `
+[[bundles.ports]]
+name = "admin--http"
+port = 9000
+appProtocol = "art.http"
+` }, /a port name has two hyphens in a row \(got "admin--http"\)/],
 ];
 const connRefusals = [
   ["from is undeclared", `from = "nope"`, /from "nope" is not a declared bundle/],

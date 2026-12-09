@@ -311,6 +311,35 @@ test("lowering refuses what it cannot write, by name", async () => {
   });
 });
 
+test("a bundle lowered with a Service has a name Kubernetes creates a Service under: a letter first", async () => {
+  // payments exposes a port, so it is lowered with a Service of its name.
+  const service = HAND.replace('name = "payments"\nkind = "external"', 'name = "9payments"\nkind = "external"').replaceAll('bundle = "payments"', 'bundle = "9payments"');
+  await inDir(service, async (dir) => {
+    await assert.rejects(
+      lowerDir({ root: dir, env: "local" }),
+      /bundle "9payments" exposes a port, so it is lowered with a Service named after it, which a peer dials, and Kubernetes creates a Service only under a DNS-1035 label \(a-z, 0-9 and hyphen, starting with a letter; ValidateServiceName in Kubernetes 1\.37\), but "9payments" starts with "9", not a letter\. Rename the bundle/,
+    );
+    assert.deepEqual(readdirSync(dir), ["cluster.toml"]);
+  });
+  // A job that exposes no port has no Service: its name is a namespace's and
+  // a Job's, which a digit may start.
+  const job = HAND.replace('name = "nightly"\nkind = "external"', 'name = "9nightly"\nkind = "external"').replace('from = "nightly"', 'from = "9nightly"');
+  await inDir(job, async (dir) => {
+    await lowerDir({ root: dir, env: "local" });
+    const objects = objectsOf(readFileSync(join(dir, "jobs/nightly.yaml"), "utf8"));
+    assert.deepEqual(objects.map((o) => [o.kind, o.metadata.name, o.metadata.namespace]), [["Job", "9nightly", "9nightly"]]);
+  });
+  // A Knative Service is served at a Kubernetes Service of its name.
+  const knative = KNATIVE.replace('name = "orders"\nkind = "external"', 'name = "9orders"\nkind = "external"').replace('from = "orders"', 'from = "9orders"');
+  await inDir(knative, async (dir) => {
+    await assert.rejects(
+      lowerDir({ root: dir, env: "local" }),
+      /bundle "9orders" is lowered to a Knative Service named after it, which Knative serves at a Kubernetes Service of that name, where a peer dials it, and Kubernetes creates a Service only under a DNS-1035 label .* but "9orders" starts with "9", not a letter/,
+    );
+    assert.deepEqual(readdirSync(dir), ["cluster.toml"]);
+  });
+});
+
 test("a microVM env row: a secret is refused, an unknown connection is refused, a literal is unchanged", () => {
   assert.throws(
     () => lowerEnvironment("orders", [{ name: "LOG_LEVEL", value: "debug" }, { name: "DB_PASSWORD", value: "", secret: "orders-db" }]),

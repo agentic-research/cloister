@@ -719,19 +719,29 @@ export function isExposed(port) {
 }
 
 /**
- * A port name is a lowercase IANA-service-name-shaped token (a-z, 0-9,
- * hyphen) — the same shape Kubernetes requires of a container port name.
- * It is part of the lowered socket path `<bundle>.<port>.sock`, so a "." or
- * "/" in it would let two different (bundle, port) pairs lower to one path.
- * Char scan, no regex (cloister-6f06cc).
+ * A port name is an IANA service name, the rule Kubernetes holds a container
+ * port's name to (`IsValidPortName`, k8s.io/apimachinery pkg/util/validation
+ * at v0.37.3): at most 15 characters of a-z, 0-9 and hyphen, at least one of
+ * them a letter, with no hyphen at either end and no two in a row. The
+ * lowering writes it as the container port's name in a kubernetes placement
+ * (`kubernetesWorkload`), so a name outside the rule is a pod the cluster
+ * refuses. It is also part of the lowered socket path `<bundle>.<port>.sock`,
+ * so a "." or "/" in it would let two different (bundle, port) pairs lower to
+ * one path. Char scan, no regex (cloister-6f06cc).
  */
 function portNameProblem(name) {
   if (name === "") return "is empty";
+  if (name.length > 15) return `is ${name.length} characters (at most 15)`;
+  let letter = false;
   for (const ch of name) {
-    const ok = (ch >= "a" && ch <= "z") || (ch >= "0" && ch <= "9") || ch === "-";
+    const lower = ch >= "a" && ch <= "z";
+    const ok = lower || (ch >= "0" && ch <= "9") || ch === "-";
     if (!ok) return `contains ${JSON.stringify(ch)} (allowed: a-z, 0-9, hyphen)`;
+    letter ||= lower;
   }
   if (name.startsWith("-") || name.endsWith("-")) return "starts or ends with a hyphen";
+  if (name.includes("--")) return "has two hyphens in a row";
+  if (!letter) return "has no letter";
   return null;
 }
 
@@ -753,6 +763,22 @@ export function dnsLabelProblem(name) {
   }
   if (name.startsWith("-") || name.endsWith("-")) return "starts or ends with a hyphen";
   return null;
+}
+
+/**
+ * Why `name` is not a DNS-1035 label, or null. That is the rule Kubernetes
+ * holds a Service's name to when it is created (`ValidateServiceName`,
+ * pkg/apis/core/validation in Kubernetes 1.37, which is `IsDNS1035Label`,
+ * k8s.io/apimachinery pkg/util/validation at v0.37.3): a DNS-1123 label
+ * (`dnsLabelProblem`) whose first character is a letter. A cluster with
+ * KEP-5311's `RelaxedServiceNameValidation` gate on takes any DNS-1123 label,
+ * and a Service cloister writes is held to the rule every cluster takes.
+ */
+export function serviceNameProblem(name) {
+  const problem = dnsLabelProblem(name);
+  if (problem) return problem;
+  const first = name[0];
+  return first >= "a" && first <= "z" ? null : `starts with ${JSON.stringify(first)}, not a letter`;
 }
 
 /**
@@ -1078,7 +1104,11 @@ export function assertPortsAndConnections(bundles, connections, cluster) {
       const where = `bundle "${b.name}" port "${p.name}"`;
       const nameProblem = portNameProblem(p.name);
       if (nameProblem) {
-        throw new Error(`bundle "${b.name}": a port name ${nameProblem} (got ${JSON.stringify(p.name)})`);
+        throw new Error(
+          `bundle "${b.name}": a port name ${nameProblem} (got ${JSON.stringify(p.name)}). A port's name is its container ` +
+            `port's name in a kubernetes placement, which Kubernetes holds to an IANA service name: at most 15 ` +
+            `characters of a-z, 0-9 and hyphen, with a letter, and no hyphen at either end or two in a row`,
+        );
       }
       if (names.has(p.name)) {
         throw new Error(`bundle "${b.name}" declares port name "${p.name}" more than once`);
