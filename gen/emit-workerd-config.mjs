@@ -77,6 +77,10 @@
 //   `--external-addr`. cli/lib/cluster/workerd-bindings.mjs does it, and the
 //   rails read config.capnp through the same module.
 //
+//   An input that runs in no bundle and declares a `serviceBinding` gets the
+//   same pair, on the host's own Worker (ADR-0075 §17): the LLO daemon's
+//   `LSP_MCP`, to `cloister.LSP_MCP`.
+//
 //   The same module writes one more service at the services marker, into
 //   every config: the no-network Worker (ADR-0013), the global outbound of a
 //   Worker that is given no network.

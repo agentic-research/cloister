@@ -8,6 +8,25 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — An input that runs in no bundle is bound from cluster.toml (ADR-0075 §17)
+
+- The binding an input's `serviceBinding` names, for a peer that is not a
+  bundle, is written into the config the image ships the way a
+  connection's is: an external service named for the host's own Worker and
+  the binding, at `127.0.0.1:0`, and a service binding of the declared name
+  on that Worker (`inputBindings`, `cli/lib/cluster/workerd-bindings.mjs`).
+  `config.capnp` no longer declares `LSP_MCP`, the LLO daemon's binding. It
+  bound that name in every gateway image, and three recipes declare no `llo`
+  input.
+- The LLO daemon's service is `cloister.LSP_MCP`. `task serve:local` gives
+  it the daemon's address. A flag written for `LSP_MCP` stops workerd, which
+  refuses a flag for a service its config does not define.
+- Inv 16 refuses a binding or service of a generated input name declared in
+  `config.capnp`, and takes an input's `serviceBinding` as leave for a
+  binding written by hand no more: an input that runs in a bundle is reached
+  through a connection to it, and the refusal says so. A binding written by
+  hand is one a bundle's `holdsCredential` lists.
+
 ### 2026-12 — A recipe's README names what a scaffold runs
 
 - `lint:doc-invocations` reads each file `cloister init` copies into a

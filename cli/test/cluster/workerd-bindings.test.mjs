@@ -11,13 +11,17 @@
 // Every config also gains the no-network Worker (ADR-0013), whatever its
 // connections.
 //
+// An input that runs in no bundle and declares a serviceBinding is a peer that
+// is not one (the LLO daemon). Its binding is written onto the host's own
+// Worker the same way (ADR-0075 §17).
+//
 // Run with:
 //   node --test cli/test/cluster/workerd-bindings.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { BINDINGS_MARKER, SERVICES_MARKER, UNWIRED_ADDRESS, configHost, emitConnectionBindings, withConnectionBindings } from "../../lib/cluster/workerd-bindings.mjs";
+import { BINDINGS_MARKER, SERVICES_MARKER, UNWIRED_ADDRESS, configHost, emitConnectionBindings, inputBindings, withConnectionBindings } from "../../lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceLines } from "../../lib/cluster/workerd-no-network.mjs";
 
 function bundle(name, { worker = "", env = [] } = {}) {
@@ -55,7 +59,7 @@ const TEMPLATE = [
   ");",
   "const cloisterWorker :Workerd.Worker = (",
   "  bindings = [",
-  '    ( name = "LSP_MCP", service = "LSP_MCP" ),',
+  '    ( name = "KEK_HELPER", service = "KEK_HELPER" ),',
   `      ${BINDINGS_MARKER} cloister`,
   "  ],",
   ");",
@@ -75,7 +79,7 @@ test("each marker is replaced, at its indent, with the cluster's services and bi
     ");",
     "const cloisterWorker :Workerd.Worker = (",
     "  bindings = [",
-    '    ( name = "LSP_MCP", service = "LSP_MCP" ),',
+    '    ( name = "KEK_HELPER", service = "KEK_HELPER" ),',
     '      # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".',
     '      ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),',
     '      # Generated from cluster.toml (ADR-0075 §14): connection "notme".',
@@ -115,9 +119,9 @@ const NO_NETWORK = { name: NO_NETWORK_SERVICE, worker: { globalOutbound: { name:
 
 const EVALUATED = {
   services: [
-    { name: "cloister", worker: { bindings: [{ name: "LSP_MCP", service: { name: "LSP_MCP", props: { empty: null } } }] } },
+    { name: "cloister", worker: { bindings: [{ name: "KEK_HELPER", service: { name: "KEK_HELPER", props: { empty: null } } }] } },
     { name: "notme", worker: { bindings: [] } },
-    { name: "LSP_MCP", external: { address: UNWIRED_ADDRESS, http: { style: "host" } } },
+    { name: "KEK_HELPER", external: { address: UNWIRED_ADDRESS, http: { style: "host" } } },
   ],
 };
 
@@ -126,14 +130,14 @@ test("the evaluated config gains the same entries, and the input is left as it w
   const out = withConnectionBindings(EVALUATED, CLUSTER, NO_NETWORK);
   assert.deepEqual(EVALUATED, before);
   assert.deepEqual(out.services.find((s) => s.name === "cloister").worker.bindings.map((b) => [b.name, b.service.name]), [
-    ["LSP_MCP", "LSP_MCP"],
+    ["KEK_HELPER", "KEK_HELPER"],
     ["MACHE_MCP", "cloister.MACHE_MCP"],
     ["NOTME", "notme"],
   ]);
   // The generated external service is named for the Worker and the binding,
   // and the one config.capnp declares by hand keeps its own name.
   assert.deepEqual(out.services.filter((s) => s.external).map((s) => [s.name, s.external.address]), [
-    ["LSP_MCP", UNWIRED_ADDRESS],
+    ["KEK_HELPER", UNWIRED_ADDRESS],
     ["cloister.MACHE_MCP", UNWIRED_ADDRESS],
   ]);
   // The no-network Worker is the last service, as the text has it.
@@ -207,4 +211,79 @@ test("a Worker the config does not declare is refused, at either end", () => {
   assert.throws(() => withConnectionBindings(noGateway, CLUSTER, NO_NETWORK), /bundle "cloister-router" names workerdServiceName "cloister", and config\.capnp declares no Worker service of that name/);
   const noTarget = { services: EVALUATED.services.filter((s) => s.name !== "notme") };
   assert.throws(() => withConnectionBindings(noTarget, CLUSTER, NO_NETWORK), /whose target runs inside the workerd as Worker "notme", and config\.capnp declares no Worker service of that name/);
+});
+
+/** CLUSTER with inputs. */
+const withInputs = (inputs, cluster = CLUSTER) => ({ ...cluster, inputs });
+
+test("an input that runs in no bundle gets its binding on the host's own Worker, named like a connection's", () => {
+  const cluster = withInputs([{ name: "llo", serviceBinding: "LSP_MCP" }]);
+  assert.deepEqual(inputBindings(cluster, ["cloister", "notme"]), [
+    { inputs: ["llo"], worker: "cloister", host: "cloister-router", name: "LSP_MCP", service: "cloister.LSP_MCP" },
+  ]);
+  const out = emitConnectionBindings(TEMPLATE, cluster).split("\n");
+  const services = out.indexOf('    ( name = "cloister.MACHE_MCP", external = ( address = "127.0.0.1:0", http = () ) ),');
+  // After the connections' services, before the no-network Worker.
+  assert.deepEqual(out.slice(services + 1, services + 3), [
+    '    # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".',
+    `    ( name = "cloister.LSP_MCP", external = ( address = "${UNWIRED_ADDRESS}", http = () ) ),`,
+  ]);
+  assert.equal(out[services + 3], noNetworkServiceLines("    ")[0]);
+  const bindings = out.indexOf('      ( name = "NOTME", service = "notme" ),');
+  assert.deepEqual(out.slice(bindings + 1, bindings + 3), [
+    '      # Generated from cluster.toml (ADR-0075 §14): input "llo", serviceBinding "LSP_MCP".',
+    '      ( name = "LSP_MCP", service = "cloister.LSP_MCP" ),',
+  ]);
+
+  // The rails read the same entries, in the same order.
+  const config = withConnectionBindings(EVALUATED, cluster, NO_NETWORK);
+  assert.deepEqual(config.services.find((s) => s.name === "cloister").worker.bindings.map((b) => [b.name, b.service.name]), [
+    ["KEK_HELPER", "KEK_HELPER"],
+    ["MACHE_MCP", "cloister.MACHE_MCP"],
+    ["NOTME", "notme"],
+    ["LSP_MCP", "cloister.LSP_MCP"],
+  ]);
+  assert.deepEqual(config.services.filter((s) => s.external).map((s) => s.name), ["KEK_HELPER", "cloister.MACHE_MCP", "cloister.LSP_MCP"]);
+  assert.equal(config.services.at(-1), NO_NETWORK);
+});
+
+test("an input reached through a connection, or one that runs in a bundle, gets no binding of its own", () => {
+  // A connection binds the name already.
+  assert.deepEqual(inputBindings(withInputs([{ name: "elsewhere", serviceBinding: "MACHE_MCP" }]), ["cloister"]), []);
+  // An input of a bundle's name runs in that bundle, and is reached through a
+  // connection to it; with none, Inv 16 refuses the name, which nothing binds.
+  assert.deepEqual(inputBindings(withInputs([{ name: "mache", serviceBinding: "MACHE" }]), ["cloister"]), []);
+  // So does one whose host is a bundle.
+  assert.deepEqual(inputBindings(withInputs([{ name: "tool", serviceBinding: "TOOL", tenancy: { host: "mache" } }]), ["cloister"]), []);
+  // With no host for the config, no Worker serves the routes the input's backend is in.
+  assert.deepEqual(inputBindings(withInputs([{ name: "llo", serviceBinding: "LSP_MCP" }]), ["other"]), []);
+  // An input that declares none gets none.
+  assert.deepEqual(inputBindings(withInputs([{ name: "llo", serviceBinding: "" }, { name: "x" }]), ["cloister"]), []);
+});
+
+test("inputs that declare one binding share it, and a name a binding cannot have is refused", () => {
+  const two = withInputs([{ name: "llo", serviceBinding: "LSP_MCP" }, { name: "llo-2", serviceBinding: "LSP_MCP" }]);
+  assert.deepEqual(inputBindings(two, ["cloister"]), [
+    { inputs: ["llo", "llo-2"], worker: "cloister", host: "cloister-router", name: "LSP_MCP", service: "cloister.LSP_MCP" },
+  ]);
+  assert.match(emitConnectionBindings(TEMPLATE, two), /# Generated from cluster\.toml \(ADR-0075 §14\): inputs "llo", "llo-2", serviceBinding "LSP_MCP"\./);
+  assert.equal(emitConnectionBindings(TEMPLATE, two).split("\n").filter((l) => l.includes('name = "cloister.LSP_MCP"')).length, 1);
+
+  const bad = withInputs([{ name: "llo", serviceBinding: "LSP-MCP" }]);
+  const refusal = /input "llo" declares serviceBinding "LSP-MCP", which runs in no bundle and so is written onto Worker "cloister" in "cloister-router"'s workerd: a binding is read as env\.<name>, and character "-" at 3 is not a letter, digit or underscore/;
+  assert.throws(() => inputBindings(bad, ["cloister"]), refusal);
+  assert.throws(() => emitConnectionBindings(TEMPLATE, bad), refusal);
+  assert.throws(() => withConnectionBindings(EVALUATED, bad, NO_NETWORK), refusal);
+});
+
+test("an input's external service may not take the name of a Worker in the same workerd", () => {
+  const cluster = withInputs([{ name: "llo", serviceBinding: "LSP_MCP" }], withMore([hosted("odd", "cloister-router", { worker: "cloister.LSP_MCP" })]));
+  assert.throws(() => inputBindings(cluster, ["cloister"]), /through an external service named "cloister\.LSP_MCP", and bundle "odd" is the Worker of that name in the same workerd/);
+});
+
+test("an input's binding needs the marker of the host's own Worker", () => {
+  const cluster = withInputs([{ name: "llo", serviceBinding: "LSP_MCP" }], { bundles: [bundle("cloister-router", { worker: "cloister" })], connections: [] });
+  const noMarker = TEMPLATE.replace(`${BINDINGS_MARKER} cloister`, `${BINDINGS_MARKER} notme`);
+  const withNotme = { ...cluster, bundles: [...cluster.bundles, hosted("notme-identity", "cloister-router", { worker: "notme" })] };
+  assert.throws(() => emitConnectionBindings(noMarker, withNotme), /input "llo" declares serviceBinding "LSP_MCP", which is written onto Worker "cloister", and config\.capnp has no "# @cloister:connection-bindings cloister" line/);
 });

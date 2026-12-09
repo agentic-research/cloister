@@ -63,7 +63,9 @@ const config :Workerd.Config = (
     # gen/emit-workerd-config.mjs writes them at the marker below
     # into dist/config.capnp, the config the image ships. A connection to a
     # bundle that is a Worker here binds that Worker, and has no service of
-    # its own. Do not declare one here: Inv 16 (a) refuses it.
+    # its own. So is each input that runs in no bundle and declares a
+    # `serviceBinding` (the llo input's LLO daemon, a host process, as
+    # `cloister.LSP_MCP`). Do not declare one here: Inv 16 (a) refuses it.
     #
     # One more service is written at the marker, into every config: the
     # no-network Worker, named "no-network" (ADR-0013,
@@ -72,11 +74,6 @@ const config :Workerd.Config = (
     # Do not declare it here either: Inv 16 (a) refuses that too.
     # @cloister:connection-services
 
-    # The LLO daemon (ADR-0002), a host process and not a bundle: the llo
-    # input's serviceBinding. `task serve:local` gives it 127.0.0.1:8384.
-    ( name = "LSP_MCP",
-      external = ( address = "127.0.0.1:0", http = () ),
-    ),
     # leyline-sign-helper (ADR-0019) — the vault DO calls it via env.KEK_HELPER
     # to resolve keystore-backed KEK schemes (keychain://, op://, secret-tool://).
     # LOCAL-ONLY, like do-storage: the helper is a host binary (`task
@@ -239,13 +236,11 @@ const cloisterWorker :Workerd.Worker = (
     # at the marker below by gen/emit-workerd-config.mjs, as a binding of the
     # row's name: to the external service named for the Worker and the row
     # (`cloister.<row>`), or to the target's Worker when the target runs in
-    # this workerd. A binding to a peer that is
-    # not a bundle has the name its input's `serviceBinding` declares (the LLO
-    # daemon: LSP_MCP). Inv 16 (lint/bundle-isolation.mjs) holds both.
+    # this workerd. A binding to a peer that is not a bundle is written there
+    # too, with the name its input's `serviceBinding` declares (the LLO
+    # daemon: LSP_MCP, to `cloister.LSP_MCP`). Inv 16
+    # (lint/bundle-isolation.mjs) holds both.
     # @cloister:connection-bindings cloister
-    ( name = "LSP_MCP",
-      service = "LSP_MCP",
-    ),
     # Vault DO → leyline-sign-helper for keystore-backed KEK resolution
     # (ADR-0019 / threat-model §13.9.3, ADR-0039 Phase 1). Local-only;
     # env.KEK_HELPER is typed `Fetcher | undefined`, so CF prod (no

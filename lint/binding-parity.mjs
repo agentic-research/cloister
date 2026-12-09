@@ -36,7 +36,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
-import { configConnections, templateWorkers } from "../cli/lib/cluster/workerd-bindings.mjs";
+import { configConnections, inputBindings, templateWorkers } from "../cli/lib/cluster/workerd-bindings.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -52,7 +52,7 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  */
 export const DECLARED_ASYMMETRY = {
   MACHE_MCP:     "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches mache via MACHE_MCP_URL over HTTP",
-  LSP_MCP:       "workerd service binding; the CF path reaches LLO's LSP via LLO_MCP_URL over HTTP",
+  LSP_MCP:       "workerd service binding, generated from the llo input's serviceBinding (ADR-0075 §14); the CF path reaches LLO's LSP via LLO_MCP_URL over HTTP",
   ROSARY_BUNDLE: "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches rosary via ROSARY_MCP_URL over HTTP",
   COMPANION:     "workerd service binding, generated from the gateway's connection (ADR-0075 §14); the CF path reaches the companion via COMPANION_URL (or a leylineNet backend's companionUrlBinding) over HTTP",
   KEK_HELPER:    "workerd-only: the local sign-only KEK helper (ADR-0014 / ADR-0019) has no CF analogue; CF uses vault slices",
@@ -96,8 +96,8 @@ export function bindingsReadInSrc(root = ROOT) {
  * config, `name = "..."` appears on BINDINGS (SCREAMING_SNAKE) and on
  * services/sockets. A service is lower-kebab ("cloister", "internet",
  * "do-storage"), except an external service a binding of the same name
- * reaches ("LSP_MCP", ADR-0075 §14), which is that binding's name again, so
- * the set of names is the same either way.
+ * reaches ("KEK_HELPER", ADR-0075 §14), which is that binding's name again,
+ * so the set of names is the same either way.
  *
  * MIN_EXPECTED_BINDINGS guards the direction that matters. A pattern that
  * silently under-matches reports CLEAN — worse than false positives, because
@@ -123,8 +123,9 @@ export function bindingsInConfigCapnp(root = ROOT) {
 
 /**
  * Binding names gen/emit-workerd-config.mjs writes into the config the image
- * ships: one per connection a Worker of this config reads (ADR-0075 §14), by
- * the same rule, for the Workers config.capnp marks. A Worker in another
+ * ships: one per connection a Worker of this config reads, and one per input
+ * that runs in no bundle and declares a serviceBinding (ADR-0075 §14), by the
+ * same rules, for the Workers config.capnp marks. A Worker in another
  * bundle's workerd is in that bundle's config, and its names are not this
  * path's (ADR-0089). Throws when cluster.toml is missing, as the generator
  * does: without it the workerd path's bindings are not known, and parity
@@ -137,7 +138,7 @@ export async function bindingsGenerated(root = ROOT) {
   }
   const cluster = await parseTomlToCluster(readFileSync(file, "utf8"));
   const workers = templateWorkers(readFileSync(resolve(root, "config.capnp"), "utf8"));
-  return new Set(configConnections(cluster, workers).map((r) => r.name));
+  return new Set([...configConnections(cluster, workers), ...inputBindings(cluster, workers)].map((r) => r.name));
 }
 
 /** Every binding on the workerd path: declared in config.capnp, or generated. */

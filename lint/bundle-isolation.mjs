@@ -109,15 +109,16 @@
 // mediating trust. Inv 5 binds them — every hypervisor-to-hypervisor
 // edge must be in the declared graph.
 //
-// Inv 16 (one name per connection, bound; ADR-0075 §13, §14) binds every
+// Inv 16 (one name per connection, bound; ADR-0075 §13, §14, §17) binds every
 // Worker, hypervisor-tier included. A Worker's connections are bound by
 // generation, not by hand: each env row bound to a connection is written into
-// the config the image ships as a service binding of that name, and this lint
-// reads config.capnp with those bindings written in. No such name is declared
-// by hand, each binding to an `external` or `network` service is named in
-// cluster.toml, no external service is bound under two names, and the image
-// carries no address of its own, as an external service's or as a URL. Inv
-// 6-18 are described where they are checked.
+// the config the image ships as a service binding of that name, and so is the
+// `serviceBinding` of each input that runs in no bundle, onto the host's own
+// Worker. This lint reads config.capnp with those bindings written in. No
+// such name is declared by hand, each binding to an `external` or `network`
+// service is named in cluster.toml, no external service is bound under two
+// names, and the image carries no address of its own, as an external
+// service's or as a URL. Inv 6-18 are described where they are checked.
 //
 // A Worker is joined to a bundle by host and name (ADR-0089 §2): the config
 // is one bundle's workerd, and holds that bundle's own Worker and the Workers
@@ -191,7 +192,7 @@ import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
-import { UNWIRED_ADDRESS, configConnections, configHost, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
+import { UNWIRED_ADDRESS, configConnections, configHost, inputBindings, withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
 import { namedExits, retiredLabel, staleCitations } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
@@ -1265,17 +1266,18 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
 // into the config the image ships: for each env row of a Worker's bundle bound
 // to a connection, an external service and a service binding of the row's
 // name (cli/lib/cluster/worker-connections.mjs says which rows, and refuses
-// one a binding cannot carry). It writes one more service into every config,
-// the no-network Worker (Inv 1). This lint reads config.capnp with the same
-// entries written in (withConnectionBindings), so the checks below read the
-// config the image runs, and the placement gives each address on workerd's
-// command line.
+// one a binding cannot carry). It writes the same for each input that runs in
+// no bundle and declares a `serviceBinding` (inputBindings), onto the host's
+// own Worker. It writes one more service into every config, the no-network
+// Worker (Inv 1). This lint reads config.capnp with the same entries written
+// in (withConnectionBindings), so the checks below read the config the image
+// runs, and the placement gives each address on workerd's command line.
 //
 // Per cluster, over config.capnp as written:
 //   (a) no name the emitter writes is declared by hand: a name a connection
-//       is bound under, as a service or as a binding on its Worker, and the
-//       no-network Worker's, as a service. It would be a second declaration
-//       of one name;
+//       or an input is bound under, as a service or as a binding on its
+//       Worker, and the no-network Worker's, as a service. It would be a
+//       second declaration of one name;
 //   (e) every external service's address is UNWIRED_ADDRESS (127.0.0.1:0),
 //       where nothing can listen. An address in the image is dialed wherever
 //       the image runs, and under compose whatever listens there in the
@@ -1290,11 +1292,14 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
 //   (b) every service binding on the Worker to a service that is not a
 //       Worker (an `external` or `network` service) is named in cluster.toml:
 //       by an env row of the bundle bound to a connection (a peer that is a
-//       bundle), by an input's `serviceBinding` (a peer that is not), or by
-//       the bundle's `holdsCredential` (a binding that reaches credential
-//       material). config.capnp no longer authorizes a binding by itself:
-//       Inv 4's external carve-out let ROSARY_MCP and COMPANION_MCP sit bound
-//       and read by nothing;
+//       bundle), by the `serviceBinding` of an input that runs in no bundle
+//       (a peer that is not), or by the bundle's `holdsCredential` (a binding
+//       that reaches credential material). The first two are generated, so
+//       only the third is written by hand. An input that runs in a bundle
+//       names the env row of a connection to that bundle (ADR-0089 §5), so
+//       its name does not authorize a binding by hand either. config.capnp
+//       no longer authorizes a binding by itself: Inv 4's external carve-out
+//       let ROSARY_MCP and COMPANION_MCP sit bound and read by nothing;
 //   (c) no two service bindings on the Worker reach one `external` service.
 //       An external service is one address, so two names for it are two
 //       names for one connection. A `network` service is an egress policy,
@@ -1302,7 +1307,8 @@ function checkInvariant5(workerSvc, tier, bundleName, cluster, services, service
 // Per cluster, over the config the image runs:
 //   (d) every input's `serviceBinding` is a service binding to an `external`
 //       service on a Worker in config.capnp, which is what cluster.capnp says
-//       the field names.
+//       the field names. One that runs in no bundle is generated; one that
+//       runs in a bundle is the env row of a connection to it.
 //
 // Whether the address a placement gives is the connection target's is not
 // checked here: the compose emitter writes it from the edge (ADR-0075 §14).
@@ -1314,20 +1320,27 @@ function serviceNameOf(binding) {
 
 /**
  * Inv 16 (a) and (e), over config.capnp as written (`declared`), and the
- * config the image runs: `declared` with each connection's external service
- * and binding and the no-network Worker written in, as
- * gen/emit-workerd-config.mjs writes them. When a row cannot be bound, its
- * refusal is the violation, and the other checks read `declared` with the
- * no-network Worker alone, which no row decides.
+ * config the image runs: `declared` with the external service and binding of
+ * each connection and of each input that runs in no bundle, and the
+ * no-network Worker, written in, as gen/emit-workerd-config.mjs writes them.
+ * When a row cannot be bound, its refusal is the violation, and the other
+ * checks read `declared` with the no-network Worker alone, which no row
+ * decides.
  *
  * @param {{name: string, worker: object}} noNetwork the no-network Worker's
  *   service entry, evaluated
+ * @returns {{config: object, inputRows: Array<{inputs: string[], worker: string, host: string, name: string, service: string}>}}
+ *   the config the image runs, and the bindings written in for inputs that
+ *   run in no bundle (`inputBindings`)
  */
 function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
   let rows = [];
+  let inputRows = [];
   let config = { ...declared, services: [...(declared.services ?? []), noNetwork] };
   try {
-    rows = configConnections(cluster, workersIn(declared).map((s) => s.name));
+    const names = workersIn(declared).map((s) => s.name);
+    rows = configConnections(cluster, names);
+    inputRows = inputBindings(cluster, names);
     config = withConnectionBindings(declared, cluster, noNetwork);
   } catch (e) {
     violations.push(`lint-bundle-isolation: Inv 16: ${e.message}`);
@@ -1360,6 +1373,25 @@ function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
         `lint-bundle-isolation: Worker "${row.worker}" in config.capnp declares a binding named ` +
         `"${row.name}", and ${reads}, which generates that binding (Inv 16 (a), ADR-0075 §14). ` +
         `Remove the one in config.capnp: a connection's binding is written from cluster.toml.`,
+      );
+    }
+  }
+  for (const row of inputRows) {
+    const declares = `${row.inputs.length === 1 ? "input" : "inputs"} ${row.inputs.map((i) => `"${i}"`).join(", ")} ` +
+      `declare${row.inputs.length === 1 ? "s" : ""} serviceBinding "${row.name}" and run${row.inputs.length === 1 ? "s" : ""} in no bundle`;
+    if (declaredServices.has(row.service)) {
+      violations.push(
+        `lint-bundle-isolation: config.capnp declares a service named "${row.service}", and ${declares}, ` +
+        `which generates that service (Inv 16 (a), ADR-0075 §14). Remove the one in config.capnp: ` +
+        `an input's external service and binding are written from cluster.toml.`,
+      );
+    }
+    const worker = workersIn(declared).find((w) => w.name === row.worker);
+    if (worker && bindingsOf(worker).some((b) => b.name === row.name)) {
+      violations.push(
+        `lint-bundle-isolation: Worker "${row.worker}" in config.capnp declares a binding named ` +
+        `"${row.name}", and ${declares}, which generates that binding (Inv 16 (a), ADR-0075 §14). ` +
+        `Remove the one in config.capnp: an input's binding is written from cluster.toml.`,
       );
     }
   }
@@ -1396,14 +1428,17 @@ function checkInvariant16Declared(cluster, declared, noNetwork, violations) {
       );
     }
   }
-  return config;
+  return { config, inputRows };
 }
 
-function checkInvariant16(workerSvc, bundleName, cluster, services, bindings, violations) {
+function checkInvariant16(workerSvc, bundleName, cluster, services, bindings, inputRows, violations) {
   const serviceByName = new Map(services.map((s) => [s.name, s]));
   const bundle = bundleName ? (cluster.bundles ?? []).find((b) => b.name === bundleName) : null;
   const connected = bundleName ? connectionBindingNames(bindings, bundleName) : new Set();
-  const inputBindings = new Set((cluster.inputs ?? []).map((i) => i.serviceBinding).filter(Boolean));
+  // The names written onto this Worker for inputs that run in no bundle.
+  const forInputs = new Set(inputRows.filter((r) => r.worker === workerSvc.name).map((r) => r.name));
+  // An input that runs in a bundle names a connection's env row instead.
+  const { hosts } = inputHosts(cluster.inputs ?? [], cluster.bundles ?? []);
   const credentials = new Set(bundle?.holdsCredential ?? []);
   const workerBindings = bindingsOf(workerSvc);
   const where = bundleName
@@ -1416,16 +1451,23 @@ function checkInvariant16(workerSvc, bundleName, cluster, services, bindings, vi
     const target = serviceNameOf(b);
     const svc = serviceByName.get(target);
     if (!svc || !(svc.external || svc.network)) continue;
-    if (connected.has(b.name) || inputBindings.has(b.name) || credentials.has(b.name)) continue;
+    if (connected.has(b.name) || forInputs.has(b.name) || credentials.has(b.name)) continue;
     const owner = bundleName ? `"${bundleName}"` : "a bundle (this Worker is mapped to none)";
+    const inBundle = (cluster.inputs ?? [])
+      .filter((i) => i.serviceBinding === b.name && hosts.has(i.name))
+      .map((i) => ` Input "${i.name}" declares it as its serviceBinding and runs in bundle "${hosts.get(i.name)}", ` +
+        `so it is reached through a connection to "${hosts.get(i.name)}" (ADR-0089 §5).`)
+      .join("");
     violations.push(
       `lint-bundle-isolation: ${where} has service binding "${b.name}" (→ ${svc.external ? "external" : "network"} ` +
       `service "${target}"), and cluster.toml names it nowhere: no env row of ${owner} bound to a ` +
-      `connection, no input's serviceBinding, no holdsCredential entry (Inv 16, ADR-0075 §13). ` +
+      `connection, no serviceBinding of an input that runs in no bundle, no holdsCredential entry ` +
+      `(Inv 16, ADR-0075 §13).${inBundle} ` +
       `Declare the peer: if it is a bundle, a connection with an env row named "${b.name}", and ` +
       `remove this binding, since the connection's is generated (ADR-0075 §14); if it is not, an ` +
-      `input with serviceBinding = "${b.name}"; or list "${b.name}" in holdsCredential if it ` +
-      `reaches credential material. Or remove the binding.`,
+      `input with serviceBinding = "${b.name}" that runs in no bundle, and remove this binding, since ` +
+      `the input's is generated too; or list "${b.name}" in holdsCredential if it reaches credential ` +
+      `material. Or remove the binding.`,
     );
   }
 
@@ -1447,8 +1489,9 @@ function checkInvariant16(workerSvc, bundleName, cluster, services, bindings, vi
   }
 }
 
-function checkInvariant16Inputs(cluster, config, violations) {
+function checkInvariant16Inputs(cluster, config, hostName, violations) {
   const serviceByName = new Map((config.services ?? []).map((s) => [s.name, s]));
+  const { hosts } = inputHosts(cluster.inputs ?? [], cluster.bundles ?? []);
   for (const input of cluster.inputs ?? []) {
     const name = input.serviceBinding;
     if (!name) continue;
@@ -1456,11 +1499,19 @@ function checkInvariant16Inputs(cluster, config, violations) {
       bindingsOf(w).filter((b) => b.name === name).map((b) => ({ worker: w.name, binding: b })),
     );
     if (bound.length === 0) {
+      const runsIn = hosts.get(input.name);
+      const remedy = runsIn
+        ? `It runs in bundle "${runsIn}", so the binding is the env row of a connection to "${runsIn}": give ` +
+          `the bundle whose Worker serves its routes a connection to "${runsIn}" with an env row named "${name}", ` +
+          `or name that connection's env row as the input's serviceBinding (ADR-0075 §14, ADR-0089 §5).`
+        : `It runs in no bundle, so its binding is written onto the Worker of the bundle whose workerd this is, ` +
+          `and ${hostName === null
+            ? "no bundle names a Worker of config.capnp as its own"
+            : `none was written onto "${hostName}"'s Worker: the refusal above stopped it`} (ADR-0075 §14).`;
       violations.push(
         `lint-bundle-isolation: input "${input.name}" declares serviceBinding "${name}", and no ` +
         `Worker in config.capnp binds that name, so under workerd its backend falls back to its ` +
-        `urlBinding through the Worker's own fetch() (Inv 16, ADR-0075 §13). Bind "${name}" as a ` +
-        `service binding to an external service at the input's address.`,
+        `urlBinding through the Worker's own fetch() (Inv 16, ADR-0075 §13). ${remedy}`,
       );
       continue;
     }
@@ -2052,7 +2103,7 @@ try {
 // What the image runs: config.capnp with the connections' bindings (ADR-0075
 // §14) and the no-network Worker (ADR-0013) written in. Every per-Worker
 // check reads it.
-const config = checkInvariant16Declared(cluster, declaredConfig, noNetwork, violations);
+const { config, inputRows } = checkInvariant16Declared(cluster, declaredConfig, noNetwork, violations);
 const services = config.services ?? [];
 // The no-network Worker is no bundle's: it is the service the rail holds every
 // other cluster-tier Worker's global outbound to, written by the emitter. A
@@ -2085,10 +2136,10 @@ for (const { wsvc, tier, bundleName } of walked) {
   checkInvariant4(wsvc, tier, bundleName, cluster, services, bindings, violations);
   checkInvariant5(wsvc, tier, bundleName, cluster, services, serviceToBundle, bindings, violations);
   checkInvariant12(wsvc, bundleName, config, violations);
-  checkInvariant16(wsvc, bundleName, cluster, services, bindings, violations);
+  checkInvariant16(wsvc, bundleName, cluster, services, bindings, inputRows, violations);
   clusterBindingsRead += checkInvariant17(wsvc, tier, violations);
 }
-checkInvariant16Inputs(cluster, config, violations);
+checkInvariant16Inputs(cluster, config, configHostName, violations);
 const claimedWorkers = checkInvariant18(cluster, configHostName, declaredConfig, violations);
 const insideHeld = checkInvariant19(cluster, configHostName, declaredConfig, violations);
 const disksHeld = checkInvariant20(cluster, configHostName, declaredConfig, violations);
@@ -2143,7 +2194,7 @@ const elsewhere = (cluster.bundles ?? []).filter((b) => (b.workerdServiceName ??
 const inputServiceBindingCount = (cluster.inputs ?? []).filter((i) => i.serviceBinding).length;
 const externalCount = (config.services ?? []).filter((s) => s.external).length;
 const textCount = workersIn(declaredConfig).reduce((n, w) => n + bindingsOf(w).filter((b) => typeof b.text === "string").length, 0);
-console.log(`  ${generatedCount} connection binding(s) generated onto a Worker, none declared by hand, and ${inputServiceBindingCount} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14)`);
+console.log(`  ${generatedCount - inputRows.length} connection binding(s) generated onto a Worker, none declared by hand, ${inputRows.length} binding(s) of inputs that run in no bundle generated the same way, and ${inputServiceBindingCount} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14, §17)`);
 console.log(`  ${externalCount} external service(s) in the image, each unwired until its placement gives the address, and ${textCount} text binding(s), none a URL, for Inv 16 (e)`);
 console.log(
   configHostName === null

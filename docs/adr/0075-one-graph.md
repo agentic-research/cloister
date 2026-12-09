@@ -895,6 +895,9 @@ namespace (§8).
   presents its loopback port on one.*
 - The LLO daemon has no connection: it is a host process, and under compose
   `LSP_MCP` is unwired.
+  *§17: its binding is generated from the llo input now, to
+  `cloister.LSP_MCP`, and every placement but a host run still leaves it
+  unwired.*
 - Every gateway image is tagged `cloister:0.1.0`, whatever cluster it was
   built from. ADR-0083 pins by digest; the tag still says nothing of the
   cluster.
@@ -958,6 +961,8 @@ one name, and one service would give both one address. It is now
 binding's name is an identifier, so the generated name holds a dot and an
 identifier after it. No service `config.capnp` declares by hand has a dot
 (`LSP_MCP`, `KEK_HELPER`, `no-network`), so the two sets cannot meet.
+*§17: `LSP_MCP` is generated now, as `cloister.LSP_MCP`, by the same rule,
+and no input's binding is generated under a name a connection's has.*
 workerd splits a flag at its first `=`. The pinned workerd serves a config
 with dotted names and moves each by its flag:
 `dev/test/serve-local.test.mjs` and `gen/test/emit-workerd-config.test.mjs`
@@ -1110,6 +1115,57 @@ in its namespace, nothing else reaches it, but the listen address would have
 to be declared for the emitter to read it, and the edge to notme-identity
 would still not be held.
 
+### 17. Amendment (2026-12-09): an input that runs in no bundle is bound by generation too
+
+**What was wrong.** §13 left two bindings to be written by hand in
+`config.capnp`: the one an input's `serviceBinding` names, for a peer that
+is not a bundle (the LLO daemon, `LSP_MCP`), and one a bundle's
+`holdsCredential` lists (`KEK_HELPER`). The second is the gateway's code's:
+the vault reads it whatever the cluster declares. The first is a fact of one
+cluster. Whether a cluster has an input that runs in no bundle, and which
+binding it names, is in its `cluster.toml`, while `config.capnp` is the
+template every gateway image is built from. Three recipes (`agent-cluster`,
+`multi-tenant-smoke`, `oss-launch-minimal`) declare no `llo` input, so a
+gateway built for one of them would bind `LSP_MCP`, and its `cluster.toml`
+names that binding nowhere. Inv 16 read only this repository's cluster, so
+nothing saw it. Reading each cluster directory's config (ADR-0090 §8) would
+refuse it.
+
+**What changes.**
+
+- An input that runs in no bundle (`inputHosts`, ADR-0089 §5) and declares
+  a `serviceBinding` is bound the way a connection is (§14). The emitter
+  writes an external service named for the host's own Worker and the
+  binding (`cloister.LSP_MCP`), at `127.0.0.1:0`, and a service binding of
+  the declared name on that Worker, the one that serves the routes the
+  input's backend is in. `inputBindings`
+  (`cli/lib/cluster/workerd-bindings.mjs`) says which inputs; the emitter
+  and Inv 16 read it. Inputs that declare one name share one binding, and
+  its comment names each of them.
+- Two kinds of input get no binding of their own. One that runs in a bundle
+  is reached through a connection to that bundle, whose env row is the
+  binding (ADR-0089 §5). One whose `serviceBinding` is already a
+  connection's env row on that Worker is bound by the connection.
+- `config.capnp` no longer declares `LSP_MCP`. Inv 16 (a) refuses a binding
+  or a service of a generated input name declared there, as it refuses a
+  connection's. Inv 16 (b) no longer takes an input's `serviceBinding` as
+  leave to write a binding by hand: the input's binding is generated, or,
+  for an input that runs in a bundle, the connection's is, and the refusal
+  says where the input runs. Only `holdsCredential` authorizes a binding
+  written by hand.
+- `task serve:local` gives the LLO daemon's address to `cloister.LSP_MCP`.
+  A flag written for `LSP_MCP` names a service the config no longer
+  defines, which workerd refuses before it serves, as §15 says of the old
+  names.
+
+**What it does not change.** No placement gives the LLO daemon an address.
+It is a host process that no bundle declares, so compose, the Kubernetes and
+Knative lowering and the microVM plan leave `cloister.LSP_MCP` at
+`127.0.0.1:0`, as they left `LSP_MCP` (§14). The key helper stays in
+`config.capnp`, because the code that reads it is in every gateway image; a
+cluster whose gateway runs that image lists it in `holdsCredential`, and the
+recipes do not yet. Holding them to it is ADR-0090 §8's.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -1131,6 +1187,9 @@ would still not be held.
 - Since §15 every placement addresses them, the same way, and every
   placement's arguments replace the image's command. A flag written by
   hand names the service as the config does, `cloister.<binding>`.
+- Since §17 an input that runs in no bundle is bound the same way, so
+  `config.capnp` declares only the bindings the gateway's code reads
+  whatever the cluster (`KEK_HELPER`).
 
 ## Status
 
@@ -1146,6 +1205,7 @@ would still not be held.
 | How a Worker's host finds the bundles outside it, in every placement | implemented (§15): compose, the Kubernetes and Knative lowering and the microVM plan each give a binding's address on workerd's command line, through one function, and `inspect --env` holds each flag. Not run in a cluster or a microVM in CI |
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
 | The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the config the image ships, with no address in the image; Inv 16 reads that config. `task cluster:dev` does not use it yet |
+| The binding of an input that runs in no bundle | implemented (§17): generated onto the host's own Worker the same way, and refused when declared by hand. Only a host run (`task serve:local`) gives its address |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |
