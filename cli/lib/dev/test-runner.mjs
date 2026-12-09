@@ -3,7 +3,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir, userInfo } from "node:os";
 import { spawnSync } from "node:child_process";
-import { join, resolve } from "node:path";
+import { basename, join, resolve } from "node:path";
 
 function discoverIn(root, directory, accepts) {
   const absolute = resolve(root, directory);
@@ -74,21 +74,37 @@ export function failedTests(tap) {
 export const tsxCacheName = () => `tsx-${process.geteuid ? process.geteuid() : userInfo().username}`;
 
 /**
+ * The bytes a unix socket's path is given, `sockaddr_un.sun_path`: 108 on
+ * Linux, 104 on macOS.
+ */
+export const SUN_PATH_BYTES = 108;
+
+/**
  * A temp directory for one run, which the run fails for leaving anything in
  * (`runNodeTests`). In it, tsx's cache is a link to the one the shell's temp
  * directory holds, so a run starts with it warm, and the link is the run's
  * own, not something a test left.
  *
- * Its name is short: a test binds a unix socket beneath it
- * (cli/test/cluster/edge-relay.test.mjs), and on macOS, whose temp directory
- * is some 50 bytes deep, a socket's path fits in sun_path's 104 bytes.
+ * Its path is SUN_PATH_BYTES long or longer, so no unix socket beneath it
+ * fits sun_path, on any machine. A test that binds a socket makes its
+ * directory under /tmp, as `cluster up` does (makeChannelDir,
+ * cli/lib/cluster/up.mjs): the shell's temp directory is some 50 bytes deep
+ * on macOS and deeper in a sandbox, so a socket beneath it fits on one machine
+ * and not on the next. Node binds a path too long for sun_path at as much of
+ * it as fits: on Linux, this directory's own path, so the listen fails
+ * (EADDRINUSE); where sun_path is shorter, a name beside this directory, in
+ * `outer`, which the run reports.
+ *
+ * @returns {{ outer: string, temp: string }} the directory the run removes, and TMPDIR, in it
  */
 function runTempDirectory() {
-  const temp = mkdtempSync(join(tmpdir(), "cloister-tmp-"));
+  const outer = mkdtempSync(join(tmpdir(), "cloister-tmp-"));
+  const temp = join(outer, "t".repeat(Math.max(1, SUN_PATH_BYTES - Buffer.byteLength(outer) - 1)));
+  mkdirSync(temp);
   const cache = join(tmpdir(), tsxCacheName());
   mkdirSync(cache, { recursive: true });
   symlinkSync(cache, join(temp, tsxCacheName()));
-  return temp;
+  return { outer, temp };
 }
 
 export function runNodeTests({
@@ -115,7 +131,7 @@ export function runNodeTests({
   // MB a run, unnoticed, until 6 GB of them had filled a machine and failed
   // a test that writes the workerd binary. A child a test starts with an
   // environment of its own does not inherit TMPDIR, and is not held to it.
-  const temp = runTempDirectory();
+  const { outer, temp } = runTempDirectory();
   try {
     const result = spawn(
       process.execPath,
@@ -138,12 +154,19 @@ export function runNodeTests({
     if (left.length > 0) {
       log(`\ncloister dev test: the tests left ${left.length} entr${left.length === 1 ? "y" : "ies"} in the temp directory, which a test removes when it is done with it (each name begins with the prefix the test gave mkdtemp):`);
       for (const name of left) log(`  ${name}`);
-      return status === 0 ? 1 : status;
     }
+    // The run makes nothing beside TMPDIR. A socket bound beneath it is bound
+    // here, at as much of its path as sun_path holds.
+    const beside = readdirSync(outer).filter((name) => name !== basename(temp)).sort();
+    if (beside.length > 0) {
+      log(`\ncloister dev test: the tests made ${beside.length} entr${beside.length === 1 ? "y" : "ies"} beside the temp directory: a unix socket bound beneath it, whose path sun_path cannot hold, is bound at as much of the path as fits. A test binds a socket under /tmp, as \`cluster up\` does (makeChannelDir, cli/lib/cluster/up.mjs):`);
+      for (const name of beside) log(`  ${join(outer, name)}`);
+    }
+    if (left.length > 0 || beside.length > 0) return status === 0 ? 1 : status;
     return status;
   } finally {
     rmSync(scratch, { recursive: true, force: true });
     // Recursive removal unlinks the cache's link; it does not follow it.
-    rmSync(temp, { recursive: true, force: true });
+    rmSync(outer, { recursive: true, force: true });
   }
 }
