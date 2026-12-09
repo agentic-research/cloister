@@ -8,32 +8,32 @@ import { startLocalRouter as defaultStartLocalRouter } from "../lib/dev/router.m
 import { ensureWorkerArtifacts as defaultEnsureWorkerArtifacts } from "../lib/dev/worker-artifacts.mjs";
 import { checkoutProblem } from "../lib/dev/checkout.mjs";
 import { runNodeTests as defaultRunNodeTests } from "../lib/dev/test-runner.mjs";
-import { commandFor, renderCommandHelp } from "../surface.mjs";
+import { helpFor } from "../help.mjs";
+import { FlagsError, parseFlags } from "../lib/flags.mjs";
+import { commandFor } from "../surface.mjs";
 
 export class DevUsageError extends Error {}
 
+const SUBCOMMANDS = ["bootstrap", "serve", "test"];
+
+/**
+ * A dev command's arguments, parsed from its declaration (cli/surface.mjs,
+ * ADR-0077 Part 3): what `--help` lists is what it accepts.
+ */
 function parse(argv) {
   const [subcommand, ...rest] = argv;
-  if (!subcommand || subcommand === "--help" || subcommand === "-h") {
-    return { help: true, subcommand: null, root: process.cwd() };
-  }
-  if (subcommand !== "bootstrap" && subcommand !== "serve" && subcommand !== "test") {
+  if (subcommand === undefined) return { subcommand: null, root: process.cwd() };
+  if (!SUBCOMMANDS.includes(subcommand)) {
     throw new DevUsageError(`unknown dev command ${JSON.stringify(subcommand)}`);
   }
-  let root = process.cwd();
-  let help = false;
-  for (let i = 0; i < rest.length; i++) {
-    const arg = rest[i];
-    if (arg === "--help" || arg === "-h") { help = true; continue; }
-    if (arg === "--dir") {
-      const value = rest[++i];
-      if (!value || value.startsWith("--")) throw new DevUsageError("--dir requires a value");
-      root = value;
-      continue;
-    }
-    throw new DevUsageError(`unknown option ${JSON.stringify(arg)}`);
+  let flags;
+  try {
+    flags = parseFlags(`dev ${subcommand}`, rest);
+  } catch (error) {
+    if (error instanceof FlagsError) throw new DevUsageError(error.message);
+    throw error;
   }
-  return { help, subcommand, root: resolve(root) };
+  return { subcommand, root: resolve(flags.dir ?? ".") };
 }
 
 export function waitForChild(child) {
@@ -60,6 +60,12 @@ export function waitForChild(child) {
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
+  // Help is the declaration's (cli/help.mjs), however main is reached.
+  const help = helpFor(["dev", ...argv]);
+  if (help !== undefined) {
+    log(help);
+    return 0;
+  }
   let args;
   try {
     args = parse(argv);
@@ -68,17 +74,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     errLog(`cloister dev: ${error.message}`);
     return 2;
   }
-
-  if (args.help) {
-    if (args.subcommand) log(renderCommandHelp(`dev ${args.subcommand}`));
-    else {
-      log(
-        `${renderCommandHelp("dev bootstrap")}\n\n` +
-        `${renderCommandHelp("dev serve")}\n\n` +
-        renderCommandHelp("dev test"),
-      );
-    }
-    return 0;
+  if (!args.subcommand) {
+    // `cloister dev` names no dev command: say which there are.
+    errLog(helpFor(["dev", "--help"]));
+    return 2;
   }
 
   try {

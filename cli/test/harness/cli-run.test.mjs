@@ -46,8 +46,12 @@ test("a RELATIVE --repo is rejected rather than resolved against cwd", () => {
   assert.throws(() => validateRepo("./repo"), /must be absolute/);
 });
 
-test("a missing --repo names what it is for, not just that it is missing", () => {
+test("a missing --repo names what it is for, not just that it is missing", async () => {
   assert.throws(() => validateRepo(null), /ONLY directory the harness may touch/);
+  // At the command line too, where the declaration's parser refuses it first.
+  const said = [];
+  assert.equal(await main(["--dry-run"], { log: () => {}, errLog: (line) => said.push(line) }), 2);
+  assert.match(said[0], /^cloister run: --repo is required: name the ONLY directory the harness may touch$/);
 });
 
 test("a nonexistent or non-directory --repo is rejected", (t) => {
@@ -77,8 +81,17 @@ test("parseArgs: an unknown option is rejected rather than ignored", () => {
 });
 
 test("parseArgs: --setup-only and --audit pass through untouched", () => {
-  const a = parseArgs(["--setup-only", "--audit"]);
+  const a = parseArgs(["--repo", "/r", "--setup-only", "--audit"]);
   assert.deepEqual(a.passthrough, ["--setup-only", "--audit"]);
+});
+
+test("parseArgs: what follows -- is the harness's, verbatim, and --harness and --target must agree", () => {
+  const a = parseArgs(["--repo", "/r", "--harness", "codex", "--", "-p", "--help", "--repo"]);
+  assert.deepEqual(a.harnessArgs, ["-p", "--help", "--repo"]);
+  assert.deepEqual(a.repos, ["/r"]);
+  assert.equal(a.harness, "codex");
+  assert.equal(parseArgs(["--repo", "/r", "--harness", "codex", "--target", "codex"]).harness, "codex");
+  assert.throws(() => parseArgs(["--repo", "/r", "--harness", "codex", "--target", "claude-code"]), /cannot select different harnesses/);
 });
 
 test("--target remains a deprecated spelling of --harness during migration", async (t) => {

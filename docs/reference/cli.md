@@ -77,7 +77,7 @@ Executes a harness with the named repositories as its ONLY readable and writable
 
 | Flag | | |
 |---|---|---|
-| `--repo <abs>` | **required** | a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: they would make the attested shape claim more roots than the confinement has |
+| `--repo <abs>` | **required**, repeatable | a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: they would make the attested shape claim more roots than the confinement has |
 | `--harness <name>` |  | harness to launch (default: the declared default target) |
 | `--target <name>` |  | deprecated spelling of --harness; accepted during migration and warns once |
 | `--dry-run` |  | print what would be confined; mint nothing, launch nothing |
@@ -128,16 +128,17 @@ Finds every *.test.mjs file under cli/test, lint/test, gen/test and dev/test, pl
 ## cloister init
 
 ```
-cloister init --recipe <name> --out <dir> [--port N]
+cloister init --recipe <name> --out <dir> [--port N] [--force]
 ```
 
 Scaffold a cluster recipe
 
 | Flag | | |
 |---|---|---|
-| `--recipe <name>` | **required** | recipe to instantiate |
-| `--out <dir>` | **required** | destination directory |
-| `--port <N>` |  | host port to publish the recipe's edge port on, declared in the scaffold's cluster.toml |
+| `-r, --recipe <name>` | **required** | recipe to instantiate; a command line without one lists the recipes there are |
+| `-o, --out <dir>` | **required** | destination directory, which does not exist or is empty (unless --force) |
+| `-p, --port <N>` |  | host port to publish the recipe's edge port on, declared in the scaffold's cluster.toml (default: the port's own number) |
+| `--force` |  | scaffold into a destination directory that is not empty |
 
 ## cloister add
 
@@ -182,12 +183,16 @@ See also: [`docs/adr/0061-skills-declared-and-verified.md`](../adr/0061-skills-d
 ## cloister skills pin
 
 ```
-cloister skills pin [<name>...] [--dir <cluster>] [--write] [--force]
+cloister skills pin [<name>...] [--dir <cluster>] [--state-dir <path>] [--write] [--force]
 ```
 
 Prints the declarations to paste into cluster.toml. Pinning is an act of TRUST — it says you have looked at these bytes — so it does NOT edit your manifest by default: a command that rewrote it silently would turn vouching into a keystroke, and the reflex after a failed verification is to re-run it.
 
 Name one or more skills to pin only those skills; with no names, every discovered skill is selected. `--write` appends for the first-run case. Skills already pinned are left alone; re-pinning one whose bytes CHANGED needs `--force`, because adopting an unpinned skill is bookkeeping while changing an existing pin is a decision.
+
+| Argument | | |
+|---|---|---|
+| `<name>...` |  | a discovered skill to pin; with none, every discovered skill is selected |
 
 | Flag | | |
 |---|---|---|
@@ -316,9 +321,9 @@ Reads the output of `terraform show -json` (or `tofu show -json`), state or plan
 | Flag | | |
 |---|---|---|
 | `--terraform <file>` |  | `terraform show -json` output (state or plan); must not be tracked by git |
-| `--wrangler <file>` |  | a wrangler.toml or wrangler.json to read bindings from; repeatable (at least one of --terraform / --wrangler is required) |
-| `--crd <file>` |  | a CRD to check a kind cloister ships no schema for against, for this run; repeatable. It may only add kinds: replacing one is declared in cluster.toml's [[inspect.crds]] |
-| `--mapping <file>` |  | a mapping file of entries for kinds of object a resource holds whole, for this run; repeatable. cluster.toml's [inspect] mappings names the checkout's own |
+| `--wrangler <file>` | repeatable | a wrangler.toml or wrangler.json to read bindings from (at least one of --terraform / --wrangler is required) |
+| `--crd <file>` | repeatable | a CRD to check a kind cloister ships no schema for against, for this run. It may only add kinds: replacing one is declared in cluster.toml's [[inspect.crds]] |
+| `--mapping <file>` | repeatable | a mapping file of entries for kinds of object a resource holds whole, for this run. cluster.toml's [inspect] mappings names the checkout's own |
 | `--dir <path>` |  | cluster directory holding cluster.toml (default: the current directory, if it has one) |
 | `--env <name>` |  | the environment these inputs describe; declared connections are compared for that environment only (default: every environment) |
 | `--locked` |  | with --env: hold each workload's image to the digest cluster.toml writes or cluster.lock.toml pins for its bundle; any other image is contradicted (ADR-0083 §5) |
