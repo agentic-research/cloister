@@ -388,7 +388,8 @@ export const COMMANDS = [
     summary: "Lower kubernetes placements to manifests + NetworkPolicy; check knative ones",
     detail:
       "For each bundle placed \"kubernetes\" in --env, checks its rendered " +
-      "manifest's Service against the ports cluster.toml declares, copies the " +
+      "manifest's Service against the ports cluster.toml declares (each port's number, " +
+      "appProtocol, and protocol, which is TCP: the NetworkPolicies admit TCP), copies the " +
       "manifest unchanged, and adds an overlay in a namespace named after the " +
       "bundle: the Namespace, a default-deny-ingress NetworkPolicy, and one " +
       "NetworkPolicy per declared connection into it. A manifest is the file " +
@@ -516,7 +517,10 @@ export const COMMANDS = [
       "a secret may be called something else in each environment. A manifest that already exists is never " +
       "overwritten. Nothing is applied. Then run `cluster k8s`: it holds the addresses in " +
       "these manifests to the declared connections and writes the NetworkPolicies. An " +
-      "address that crosses placements is refused. ADR-0074 §7.",
+      "address that crosses placements is refused. A bundle that is a Service's name, one on " +
+      "kubernetes that exposes a port and every bundle on knative, which Knative serves at a " +
+      "Kubernetes Service of its name, is named as Kubernetes names a Service: a DNS-1035 " +
+      "label, which starts with a letter. ADR-0074 §7.",
     flags: [
       { flag: "--env", value: "<name>", default: "local", summary: "environment whose kubernetes and knative placements are lowered" },
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory holding cluster.toml" },

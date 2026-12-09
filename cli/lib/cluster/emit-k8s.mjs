@@ -328,6 +328,16 @@ export function inspectManifest(bundle, files, { bridged = false } = {}) {
         `${where} has appProtocol ${JSON.stringify(sp.appProtocol ?? null)}, but cluster.toml declares "${p.appProtocol}"`,
       );
     }
+    // A declared port is a TCP number (ADR-0075 §9), and every NetworkPolicy
+    // this command writes admits TCP to it. Kubernetes reads a Service port
+    // with no protocol as TCP (ServicePort, k8s.io/api core/v1 at v0.37.3).
+    if (sp.protocol !== undefined && sp.protocol !== "TCP") {
+      throw new Error(
+        `${where} has protocol ${JSON.stringify(sp.protocol)}, but a declared port is a TCP port, and the ` +
+          `NetworkPolicies this command writes admit TCP to it, so the cluster would drop what reaches it. ` +
+          `Remove the protocol (it is TCP when unset) or set it to "TCP"`,
+      );
+    }
     // NetworkPolicy ports match the POD's port, which is the Service's
     // targetPort (a number or a container port name), defaulting to `port`.
     podPorts.set(p.name, sp.targetPort ?? sp.port);

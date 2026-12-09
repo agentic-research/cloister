@@ -247,6 +247,14 @@ test("cluster k8s: the policy port is the Service's targetPort (the pod's port)"
   assert.deepEqual(policy.spec.ingress[0].ports, [{ protocol: "TCP", port: "mysql" }]);
 });
 
+test("cluster k8s: a Service port that states protocol TCP is the port it declares, as one that states none is", async () => {
+  const stated = { ...MANIFESTS, "dolt.yaml": MANIFESTS["dolt.yaml"].replace("appProtocol: art.mysql", "appProtocol: art.mysql\n      protocol: TCP") };
+  const policies = (files) => files.filter((f) => f.path.endsWith("-networkpolicy.yaml"));
+  const written = policies(await emit(DEMO_TOML, stated));
+  assert.ok(written.length > 0);
+  assert.deepEqual(written, policies(await emit()));
+});
+
 // ── kubernetes emitter: refusals ─────────────────────────────────────────
 
 const manifestRefusals = [
@@ -259,6 +267,14 @@ const manifestRefusals = [
   ["appProtocol mismatch",
     (m) => m.replace("appProtocol: art.mysql", "appProtocol: mysql"),
     /Service "dolt" port "mysql" has appProtocol "mysql", but cluster.toml declares "art.mysql"/],
+  // A declared port is a TCP number, and the policy admits TCP to it: a
+  // Service port of another protocol was accepted, and its traffic dropped.
+  ["a Service port that is UDP",
+    (m) => m.replace("appProtocol: art.mysql", "appProtocol: art.mysql\n      protocol: UDP"),
+    /Service "dolt" port "mysql" has protocol "UDP", but a declared port is a TCP port, and the NetworkPolicies this command writes admit TCP to it/],
+  ["a Service port that is SCTP",
+    (m) => m.replace("appProtocol: art.mysql", "appProtocol: art.mysql\n      protocol: SCTP"),
+    /Service "dolt" port "mysql" has protocol "SCTP", but a declared port is a TCP port/],
   ["an object in another namespace",
     (m) => m.replace("kind: Service\nmetadata:\n  name: dolt\n", "kind: Service\nmetadata:\n  name: dolt\n  namespace: db\n"),
     /Service "dolt" is in namespace "db", but bundle "dolt"'s objects must be in namespace "dolt"/],
