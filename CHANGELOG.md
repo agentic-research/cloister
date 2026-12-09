@@ -23,6 +23,17 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   Nothing regenerated that file before, so a fixture changed in the capnp
   file and not regenerated was never what the tests decoded.
 
+### 2026-12 — ws 8.23 in the test toolchain
+
+- The `ws` override in `pnpm-workspace.yaml` lifts every `ws` below 8.23.0 to
+  8.23, for GHSA-37g9-w4hg-h9qr: memory exhaustion through unbounded
+  automatic pong responses. miniflare and jsdom reach `ws`, both only in the
+  test and local tools; the Worker runs on workerd's own WebSocket.
+- zod GHSA-mrhx-c7xc-m3w5 stays, as the override's comment records: the
+  vitest pool depends on zod 3, which has no fix. The renamed pool,
+  `@cloudflare/vitest-plugin`, depends on a fixed zod and moves miniflare to
+  5.x, so it is a change of its own.
+
 ### 2026-12 — A test's unix socket is bound under /tmp, however deep the temp directory is
 
 - `cli/test/cluster/edge-relay.test.mjs` bound a socket beneath the temp

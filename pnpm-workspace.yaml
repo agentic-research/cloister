@@ -62,4 +62,7 @@ overrides:
   # vitest-pool-workers, never in the shipped worker bundle (workerd provides
   # WebSocket natively). miniflare pins ws EXACTLY at 8.18.0, so semver
   # resolution alone cannot lift it; the override is the only route.
-  "ws@>=8.0.0 <8.21.0": ^8.21.1
+  # Raised 8.21.1 -> 8.23 for GHSA-37g9-w4hg-h9qr (high): memory exhaustion
+  # through unbounded automatic pong responses, fixed in 8.23.0. jsdom reaches
+  # ws too, and resolved the override's 8.21.1.
+  "ws@>=8.0.0 <8.23.0": ^8.23.0
