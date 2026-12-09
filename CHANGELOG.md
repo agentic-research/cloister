@@ -8,6 +8,19 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — CI installs Ubuntu packages from the archive it names
+
+- A workflow step that installs Ubuntu packages uses
+  `.github/actions/ubuntu-packages`, which adds the Ubuntu archive for the
+  runner's release as an apt source and installs exactly the packages named.
+  Runner image ubuntu-26.04 20261207.23.1, on AWS-hosted runners, configured
+  no Ubuntu archive, only Microsoft's repository, so `apt-get install
+  capnproto` found no package and the regen job failed before it ran a check.
+  The image's own sources are left as they are.
+- `lint/test/ci-gate.test.mjs` refuses an apt command written in a workflow.
+- The Go schema workflow's step no longer claims capnp 1.3.0 or newer. It
+  installs what the release's archive has, which is 1.1.0 on 26.04.
+
 ### 2026-12 — The wire fixtures are evaluated against the schema beside them, and held to it
 
 - `wire/cross-check-fixtures.capnp` imported the wire schema by an absolute

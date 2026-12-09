@@ -89,10 +89,9 @@ jobs:
           go-version: "1.21"
 
       - name: Install capnp (build-time tool — not needed at deploy)
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends capnproto
-          capnp --version
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: capnproto
 
       - name: Install dependencies (frozen)
         run: pnpm install --frozen-lockfile
