@@ -134,3 +134,30 @@ test("the engine binary the smoke runs is pinned in the lock file, by digest, an
   assert.match(smoke.steps.map((s) => s.run ?? "").join("\n"), /node gen\/fetch-schema-bridge\.mjs leyline/);
   assert.match(smoke.env.MACHE_SHA256, /^[0-9a-f]{64}$/);
 });
+
+test("an Ubuntu package is installed from the archive the action names, not from the runner image's apt sources", () => {
+  // Image ubuntu-26.04 20261207.23.1, on AWS-hosted runners, configured no
+  // Ubuntu archive, so `apt-get install capnproto` found no package and the
+  // job failed before it ran a check. .github/actions/ubuntu-packages names the
+  // archive for the runner's release, and every install goes through it.
+  const ACTION = "./.github/actions/ubuntu-packages";
+  const action = parse(readFileSync(join(ROOT, ACTION, "action.yml"), "utf8"));
+  assert.equal(action.runs?.using, "composite", `${ACTION} is not a composite action`);
+  // An apt command where a shell runs one: at the start of a line, or after
+  // sudo, &&, ||, ; or |.
+  const aptCommand = /(?:^|&&|\|\||[;|]|\bsudo)\s*(?:apt-get|apt|aptitude)\s/m;
+  let installs = 0;
+  for (const file of readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml"))) {
+    for (const [name, job] of Object.entries(load(file).jobs ?? {})) {
+      for (const step of job.steps ?? []) {
+        const where = `${file} job ${name}, step "${step.name ?? step.uses ?? step.run}"`;
+        assert.doesNotMatch(String(step.run ?? ""), aptCommand, `${where} runs apt itself. Install Ubuntu packages with uses: ${ACTION}`);
+        if (step.uses === ACTION) {
+          assert.match(String(step.with?.packages ?? ""), /\S/, `${where} names no package`);
+          installs += 1;
+        }
+      }
+    }
+  }
+  assert.ok(installs > 0, `no workflow step uses ${ACTION}, so this test reads nothing`);
+});
