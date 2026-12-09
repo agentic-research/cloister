@@ -74,6 +74,13 @@ match the override provided on the command line.` It starts once ADR-0090's
 second slice is built: the image then carries code, and the gateway reads
 the scaffold's `gateway/` directory (§1, §2, §4).
 
+The tenants' image is a placeholder. `alice-tenant` and `bob-tenant` name
+the gateway image, which carries no tenant code: each runs a copy of the
+gateway, on port 8787, and nothing listens on the socket its `http` port
+declares. With the second slice they stop at start, since the image then
+serves only the config a placement gives, and a placement gives one to the
+gateway's host alone (§1, §4).
+
 ## Related: `perTenant = true` (cloister-cedcf3 Phase 1)
 
 This recipe demonstrates the **routing primitive** — explicit per-tenant
