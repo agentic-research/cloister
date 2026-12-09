@@ -61,17 +61,9 @@ tasks:
       - lint/smell-rule-kinship.mjs
 
   lint:no-dev-mode:
-    desc: "ADR-0042 safety rail — fail if any committed config enables a dev-mode harness seam (CLOISTER_MODE=dev or a DEV_* binding with a value). Dev mode is runtime-only via `task harness:dev`; it must never ship in config.capnp / wrangler.toml / cluster.toml / generated runtime."
+    desc: "ADR-0042 safety rail — no configuration this repository ships turns dev mode on: CLOISTER_MODE is unset or \"prod\", and no DEV_* input is set. Each is read by its parser: the workerd config the gateway image ships (config.capnp, evaluated, with the bindings the emitter writes), wrangler.toml (whose keep_vars it refuses), and the bundles' environment in cluster.toml and each recipe's. Dev mode is runtime-only, via `task harness:dev`. No `sources:`: it reads the workerd package's schema, the CLI's cluster parser and the recipes `cloister init` lists, and a list of some of them would let it report \"up to date\" after a change to another."
     cmds:
       - node lint/no-dev-mode.mjs
-    sources:
-      - config.capnp
-      - wrangler.toml
-      - cluster.toml
-      - cluster.lock.toml
-      - src/generated/cluster.ts
-      - src/generated/manifest.ts
-      - lint/no-dev-mode.mjs
 
   lint:schema-claim:
     desc: "ADR-0063 rail (cloister-3e86e8) — a leyline contract identifier written as a STRING LITERAL is a wire claim, and its field names are owned by ley-line-open. A file that makes the claim must import generated types rather than restate the shape. PR #260 shipped `{ schema: \"execution/v1\", ... }` over a hand-written ten-field list against an eleven-field canonical RunSpec sharing NONE of those names, and the full gate passed green — lint:spec-citation polices prose citations, type-duplication polices cluster.capnp only, and nothing looked at code-level claims. Prose in a comment DISCUSSES a contract; a literal SPEAKS it, so the rail strips comments before scanning."

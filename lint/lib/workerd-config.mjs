@@ -26,7 +26,7 @@
 // binary that runs the config does not have.
 
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -186,4 +186,23 @@ export function evalWorkerdConfig(file, root) {
     service.worker.globalOutbound = structuredClone(fallback);
   }
   return config;
+}
+
+/**
+ * The checkout's own config.capnp, evaluated (`evalWorkerdConfig`). It embeds
+ * `dist/index.js`, which a build writes. Before one, an empty stub stands in:
+ * the rails read the config's services and bindings, not the module's bytes.
+ * The stub is left where the build replaces it, so two rails that read the
+ * config at once never take it from each other.
+ *
+ * @param {string} root the repository root
+ * @returns {any}
+ */
+export function evalCheckoutConfig(root) {
+  const module = join(root, "dist", "index.js");
+  if (!existsSync(module)) {
+    mkdirSync(dirname(module), { recursive: true });
+    writeFileSync(module, "/* stub: config.capnp embeds dist/index.js, which a build writes */");
+  }
+  return evalWorkerdConfig(join(root, "config.capnp"), root);
 }

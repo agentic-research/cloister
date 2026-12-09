@@ -8,6 +8,30 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — No configuration this repository ships turns dev mode on, each read by its parser (ADR-0042, amended 2026-12-09)
+
+- `lint:no-dev-mode` reads the workerd config the gateway image ships
+  (`config.capnp` as `capnp eval` gives it, with the bindings the emitter
+  writes into it), the vars of each environment in `wrangler.toml`, and the
+  env rows of every bundle in `cluster.toml` and each recipe's. It had matched
+  each file's text against one pattern, which a binding written over two
+  lines, or one whose text is a capnp constant, passed.
+- It refuses a `CLOISTER_MODE` that is not the literal `prod`: a binding that
+  is not that text (one that reads the process environment among them), a
+  var that is not that string, and an env row bound to a connection or read
+  from a secret. It refuses a `DEV_*` key with any value, which takes in
+  `DEV_PASSTHROUGH_SERVICES`, missing from the list it used to keep, and
+  `keep_vars = true`, which keeps the vars set in Cloudflare's dashboard on
+  each deploy. A Cloudflare secret is kept outside the repository, and no rail
+  reads it.
+- It no longer reads `cluster.lock.toml` or `src/generated/`: the lock
+  declares no environment, `cluster.ts` is `cluster.toml`'s projection, and
+  the manifest names bindings, never their values.
+- `lint/test/no-dev-mode.test.mjs` holds the rail, against the shipped tree
+  and against each way of writing a binding, and ADR-0081 §2 cites it for the
+  scope of guarantee 4. The rail and `lint:bundle-isolation` evaluate the
+  checkout's `config.capnp` through one function, `evalCheckoutConfig`.
+
 ### 2026-12 — Each of core's guarantees names what holds it, on every placement (ADR-0081 §2, amended 2026-12-09)
 
 - `lint:guarantees` holds a map, `GUARANTEES` in `lint/guarantees.mjs`, of

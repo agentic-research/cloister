@@ -79,6 +79,30 @@ This is the same principle as ADR-0007's rejection of `INTERLACE_DEV_BYPASS`:
 (local, ephemeral) at deployment-binding granularity — it never weakens the
 per-request verification.
 
+**The rail reads each configuration by its parser (amended 2026-12-09).** It
+had matched each file's text against one pattern, which a binding written over
+two lines, or one whose text is a constant, passed. It reads now:
+
+- `config.capnp`, the workerd config the gateway image ships, as `capnp eval`
+  gives it, with the bindings `gen/emit-workerd-config.mjs` writes into it. A
+  Worker sees a variable only through a binding. A `CLOISTER_MODE` binding
+  must be the text `prod`, so one that takes its value from the process
+  environment (`fromEnvironment`) is refused, and the environment a placement
+  gives the gateway's process cannot set it.
+- `wrangler.toml`: the vars of each environment, and `keep_vars`, which it
+  refuses because it keeps the vars set in Cloudflare's dashboard on each
+  deploy.
+- The env rows of every bundle in each cluster this repository ships: its own
+  `cluster.toml` and each recipe's.
+
+The dev seams' inputs are the keys named `DEV_*`, and the rail refuses one with
+any value, in any bundle whatever its tier: a tier is what the operator
+declares, and a wrong one should not hide a key. The rail used to admit an
+empty value, and its list of the keys lacked `DEV_PASSTHROUGH_SERVICES`. A
+Cloudflare secret is kept outside the repository, and the rail cannot read it. `lint/test/no-dev-mode.test.mjs` holds the rail, and
+[ADR-0081](0081-cloister-is-a-core-drivers-and-features.md) §2 cites it for
+the scope of guarantee 4.
+
 ## Consequences
 
 - A developer runs Claude Code / Codex in cloister with **one command**, key
