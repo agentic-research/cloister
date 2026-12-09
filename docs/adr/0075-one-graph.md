@@ -282,9 +282,12 @@ Refused, by name:
   placements needs a broker that nothing lowers yet.
 - A connection to a bundle with no name of its own on any network: the one
   inside the gateway's namespace, and a `perTenant` bundle.
-- An env row that takes its value from a secret. Compose has no secret store
-  cloister writes to, and the emitter used to write such a row as an empty
-  value.
+- An env row that takes its value from a secret, on any bundle but the
+  gateway's host. Compose has no secret store cloister writes to, and the
+  emitter used to write such a row as an empty value. The gateway's host
+  takes one from a variable of the environment compose runs in
+  ([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4,
+  amendment of 2026-12-09).
 
 **Not done.** The gateway's own edges are still `[[wires]]`. A wire also names
 the binding the gateway's Worker reads, and several rails check wires against

@@ -32,12 +32,12 @@ import { parse as parseToml } from "smol-toml";
 import { linkedImages, ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { STRENGTHS, envSource, startOf, tenantInstances } from "./connections.mjs";
+import { DEFAULT_SECRET_KEY, STRENGTHS, envSource, secretIn, secretKeyOf, startOf, tenantInstances } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows, runsGateway } from "./hosts.mjs";
 import { hostFlags } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { WORKSPACE_PATH, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
-import { ComposeMap, Interpolation, composeText, quoted } from "./compose-file.mjs";
+import { ComposeMap, Interpolation, Required, composeText, isVariableName, joined, quoted } from "./compose-file.mjs";
 import { STATE_PATH } from "./state.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
 import { composeStateMount } from "./compose-state.mjs";
@@ -99,6 +99,97 @@ function assertConnectionsLowered(netPlan, udsPlan, view, services) {
   }
 }
 
+/** What compose prints when it refuses to start without a secret's variable. */
+const SECRET_MESSAGE = "set it to the secret this file's header names";
+
+/**
+ * The secret rows of the bundles compose runs, each as the variable of
+ * compose's environment that holds its value (ADR-0074 §4, amendment of
+ * 2026-12-09).
+ *
+ * A secret reaches only the gateway's host. Its configuration holds the
+ * platform's own keys, which its config takes from its environment (ADR-0090
+ * §5). Any other bundle holds no credential: the vault injects one on the way
+ * out (ADR-0081 §2, ADR-0082). So any other bundle's secret row is refused,
+ * by name.
+ *
+ * The variable is what the compose placement calls the secret (`secretIn`):
+ * the row's own name for it, or the one a `[[bundles.placements.secrets]]`
+ * row gives. The row is written `NAME=${variable:?…}`, so the file holds the
+ * variable's name and never its value, and compose refuses to start while
+ * the variable is unset or empty. A variable holds one value, with no key or
+ * version. So a row that reads a key or version other than the default has
+ * its variable named by a placement row, and one variable is read for one
+ * secret at one key.
+ *
+ * @returns {Map<string, {variable: string, secret: string, key: string, bundle: string, row: string}>}
+ *   keyed `bundle\0row`
+ */
+function composeSecrets(cluster, env) {
+  const out = new Map();
+  const byVariable = new Map();
+  const named = `a [[bundles.placements.secrets]] row on its compose placement for env "${env}" names the variable`;
+  for (const b of cluster.bundles) {
+    if (!("external" in b.kind)) continue;
+    for (const row of placedEnvRows(b)) {
+      if (envSource(row) !== "secret") continue;
+      const where = `emit-compose: bundle "${b.name}" env "${row.name}"`;
+      if (!runsGateway(b)) {
+        throw new Error(
+          `${where} takes its value from secret "${row.secret}". Under compose a secret reaches only the gateway's host, ` +
+            "whose configuration holds the platform's own keys (ADR-0090 §5). Any other bundle holds no credential: " +
+            "the vault injects one on its way out (ADR-0081 §2, ADR-0082). A value that is not a credential is a literal",
+        );
+      }
+      const { secret: variable, placed } = secretIn(row, b, env);
+      const key = secretKeyOf(row);
+      if (key !== DEFAULT_SECRET_KEY && !placed.secret) {
+        throw new Error(
+          `${where} reads key "${key}" of secret "${row.secret}". Compose takes a secret from a variable of the environment ` +
+            `it runs in, which holds one value, with no key or version, so ${named} that holds that key's value`,
+        );
+      }
+      if (!isVariableName(variable)) {
+        throw new Error(
+          `${where} reads secret "${variable}", which compose takes from a variable of the environment it runs in, ` +
+            `and "${variable}" is not a variable's name (letters, digits and "_", not starting with a digit)` +
+            (placed.secret ? "" : `. If the variable has another name, ${named}`),
+        );
+      }
+      const entry = { variable, secret: row.secret, key, bundle: b.name, row: row.name };
+      const first = byVariable.get(variable);
+      if (first && (first.secret !== entry.secret || first.key !== entry.key)) {
+        const read = (e) => `secret "${e.secret}" at key "${e.key}" (bundle "${e.bundle}" env "${e.row}")`;
+        throw new Error(
+          `emit-compose: variable "${variable}" is read for ${read(first)} and for ${read(entry)}, and a variable holds one value. ` +
+            "A [[bundles.placements.secrets]] row names another variable for one of them",
+        );
+      }
+      if (!first) byVariable.set(variable, entry);
+      out.set(`${b.name}\u0000${row.name}`, entry);
+    }
+  }
+  return out;
+}
+
+/** The header lines naming each variable compose takes a secret from, and what reads it. */
+function secretsHeader(secrets) {
+  const byVariable = new Map();
+  for (const s of secrets.values()) {
+    if (!byVariable.has(s.variable)) byVariable.set(s.variable, { ...s, readers: [] });
+    byVariable.get(s.variable).readers.push(`env ${s.row} of "${s.bundle}"`);
+  }
+  if (byVariable.size === 0) return [];
+  return [
+    "",
+    "Secrets. Compose takes each from the environment it runs in, or the .env file",
+    "beside this one, and refuses to start while one is unset or empty. This file",
+    "names each and holds no value (ADR-0074 §4):",
+    ...[...byVariable.values()].map((v) =>
+      `  ${v.variable}: secret ${JSON.stringify(v.secret)}${v.key === DEFAULT_SECRET_KEY ? "" : ` at key ${JSON.stringify(v.key)}`}, read as ${v.readers.join(", ")}`),
+  ];
+}
+
 // ── Compose YAML emitter ─────────────────────────────────────────────────
 
 /**
@@ -147,6 +238,8 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // (ADR-0075 §6, §7).
   const netPlan = networkPlan(cluster, view.env);
   assertConnectionsLowered(netPlan, udsPlan, view, bundleServices(cluster, view.env));
+  // The variable that holds each secret a bundle reads, or a refusal by name.
+  const secrets = composeSecrets(cluster, view.env);
 
   // The file is one document, built here and written by compose-file.mjs,
   // which escapes every value compose would otherwise interpolate.
@@ -166,6 +259,7 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     header.push("", `Runs the bundles placed "compose" for env "${view.env}".`);
     for (const s of view.skipped) header.push(`Not run: ${s.name} — ${s.reason}.`);
   }
+  header.push(...secretsHeader(secrets));
 
   const root = new ComposeMap().set("name", cluster.metadata.name);
   const services = new ComposeMap();
@@ -189,10 +283,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, view.env) : [];
     if (tenants.length > 0) {
       for (const tenant of tenants) {
-        emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists);
+        emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets);
       }
     } else {
-      emitBundleContainer(services, b, cluster, colocation, null, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists);
+      emitBundleContainer(services, b, cluster, colocation, null, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists, secrets);
     }
   }
   header.push(...unpinnedHeader(pins.unpinned));
@@ -295,7 +389,7 @@ function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, 
  *
  * Per cloister-cedcf3 Phase 2 piece 2 + Phase 3 pieces 1, 2, 3.
  */
-function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput = new Map(), doBindPath = "", ociByBundle = new Map(), warn = console.warn, udsPlan = socketPlan(cluster), netPlan = networkPlan(cluster), pins = { images: new Map(), unpinned: new Map() }, declared = cluster, exists = undefined) {
+function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolumes, ociByInput = new Map(), doBindPath = "", ociByBundle = new Map(), warn = console.warn, udsPlan = socketPlan(cluster), netPlan = networkPlan(cluster), pins = { images: new Map(), unpinned: new Map() }, declared = cluster, exists = undefined, secrets = new Map()) {
   const ext = b.kind.external;
   const colocatedInputs = colocation.get(b.name) ?? [];
   const serviceName = tenant ? `${b.name}-${tenant.name}` : b.name;
@@ -421,16 +515,12 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
     const source = envSource(e);
     const where = `emit-compose: bundle "${b.name}" env "${e.name}"`;
     if (source === "secret") {
-      // Written as an empty value this would start the service with the
-      // variable set to nothing, and nothing would say so. An overlay cannot
-      // give the gateway's value either: its config reads only a value its
-      // host declares, and this refusal is of that declaration.
-      throw new Error(
-        `${where} takes its value from secret "${e.secret}", and compose has no secret store cloister writes to. ` +
-          (runsGateway(b)
-            ? "It is a value of the gateway's configuration, which its config reads only when its host declares it, so a compose overlay cannot give it either. Under compose it is a literal value or absent until compose gives a secret (ADR-0074 §4, ADR-0090 §5)"
-            : "Set it in a compose overlay, or give the row a literal value"),
-      );
+      // The variable of compose's environment that holds the value
+      // (`composeSecrets`, which refused every row it could not name).
+      const secret = secrets.get(`${b.name}\u0000${e.name}`);
+      if (!secret) throw new Error(`${where} takes its value from secret "${e.secret}", and no variable of compose's environment was named for it`);
+      envVars.push(joined(`${e.name}=`, new Required(secret.variable, SECRET_MESSAGE)));
+      continue;
     }
     if (source === "connection") {
       const edge = connectionEdgeOf(b.name, e.connection, netPlan);
@@ -450,7 +540,7 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
     // escapes each `$`, which compose would read as a variable.
     envVars.push(`${e.name}=${e.value}`);
   }
-  if (envVars.length > 0) svc.set("environment", envVars.map(quoted));
+  if (envVars.length > 0) svc.set("environment", envVars.map((entry) => (typeof entry === "string" ? quoted(entry) : entry)));
   composeLimits(svc, b);
   services.set(serviceName, svc, { spaceBefore: services.size > 0 });
 }

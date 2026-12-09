@@ -1,15 +1,17 @@
 // cli/test/cluster/compose-file.test.mjs
 //
 // A compose file, written as compose reads it (compose-file.mjs): every value
-// reaches compose as written, the one interpolation is the declared one, and
-// the text is refused unless YAML 1.1 and YAML 1.2 readers both read it as
-// built. `task smoke:compose-hold` holds the reading to docker's own: each
-// container is given what readCompose says the file gives it.
+// reaches compose as written, the variables compose fills in are the declared
+// ones, and the text is refused unless YAML 1.1 and YAML 1.2 readers both read
+// it as built. `task smoke:compose-hold` holds the reading to docker's own:
+// each container is given what readCompose says the file gives it.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 
-import { ComposeMap, Interpolation, composeString, composeText, quoted, readCompose } from "../../lib/cluster/compose-file.mjs";
+import {
+  ComposeMap, Interpolation, MissingVariable, Required, composeString, composeText, joined, literalText, quoted, readCompose, requiredVariables,
+} from "../../lib/cluster/compose-file.mjs";
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 
 const ENVS = [{}, { HOME: "/root", X: "1" }, { HOME: "", CLOISTER_WORKSPACE: "/w" }];
@@ -92,12 +94,64 @@ test("an Interpolation is written as the variable with its fallback, and read as
   assert.throws(() => new Interpolation("V", "a}b"), /literal text/);
 });
 
+test("a Required is written as its variable and message, read as the variable's value, and refused while it is unset or empty", () => {
+  const root = new ComposeMap().set("environment", [joined("TOKEN=", new Required("TOKEN_V", "set it")), quoted("PLAIN=a$b")]);
+  const text = composeText([], root);
+  assert.match(text, /^ {2}- "TOKEN=\$\{TOKEN_V:\?set it\}"\n {2}- "PLAIN=a\$\$b"$/m);
+  // A value compose takes from its environment is not read again: a `$` in it is itself.
+  assert.deepEqual(readCompose(text, { env: { TOKEN_V: "s$cret ${X}" } }).environment, ["TOKEN=s$cret ${X}", "PLAIN=a$b"]);
+  for (const env of [{}, { TOKEN_V: "" }]) {
+    assert.throws(
+      () => readCompose(text, { env }),
+      (error) => error instanceof MissingVariable && error.variable === "TOKEN_V" && error.message === "required variable TOKEN_V is missing a value: set it",
+      JSON.stringify(env),
+    );
+  }
+  // The message is compose's to print, so it is one line it reads as written.
+  for (const message of ["", "a}b", "a{b", "$X", "two\nlines", "é", 1]) {
+    assert.throws(() => new Required("V", message), /a line of printable ASCII/, JSON.stringify(message));
+  }
+  assert.throws(() => new Required("1V", "m"), /is not a variable name/);
+  assert.throws(() => joined("a=", 1), /a part of joined text is a string, an Interpolation or a Required/);
+  // Both a required variable and one with a fallback are read back: the first
+  // environment sets only what the file requires, so the fallback is read.
+  const both = composeText([], new ComposeMap().set("a", new Required("R", "m")).set("b", joined("x", new Interpolation("O", "f"), "$")));
+  assert.deepEqual(readCompose(both, { env: { R: "r" } }), { a: "r", b: "xf$" });
+  assert.deepEqual(readCompose(both, { env: { R: "r", O: "o" } }), { a: "r", b: "xo$" });
+});
+
 test("compose's reading refuses every $ form the file never writes", () => {
   assert.equal(composeString("a$$b$${X}"), "a$b${X}");
   assert.equal(composeString("${V:-fallback}", { V: "set" }), "set");
-  for (const text of ["$HOME", "${HOME}", "${HOME:?gone}", "${HOME-x}", "${HOME:+x}", "a$", "$(id)", "${A:-${B}}"]) {
+  assert.equal(composeString("${V:?gone}", { V: "set" }), "set");
+  assert.throws(() => composeString("${V:?gone}"), /required variable V is missing a value: gone/);
+  for (const text of ["$HOME", "${HOME}", "${HOME?gone}", "${HOME-x}", "${HOME:+x}", "a$", "$(id)", "${A:-${B}}", "${A:?${B}}", "${A:?a{b}"]) {
     assert.throws(() => composeString(text), /compose would take/, text);
   }
+});
+
+test("requiredVariables names each variable a file requires, once, and refuses one outside a service's environment", () => {
+  const svc = (environment) => new ComposeMap().set("image", "a").set("environment", environment);
+  const text = composeText([], new ComposeMap()
+    .set("services", new ComposeMap()
+      .set("a", svc([joined("K=", new Required("K_V", "m")), joined("L=", new Required("L_V", "m")), quoted("M=${N:?x}")]))
+      .set("b", svc([joined("K=", new Required("K_V", "m"))])))
+    .set("volumes", new ComposeMap().set("w", new ComposeMap().set("source", new Interpolation("W", ".")))));
+  assert.deepEqual(requiredVariables(text), ["K_V", "L_V"]);
+  assert.deepEqual(requiredVariables(composeText([], service(AWKWARD))), []);
+  // Compose's map form of an environment is a service's environment too.
+  assert.deepEqual(requiredVariables('services:\n  a:\n    environment:\n      K: "${K_V:?m}"\n'), ["K_V"]);
+  assert.throws(() => requiredVariables('services:\n  a:\n    image: "${IMG:?m}"\n'), /\$\{IMG:\?…\} is written at services\.a\.image, and this file requires a variable only in a service's environment/);
+  assert.throws(() => requiredVariables('x:\n  - "${K:?m}"\n'), /is written at x\.0/);
+  assert.throws(() => requiredVariables('services:\n  a:\n    environment:\n      - "K=$HOME"\n'), /compose would take/);
+});
+
+test("literalText reads a field this file writes no variable in", () => {
+  assert.equal(literalText("app$$1"), "app$1");
+  assert.equal(literalText("app"), "app");
+  assert.throws(() => literalText("${IMG:-a}"), /takes \$\{IMG\} from compose's environment, in a field this file writes no variable in/);
+  assert.throws(() => literalText("${IMG:?a}"), /takes \$\{IMG\} from compose's environment/);
+  assert.throws(() => literalText("$IMG"), /compose would take/);
 });
 
 test("a note is a comment wherever its text breaks a line, and never a value", () => {

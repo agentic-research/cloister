@@ -502,7 +502,8 @@ export interface PlacementSpec {
    * version, in this environment (ADR-0074 §4): a platform names secrets by
    * its own rules, so one name may not hold in both. Read through `secretIn`
    * (cli/lib/cluster/connections.mjs) by every lowering and by `inspect`.
-   * Forwarded kinds only.
+   * Under compose a name is the variable that holds the secret, with no key
+   * or version. Not for a microVM.
    */
   secrets: readonly PlacementSecret[];
   /**
@@ -520,9 +521,9 @@ export interface PlacementSpec {
 export interface PlacementSecret {
   /** The name of one of the bundle's env rows that reads a secret. Once per placement. */
   variable: string;
-  /** What that secret is called in this environment; "" means its env row's name. */
+  /** What that secret is called in this environment (under compose, the variable that holds it); "" means its env row's name. */
   secret: string;
-  /** The key or version read in this environment; "" means its env row's. */
+  /** The key or version read in this environment; "" means its env row's. Not under compose. */
   secretKey: string;
 }
 

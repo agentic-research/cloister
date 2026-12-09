@@ -153,12 +153,16 @@ value = "sha256:<64 lowercase hex>"
 
 [[bundles.external.env]]
 name = "RECEIPT_SIGNING_KEY"
-secret = "receipt-signing-key"
+secret = "RECEIPT_SIGNING_KEY"
 ```
 
 Run `task cluster:toml` after the edit, then export `RECEIPT_SIGNING_KEY`
 before `task serve:local`. A value the router does not declare is empty,
 whatever the shell has, and one it declares that the shell lacks is unset.
+Compose reads a secret from the variable the secret names, here the same
+one, in its environment or the `.env` file beside `cluster.compose.yaml`,
+and refuses to start without it
+([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 
 **Where DO SQLite lands:** Path B writes to `/data/do` by default (the OCI
 image keeps its store at `/data`, the gateway's declared state, per
@@ -760,8 +764,9 @@ Under workerd (the image, `task serve:local`, compose), the gateway reads
 each of these only when `cloister-router` declares it in `cluster.toml`, as
 in Path B above
 ([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
-Compose writes a literal value into the compose file and refuses a secret
-one, so under compose a secret has no path yet.
+Compose writes a literal value into the compose file, and takes a secret one
+from a variable of the environment it runs in, which the file names and does
+not hold.
 
 **Optional — opt into the rsry/bd bead substrate** (cloister-c8b907):
 

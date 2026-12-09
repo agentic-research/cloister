@@ -8,6 +8,31 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Compose gives the gateway's host its secrets from its environment
+
+- The gateway's configuration takes the platform's own keys from its host's
+  environment (ADR-0090 §5), and compose refused every secret row, so under
+  compose `RECEIPT_SIGNING_KEY` and `INTERLACE_DISCLOSURE_HMAC_KEY` were
+  literals in `cluster.toml` and the compose file, or absent. A secret row of
+  the gateway's host is now written `NAME=${VARIABLE:?…}`: compose takes the
+  value from the environment it runs in or the `.env` file beside the
+  compose file, and refuses to start while the variable is unset or empty.
+  The file's header names each variable and holds no value (ADR-0074 §4,
+  amendment of 2026-12-09).
+- The variable is the secret's name, or the one a
+  `[[bundles.placements.secrets]]` row on the compose placement gives. A
+  variable holds one value, so that row may not set `secretKey`, and the
+  emitter refuses a row that reads another key with no variable named for
+  it, a name that is not a variable's, and one variable read for two
+  secrets. Any other bundle's secret row is still refused: a bundle holds no
+  credential (ADR-0081 §2, which now states guarantee 3's scope).
+- `cloister cluster down` gives compose each variable the file requires as a
+  text that says it is not read, so taking a cluster down needs no secret,
+  and `cluster up` reads a service's image and the project's name without
+  one. `task smoke:compose-up-images` runs it on a real engine: refused
+  without the variable, given it from the shell and from `.env`, and taken
+  down without it.
+
 ### 2026-12 — What no process can be given is refused where it is declared
 
 - A process takes each argument and environment variable as a C string,
