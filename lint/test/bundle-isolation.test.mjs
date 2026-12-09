@@ -207,6 +207,11 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
 //                         listeners beside its port rows: Inv 19 (d) holds a
 //                         host's to the sockets its config serves, so a
 //                         fixture declares one only when its config serves it.
+//   env                 — optional. Env rows of the bundle's own, after the
+//                         one each connection from it adds. On the bundle
+//                         that runs the gateway, a row bound to no connection
+//                         is a configuration value, which the render keeps
+//                         as a binding from the environment (ADR-0090 §5).
 //
 // Returns a TS module string exporting `cluster`. Same shape as the
 // real src/generated/cluster.ts that toml-to-cluster.mjs emits.
@@ -262,6 +267,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       httpPort = 0,
       // ADR-0078 §4: the state the bundle keeps across runs, or "" for none.
       state = "",
+      env = [],
     }) => ({
       name,
       description: `${name} test bundle`,
@@ -294,11 +300,11 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
             ipcSocket,
             httpPort,
             args: [],
-            env: envRows(connections, name),
+            env: [...envRows(connections, name), ...env],
             state,
           },
         }
-        : { workerd: { entryPoint: "", host, env: envRows(connections, name) } },
+        : { workerd: { entryPoint: "", host, env: [...envRows(connections, name), ...env] } },
     })),
     wires: [],
     connections: connections.map(({ from, to, binding, appProtocol = "art.http" }) => ({
@@ -619,12 +625,14 @@ test("Inv 1 — cluster-tier worker with internet-bound globalOutbound is reject
 
 /**
  * The gateway, running cluster-tier Worker "tool-x" for a bundle of its own
- * (TOOL_X), written as `worker` says, beside `services`.
+ * (TOOL_X), written as `worker` says, beside `services`. `render` passes
+ * `renderedEdit` or `renderRefused` to the scenario.
  */
-function inv1Scenario(worker, services) {
+function inv1Scenario(worker, services, render = {}) {
   return makeScenario({
     clusterTs: clusterTs({ bundles: [GATEWAY, TOOL_X] }),
     configCapnp: configCapnp({ workers: [{ name: GATEWAY_WORKER, bindings: [] }, { name: "tool-x", bindings: [], ...worker }], services }),
+    ...render,
   });
 }
 
@@ -1012,9 +1020,25 @@ const UNREAD_BINDING_KINDS = [
   ["workerdDebugPort", `workerdDebugPort = void`],
 ];
 
+// A value from the environment is the gateway's own Worker's alone, and the
+// render refuses one written for any other Worker in the template (ADR-0090
+// §5). A rendered config can still hold one, edited after the render, and the
+// rail reads the file as it is: the binding is written there, in place of a
+// text binding the render passes through.
+function unreadBindingScenario(kind, capnp) {
+  const worker = (binding) => ({ globalOutbound: NO_NETWORK.name, bindings: [binding] });
+  if (kind !== "fromEnvironment") return inv1Scenario(worker({ name: "OTHER", capnp }), []);
+  inv1Scenario(worker({ name: "OTHER", capnp }), [], {
+    renderRefused: /takes a value from the environment, and only a binding in the list of the built Worker's bindings may/,
+  }).cleanup();
+  return inv1Scenario(worker({ name: "OTHER", text: "placeholder" }), [], {
+    renderedEdit: renderedReplace(`( name = "OTHER", text = "placeholder" )`, `( name = "OTHER", ${capnp} )`),
+  });
+}
+
 test("Inv 17 — a cluster-tier worker's binding of a kind no invariant reads is refused, by its kind", () => {
   for (const [kind, capnp] of UNREAD_BINDING_KINDS) {
-    const scenario = inv1Scenario({ globalOutbound: NO_NETWORK.name, bindings: [{ name: "OTHER", capnp }] }, []);
+    const scenario = unreadBindingScenario(kind, capnp);
     try {
       const r = runLint(scenario.workDir, scenario.clusterTsPath);
       assert.equal(r.status, 1, `${kind}: expected violation, got status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
@@ -1030,9 +1054,15 @@ test("Inv 17 — a cluster-tier worker's binding of a kind no invariant reads is
 });
 
 test("Inv 17 — a hypervisor-tier worker's bindings are exempt", () => {
+  // The gateway's configuration value, which the render keeps as a binding
+  // from the environment because its host declares it (ADR-0090 §5).
   const r = lintScenario({
-    cluster: { bundles: [GATEWAY] },
-    config: { workers: [{ name: "cloister", bindings: [{ name: "HOME_DIR", capnp: `fromEnvironment = "HOME"` }] }] },
+    cluster: { bundles: [{ ...GATEWAY, env: [{ name: "HOME_DIR", value: "/home" }] }] },
+    config: { workers: [{ name: GATEWAY_WORKER, bindings: [{ name: "HOME_DIR", capnp: `fromEnvironment = "HOME_DIR"` }] }] },
+    renderedEdit: (text) => {
+      assert.match(text, /\( name = "HOME_DIR", fromEnvironment = "HOME_DIR" \)/, "the render keeps the value its host declares");
+      return text;
+    },
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /0 binding\(s\) of cluster-tier Worker\(s\), each of a kind an invariant reads, for Inv 17/);

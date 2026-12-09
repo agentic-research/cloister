@@ -64,6 +64,17 @@ test("parsing then operating on the parsed value is NOT a violation", () => {
   assert.deepEqual(findViolations(dir, ["scripts"]), []);
 });
 
+test("a read handed to the tree's parser of cluster.toml is NOT a violation, whatever follows it", () => {
+  // dev/serve-local.mjs reads cluster.toml this way, and its next lines take
+  // a slice of process.argv: another value, which the rail once read as the
+  // file's text.
+  const dir = withScript(test, `
+    const cluster = await parseTomlToCluster(readFileSync("cluster.toml", "utf8"));
+    await main(process.argv.slice(2));
+  `);
+  assert.deepEqual(findViolations(dir, ["scripts"]), []);
+});
+
 test("pattern-matching capnp is NOT a violation — no parser exists without a toolchain", () => {
   const dir = withScript(test, `
     const text = readFileSync("config.capnp", "utf8");

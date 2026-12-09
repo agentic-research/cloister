@@ -58,8 +58,15 @@ export const ALLOW_LOOKBACK = 5;
 /** Formats a parser already exists for in this tree. */
 export const PARSEABLE = /\.(toml|json|ya?ml)\b/;
 
-/** Reads whose result is handed straight to a parser — the correct shape. */
-const PARSED_WRAP = /(?:parseToml|TOML\.parse|JSON\.parse|parse|load)\s*\(\s*readFileSync/;
+/**
+ * Reads whose result is handed straight to a parser — the correct shape.
+ * `parseTomlToCluster` is this tree's parser of cluster.toml
+ * (cli/lib/cluster/toml-to-cluster.mjs): smol-toml, then the schema. Named,
+ * a read handed to it is parsed whatever code follows it; unnamed, the rail
+ * read one followed within its window by another value's `.slice(` as hand-
+ * matched, and passed the same call elsewhere.
+ */
+const PARSED_WRAP = /(?:parseTomlToCluster|parseToml|TOML\.parse|JSON\.parse|parse|load)\s*\(\s*readFileSync/;
 
 /** Regex or string-surgery operations applied to text. */
 const RAW_OPS = /\.(?:match|matchAll|split|indexOf|substring|slice)\s*\(|new RegExp\b/;
