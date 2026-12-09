@@ -28,7 +28,12 @@ jobs:
   lint:
     name: lint (tsc + worker tests + script/rail tests)
     runs-on: ubuntu-latest
-    timeout-minutes: 8
+    # The last two dozen runs took five to seven and a half minutes, and
+    # restoring the Rust build cache alone varies by minutes. A run with no
+    # cache to restore (a new toolchain, or an evicted cache) builds the Rust
+    # trees from nothing and takes longer still. The limit is there to stop a
+    # hang.
+    timeout-minutes: 15
 
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6
@@ -124,18 +129,21 @@ jobs:
           toolchain: 1.95.0
           targets: wasm32-unknown-unknown
 
-      - name: Cache cargo registry + git
-        # Cuts ~30s off cold runs. Keyed on Cargo.lock so an rs/ deps
-        # bump invalidates cleanly.
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+      - name: Cache the cargo registry and the Rust build
+        # Swatinem/rust-cache, at the commit ley-line-open and notme pin. It
+        # keys on the toolchain and the lockfile, restores an earlier
+        # lockfile's cache when this one has none, and before it saves keeps
+        # only what the current dependencies use.
+        #
+        # This was an actions/cache step that restored the previous
+        # lockfile's rs/target by prefix and saved it all back, so each
+        # lockfile change added to it. It reached 3.4 GB, took one to four
+        # minutes to restore, and ran this job past its limit.
+        # lint/test/ci-gate.test.mjs refuses a cargo target directory, or
+        # the cargo registry, in an actions/cache step.
+        uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rs/target
-          key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('rs/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-
+          workspaces: rs
 
       - name: Install Node dependencies
         # Project dependency policy lives in Taskfile.yml; workflow setup
@@ -298,16 +306,16 @@ jobs:
           toolchain: 1.95.0
           targets: wasm32-unknown-unknown
 
-      - name: Cache cargo registry + git
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+      - name: Cache the cargo registry and the Rust builds
+        # See the lint job's matching step. tools/harness-sandbox builds the
+        # nono (Seatbelt/Landlock) + sigstore closure into its own target
+        # directory, about four minutes cold, and only this job builds it, so
+        # it is this job's second workspace.
+        uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rs/target
-          key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('rs/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-
+          workspaces: |
+            rs
+            tools/harness-sandbox
 
       - name: Install Node dependencies
         # Project dependency policy lives in Taskfile.yml; workflow setup
@@ -320,19 +328,6 @@ jobs:
         # AND `rs:sign:host-extras` + `rs:audit`; pre-warming avoids
         # the parallel rustup-download race.
         run: cd rs && cargo --version && rustc --version
-
-      - name: Cache harness-sandbox target (nono/sigstore closure — ~4min cold)
-        # tools/harness-sandbox builds the nono (Seatbelt/Landlock) + sigstore
-        # closure into its OWN target dir — cargo namespaces compiled artifacts
-        # per target dir, so this is NOT shared with rs/target. Dedicated cache
-        # (own key, own path) so the lint job's rs/target cache can't lock a key
-        # that omits it. Only the verify job builds harness:sandbox:build.
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
-        with:
-          path: tools/harness-sandbox/target
-          key: ${{ runner.os }}-harness-sandbox-${{ hashFiles('tools/harness-sandbox/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-harness-sandbox-
 
       - name: Restore cargo-audit + cargo-deny
         # `task rs:audit` (a verify dep) runs `cargo audit` and `cargo deny
@@ -622,16 +617,11 @@ jobs:
           toolchain: 1.95.0
           targets: wasm32-unknown-unknown
 
-      - name: Cache cargo registry + git
-        uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5
+      - name: Cache the cargo registry and the Rust build
+        # See the lint job's matching step.
+        uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            rs/target
-          key: ${{ runner.os }}-cargo-wasm-${{ hashFiles('rs/Cargo.lock') }}
-          restore-keys: |
-            ${{ runner.os }}-cargo-wasm-
+          workspaces: rs
 
       - name: Install Node dependencies
         run: task deps:node

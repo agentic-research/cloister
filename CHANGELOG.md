@@ -8,6 +8,21 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — CI caches each Rust build at one set of dependencies
+
+- The lint, verify and smoke-e2e jobs cache the cargo registry and their Rust
+  builds with Swatinem/rust-cache, at the commit ley-line-open and notme pin.
+  Before it saves, it drops what the current dependencies do not use. The
+  actions/cache steps it replaces restored the previous lockfile's target
+  directory by prefix and saved all of it back. The lint job's cache had
+  reached 3.4 GB and took one to four minutes to restore.
+- The lint job's limit is 15 minutes, up from 8. Its recent runs took five to
+  seven and a half minutes, and one ran past the limit while its cache was
+  still restoring.
+- `lint/test/ci-gate.test.mjs` refuses an actions/cache step that holds a
+  cargo target directory or the cargo registry. It also holds every
+  rust-cache step to one full commit.
+
 ### 2026-12 — Ten more commands are parsed from their declarations
 
 - `install`, `uninstall`, `run`, `dev bootstrap`, `dev serve`, `dev test`,
