@@ -8,6 +8,30 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — A check is skipped only when it passed on the tree as it is now
+
+- Task skips a task as up to date when the files its `sources:` list are
+  unchanged. A list fits a build: it names what the build's outputs are made
+  from. It did not fit a check, which reads what it reads. Traced, most of
+  the checks `task lint` ran read files their lists left out, so a change to
+  one of those passed the gate without running the check. A list ignores the
+  task's arguments too: after `task inputs:pull -- --print`, a preview,
+  `task inputs:pull -- --yes` pulled nothing, and after
+  `task cluster:toml:export` printed the TOML,
+  `task cluster:toml:export -- --write <path>` wrote nothing.
+- A task that makes no file lists no `sources:` now, so it runs every time it
+  is asked. The slow ones, `type-check`, `test` and `test:node`, are skipped
+  only when they passed on the tree as it is now: `dev/tree-stamp.mjs` hashes
+  every file git sees (tracked, and untracked but not ignored: its content,
+  exec bit or link target), the Node that runs it and each `CLOISTER_`
+  variable, and records a pass only when the tree did not change while the
+  task ran. CI starts with no record, so it runs them all.
+- `lint/test/gate-integrity.test.mjs` holds both: a task that makes no file is
+  skipped by the tree stamp alone, and a task that takes arguments runs every
+  time it is asked.
+- A build keeps its list. Whether each list names everything its build reads
+  is not checked yet.
+
 ### 2026-12 — What cloister writes for Kubernetes is named as Kubernetes names it
 
 - `cluster lower` refuses a bundle whose name does not start with a letter

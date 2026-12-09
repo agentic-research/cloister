@@ -27,7 +27,7 @@
 // requiresSession; the properties catch the next one.
 
 import { test } from "node:test";
-import { flatTaskfiles, readFlatTaskfiles } from "../lib/taskfiles.mjs";
+import { flatTaskfiles, readFlatTaskfiles, taskGraph } from "../lib/taskfiles.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -538,6 +538,52 @@ test("PROPERTY: an opt-in that cites a gate is cited correctly", () => {
     Object.entries(OPT_IN_CHECKS),
     ([n]) => `${n} must declare gatedBy explicitly — a workflow path, or null for "gated nowhere, deliberately"`,
     ([, e]) => e.gatedBy === null || typeof e.gatedBy === "string",
+  );
+});
+
+// ── a task is skipped only for what it makes, or by the tree stamp ────────
+//
+// Task reports a task up to date, and does not run it, when the files its
+// `sources:` name are unchanged, or when each of its `status:` commands
+// passes. A list of sources fits a build: it names what the build's outputs
+// are made from, and the outputs are there to see. It did not fit a check,
+// which reads what it reads. Traced, most of the checks `task lint` ran read
+// files their lists left out, so a change to one of those files passed the
+// gate without running the check; and a list ignores a task's arguments, so
+// `task inputs:pull -- <name>` did nothing after any earlier pull
+// (cloister-ca2582). A task that makes no file runs every time, or is skipped
+// by the tree stamp (dev/tree-stamp.mjs), which reads the whole tree.
+const stampCommand = (verb) => `node dev/tree-stamp.mjs ${verb} {{.TASK}}`;
+const skips = (task) => task.sources.length > 0 || task.status.length > 0;
+const takesArguments = (task) => [...task.cmds, ...task.status].some((c) => c.includes("CLI_ARGS"));
+
+test("PROPERTY: a task that makes no file is skipped only by the tree stamp", () => {
+  const graph = [...taskGraph(ROOT)];
+  const stamped = graph.filter(([, t]) => t.status.includes(stampCommand("check")));
+  assert.ok(stamped.length > 0, "no task is skipped by the tree stamp, so this property reads nothing");
+  forAll(
+    graph.filter(([, t]) => skips(t) && t.generates.length === 0),
+    ([name, t]) =>
+      t.sources.length > 0
+        ? `${name} lists sources but names no file it makes: it runs every time, or its status is the tree stamp`
+        : `${name} is skipped by a status that is not the tree stamp, and names no file it makes`,
+    ([, t]) => t.sources.length === 0 && t.status.length === 1 && t.status[0] === stampCommand("check"),
+  );
+  forAll(
+    stamped,
+    ([name]) => `${name} is skipped by the tree stamp, so its first command begins a run and its last records it`,
+    ([, t]) => t.cmds[0] === stampCommand("begin") && t.cmds.at(-1) === stampCommand("commit"),
+  );
+});
+
+test("PROPERTY: a task that takes arguments runs every time it is asked", () => {
+  const graph = [...taskGraph(ROOT)];
+  const withArguments = graph.filter(([, t]) => takesArguments(t));
+  assert.ok(withArguments.length > 0, "no task takes arguments, so this property reads nothing");
+  forAll(
+    withArguments,
+    ([name]) => `${name} takes arguments, which nothing that skips it reads: \`task ${name} -- <other>\` would do nothing`,
+    ([, t]) => !skips(t),
   );
 });
 

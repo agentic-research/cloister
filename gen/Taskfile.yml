@@ -80,9 +80,6 @@ tasks:
       - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-zod
       - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-go
       - node gen/fetch-schema-bridge.mjs capnpc-schema-bridge-jsonschema
-    sources:
-      - schema-bridge.lock.json
-      - gen/fetch-schema-bridge.mjs
 
   llo:wasm:
     desc: "Fetch LLO's wasm32 modules the Worker imports (leyline_sign.wasm) as DIGEST-PINNED release assets into rs/target/llo-wasm/ (cloister-dbe9c3). Replaces building LLO's crates for wasm32 in cloister: the digest lives in schema-bridge.lock.json beside the generator pins, at the SAME release version, so lint:upstream-pins and llo:bump cover it. Verified on every run; a warm cache needs no network."
@@ -126,10 +123,6 @@ tasks:
     desc: "End-to-end semantic check — ClusterSchema (from cluster.zod.ts) must accept the real cluster const (from cluster.ts). Surfaced the union-shape bug during the initial schema-bridge wiring; lives here to lock that property in."
     cmds:
       - "{{.NODE_TSX}} gen/validate-cluster-zod.mjs"
-    sources:
-      - src/generated/cluster.ts
-      - src/generated/cluster.zod.ts
-      - gen/validate-cluster-zod.mjs
 
   cluster:zod:check-drift:
     desc: "Drift check — regenerate cluster.zod.ts into a temp file and diff against the committed copy. Fails if schema-bridge's output diverges from what's checked in. IN `task lint`. Requires the `capnp` CLI."
@@ -157,10 +150,6 @@ tasks:
           exit 1
         fi
         echo "OK — cluster.zod.ts matches the schema-bridge codegen output"
-    sources:
-      - manifest/cluster.capnp
-      - schema-bridge.lock.json
-      - src/generated/cluster.zod.ts
 
   cloister:zod:
     desc: "Regenerate src/generated/cloister.zod.ts via schema-bridge. Run after manifest/cloister.capnp edits; `cloister:zod:check-drift` (in `task lint`) fails if you forget. This file is a DIFF TARGET, not a replacement for src/manifest/types.ts — see cloister-bfd981. types.ts stays hand-written until schema-bridge projects capnp doc comments (ley-line-open-d554a0), because the generated file carries none and deleting the hand copy would trade duplication for lost documentation."
@@ -207,10 +196,6 @@ tasks:
           exit 1
         fi
         echo "OK — cloister.zod.ts matches the schema-bridge codegen output"
-    sources:
-      - manifest/cloister.capnp
-      - schema-bridge.lock.json
-      - src/generated/cloister.zod.ts
 
   cluster:go:
     desc: "Regenerate pkg/cluster/cluster.go via schema-bridge (Go emitter). Run after cluster.capnp schema edits; `cluster:go:check-drift` (in the cloister-schema-go workflow) fails if you forget. Requires `capnp` CLI + `gofmt`."
@@ -260,19 +245,10 @@ tasks:
           exit 1
         fi
         echo "OK — pkg/cluster/cluster.go matches the schema-bridge Go codegen output"
-    sources:
-      - manifest/cluster.capnp
-      - schema-bridge.lock.json
-      - pkg/cluster/cluster.go
 
   cluster:go:verify:
     desc: "End-to-end Go round-trip — the cluster const (dumped from src/generated/cluster.ts) must unmarshal into the generated Go types and round-trip without loss. Parallel to cluster:zod:verify. Requires Go toolchain."
     cmds:
-      - dev/verify-go.sh
-    sources:
-      - src/generated/cluster.ts
-      - pkg/cluster/cluster.go
-      - pkg/cluster/cluster_roundtrip_test.go
       - dev/verify-go.sh
 
   # identity:* — second schema for schema-bridge generalization proof
@@ -322,10 +298,6 @@ tasks:
           exit 1
         fi
         echo "OK — identity.zod.ts matches the schema-bridge codegen output"
-    sources:
-      - manifest/identity.capnp
-      - schema-bridge.lock.json
-      - src/generated/identity.zod.ts
 
   identity:go:
     desc: "Regenerate pkg/identity/identity.go via schema-bridge (Go emitter). NOT a verify gate yet."
@@ -369,10 +341,6 @@ tasks:
           exit 1
         fi
         echo "OK — pkg/identity/identity.go matches the schema-bridge Go codegen output"
-    sources:
-      - manifest/identity.capnp
-      - schema-bridge.lock.json
-      - pkg/identity/identity.go
 
   cli:schema:
     desc: "Regenerate src/generated/cli.zod.ts and the published schema/cli.schema.json from manifest/cli.capnp, the declaration of the CLI's JSON outputs (ADR-0077). After an output's shape changes, also run `node gen/cli-schema.mjs --bump <Output>`: it records the new shape in schema/cli-formats.lock.json and decides the bump, minor for an addition, major for anything removed or retyped."
@@ -437,10 +405,6 @@ tasks:
           exit 1
         fi
         echo "OK — cluster.schema.json matches the schema-bridge codegen output"
-    sources:
-      - manifest/cluster.capnp
-      - schema-bridge.lock.json
-      - src/generated/cluster.schema.json
 
   cluster:toml:schema:
     desc: "Regenerate schema/cluster.toml.schema.json, the published JSON Schema for cluster.toml, from src/generated/cluster.schema.json. Run after `task cluster:jsonschema`."
@@ -456,10 +420,6 @@ tasks:
     desc: "Drift gate for schema/cluster.toml.schema.json. IN `task lint`. The schema is what editors and other tools read, and the parser refuses any key it does not define, so a stale copy would refuse a field the capnp schema just gained."
     cmds:
       - node gen/cluster-toml-schema.mjs --check
-    sources:
-      - gen/cluster-toml-schema.mjs
-      - src/generated/cluster.schema.json
-      - schema/cluster.toml.schema.json
 
   artifacts:golden:
     desc: "Regenerate ADR-0067 golden files from the artifact registry. Run this when an emitted artifact changes DELIBERATELY, then commit the diff — that diff is the review. A confinement change also moves the confinementDigest in every minted cert."
@@ -482,29 +442,16 @@ tasks:
     desc: "Drift gate for test/wire/fixtures/canonical.ts: the bytes the wire tests decode are what capnp evaluates wire/cross-check-fixtures.capnp to, against the schema beside it in this checkout. Nothing regenerated them before, so a fixture changed in the capnp file and not regenerated went untested."
     cmds:
       - node gen/wire-fixtures.mjs --check
-    sources:
-      - wire/cloister.capnp
-      - wire/go.capnp
-      - wire/cross-check-fixtures.capnp
-      - gen/wire-fixtures.mjs
-      - test/wire/fixtures/canonical.ts
 
   cli:docs:
     desc: "Regenerate docs/reference/cli.md from cli/surface.mjs — the single CLI surface declaration that also produces `cloister --help`."
     cmds:
       - node gen/cli-docs.mjs
-    sources:
-      - cli/surface.mjs
-      - gen/cli-docs.mjs
 
   cli:docs:check:
     desc: "Drift gate for docs/reference/cli.md. The command list used to be hardcoded in printHelp with no CLI page in docs/ at all, so cloister run shipped documented nowhere. Help and docs are now both projections of one declaration; this asserts the committed page still matches it."
     cmds:
       - node gen/cli-docs.mjs --check
-    sources:
-      - cli/surface.mjs
-      - gen/cli-docs.mjs
-      - docs/reference/cli.md
 
   topology:docs:
     desc: "Regenerate docs/reference/bundle-topology.md from cluster.toml: its bundles, where each runs, and each environment's connections as `cloister cluster graph` prints them (ADR-0087)."

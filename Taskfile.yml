@@ -68,13 +68,6 @@ tasks:
     desc: "ADR-0067 L1 — every registered artifact validates against its VENDORED schema and matches its committed golden. Portable: no sibling checkout needed, which is the point — the strongest confinement check before this was local-only and therefore absent from the machine where drift would go unnoticed."
     cmds:
       - "{{.NODE_TSX}} --test dev/test/artifact-conformance.test.mjs"
-    sources:
-      - dev/artifact-registry.mjs
-      - gen/lib/json-schema-subset.mjs
-      - dev/test/artifact-conformance.test.mjs
-      - cli/lib/harness/launch.mjs
-      - test/fixtures/llo-confinement-v1/*
-      - test/fixtures/golden/*
 
   cluster:test:
     desc: "Tier 1 integration matrix (cloister-1b1124) — builds + smokes all 5 sibling OCI images then boots the root cluster.toml via task cluster:up. Opt-in, not part of `task lint`. ~5-10 min cold; SKIP_BUILDS=1 reuses loaded images. See dev/integration-test.sh."
@@ -111,11 +104,11 @@ tasks:
       - task: verify
 
   pre-push:
-    desc: "Pre-push gate — the strict verify gate, once. Wire into .git/hooks/pre-push via `task install-hooks` (or run `task pre-push` manually) to catch CI failures before the push, not after. Relies on Task's content-hash cache (`method: checksum`): an unchanged tree is a near-instant no-op, only changed tasks re-run. CI runs the same gate cold, so a cached local pass can't mask a real failure."
+    desc: "Pre-push gate — the strict verify gate, once. Wire into .git/hooks/pre-push via `task install-hooks` (or run `task pre-push` manually) to catch CI failures before the push, not after. A check that makes no file runs every time, except the slow ones, which are skipped only when they passed on the tree being pushed (dev/tree-stamp.mjs); a build is skipped when its sources are unchanged. CI runs the same gate with no record of an earlier run, so a local skip can't mask a real failure."
     deps: [verify]
 
   install-hooks:
-    desc: "Symlink dev/git-hooks/* into .git/hooks/. Run once per clone so the pre-push gate fires automatically before every `git push`. The hook runs `task pre-push` and trusts Task's content-hash cache (`method: checksum`) — an unchanged tree is a no-op; a real edit re-runs the affected task. (Content hashing replaced the old `--force` mtime-bypass, which was slow and only needed in the timestamp-cache era.)"
+    desc: "Symlink dev/git-hooks/* into .git/hooks/. Run once per clone so the pre-push gate fires automatically before every `git push`. The hook runs `task pre-push` without `--force`, so what it skips is a slow check that passed on the tree being pushed (dev/tree-stamp.mjs) and a build whose sources are unchanged."
     cmds:
       - |
         set -e

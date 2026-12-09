@@ -31,7 +31,3 @@ tasks:
     deps: [harness:sandbox:build]
     cmds:
       - node --test tools/harness-sandbox/test/cloister-harness-binary.test.mjs
-    sources:
-      - tools/harness-sandbox/src/main.rs
-      - tools/harness-sandbox/Cargo.toml
-      - tools/harness-sandbox/test/cloister-harness-binary.test.mjs
