@@ -39,7 +39,7 @@ services:
       - "127.0.0.1:8787:8787"
     volumes:
       - uds-run-cloister-uds:/run/cloister-uds
-      - cloister-do:/data/do
+      - cloister-do:/data
 
   notme-identity:
     image: notme:0.1.0
@@ -88,8 +88,8 @@ volumes:
       device: tmpfs
       o: "mode=1777"
   cloister-do:
+    # the state cloister-router keeps across runs, at /data
     driver: local
-    # SQLite DO storage — survives container restarts; backup target
 
 networks:
   edge-cloister-router-companion:

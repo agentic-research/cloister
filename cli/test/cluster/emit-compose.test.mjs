@@ -49,7 +49,6 @@ function baseCluster(overrides = {}) {
       },
     ],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: {
@@ -85,19 +84,61 @@ function inputWithTenancy(name, tenancy = {}) {
   };
 }
 
-// ── /data/do mount: named volume vs host bind (CLOISTER_DO_BIND) ──────────
+// ── Declared state at /data: named volume vs host bind (ADR-0078 §4) ──────
 
-test("emitCompose: default → named cloister-do volume mount + top-level declaration", () => {
-  const out = emitCompose(baseCluster());
-  assert.match(out, /- cloister-do:\/data\/do/);
-  assert.match(out, /^ {2}cloister-do:/m); // declared under top-level volumes:
+/** baseCluster, with the router declaring the state it keeps. */
+function statefulCluster(state = "cloister-do") {
+  const cluster = baseCluster();
+  cluster.bundles[0].kind.external.state = state;
+  return cluster;
+}
+
+test("emitCompose: a declared state → its named volume at /data + a top-level declaration", () => {
+  const out = emitCompose(statefulCluster());
+  assert.match(out, /^ {6}- cloister-do:\/data$/m);
+  assert.match(out, /^ {2}cloister-do:$/m); // declared under top-level volumes:
+  assert.match(out, /^ {4}# the state cloister-router keeps across runs, at \/data$/m);
 });
 
-test("emitCompose: doBindPath → host bind-mount, no named cloister-do volume", () => {
-  const out = emitCompose(baseCluster(), new Map(), { doBindPath: "/host/data" });
-  assert.match(out, /- \/host\/data\/cloister-router:\/data\/do/); // owned host path
-  assert.doesNotMatch(out, /- cloister-do:\/data\/do/);           // no named-volume mount
-  assert.doesNotMatch(out, /^ {2}cloister-do:/m);                 // no top-level named volume
+test("emitCompose: the volume is the state's name, not the bundle's", () => {
+  const out = emitCompose(statefulCluster("router-store"));
+  assert.match(out, /^ {6}- router-store:\/data$/m);
+  assert.match(out, /^ {2}router-store:$/m);
+  assert.doesNotMatch(out, /cloister-do/);
+});
+
+test("emitCompose: a bundle that declares no state is given none, whatever its name", () => {
+  // The retired rule gave the bundle named cloister-router a store by its name.
+  const out = emitCompose(baseCluster());
+  assert.doesNotMatch(out, /:\/data$/m);
+  assert.doesNotMatch(out, /cloister-do/);
+});
+
+test("emitCompose: doBindPath → the state's directory under it, no named volume", () => {
+  const out = emitCompose(statefulCluster(), new Map(), { doBindPath: "/host/data", exists: () => false });
+  assert.match(out, /^ {6}- \/host\/data\/cloister-do:\/data$/m); // the state's directory, by its name
+  assert.doesNotMatch(out, /- cloister-do:\/data/);                  // no named-volume mount
+  assert.doesNotMatch(out, /^ {2}cloister-do:/m);                    // no top-level named volume
+});
+
+test("emitCompose: doBindPath with no exists function is refused", () => {
+  assert.throws(
+    () => emitCompose(statefulCluster(), new Map(), { doBindPath: "/host/data" }),
+    /a bind root \(doBindPath\) is looked up, and the caller gave no exists function/,
+  );
+});
+
+test("emitCompose: doBindPath where the retired rule's directory holds the store is refused, naming the mv", () => {
+  // The retired rule kept the router's store in <bind>/cloister-router.
+  const was = new Set(["/host/data/cloister-router"]);
+  assert.throws(
+    () => emitCompose(statefulCluster(), new Map(), { doBindPath: "/host/data", exists: (p) => was.has(p) }),
+    /mv \/host\/data\/cloister-router \/host\/data\/cloister-do\)/,
+  );
+  // Moved, it starts on what it kept.
+  const moved = new Set(["/host/data/cloister-do"]);
+  const out = emitCompose(statefulCluster(), new Map(), { doBindPath: "/host/data", exists: (p) => moved.has(p) });
+  assert.match(out, /^ {6}- \/host\/data\/cloister-do:\/data$/m);
 });
 
 // ── Where inputs run ─────────────────────────────────────────────────────
@@ -157,8 +198,8 @@ test("emitCompose: workerd-bundle kind does NOT emit a compose service (in-proce
   assert.ok(!yaml.includes("  tool-bundle:"), "workerd-bundle should not emit a compose service");
 });
 
-test("emitCompose: emits volumes block + a volume for the socket directory + cloister-do", () => {
-  const yaml = emitCompose(baseCluster());
+test("emitCompose: emits volumes block + a volume for the socket directory + the declared state's", () => {
+  const yaml = emitCompose(statefulCluster());
   assert.ok(yaml.includes("volumes:"));
   assert.ok(yaml.includes("  uds-run-cloister-uds:"));
   assert.ok(yaml.includes("  cloister-do:"));
@@ -227,8 +268,16 @@ test("emitCompose: a socket path with no directory to mount is refused, and says
   }
 });
 
-test("emitCompose: with no socket and a bind-mounted store there is no `volumes:` key at all", () => {
-  const yaml = emitCompose(socketCluster({ only: "" }, []), new Map(), { doBindPath: "/srv/do" });
+test("emitCompose: with no socket and no state there is no `volumes:` key at all", () => {
+  const yaml = emitCompose(socketCluster({ only: "" }, []));
+  assert.doesNotMatch(yaml, /^volumes:/m);
+});
+
+test("emitCompose: with no socket and a bind-mounted state there is no `volumes:` key at all", () => {
+  const cluster = socketCluster({ only: "" }, []);
+  cluster.bundles[0].kind.external.state = "only-store";
+  const yaml = emitCompose(cluster, new Map(), { doBindPath: "/srv/do", exists: () => false });
+  assert.match(yaml, /^ {6}- \/srv\/do\/only-store:\/data$/m);
   assert.doesNotMatch(yaml, /^volumes:/m);
 });
 
@@ -562,38 +611,59 @@ test("emitCompose: per-tenant container gets TENANT_SOCKET env matching the deri
     `tenant-app-alice block should declare TENANT_SOCKET:\n${aliceBlock}`);
 });
 
-test("emitCompose: per-tenant container mounts its own cloister-do-<bundle>-<tenant> volume", () => {
-  // Phase 3 piece 2: each per-tenant container gets a dedicated named
-  // volume mounted at the cluster's storage.doStoragePath, so each
-  // tenant's SQLite/Dolt state is isolated and operationally
-  // offboardable with `docker volume rm cloister-do-<bundle>-<tenant>`.
-  const yaml = emitCompose(perTenantCluster([
+test("emitCompose: a per-tenant instance mounts its tenant's state, <state>-<tenant>, at /data", () => {
+  // A perTenant bundle that declares state keeps one per tenant
+  // (ADR-0078 §4), so each tenant's SQLite/Dolt state is isolated and
+  // offboarded by removing one volume, `<project>_<state>-<tenant>`.
+  const cluster = perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
     { name: "bob",   mode: "path-prefix", matchValue: "/t/bob", binding: "T_APP_BOB" },
-  ]));
+  ]);
+  cluster.bundles[1].kind.external.state = "cloister-do-tenant-app";
+  const yaml = emitCompose(cluster);
   // Each per-tenant block declares its own volume mount.
   const aliceIdx = yaml.indexOf("tenant-app-alice:");
   const bobIdx = yaml.indexOf("tenant-app-bob:");
   const volumesIdx = yaml.indexOf("\nvolumes:");
   const aliceBlock = yaml.slice(aliceIdx, bobIdx);
   const bobBlock = yaml.slice(bobIdx, volumesIdx);
-  assert.ok(aliceBlock.includes("- cloister-do-tenant-app-alice:/data/do"),
-    `alice should mount its own DO volume:\n${aliceBlock}`);
-  assert.ok(bobBlock.includes("- cloister-do-tenant-app-bob:/data/do"),
-    `bob should mount its own DO volume:\n${bobBlock}`);
-  // Top-level volumes: block declares each per-tenant volume exactly once.
+  assert.ok(aliceBlock.includes("- cloister-do-tenant-app-alice:/data\n"),
+    `alice should mount her tenant's state:\n${aliceBlock}`);
+  assert.ok(bobBlock.includes("- cloister-do-tenant-app-bob:/data\n"),
+    `bob should mount his tenant's state:\n${bobBlock}`);
+  // Top-level volumes: block declares each tenant's state exactly once.
   const volumesBlock = yaml.slice(volumesIdx);
-  assert.ok(volumesBlock.includes("cloister-do-tenant-app-alice:"));
-  assert.ok(volumesBlock.includes("cloister-do-tenant-app-bob:"));
+  assert.equal(volumesBlock.split("\n  cloister-do-tenant-app-alice:\n").length, 2);
+  assert.equal(volumesBlock.split("\n  cloister-do-tenant-app-bob:\n").length, 2);
+  assert.doesNotMatch(volumesBlock, /^ {2}cloister-do-tenant-app:$/m, "the bundle's own name keeps nothing: its tenants do");
 });
 
-test("emitCompose: non-perTenant bundle does NOT get a per-tenant DO volume (single emission unchanged)", () => {
-  // The single-emission fallback path (bundle is perTenant=false, OR
-  // the dispatch chain is empty) must NOT emit per-tenant volumes —
-  // those only appear when fanout actually runs.
-  const cluster = baseCluster();
-  const yaml = emitCompose(cluster);
+test("emitCompose: a per-tenant instance of a bundle that declares no state is given none", () => {
+  // The retired rule gave every tenant's instance a store, whether the
+  // bundle kept anything or not.
+  const yaml = emitCompose(perTenantCluster([
+    { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
+  ]));
+  assert.doesNotMatch(yaml, /:\/data$/m, `no instance should be given state:\n${yaml}`);
+  assert.ok(!yaml.includes("cloister-do"), `no state volume should be declared:\n${yaml}`);
+});
+
+test("emitCompose: a bundle that is not perTenant keeps one state, not one per tenant", () => {
+  const yaml = emitCompose(statefulCluster());
   assert.ok(!yaml.includes("cloister-do-"), `single-emission should not declare per-tenant volumes:\n${yaml}`);
+});
+
+test("emitCompose: one state kept by two services is refused", () => {
+  // A tenant's state, "<state>-<tenant>", can spell another bundle's.
+  const cluster = perTenantCluster([
+    { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP_ALICE" },
+  ]);
+  cluster.bundles[0].kind.external.state = "store-alice";
+  cluster.bundles[1].kind.external.state = "store";
+  assert.throws(
+    () => emitCompose(cluster),
+    /services "cloister-router" and "tenant-app-alice" would both keep state "store-alice"/,
+  );
 });
 
 test("emitCompose: a tenant's socket keeps the bundle's file name, whatever that name is", () => {
@@ -1104,8 +1174,6 @@ const namedClusterToml = (rows = "", gateway = "cloister-router") => `
 [metadata]
 name = "t"
 version = "0.0.1"
-
-[storage]
 
 [[bundles]]
 name = "${gateway}"

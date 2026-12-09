@@ -1710,8 +1710,6 @@ test("sharesNetworkOf on a placement that is not compose is refused when cluster
 name = "t"
 version = "0.0.1"
 
-[storage]
-
 [[bundles]]
 name = "gw"
 kind = "external"

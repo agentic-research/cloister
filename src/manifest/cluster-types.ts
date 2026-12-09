@@ -21,6 +21,7 @@ export interface Cluster {
   bundles:  readonly Bundle[];
   /** Retired (ADR-0075 §9): always empty. Every edge is a `connections` row. */
   wires:    readonly Wire[];
+  /** Retired (ADR-0078 §4): always empty. A bundle that keeps state declares it. */
   storage:  StoragePolicy;
   /**
    * Composable external inputs (ADR-0026 / cloister-cf7a3b). Each
@@ -625,6 +626,16 @@ export interface ExternalBundle {
    * declared, exactly, or refuses by name.
    */
   limits: BundleLimits;
+  /**
+   * The name of the state the bundle keeps across runs, empty for none. Given
+   * at /data in every placement, which is where ley-line-open mounts a
+   * microVM guest's state (confinement/v1 `guestState`). A DNS-1123 label
+   * no other bundle names; a perTenant bundle keeps one per tenant,
+   * "<state>-<tenant>". Compose mounts a named volume of that name; a
+   * microvm or process plan is refused until the pinned ley-line-open can
+   * give a guest its state; other placements are refused. ADR-0078 §4.
+   */
+  state: string;
 }
 
 /**
@@ -683,15 +694,12 @@ export type WireTransport =
   | { leylineNet: null };  // signed capnp + AEAD, cross-cluster (future)
 
 /**
- * Where Durable Object SQLite files live. Mounted into the
- * cloister-router container so DO state survives container restarts.
+ * Retired (ADR-0078 §4). It said where compose mounted the store it gave
+ * the bundle named "cloister-router" by its name. The parser refuses the
+ * table; a bundle that keeps state declares it (`ExternalBundle.state`).
  */
 export interface StoragePolicy {
-  /**
-   * Host path. Defaults to `/data/do` (matches apko image + config.capnp).
-   * Resolves to a Docker named volume / k8s PVC / mac local dir
-   * depending on the emitter.
-   */
+  /** Retired: always empty. */
   doStoragePath: string;
 }
 

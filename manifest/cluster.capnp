@@ -55,7 +55,13 @@ struct Cluster $Traits.doc("A cloister cluster: its bundles, how they connect, a
   # `[[wires]]` row and names the connection to write. The field keeps its
   # ordinal (ADR-0004) and is always empty.
   wires    @2 :List(Wire) $Traits.doc("Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write.");
-  storage  @3 :StoragePolicy $Traits.doc("Where durable state is mounted.");
+  # Retired by ADR-0078 §4: it said where compose mounted Durable Object
+  # storage, for the one bundle named "cloister-router". A bundle that keeps
+  # state declares it (`ExternalBundle.state`), and every placement gives it
+  # at /data. The parser refuses a value and names the line that replaces it.
+  # The field keeps its ordinal (ADR-0004) and is always empty; its default
+  # is declared, so a file leaves the table out.
+  storage  @3 :StoragePolicy = () $Traits.doc("Retired: a value is refused. Declare state on the bundle that keeps it.");
   # Per ADR-0026 / cloister-cf7a3b Phase 1a — composable inputs
   # (tools / skills / agent defs / bundles). Operator names the input
   # by `ref = "..."` + `version = "..."`; cloister resolves at compose
@@ -608,6 +614,24 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # default, an empty table, is declared here so a file or a value that leaves
   # it out is read as declaring none.
   limits @10 :BundleLimits = () $Traits.doc("The most CPU and memory the bundle may use, the same in every placement.");
+
+  # State the bundle keeps across runs, as a need it declares once (ADR-0078
+  # §4). The bundle is given it at /data, which is where ley-line-open mounts
+  # a microVM guest's state (confinement/v1 `guestState`), so it keeps what
+  # must outlive a run beneath /data whatever runs it. Whatever it writes
+  # anywhere else ends with the run.
+  #
+  # The value names the state, not the bundle: renaming the bundle keeps its
+  # state, and a new name starts empty. A perTenant bundle keeps one per
+  # tenant, "<state>-<tenant>". A name is a DNS-1123 label, which a compose
+  # volume, a guest state namespace and a Kubernetes claim all admit, and two
+  # bundles never name one state. Empty means the bundle keeps none.
+  #
+  # Every placement gives it or refuses by name: compose mounts a named volume
+  # there; a microvm or process plan is refused until the pinned ley-line-open
+  # can give a guest its state (ley-line-open#600); kubernetes, knative and
+  # cloudRun are refused when cluster.toml is parsed.
+  state @11 :Text $Traits.doc("The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none.");
 }
 
 # Each value is a Kubernetes quantity, read as one exact number: a CPU limit
@@ -729,25 +753,17 @@ struct Wire $Traits.doc("Retired: a wire is written as a connection (ADR-0075 §
   }
 }
 
-# ── StoragePolicy: durable state mounts ───────────────────────────────────
+# ── StoragePolicy: retired (ADR-0078 §4) ────────────────────────────────────
 #
-# Durable Object SQLite files need a writable volume that survives
-# container restarts. Phase 1 ships one volume mount; future revisions
-# may split into per-DO volumes for finer-grained backup policy.
-#
-# IMPORTANT — drift coupling:
-#   - apko.yaml creates `/data` + `/data/do` (uid 65532) at image build
-#   - config.capnp's `do-storage` service points workerd at `/data/do`
-#   - this field MUST agree with both. Lint pending under cloister-7c12cc.
-#
-# Don't change the path without updating apko.yaml + config.capnp in
-# the same commit.
-struct StoragePolicy $Traits.doc("Where durable state is mounted.") {
-  # Host path where DO storage is mounted. Default `/data/do` matches
-  # the apko image's pre-created directory + workerd's localDisk service.
-  # Operators MAY override per deployment (e.g. k8s PVC mounted elsewhere)
-  # but the override has to match all three places.
-  doStoragePath @0 :Text $Traits.doc("The path where Durable Object storage is mounted. Must match the image and the workerd config. Usually '/data/do'.");
+# It named the path compose mounted Durable Object storage at, for the one
+# bundle named "cloister-router", and that path had to agree with apko.yaml
+# and config.capnp with nothing holding the three together. A bundle that
+# keeps state declares it on its external facet (`state`), and is given it
+# at /data in every placement; where the image keeps its files beneath /data
+# is the image's own business, and `lint:bundle-isolation` Inv 20 holds the
+# gateway's workerd config to it. The struct stays for the field's ordinal.
+struct StoragePolicy $Traits.doc("Retired: a value is refused. Declare state on the bundle that keeps it.") {
+  doStoragePath @0 :Text $Traits.doc("Retired: a value is refused. Declare state on the bundle that keeps it.");
 }
 
 # ── InputSpec: composable tool / skill / agent-def inputs ────────────────

@@ -6,9 +6,6 @@
 name = "dolt-grpc-demo"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "dolt"
 kind = "external"

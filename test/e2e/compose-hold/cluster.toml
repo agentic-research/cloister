@@ -57,8 +57,6 @@
 name = "compose-hold"
 version = "0.0.1"
 
-[storage]
-
 [[bundles]]
 name = "listener"
 kind = "external"

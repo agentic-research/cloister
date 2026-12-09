@@ -33,8 +33,6 @@ const HAND = `
 name = "shop"
 version = "0.1.0"
 
-[storage]
-
 [[bundles]]
 name = "orders"
 kind = "external"

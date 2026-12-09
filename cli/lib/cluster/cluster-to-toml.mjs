@@ -49,7 +49,7 @@ const DEFAULT_CLUSTER_TS = resolve(REPO_ROOT, "src/generated/cluster.ts");
  * Convert a validated Cluster JS object into canonical TOML.
  *
  * Canonicalization rules (per ADR-0025 §Canonicalization):
- *   - top-level keys: metadata, bundles, inputs, …, storage (declaration order)
+ *   - top-level keys: metadata, bundles, inputs, … (declaration order)
  *   - inside a single table: alphabetical by key
  *   - arrays-of-tables ([[bundles]], [[connections]]): preserve declaration order
  *   - discriminated unions: kind = "<variant>" + [parent.<variant>] subtable;
@@ -73,14 +73,14 @@ export function clusterToToml(cluster) {
 
 /**
  * Build the canonical-form JS object. Top-level keys land in
- * declaration order (metadata → bundles → … → storage). Every
+ * declaration order (metadata → bundles → …). Every
  * table-shaped value has its keys sorted alphabetically before
  * stringification.
  */
 function canonicalizeCluster(c) {
   const out = {};
   // Declaration order at the top level — operators expect cluster
-  // identity first, composition second, durable-state last.
+  // identity first, composition second.
   if (c.metadata) out.metadata = sortKeys(c.metadata);
   out.bundles = (c.bundles ?? []).map(canonicalizeBundle);
   // A wire is a connection (ADR-0075 §9), and the parser refuses a
@@ -93,9 +93,9 @@ function canonicalizeCluster(c) {
         `write each as a [[connections]] row and an env row on its source bound to it (ADR-0075 §9)`,
     );
   }
-  // ADR-0026 / cloister-cf7a3b Phase 1a — inputs land BEFORE storage in
+  // ADR-0026 / cloister-cf7a3b Phase 1a — inputs land after composition in
   // the declaration order: identity → composition (bundles) →
-  // external inputs (tools / skills / agent defs) → durable state.
+  // external inputs (tools / skills / agent defs).
   // Emitted as a TOML table keyed by `name` (`[inputs.<name>]` blocks)
   // which is the operator-friendly form. Omitted entirely if empty so
   // pre-Phase-1 cluster.toml files don't gain a stray `[inputs]` line.
@@ -133,7 +133,16 @@ function canonicalizeCluster(c) {
   // and writes only what it sets: an empty `env` is every environment.
   const inspectTable = canonicalizeInspect(c.inspect);
   if (inspectTable !== null) out.inspect = inspectTable;
-  if (c.storage) out.storage = sortKeys(c.storage);
+  // `[storage]` is retired (ADR-0078 §4): a bundle that keeps state declares
+  // it. The parser refuses the table, so it is never written, and a cluster
+  // that carries a path in it is refused here, rather than written to a file
+  // without it, which would drop the store it named.
+  if ((c.storage?.doStoragePath ?? "") !== "") {
+    throw new Error(
+      `clusterToToml: the cluster carries storage.doStoragePath, which is retired: declare ` +
+        `state on the bundle that keeps it (ADR-0078 §4)`,
+    );
+  }
   return out;
 }
 

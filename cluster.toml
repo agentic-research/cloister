@@ -18,6 +18,7 @@ executionModeRationale = "workerd keeps Workers in V8 isolates and starts no mic
 httpPort = 8787
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/router.sock"
+state = "cloister-do"
 
 [[bundles.external.env]]
 connection = "mache-bundle"
@@ -352,6 +353,3 @@ name = "rosary-socket"
 bundle = "rosary"
 env = "compose"
 port = "mcp"
-
-[storage]
-doStoragePath = "/data/do"

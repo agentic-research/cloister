@@ -223,9 +223,6 @@ version = "0.1.0"
 
 [[connections]]   # who reaches whom: one row per edge (ADR-0075)
 # ...
-
-[storage]
-doStoragePath = "/data/do"
 ```
 
 ### Bundle kinds and tiers
@@ -324,24 +321,50 @@ end-to-end; track as a follow-up bead.)
 
 ## Persistence
 
-The `cloister-do` volume mounts at `/data/do` inside the
-cloister-router container. It holds:
+The gateway declares the state it keeps across runs, `state = "cloister-do"`
+in `cloister-router`'s `[bundles.external]` table, and compose mounts a
+volume of that name at `/data` in its container
+([ADR-0078 §4](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+Compose names the volume for its project: `art-default_cloister-do` for this
+repository's cluster. It holds:
 
 - BeadStore SQLite (per-repo bead state)
 - TrustStore SQLite (singleton, lease counters + attestations + pending)
 - BlobStore SQLite (singleton, content-addressed blobs)
 
-### Why `/data/do` specifically
+A bundle that declares no state is given none. A `perTenant` bundle that
+declares one keeps one per tenant, `<state>-<tenant>`, so offboarding a
+tenant removes one volume.
 
-The path `/data/do` is hard-coded today across THREE files:
+### Why `/data`
 
-- [`apko.yaml`](../../apko.yaml) — creates the dir at image build (uid 65532)
-- [`config.capnp`](../../config.capnp) — workerd `do-storage` service points here
-- [`cluster.toml`](../../cluster.toml) — `[storage] doStoragePath = "/data/do"`
+`/data` is where every placement gives a bundle its declared state: compose
+mounts the volume there, and ley-line-open mounts a microVM guest's state
+there. Three files say the gateway keeps its store at `/data`, and each is
+held to it:
 
-Drift between these three is silently broken, so `task lint:paths`
-(`cloister-7c12cc`, part of `task lint`) fails when they disagree.
-**Change `/data/do` in all three in the same commit.**
+- [`cluster.toml`](../../cluster.toml): the gateway declares `state`. Lint
+  Inv 20 refuses a workerd config that writes to disk for a bundle that
+  declares none.
+- [`config.capnp`](../../config.capnp): workerd's `do-storage` disk is
+  `/data`. Inv 20 refuses a writable disk anywhere else, and
+  `lint/test/image-state.test.mjs` holds the Durable Object store to
+  `/data` itself.
+- [`apko.yaml`](../../apko.yaml): the image's `/data` is a directory its user
+  owns, so a fresh volume is writable. `/data/do` is an empty file.
+
+Until ADR-0078 §4 the same volume was mounted at `/data/do`. It keeps its
+store: run `cloister cluster generate` and the regenerated compose file
+mounts it at `/data`, where the image now reads it. A compose file written
+before then mounts it at `/data/do`, and a runtime refuses to mount a
+directory onto the file the image puts there, so that run fails to start
+rather than start the gateway on an empty store and a new signing key
+(ADR-0018).
+
+With `CLOISTER_DO_BIND` set to a host directory, each state is that
+directory's subdirectory of the state's name. The gateway's store used to be
+`<dir>/cloister-router`; when that exists and `<dir>/cloister-do` does not,
+compose refuses to start the gateway and names the `mv` that keeps it.
 
 A more dangerous class of drift — timing/security constants — is
 tracked under `cloister-7ea4c4`: cert TTL ↔ bundle refresh ↔ seen_nonces
@@ -392,12 +415,12 @@ the volume is the persistence boundary.
 
 ### Backup strategy
 
-`nerdctl volume inspect cloister-do` (or `podman volume inspect`) shows
-the host path. The SQLite files are workerd-managed; they're safe to
+`nerdctl volume inspect art-default_cloister-do` (or `podman volume
+inspect`) shows the host path. The SQLite files are workerd-managed; they're safe to
 copy when no writes are in flight. For online backup:
 
 1. `task cluster:down` (graceful drain) → SIGTERM → workerd flushes
-2. `cp -a $(nerdctl volume inspect -f '{{.Mountpoint}}' cloister-do) /backup/`
+2. `cp -a $(nerdctl volume inspect -f '{{.Mountpoint}}' art-default_cloister-do) /backup/`
 3. `task cluster:up` to resume
 
 Online (no-downtime) checkpoint isn't supported today — workerd doesn't

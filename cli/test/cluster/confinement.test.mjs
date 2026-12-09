@@ -20,9 +20,6 @@ const toml = ({ mode = "microvm", placement = "", confinement = "" } = {}) => `
 name = "confinement-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "tool"
 kind = "external"

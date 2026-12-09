@@ -40,10 +40,34 @@ import {
 } from "../lib/cluster/connections.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
+import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "../..");
+
+/**
+ * Why a launch plan cannot give `bundle` its declared state, or null when it
+ * declares none.
+ *
+ * A microVM keeps nothing across runs but what ley-line-open's `guestState`
+ * gives it (confinement/v1, ley-line-open#600), which the ley-line-open this
+ * cloister pins does not have. A process placed by the host runtime runs on
+ * the host's filesystem, where nothing gives it a state of its own at
+ * STATE_PATH. Starting the bundle without its state would run it on a root
+ * discarded at the end of the run, so the plan is refused instead.
+ */
+function stateRefusalForPlan(bundle, mode) {
+  const state = stateName(bundle);
+  if (state === "") return null;
+  const who = `bundle ${JSON.stringify(bundle.name)} declares state = ${JSON.stringify(state)}`;
+  return mode === "microvm"
+    ? `${who}, which a microVM keeps across runs only through ley-line-open's guestState ` +
+        `(ley-line-open#600), and the ley-line-open this cloister pins has none. Refusing rather than ` +
+        `starting it on a root that is discarded when the run ends (ADR-0078 §4)`
+    : `${who}, and a process the host runtime starts is given no state at ${STATE_PATH}: it runs on the ` +
+        `host's own filesystem. Refusing rather than starting it without its state (ADR-0078 §4)`;
+}
 
 function requiredValue(argv, index, flag) {
   const value = argv[index + 1];
@@ -137,6 +161,10 @@ export function buildLaunchPlan(cluster, lock, options) {
       `bundle ${JSON.stringify(options.bundle)} requires executionMode = "microvm" or "process"`,
     );
   }
+  // A declared state is given by every placement or refused by name
+  // (ADR-0078 §4), and the host runtime cannot give one yet.
+  const stateRefusal = stateRefusalForPlan(bundle, external.executionMode);
+  if (stateRefusal !== null) throw new Error(stateRefusal);
   if (typeof external.entryPoint !== "string" || !isAbsolute(external.entryPoint)) {
     throw new Error(
       `bundle ${JSON.stringify(options.bundle)} requires an absolute external.entryPoint`,

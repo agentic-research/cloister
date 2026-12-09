@@ -67,6 +67,7 @@ export async function generateClusterArtifacts({
     compose: emitCompose(cluster, pins.ociByInput, {
       ...pins,
       doBindPath: env.CLOISTER_DO_BIND || "",
+      exists: existsSync,
       warn,
     }),
   };

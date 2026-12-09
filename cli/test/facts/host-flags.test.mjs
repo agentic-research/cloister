@@ -208,9 +208,6 @@ const LOWERED = `
 name = "host-flags"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "edge"
 kind = "external"

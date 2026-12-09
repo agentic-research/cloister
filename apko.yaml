@@ -38,7 +38,8 @@ accounts:
 
 environment:
   # workerd's local-disk DO storage path; matches config.capnp's `do-storage`
-  # service entry. Mount /data as a volume in production deployments.
+  # service entry. It is the gateway's declared state, which every placement
+  # mounts here (ADR-0078 §4).
   CLOISTER_DATA: /data
 
 paths:
@@ -47,11 +48,17 @@ paths:
     uid: 65532
     gid: 65532
     permissions: 0o755
+  # Not a directory, on purpose. The store is /data itself. Until ADR-0078
+  # §4, compose mounted it at /data/do, and a compose file written then, run
+  # with this image, would mount it there and leave /data to the image: the
+  # gateway would start an empty store, with a new signing key (ADR-0018). A
+  # runtime refuses to mount a directory onto a file, so that run fails to
+  # start instead. lint/test/image-state.test.mjs holds it.
   - path: /data/do
-    type: directory
+    type: empty-file
     uid: 65532
     gid: 65532
-    permissions: 0o755
+    permissions: 0o444
 
 entrypoint:
   command: /usr/bin/workerd

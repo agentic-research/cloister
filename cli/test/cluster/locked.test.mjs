@@ -42,7 +42,7 @@ tier = "cluster"
 [bundles.external]
 image = "${image}"
 `;
-const toml = (...bundles) => `[metadata]\nname = "locked"\nversion = "0.1.0"\n\n[storage]\n${bundles.join("")}`;
+const toml = (...bundles) => `[metadata]\nname = "locked"\nversion = "0.1.0"\n\n${bundles.join("")}`;
 const lock = (rows) => `schema = "cloister/lockfile/v1"\n${rows.map(([ref, digest]) => `\n[[images]]\nref = "${ref}"\ndigest = "${digest}"\n`).join("")}`;
 
 /** Generate the committed compose file as `cluster generate` does, and return its services. */
@@ -136,8 +136,6 @@ test("kubernetes: an image with no digest, or a digest other than the lock's pin
 const LOWER = `[metadata]
 name = "shop"
 version = "0.1.0"
-
-[storage]
 
 [[bundles]]
 name = "orders"

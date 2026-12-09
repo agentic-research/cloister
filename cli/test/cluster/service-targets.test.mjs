@@ -51,7 +51,7 @@ namespace = "${namespace}"
 port = ${port}
 `;
 
-const HEAD = '[metadata]\nname = "service-targets"\nversion = "0.0.1"\n\n[storage]\n';
+const HEAD = '[metadata]\nname = "service-targets"\nversion = "0.0.1"\n\n';
 const toml = ({ app = {}, connection = {}, more = "" } = {}) =>
   HEAD + bundle("app", { env: LEDGER_ROW, ...app }) + more + service(connection);
 

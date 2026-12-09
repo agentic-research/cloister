@@ -65,7 +65,7 @@ function build(variant) {
 
 function declare(appImage) {
   writeFileSync(join(work, "cluster.toml"), [
-    "[metadata]", `name = "${PROJECT}"`, 'version = "0.1.0"', "", "[storage]", "",
+    "[metadata]", `name = "${PROJECT}"`, 'version = "0.1.0"', "",
     "[[bundles]]", 'name = "app"', 'kind = "external"', 'tier = "cluster"', "",
     // Its own command too: the base image's default exits at once, and app runs it once it is pinned.
     "[bundles.external]", `image = "${appImage}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",

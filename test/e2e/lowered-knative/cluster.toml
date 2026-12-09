@@ -18,8 +18,6 @@
 name = "lowered-knative"
 version = "0.0.1"
 
-[storage]
-
 [[bundles]]
 name = "web"
 kind = "external"

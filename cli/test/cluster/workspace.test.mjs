@@ -27,9 +27,6 @@ const toml = ({ workspace = "", mode = "microvm", extra = "" } = {}) => `
 name = "workspace-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "tool"
 kind = "external"

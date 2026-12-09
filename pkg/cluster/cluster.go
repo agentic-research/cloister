@@ -94,9 +94,9 @@ type Wire struct {
 	Transport WireTransportUnion `json:"transport"`
 }
 
-// Where durable state is mounted.
+// Retired: a value is refused. Declare state on the bundle that keeps it.
 type StoragePolicy struct {
-	// The path where Durable Object storage is mounted. Must match the image and the workerd config. Usually '/data/do'.
+	// Retired: a value is refused. Declare state on the bundle that keeps it.
 	DoStoragePath string `json:"doStoragePath"`
 }
 
@@ -291,7 +291,7 @@ type Cluster struct {
 	Bundles []Bundle `json:"bundles"`
 	// Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write.
 	Wires []Wire `json:"wires"`
-	// Where durable state is mounted.
+	// Retired: a value is refused. Declare state on the bundle that keeps it.
 	Storage StoragePolicy `json:"storage"`
 	// External tools, skills and bundles the cluster composes, each pinned by reference and version.
 	Inputs []InputSpec `json:"inputs"`
@@ -341,6 +341,8 @@ type ExternalBundle struct {
 	Workspace string `json:"workspace"`
 	// The most CPU and memory the bundle may use, the same in every placement.
 	Limits BundleLimits `json:"limits"`
+	// The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none.
+	State string `json:"state"`
 }
 
 // What a bundle may touch. Every dimension denies by default.

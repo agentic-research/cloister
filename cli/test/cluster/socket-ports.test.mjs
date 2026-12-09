@@ -58,7 +58,6 @@ function fixture({ store = {}, api = {}, other = {}, connections = connectionRow
 name = "socket-ports"
 version = "0.0.1"
 
-[storage]
 ${bundle("store", { after: portRow({ name: "rpc", socket: SOCK }), ...store })}
 ${bundle("api", { env: envRow({ name: "STORE_SOCK", connection: "store" }), ...api })}
 ${bundle("other", other)}
@@ -193,10 +192,10 @@ test("a connection to a perTenant bundle's socket port reaches the one tenant it
   const yaml = emitCompose(c);
   assert.deepEqual(listOf(yaml, "api", "environment"), [`"T_ALICE=${ALICE}"`, `"T_BOB=${BOB}"`]);
   // Each tenant's directory is mounted into that tenant's container and its
-  // caller, and into no other. (Each tenant's container also has a Durable
-  // Object store of its own, cedcf3.)
-  assert.deepEqual(listOf(yaml, "store-alice", "volumes"), ["uds-run-t-store-alice:/run/t/store/alice", "cloister-do-store-alice:/var/lib/cloister/do"]);
-  assert.deepEqual(listOf(yaml, "store-bob", "volumes"), ["uds-run-t-store-bob:/run/t/store/bob", "cloister-do-store-bob:/var/lib/cloister/do"]);
+  // caller, and into no other. (store declares no state, so no tenant's
+  // container is given one: ADR-0078 §4.)
+  assert.deepEqual(listOf(yaml, "store-alice", "volumes"), ["uds-run-t-store-alice:/run/t/store/alice"]);
+  assert.deepEqual(listOf(yaml, "store-bob", "volumes"), ["uds-run-t-store-bob:/run/t/store/bob"]);
   assert.deepEqual(listOf(yaml, "api", "volumes"), ["uds-run-t-store-alice:/run/t/store/alice", "uds-run-t-store-bob:/run/t/store/bob"]);
   assert.deepEqual(listOf(yaml, "other", "volumes"), []);
   assert.deepEqual(clusterGraph(c, "compose").edges.map((e) => [e.name, e.strength]), [["t-alice", "capability"], ["t-bob", "capability"]]);

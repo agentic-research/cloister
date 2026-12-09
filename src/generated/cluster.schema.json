@@ -57,9 +57,9 @@
     },
     "StoragePolicy": {
       "type": "object",
-      "description": "Where durable state is mounted.",
+      "description": "Retired: a value is refused. Declare state on the bundle that keeps it.",
       "properties": {
-        "doStoragePath": { "type": "string", "description": "The path where Durable Object storage is mounted. Must match the image and the workerd config. Usually '/data/do'." }
+        "doStoragePath": { "type": "string", "description": "Retired: a value is refused. Declare state on the bundle that keeps it." }
       },
       "required": ["doStoragePath"],
       "additionalProperties": false
@@ -163,7 +163,7 @@
         "metadata": { "$ref": "#/$defs/ClusterMetadata", "description": "The cluster's name and version." },
         "bundles": { "type": "array", "items": { "$ref": "#/$defs/Bundle" }, "description": "The processes that make up the cluster." },
         "wires": { "type": "array", "items": { "$ref": "#/$defs/Wire" }, "description": "Retired: write each edge as a connection. The parser refuses a wire, naming the connection to write." },
-        "storage": { "$ref": "#/$defs/StoragePolicy", "description": "Where durable state is mounted." },
+        "storage": { "$ref": "#/$defs/StoragePolicy", "description": "Retired: a value is refused. Declare state on the bundle that keeps it.", "default": { "doStoragePath": "" } },
         "inputs": { "type": "array", "items": { "$ref": "#/$defs/InputSpec" }, "description": "External tools, skills and bundles the cluster composes, each pinned by reference and version." },
         "routes": { "type": "array", "items": { "$ref": "#/$defs/Route" }, "description": "The HTTP routes the gateway serves." },
         "gateway": { "$ref": "#/$defs/Gateway", "description": "The gateway's own identity and policy, and its vault proxy services, harness targets and skills." },
@@ -199,9 +199,10 @@
         "executionModeRationale": { "type": "string", "description": "What this bundle needs that no guest placement gives it yet, and the work that ends that: a bead, an issue or an ADR. Required when executionMode is 'process'." },
         "runs": { "type": "string", "description": "'service' to run until stopped, or 'job' to run to completion. Empty means 'service'." },
         "workspace": { "type": "string", "description": "The operator's workspace, given to the bundle at /work: 'read' or 'write'. Empty means none." },
-        "limits": { "$ref": "#/$defs/BundleLimits", "description": "The most CPU and memory the bundle may use, the same in every placement.", "default": { "cpu": "", "memory": "" } }
+        "limits": { "$ref": "#/$defs/BundleLimits", "description": "The most CPU and memory the bundle may use, the same in every placement.", "default": { "cpu": "", "memory": "" } },
+        "state": { "type": "string", "description": "The name of the state the bundle keeps across runs. Every placement gives it at /data or refuses the bundle. Empty means it keeps none." }
       },
-      "required": ["image", "ipcSocket", "httpPort", "args", "env", "entryPoint", "executionMode", "executionModeRationale", "runs", "workspace", "limits"],
+      "required": ["image", "ipcSocket", "httpPort", "args", "env", "entryPoint", "executionMode", "executionModeRationale", "runs", "workspace", "limits", "state"],
       "additionalProperties": false
     },
     "Confinement": {

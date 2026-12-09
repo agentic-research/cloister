@@ -93,7 +93,7 @@ test("a binding read in src/ but present on only one path is a violation", async
     // capnp needs enough real-looking bindings to clear the non-vacuity floor.
     const filler = Array.from({ length: 16 }, (_, i) => `( name = "FILLER_${i}", text = "" ),`).join("\n");
     writeFileSync(resolve(dir, "config.capnp"), `bindings = [\n${filler}\n]\n`);
-    writeFileSync(resolve(dir, "cluster.toml"), '[metadata]\nname = "t"\nversion = "0.1.0"\n\n[storage]\ndoStoragePath = "/data/do"\n');
+    writeFileSync(resolve(dir, "cluster.toml"), '[metadata]\nname = "t"\nversion = "0.1.0"\n\n');
 
     const violations = await findViolations(dir);
     assert.deepEqual(violations, [{ name: "GHOST_BINDING", missingFrom: "config.capnp (declared or generated)" }]);

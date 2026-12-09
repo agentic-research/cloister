@@ -66,6 +66,10 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/worker-connections.mjs": "core/declaration",
   // The host link: which bundle's workerd a Worker runs in (ADR-0089 §3).
   "cli/lib/cluster/hosts.mjs": "core/declaration",
+  // State a bundle keeps across runs, declared once and given at /data by
+  // every placement or refused by name (ADR-0078 §4).
+  "cli/lib/cluster/state.mjs": "core/declaration",
+  "cli/lib/cluster/compose-state.mjs": "driver/compose",
   "cli/lib/cluster/workspace.mjs": "core/declaration",
   // What a declared CPU or memory limit is, as one exact number every
   // placement applies (ADR-0088).

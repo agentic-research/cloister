@@ -463,8 +463,6 @@ test("a process-mode plan keeps the image digest (unchanged behaviour)", async (
 [metadata]
 name = "p"
 version = "0.0.1"
-[storage]
-doStoragePath = "/data/do"
 [[bundles]]
 name = "batch"
 kind = "external"

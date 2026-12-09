@@ -13,9 +13,10 @@
  *       │
  *       │  smol-toml parse      (TOML → JS object)
  *       ▼
- *   { metadata, bundles, connections, storage, … }   (TOML-flat shape)
+ *   { metadata, bundles, connections, … }   (TOML-flat shape)
  *       │
- *       │  refuse a retired `[[wires]]` row, naming the connection to write
+ *       │  refuse a retired `[[wires]]` row, naming the connection to write,
+ *       │  and a retired `[storage]` table, naming the state to declare
  *       │  un-flatten discriminated unions to the zod-expected shape
  *       ▼
  *   { …, kind: { external: {…} } }
@@ -43,6 +44,7 @@ import { startedAsScript } from "../started-as-script.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
 import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
+import { assertStates, refuseRetiredStorage } from "./state.mjs";
 import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
 import { assertWorkerHosts } from "./worker-connections.mjs";
@@ -71,6 +73,7 @@ const DEFAULT_OUTPUT = resolve(REPO_ROOT, "src/generated/cluster.ts");
  *   - zod schema violations (wrong shape, missing fields)
  *   - semantic violations (a connection names a port no bundle declares)
  *   - a `[[wires]]` row, retired by ADR-0075 §9
+ *   - a `[storage]` table, retired by ADR-0078 §4
  *
  * @param {string} tomlString
  * @returns {Promise<object>} validated Cluster
@@ -84,6 +87,7 @@ export async function parseTomlToCluster(tomlString) {
     throw new Error(`TOML parse error: ${e.message}`);
   }
   refuseWires(raw);
+  refuseRetiredStorage(raw);
 
   // 2. Un-flatten discriminated unions: TOML uses `kind = "<tag>"` +
   //    `[parent.<tag>]` sibling; zod expects `kind: { <tag>: payload }`.
@@ -221,6 +225,9 @@ export async function parseTomlToCluster(tomlString) {
   //        it, or the file is refused (ADR-0078): no placement starts a
   //        bundle without a need it declared.
   assertWorkspaces(validated.bundles);
+  //    4c-1d-i. Declared state is one every placement of the bundle gives it
+  //        at /data, under a name no other bundle keeps (ADR-0078 §4).
+  assertStates(validated.bundles);
   //    4c-1e. A declared CPU or memory limit is one exact number, which every
   //        placement applies as declared (ADR-0088 §2): nothing a placement
   //        would round, cap or read in other units.

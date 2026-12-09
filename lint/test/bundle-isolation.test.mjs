@@ -183,6 +183,8 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       executionModeRationale = "test exemption rationale (cloister-000000)",
       host,
       ports = [],
+      // ADR-0078 §4: the state the bundle keeps across runs, or "" for none.
+      state = "",
     }) => ({
       name,
       description: `${name} test bundle`,
@@ -215,6 +217,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
             httpPort: 0,
             args: [],
             env: envRows(connections, name),
+            state,
           },
         }
         : { workerd: { entryPoint: "", host, env: envRows(connections, name) } },
@@ -227,7 +230,6 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       minStrength: "",
       targets: [{ env: "compose", bundle: to, port: "rpc" }],
     })),
-    storage: { doStoragePath: "/data/do" },
     // ADR-0030 §A5 inputs with optional tenancy. Pass {host: "..."} to name
     // the bundle an input runs in (ADR-0089 §5); without it the input runs in
     // the bundle of its name, or outside the cluster. workerdId and
@@ -3667,6 +3669,69 @@ test("Inv 19 — with no bundle naming a Worker of config.capnp, there is no hos
   });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /0 edges inside a host, and no socket held to one, for Inv 19: no bundle names a Worker of config\.capnp/);
+});
+
+// ── Inv 20 (ADR-0078 §4): what the workerd writes is kept in its host's state ──
+
+/** A disk service of config.capnp's, as it declares the gateway's Durable Object store. */
+const doStorage = (path, writable = true) => ({ capnp: `    ( name = "do-storage", disk = ( path = "${path}", writable = ${writable} ) ),` });
+const GATEWAY_WORKER = { name: "cloister", bindings: [] };
+const STATEFUL_GATEWAY = { ...GATEWAY, state: "cloister-do" };
+
+test("Inv 20 — a writable disk lies at or beneath /data, where its host is given its state", () => {
+  for (const path of ["/data", "/data/do"]) {
+    const held = lintScenario({ cluster: { bundles: [STATEFUL_GATEWAY] }, config: { workers: [GATEWAY_WORKER], services: [doStorage(path)] } });
+    assert.equal(held.status, 0, `${path}:\n${held.stderr}`);
+    assert.match(held.stdout, /1 writable disk\(s\) in "cloister-router"'s workerd, each at or beneath \/data, where "cloister-router" is given the state it declares, "cloister-do", for Inv 20/);
+  }
+  // Anywhere else, what workerd writes ends with the run.
+  for (const path of ["/var/lib/cloister/do", "/database", "/data/../etc"]) {
+    const r = lintScenario({ cluster: { bundles: [STATEFUL_GATEWAY] }, config: { workers: [GATEWAY_WORKER], services: [doStorage(path)] } });
+    assert.equal(r.status, 1, `${path}:\n${r.stdout}`);
+    assert.ok(
+      r.stderr.includes(`config.capnp's service "do-storage" writes to "${path}", which is not at or beneath /data (Inv 20, ADR-0078 §4)`),
+      `${path}:\n${r.stderr}`,
+    );
+    assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", r.stderr);
+  }
+  // A disk the workerd only reads keeps nothing, and is not held.
+  const read = lintScenario({ cluster: { bundles: [STATEFUL_GATEWAY] }, config: { workers: [GATEWAY_WORKER], services: [doStorage("/etc/cloister", false)] } });
+  assert.equal(read.status, 0, read.stderr);
+  assert.match(read.stdout, /0 writable disk\(s\) in "cloister-router"'s workerd, each at or beneath \/data, for Inv 20/);
+});
+
+test("Inv 20 — the bundle whose workerd writes to disk declares state", () => {
+  const r = lintScenario({ cluster: { bundles: [GATEWAY] }, config: { workers: [GATEWAY_WORKER], services: [doStorage("/data")] } });
+  assert.equal(r.status, 1, r.stdout);
+  assert.match(r.stderr, /config\.capnp is "cloister-router"'s workerd and writes to "do-storage" \("\/data"\), and bundle "cloister-router" declares no state \(Inv 20, ADR-0078 §4\)/);
+  assert.match(r.stderr, /Declare state = "<name>" in "cloister-router"'s \[bundles\.external\] table/);
+  assert.equal(r.stderr.match(VIOLATIONS)?.[1], "1", r.stderr);
+  // A workerd that writes nothing to disk needs none.
+  const none = lintScenario({ cluster: { bundles: [GATEWAY] }, config: { workers: [GATEWAY_WORKER] } });
+  assert.equal(none.status, 0, none.stderr);
+});
+
+test("Inv 20 — a config no bundle hosts has its paths held, and no state", () => {
+  const r = lintScenario({
+    cluster: { bundles: [{ name: "mache", tier: "cluster" }] },
+    config: { workers: [], services: [doStorage("/data")] },
+  });
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /1 writable disk\(s\) in config\.capnp, each at or beneath \/data, for Inv 20; no bundle hosts the config/);
+  const outside = lintScenario({
+    cluster: { bundles: [{ name: "mache", tier: "cluster" }] },
+    config: { workers: [], services: [doStorage("/srv/do")] },
+  });
+  assert.equal(outside.status, 1, outside.stdout);
+  assert.match(outside.stderr, /writes to "\/srv\/do", which is not at or beneath \/data/);
+});
+
+test("Inv 20 holds on the SHIPPED tree, and held the gateway's Durable Object store", () => {
+  // Non-vacuity: a rail that lost the config's disks would hold nothing and pass.
+  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  assert.equal(r.status, 0, `the shipped tree must satisfy Inv 20:\n${r.stdout}${r.stderr}`);
+  const m = r.stdout.match(/(\d+) writable disk\(s\) in "cloister-router"'s workerd, each at or beneath \/data, where "cloister-router" is given the state it declares, "cloister-do", for Inv 20/);
+  assert.ok(m && Number(m[1]) > 0, `Inv 20 held no disk on the shipped tree:\n${r.stdout}`);
 });
 
 test("Inv 19 holds on the SHIPPED tree, and read the gateway's socket against its port", () => {

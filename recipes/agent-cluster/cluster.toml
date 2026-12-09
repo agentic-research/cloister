@@ -16,6 +16,7 @@ args = [ "serve", "--experimental", "/usr/share/cloister/dist/config.capnp" ]
 httpPort = 8787
 image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/router.sock"
+state = "cloister-do"
 
 [[bundles.external.env]]
 name = "MACHE_MCP"
@@ -229,6 +230,3 @@ version = "0.1.0"
 maxCertLifetimeSeconds = 300
 minAlgorithm = "ed25519"
 requireInterlock = true
-
-[storage]
-doStoragePath = "/data/do"

@@ -50,9 +50,6 @@ const BASE = `
 name = "schema-fixture"
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
-
 [[bundles]]
 name = "mache"
 kind = "external"
@@ -95,7 +92,6 @@ const shapeMistakes = [
   ["a tier that is no tier", (t) => t.replace('tier = "cluster"', 'tier = "edge"')],
   ["no metadata name", (t) => t.replace('name = "schema-fixture"\n', "")],
   ["no metadata at all", (t) => t.replace('[metadata]\nname = "schema-fixture"\nversion = "0.0.1"\n', "")],
-  ["no storage table", (t) => t.replace('[storage]\ndoStoragePath = "/data/do"\n', "")],
   ["an unknown key in an [inputs.<name>] table", (t) => `${t}\n[inputs.rosary]\nref = "ghcr.io/x/rosary"\nurlBindingg = "TYPO"\n`],
   // The rest sit in tables the parser rebuilds field by field. Before the
   // schema was the guard, each of these parsed clean and the key was dropped.
@@ -157,7 +153,7 @@ test("the TOML-only shapes are written the way an operator writes them", () => {
   assert.deepEqual(asList.items, { $ref: "#/$defs/InputSpec" });
   assert.ok(Object.hasOwn(def("InputSpec").properties, "name"));
   // Nothing is required but what a hand-written file must state.
-  assert.deepEqual(schema.required, ["metadata", "storage"]);
+  assert.deepEqual(schema.required, ["metadata"]);
   assert.deepEqual(def("ClusterMetadata").required, ["name", "version"]);
   for (const [name, d] of Object.entries(schema.$defs)) {
     if (name !== "ClusterMetadata" && !d.oneOf) assert.equal(d.required, undefined, `${name} requires nothing`);
@@ -176,6 +172,20 @@ test("a retired field is not offered, and the parser refuses it, naming what to 
   const withWire = `${BASE}\n[[wires]]\nfrom = "mache"\nto = "mache"\nbinding = "SELF"\ntransport = "uds"\n`;
   assert.deepEqual(errorsFor(withWire), ['$: unexpected property "wires"']);
   await assert.rejects(parseTomlToCluster(withWire), /\[\[wires\]\], which are retired[\s\S]*ADR-0075 §9[\s\S]*\[\[connections\]\]/);
+});
+
+test("[storage] is retired: not offered, and the parser refuses it, naming the state to declare", async () => {
+  // capnp keeps the field for its ordinal (ADR-0004); a cluster.toml declares
+  // state on the bundle that keeps it instead (ADR-0078 §4).
+  const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
+  assert.ok(Object.hasOwn(source.$defs.Cluster.properties, "storage"));
+  assert.equal(Object.hasOwn(schema.properties, "storage"), false);
+  assert.equal(Object.hasOwn(schema.$defs, "StoragePolicy"), false, "nothing a cluster.toml can write reaches it");
+  const withStorage = `${BASE}\n[storage]\ndoStoragePath = "/data/do"\n`;
+  assert.deepEqual(errorsFor(withStorage), ['$: unexpected property "storage"']);
+  await assert.rejects(parseTomlToCluster(withStorage), /\[storage\] is retired \(ADR-0078 §4\)/);
+  // What replaces it is offered, where the bundle's image is.
+  assert.equal(def("ExternalBundle").properties.state.type, "string");
 });
 
 test("a route's variants and a vault service's injection are unions too", () => {

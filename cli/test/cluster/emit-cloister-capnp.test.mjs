@@ -17,7 +17,6 @@ function minimalCluster() {
     metadata: { name: "test", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [
       { path: "/health", kind: { health: null } },
@@ -31,7 +30,6 @@ function clusterWithMcp() {
     metadata: { name: "test-mcp", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [
       { path: "/health", kind: { health: null } },
@@ -282,7 +280,6 @@ function clusterWithGateway(gateway) {
     metadata: { name: "with-gateway", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [{ path: "/health", kind: { health: null } }],
     gateway,

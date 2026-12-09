@@ -127,8 +127,10 @@ connection's service is named for the Worker and its binding:
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)).
 
 **Where DO SQLite lands:** Path B writes to `/data/do` by default
-(matches the apko image's mount point per `apko.yaml:50`). On Linux
-hosts, create the directory once: `sudo mkdir -p /data/do && sudo
+(`task build:local` names it in `CLOISTER_DO_PATH`; the OCI image keeps
+its store at `/data`, the gateway's declared state, per
+[ADR-0078 §4](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
+On Linux hosts, create the directory once: `sudo mkdir -p /data/do && sudo
 chown "$USER" /data/do`.
 
 **macOS — or any host where `/data` isn't writable:** export
@@ -143,9 +145,8 @@ task serve:local
 
 The `emit-workerd-config` step prints the resolved path on every
 build (`do-storage path = ... (via CLOISTER_DO_PATH)`) so you always
-know where workerd is writing. Default behavior is unchanged for the
-OCI image and Linux hosts that have `/data/do` set up. Per
-[ADR-0023](docs/adr/0023-host-path-resolution.md).
+know where workerd is writing. Without it, a host run writes to
+`/data/do`. Per [ADR-0023](docs/adr/0023-host-path-resolution.md).
 
 Path A (`task dev`, wrangler) uses `.wrangler/state/` instead — no
 setup, no env-var needed. Pick Path A for fastest local iteration;
@@ -154,8 +155,8 @@ workerd-direct path closer to the OCI image's runtime shape.
 
 **OCI image path (third option for macOS, mirrors production):**
 `task image:run` composes the full build → load → retag → docker run
-pipeline so `/data/do` lives inside the container's writable
-filesystem. One command:
+pipeline, with the gateway's state, the named volume `cloister-do`,
+mounted at `/data`. One command:
 
 ```sh
 task image:run                   # build + load + run, foreground
@@ -169,7 +170,7 @@ image path; for most dev iteration, `CLOISTER_DO_PATH` + Path B is
 faster.
 
 > **⚠️ DO SQLite is unencrypted at rest.** Whichever path you pick
-> (`/data/do`, `.wrangler/state/`, `$CLOISTER_DO_PATH`, or
+> (`/data/do`, the image's `/data`, `.wrangler/state/`, `$CLOISTER_DO_PATH`, or
 > `$HOME/.cache/cloister-dev/do/` for `cluster:dev`), the DO SQLite
 > databases — beads, trust state, blob digests, vault ciphertext
 > metadata — live on disk in plaintext SQLite files. The vault
@@ -195,7 +196,7 @@ task cluster:dev                          # spawn it
 
 All three paths bind cloister-router on `:8787`. Storage paths differ
 slightly (`wrangler` uses `.wrangler/state/...`, `workerd` uses
-`/data/do` per `config.capnp`, `cluster:dev` uses
+`/data/do` or `$CLOISTER_DO_PATH`, `cluster:dev` uses
 `$HOME/.cache/cloister-dev/do/`); the DO API is identical.
 
 ### Optional path D — a workload in a microVM (macOS arm64)
@@ -696,9 +697,10 @@ Default flip is tracked under `cloister-f34f7b`. See
 full migration shape.
 
 **Other prod knobs:**
-- mount `/data` as a persistent volume for the DO SQLite files (the
-  apko image expects `/data/do` writable; the local self-host workflow
-  in Path B above mkdirs this)
+- mount a persistent volume at `/data`, the gateway's declared state,
+  where the apko image keeps the DO SQLite files (ADR-0078 §4). A volume
+  mounted at `/data/do`, as before ADR-0078 §4, fails to start: the
+  image makes that path a file
 - run the `leyline-sign-helper` (`task helper:start` or the systemd /
   launchd unit at LLO's `rs/ll-open/sign/supervisor/`) with
   `LEYLINE_SIGN_CALLER_TOKENS` populated + `--require-auth` (templates

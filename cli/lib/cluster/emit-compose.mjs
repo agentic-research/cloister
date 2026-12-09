@@ -44,6 +44,8 @@ import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostFlags } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
+import { STATE_PATH } from "./state.mjs";
+import { composeStateMount } from "./compose-state.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 
@@ -112,7 +114,8 @@ function assertConnectionsLowered(netPlan, udsPlan, view, services) {
 /**
  * Emit the cluster.compose.yaml body as a string. Pure function — no
  * I/O, no process.exit. Throws when an input's host cannot be read
- * (`inputHosts`).
+ * (`inputHosts`). A bind root (`opts.doBindPath`) is looked up through
+ * `opts.exists`, which the caller that reads it gives.
  *
  * Exported for tests.
  */
@@ -127,11 +130,18 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   // ADR-0083: the lock's pins for operator images, and every image this file
   // cannot pin, which its header names.
   const pins = { images: opts.images ?? new Map(), unpinned: new Map() };
-  // CLOISTER_DO_BIND: when set to a host path, /data/do is mounted from host
-  // bind-mounts rooted there (one subdir per store) instead of named docker
-  // volumes — making the cluster's data an owned, backup-able, dev:securevol-
-  // encryptable file tree on the host. Unset → named volumes (default).
+  // CLOISTER_DO_BIND: when set to a host directory, each declared state is
+  // kept in a directory of its name there, bind-mounted at /data,
+  // instead of a named volume: the cluster's state is then an owned,
+  // backup-able file tree on the host, which dev:securevol can encrypt
+  // (ADR-0039). Unset → named volumes (default). The directory is looked up,
+  // so a store the retired rule kept under a bundle's name is moved rather
+  // than left beside an empty one (ADR-0078 §4).
   const doBindPath = opts.doBindPath || "";
+  if (doBindPath !== "" && typeof opts.exists !== "function") {
+    throw new Error("emit-compose: a bind root (doBindPath) is looked up, and the caller gave no exists function");
+  }
+  const exists = opts.exists;
   // Where each input runs is a statement about the whole cluster: an input
   // may run in a bundle that compose does not run (ADR-0089 §5).
   const { byHost: colocation, problems } = inputHosts(declared.inputs ?? [], declared.bundles ?? []);
@@ -172,11 +182,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
   lines.push(``);
   lines.push(`services:`);
 
-  // Per-tenant DO volume names collected during bundle emission
-  // (cedcf3 Phase 3 piece 2). The `volumes:` section at the end of
-  // the YAML must declare each one. Set keeps emission deterministic
-  // (insertion order) without duplicates.
-  const perTenantDoVolumes = new Set();
+  // The state each service keeps, by name, in emission order (ADR-0078 §4):
+  // the `volumes:` section at the end of the file declares each one, and no
+  // name is kept by two services.
+  const stateVolumes = new Map();
 
   for (const b of cluster.bundles) {
     if (!("external" in b.kind)) {
@@ -191,10 +200,10 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     const tenants = b.perTenant === true ? tenantInstances(b.name, cluster, view.env) : [];
     if (tenants.length > 0) {
       for (const tenant of tenants) {
-        emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared);
+        emitBundleContainer(lines, b, cluster, colocation, tenant, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists);
       }
     } else {
-      emitBundleContainer(lines, b, cluster, colocation, null, perTenantDoVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared);
+      emitBundleContainer(lines, b, cluster, colocation, null, stateVolumes, ociByInput, doBindPath, ociByBundle, warn, udsPlan, netPlan, pins, declared, exists);
     }
   }
   lines.splice(headerEnd, 0, ...unpinnedHeader(pins.unpinned));
@@ -234,21 +243,20 @@ export function emitCompose(declared, ociByInput = new Map(), opts = {}) {
     topVolumes.push(`      device: tmpfs`);
     topVolumes.push(`      o: "mode=1777"`);
   }
+  // One volume per declared state (ADR-0078 §4). It outlives every container
+  // and is the backup target; compose names it `<project>_<state>`, and
+  // removing that volume deletes the state. A tenant's is its own, so
+  // offboarding one tenant removes one volume. Under CLOISTER_DO_BIND each is
+  // a host directory instead, and none is declared here.
   if (!doBindPath) {
-    topVolumes.push(`  cloister-do:`);
-    topVolumes.push(`    driver: local`);
-    topVolumes.push(`    # SQLite DO storage — survives container restarts; backup target`);
+    for (const [name, owner] of stateVolumes) {
+      topVolumes.push(`  ${name}:`);
+      topVolumes.push(`    # the state ${owner} keeps across runs, at ${STATE_PATH}`);
+      topVolumes.push(`    driver: local`);
+    }
   }
-  // Per-tenant DO volumes — one per (perTenant bundle, tenant) pair.
-  // Operator offboarding is mechanically atomic: `docker volume rm
-  // cloister-do-<bundle>-<tenant>`. Per cedcf3 Phase 3 piece 2.
-  for (const name of perTenantDoVolumes) {
-    topVolumes.push(`  ${name}:`);
-    topVolumes.push(`    driver: local`);
-    topVolumes.push(`    # Per-tenant SQLite DO storage; isolated per (bundle, tenant). Backup/offboard target.`);
-  }
-  // A cluster with no socket and a bind-mounted store declares no volume:
-  // an empty `volumes:` key is not a mapping, and compose refuses it.
+  // A cluster with no socket and no state in a named volume declares no
+  // volume: an empty `volumes:` key is not a mapping, and compose refuses it.
   if (topVolumes.length > 0) lines.push(`volumes:`, ...topVolumes);
   if (netPlan.networks.length > 0) {
     if (topVolumes.length > 0) lines.push(``);
@@ -295,11 +303,11 @@ function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, 
  * `tenant` is non-null, this is a perTenant fanout instance — the
  * service + container names get the `-<tenant.name>` suffix, the
  * environment gets `TENANT_ID` + `TENANT_MODE` + `TENANT_MATCH_VALUE`
- * + `TENANT_SOCKET` (Phase 3 piece 1), and the container mounts its
- * own `cloister-do-<bundle>-<tenant>` volume (Phase 3 piece 2 — added
- * to the `perTenantDoVolumes` Set so the top-level `volumes:` section
- * declares it). The bundle's socket directory is still mounted so
- * the router can reach each tenant's per-tenant UDS path.
+ * + `TENANT_SOCKET` (Phase 3 piece 1), and, when the bundle declares
+ * state, the container mounts its tenant's, `<state>-<tenant>` (ADR-0078
+ * §4), which `stateVolumes` records so the top-level `volumes:` section
+ * declares it. The bundle's socket directory is still mounted so the
+ * router can reach each tenant's per-tenant UDS path.
  *
  * A connection to a tenant's instance hands its source that tenant's
  * socket: the tenant whose dispatch row names the connection's env row
@@ -337,7 +345,7 @@ function yamlStr(value) {
   return JSON.stringify(String(value));
 }
 
-function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoVolumes, ociByInput = new Map(), doBindPath = "", ociByBundle = new Map(), warn = console.warn, udsPlan = socketPlan(cluster), netPlan = networkPlan(cluster), pins = { images: new Map(), unpinned: new Map() }, declared = cluster) {
+function emitBundleContainer(lines, b, cluster, colocation, tenant, stateVolumes, ociByInput = new Map(), doBindPath = "", ociByBundle = new Map(), warn = console.warn, udsPlan = socketPlan(cluster), netPlan = networkPlan(cluster), pins = { images: new Map(), unpinned: new Map() }, declared = cluster, exists = undefined) {
   const ext = b.kind.external;
   const colocatedInputs = colocation.get(b.name) ?? [];
   const serviceName = tenant ? `${b.name}-${tenant.name}` : b.name;
@@ -433,26 +441,11 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, perTenantDoV
   }
 
   const mounts = socketMountsFor(serviceName, udsPlan).map((d) => `${d.volume}:${d.dir}`);
-  const doPath = cluster.storage.doStoragePath || "/var/lib/cloister/do";
-  if (b.name === "cloister-router") {
-    // doBindPath set → host bind-mount (owned/backup-able/encryptable);
-    // else the named docker volume (default). Same in-container path.
-    const src = doBindPath ? `${doBindPath}/cloister-router` : "cloister-do";
-    mounts.push(`${src}:${doPath}`);
-  }
-  // Per-tenant DO store — one per (bundle, tenant) pair at the same
-  // in-container path. Named volume (offboard: `docker volume rm
-  // cloister-do-<bundle>-<tenant>`), or a host bind subdir under
-  // CLOISTER_DO_BIND. Per cedcf3 Phase 3 piece 2.
-  if (tenant) {
-    if (doBindPath) {
-      mounts.push(`${doBindPath}/${b.name}-${tenant.name}:${doPath}`);
-    } else {
-      const doVol = `cloister-do-${b.name}-${tenant.name}`;
-      perTenantDoVolumes?.add(doVol);
-      mounts.push(`${doVol}:${doPath}`);
-    }
-  }
+  // A declared state is given here, at the path every placement uses
+  // (ADR-0078 §4); a tenant's instance is given its tenant's. Nothing else
+  // keeps state: a bundle that declares none is given none.
+  const state = composeStateMount(b, tenant, serviceName, stateVolumes, doBindPath, exists);
+  if (state !== null) mounts.push(state);
   // A declared workspace is given here, at the path every placement uses
   // (ADR-0078).
   const workspace = workspaceAccess(b);
@@ -595,7 +588,7 @@ export async function main(_argv = process.argv.slice(2), deps = {}) {
   let body;
   try {
     // Every pin, as one object (see generate.mjs).
-    body = emitCompose(cluster, pins.ociByInput, { ...pins, doBindPath: env.CLOISTER_DO_BIND || "" });
+    body = emitCompose(cluster, pins.ociByInput, { ...pins, doBindPath: env.CLOISTER_DO_BIND || "", exists: existsSync });
   } catch (e) {
     errLog(e.message);
     return 1;

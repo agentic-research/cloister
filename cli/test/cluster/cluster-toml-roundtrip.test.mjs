@@ -109,7 +109,6 @@ function minimalCluster() {
       },
     ],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [], // ADR-0026 / cloister-cf7a3b Phase 1a — required schema field
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
     gateway: EMPTY_GATEWAY, // cloister-c919d7 / ADR-0031 Phase 4a — required schema field
@@ -190,7 +189,6 @@ function richCluster() {
       { from: "router", name: "tool", appProtocol: "art.http", targets: [{ env: "compose", bundle: "tool", port: "fetch" }] },
       { from: "tool", name: "router", appProtocol: "art.http", targets: [{ env: "compose", bundle: "router", port: "mcp" }] },
     ],
-    storage: { doStoragePath: "/data/do" },
     inputs: [], // ADR-0026 / cloister-cf7a3b Phase 1a — required schema field
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
     gateway: EMPTY_GATEWAY, // cloister-c919d7 / ADR-0031 Phase 4a — required schema field
@@ -225,8 +223,6 @@ httpPort = 0
 image = "alpha:0.1"
 ipcSocket = "/run/alpha.sock"
 
-[storage]
-doStoragePath = "/data/do"
 `;
   const parsed = await parseTomlToCluster(toml);
 
@@ -259,8 +255,6 @@ tier = "cluster"
 image = "alpha:0.1"
 ipcSocket = "/run/alpha.sock"
 
-[storage]
-doStoragePath = "/data/do"
 `;
 
 test("[inspect]: its mappings and CRD rows parse, each row's env and replaces defaulting to every environment and none", async () => {
@@ -341,8 +335,6 @@ test("toml-to-cluster: rejects TOML that violates ClusterSchema with a clear err
 [metadata]
 version = "0.0.1"
 
-[storage]
-doStoragePath = "/data/do"
 `;
   await assert.rejects(
     () => parseTomlToCluster(bad),
@@ -392,8 +384,6 @@ env = "compose"
 bundle = "real"
 port = "http"
 
-[storage]
-doStoragePath = "/data/do"
 `;
   await assert.rejects(
     () => parseTomlToCluster(bad),
@@ -410,17 +400,47 @@ test("cluster-to-toml: emits canonical TOML (deterministic key order — two cal
   assert.equal(t1, t2, "canonical output must be byte-stable across calls");
 });
 
-test("cluster-to-toml: canonical TOML has metadata before bundles before connections before storage", () => {
+test("cluster-to-toml: canonical TOML has metadata before bundles before connections, and no retired table", () => {
   const c = richCluster();
   const t = clusterToToml(c);
   const iMeta = t.indexOf("[metadata]");
   const iBund = t.indexOf("[[bundles]]");
   const iConn = t.indexOf("[[connections]]");
-  const iStor = t.indexOf("[storage]");
   assert.ok(iMeta >= 0 && iBund > iMeta, "metadata must come before bundles");
   assert.ok(iConn > iBund, "bundles must come before connections");
-  assert.ok(iStor > iConn, "connections must come before storage");
   assert.equal(t.indexOf("wires"), -1, "a cluster with no wires writes no wires key");
+  assert.equal(t.indexOf("[storage]"), -1, "[storage] is retired, and never written (ADR-0078 §4)");
+});
+
+test("cluster-to-toml: a cluster that carries a storage path is refused, naming what to declare instead", () => {
+  const c = richCluster();
+  c.storage = { doStoragePath: "/data/do" };
+  assert.throws(() => clusterToToml(c), /storage\.doStoragePath, which is retired: declare state on the bundle that keeps it \(ADR-0078 §4\)/);
+});
+
+test("toml-to-cluster: a [storage] table is refused, naming the state that keeps each store it gave", async () => {
+  const head = `[metadata]\nname = "s"\nversion = "0.0.1"\n\n`;
+  const router = `[[bundles]]\nname = "cloister-router"\nkind = "external"\ntier = "cluster"\n\n[bundles.external]\nimage = "cloister:0.1.0"\n\n`;
+  const tenant = `[[bundles]]\nname = "store"\nkind = "external"\ntier = "cluster"\nperTenant = true\n\n[bundles.external]\nimage = "store:1"\n\n`;
+  await assert.rejects(
+    parseTomlToCluster(`${head}[storage]\ndoStoragePath = "/data/do"\n\n${router}${tenant}`),
+    (e) => {
+      assert.match(e.message, /^\[storage\] is retired \(ADR-0078 §4\)/);
+      assert.match(e.message, /bundle "cloister-router" was given the volume "cloister-do": write state = "cloister-do"/);
+      assert.match(e.message, /bundle "store" is perTenant, and each tenant's instance was given a volume "cloister-do-store-<tenant>": write state = "cloister-do-store"/);
+      assert.match(e.message, /reads its state at \/data, where it read \/data\/do\./);
+      return true;
+    },
+  );
+  // Empty, it is refused too: the file was written for the retired rule.
+  await assert.rejects(parseTomlToCluster(`${head}[storage]\n\n${router}`), /bundle "cloister-router" was given the volume "cloister-do"/);
+  // A bundle that already declares its state is not named again.
+  const declared = router.replace('image = "cloister:0.1.0"', 'image = "cloister:0.1.0"\nstate = "cloister-do"');
+  await assert.rejects(parseTomlToCluster(`${head}[storage]\n\n${declared}`), /it gave no bundle here a store that the bundle does not now declare\./);
+  // Without the table, the same file parses, and a bundle keeps only what it declares.
+  const parsed = await parseTomlToCluster(`${head}${declared}${tenant}`);
+  assert.deepEqual(parsed.bundles.map((b) => b.kind.external.state), ["cloister-do", ""]);
+  assert.equal(parsed.storage.doStoragePath, "");
 });
 
 test("cluster-to-toml: a cluster that carries a wire is refused, naming what to write instead", () => {
@@ -589,8 +609,6 @@ httpPort = 0
 args = []
 env = []
 
-[storage]
-doStoragePath = "/data/do"
 `;
   await assert.rejects(
     () => parseTomlToCluster(bad),
@@ -649,8 +667,6 @@ env = "compose"
 bundle = "beta"
 port = "http"
 
-[storage]
-doStoragePath = "/data/do"
 `;
   await assert.rejects(
     () => parseTomlToCluster(bad),
@@ -665,13 +681,13 @@ test("roundtrip: empty bundles/connections arrays are byte-equal across roundtri
     metadata: { name: "empty", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [], // ADR-0026 / cloister-cf7a3b Phase 1a — required schema field
     routes: [], // cloister-345ad1 / ADR-0031 Phase 2 — required schema field
     gateway: EMPTY_GATEWAY, // cloister-c919d7 / ADR-0031 Phase 4a — required schema field
     inspect: EMPTY_INSPECT,
     edges: [], // ADR-0030 / cloister-0e3004 — required schema field
     connections: [], // ADR-0069 / cloister-991e65 — schema default
+    storage: { doStoragePath: "" }, // retired (ADR-0078 §4): the schema default, never written
   };
   const t1 = clusterToToml(empty);
   const back = await parseTomlToCluster(t1);
@@ -710,8 +726,6 @@ workerdServiceName = ""
   image = "probe:0.1"
   ipcSocket = "/run/probe.sock"
 
-[storage]
-doStoragePath = "/data/do"
 `;
 
 function runChain(workDir, tomlPath, tsPath) {
@@ -875,9 +889,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [inputs.rosary]
 ref      = "io.github.jamestexas/rosary"
 version  = "^0.1"
@@ -963,8 +974,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   assert.deepEqual(parsed.inputs, [], "missing [inputs] table → empty array");
@@ -982,7 +991,6 @@ test("inputs: empty inputs array omits the [inputs] section from emitted TOML (b
       },
     ],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: EMPTY_GATEWAY,
@@ -1025,9 +1033,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[storage]
-doStoragePath = "/data/do"
 
 [inputs.llo]
 ref            = "io.github.org/agentic-research/ley-line-open@main"
@@ -1072,9 +1077,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [inputs.bare]
 ref = "file:///tmp/foo"
 `;
@@ -1101,7 +1103,6 @@ test("inputs: zod strict-mode ACCEPTS urlBinding + serviceBinding (P5 follow-up 
     metadata: { name: "x", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [{
       name: "llo", ref: "x", version: "1", digest: "", from: "",
       provides: [], requires: [],
@@ -1155,9 +1156,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[storage]
-doStoragePath = "/data/do"
 
 [inputs.notme]
 ref     = "github://agentic-research/notme"
@@ -1228,9 +1226,6 @@ kind = "external"
   args = []
   env = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [inputs.legacy]
 ref = "x"
 version = "^0.1"
@@ -1293,9 +1288,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [[routes]]
 path = "/health"
 kind = "health"
@@ -1336,9 +1328,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[storage]
-doStoragePath = "/data/do"
 
 [[routes]]
 path = "/identity"
@@ -1385,9 +1374,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[storage]
-doStoragePath = "/data/do"
 
 [[routes]]
 path = "/mcp"
@@ -1480,9 +1466,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [[routes]]
 path = "/"
 kind = "tenantDispatch"
@@ -1537,9 +1520,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [[routes]]
 path = "/vault/proxy"
 kind = "vaultProxy"
@@ -1589,9 +1569,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [[routes]]
 path = "/sentinel/${variant}"
 kind = "${variant}"
@@ -1625,7 +1602,6 @@ test("routes: empty routes array omits [[routes]] section from emitted TOML", as
     metadata: { name: "no-routes", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: EMPTY_GATEWAY,
@@ -1656,8 +1632,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   assert.deepEqual(parsed.routes, [], "missing [[routes]] → empty array");
@@ -1670,7 +1644,6 @@ test("routes: full repository fixture (health + sentinels + identity + mcp) roun
     metadata: { name: "rich-routes", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [
       { path: "/health", kind: { health: null } },
@@ -1749,9 +1722,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
-
 [gateway.metadata]
 name    = "cloister-test"
 version = "0.0.1"
@@ -1819,9 +1789,6 @@ kind                = "external"
   httpPort  = 0
   args      = []
   env       = []
-
-[storage]
-doStoragePath = "/data/do"
 
 [[gateway.vaultProxyServices]]
 name = "anthropic"
@@ -1892,8 +1859,6 @@ kind                = "external"
   args      = []
   env       = []
 
-[storage]
-doStoragePath = "/data/do"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   // Schema requires the field; missing TOML block → canonical all-empty.
@@ -1908,7 +1873,6 @@ test("gateway: empty Gateway object omits the [gateway] section from emitted TOM
     metadata: { name: "no-gateway-emit", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: EMPTY_GATEWAY,
@@ -1925,7 +1889,6 @@ test("gateway: partial population (only metadata.name) emits only that subtable"
     metadata: { name: "partial", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: {
@@ -1954,7 +1917,6 @@ test("gateway: requireInterlock = false lands in TOML when other fields are set 
     metadata: { name: "permissive", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: {
@@ -1980,7 +1942,6 @@ test("gateway: canonical roundtrip is byte-equal across two emissions", async ()
     metadata: { name: "bytes", version: "0.0.1" },
     bundles: [],
     wires: [],
-    storage: { doStoragePath: "/data/do" },
     inputs: [],
     routes: [],
     gateway: {
@@ -2031,8 +1992,6 @@ kind = "external"
   args = []
   env = []
 
-[storage]
-doStoragePath = "/data/do"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   assert.equal(parsed.bundles[0].perTenant, false, "perTenant must default to false");
@@ -2063,8 +2022,6 @@ kind = "external"
   args = []
   env = []
 
-[storage]
-doStoragePath = "/data/do"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   assert.equal(parsed.bundles[0].perTenant, true, "perTenant=true preserved through parse");

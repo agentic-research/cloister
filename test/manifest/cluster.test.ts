@@ -34,7 +34,7 @@ function cluster(over: Partial<Cluster> = {}): Cluster {
     metadata: { name: "test-cluster", version: "0.0.1" },
     bundles:  [],
     wires:    [],
-    storage:  { doStoragePath: "/data/do" },
+    storage:  { doStoragePath: "" },
     ...over,
   };
 }
@@ -218,8 +218,12 @@ describe("the generated cluster.ts (consumer manifest)", () => {
     ]);
   });
 
-  it("storage path set to the documented default", async () => {
+  it("keeps state only where a bundle declares it (ADR-0078 §4)", async () => {
     const { cluster: real } = await import("../../src/generated/cluster.js");
-    expect(real.storage.doStoragePath).toBe("/data/do");
+    expect(real.storage.doStoragePath).toBe("");
+    const states = real.bundles
+      .filter((b) => "external" in b.kind && b.kind.external.state !== "")
+      .map((b) => `${b.name} keeps ${"external" in b.kind ? b.kind.external.state : ""}`);
+    expect(states).toEqual(["cloister-router keeps cloister-do"]);
   });
 });
