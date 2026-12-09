@@ -12,6 +12,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
+import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { GATEWAY_ARGS } from "../../lib/cluster/gateway-host.mjs";
 
@@ -761,7 +762,8 @@ test("emitCompose: empty ext.image + digest-pinned oci derives identifier@digest
 
 test("emitCompose: empty ext.image + no oci → blank image (loud warn, no silent default)", () => {
   const yaml = emitCompose(ociCluster(""), new Map());
-  assert.ok(/^ {4}image:\s*$/m.test(yaml), "image line present but blank — compose up fails, not the emitter");
+  // Compose refuses it: `service "…" has neither an image nor a build context`.
+  assert.match(yaml, /^ {4}image: ""$/m, "image present but empty — compose up fails, not the emitter");
 });
 
 test("emitCompose: two inputs that run in an image-less bundle and name two images derive neither, and the warning names both", () => {
@@ -776,7 +778,7 @@ test("emitCompose: two inputs that run in an image-less bundle and name two imag
   ]);
   const warned = [];
   const yaml = emitCompose(cluster, oci, { warn: (m) => warned.push(m) });
-  assert.ok(/^ {4}image:\s*$/m.test(yaml), "neither image is chosen");
+  assert.match(yaml, /^ {4}image: ""$/m, "neither image is chosen");
   assert.equal(warned.length, 1);
   assert.match(warned[0], /the inputs that run in it name 2 images \(mache: ghcr\.io\/org\/mache:0\.13\.0; helper: ghcr\.io\/org\/helper:1\.0\.0\)/);
 });
@@ -1254,4 +1256,58 @@ test("a cluster the retired name rule applied to is refused when it is parsed, a
   // The rule needed both names, so a cluster without one was never under it.
   const other = emitCompose(await parseTomlToCluster(namedClusterToml("", "gateway")));
   assert.deepEqual(networksOf(other, "mache"), ["edge-gateway-mache"]);
+});
+
+// ── Values reach compose as written ──────────────────────────────────────
+//
+// Compose interpolates every value in a file it loads: `$NAME` and `${NAME}`
+// are taken from the environment `compose` runs in, and `$$` is one `$`. A
+// value a bundle declares is what its process is given, under compose as
+// under every placement, so the emitter escapes what compose would read as a
+// variable (compose-file.mjs). `task smoke:compose-hold` starts a cluster
+// with such values and reads them back from the running containers.
+
+const AS_WRITTEN = ["$HOME", "${HOME}", "${HOME:-x}", "$$", "$(id)", "\"q\" # not a comment", "on", "0755", "a\nb"];
+
+test("emitCompose: a bundle's description, entryPoint, args and literal env values reach compose as written", () => {
+  const cluster = baseCluster();
+  cluster.metadata.version = "1\nservices:\n  evil: {}";
+  cluster.bundles.push({
+    name: "app",
+    description: `costs $5, reads $HOME and \${X}, says "hi"`,
+    tier: "cluster",
+    holdsCredential: [],
+    workerdServiceName: "",
+    hypervisorRationale: "",
+    kind: {
+      external: {
+        image: "app:1",
+        ipcSocket: "",
+        httpPort: 0,
+        entryPoint: "/bin/sh $0",
+        args: AS_WRITTEN,
+        env: AS_WRITTEN.map((value, i) => ({ name: `V${i}`, value, connection: "", path: "", secret: "", secretKey: "" })),
+      },
+    },
+  });
+  const yaml = emitCompose(cluster);
+  for (const env of [{}, { HOME: "/root", X: "1" }]) {
+    for (const version of ["1.1", "1.2"]) {
+      const read = readCompose(yaml, { env, version });
+      assert.deepEqual(Object.keys(read.services).sort(), ["app", "cloister-router"], "the version's newline added no service");
+      const app = read.services.app;
+      assert.deepEqual(app.entrypoint, ["/bin/sh $0"]);
+      assert.deepEqual(app.command, AS_WRITTEN);
+      assert.deepEqual(app.environment, AS_WRITTEN.map((value, i) => `V${i}=${value}`));
+      assert.ok(app.labels.includes(`cloister.description=app:1 — costs $5, reads $HOME and \${X}, says "hi"`), app.labels.join("\n"));
+    }
+  }
+});
+
+test("emitCompose: a tenant's match value reaches compose as written, in its label and its environment", () => {
+  const matchValue = `/t/"bob"$HOME\${X}`;
+  const yaml = emitCompose(perTenantCluster([{ name: "bob", mode: "path-prefix", matchValue, binding: "T_APP" }]));
+  const bob = readCompose(yaml, { env: { HOME: "/root", X: "1" } }).services["tenant-app-bob"];
+  assert.ok(bob.labels.includes(`cloister.dispatch-match=${matchValue}`), bob.labels.join("\n"));
+  assert.ok(bob.environment.includes(`TENANT_MATCH_VALUE=${matchValue}`), bob.environment.join("\n"));
 });

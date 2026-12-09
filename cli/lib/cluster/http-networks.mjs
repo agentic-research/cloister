@@ -42,7 +42,7 @@ export const PUBLISH_ADDRESS = "127.0.0.1";
  * placement's ports row names another (ADR-0069 §2, amendment 2026-12-09).
  */
 export function publishedPort(hostPort, containerPort) {
-  return `"${PUBLISH_ADDRESS}:${hostPort}:${containerPort}"`;
+  return `${PUBLISH_ADDRESS}:${hostPort}:${containerPort}`;
 }
 
 /**

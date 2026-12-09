@@ -54,6 +54,11 @@
 #   api       ──▶ store       asks for `capability`. api's STORE_URL is set to
 #                             the address, api gets a page there, no one else
 #                             has a route, and the port is not on the host
+#
+# Values: compose interpolates every value in a compose file, and `idle`
+# declares a description, an argument and a variable with `$` in them. Each
+# container is given exactly what the file says, read as compose reads it
+# (cli/lib/cluster/compose-file.mjs), so idle's are given as declared.
 
 [metadata]
 name = "compose-hold"
@@ -123,10 +128,16 @@ ipcSocket = "/run/hold/bystander/b.sock"
 name = "idle"
 kind = "external"
 tier = "cluster"
+description = "Does nothing, costs $0, and reads no $HOME"
 
 [bundles.external]
 image = "mcr.microsoft.com/cbl-mariner/base/python@sha256:d1dd9c1296ec1a311efc2dd35d74a9c8f2be3c5e264d9a26c847b1123807312c"
-args = ["python3", "-c", "import time\ntime.sleep(10**9)\n"]
+# The last argument is not read. It is here to be given as written.
+args = ["python3", "-c", "import time\ntime.sleep(10**9)\n", "$HOME ${HOME} $$ $(id) ${NOPE:-x}"]
+
+[[bundles.external.env]]
+name = "HOLD_AS_WRITTEN"
+value = "$HOME ${HOME:-x} $$ \"q\" # not a comment"
 
 [[bundles]]
 name = "shared-a"

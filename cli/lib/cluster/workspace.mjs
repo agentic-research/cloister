@@ -8,7 +8,7 @@
 // it, and nothing drops the declaration:
 //
 //   - compose bind-mounts ${CLOISTER_WORKSPACE:-.} at WORKSPACE_PATH
-//     (composeWorkspaceMount);
+//     (`workspaceMount` in emit-compose.mjs);
 //   - a microvm plan carries `workspaceAccess`, and the host runtime refuses it
 //     until it can give a guest a workspace (cloister-dc4a53);
 //   - every other placement is refused when cluster.toml is parsed
@@ -64,18 +64,4 @@ export function assertWorkspaces(bundles) {
       );
     }
   }
-}
-
-/**
- * The compose volume entry that gives a service its workspace, as YAML lines
- * under its `volumes:` key. Long syntax, so no reader splits the variable's
- * `:-` default on its colon.
- */
-export function composeWorkspaceMount(access) {
-  return [
-    "      - type: bind",
-    `        source: "\${${WORKSPACE_VARIABLE}:-.}"`,
-    `        target: ${WORKSPACE_PATH}`,
-    ...(access === "read" ? ["        read_only: true"] : []),
-  ];
 }

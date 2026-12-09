@@ -169,6 +169,8 @@ export const LAYERS = Object.freeze({
   // both written from config.capnp (ADR-0090 §1, §2).
   "cli/lib/cluster/gateway-config.mjs": "driver/workerd",
   "cli/lib/cluster/emit-compose.mjs": "driver/compose",
+  // A compose file, written as compose reads it.
+  "cli/lib/cluster/compose-file.mjs": "driver/compose",
   "cli/lib/cluster/compose-placement.mjs": "driver/compose",
   "cli/lib/cluster/compose-up.mjs": "driver/compose",
   "cli/lib/cluster/http-networks.mjs": "driver/compose",

@@ -8,6 +8,29 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Every value reaches compose as written (ADR-0074 §4)
+
+- Compose interpolates every value of a compose file, so a `$` in a bundle's
+  arguments, entry point, environment or description reached the container
+  as compose's own environment filled it in, or stopped `docker compose` with
+  an error. The emitter now doubles each `$`, and the container gets the
+  value `cluster.toml` declares. The one value compose fills in is the
+  workspace's source, `${CLOISTER_WORKSPACE:-.}` (ADR-0078 §3).
+- The file is built as one YAML document and written by
+  `cli/lib/cluster/compose-file.mjs`, which reads it back with a YAML 1.1 and
+  a 1.2 reader before it returns it, and throws when either reads a value
+  other than the one written. A value is written plain only when both read
+  it as itself, so `n`, `no`, `0755` and `1_000` are quoted. The
+  dispatch-match label was quoted by hand and went unescaped; it is written
+  like every other value now.
+- `cluster up`'s image override, the second compose file cloister writes, is
+  written the same way, and `cluster up` reads the compose file's services as
+  compose does.
+- CI's compose-hold job declares arguments, an environment value and a
+  description with `$`, quotes and `#` in them, and reads each running
+  container's command, entry point, environment and labels back from the
+  engine.
+
 ### 2026-12 — Every value the gateway reads is declared on both paths (ADR-0090 §5)
 
 - `VAULT_KEK_TENANT_SCOPED`, `RECEIPT_ACTOR_FP`, `BEAD_STORAGE_BACKEND` and
