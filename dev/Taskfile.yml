@@ -297,7 +297,7 @@ tasks:
       - node --import tsx dev/compose-hold.mjs
 
   smoke:compose-up-images:
-    desc: "`cloister cluster up` against a real engine (ADR-0083 §4): a local build runs by the image ID the engine holds when up starts it, and its container records that ID; an image written name:tag@sha256 runs by its digest; a rebuild is what the next up runs, with the move printed and the old build's tag removed; an up with nothing rebuilt changes nothing; a bare name the engine does not hold is refused, never pulled, and the running containers are left alone. Needs docker with the compose plugin. KEEP_CLUSTER=1 leaves it up. Runs in the compose-hold CI job."
+    desc: "`cloister cluster up` against a real engine (ADR-0083 §4): a local build runs by the image ID the engine holds when up starts it, and its container records that ID; an image written name:tag@sha256 runs by its digest; a rebuild is what the next up runs, with the move printed and the old build's tag removed; an up with nothing rebuilt changes nothing; a bare name the engine does not hold is refused, never pulled, and the running containers are left alone; `--locked` refuses a local build by name and starts a cluster whose every image is pinned by digest (ADR-0083 §5); and a cluster.toml edited since its compose file was generated is refused before anything starts (ADR-0087). Needs docker with the compose plugin. KEEP_CLUSTER=1 leaves it up. Runs in the compose-hold CI job."
     cmds:
       - node dev/compose-up-images.mjs
 

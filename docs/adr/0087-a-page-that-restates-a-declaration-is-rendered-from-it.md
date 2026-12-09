@@ -202,3 +202,53 @@ and nothing held either.
 Regenerating the recipes changed only the order of keys in each
 `cluster.toml`. Each recipe's `cloister.capnp` and `cluster.compose.yaml`
 already matched the render.
+
+## Amendment 2026-12-09 — `cluster up` starts only what cluster.toml renders
+
+The amendment above holds each committed render in this repository to its
+declaration: `task lint` fails when one has drifted. A cluster directory runs
+no `task lint`. Its `cluster.compose.yaml` was generated once, by
+`cloister init` or `cloister cluster generate`, and `cloister cluster up`
+started whatever the file said: one written before an edit to `cluster.toml`,
+before `cluster resolve` moved a pin in `cluster.lock.toml`, or edited by hand.
+Only `up --locked` compared it with the declaration, and only each service's
+image.
+
+- `cloister cluster up` without `--env` refuses, before it asks the engine
+  anything, a `cluster.compose.yaml` that is not what `cloister cluster
+  generate` would write now from `cluster.toml`, `cluster.lock.toml` and this
+  machine's `CLOISTER_DO_BIND`. It renders the file through
+  `generatedCompose` (`cli/lib/cluster/emit-compose.mjs`), the function
+  `generate` writes it with, so the two cannot disagree about what a
+  declaration renders, and it compares the whole file. The refusal names
+  `cloister cluster generate --dir <dir>`, which writes it.
+- `up` does not regenerate the file. `generate` also rewrites `cluster.toml`
+  in canonical form, which drops its comments, and starting a cluster is no
+  reason to rewrite the operator's file. Only the compose file is compared:
+  it is what compose starts.
+- `CLOISTER_DO_BIND` is part of what `generate` renders: a bundle's declared
+  state is kept in a directory under it, or in a named volume when it is
+  unset. A file generated under one setting is refused on a machine with
+  another, and when a bundle declares state the refusal says which setting
+  this machine has.
+- What `--locked` refused of a compose file, the lock out of date with the
+  declaration, is now refused on every run, and `--locked` keeps its digest
+  rule alone (ADR-0083 §5, amended the same day).
+- A lock that does not parse is refused by name. It is never read as a lock
+  with no pins, here or in `generate`.
+- `task cluster:emit` and `task cluster:toml` run the command every time.
+  Each skipped it while its `sources:` were unchanged, and no `sources:` list
+  names `CLOISTER_DO_BIND`, the directories the render looks up under it, or
+  an output edited by hand, so `task cluster:up`, which generates first, could
+  start a file the declaration no longer renders. The command writes only a
+  file whose content changed.
+
+`cli/test/cluster/compose-up.test.mjs` refuses each way a file stops being the
+render (an edited `cluster.toml`, a moved pin, a hand edit, another
+`CLOISTER_DO_BIND`, no `cluster.toml`, one that does not parse) and holds
+that the engine was asked nothing. `cli/test/cluster/locked.test.mjs` refuses
+a locked run whose lock moved. `dev/compose-up-images.mjs`, in the
+compose-hold CI job, refuses an edited `cluster.toml` against a real engine
+and leaves the running containers alone. This repository's
+`task cluster:up` generates first, and a scaffold's `task up` delegates to
+`cloister cluster up`, so it is refused the same way.

@@ -201,6 +201,16 @@ between a development loop that updates the lock and a build that must not.
 > Knative Service, and the `plan-check-action` CI job the Action.
 > `lint/guarantees.mjs` cites them where it listed the gap.
 
+> **Amended again 2026-12-09.** The second compose refusal is no longer
+> `--locked`'s alone. Every `cluster up` without `--env` refuses, before it
+> asks the engine anything, a `cluster.compose.yaml` that is not what
+> `cloister cluster generate` would write now, from cluster.toml, the lock
+> and this machine's `CLOISTER_DO_BIND` (ADR-0087, amended the same day). A
+> lock that has moved since the file was written makes it one, so the lock
+> out of date with the declaration is refused on every run, by the whole
+> file rather than each service's image. For compose, `--locked` keeps the
+> first refusal alone: an image with no digest.
+
 ## Consequences
 
 - An operator image by tag on a registry is pinned the next time

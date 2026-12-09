@@ -75,6 +75,7 @@ const BETWEEN_BUNDLES = (placement) => gap(
 const LAUNCH_PLAN = "cli/test/runtime/emit-host-launch-plan.test.mjs";
 const IMAGE_PINS = "cli/test/cluster/image-pins.test.mjs";
 const LOCKED = "cli/test/cluster/locked.test.mjs";
+const COMPOSE_UP = "cli/test/cluster/compose-up.test.mjs";
 const EMIT_COMPOSE = "cli/test/cluster/emit-compose.test.mjs";
 const K8S = "cli/test/cluster/placements-k8s.test.mjs";
 const LOWER = "cli/test/cluster/lower.test.mjs";
@@ -116,7 +117,9 @@ export const GUARANTEES = Object.freeze([
         checks: [
           test(LOCKED, "compose: an image with no digest is refused by name, and a local build has no pin to give it"),
           test(IMAGE_PINS, "compose runs the lock's digest for an operator image, and its header names an image it cannot pin"),
-          test("cli/test/cluster/compose-up.test.mjs", "a bare name that is not held is refused, and nothing is pulled or tagged for any service"),
+          test(COMPOSE_UP, "a bare name that is not held is refused, and nothing is pulled or tagged for any service"),
+          test(COMPOSE_UP, "up refuses a compose file cluster.toml no longer renders, and starts one generated again"),
+          test(COMPOSE_UP, "a pin cluster.lock.toml has moved since the compose file was written is refused, naming the lock"),
           ci("compose-hold", "smoke:compose-up-images"),
         ],
       },

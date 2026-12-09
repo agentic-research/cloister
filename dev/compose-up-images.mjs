@@ -17,7 +17,10 @@
 //   5. a bare name the engine does not hold is refused by name, nothing new
 //      starts, and the running containers are left alone;
 //   6. `--locked` refuses a local build by name, since nothing pins it, and
-//      starts a cluster whose every image is pinned by digest (ADR-0083 §5).
+//      starts a cluster whose every image is pinned by digest (ADR-0083 §5);
+//   7. a cluster.toml edited since `cloister cluster generate` wrote the
+//      compose file is refused by name, nothing new starts, and the running
+//      containers are left alone (ADR-0087).
 //
 // Needs docker with the compose plugin. Run from the repository root:
 // `task smoke:compose-up-images`. KEEP_CLUSTER=1 leaves the containers up.
@@ -63,7 +66,8 @@ function build(variant) {
   return docker("image", "inspect", "--format", "{{.Id}}", LOCAL);
 }
 
-function declare(appImage) {
+/** Write cluster.toml with app running `appImage`, and generate from it unless `generate` is false. */
+function declare(appImage, { generate = true } = {}) {
   writeFileSync(join(work, "cluster.toml"), [
     "[metadata]", `name = "${PROJECT}"`, 'version = "0.1.0"', "",
     "[[bundles]]", 'name = "app"', 'kind = "external"', 'tier = "cluster"', "",
@@ -72,6 +76,7 @@ function declare(appImage) {
     "[[bundles]]", 'name = "pinned"', 'kind = "external"', 'tier = "cluster"', "",
     "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
   ].join("\n"));
+  if (!generate) return;
   const r = cluster("generate");
   if (r.status !== 0) throw new Error(`cluster generate failed:\n${r.stdout}${r.stderr}`);
 }
@@ -149,6 +154,14 @@ try {
   check(r.status === 0, `up --locked starts a cluster whose every image is pinned by digest (exit ${r.status})`);
   app = running("app");
   check(app?.up && app.image === baseId && app.labels["cloister.image.by"] === "pinned", "and app runs the pinned digest");
+
+  // 7: cluster.toml edited, and the compose file not generated again.
+  declare(LOCAL, { generate: false });
+  r = cluster("up", "-d");
+  check(r.status === 1 && r.stderr.includes("cluster.compose.yaml is not what cluster.toml renders now") && r.stderr.includes("nothing was started"),
+    `up refuses a compose file cluster.toml no longer renders (exit ${r.status})`);
+  const unchanged = running("app");
+  check(unchanged?.up && unchanged.id === app?.id, "and leaves the running containers alone");
 } catch (error) {
   fail(error.message);
 } finally {
@@ -164,4 +177,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up runs each image by the content address it resolved when it started it (ADR-0083 §4)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), and runs each image by the content address it resolved when it started it (ADR-0083 §4)");

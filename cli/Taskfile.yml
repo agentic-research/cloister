@@ -8,17 +8,17 @@ vars:
   NODE_TSX: node --import tsx
 
 tasks:
+  # `cluster:emit` and `cluster:toml` run the command every time, with no
+  # `sources:` cache. What it renders depends on more than files a list can
+  # name: the compose file keeps declared state under this machine's
+  # CLOISTER_DO_BIND and looks up directories there, and an output edited by
+  # hand is not a source. A skipped run would leave a compose file
+  # `cloister cluster up` refuses (ADR-0087). The command writes only a file
+  # whose content changed.
   cluster:emit:
     desc: "Generate what a cluster directory runs from, from cluster.toml, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
     cmds:
       - node bin/cloister.mjs cluster generate --dir .
-    sources:
-      - cluster.toml
-      - cluster.lock.toml
-      - cli/lib/cluster/**/*.mjs
-    generates:
-      - cloister.capnp
-      - cluster.compose.yaml
 
   # ── cluster.toml source of truth (ADR-0025, cloister-ae06f3) ──────────────
   #
@@ -35,14 +35,6 @@ tasks:
     desc: "Operator workflow alias — generate canonical cluster.toml and every projection a cluster directory runs from, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
     cmds:
       - node bin/cloister.mjs cluster generate --dir .
-    sources:
-      - cluster.toml
-      - cluster.lock.toml
-      - cli/lib/cluster/**/*.mjs
-      - src/generated/cluster.zod.ts
-    generates:
-      - cloister.capnp
-      - cluster.compose.yaml
 
   cluster:toml:export:
     desc: "Reverse leg — render canonical TOML from src/generated/cluster.ts. Writes to stdout; pass `-- --write <path>` to land at a file."
@@ -114,7 +106,7 @@ tasks:
       - cli/lib/oci-artifact.mjs
 
   cluster:up:
-    desc: "Run the cluster locally via nerdctl/podman/docker compose. Delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically. Runtime detection and COMPOSE_CMD live in the CLI, not here."
+    desc: "Run the cluster locally via nerdctl/podman/docker compose. Generates first (`cluster:emit`), then delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically, and up refuses a compose file cluster.toml no longer renders. Runtime detection and COMPOSE_CMD live in the CLI, not here."
     deps: [cluster:emit]
     cmds:
       - node bin/cloister.mjs cluster up --dir . {{.CLI_ARGS}}
