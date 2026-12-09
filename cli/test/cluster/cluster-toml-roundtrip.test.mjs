@@ -697,6 +697,77 @@ test("roundtrip: empty bundles/connections arrays are byte-equal across roundtri
   assert.deepEqual(validated, empty);
 });
 
+// ── Contract 12: a skill row names one directory, once, with a pin a run computes ──
+//
+// ADR-0061. A run reads each declared skill from the harness's skills
+// directory by its name and compares its digest with the pin, so a row no run
+// can satisfy is refused when the declaration is read, not by every run.
+
+const SKILLS_BASE = `[metadata]
+name = "skills"
+version = "0.0.1"
+`;
+const PIN = `sha256:${"0123456789abcdef".repeat(4)}`;
+const skillRow = (name, digest) => `\n[[gateway.skills]]\nname = ${JSON.stringify(name)}\ndigest = ${JSON.stringify(digest)}\n`;
+
+test("[[gateway.skills]]: a row pinned or unpinned round-trips byte-stable", async () => {
+  const cluster = await parseTomlToCluster(SKILLS_BASE + skillRow("pr-board", PIN) + skillRow("drafts", ""));
+  assert.deepEqual(cluster.gateway.skills, [{ name: "pr-board", digest: PIN }, { name: "drafts", digest: "" }]);
+  const canonical = clusterToToml(cluster);
+  assert.equal(clusterToToml(await parseTomlToCluster(canonical)), canonical);
+});
+
+test("[[gateway.skills]]: a name declared twice is refused, whatever each row pins", async () => {
+  for (const second of [PIN, ""]) {
+    await assert.rejects(
+      () => parseTomlToCluster(SKILLS_BASE + skillRow("pr-board", PIN) + skillRow("pr-board", second)),
+      /\[\[gateway\.skills\]\] name "pr-board" is declared more than once — a skill is one directory, admitted by one row with one pin/,
+    );
+  }
+});
+
+test("[[gateway.skills]]: a name that is no entry of a directory is refused", async () => {
+  for (const name of ["", ".", "..", "a/b", "/abs", "a\u0000b"]) {
+    await assert.rejects(
+      () => parseTomlToCluster(SKILLS_BASE + skillRow(name, "")),
+      /names no directory: a skill is one entry of the harness's skills directory/,
+      `name ${JSON.stringify(name)}`,
+    );
+  }
+  // A row that names nothing at all is the empty name, refused the same way.
+  await assert.rejects(
+    () => parseTomlToCluster(`${SKILLS_BASE}\n[[gateway.skills]]\ndigest = ""\n`),
+    /\[\[gateway\.skills\]\] name "" names no directory/,
+  );
+});
+
+test("[[gateway.skills]]: a pin that is not the digest a run computes is refused", async () => {
+  const hex = "0123456789abcdef".repeat(4);
+  for (const digest of ["sha256:00", `SHA256:${hex}`, `sha256:${hex.toUpperCase()}`, hex, `sha512:${hex}`, `sha256:${hex} `]) {
+    await assert.rejects(
+      () => parseTomlToCluster(SKILLS_BASE + skillRow("pr-board", digest)),
+      /\[\[gateway\.skills\]\] "pr-board" digest .* is no digest a run computes/,
+      `digest ${JSON.stringify(digest)}`,
+    );
+  }
+});
+
+test("[[gateway.skills]]: the canonical writer refuses a row that names no skill, rather than leaving it out", () => {
+  const cluster = {
+    metadata: { name: "skills", version: "0.0.1" },
+    bundles: [],
+    wires: [],
+    inputs: [],
+    routes: [],
+    gateway: { ...EMPTY_GATEWAY, skills: [{ name: "", digest: PIN }] },
+    inspect: EMPTY_INSPECT,
+    edges: [],
+    connections: [],
+    storage: { doStoragePath: "" },
+  };
+  assert.throws(() => clusterToToml(cluster), /clusterToToml: a \[\[gateway\.skills\]\] row names no skill/);
+});
+
 // ── cloister-fe891f: generation canonicalizes operator-edited TOML ──
 //
 // Spec: the generation transaction parses the operator's cluster.toml and
