@@ -14,57 +14,50 @@ unprefixed group covering all four tools — the resolver-fallback shape
 this doc's own onboarding surfaced a real gap in (see "Resolver
 requirement" below), not a real partitioning need.
 
-## Wire (current as of canonical-hours-f17ca7; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
+## Wire (see [`cluster.toml`](../../cluster.toml), and [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for what it resolves to)
 
 ```toml
 # cluster.toml
 [inputs.canonical-hours]
-ref        = "file://../canonical-hours/server.json"  # dev-only interim (see below)
-urlBinding = "CANONICAL_HOURS_MCP_URL"
+ref            = "github://agentic-research/canonical-hours/server.json@<sha>"
+version        = "0.1.0"
+urlBinding     = "CANONICAL_HOURS_MCP_URL"
+serviceBinding = "CANONICAL_HOURS_MCP"
 ```
 
-**Ref status — dev-only interim.** The `ref` resolves from a sibling
-`canonical-hours` checkout (the standard `~/remotes/art/` layout), so it's
-portable across dev machines with no machine-specific path — but it is **not
-reproducible** in CI or on a machine without that checkout (the committed
-`cluster.lock.toml` + generated backend are the working artifacts; runtime never
-reads the `ref`). Unlike `llo`/`mache`/`rosary` — pinned to
-`github://…@<sha>` and re-resolvable anywhere — canonical-hours can't be
-SHA-pinned yet: the repo is **private** (the resolver only does unauthenticated
-`raw.githubusercontent.com` fetches) and its commit history is being cleaned up
-(any SHA pinned now would be invalidated by the rewrite).
-
-**Finalize** once canonical-hours is public and its history is settled:
-
-```toml
-ref = "github://agentic-research/canonical-hours/server.json@<sha>"
-```
-then `task cluster:resolve` — it fetches, pins, and regenerates exactly the way
-the other three inputs do (`resolved` becomes the `server.json` version, no more
-`resolved = ""`).
+The `ref` pins canonical-hours' `server.json` at a commit, as `llo`, `mache`
+and `rosary` are pinned, so `task cluster:resolve` fetches, pins and
+regenerates it anywhere, the way it does the other three inputs. The gateway
+never reads the `ref`: `gateway/gateway.json` is written from the backend
+`cluster.lock.toml` records.
 
 `task cluster:resolve` reads canonical-hours' `server.json`
 `_meta.art.cloister/v1.groups[]` (one group, name `canonical-hours`,
 empty `advertisedPrefix`) and derives a single `[[generated_backends]]`
-row:
+row, which takes the input's two bindings:
 
-```capnp
-( name          = "canonical-hours",
-  handlesPrefix = "",
-  kind = (mcpProxy = (
-    urlBinding      = "CANONICAL_HOURS_MCP_URL",
-    tools           = [],
-    dynamicTools    = true,
-    claims          = [ "get_board", "trigger_tick",
-                         "resolve_addressed_review_threads",
-                         "dismiss_stale_bot_reviews" ],
-  )),
-),
+```toml
+# cluster.lock.toml
+[[generated_backends]]
+input = "canonical-hours"
+name = "canonical-hours"
+handlesPrefix = ""
+stripPrefix = ""
+claims = [ "get_board", "trigger_tick", "resolve_addressed_review_threads", "dismiss_stale_bot_reviews" ]
+dynamicTools = true
+urlBinding = "CANONICAL_HOURS_MCP_URL"
+serviceBinding = "CANONICAL_HOURS_MCP"
+requiresSession = true
 ```
 
-No `serviceBinding` — canonical-hours runs on Node via eve, not a
-workerd isolate, so there's no Service binding to give it; it's
-reached purely over HTTP via `urlBinding`, same as llo.
+canonical-hours runs on Node via eve, in no bundle of this cluster, so no
+placement runs it. Under workerd the gateway reaches it through
+`CANONICAL_HOURS_MCP`: `task cluster:toml` writes that binding and an
+external service, `cloister.CANONICAL_HOURS_MCP`, into
+`gateway/config.capnp` from the input's `serviceBinding`, as it writes
+`LSP_MCP` for llo ([ADR-0075](../adr/0075-one-graph.md) §17). On
+Cloudflare, which has no external services, it reaches it over HTTP at the
+URL `urlBinding` names.
 
 ## Resolver requirement (the actual gap this onboarding found)
 
@@ -97,13 +90,14 @@ a canonical-hours-specific carve-out.
 
 | Binding | Kind | Where | Purpose |
 |---|---|---|---|
-| `CANONICAL_HOURS_MCP_URL` | `text = "http://localhost:2000/mcp"` | [`wrangler.toml`](../../wrangler.toml) | The only reachability path — canonical-hours is `external`/non-workerd per its own `server.json` tenancy, so there is no Service-binding alternative to add later the way mache/rosary have one |
+| `CANONICAL_HOURS_MCP` | service, to the external service `cloister.CANONICAL_HOURS_MCP` | [`gateway/config.capnp`](../../gateway/config.capnp), written from the input's `serviceBinding` | The workerd path. The config gives the service `127.0.0.1:0`, and no placement gives it an address, since canonical-hours runs in no bundle; a run on this host does (`task serve:local` gives `127.0.0.1:2000`, where `eve dev` listens by default) |
+| `CANONICAL_HOURS_MCP_URL` | `text = "http://localhost:2000/mcp"` | [`wrangler.toml`](../../wrangler.toml) | The Cloudflare path. A text binding in a workerd config holds no http(s) URL (Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)), so only `wrangler.toml` declares it |
 
-canonical-hours has no binding under workerd, and `config.capnp`
-declares its URL var empty, since an address in the config is refused
-(Inv 16 (e), [ADR-0075 §14](../adr/0075-one-graph.md)). So the
-workerd path does not reach it, and `wrangler.toml`'s var is its only
-path today.
+`lint:binding-parity` holds each on its path, as its kind: the backend's
+`serviceBinding` on workerd and its `urlBinding` on Cloudflare
+([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+§8). Until it did, the backend named no service binding, so the workerd path
+reached nothing, and no rail said so.
 
 No vault slice today. canonical-hours' two mutating tools are gated
 independently by its own `MCP_ACTION_TOKEN` default-deny check

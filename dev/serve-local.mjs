@@ -26,9 +26,10 @@
 //   This run gives the addresses below: where each peer listens when a
 //   contributor starts it on this host with the command named beside it. A
 //   peer that is not a bundle has no placement that knows its address, and
-//   this run gives it: the LLO daemon, whose service is written from the llo
-//   input the same way (`cloister.LSP_MCP`), and the key helper, which
-//   config.capnp declares (`KEK_HELPER`).
+//   this run gives it: the LLO daemon and canonical-hours, whose services are
+//   written from their inputs the same way (`cloister.LSP_MCP`,
+//   `cloister.CANONICAL_HOURS_MCP`), and the key helper, which config.capnp
+//   declares (`KEK_HELPER`).
 // - Where the Durable Objects are kept. The config keeps them at /data, the
 //   state every placement gives the gateway (ADR-0078 §4). This run keeps
 //   them in a directory of this host's: CLOISTER_DO_PATH, else /data/do,
@@ -79,6 +80,9 @@ export const HOST_ADDRESSES = Object.freeze({
   "cloister.COMPANION": "127.0.0.1:8385",
   // `leyline daemon --mcp-port 8384`, the LLO daemon (GETTING-STARTED.md §6a).
   "cloister.LSP_MCP": "127.0.0.1:8384",
+  // `task dev` (eve dev) in canonical-hours, at its default port
+  // (docs/tenants/canonical-hours-mcp.md).
+  "cloister.CANONICAL_HOURS_MCP": "127.0.0.1:2000",
   // `task helper:start`, the leyline-sign-helper (ADR-0019).
   KEK_HELPER: "127.0.0.1:8786",
 });

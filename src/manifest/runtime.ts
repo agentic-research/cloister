@@ -20,7 +20,7 @@
 
 import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
-import { bindingText } from "../core-env.js";
+import { bindingText, type BindingName } from "../core-env.js";
 import type { ToolBackend } from "../backends.js";
 import {
   type Backend,
@@ -228,7 +228,7 @@ class HttpProxyRoute implements EdgeRoute {
   private readonly subpathPattern: URLPattern;
   constructor(
     private readonly path:        string,
-    private readonly urlBinding:  string,
+    private readonly urlBinding:  BindingName<"text">,
     private readonly stripPrefix: string,
   ) {
     // URLPattern matches `<path>` exactly via `exactPattern` and any

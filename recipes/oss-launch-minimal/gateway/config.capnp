@@ -283,7 +283,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:0d9fb9526a3e21e82ea2ebdbb536b84d109bab120c77bc155858ab174e34f8f5" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:d91933a12431891049a6b80fd3a1b43bb7d08957958932ec01d7d7d77154d42e" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".
     ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),
@@ -297,20 +297,16 @@ const cloisterWorker :Workerd.Worker = (
       service = "KEK_HELPER",
     ),
 
-    # The Cloudflare path's URL vars (wrangler.toml's [vars]), declared here
-    # empty so each binding read in src/ is declared on both paths
-    # (lint:binding-parity). Cloudflare has no external services, so a
-    # backend there reaches its peer through the URL its `urlBinding` names.
-    # Under workerd it reaches the peer through its binding above, which wins
-    # when present, at the address the placement gives. A URL here would be
-    # the image's own address for the peer, and the Worker's own fetch() of
-    # it goes through `internet`, which refuses a private address. Inv 16 (e)
-    # refuses an http(s) URL in a text binding here (ADR-0075 §14).
+    # The Cloudflare path's URL vars the gateway's code reads by name
+    # (wrangler.toml's [vars]), declared here empty so each is declared on
+    # both paths (lint:binding-parity). Under workerd the code reaches each
+    # peer through its binding above, which wins when present, at the address
+    # the placement gives. A URL here would be the image's own address for the
+    # peer, and the Worker's own fetch() of it goes through `internet`, which
+    # refuses a private address. Inv 16 (e) refuses an http(s) URL in a text
+    # binding here (ADR-0075 §14). A backend's `urlBinding` is not one of
+    # them: the declaration names it, and only Cloudflare binds it.
     ( name = "ROSARY_MCP_URL",
-      text = "",
-    ),
-    # ley-line-open daemon HTTP MCP (ADR-0002), reached here through LSP_MCP.
-    ( name = "LLO_MCP_URL",
       text = "",
     ),
     ( name = "SIGNET_URL",
@@ -318,16 +314,6 @@ const cloisterWorker :Workerd.Worker = (
     ),
     # cloister-companion (ADR-0005), reached here through COMPANION.
     ( name = "COMPANION_URL",
-      text = "",
-    ),
-    # mache MCP (ADR-0006), reached here through MACHE_MCP.
-    ( name = "MACHE_MCP_URL",
-      text = "",
-    ),
-    # canonical-hours MCP (docs/tenants/canonical-hours-mcp.md). Its input
-    # declares a urlBinding and no serviceBinding, so under workerd no binding
-    # reaches it yet.
-    ( name = "CANONICAL_HOURS_MCP_URL",
       text = "",
     ),
   ],

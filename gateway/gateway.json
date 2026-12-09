@@ -452,6 +452,7 @@
                   "urlBinding": "CANONICAL_HOURS_MCP_URL",
                   "dynamicTools": true,
                   "requiresSession": true,
+                  "serviceBinding": "CANONICAL_HOURS_MCP",
                   "claims": [
                     "get_board",
                     "trigger_tick",

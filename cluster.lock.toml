@@ -276,5 +276,5 @@ stripPrefix = ""
 claims = [ "get_board", "trigger_tick", "resolve_addressed_review_threads", "dismiss_stale_bot_reviews" ]
 dynamicTools = true
 urlBinding = "CANONICAL_HOURS_MCP_URL"
-serviceBinding = ""
+serviceBinding = "CANONICAL_HOURS_MCP"
 requiresSession = true

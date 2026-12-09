@@ -2030,11 +2030,11 @@ stand behind. Per CLAUDE.md, the model is extended before the seam ships.
 endpoint was named by an operator-declared binding rather than by the caller.*
 The URL comes from `env[urlBinding]` / `serviceBinding`, names the operator's
 declaration gives (`gateway/gateway.json`) and no tool argument reaches, so a
-caller cannot steer it. That each deployment path binds those names is held
-only in part: an input's `serviceBinding`, which the backends generated from it
-inherit, is bound on the workerd path (Inv 16 (d)), and nothing yet holds a
-`urlBinding`, or a `serviceBinding` written on a backend by hand, to either path
-(ADR-0090 §8, amended 2026-12-09, "Still open"). A name no path binds resolves
+caller cannot steer it. `lint:binding-parity` holds each name the
+declaration gives on each deployment path that binds it, as the kind it is
+read as: a backend's `urlBinding` on Cloudflare, and its `serviceBinding` on
+workerd. It refuses a name that reaches the reader from anywhere but the
+declaration (ADR-0090 §8, amended 2026-12-09). A name no path binds resolves
 to no endpoint, and the backend refuses the call; it never dials one the caller
 chose.
 
@@ -2061,7 +2061,7 @@ missing part.
 | # | Attack | Defense | Test |
 |---|---|---|---|
 | 21.1 | **Channel-as-content laundering** — attacker gets content in through a declared upstream, and the `fetchedOrigin` reads as provenance for bytes cloister never saw the source of | `fetchedOrigin` names the ENDPOINT, never a source the endpoint relayed. An upstream that relays must propagate its own origin set; absent that, the set is incomplete and derives no better than `origin-asserted` | upstream-relayed content must not derive `origin-attested` from the channel alone |
-| 21.2 | **Caller-steered ingress** — caller induces cloister to dial an attacker host so the fetch is cloister-vouched | URL comes from an operator-declared binding, never from tool args. That each path binds the declared name is held only in part (see "What cloister may vouch for, exactly"); an unbound name refuses the call rather than dialling anything | a tool arg that looks like a URL must not reach the dial |
+| 21.2 | **Caller-steered ingress** — caller induces cloister to dial an attacker host so the fetch is cloister-vouched | URL comes from an operator-declared binding, never from tool args. `lint:binding-parity` holds the declared name on each path that binds it (see "What cloister may vouch for, exactly"); an unbound name refuses the call rather than dialling anything | a tool arg that looks like a URL must not reach the dial |
 | 21.3 | **Origin-set as a read-oracle** — source URIs in an attestation reveal what an agent read, on the surface where peer existence was already an oracle (§9) | Origin rows follow the §9 disclosure rules: constant-time 404 on the disclosure endpoint, HMAC-signed cursors, no per-URI existence check. A disclosure response must not distinguish "no such origin" from "not yours" | disclosure of an origin set is scope-gated and shape-constant |
 | 21.4 | **Volume/pattern side channel** — origin-set SIZE leaks how many sources a run consulted even when URIs are withheld | Size is metadata about the run, not about a peer. Treated as in-scope for the same lease gate that governs the attestation row; not separately padded — recorded here so the decision is deliberate rather than absent | — |
 | 21.5 | **Unbounded origin growth** — a caller declares thousands of origins to bloat the attestation row / DO storage | Declared origins are caller input and MUST be bounded (count + per-URI length) before `unionOrigins`. Phase 1 filters non-strings but does **not** bound cardinality — OPEN, see below | a declaration of N origins beyond the cap is refused, not truncated silently |

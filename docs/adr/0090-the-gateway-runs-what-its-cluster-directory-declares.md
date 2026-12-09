@@ -386,16 +386,60 @@ declares it, as the kind it is read as, and one that stops holding is
 refused. `MACHE_MCP` and `LSP_MCP` left the list: the code reads them only by
 the names the declaration gives.
 
-Still open: a name the declaration gives is read through `bindingNamed`, so
-this rail does not hold it to a path. Other rails hold some of them on the
+**Amended 2026-12-09, a second time: a name the declaration gives is held
+on each path that binds it.** The names the code reads through
+`bindingNamed` are the declaration's: a backend's binding or URL var, the
+actor's public key, a tenant's binding. Other rails held some of them on the
 workerd path (Inv 16 (d) binds every input's `serviceBinding`, and Inv 7
-holds a tenant's binding to a connection). Nothing holds a backend's
-`urlBinding` to `wrangler.toml`, or any such name, on either path, to the
-kind its reader takes. The rail's next change reads the declaration,
-`gateway/gateway.json`, through `readGatewayDeclaration`, and holds each name
-it gives to the paths that read it, as that kind. The variable an `env://`
-spec names is chosen by a configuration value, so it is held when the vault
-derives its key, which it refuses to do from an unset one.
+holds a tenant's binding to a connection), and nothing held a backend's
+`urlBinding` to `wrangler.toml`, or any such name to the kind its reader
+takes.
+
+Each field of the declaration's types (`src/manifest/types.ts`) that holds
+one is typed `BindingName<K, P>` (`src/core-env.ts`): `K` is the kind its
+reader takes, and `P` the deployment paths that bind it. A backend's
+`urlBinding` is Cloudflare's alone, since a workerd config holds no URL
+(Inv 16 (e), ADR-0075 §14), and its `serviceBinding` is workerd's alone,
+since Cloudflare has no external services; every other field is both
+paths'. To TypeScript the type is `string`, so the checker keeps no name
+from coming from anywhere else, and `lint/lib/env-reads.mjs` reads where
+each one moves instead. A value given to a parameter of that type is a field
+of it, or a parameter of it of a declared function, method or constructor,
+whose callers are read the same way, and it names only kinds the parameter
+reads. No code sets such a field, so only the declaration the gateway reads
+gives one.
+
+`lint:binding-parity` reads each cluster directory's declaration,
+`gateway/gateway.json`, as the gateway's type, and holds each name it gives
+on each path its field's type names, as its kind: this repository's root on
+both paths, and each recipe on workerd, where its `cluster.toml` renders a
+config (a recipe ships no `wrangler.toml`). A field the declaration leaves
+out names nothing a path can bind, so it is refused on those paths, unless
+its type admits leaving it out (`| ""`). The actor's public key is one: the
+routes that read it publish no key without it, as they do when its value is
+empty, and two recipes declare none of those routes.
+
+It found one gap. canonical-hours' backend named no service binding, so
+under workerd it reached nothing, while the template declared its URL var
+empty for the old rule. The input declares `serviceBinding =
+"CANONICAL_HOURS_MCP"` now, bound by generation as the LLO daemon's is
+(ADR-0075 §17), and a host run gives its address. The template no longer
+declares the three URL vars only a backend names (`LLO_MCP_URL`,
+`MACHE_MCP_URL`, `CANONICAL_HOURS_MCP_URL`), and `Env` no longer lists them:
+the code reads none of them by name.
+
+The variable an `env://` key spec names is a configuration value's choice.
+It is written `ConfiguredName`, and admitted only in the files
+`CONFIGURED_READS` lists, the vault's key source, which refuses to derive a
+key from an unset one.
+
+Still open: a binding a path declares that the code reads by no name, and no
+declaration names, is not refused. Every binding on the root's two paths is
+one or the other. In two recipes the template's `INTERLACE_MASTER_PUBKEY` is
+neither, since their declarations leave the actor's key out: the template
+declares it for every gateway, though only a declaration names it. It is to
+be rendered from the declaration, as a connection's binding is, before that
+converse can be held.
 
 ## Not decided here
 
@@ -457,5 +501,5 @@ derives its key, which it refuses to do from an unset one.
 | §4 Kubernetes and Knative | not built. The gateway's host declares state, which the Kubernetes lowering does not give yet ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4, where a claim mounted at `/data` is that engineering), so the parser refuses the placement before the ConfigMap would matter. The ConfigMap is built with the claim |
 | §4 microVM | not built. It waits on the gateway running as a guest; until then the parser refuses a microVM placement of the gateway's host |
 | §5 configuration values | built (slice 3). Under compose a secret of the gateway's host is taken from compose's environment (ADR-0074 §4, amendment of 2026-12-09), and a microVM refuses one (§5, "As built"). `renderGatewayConfig` keeps a binding the template takes `fromEnvironment` when the gateway's host declares the value (`gatewayValueRows`, `cli/lib/cluster/hosts.mjs`) and binds it to the empty text otherwise, and `templateEnvironment` names the seven. Every placement sets the host's value rows through `placedEnvRows`: compose writes a literal, `task cluster:dev` passes one as `--var`, and `task serve:local` sets one over the shell's environment. `gen/test/emit-workerd-code.test.mjs` runs the image's workerd on three configs: a declared value it is given is read, a declared value its process lacks reads as unset, and the committed config, which declares none, reads none whatever the process has |
-| §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. Since the amendment of 2026-12-09 it reads what the code reads by type, with each read's kind, which each path must declare (`lint/lib/env-reads.mjs`), and refuses a value of `CoreEnv` or `Env` that loses their properties anywhere but `bindingNamed`; a name the declaration gives is not held to a path yet (§8, "Still open"). The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge") |
+| §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. Since the amendment of 2026-12-09 it reads what the code reads by type, with each read's kind, which each path must declare (`lint/lib/env-reads.mjs`), and refuses a value of `CoreEnv` or `Env` that loses their properties anywhere but `bindingNamed`. Since its second amendment it holds each name a cluster directory's declaration gives on each path that binds it, as its kind, and refuses a name that reaches a reader from anywhere but the declaration; a binding no code reads and no declaration names is not refused yet (§8, "Still open"). The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge") |
 | The notes in ADR-0004, ADR-0017, ADR-0031 and ADR-0089 | written with this ADR |

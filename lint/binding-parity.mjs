@@ -48,11 +48,19 @@
 //     [[services]], at the top and in each [env.*].
 //
 // A name the code computes (a backend's binding or URL var, the actor's public
-// key, a tenant's binding) is read through
-// `bindingNamed`, so it is not one of these reads. The declaration gives those
-// names, and holding each to the paths that read it, as the kind its reader
-// takes, is not built yet: ADR-0090 §8, amended 2026-12-09, "Still open",
-// names it as this rail's next change.
+// key, a tenant's binding) is read through `bindingNamed`, so it is not one of
+// these reads. The declaration gives those names: each field that holds one is
+// typed `BindingName<K, P>` (src/core-env.ts), `K` the kind its reader takes and
+// `P` the deployment paths that bind it, and lint/lib/env-reads.mjs refuses a
+// name that reaches a reader from anywhere else. So the names are read from the
+// declarations, gateway/gateway.json, as the gateway's type reads them, and
+// each is held on each path its field's type names, as its kind, in every
+// cluster directory: this checkout's, on both paths, and each recipe's, on
+// workerd where its cluster.toml renders a config (a recipe ships no
+// wrangler.toml). A field the declaration leaves out names nothing a path can
+// bind, so it is refused on those paths, unless its type admits it (`| ""`):
+// its reader takes no name as the binding unset (ADR-0090 §8, amended
+// 2026-12-09).
 //
 // Exit 0 clean, 1 on violations, 2 when a path or the code cannot be read.
 
@@ -63,8 +71,9 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
-import { GATEWAY_WORKER } from "../cli/lib/cluster/gateway-host.mjs";
-import { COMPUTED_READER, envReads } from "./lib/env-reads.mjs";
+import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../cli/lib/cluster/gateway-host.mjs";
+import { recipeNames } from "../gen/recipes.mjs";
+import { COMPUTED_READER, CONFIGURED_READS, NAME_TYPES, envReads } from "./lib/env-reads.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
 import { isDevInput, MODE } from "./no-dev-mode.mjs";
 
@@ -118,6 +127,15 @@ const WORKERD_KINDS = Object.freeze({
   service: "service",
 });
 
+/** The file each deployment path (`DeploymentPath`, src/core-env.ts) is read from, in a cluster directory. */
+export const PATH_FILES = Object.freeze({ workerd: GATEWAY_CONFIG_FILE, cloudflare: "wrangler.toml" });
+
+/** The declaration in a cluster directory, gateway/gateway.json, the gateway reads (ADR-0090 §2). */
+const DECLARATION_FILE = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.declaration}`;
+
+/** `file` in the cluster directory `directory`, relative to the checkout. */
+const inDirectory = (directory, file) => (directory === "." ? file : `${directory}/${file}`);
+
 /**
  * Every binding on the workerd path, with its kind: the bindings of the
  * gateway's Worker in the config the gateway's host serves,
@@ -139,19 +157,22 @@ const WORKERD_KINDS = Object.freeze({
  * gateway's name, or two: without the one, the workerd path's bindings are
  * not known, and parity would be checked against a guess.
  *
+ * @param {string} [root] the checkout, whose build the config's code is
+ * @param {string} [directory] the cluster directory, relative to `root`: the checkout's own, or a recipe's
  * @returns {Map<string, string>} each binding's name, and its kind
  */
-export function bindingsOnWorkerd(root = ROOT) {
-  const file = resolve(root, GATEWAY_CONFIG_FILE);
+export function bindingsOnWorkerd(root = ROOT, directory = ".") {
+  const name = inDirectory(directory, GATEWAY_CONFIG_FILE);
+  const file = resolve(root, name);
   if (!existsSync(file)) {
     throw new Error(
-      `lint-binding-parity: ${GATEWAY_CONFIG_FILE} not found. It is the workerd config the gateway's host serves, which ` +
+      `lint-binding-parity: ${name} not found. It is the workerd config the gateway's host serves, which ` +
       `\`cloister cluster generate\` renders from cluster.toml and config.capnp (ADR-0090 §2); without it the workerd path's bindings are not known`,
     );
   }
   const gateway = (evalGatewayConfig(file, root).services ?? []).filter((service) => service.name === GATEWAY_WORKER && service.worker);
   if (gateway.length !== 1) {
-    throw new Error(`lint-binding-parity: ${GATEWAY_CONFIG_FILE} declares ${gateway.length} Worker services named "${GATEWAY_WORKER}", the gateway's, and the rail reads the bindings of one`);
+    throw new Error(`lint-binding-parity: ${name} declares ${gateway.length} Worker services named "${GATEWAY_WORKER}", the gateway's, and the rail reads the bindings of one`);
   }
   const bindings = new Map();
   for (const binding of gateway[0].worker.bindings ?? []) {
@@ -204,18 +225,101 @@ export function bindingsInWrangler(root = ROOT) {
 }
 
 /**
+ * The cluster directories of the checkout at `root`, each with the deployment
+ * paths it has (PATH_FILES): this checkout's, on workerd (the config its
+ * cluster.toml renders) and on Cloudflare (wrangler.toml), and each recipe's
+ * (`recipeNames`), on workerd where its cluster.toml renders a config, as it
+ * does for a cluster whose gateway runs in a bundle. A recipe ships no
+ * wrangler.toml, so no Cloudflare path.
+ *
+ * @returns {{ directory: string, paths: { path: string, file: string, bindings: Map<string, string> }[] }[]}
+ */
+export function clusterDirectories(root = ROOT) {
+  const own = {
+    directory: ".",
+    paths: [
+      { path: "workerd", file: PATH_FILES.workerd, bindings: bindingsOnWorkerd(root) },
+      { path: "cloudflare", file: PATH_FILES.cloudflare, bindings: bindingsInWrangler(root) },
+    ],
+  };
+  const recipes = resolve(root, "recipes");
+  if (!existsSync(recipes)) return [own];
+  return [
+    own,
+    ...recipeNames(recipes).map((name) => {
+      const directory = `recipes/${name}`;
+      const file = inDirectory(directory, PATH_FILES.workerd);
+      return { directory, paths: existsSync(resolve(root, file)) ? [{ path: "workerd", file, bindings: bindingsOnWorkerd(root, directory) }] : [] };
+    }),
+  ];
+}
+
+/**
+ * What each cluster directory's declaration names, held on each of its paths
+ * that the name's field's type names, as the kind its reader takes. A name
+ * given at several places is reported once, at the first.
+ *
+ * @param {string} root
+ * @param {ReturnType<typeof clusterDirectories>} directories
+ * @param {(value: unknown, file: string) => import("./lib/env-reads.mjs").DeclaredName[]} declaredNames
+ * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
+ *   name once on each path's file that declares it as its kind
+ */
+export function declaredNameViolations(root, directories, declaredNames) {
+  const violations = [];
+  const held = new Set();
+  for (const { directory, paths } of directories) {
+    const file = inDirectory(directory, DECLARATION_FILE);
+    if (!existsSync(resolve(root, file))) {
+      if (paths.length === 0) continue;
+      throw new Error(`lint-binding-parity: ${file} not found. It is the declaration the gateway reads (ADR-0090 §2), which names the bindings ${paths.map((p) => p.file).join(" and ")} must declare`);
+    }
+    const found = new Map();
+    for (const given of declaredNames(JSON.parse(readFileSync(resolve(root, file), "utf8")), file)) {
+      const unread = given.paths.filter((p) => !Object.hasOwn(PATH_FILES, p));
+      if (unread.length > 0) {
+        throw new Error(`lint-binding-parity: ${given.field} names the deployment path ${unread.join(", ")}, which the rail reads from no file (PATH_FILES)`);
+      }
+      for (const path of paths) {
+        if (!given.paths.includes(path.path)) continue;
+        let problem;
+        if (given.name === "") {
+          if (given.leftOut) continue;
+          problem = `gives ${given.field} no name, which ${path.path} reads as a ${given.kind}: ${path.file} can bind none, so its reader there reads nothing, ` +
+            `and its type does not admit leaving it out (\`| ""\`)`;
+        } else if (!path.bindings.has(given.name)) {
+          problem = `names ${given.name} as ${given.field}, which ${path.path} reads as a ${given.kind}, and ${path.file} declares no binding of that name`;
+        } else if (path.bindings.get(given.name) !== given.kind) {
+          problem = `names ${given.name} as ${given.field}, which ${path.path} reads as a ${given.kind}, and ${path.file} declares it as ${path.bindings.get(given.name)}`;
+        } else {
+          held.add(`${path.file}\0${given.name}`);
+          continue;
+        }
+        const at = found.get(problem) ?? found.set(problem, []).get(problem);
+        at.push(given.at);
+      }
+    }
+    for (const [problem, at] of found) {
+      violations.push({ name: `${file} at ${at[0]}${at.length > 1 ? ` and ${at.length - 1} more` : ""}`, problem });
+    }
+  }
+  return { violations, held: held.size };
+}
+
+/**
  * Every violation in the checkout at `root`, whose one-sided bindings are
  * `asymmetry`'s keys.
  *
- * @returns {{ name: string, problem: string }[]} `name` is a binding's name, or,
- *   for a value of the environment's types that loses them, its `file:line`
+ * @returns {{ name: string, problem: string }[]} `name` is a binding's name;
+ *   for a value of the environment's types that loses them, or a name that
+ *   comes from somewhere other than a declaration, its `file:line`; and for a
+ *   name a declaration gives, the declaration and the place in it
  */
 export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
-  const { reads, erasures } = envReads(root);
-  const paths = [
-    { file: "wrangler.toml", bindings: bindingsInWrangler(root) },
-    { file: GATEWAY_CONFIG_FILE, bindings: bindingsOnWorkerd(root) },
-  ];
+  const { reads, erasures, names, declaredNames } = envReads(root);
+  const directories = clusterDirectories(root);
+  const own = directories.find((d) => d.directory === ".");
+  const paths = [...own.paths].reverse();
   const out = [];
   for (const erasure of erasures) {
     if (erasure.allowed) continue;
@@ -257,6 +361,8 @@ export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
   for (const name of Object.keys(asymmetry).sort()) {
     if (!reads.has(name)) out.push({ name, problem: "carries a declared asymmetry, and the code reads no binding of that name: delete the entry" });
   }
+  for (const { at, problem } of names) out.push({ name: at, problem });
+  out.push(...declaredNameViolations(root, directories, declaredNames).violations);
   return out;
 }
 
@@ -271,13 +377,17 @@ function main() {
     return 2;
   }
   if (violations.length === 0) {
-    const { reads, erasures } = envReads(ROOT);
+    const { reads, erasures, configured, declaredNames } = envReads(ROOT);
     const devMode = [...reads.keys()].filter(isDevModeName);
+    const directories = clusterDirectories(ROOT);
+    const { held } = declaredNameViolations(ROOT, directories, declaredNames);
     console.log("lint-binding-parity: clean ✓");
     console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name resolve on both deployment paths, as the kind they are read as, or carry a declared asymmetry`);
     console.log(`  ${Object.keys(DECLARED_ASYMMETRY).length} declared asymmetr(ies), each read and declared on one path`);
     console.log(`  ${devMode.length} name(s) of dev mode read and declared on neither path, which only a dev run supplies`);
     console.log(`  ${erasures.length} place(s) a value of CoreEnv or Env loses their properties, each in ${COMPUTED_READER.name}`);
+    console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it, as the kind it is read as`);
+    console.log(`  ${configured.length} read(s) of a name a configuration value gives (${NAME_TYPES.configured}), each in ${CONFIGURED_READS.join(", ")}`);
     return 0;
   }
   console.error(`lint-binding-parity: ${violations.length} violation(s)\n`);
@@ -293,6 +403,10 @@ function main() {
   console.error(`  connection in cluster.toml, then run \`cloister cluster generate\`, which`);
   console.error(`  renders ${GATEWAY_CONFIG_FILE}. Or add it to DECLARED_ASYMMETRY with the`);
   console.error(`  reason it is legitimately one-sided.`);
+  console.error(`\n  A name a declaration gives is bound on each path its field's type names`);
+  console.error(`  (${NAME_TYPES.declared}<K, P>, ${NAME_TYPES.file}): name it in cluster.toml (for a`);
+  console.error(`  generated backend, its input's urlBinding or serviceBinding, then`);
+  console.error(`  \`cloister cluster resolve\`), and declare it on that path as above.`);
   return 1;
 }
 
