@@ -8,6 +8,31 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The rails read what the gateway runs (ADR-0090 §8)
+
+- `lint:bundle-isolation` runs every invariant over this repository's root
+  and over each recipe, and reads, for each, the `gateway/config.capnp` its
+  `cluster.toml` renders, evaluated with a `code.capnp` written from the
+  template, joining its Workers to the bundle that runs the gateway. It read
+  one cluster before, the root's, and one config, the template with the
+  root's bindings added, so the sockets the render writes and every recipe
+  went unread. It reads the template only for what a person writes there
+  (Inv 16 (a), and Inv 19's names of a Worker a host runs for another
+  bundle). A finding says whether the template declares what it found or the
+  rendered file is not what `cluster.toml` renders; a missing file is
+  explained by running the render. A cluster directory that runs the gateway
+  in no bundle has no rendered config: no Worker is read for it, and an edge
+  inside a host is refused there.
+- Each recipe's `cluster.toml` declares what the invariants hold it to: an
+  `executionMode` for each external bundle, with the exit of each `process`
+  one (Inv 13), and `KEK_HELPER` among the router's `holdsCredential`
+  (Inv 16).
+- `lint:no-dev-mode` reads each rendered config, in place of the template.
+- The render writes the sockets list, a socket for each port the gateway's
+  host declares, and refuses a socket written in `config.capnp`, which it
+  replaced unread. The template's list is empty.
+- `withConnectionBindings`, the model of the render the rails read, retires.
+
 ### 2026-12 — The gateway runs what its cluster directory declares (ADR-0090, slice 2)
 
 - The gateway image carries code and no config. Its build writes

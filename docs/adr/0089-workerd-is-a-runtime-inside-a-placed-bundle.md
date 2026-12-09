@@ -506,7 +506,10 @@ Not decided here:
 - Building a hosted Worker's service into its host's config from the
   declaration. The config declares it by hand, and the bundle claims it.
 - Which config belongs to which host when a cluster has more than one
-  workerd image. The rails read this repository's gateway config.
+  workerd image. The rails read the config each cluster directory renders
+  for the gateway's host
+  ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+  §8).
 
 ## Alternatives considered
 
@@ -553,10 +556,11 @@ What the built parts do not reach yet:
   it is. A Worker in the inputs is joined to a bundle only when exactly one
   bundle matches it, and a hosted Worker is never matched to a workload of
   its name.
-- The rails read one config, this repository's gateway's. A Worker in
-  another bundle's workerd is reported as not read, and an edge inside that
-  workerd is refused (Inv 19), because nothing would hold what the graph
-  says of it.
+- The rails read one config for each cluster directory, the
+  `gateway/config.capnp` it renders for the gateway's host (ADR-0090 §8,
+  built). A Worker in another bundle's workerd is reported as not read, and
+  an edge inside that workerd is refused (Inv 19), because nothing would
+  hold what the graph says of it.
 - Nothing ties the image a host runs to the declaration its config was
   written from (§4's amendment). An edge inside a host is read for an image
   built from this declaration.

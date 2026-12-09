@@ -14,9 +14,9 @@
 // declares in cluster.toml, and one external service per
 // connection to a peer outside the workerd, named `<worker>.<binding>` so
 // that two Workers of one config can read bindings of one name
-// (worker-connections.mjs says which, and names them). The rails read
-// config.capnp with the same entries added (withConnectionBindings), so they
-// check what the host runs.
+// (worker-connections.mjs says which, and names them). lint:bundle-isolation
+// reads the config the render wrote, so it checks what the host runs
+// (ADR-0090 §8).
 //
 // A peer that is not a bundle is written there too: an input that runs in no
 // bundle (the LLO daemon, a host process) and declares the `serviceBinding`
@@ -47,7 +47,7 @@
 
 import { hostNameIn, inputHosts } from "./hosts.mjs";
 import { bindingNameProblem, externalServiceName, workerConnections } from "./worker-connections.mjs";
-import { NO_NETWORK_SERVICE, noNetworkServiceLines } from "./workerd-no-network.mjs";
+import { noNetworkServiceLines } from "./workerd-no-network.mjs";
 
 /** The address of an external service no placement has wired. */
 export const UNWIRED_ADDRESS = "127.0.0.1:0";
@@ -237,7 +237,8 @@ export function templateWorkers(template) {
  * hosts. The text is not parsed here (the image
  * is built with no capnp compiler): whether the template already declares a
  * name a connection is bound under is Inv 16 (a)'s to check, on the
- * evaluated config, and a test holds this text to withConnectionBindings.
+ * evaluated template; Inv 16's other checks read the rendered config this
+ * text becomes.
  *
  * @param {string} template
  * @param {object} cluster a parsed cluster
@@ -289,62 +290,4 @@ export function emitConnectionBindings(template, cluster) {
     ]);
   }
   return lines.flatMap((line, index) => replacement.get(index) ?? [line]).join("\n");
-}
-
-/**
- * `config` (config.capnp evaluated to JSON) with the connections' and the
- * inputs' external services and bindings and the no-network Worker added, as
- * `emitConnectionBindings` writes them: the config the gateway's host runs,
- * less what the render writes beside them (GATEWAY_BINDINGS,
- * gateway-config.mjs), for a rail to read. Does not change `config`.
- *
- * The no-network Worker is given evaluated, by the caller: what `capnp eval`
- * prints for `noNetworkServiceValue()`. This module runs no capnp, and a copy
- * of that written by hand here would be one more thing to hold equal.
- *
- * Throws when a connection's Worker, or the Worker a connection targets, is
- * not a Worker service in `config`, when `config`'s Workers are claimed in
- * two hosts, and when `noNetwork` is not a service of the no-network Worker's
- * name.
- *
- * @param {{services?: Array<object>}} config
- * @param {object} cluster a parsed cluster
- * @param {{name: string, worker: object}} noNetwork the no-network Worker's service entry, evaluated
- */
-export function withConnectionBindings(config, cluster, noNetwork) {
-  if (noNetwork?.name !== NO_NETWORK_SERVICE || !noNetwork.worker) {
-    throw new Error(
-      `withConnectionBindings needs the no-network Worker's service entry, evaluated, and was given ${JSON.stringify(noNetwork?.name)}. ` +
-        `The emitter writes that entry into every config, so the config a rail reads has it too (ADR-0013)`,
-    );
-  }
-  const rows = configConnections(cluster, (config.services ?? []).filter((s) => s.worker).map((s) => s.name));
-  const isWorker = (name) => (config.services ?? []).some((s) => s.name === name && s.worker);
-  for (const r of rows) {
-    if (!isWorker(r.worker)) {
-      throw new Error(`bundle "${r.bundle}" names workerdServiceName "${r.worker}", and config.capnp declares no Worker service of that name (${CITE})`);
-    }
-    if (!r.external && !isWorker(r.service)) {
-      throw new Error(
-        `bundle "${r.bundle}" reads connection "${r.connection}" as "${r.name}", whose target runs inside the workerd as ` +
-          `Worker "${r.service}", and config.capnp declares no Worker service of that name (${CITE})`,
-      );
-    }
-  }
-  const inputs = inputBindings(cluster, (config.services ?? []).filter((s) => s.worker).map((s) => s.name));
-  for (const r of inputs) {
-    if (!isWorker(r.worker)) {
-      throw new Error(`bundle "${r.host}" names workerdServiceName "${r.worker}", and config.capnp declares no Worker service of that name (${CITE})`);
-    }
-  }
-  // The shapes `capnp eval` prints for what emitConnectionBindings writes,
-  // defaults included; a test holds the two equal.
-  const binding = (r) => ({ name: r.name, service: { name: r.service, props: { empty: null } } });
-  const external = (r) => ({ name: r.service, external: { address: UNWIRED_ADDRESS, http: { style: "host" } } });
-  const services = (config.services ?? []).map((s) => {
-    const own = [...rows.filter((r) => r.worker === s.name), ...inputs.filter((r) => r.worker === s.name)];
-    if (own.length === 0 || !s.worker) return s;
-    return { ...s, worker: { ...s.worker, bindings: [...(s.worker.bindings ?? []), ...own.map(binding)] } };
-  });
-  return { ...config, services: [...services, ...rows.filter((r) => r.external).map(external), ...inputs.map(external), noNetwork] };
 }

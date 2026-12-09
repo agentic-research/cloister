@@ -106,16 +106,11 @@ const config :Workerd.Config = (
     ),
   ],
 
-  # The render writes a socket for each port the gateway's host declares,
-  # named for the port and serving its own Worker (ADR-0090 §2). This one is
-  # the one the rails read, which Inv 19 holds to the root's port.
-  sockets = [
-    ( name = "http",
-      address = "*:8787",
-      http = (),
-      service = "cloister",
-    ),
-  ],
+  # The render writes this list: a socket for each port the gateway's host
+  # declares in [[bundles.ports]], named for the port and serving its own
+  # Worker (ADR-0090 §2). It refuses a socket written in config.capnp, which
+  # would serve nothing.
+  sockets = [],
 );
 
 const cloisterWorker :Workerd.Worker = (

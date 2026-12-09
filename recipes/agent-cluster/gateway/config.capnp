@@ -111,9 +111,10 @@ const config :Workerd.Config = (
     ),
   ],
 
-  # The render writes a socket for each port the gateway's host declares,
-  # named for the port and serving its own Worker (ADR-0090 §2). This one is
-  # the one the rails read, which Inv 19 holds to the root's port.
+  # The render writes this list: a socket for each port the gateway's host
+  # declares in [[bundles.ports]], named for the port and serving its own
+  # Worker (ADR-0090 §2). It refuses a socket written in config.capnp, which
+  # would serve nothing.
   sockets = [
     # Generated from cluster.toml (ADR-0090 §2): bundle "cloister-router", port "mcp".
     ( name = "mcp", address = "*:8787", http = (), service = "cloister" ),
@@ -256,7 +257,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:2c6940c5061ca0cea8805bae3ad19c1f9a350f9cc1ba2ffa25a9dbaa5242b27b" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:4897cb4c69cac5e6f745975b5c205bfbf8896758661917fd50b709239e311bb7" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".
     ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),

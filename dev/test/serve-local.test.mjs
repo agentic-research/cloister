@@ -113,9 +113,7 @@ const config :Workerd.Config = (
     # @cloister:connection-services
     ( name = "${STORE_SERVICE}", disk = ( path = "/data", writable = true ) ),
   ],
-  sockets = [
-    ( name = "http", address = "*:8787", http = (), service = "cloister" ),
-  ],
+  sockets = [],
 );
 
 const gatewayWorker :Workerd.Worker = (

@@ -59,10 +59,12 @@ top-level docs describe *what*.
   `gateway/config.capnp`, which imports the code: a connection's binding
   (`NOTME`, `MACHE_MCP`, …), whose address the placement gives on workerd's
   command line (ADR-0075 §14), the binding of an input that runs in no bundle
-  (`LSP_MCP`, the LLO daemon's, §17), the no-network Worker (ADR-0013), and
-  the declaration. So only a binding the gateway's code reads whatever the
-  cluster (`KEK_HELPER`) is declared in `config.capnp`. Each half records the
-  template's digest, and the gateway refuses to start when they differ.
+  (`LSP_MCP`, the LLO daemon's, §17), the no-network Worker (ADR-0013), a
+  socket for each port the gateway's host declares (it refuses one written in
+  the template), and the declaration. So only a binding the gateway's code
+  reads whatever the cluster (`KEK_HELPER`) is declared in `config.capnp`.
+  Each half records the template's digest, and the gateway refuses to start
+  when they differ.
 - **`docs/adr/`** — every architectural decision lives here. Add a new
   numbered ADR before changing the substrate. **Per-ADR design status is
   GENERATED — see [`docs/adr/INDEX.md`](docs/adr/INDEX.md)**, derived from
@@ -139,14 +141,19 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 15 | A bundle description or rationale that cites a file in this repository names one that exists, at a line it has; another repository's file is cited `<repo>:<path>` | cloister-ca2582 |
 | 16 | One name per connection, generated and bound: an env row bound to a connection is a service binding of that name on its bundle's Worker, and so is the `serviceBinding` of an input that runs in no bundle, on its host's own Worker; each is written from cluster.toml into the config the gateway's host serves (`gateway/config.capnp`) and declared by hand nowhere, and neither is the no-network Worker's service; every other binding to an `external` or `network` service is listed in its bundle's `holdsCredential`; an external service is bound under one name and its address is `127.0.0.1:0`, the placement giving the real one, and no text binding in the config is an http(s) URL; every input's `serviceBinding` is bound | ADR-0075 §13, §14, §17 |
 | 17 | A cluster-tier Worker's bindings are `service` or `text` bindings, the kinds Inv 4 and Inv 16 read. Any other member of workerd's `Binding` is refused, with no list of them | ADR-0013, amended 2026-12-05 |
-| 18 | Every bundle of the config's host that names a Worker (the host's own, or a Worker inside its workerd) is a Worker service `config.capnp` declares | ADR-0089 §2, §3 |
+| 18 | Every bundle of the config's host that names a Worker (the host's own, or a Worker inside its workerd) is a Worker service its `gateway/config.capnp` declares | ADR-0089 §2, §3 |
 | 19 | An edge inside a host is held by its binding: `config.capnp` names a Worker the host runs for another bundle once, as its service (the bindings to it are generated from declared connections, and its name anywhere else is refused, with no list of the fields that designate a service); every socket serves the host's own Worker, at a port the host declares, and every listener the host declares (a port row, its `ipcSocket`, its `httpPort`) is a socket the config serves; and an edge inside a host whose config the rail does not read is refused | ADR-0089 §4, amended 2026-12-05 and 2026-12-09 |
 | 20 | What the config's workerd writes to disk is kept across runs: every writable `disk` service lies at or beneath `/data`, where every placement gives a bundle the state it declares, and the bundle whose workerd it is declares `state`. `lint/test/image-state.test.mjs` holds the Durable Object store to `/data` itself and the image's `/data` to its user | ADR-0078 §4 |
 
-The rail joins a Worker in `config.capnp` to a bundle by host and name
-(`hostOf`, `cli/lib/cluster/hosts.mjs`), never by name alone: a Worker's name
-is private to its host. It holds the host link by the parser's own rule first,
-and refuses a config whose Workers two hosts claim (ADR-0089).
+The rail runs over this repository's cluster and each recipe's, and reads
+the config each one's `cluster.toml` renders, `gateway/config.capnp`, evaluated
+with a `code.capnp` written from the template (ADR-0090 §8). It reads the
+template, `config.capnp`, only for what a person writes there: Inv 16 (a) and
+Inv 19's names of a Worker a host runs for another bundle. It joins a Worker in
+the rendered config to a bundle by host and name (`hostOf`,
+`cli/lib/cluster/hosts.mjs`), never by name alone: a Worker's name is private
+to its host. It holds the host link by the parser's own rule first, and
+refuses a config whose Workers two hosts claim (ADR-0089).
 
 `cloister cluster graph` reads `cluster.toml` only, so what it says of an edge
 inside a host is a function of the declaration (`insideHostHold`,
@@ -175,7 +182,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:silent-swallow` | a bare `catch {}` on the trust/IO surface must surface the error or carry `lint-allow-silent: <reason>` | `cloister-bd7210` |
 | `lint:log-shape` | operational logs on the trust surface are structured (`logEvent`), never ad-hoc strings | `cloister-bd7e51` |
 | `lint:dev-escape` | no committed `[inputs.*] from =` dev-escape (it wins over `ref`) | ADR-0026 |
-| `lint:no-dev-mode` | no configuration this repository ships turns dev mode on: `CLOISTER_MODE` is unset or the literal `prod`, and no `DEV_*` key is set. Each is read by its parser: the template of the gateway's workerd config (evaluated, with the bindings the render writes), `wrangler.toml` (its `keep_vars` refused), and every bundle's env rows in `cluster.toml` and each recipe's. A Cloudflare secret is outside what it reads | ADR-0042 / ADR-0053 |
+| `lint:no-dev-mode` | no configuration this repository ships turns dev mode on: `CLOISTER_MODE` is unset or the literal `prod`, and no `DEV_*` key is set. Each is read by its parser: the gateway's workerd config each cluster directory renders, `gateway/config.capnp` (evaluated with a `code.capnp` written from the template), `wrangler.toml` (its `keep_vars` refused), and every bundle's env rows in `cluster.toml` and each recipe's. A Cloudflare secret is outside what it reads | ADR-0042 / ADR-0053 |
 | `config:check` | no `.env.local` value silently shadowed by `.dev.vars` under `wrangler dev` | `cloister-21f273` |
 | `lint:upstream-pins` | ONE ley-line-open version across every hand-stated channel (input ref, Cargo deps, generator lock, and each vendored spec fixture) + one full-commit rev across the Cargo pins, which every Cargo.lock records | `cloister-9170d0` |
 | one pnpm (`lint/test/pnpm-pin.test.mjs`) | pnpm's version is written once, as `packageManager` in `package.json`. pnpm records it in `pnpm-lock.yaml` with its checksums, and a frozen install refuses a record of another. No other tracked file writes a version: the workflows use one pinned `pnpm/setup`, which reads `package.json`, and the image recipe and the install image ask npm for what it names, each run by the test. pnpm reads its settings from `pnpm-workspace.yaml`; it takes only registry and auth settings from an `.npmrc`, and this tree has none. `pnpm-lock.yaml` is two YAML documents, so read it through `lint/lib/pnpm-lock.mjs` | `cloister-ca2582` |
