@@ -72,6 +72,12 @@ ships a value of that type at the root of their repo (`<repo>/cloister.capnp`)
 declaring routes + backends. A top-level workspace manifest can import many,
 concatenate their route lists, and emit one merged binding for the worker.
 
+**Amended 2026-12-09 ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)):** the gateway
+runs the value its cluster directory declares, not one compiled into its
+image. `cloister cluster generate` writes it as `gateway/gateway.json`, the
+same `Gateway` in capnp's JSON form, and checks it against the schema's
+generated zod. The schema stays here; `<repo>/cloister.capnp` retires.
+
 ### Schema shape (illustrative — final lives in `manifest/cloister.capnp`)
 
 ```capnp

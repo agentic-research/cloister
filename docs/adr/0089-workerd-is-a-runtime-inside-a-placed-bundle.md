@@ -565,3 +565,8 @@ What the built parts do not reach yet:
   Worker's, which the template marks
   ([ADR-0017](0017-emit-workerd-config-generator.md), 2026-12-06 amendment).
   A hosted Worker's modules are the files `config.capnp` names for it.
+
+[ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+(2026-12-09) decides the second and third for the gateway's host: it runs
+the `gateway/config.capnp` its cluster directory renders, every placement
+gives it that file, and the rails read each cluster directory's.
