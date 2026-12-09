@@ -106,7 +106,9 @@ jobs:
         # Per ADR-0014 the keystore backend is intentionally
         # platform-native; the Linux build environment requirement is
         # accepted cost.
-        run: sudo apt-get update && sudo apt-get install -y capnproto libdbus-1-dev pkg-config strace
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: capnproto libdbus-1-dev pkg-config strace
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # Required by `task rs:cas:wasm` and `task rs:sign:host`, both
@@ -299,7 +301,9 @@ jobs:
         # `rs:host-runtime:llo`, whose `capnp-json` build script compiles a
         # schema that imports `/capnp/c++.capnp`. The `capnproto` package is
         # just the compiler; the standard includes ship in `libcapnp-dev`.
-        run: sudo apt-get update && sudo apt-get install -y capnproto libcapnp-dev libdbus-1-dev pkg-config strace
+        uses: ./.github/actions/ubuntu-packages
+        with:
+          packages: capnproto libcapnp-dev libdbus-1-dev pkg-config strace
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # See the lint job's matching step for the rustup-race rationale.

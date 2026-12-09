@@ -1,9 +1,8 @@
 # cross-check-fixtures.capnp — reference encodings for the substrate-equivalence
 # proof in Phase 2D-codec.D (cloister-5183bc).
 #
-# Usage:
-#   capnp eval -I .. --no-standard-import \
-#     wire/cross-check-fixtures.capnp <name> -b
+# Usage, from the repository's root:
+#   capnp eval --no-standard-import wire/cross-check-fixtures.capnp <name> -b
 #
 # Compiled bytes for each const are saved as a TS Uint8Array literal in
 # test/wire/fixtures/canonical.ts via gen/wire-fixtures.mjs.
@@ -12,7 +11,13 @@
 # capnp reference encoder.
 
 @0xc1c0c0c0c0c0c1c0;
-using Wire = import "/cloister/wire/cloister.capnp";
+# A relative import, as cloister.capnp's of go.capnp is: it names the schema
+# beside this file, so the fixtures are evaluated against the schema of the
+# checkout they are in, with no import path. An absolute one needs an import
+# root holding a `cloister/` directory, and in a worktree the root found was
+# the main checkout's parent, so a worktree's fixtures read another branch's
+# schema.
+using Wire = import "cloister.capnp";
 
 # ── Manifest fixtures ─────────────────────────────────────────────────────
 

@@ -102,7 +102,7 @@ dispatches MCP tool calls to `ToolBackend`s.
 | Add a new public path | `routes/<name>.ts` + manifest schema entry + `manifest/runtime.ts` branch |
 | Add a new MCP backend kind | `manifest/backends/<kind>.ts` + manifest schema field + `manifest/types.ts` mirror + `manifest/runtime.ts` branch |
 | Add a new MCP tool to an existing backend | declare it in `cluster.toml`, with its input schema registered in `src/tool-schemas/` when the gateway's code serves it, or as its `inputSchemaJson` when an upstream does; `task cluster:toml cluster:ts` writes `gateway/gateway.json` and `src/generated/cluster.ts` |
-| Touch the wire format | `src/wire/<file>.ts` + `wire/cloister.capnp` schema + regenerate fixtures via `task wire:fixtures` |
+| Touch the wire format | `src/wire/<file>.ts` + `wire/cloister.capnp` schema + regenerate fixtures via `task wire:fixtures` (`task lint` fails until you do) |
 | Add a Durable Object | new file alongside `beads.ts`, register in `wrangler.toml` + `config.capnp` (must travel together) |
 
 ## Worker entry

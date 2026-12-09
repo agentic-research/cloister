@@ -1,0 +1,50 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+#
+# Every workflow step that installs an Ubuntu package uses this action, and
+# lint/test/ci-gate.test.mjs refuses an apt command written in a workflow.
+#
+# A runner image decides which apt sources it configures, and one image left
+# out the Ubuntu archive: ubuntu-26.04 20261207.23.1, on AWS-hosted runners,
+# listed only Microsoft's repository, so `apt-get install capnproto` found no
+# package and the job failed before it ran a check. The same workflow passed
+# on 20261129.15.1, whose sources hold Azure's mirror of the archive. So the
+# archive is named here, for the release the runner runs, and an install no
+# longer depends on the image's configuration. The image's own sources are
+# left as they are.
+name: Ubuntu packages
+description: >-
+  Install packages from the Ubuntu archive for the runner's release, whatever
+  apt sources the runner image configures.
+inputs:
+  packages:
+    description: The packages to install, separated by spaces. Only these are installed, without recommends.
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Install from the Ubuntu archive
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+      run: |
+        set -euo pipefail
+        . /etc/os-release
+        # Ubuntu serves amd64 and i386 from the archive, and every other
+        # architecture from ports.
+        case "$(dpkg --print-architecture)" in
+          amd64 | i386) archive=http://archive.ubuntu.com/ubuntu/ ;;
+          *) archive=http://ports.ubuntu.com/ubuntu-ports/ ;;
+        esac
+        # The key the archive is signed with, as the ubuntu-keyring package
+        # ships it: dpkg names the file, whatever its extension.
+        keyring=$(dpkg -L ubuntu-keyring | grep -m1 -E '/ubuntu-archive-keyring\.(gpg|pgp)$') || {
+          echo "::error::ubuntu-keyring ships no ubuntu-archive-keyring, so the archive cannot be verified"
+          exit 1
+        }
+        printf 'Types: deb\nURIs: %s\nSuites: %s %s-updates %s-security\nComponents: main universe\nSigned-By: %s\n' \
+          "$archive" "$VERSION_CODENAME" "$VERSION_CODENAME" "$VERSION_CODENAME" "$keyring" |
+          sudo tee /etc/apt/sources.list.d/ubuntu-archive.sources > /dev/null
+        sudo apt-get update
+        read -ra packages <<< "$PACKAGES"
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+        dpkg-query -W "${packages[@]}"

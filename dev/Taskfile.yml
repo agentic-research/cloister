@@ -45,6 +45,7 @@ tasks:
     sources:
       - src/wire/**/*.ts
       - wire/cloister.capnp
+      - wire/go.capnp
       - dev/verify-wire-roundtrip.mjs
       - tsconfig.verify.json
 
