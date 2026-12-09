@@ -353,6 +353,30 @@ Two limits stay:
   hold what each placement writes for one against what it writes for the
   host's own edge, from one declaration.
 
+**Amended 2026-12-09: the declaration is held to the config as well.**
+Inv 19 held each socket in the config to a port the host declares, and
+nothing held the other direction. `cluster.toml` gave the gateway an
+`ipcSocket`, `/run/cloister-uds/router.sock`, that its config never served.
+No connection dialed it, and compose mounted its directory into the gateway
+for it. Four recipes copied the line.
+
+Inv 19 now holds both directions. Every listener the host declares is a
+socket its config serves: each `[[bundles.ports]]` row, its `ipcSocket` and
+its `httpPort`, compared as written, as the sockets are. Fields that name
+one listener are one listener. So the declaration and the config name the
+same listeners, and a caller sent to one the host declares finds it served.
+The gateway's `ipcSocket` is removed from `cluster.toml` and from the four
+recipes.
+
+A socket is still held to a port row only, since a connection's target is a
+port (ADR-0075 §9). So a host that serves its `ipcSocket` declares a port row
+for it too, and the rail says so.
+
+The rail reads the repository's own `cluster.toml` and `config.capnp`. A
+recipe runs the gateway image built from the repository's declaration, so it
+is not held to that config. That is the open item this section names above:
+an image does not say which declaration it was built from (ADR-0075 §14).
+
 ### 5. An input's host is written the same way
 
 An input's `tenancy.workerdId` names the bundle that hosts the input. Inv 6
@@ -445,7 +469,8 @@ or refuse it by name.
   name. One config is one process: the Workers a cluster claims in it
   belong to one host, as its own Worker or as Workers it hosts.
 - The rail §4 names, before any edge inside a host reads `capability`. It
-  is Inv 19 (§4, amended).
+  is Inv 19 (§4, amended 2026-12-05), which also holds each listener the
+  host declares to a socket its config serves (§4, amended 2026-12-09).
 - A test holds `cloister cluster graph` to the emitters for an edge inside
   a host and for an edge that leaves one, as ADR-0075 §3 does for compose.
 - One function, `leavingHostHold`, reads an edge out of a host for the
@@ -513,7 +538,7 @@ Not decided here:
 | §4 a Worker's connection out of its host, in every placement | built, for the host's own Worker ([ADR-0075](0075-one-graph.md) §15) and for a Worker inside it (§4, amended 2026-12-08): compose, the Kubernetes and Knative lowering and the microVM plan each give the binding its address on workerd's command line, after the host's args, through one function (`hostFlags`), and none writes a variable for a Worker. `inspect --env` holds each flag to the connection's target in that environment. Not run in a cluster or a microVM in CI |
 | §4 placement, boundary and limits read through the host | built: the graph, compose, the Kubernetes and Knative lowering, the microVM plan, `cluster up` and the topology page read through `hostOf`. None writes anything for a hosted Worker or for an edge inside a host, and a test holds each to that. Each lowers a Worker's edge out of its host as the host's own (`dialerOf`), and a test holds each to what it writes for the host's |
 | Rails: a Worker in a config joined to a bundle by host and name | built: `lint:bundle-isolation` holds the host link by the parser's rule, joins by host and name, and refuses a config whose Workers two hosts claim. Inv 18 holds each bundle of the config's host that names a Worker to a Worker service the config declares |
-| §4 strength of an edge inside a host, and its rail | built, as §4's amendment says: `insideHostHold` reads the strength from the declaration, for the graph and for the parser's `minStrength` check, and `lint:bundle-isolation` Inv 19 holds the config to it. No committed cluster has such an edge. Inv 19 holds the gateway's one socket to its declared port on the shipped tree |
+| §4 strength of an edge inside a host, and its rail | built, as §4's amendment says: `insideHostHold` reads the strength from the declaration, for the graph and for the parser's `minStrength` check, and `lint:bundle-isolation` Inv 19 holds the config to it. No committed cluster has such an edge. Inv 19 holds the gateway's one socket to its declared port on the shipped tree, and, since 2026-12-09, each listener the gateway declares to a socket its config serves |
 | §4 a cluster-tier Worker inside a host has no way out but its bindings | built: the emitter writes the no-network Worker into every config, and Inv 1 holds a cluster-tier Worker to it and to setting no compatibility flag ([ADR-0013](0013-slice-grant-enforcement.md), 2026-12-06 amendment). `gen/test/emit-workerd-config.test.mjs` takes one declaration of a host and a cluster-tier Worker inside it: the rail accepts it, the build writes its config, and the pinned workerd runs it. The host's binding reaches the Worker, and the Worker's `fetch()` and `connect()` reach nothing. Its compatibility date is read by the flags workerd turns on at it, and admitted when each has been read (the same ADR's second amendment of that date). That amendment found that a binding to a hosted Worker reaches every method of its entrypoint, which no declaration narrows |
 | §4 strength of an edge between two hosts, with a hosted Worker at one end | built, as §4's amendment of 2026-12-08 says: the edge is its hosts', and `leavingHostHold` makes it `none` where the host's process is not shown to carry it for the declaring Worker alone, for the graph and for the parser's `minStrength` check. The same reading holds the host's own edges. A connection from outside still targets the host |
 | Rails: `cloister cluster graph` held to the emitters for an edge inside a host and one that leaves it | built. `gen/test/emit-workerd-config.test.mjs` writes a host's config and its compose file from one declaration and requires what the graph says of both edges to be in them. `cli/test/cluster/graph.test.mjs` requires, on every rendered compose file, that a host runs the command it declares followed by one address per connection, where the graph says that edge is carried |

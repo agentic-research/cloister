@@ -8,6 +8,19 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — A Worker host declares only what its config serves (ADR-0089 §4, amended 2026-12-09)
+
+- `lint:bundle-isolation` Inv 19 holds each listener a Worker host declares
+  to a socket its `config.capnp` serves: each `[[bundles.ports]]` row, its
+  `ipcSocket` and its `httpPort`. Fields that name one listener are one
+  listener. Inv 19 held only the other direction, each socket to a port the
+  host declares, so a listener the config never served passed.
+- `cluster.toml` and four recipes no longer give the gateway an `ipcSocket`
+  (`/run/cloister-uds/router.sock`). Its config served no socket there, and
+  no connection dialed it. In three of the recipes, compose no longer mounts
+  that socket directory into the gateway, since nothing else of the
+  gateway's is in it.
+
 ### 2026-12 — `cluster resolve` reads an oci entry in the MCP server.json format's current form, and pins every image it records (ADR-0041, amended 2026-12-09)
 
 - Since schema 2025-10-11 the MCP server.json format writes an oci package's

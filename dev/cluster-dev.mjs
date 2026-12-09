@@ -388,7 +388,7 @@ function rel(p) {
 }
 
 function relocateSocket(declared) {
-  // declared: "/run/cloister-uds/router.sock" → "/tmp/cloister-dev/run/router.sock"
+  // declared: "/run/cloister-uds/rosary/rosary.sock" → "/tmp/cloister-dev/run/rosary.sock"
   const base = declared.split("/").pop();
   return join(RUN_DIR, base);
 }

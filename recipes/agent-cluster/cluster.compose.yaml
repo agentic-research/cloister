@@ -38,7 +38,6 @@ services:
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data
 
   notme-identity:
@@ -80,13 +79,6 @@ services:
     # not published: port "ipc" (9091) is exposed "cluster", so it is reached through the connections to this bundle only. expose = "edge" publishes it on 127.0.0.1
 
 volumes:
-  uds-run-cloister-uds:
-    # /run/cloister-uds — held by cloister-router
-    driver: local
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: "mode=1777"
   cloister-do:
     # the state cloister-router keeps across runs, at /data
     driver: local

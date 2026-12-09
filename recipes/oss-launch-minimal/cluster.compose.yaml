@@ -33,7 +33,6 @@ services:
     ports:
       - "127.0.0.1:8787:8787"
     volumes:
-      - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data
 
   mache:
@@ -51,13 +50,6 @@ services:
     network_mode: "service:cloister-router"
 
 volumes:
-  uds-run-cloister-uds:
-    # /run/cloister-uds — held by cloister-router
-    driver: local
-    driver_opts:
-      type: tmpfs
-      device: tmpfs
-      o: "mode=1777"
   cloister-do:
     # the state cloister-router keeps across runs, at /data
     driver: local
