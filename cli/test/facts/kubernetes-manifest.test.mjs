@@ -610,6 +610,19 @@ test("--locked holds a Knative Service's image to the digest its bundle is pinne
   assert.deepEqual(image(tagged, await drafted(pinned), true), ["contradicted", `the workload's image gives no digest${LOCKED}`]);
 });
 
+// A Knative revision runs as a pod, so kubelet starts its container: a value
+// is read as kubelet gives it to the process, as a Deployment's is.
+test("a Knative Service's values are read as kubelet starts its container, as a Deployment's are", () => {
+  const doc = withKnativeServer((o) => {
+    const [c] = o.spec.template.spec.containers;
+    c.env = [{ name: "LEVEL", value: "info" }, { name: "FLAG", value: "--level=$(LEVEL)" }, { name: "ESCAPED", value: "$$(LEVEL)" }];
+    c.args = ["--flag=$(FLAG)"];
+  });
+  const { run } = workload(doc, "server", "Knative services").bundle;
+  assert.deepEqual(Object.fromEntries([...run.shown.rows].map(([name, shown]) => [name, shown.text])), { LEVEL: "info", FLAG: "--level=info", ESCAPED: "$(LEVEL)" });
+  assert.deepEqual(run.args, ["--flag=--level=info"]);
+});
+
 test("a Knative Service's limits are read from its container as a Deployment's are, and drafted", () => {
   const doc = withKnativeServer();
   assert.deepEqual(workload(doc, "server", "Knative services").bundle.limits, { stated: { cpu: "1", memory: "512Mi" }, withheld: {} });

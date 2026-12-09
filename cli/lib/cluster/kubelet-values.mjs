@@ -12,7 +12,8 @@
 // A value taken from a Secret or a ConfigMap is not expanded.
 //
 // `kubeletExpand` is that pass. `cluster k8s` reads an operator's manifest with
-// it (manifest-addresses.mjs), and the lowering writes each value through
+// it (manifest-addresses.mjs), `inspect` reads a workload in a plan with it
+// (facts/report.mjs), and the lowering writes each value through
 // `kubeletLiteral`, which doubles every `$`: the pass reads each `$$` back as
 // one `$`, so the container is given the value as cluster.toml declares it,
 // whatever its environment holds. `task smoke:lowered-kind` reads each value
@@ -54,3 +55,22 @@ export function kubeletExpand(text, lookup) {
 export function kubeletLiteral(text) {
   return text.replaceAll("$", () => "$$");
 }
+
+/**
+ * The pass each forwarded placement kind puts a container's command, args and
+ * env values through before its process is given them (ADR-0074 §4,
+ * amendment of 2026-12-09): `kubelet` on `kubernetes`, and on `knative`,
+ * whose revisions run as pods, and `none` on `cloudRun`, which gives the
+ * container the text as written. Cloud Run's API reference says "Variable
+ * references are not supported in Cloud Run" (v1 Container, of each of the
+ * three; v2, of an env value). It names every forwarded kind, and a test
+ * holds it to `FORWARDED_KINDS`, so a kind added there is decided here.
+ */
+export const VALUE_PASS = Object.freeze({ kubernetes: "kubelet", knative: "kubelet", cloudRun: "none" });
+
+/**
+ * The placement kinds whose containers kubelet starts. A value is written for
+ * one of them through `kubeletLiteral` (emit-workload.mjs), and `inspect`
+ * reads a workload of one through `kubeletExpand` (facts/report.mjs).
+ */
+export const KUBELET_KINDS = Object.freeze(Object.keys(VALUE_PASS).filter((kind) => VALUE_PASS[kind] === "kubelet"));

@@ -573,6 +573,113 @@ test("a variable bound to a connection holds the whole address of the workload i
   assert.deepEqual(matched(check(doc, elsewhere)), ["unknown", `connection "server" has no target in "prod", so the bundle holds no address for it there`]);
 });
 
+// ── a reference kubelet expands (ADR-0074 §4, amendment of 2026-12-09) ─────
+//
+// kubelet expands `$(NAME)` in a container's command, its args and each env
+// value, from the container's variables: an env value from the rows before
+// it, the command and args from all of them, and `$$` is one `$`. So a
+// workload kubelet starts is compared, and drafted, as it is started. Cloud
+// Run expands no reference, so its values are read as written.
+
+const K_CALLER = "kubernetes_deployment_v1.caller";
+/** The Kubernetes plan's caller container, as the plan gives it, marks it, and writes it. */
+function kubeletContainer(doc) {
+  const pod = (block) => block.spec[0].template[0].spec[0].container[0];
+  return { planned: pod(planned(doc, K_CALLER).values), sensitive: pod(planned(doc, K_CALLER).sensitive_values), unknown: pod(changed(doc, K_CALLER).after_unknown), written: pod(written(doc, K_CALLER)) };
+}
+/**
+ * The Kubernetes plan, with `rows` after caller's own env rows (SERVER_URL,
+ * the server's address; LOG_LEVEL, "info"; DB_PASSWORD, read from a secret),
+ * each a literal, and caller started with `args` where they are given.
+ */
+function kubeletPlan(rows, args = undefined) {
+  const doc = plan(KUBERNETES);
+  const c = kubeletContainer(doc);
+  for (const [name, value] of rows) {
+    c.planned.env.push({ name, value, value_from: [] });
+    c.sensitive.env.push({ value_from: [] });
+    c.unknown.env.push({ value_from: [] });
+    c.written.env.push({ name: { constant_value: name }, value: { constant_value: value } });
+  }
+  if (args) c.planned.args = args;
+  return doc;
+}
+const kubeletDraft = (doc) => draftCluster(importFacts(doc), { env: "prod" });
+const SECRET_UNREAD = "the value of DB_PASSWORD is not shown (it is read from a secret, whose value is not read)";
+
+test("on Kubernetes a value is compared as kubelet starts the container with it, and drafted as that", async () => {
+  const doc = kubeletPlan([["LEVEL", "--$(LOG_LEVEL)"], ["LITERAL", "$$(LOG_LEVEL)"]]);
+  const draft = kubeletDraft(doc);
+  const cluster = await edited(draft.toml);
+  // A reference to a row before it is that row's text, and `$$` is one `$`.
+  assert.deepEqual([envRow(cluster, "caller", "LEVEL").value, envRow(cluster, "caller", "LITERAL").value], ["--info", "$(LOG_LEVEL)"]);
+  for (const name of ["LEVEL", "LITERAL"]) assert.deepEqual(one(check(doc, cluster), "caller", "env", name), ["evidenced", "the same text"], name);
+  // Every placement gives a bundle its value as declared, so a bundle that
+  // declares the reference is started with it, and the workload is not.
+  const asWritten = await edited(draft.toml, (file) => setEnv(file, "caller", "LEVEL", { value: "--$(LOG_LEVEL)" }));
+  assert.deepEqual(one(check(doc, asWritten), "caller", "env", "LEVEL"), ["contradicted", "its text differs"]);
+});
+
+test("a value kubelet expands from what these inputs do not show is unknown, and is not drafted", async () => {
+  const unset = "no row before it in its env list sets LATER: kubelet takes it from a ConfigMap or a Secret read as a whole, or from a variable it sets for a Service, which these inputs do not read, or else leaves it as written";
+  for (const [rows, name, why] of [
+    // An env value is expanded from the rows before it, and from no row after it.
+    [[["EARLY", "$(LATER)"], ["LATER", "x"]], "EARLY", `kubelet expands $(LATER) in it, and ${unset}`],
+    [[["EARLY", "$(LATER)"]], "EARLY", `kubelet expands $(LATER) in it, and ${unset}`],
+    [[["DSN", "postgres://app:$(DB_PASSWORD)@db.data.svc:5432/app"]], "DSN", `kubelet expands $(DB_PASSWORD) in it, and ${SECRET_UNREAD}`],
+  ]) {
+    const doc = kubeletPlan(rows);
+    const draft = kubeletDraft(doc);
+    assert.ok(draft.notes.includes(`"caller": env ${name} is not drafted: ${why}`), draft.notes.join("\n"));
+    const cluster = await edited(draft.toml, (file) => addEnv(file, "caller", { name, value: "x" }));
+    assert.deepEqual(one(check(doc, cluster), "caller", "env", name), ["unknown", why], name);
+  }
+  // A row whose name is not read may set any name, so no reference after it is resolved.
+  const doc = kubeletPlan([["AFTER", "--$(SERVER_URL)"]]);
+  kubeletContainer(doc).sensitive.env[1] = { name: true, value_from: [] };
+  assert.ok(kubeletDraft(doc).notes.includes('"caller": env AFTER is not drafted: kubelet expands $(SERVER_URL) in it, and the name of a row of its env list is marked sensitive and was not read'));
+});
+
+test("an address an env value builds from another variable is that workload's address, and other text built from one that differs by environment is not drafted", async () => {
+  const doc = kubeletPlan([["API", "$(SERVER_URL)/v1"], ["NOTE", "calls $(SERVER_URL)"]]);
+  const draft = kubeletDraft(doc);
+  const cluster = await edited(draft.toml);
+  // SERVER_URL is the server's address, so API is that address, with what follows it.
+  assert.deepEqual(envRow(cluster, "caller", "API"), { name: "API", value: "", secret: "", secretKey: "", connection: "server", path: "/v1" });
+  assert.deepEqual(one(check(doc, cluster), "caller", "env", "API"), ["evidenced", 'the address of "server", the target of connection "server", with the same path']);
+  // NOTE is written the same everywhere, and kubelet starts the container with text that is not.
+  assert.ok(draft.notes.includes('"caller": env NOTE is not drafted: it holds $(SERVER_URL), which kubelet expands to text that may differ by environment'), draft.notes.join("\n"));
+  const declared = await edited(draft.toml, (file) => addEnv(file, "caller", { name: "NOTE", value: "calls http://server.shop.svc.cluster.local:8080" }));
+  assert.deepEqual(one(check(doc, declared), "caller", "env", "NOTE"), ["evidenced", "the same text"]);
+});
+
+test("on Kubernetes the arguments are expanded from every row, and one kubelet expands from what these inputs do not show leaves the start unknown", async () => {
+  const doc = kubeletPlan([["LATER", "x"]], ["--level=$(LOG_LEVEL)", "--later=$(LATER)", "$$(LOG_LEVEL)"]);
+  const cluster = await edited(kubeletDraft(doc).toml);
+  assert.deepEqual([external(cluster, "caller").entryPoint, external(cluster, "caller").args], ["/agnhost", ["--level=info", "--later=x", "$(LOG_LEVEL)"]]);
+  assert.deepEqual(one(check(doc, cluster), "caller", "command"), ["evidenced", "the same command and arguments"]);
+
+  const unread = kubeletPlan([], ["--password=$(DB_PASSWORD)"]);
+  const why = `kubelet expands $(DB_PASSWORD) in its arguments, and ${SECRET_UNREAD}`;
+  assert.deepEqual(one(check(unread, cluster), "caller", "command"), ["unknown", `${why}, so what it is started with is not known`]);
+  const draft = kubeletDraft(unread);
+  assert.ok(draft.notes.includes(`"caller": ${why}, so neither entryPoint nor args is drafted; add them by hand`), draft.notes.join("\n"));
+});
+
+test("on Cloud Run a reference is text: Cloud Run expands none", async () => {
+  const doc = plan();
+  const c = container(doc, CALLER);
+  c.planned.env.push({ name: "REF", value: "$(LOG_LEVEL)" });
+  c.sensitive.env.push({});
+  c.unknown.env.push({});
+  c.written.env.push({ name: { constant_value: "REF" }, value: { constant_value: "$(LOG_LEVEL)" } });
+  c.planned.args = ["--level=$(LOG_LEVEL)"];
+  const cluster = await clusterOf(doc);
+  assert.deepEqual([envRow(cluster, "caller", "REF").value, external(cluster, "caller").args], ["$(LOG_LEVEL)", ["--level=$(LOG_LEVEL)"]]);
+  assert.deepEqual(one(check(doc, cluster), "caller", "env", "REF"), ["evidenced", "the same text"]);
+  assert.deepEqual(one(check(doc, cluster), "caller", "command"), ["evidenced", "the same command and arguments"]);
+});
+
 // ── ports, by number ────────────────────────────────────────────────────────
 
 test("a port is compared by its number, and by its protocol where the inputs declare one", async () => {

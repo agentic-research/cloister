@@ -281,6 +281,14 @@ const SCHEME_BEFORE = /([a-z][a-z0-9+.-]*):\/\/(?:[^/\s@]*@)?$/;
  * `scheme` is the URL scheme written before the host, when there is one. It
  * says how the caller means to speak, which a port number alone does not.
  *
+ * `port` is the one the text states, else the one its scheme implies, else
+ * null. A port the text gives through an expansion it does not show
+ * (`host:$(PORT)`, a reference kubelet leaves as written, or a shell's,
+ * `host:$PORT` or `host:${PORT}`) is not the scheme's, and which one it is is
+ * not known: it is null. The expansion does not put the token in host
+ * position by itself, since a path list has the same shape
+ * (`/usr/local/bin:$PATH`).
+ *
  * @returns {Array<{host: string, port: number | null, scheme: string | null, hostPosition: boolean}>}
  */
 export function addressesIn(value) {
@@ -293,8 +301,9 @@ export function addressesIn(value) {
     // `user@host` or `user:password@host`: this token is the user.
     if (USERINFO_AFTER.test(after)) continue;
     const stated = PORT_AFTER.exec(after);
+    const expanded = !stated && after.startsWith(":$");
     const scheme = SCHEME_BEFORE.exec(before);
-    const implied = scheme ? schemePort(scheme[1]) : null;
+    const implied = scheme && !expanded ? schemePort(scheme[1]) : null;
     out.push({
       host,
       port: stated ? Number(stated[1]) : implied,
