@@ -7,9 +7,9 @@ import { parse as parseToml } from "smol-toml";
 
 import {
   buildLaunchPlan,
-  parsePlanArgs,
   planFromToml,
 } from "../../commands/runtime-plan.mjs";
+import { parsePlanArgs } from "../../commands/runtime.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 // The kubernetes driver's reader, handed over as the root hands it to `runtime plan`.
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";

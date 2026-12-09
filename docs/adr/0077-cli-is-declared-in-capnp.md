@@ -20,7 +20,8 @@ Accepted (2026-11-21), on the owner's direction that the CLI's contract be
 generated rather than hand-kept. Part 1 (output formats, in capnp) is built.
 Part 2 was amended the same day: the command surface is declared in
 `cli/surface.mjs`, not capnp, so it needs nothing from LLO. Part 3 (parsers
-generated from that declaration) moves one command at a time.
+generated from that declaration) moved one command at a time, and holds every
+command as of 2026-12-09.
 
 ## Context
 
@@ -159,8 +160,26 @@ A `required` flag may say why it is required, and the refusal says it too
 `--long` name however it was given, and carries the flag, so a command adds
 what only it knows: `cloister init` without `--recipe` lists the recipes there
 are. A group named without a command (`cloister dev`, `cloister skills`) prints
-the group's help to stderr and exits 2, as `cloister cluster` does. What is
-left to move is `runtime`'s commands.
+the group's help to stderr and exits 2, as `cloister cluster` does.
+
+`runtime`'s eleven commands moved last. Two of them handed their words to a
+provider unread. `run`, and `import` without `--bundle`, passed them to the
+host runtime as given. Under LLO, `run` took the first word as the envelope
+and dropped the rest. Moving them found:
+- `runtime cancel` and `runtime cleanup` took the first word after the command
+  as the run id, whatever it was, so `runtime cancel --idempotency-key k run-1`
+  asked LLO to cancel a run named `--idempotency-key`;
+- `runtime inspect` read its after-sequence with `Number()`, so `0x10` was 16
+  and an empty word 0, and it and `runtime collect` accepted
+  `--idempotency-key` and ignored it;
+- `runtime run --stop-on-stdin-eof` and `runtime import --from-registry` were
+  in no declaration, so help hid them;
+- `runtime storage init --backend` sent any word to LLO.
+
+Each runtime command is now parsed before any provider is asked anything, so a
+command line is refused the same way whichever provider would run it. No
+command parses by hand, and `cli/test/flags.test.mjs` keeps no list of ones
+that do: a new command is parsed from its declaration.
 
 ## Consequences
 

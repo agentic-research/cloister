@@ -39,7 +39,6 @@ import {
   lowerBridgedConnections,
   lowerChannels,
 } from "../lib/cluster/connections.mjs";
-import { startedAsScript } from "../lib/started-as-script.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "../lib/cluster/limits.mjs";
@@ -70,68 +69,41 @@ function stateRefusalForPlan(bundle, mode) {
         `host's own filesystem. Refusing rather than starting it without its state (ADR-0078 §4)`;
 }
 
-function requiredValue(argv, index, flag) {
-  const value = argv[index + 1];
-  if (!value || value.startsWith("--")) {
-    throw new Error(`${flag} requires a value`);
-  }
-  return value;
-}
-
-export function parsePlanArgs(argv) {
-  const opts = {};
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (!arg.startsWith("-") && !opts.bundle) {
-      opts.bundle = arg;
-    } else if (arg === "--workspace") {
-      opts.workspace = requiredValue(argv, i, arg);
-      i += 1;
-    } else if (arg === "--control-socket") {
-      opts.controlSocket = requiredValue(argv, i, arg);
-      i += 1;
-    } else if (arg === "--env") {
-      opts.env = requiredValue(argv, i, arg);
-      i += 1;
-    } else if (arg === "--channel-dir") {
-      opts.channelDir = requiredValue(argv, i, arg);
-      i += 1;
-    } else if (arg === "--dir") {
-      opts.dir = requiredValue(argv, i, arg);
-      i += 1;
-    } else if (arg === "--output") {
-      opts.output = requiredValue(argv, i, arg);
-      i += 1;
-    } else if (arg === "--help" || arg === "-h") {
-      opts.help = true;
-    } else {
-      throw new Error(`unknown argument: ${arg}`);
-    }
-  }
-
-  if (opts.help) return opts;
-  if (!opts.bundle) throw new Error("missing required bundle name");
-  if (!opts.workspace) throw new Error("--workspace is required");
-  if (!isAbsolute(opts.workspace)) throw new Error("--workspace must be absolute");
-  if (!isCanonicalAbsolutePath(opts.workspace)) {
+/**
+ * The options a launch plan is built with, checked: each path the plan
+ * commits to is absolute and spelled one way. `runtime plan` gives what its
+ * declaration parsed (cli/surface.mjs, parsed by cli/commands/runtime.mjs),
+ * and `cluster up` gives its own. An absent --env, --channel-dir or
+ * --control-socket takes the default the declaration states.
+ *
+ * @param {{bundle: string, workspace: string, controlSocket?: string, env?: string, channelDir?: string, dir?: string, output?: string}} given
+ */
+export function planOptions(given) {
+  const { bundle, workspace } = given;
+  if (!isAbsolute(workspace)) throw new Error("--workspace must be absolute");
+  if (!isCanonicalAbsolutePath(workspace)) {
     throw new Error("--workspace must be a canonical absolute path");
   }
-  opts.controlSocket ??= `/tmp/cloister-host-runtime/${opts.bundle}.sock`;
-  if (!isAbsolute(opts.controlSocket)) throw new Error("--control-socket must be absolute");
-  if (!isCanonicalAbsolutePath(opts.controlSocket)) {
+  const controlSocket = given.controlSocket ?? `/tmp/cloister-host-runtime/${bundle}.sock`;
+  if (!isAbsolute(controlSocket)) throw new Error("--control-socket must be absolute");
+  if (!isCanonicalAbsolutePath(controlSocket)) {
     throw new Error("--control-socket must be a canonical absolute path");
   }
-  opts.env ??= "local";
-  opts.channelDir ??= DEFAULT_CHANNEL_DIR;
-  if (!isAbsolute(opts.channelDir)) throw new Error("--channel-dir must be absolute");
+  const channelDir = given.channelDir ?? DEFAULT_CHANNEL_DIR;
+  if (!isAbsolute(channelDir)) throw new Error("--channel-dir must be absolute");
   // The confinement digest commits to each grant's path string, so the
   // directory is spelled one way only: no trailing slash.
-  if (!isCanonicalAbsolutePath(opts.channelDir) || (opts.channelDir.endsWith("/") && opts.channelDir !== "/")) {
+  if (!isCanonicalAbsolutePath(channelDir) || (channelDir.endsWith("/") && channelDir !== "/")) {
     throw new Error("--channel-dir must be a canonical absolute path (no trailing slash)");
   }
-  if (opts.output && !isAbsolute(opts.output)) throw new Error("--output must be absolute");
-  if (opts.output && !isCanonicalAbsolutePath(opts.output)) {
-    throw new Error("--output must be a canonical absolute path");
+  const opts = { bundle, workspace, controlSocket, env: given.env ?? "local", channelDir };
+  if (given.dir !== undefined) opts.dir = given.dir;
+  if (given.output !== undefined) {
+    if (!isAbsolute(given.output)) throw new Error("--output must be absolute");
+    if (!isCanonicalAbsolutePath(given.output)) {
+      throw new Error("--output must be a canonical absolute path");
+    }
+    opts.output = given.output;
   }
   return opts;
 }
@@ -444,32 +416,15 @@ function microvmRootfs(lock, pin, options) {
   return recorded.digest;
 }
 
-function printHelp(log = console.log) {
-  log("Usage: cloister runtime plan <bundle> --workspace <absolute-path> [options]");
-  log("");
-  log("Options:");
-  log("  --control-socket <path>  Host-runtime control socket");
-  log('  --env <name>             Environment whose connection targets to lower (default "local")');
-  log(`  --channel-dir <path>     Directory of channel sockets (default ${DEFAULT_CHANNEL_DIR})`);
-  log("  --dir <path>             Cluster directory holding cluster.toml + cluster.lock.toml");
-  log("  --output <path>          Write JSON atomically-addressable plan input");
-}
-
-export async function main(argv = process.argv.slice(2), io = {}) {
+/**
+ * Write the launch plan for `opts` (planOptions): to `opts.output`, else to
+ * the log. Returns the exit status.
+ *
+ * @param {ReturnType<typeof planOptions>} opts
+ */
+export async function emitPlan(opts, io = {}) {
   const log = io.log ?? console.log;
   const error = io.error ?? console.error;
-  let opts;
-  try {
-    opts = parsePlanArgs(argv);
-  } catch (cause) {
-    error(`emit-host-launch-plan: ${cause.message}`);
-    return 2;
-  }
-  if (opts.help) {
-    printHelp(log);
-    return 0;
-  }
-
   try {
     const root = opts.dir ? resolvePath(opts.dir) : REPO_ROOT;
     const clusterPath = process.env.CLOISTER_CLUSTER_TOML
@@ -497,17 +452,13 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     const json = `${JSON.stringify(plan, null, 2)}\n`;
     if (opts.output) {
       writeFileSync(opts.output, json, { mode: 0o600 });
-      log(`emit-host-launch-plan: wrote ${opts.output}`);
+      log(`cloister runtime plan: wrote ${opts.output}`);
     } else {
       log(json.trimEnd());
     }
     return 0;
   } catch (cause) {
-    error(`emit-host-launch-plan: ${cause.message}`);
+    error(`cloister runtime plan: ${cause.message}`);
     return 2;
   }
-}
-
-if (startedAsScript(import.meta.url)) {
-  process.exit(await main());
 }

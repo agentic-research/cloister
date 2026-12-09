@@ -3,8 +3,8 @@
 // A command's flags are parsed from its declaration in cli/surface.mjs
 // (cli/lib/flags.mjs, ADR-0077 Part 3 as amended), the same entry its help is
 // rendered from. So what help lists and what the parser accepts cannot
-// disagree; these check the parser's side of that, and that a command which
-// has moved stays moved.
+// disagree; these check the parser's side of that, and that every declared
+// command is parsed from its declaration.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -17,24 +17,6 @@ import { FlagsError, argumentKey, flagKey, parseFlags } from "../lib/flags.mjs";
 import { COMMANDS, renderCommandHelp } from "../surface.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-// The commands that still parse their arguments by hand (ADR-0077 Part 3).
-// Every other declared command is held below to its declaration. This list
-// only shrinks: a command added to cli/surface.mjs is parsed from its
-// declaration, or is added here where a reviewer sees it.
-const NOT_YET_MOVED = new Set([
-  "runtime plan",
-  "runtime install",
-  "runtime import",
-  "runtime run",
-  "runtime inspect",
-  "runtime collect",
-  "runtime cancel",
-  "runtime cleanup",
-  "runtime doctor",
-  "runtime storage init",
-  "runtime storage status",
-]);
 
 test("an absent flag takes its declared default, and a given one its value", () => {
   assert.deepEqual(parseFlags("cluster graph", []), { env: "local", dir: ".", json: false });
@@ -72,26 +54,25 @@ test("help shows a declared default from the declaration", () => {
   for (const f of graph.flags) assert.doesNotMatch(f.summary, /default:/, f.flag);
 });
 
-test("every declared command but the listed ones is held by the CLI to its declaration", () => {
+test("every declared command is dispatched, and held by the CLI to its declaration", () => {
   // Run through the real entry point, so this holds what a user types, not
-  // what a unit test calls. An unmoved command is never run here: a hand
-  // parser might ignore the flag and go on to do real work.
-  const moved = COMMANDS.filter((c) => !NOT_YET_MOVED.has(c.name));
-  assert.ok(moved.length >= 19, "every cluster subcommand, add, artifacts pull, install, uninstall, run, dev, init, skills and inspect have moved");
-  for (const c of moved) {
+  // what a unit test calls: a command that reached no handler would be
+  // refused as an unknown command, and one parsed by hand would not answer
+  // in the declaration's words. A command added to cli/surface.mjs is held
+  // here the day it is declared, so none is parsed by hand again.
+  assert.ok(COMMANDS.length >= 30, "every command is held, the eleven runtime commands among them");
+  for (const c of COMMANDS) {
     const r = spawnSync(process.execPath, [resolve(ROOT, "bin/cloister.mjs"), ...c.name.split(" "), "--no-such-flag"], { cwd: resolve(ROOT, "test/e2e/lowered-kind"), encoding: "utf8" });
     assert.equal(r.status, 2, `${c.name}: ${r.stderr}`);
     assert.match(r.stderr, new RegExp(`unknown option "--no-such-flag" for \`cloister ${c.name}\``), c.name);
   }
 });
 
-test("the list of unmoved commands names only declared commands, and none cluster parses from its declaration", () => {
+test("each cluster subcommand cluster parses is declared", () => {
   const declared = new Set(COMMANDS.map((c) => c.name));
-  for (const name of NOT_YET_MOVED) assert.ok(declared.has(name), `${name} is listed as unmoved but is not declared`);
   assert.ok(DECLARED_PARSE.length >= 1);
   for (const sub of DECLARED_PARSE) {
     assert.ok(declared.has(`cluster ${sub}`), `cluster ${sub} is parsed from a declaration it does not have`);
-    assert.ok(!NOT_YET_MOVED.has(`cluster ${sub}`), `cluster ${sub} has moved; take it off the list`);
   }
 });
 
