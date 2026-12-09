@@ -186,7 +186,7 @@ overrides:
   esbuild@>=0.27.0 <0.28.1: ^0.28.1
   postcss@<8.5.18: ^8.5.19
   sharp@<0.35.5: ^0.35.5
-  ws@>=8.0.0 <8.21.0: ^8.21.1
+  ws@>=8.0.0 <8.23.0: ^8.23.0
 
 importers:
 
@@ -1799,8 +1799,8 @@ packages:
       '@cloudflare/workers-types':
         optional: true
 
-  ws@8.21.1:
-    resolution: {integrity: sha512-+0NTnW77fFN/DjQi6k/Sq/Yvk4Sgajw7urW8V+asjXnRgDs9gyGkdb7EzgfhA4goXsRIZKE28fzIXBHEzhuiWw==}
+  ws@8.23.1:
+    resolution: {integrity: sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==}
     engines: {node: '>=10.0.0'}
     peerDependencies:
       bufferutil: ^4.0.1
@@ -2888,7 +2888,7 @@ snapshots:
       whatwg-encoding: 3.1.1
       whatwg-mimetype: 4.0.0
       whatwg-url: 14.2.0
-      ws: 8.21.1
+      ws: 8.23.1
       xml-name-validator: 5.0.0
     transitivePeerDependencies:
       - bufferutil
@@ -2956,7 +2956,7 @@ snapshots:
       sharp: 0.35.5
       undici: 7.30.2
       workerd: 1.20260511.1
-      ws: 8.21.1
+      ws: 8.23.1
       youch: 4.1.0-beta.10
     transitivePeerDependencies:
       - '@types/node'
@@ -3247,7 +3247,7 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  ws@8.21.1: {}
+  ws@8.23.1: {}
 
   xml-name-validator@5.0.0: {}
 
