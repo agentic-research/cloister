@@ -196,6 +196,13 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "VAULT_KEK_SOURCE",
       text = "",
     ),
+    # "1" derives the vault's KEK per tenant (ADR-0030 §A3); anything else,
+    # empty or null derives one for the cluster. The vault pins it on first
+    # use, beside the source, and refuses to derive its key when it changes,
+    # since the key would change with it.
+    ( name = "VAULT_KEK_TENANT_SCOPED",
+      text = "",
+    ),
 
     # ── Configuration values (cloister-9aeb3f, ADR-0090 §5) ─────────────
     #
@@ -245,6 +252,21 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "RECEIPT_EPOCH",
       text = "",
     ),
+    # The fingerprint receipts carry, 64 hex digits, when the operator pins
+    # it. Empty or null derives it from the signer's public key.
+    ( name = "RECEIPT_ACTOR_FP",
+      text = "",
+    ),
+    # Two settings: the bead store, "do" or "rsry" (ADR-0033 D5), "do" when
+    # empty or null; and the origins CORS admits, comma-separated, any origin
+    # when empty or null. Not secrets, but values of one deployment all the
+    # same.
+    ( name = "BEAD_STORAGE_BACKEND",
+      text = "",
+    ),
+    ( name = "ALLOWED_ORIGINS",
+      text = "",
+    ),
 
     # ── Service bindings (workerd-native) ──────────────────────────────────
     # Each targets an external service declared above. The HttpForwardBackend
@@ -267,7 +289,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:b8cb95aed26e2375b674efc41835335e989c4c0d8d8a70515f8ee12c570f27d2" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:0d9fb9526a3e21e82ea2ebdbb536b84d109bab120c77bc155858ab174e34f8f5" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".
     ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),

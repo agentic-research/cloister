@@ -280,6 +280,21 @@ bindings these are, and found that not every placement gives a secret:
   empty case. `kekSourceSpec` (`src/vault-store.ts`) is now the one reading
   of `VAULT_KEK_SOURCE`, for the pin and the key alike.
 
+**Four more values (2026-12-09).** `VAULT_KEK_TENANT_SCOPED`,
+`RECEIPT_ACTOR_FP`, `BEAD_STORAGE_BACKEND` and `ALLOWED_ORIGINS` were read in
+`src/` and declared on neither path, and `lint:binding-parity` skipped a name
+declared nowhere. Under workerd nothing could set them. The template now
+takes each `fromEnvironment`, with a test that `null` reads as unset;
+`kekTenantScoped` (`src/vault-store.ts`) is the one reading of the vault's
+flag. None is a secret, so `wrangler.toml` declares each empty in `[vars]`,
+where a deployment writes its value. A deployment that set one as a
+Cloudflare secret moves it there, since a deploy replaces a remote secret
+with the var of its name: wrangler's own deploy check says so, and it runs
+only when wrangler is interactive or given `--strict`. The rail now refuses a
+name read in `src/` that neither path declares, except dev mode's
+(`CLOISTER_MODE` and `DEV_*`, as `lint:no-dev-mode` reads them), which only a
+dev run supplies.
+
 ### 6. A config rendered for other code is refused at start
 
 The config takes the code's Durable Object namespaces from the image, and

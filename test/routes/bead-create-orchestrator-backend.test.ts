@@ -21,7 +21,7 @@ import type { Env } from "../../src/types.js";
 // ── bedStorageBackend resolver ───────────────────────────────────────────
 
 describe("bedStorageBackend: BEAD_STORAGE_BACKEND env resolver (cloister-decf0d)", () => {
-  function envWith(value: string | undefined): Env {
+  function envWith(value: string | null | undefined): Env {
     return { BEAD_STORAGE_BACKEND: value } as unknown as Env;
   }
 
@@ -31,6 +31,10 @@ describe("bedStorageBackend: BEAD_STORAGE_BACKEND env resolver (cloister-decf0d)
 
   it("defaults to 'do' when BEAD_STORAGE_BACKEND is empty string", () => {
     expect(bedStorageBackend(envWith(""))).toBe("do");
+  });
+
+  it("defaults to 'do' when BEAD_STORAGE_BACKEND is null, which workerd binds when the gateway's host declares the value and its process lacks the variable (ADR-0090 §5)", () => {
+    expect(bedStorageBackend(envWith(null))).toBe("do");
   });
 
   it("resolves to 'rsry' when set to 'rsry'", () => {

@@ -19,8 +19,13 @@
 // ── What this checks ──────────────────────────────────────────────────────
 //
 // For every binding NAME read as `env.X` in src/: it must appear on both
-// paths, or carry a declared asymmetry with a reason. Each path is read from
-// what it deploys, by its parser:
+// paths, or carry a declared asymmetry with a reason. A name declared on
+// neither is refused too: no deployment can set it, and code reading it reads
+// nothing wherever it runs. Four values were in that state, read and declared
+// nowhere, while the rail skipped such a name as "a different problem". The
+// names of dev mode are the exception, and the only one: no shipped
+// configuration declares them, and only a dev run supplies them
+// (`isDevModeName`). Each path is read from what it deploys, by its parser:
 //
 //   - workerd: the config the gateway's host serves, gateway/config.capnp,
 //     which `cloister cluster generate` renders from config.capnp, the
@@ -52,8 +57,19 @@ import { parse as parseToml } from "smol-toml";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER } from "../cli/lib/cluster/gateway-host.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
+import { isDevInput, MODE } from "./no-dev-mode.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+
+/**
+ * Whether `name` is one of dev mode's (ADR-0042, ADR-0053): CLOISTER_MODE,
+ * which turns it on, or one of its inputs, DEV_*, as lint:no-dev-mode reads
+ * them. The code reads them, and no deployment path declares them: a dev run
+ * supplies them (`.dev.vars`, `task harness:dev`), and lint:no-dev-mode keeps
+ * every configuration this repository ships from turning dev mode on. Unset,
+ * they read as a deployment.
+ */
+export const isDevModeName = (name) => name === MODE || isDevInput(name);
 
 /**
  * Bindings that legitimately exist on ONE path only, with the reason.
@@ -186,8 +202,9 @@ export function findViolations(root = ROOT) {
     const inCfg = cfg.has(name);
     const inWr = wr.has(name);
     if (inCfg && inWr) continue;
-    if (!inCfg && !inWr) continue; // declared nowhere — a different problem
-    out.push({ name, missingFrom: inCfg ? "wrangler.toml" : GATEWAY_CONFIG_FILE });
+    if (!inCfg && !inWr && isDevModeName(name)) continue;
+    const missing = [...(inWr ? [] : ["wrangler.toml"]), ...(inCfg ? [] : [GATEWAY_CONFIG_FILE])];
+    out.push({ name, missingFrom: missing.join(" and ") });
   }
   return out;
 }
@@ -203,23 +220,25 @@ function main() {
     return 2;
   }
   if (violations.length === 0) {
-    const n = bindingsReadInSrc().size;
+    const read = bindingsReadInSrc();
+    const devMode = [...read].filter(isDevModeName);
     console.log("lint-binding-parity: clean ✓");
-    console.log(`  ${n} binding(s) read in src/ resolve on both deployment paths`);
+    console.log(`  ${read.size - devMode.length} binding(s) read in src/ resolve on both deployment paths, or carry a declared asymmetry`);
     console.log(`  ${Object.keys(DECLARED_ASYMMETRY).length} declared asymmetr(ies) skipped`);
+    console.log(`  ${devMode.length} name(s) of dev mode read and declared on neither path, which only a dev run supplies`);
     return 0;
   }
-  console.error(`lint-binding-parity: ${violations.length} binding(s) exist on one path only\n`);
+  console.error(`lint-binding-parity: ${violations.length} binding(s) read in src/ not declared on both deployment paths\n`);
   for (const v of violations) {
     console.error(`  ${v.name}`);
     console.error(`    read in src/, missing from ${v.missingFrom}`);
   }
-  console.error(`\n  A binding present on one path and absent on the other means code`);
-  console.error(`  reading it gets a value in one deployment and undefined in the other.`);
-  console.error(`  Declare it on both: in wrangler.toml, and on the workerd path in`);
-  console.error(`  config.capnp (empty text is fine — it declares the binding without`);
-  console.error(`  committing a value) or as a connection in cluster.toml, then run`);
-  console.error(`  \`cloister cluster generate\`, which renders ${GATEWAY_CONFIG_FILE}.`);
+  console.error(`\n  A binding absent from a path means code reading it gets a value in`);
+  console.error(`  one deployment and undefined in the other, or, absent from both, in`);
+  console.error(`  none: no deployment can set it. Declare it on both: in wrangler.toml,`);
+  console.error(`  and on the workerd path in config.capnp (a value of one deployment is`);
+  console.error(`  taken fromEnvironment, ADR-0090 §5) or as a connection in cluster.toml,`);
+  console.error(`  then run \`cloister cluster generate\`, which renders ${GATEWAY_CONFIG_FILE}.`);
   console.error(`  Or add it to DECLARED_ASYMMETRY with the reason it is legitimately`);
   console.error(`  one-sided.`);
   return 1;

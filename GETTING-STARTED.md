@@ -137,7 +137,8 @@ connection's service is named for the Worker and its binding:
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)).
 
 **Where Path B's configuration values come from:** the trust anchors, the
-receipt key and epoch, the actor fingerprint and the vault's KEK source are
+receipt key, epoch and fingerprint pin, the actor fingerprint, the vault's KEK
+source and per-tenant flag, the bead store and the origins CORS admits are
 values of one deployment. The gateway reads one only when `cloister-router`
 declares it in `cluster.toml`, as an env row of the binding's name bound to
 no connection
@@ -717,6 +718,7 @@ for the layout.
 When you move past local dev, set:
 
 ```sh
+# wrangler.toml [vars], or an env row of cloister-router (Path B).
 # Comma-separated; supports a single :* port glob per entry. Disallowed
 # origins get the "null" sentinel back, which browsers refuse.
 ALLOWED_ORIGINS="https://app.example.com,http://localhost:*"

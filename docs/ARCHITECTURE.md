@@ -692,7 +692,8 @@ Bindings are declared in two files, one per launcher: `config.capnp` for
 is rendered from) and `wrangler.toml` for Cloudflare. **Those files are the
 list**, with the bindings the render writes from `cluster.toml`.
 `lint:binding-parity` fails when a binding read in `src/` is not
-declared on both paths, unless it carries a declared asymmetry. It reads the
+declared on both paths, unless it carries a declared asymmetry or is one of
+dev mode's names, which no path declares. It reads the
 workerd path in `gateway/config.capnp`, the config the gateway runs. So this
 section names the groups and what each is for, not every entry.
 
@@ -713,8 +714,10 @@ Each trust secret is read in exactly one resolver (`lint:lease-gate-source`,
 new `[vars]` entries (ADR-0010).
 
 **Where a configuration value comes from under workerd.** The trust anchors,
-the receipt key and epoch, `INTERLACE_ACTOR_FP` and `VAULT_KEK_SOURCE` are
-values of one deployment, so `config.capnp` takes each `fromEnvironment`. The
+the receipt key, epoch and `RECEIPT_ACTOR_FP`, `INTERLACE_ACTOR_FP`,
+`VAULT_KEK_SOURCE` and `VAULT_KEK_TENANT_SCOPED`, and the settings
+`BEAD_STORAGE_BACKEND` and `ALLOWED_ORIGINS` are values of one deployment, so
+`config.capnp` takes each `fromEnvironment`. The
 render keeps that when the gateway's host (`cloister-router`) declares an env
 row of the binding's name in `cluster.toml`, bound to no connection, and the
 placement sets the row as a variable of the gateway's process. It binds one

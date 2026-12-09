@@ -156,6 +156,10 @@ MACHE_MCP_URL   = "http://localhost:7532/mcp"
 # The legacy `VAULT_KEK_SECRET` text binding was removed in v2.
 # Plaintext key material is not representable in committed config.
 VAULT_KEK_SOURCE = ""
+# "1" derives the vault's KEK per tenant (ADR-0030 §A3); empty derives one
+# for the cluster. The vault pins it on first use and refuses to derive its
+# key when it changes, since the key would change with it.
+VAULT_KEK_TENANT_SCOPED = ""
 
 # ── Interlace lease pipeline activation (ADR-0007) ─────────────────────────
 # Empty default = lease gate INACTIVE (dev mode). Operators activate by
@@ -179,3 +183,9 @@ INTERLACE_ACTOR_FP               = ""    # sha256:<hex>; empty = identity surfac
 # not a code change.
 RECEIPT_SIGNING_KEY  = ""    # base64-std 64-byte keypair (seed || pub) for receipt signer
 RECEIPT_EPOCH        = ""    # numeric epoch stamp aligned to lease cert epoch
+RECEIPT_ACTOR_FP     = ""    # 64 hex digits to pin; empty = derived from the signer's public key
+
+# ── Settings ───────────────────────────────────────────────────────────────
+# Values of one deployment that are not secrets: a deployment sets them here.
+BEAD_STORAGE_BACKEND = ""    # "do" or "rsry" (ADR-0033 D5); empty = "do"
+ALLOWED_ORIGINS      = ""    # comma-separated CORS origins; empty = any origin

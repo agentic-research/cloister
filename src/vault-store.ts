@@ -753,10 +753,7 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
   #assertKekSourceSpecPinned(): void {
     const env = this.env as Env;
     const currentSpec = kekSourceSpec(env);
-    const currentTenantScoped = typeof env.VAULT_KEK_TENANT_SCOPED === "string"
-      && env.VAULT_KEK_TENANT_SCOPED.trim() === "1"
-      ? "1"
-      : "0";
+    const currentTenantScoped = kekTenantScoped(env) ? "1" : "0";
 
     const rows = this.ctx.storage.sql.exec(
       "SELECT key, value FROM vault_state WHERE key IN ('kek_source', 'kek_tenant_scoped')",
@@ -863,8 +860,7 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
           "your keystore / KMS / helper endpoint.",
       );
     }
-    const tenantScoped = typeof env.VAULT_KEK_TENANT_SCOPED === "string"
-      && env.VAULT_KEK_TENANT_SCOPED.trim() === "1";
+    const tenantScoped = kekTenantScoped(env);
     if (tenantScoped) {
       // ADR-0030 §A3 cluster-tier KEK: HKDF-derive per tenant from the
       // operator's root URL spec. Service-tier KEKs (operator-provisioned
@@ -963,6 +959,17 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
  */
 export function kekSourceSpec(env: Pick<Env, "VAULT_KEK_SOURCE">): string {
   return typeof env.VAULT_KEK_SOURCE === "string" ? env.VAULT_KEK_SOURCE.trim() : "";
+}
+
+/**
+ * Whether the environment derives the KEK per tenant (ADR-0030 §A3): "1",
+ * trimmed, and nothing else. The pin and the KEK are both derived from this
+ * one reading. Unset, empty and null derive one KEK for the cluster; null is
+ * what workerd binds when the gateway's host declares the value and its
+ * process lacks the variable (ADR-0090 §5).
+ */
+export function kekTenantScoped(env: Pick<Env, "VAULT_KEK_TENANT_SCOPED">): boolean {
+  return typeof env.VAULT_KEK_TENANT_SCOPED === "string" && env.VAULT_KEK_TENANT_SCOPED.trim() === "1";
 }
 
 /**
