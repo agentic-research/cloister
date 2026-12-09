@@ -382,9 +382,10 @@ function checkInvariant18(cluster, host, template, config, violations) {
 //
 // A connection between two bundles of one host is a service binding in that
 // host's config. `cloister cluster graph` reads it `capability` when its
-// target is a Worker the host runs for another bundle: only a declared caller
-// can name that Worker. The graph reads cluster.toml and not this config
-// (`insideHostHold`), so this rail holds the config to what the graph says:
+// target is a Worker the gateway's host runs for another bundle: only a
+// declared caller can name that Worker. The graph reads cluster.toml and not
+// this config (`insideHostHold`), so this rail holds the config to what the
+// graph says:
 //
 //   (a) config.capnp names a hosted Worker once, as its service. The bindings
 //       to it are generated from the connections declared to it (Inv 16), so
@@ -401,7 +402,8 @@ function checkInvariant18(cluster, host, template, config, violations) {
 //       port the host declares in `[[bundles.ports]]`. A hosted Worker has no
 //       listener, and a caller outside the host dials the host's ports;
 //   (c) an edge inside a host whose config this rail does not read is
-//       refused. Nothing would hold what the graph says of it;
+//       refused. The graph reads it `none`, since nothing renders the config
+//       its binding would be in, so it is declared and carried by nothing;
 //   (d) every listener the host declares is a socket the config serves: each
 //       `[[bundles.ports]]` row, its `ipcSocket` and its `httpPort`. A caller
 //       sent to one the config does not serve reaches nothing, and a

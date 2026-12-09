@@ -86,18 +86,21 @@ Stated here because a reader would otherwise find them one at a time
   A caller that relays (the companion) extends its reach to whoever can
   reach it. `cluster graph` says which, and
   `task smoke:compose-hold` tries it against running containers.
-- **An edge inside one workerd is held by its binding, for an image built
-  from the declaration.** A connection between two bundles of one host is
-  lowered to a service binding. To a Worker the host runs for another
-  bundle it reads `capability`: the config names that Worker only where a
-  declared connection is bound, no socket serves it (`lint:bundle-isolation`
-  Inv 19), and the host starts workerd with nothing that opens another way
-  in. To the host's own Worker it reads `none`, because the host's sockets
-  serve it. Nothing ties the image a host runs to the declaration yet, and
-  the graph says which it describes
+- **An edge inside one workerd is held by its binding, in the config
+  `cloister cluster generate` renders.** A connection between two bundles of
+  one host is lowered to a service binding. To a Worker the gateway's host
+  runs for another bundle it reads `capability`: the config the cluster
+  directory renders for that host names the Worker only where a declared
+  connection is bound, no socket serves it (`lint:bundle-isolation` Inv 19),
+  every placement of the host serves that config, and the host starts
+  workerd with nothing that opens another way in. To the host's own Worker
+  it reads `none`, because the host's sockets serve it. Nothing renders any
+  other host's config, so an edge inside one reads `none`
   ([ADR-0089](adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4).
   An edge from a Worker to another process is its host's edge, with the
-  strength the two placements give it.
+  strength the two placements give it. Out of a host whose config nothing
+  renders it reads `none`, because no rail reads what the host's other
+  Workers reach.
 - **An edge across two placements has no address.** A Kubernetes bundle
   calling a microVM one needs a broker that does not exist yet; every emitter
   refuses such an edge by name.

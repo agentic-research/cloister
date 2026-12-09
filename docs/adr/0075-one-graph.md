@@ -114,6 +114,11 @@ needs its own decision:
    hosts'. The rail is built (Inv 19): an edge to a Worker a host runs for
    another bundle reads `capability`, for an image built from the
    declaration, and one to the host's own Worker reads `none`.*
+   *Since [ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+   §8 the `capability` is for the config the cluster directory renders for
+   the gateway's host, the one host it renders a config for. An edge inside
+   any other host reads `none` (ADR-0089 §4, "only a rendered config holds
+   an edge").*
 
 ### 5. Amendment (2026-11-19): a socket directory is the grant
 

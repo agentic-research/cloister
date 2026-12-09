@@ -26,8 +26,10 @@
 // a service binding in the host's workerd config, and no placement carries
 // it (ADR-0089 §4). It is listed with the rest, as what it is. What holds it
 // is read from the declaration (`insideHostHold`), because the config is not
-// read here: a rail holds the config to what that function says, and the
-// reason printed says which image it is true of.
+// read here: it is the one `cloister cluster generate` renders for the
+// gateway's host, a rail holds it to what that function says, and the reason
+// printed names it. Nothing renders another host's config, so an edge inside
+// one is "none" (ADR-0090 §8).
 //
 // It reads cluster.toml only. It writes nothing and starts nothing.
 
