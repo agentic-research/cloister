@@ -81,8 +81,7 @@ that supersede earlier in-flight assumptions:
 1. **Pick up** — `rsry_bead_search` first, `rsry_dispatch` once you've
    confirmed scope.
 2. **Implement** in the worktree at `~/.rsry/worktrees/cloister/<bead-id>/`.
-   Run `pnpm install` first; export `CLOISTER_SCHEMA_ROOT` if the bead
-   touches the manifest schema (see CLAUDE.md "Working in worktrees").
+   Run `pnpm install` first (see CLAUDE.md "Working in worktrees").
 3. **Test** with `task lint` (always) and `task verify` (for substrate
    changes — wire codec edits, schema changes, etc.). Any new cross-DO
    state-mutating sequence requires a fault-injection test per the
@@ -158,7 +157,6 @@ parallel-direct against the same checkout.**
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `task wire:fixtures` fails: `Import failed: /cloister/wire/cloister.capnp` | Worktree dir not named `cloister/`, and the main checkout cannot be found from it; capnp import path can't resolve | Set `CLOISTER_SCHEMA_ROOT="$(realpath path/to/your/main/cloister/checkout/..)"` (the parent of a `cloister/`-named directory — the same root `gen/schema-root.mjs` derives), or symlink the worktree to a `cloister/`-named path |
 | `task lint` fails: `Cannot find type definition file for '@cloudflare/workers-types'` | Worktree's `node_modules/` not populated | `pnpm install` in the worktree |
 | Commit rejected: "commit message must start with [bead-id]" | `.rsry-bead-id` missing or message hand-typed without the prefix | `echo <bead-id> > .rsry-bead-id` then re-commit, or include `[<bead-id>]` in message |
 | `cargo test` fails on `axum` / `leyline-cli-lib` | ley-line ↔ ley-line-open Cargo.toml drift (open bead `ley-line-9e6b97`) | Don't `--no-verify`; wait for that bead to land |

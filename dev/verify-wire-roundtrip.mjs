@@ -27,7 +27,6 @@
  * Exit codes: 0 = all fixtures verified; 1 = any mismatch.
  */
 
-import { schemaRoot } from "../gen/schema-root.mjs";
 import { execFileSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -35,18 +34,13 @@ import { encodeManifest, decodeManifest } from "../dist-verify/src/wire/manifest
 import { encodeToolCall, decodeToolCall } from "../dist-verify/src/wire/tool-call.js";
 import { encodeToolResult, decodeToolResult } from "../dist-verify/src/wire/tool-result.js";
 
-// Schema-root for capnp's `-I` flag — the parent of the cloister repo
-// directory, where `import "/cloister/.../cloister.capnp"` resolves
-// against. Derived from this script's location so OSS clones work
-// regardless of repo path. Override via CLOISTER_SCHEMA_ROOT for
-// non-`cloister/`-named worktrees.
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url));
-// Shared derivation (cloister-70df69) — resolves in worktrees without env setup.
-const REPO_PARENT = schemaRoot({
-  schemaFile: resolve(SCRIPT_DIR, "..", "wire/cloister.capnp"),
-  cwd: resolve(SCRIPT_DIR, ".."),
-});
+// capnp reads this checkout's schema: wire/cloister.capnp imports only the
+// go.capnp beside it, by a relative path, so capnp is given no import path,
+// and it runs from the repository's root whatever directory this starts in.
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SCHEMA = "wire/cloister.capnp";
+// PWD is the directory capnp runs in, which it checks.
+const CAPNP = { cwd: ROOT, env: { ...process.env, PWD: ROOT } };
 
 const filled = (n, byte) => { const a = new Uint8Array(n); a.fill(byte); return a; };
 const enc = (s) => new TextEncoder().encode(s);
@@ -201,8 +195,8 @@ for (const f of FIXTURES) {
   try {
     text = execFileSync(
       "capnp",
-      ["decode", "-I", REPO_PARENT, "--no-standard-import", SCHEMA, f.type],
-      { input: Buffer.from(ourBytes), encoding: "utf-8" },
+      ["decode", "--no-standard-import", SCHEMA, f.type],
+      { ...CAPNP, input: Buffer.from(ourBytes), encoding: "utf-8" },
     );
   } catch (e) {
     console.error(`✗ ${f.name}: capnp REJECTED our bytes`);
@@ -215,8 +209,8 @@ for (const f of FIXTURES) {
   try {
     capnpBytes = execFileSync(
       "capnp",
-      ["encode", "-I", REPO_PARENT, "--no-standard-import", SCHEMA, f.type],
-      { input: text, encoding: null },
+      ["encode", "--no-standard-import", SCHEMA, f.type],
+      { ...CAPNP, input: text, encoding: null },
     );
   } catch (e) {
     console.error(`✗ ${f.name}: capnp encode (round-trip) failed`);

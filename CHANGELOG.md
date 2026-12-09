@@ -28,6 +28,34 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   NetworkPolicy the command writes admits TCP to it, so the cluster dropped
   what reached a UDP or SCTP port.
 
+### 2026-12 — CI installs Ubuntu packages from the archive it names
+
+- A workflow step that installs Ubuntu packages uses
+  `.github/actions/ubuntu-packages`, which adds the Ubuntu archive for the
+  runner's release as an apt source and installs exactly the packages named.
+  Runner image ubuntu-26.04 20261207.23.1, on AWS-hosted runners, configured
+  no Ubuntu archive, only Microsoft's repository, so `apt-get install
+  capnproto` found no package and the regen job failed before it ran a check.
+  The image's own sources are left as they are.
+- `lint/test/ci-gate.test.mjs` refuses an apt command written in a workflow.
+- The Go schema workflow's step no longer claims capnp 1.3.0 or newer. It
+  installs what the release's archive has, which is 1.1.0 on 26.04.
+
+### 2026-12 — The wire fixtures are evaluated against the schema beside them, and held to it
+
+- `wire/cross-check-fixtures.capnp` imported the wire schema by an absolute
+  path, `/cloister/wire/cloister.capnp`. That needs an import root holding a
+  `cloister/` directory, and in a worktree `gen/schema-root.mjs` found the
+  main checkout's parent. So a worktree's fixtures were evaluated against the
+  schema of whatever branch the main checkout had. The import is now
+  relative, as `cloister.capnp`'s import of `go.capnp` already was. capnp is
+  given no import path, and `gen/schema-root.mjs` and `CLOISTER_SCHEMA_ROOT`
+  are gone.
+- `task wire:fixtures:check`, in `task lint`, holds
+  `test/wire/fixtures/canonical.ts` to what capnp evaluates the fixtures to.
+  Nothing regenerated that file before, so a fixture changed in the capnp
+  file and not regenerated was never what the tests decoded.
+
 ### 2026-12 — ws 8.23 in the test toolchain
 
 - The `ws` override in `pnpm-workspace.yaml` lifts every `ws` below 8.23.0 to
