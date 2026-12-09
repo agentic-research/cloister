@@ -40,10 +40,6 @@ tasks:
     desc: "Reverse leg — render canonical TOML from src/generated/cluster.ts. Writes to stdout; pass `-- --write <path>` to land at a file."
     cmds:
       - "{{.NODE_TSX}} cli/lib/cluster/cluster-to-toml.mjs {{.CLI_ARGS}}"
-    sources:
-      - src/generated/cluster.ts
-      - cli/lib/cluster/cluster-to-toml.mjs
-      - cli/lib/cluster/cluster-to-toml.mjs
 
   cluster:toml:roundtrip:
     desc: "Compatibility name for the first-party no-write generation check. Verifies every projection `cloister cluster generate` writes matches cluster.toml; `task cluster:ts:check-drift` holds src/generated/cluster.ts."
@@ -54,11 +50,6 @@ tasks:
     desc: "Bidi TOML pipeline contract tests (cloister-ae06f3) — node:test under tsx loader so the product cluster library can import src/generated/cluster.zod.ts."
     cmds:
       - "{{.NODE_TSX}} --test cli/test/cluster/cluster-toml-roundtrip.test.mjs"
-    sources:
-      - cli/test/cluster/cluster-toml-roundtrip.test.mjs
-      - cli/lib/cluster/toml-to-cluster.mjs
-      - cli/lib/cluster/cluster-to-toml.mjs
-      - src/generated/cluster.zod.ts
 
   cluster:resolve:
     desc: "ADR-0026 Phase 1b — resolve cluster.toml [inputs.*] refs (file://, https://) + write cluster.lock.toml with content-addressed digests. Operator runs this after editing cluster.toml; commits both files. Per cloister-cf7a3b."
@@ -74,10 +65,6 @@ tasks:
     desc: "ADR-0026 Phase 1c — preview and explicitly acquire the OCI images pinned by cluster.lock.toml. Interactive runs ask confirmation; automation passes --yes. Mutable refs are rejected unless --allow-unpinned is separately acknowledged. `task inputs:pull -- --print` previews without pulling."
     cmds:
       - node bin/cloister.mjs artifacts pull {{.CLI_ARGS}}
-    sources:
-      - cluster.lock.toml
-      - cli/commands/artifacts-pull.mjs
-      - cli/lib/oci-artifact.mjs
 
   cluster:up:
     desc: "Run the cluster locally via nerdctl/podman/docker compose. Generates first (`cluster:emit`), then delegates to `cloister cluster up` — the SAME verb a scaffolded cluster uses, so this repo's cluster and one you own behave identically, and up refuses a compose file cluster.toml no longer renders. Runtime detection and COMPOSE_CMD live in the CLI, not here."
@@ -133,75 +120,14 @@ tasks:
 
   test:node:
     desc: "Run every node:test suite: the CLI, the rails, the generators and the dev scripts. Was `test:lint-scripts`, from when they were all in scripts/. (cloister-ac30e7, cloister-ca1dab, cloister-addcdd, cloister-0d5e0f, cloister-9bfbf6, cloister-cf7a3b). Each area keeps its tests beside it (cli/test, lint/test, gen/test, dev/test) — node-native, NOT vitest (these tests shell out via child_process which workerd doesn't have). Also runs the nono harness-isolation suite (cloister-24717d; self-skips when the nono CLI is not installed) plus its outer-sandbox contract (cloister-6f7e77), which pins that an unwritable $HOME degrades to a scoped skip instead of taking the whole file down."
+    # Skipped only when it passed on the tree as it is now (dev/tree-stamp.mjs):
+    # what it reads is more of the tree than a list can name.
+    status:
+      - node dev/tree-stamp.mjs check {{.TASK}}
     cmds:
+      - node dev/tree-stamp.mjs begin {{.TASK}}
       - node bin/cloister.mjs dev test --dir .
-    # Content-hash cache. This suite tests the CLI, rails and generators + their fixtures + several
-    # committed surfaces the tests read directly (git-hooks.test reads Taskfile.yml
-    # + the hook; gen-adr-index reads docs/adr; lint-recipes reads recipes;
-    # resolve/lockfile tests read cluster.toml/.lock). Over-inclusive on
-    # purpose: any change under a listed path re-runs it. A change under src/
-    # does too, since the CLI reads the gateway's declaration with the
-    # gateway's own code (src/manifest/declaration.ts, through tsx) and reads
-    # cluster.toml with the schemas in src/generated/. CI cold-checkout always
-    # runs it.
-    sources:
-      - cli/**/*.mjs
-      - src/**/*.ts
-      # The facts mappings and vendored projections, which the facts tests read.
-      - cli/**/*.json
-      - lint/**/*.mjs
-      - gen/**/*.mjs
-      - dev/**/*.mjs
-      # The smoke scripts, and the inputs CI runs them on. The lowering, facts
-      # and generator tests read both (dev/lowered-kind.sh, test/e2e/<scenario>),
-      # so a change to either alone runs this suite again.
-      - dev/**/*.sh
-      - test/e2e/**
-      - test/fixtures/**
-      - tools/harness-sandbox/test/**/*.mjs
-      # The demo's cluster.toml + committed cluster.lock.toml (cloister-2af014),
-      # which cluster-up and demo-locks tests read.
-      - tools/dolt-grpc-demo/**/*.toml
-      - tools/dolt-grpc-demo/**/*.sh
-      - tools/dolt-grpc-demo/microvm/apko-*.yaml
-      - tools/dolt-grpc-demo/k8s/*.yaml
-      - docs/adr/**/*.md
-      - recipes/**
-      - dev/git-hooks/**
-      - src/generated/llo-execution-tools.json
-      - llo-execution-contract.lock.json
-      - Taskfile.yml
-      - lint/Taskfile.yml
-      - gen/Taskfile.yml
-      - dev/Taskfile.yml
-      - cli/Taskfile.yml
-      - src/Taskfile.yml
-      - tools/harness-sandbox/Taskfile.yml
-      - cluster.toml
-      - cluster.lock.toml
-      # What `cloister cluster generate` writes for this checkout's gateway:
-      # its declaration and the config its host serves (ADR-0090 §2), which
-      # the render and serve:local tests read and serve.
-      - gateway/**
-      - manifest/**/*.capnp
-      # The template of the gateway's Worker, which the build and the render
-      # read, and the image's command, which every gateway's args restate.
-      # wrangler.toml is the Cloudflare deployment's, which lint/test's
-      # no-dev-mode reads and the build bundles by.
-      - config.capnp
-      - wrangler.toml
-      - apko.yaml
-      # What the image, pnpm and Task tests run or read: the recipe's steps, the
-      # pin and pnpm's record of it, the install image's instructions, and the
-      # workflows (lint/test's image-workerd, pnpm-pin, task-pin and ci-gate).
-      # pnpm-pin also reads every tracked file for a second statement of the
-      # version, which no list here can name: CI runs the suite on a fresh
-      # checkout, where nothing is skipped.
-      - melange.yaml
-      - package.json
-      - pnpm-lock.yaml
-      - test/install-image/Dockerfile
-      - .github/workflows/*.yml
+      - node dev/tree-stamp.mjs commit {{.TASK}}
 
   init:
     desc: "Scaffold a starter cluster from a recipe (cloister-ca1dab). Usage: task init -- --recipe <name> --out <dir> [--port N]. Without args, prints --help."

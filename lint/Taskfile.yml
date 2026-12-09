@@ -12,9 +12,6 @@ tasks:
     desc: "ADR-0065 decision 3 — a Confidence is DERIVED, never declared (cloister-16f81c). The vocabulary lives only in src/wire/origin.ts; everywhere else calls deriveConfidence(). Same locality shape as lint:lease-gate-source."
     cmds:
       - node lint/origin-derivation.mjs
-    sources:
-      - lint/origin-derivation.mjs
-      - src/**/*.ts
 
   config:check:
     desc: "cloister-21f273 — preflight the config-source resolution: fail if a .env.local value would be SHADOWED under `wrangler dev` (because .dev.vars exists and wrangler ignores process env) or CONFLICTs with .dev.vars. No-op in CI (gitignored dev files absent). Values never printed."
@@ -25,40 +22,21 @@ tasks:
     desc: "Every mermaid diagram in a tracked markdown file parses (mermaid's own parser, in Node) and avoids three shapes GitHub draws wrongly. Was two named files and no parse."
     cmds:
       - node lint/mermaid.mjs
-    sources:
-      - "**/*.md"
-      - lint/mermaid.mjs
-      - pnpm-lock.yaml
-      - exclude: node_modules/**
 
   lint:timing:
     desc: "Validate security-affecting timing invariants (cloister-7ea4c4 / P1) — clock-skew, bundle refresh, retry backoff"
     cmds:
       - node lint/timing-invariants.mjs
-    sources:
-      - src/storage/ca-bundle-cache.ts
-      - src/routes/lease-middleware.ts
-      - src/storage/pending-attestations.ts
-      - lint/timing-invariants.mjs
 
   lint:vault-id-source:
     desc: "Forward-guard lint (cloister-93b0c2 / C6) — rejects `.newUniqueId(` calls in vault-touching source files. ADR-0021 mandates `idFromName(bundleIdName)` for vault DO id derivation; a drift to `newUniqueId()` would silently collapse every per-tenant KEK to the \"cluster\" fallback (see threat-model §13.7.3). No live violation today; defensive."
     cmds:
       - node lint/vault-id-source.mjs
-    sources:
-      - src/vault-store.ts
-      - src/routes/vault-do-credential-store.ts
-      - src/routes/vault-proxy.ts
-      - src/routes/vault-proxy-credential-store.ts
-      - lint/vault-id-source.mjs
 
   lint:smell-rule-kinship:
     desc: "Drift lint (cloister-2fb46a) — keeps the \"mache-smell-rules-shaped\" claim honest. cloister's done-runner accepts `block|warn` defaulting to block (fail-secure ship gate); mache's SmellRule accepts `off|warn|error` defaulting to warn (fail-open observability). Both postures are right for their tool, so this does NOT ask them to agree — it records both and fails when a live source stops matching the record. The mache half needs a checkout (MACHE_REPO, or a sibling ../mache); when absent it reports UNKNOWN and never `satisfied`, so the lint cannot pass by having had nothing to compare."
     cmds:
       - node lint/smell-rule-kinship.mjs
-    sources:
-      - dev/done-runner.mjs
-      - lint/smell-rule-kinship.mjs
 
   lint:no-dev-mode:
     desc: "ADR-0042 safety rail — no configuration this repository ships turns dev mode on: CLOISTER_MODE is unset or \"prod\", and no DEV_* input is set. Each is read by its parser: the workerd config the gateway's host serves, as each cluster directory renders it (gateway/config.capnp, evaluated, ADR-0090 §8), wrangler.toml (whose keep_vars it refuses), and the bundles' environment in cluster.toml and each recipe's. Dev mode is runtime-only, via `task harness:dev`. No `sources:`: it reads the workerd package's schema, the CLI's cluster parser and the recipes `cloister init` lists, and a list of some of them would let it report \"up to date\" after a change to another."
@@ -69,61 +47,36 @@ tasks:
     desc: "ADR-0063 rail (cloister-3e86e8) — a leyline contract identifier written as a STRING LITERAL is a wire claim, and its field names are owned by ley-line-open. A file that makes the claim must import generated types rather than restate the shape. PR #260 shipped `{ schema: \"execution/v1\", ... }` over a hand-written ten-field list against an eleven-field canonical RunSpec sharing NONE of those names, and the full gate passed green — lint:spec-citation polices prose citations, type-duplication polices cluster.capnp only, and nothing looked at code-level claims. Prose in a comment DISCUSSES a contract; a literal SPEAKS it, so the rail strips comments before scanning."
     cmds:
       - node lint/schema-claim.mjs
-    sources:
-      - cli/**/*.mjs
-      - src/**/*.ts
-      - lint/schema-claim.mjs
 
   lint:lease-gate-source:
     desc: "ADR-0053 / cloister-220c9d single-source guard (cloister-bd7210 Phase 1) — the lease-gate trust anchor `env.INTERLACE_ROOT_PUBKEY` may only be read where the gate is resolved (src/routes/lease-gate.ts) or the CA bundle is (src/storage/ca-bundle-source.ts). Any other src/ file reading it is a re-scattered gate check; routes must go through resolveLeaseGate / leaseEnforced / gateAndVerify."
     cmds:
       - node lint/lease-gate-source.mjs
-    sources:
-      - src/**/*.ts
-      - lint/lease-gate-source.mjs
 
   lint:silent-swallow:
     desc: "cloister-bd7210 Phase 2 rail — a bare `catch {}` on the trust/IO surface (storage/wire/routes) that silently returns null/false/undefined DISCARDS the error (the cloister-3ad090 class). Each must surface it (log / typed error / rethrow) or carry an inline `lint-allow-silent: <reason>` justification."
     cmds:
       - node lint/silent-swallow.mjs
-    sources:
-      - src/**/*.ts
-      - lint/silent-swallow.mjs
 
   lint:log-shape:
     desc: "cloister-bd7e51 rail — an operational log on the trust/IO surface (storage/wire/routes + trust-store/vault-store) must be STRUCTURED (logEvent from src/obs/log.ts, or console.X(JSON.stringify(…))), never an ad-hoc string log (the cloister-3ad090 class: unqueryable + no redaction seam). Justify a real exception with an inline `lint-allow-string-log: <reason>`."
     cmds:
       - node lint/log-shape.mjs
-    sources:
-      - src/**/*.ts
-      - lint/log-shape.mjs
 
   lint:trust-env-locality:
     desc: "cloister-21e42e rail — each trust-secret env var (VAULT_KEK_SOURCE, RECEIPT_SIGNING_KEY, DEV_CA_MASTER, …) may be read only in its resolver. A scattered read is how an empty-value-means-off footgun hides (the emptiness semantics must live in one reviewable place). Generalizes lint:lease-gate-source to the whole trust-secret surface; INTERLACE_ROOT_PUBKEY stays owned by that rail."
     cmds:
       - node lint/trust-env-locality.mjs
-    sources:
-      - src/**/*.ts
-      - lint/trust-env-locality.mjs
 
   lint:upstream-pins:
     desc: "ONE ley-line-open version across every channel that states it: [inputs.llo] in cluster.toml, the Cargo git deps under rs/, and schema-bridge.lock.json. Each can be internally consistent and still disagree with the others, which is how 0.11.3 / 0.12.0 / 0.12.1 shipped together with nothing reporting it. Also asserts one rev across the Cargo pins: cargo cannot unify git deps across revs, so it silently compiles leyline-core twice (two BLAKE3 folds, two PARTITION_CONTEXT constants) while cargo check exits 0."
     cmds:
       - node lint/upstream-pins.mjs
-    sources:
-      - lint/upstream-pins.mjs
-      - rs/**/Cargo.toml
 
   lint:structured-parse:
     desc: "Do not hand-match a format that has a parser (cloister-2fb46a). Born from a real bug: lint-binding-parity regexed wrangler.toml, missed every inline-table DO binding, and reported four violations that did not exist. Flags .toml/.json/.yaml read-then-regex; .capnp is exempt (no parser without a capnp toolchain) as is prose. Escape hatch: lint-allow-rawparse: <reason>."
     cmds:
       - node lint/structured-parse.mjs
-    sources:
-      - lint/structured-parse.mjs
-      - lint/**/*.mjs
-      - gen/**/*.mjs
-      - dev/**/*.mjs
-      - src/**/*.ts
 
   lint:rust-exits:
     desc: "Cloister keeps no Rust (ADR-0084): every tracked Rust or Cargo file lies in a tree RUST_EXITS lists, and every Cargo.toml is one of theirs; each entry names its exit (a bead, a repo#N issue or an ADR); an entry whose tree is gone is refused, so the list only shrinks; and the Rust stays under ADR-0084's rust-budget."
@@ -169,41 +122,21 @@ tasks:
     desc: "cloister-742e19 / ADR-0057 rail — provider literals live only in cluster.toml harness and vault declarations. A harness is a lattice participant, not a special case: adding one must be a new declared row, never an edit to the harness path. Comments are exempt — usage examples naming both harnesses are documentation worth keeping."
     cmds:
       - node lint/harness-target-literals.mjs
-    sources:
-      - dev/harness-dev.mjs
-      - cli/commands/run.mjs
-      - cli/lib/harness/**/*
-      - lint/harness-target-literals.mjs
-      - src/harness-shim/index.ts
 
   lint:dev-escape:
     desc: "ADR-0026 rail — a committed cluster.toml must not carry an [inputs.*] `from` dev-escape. `from` wins over `ref`, so committing it silently overrides the durable content-addressed ref for every checkout (and an absolute file:/// path resolves on exactly one machine). manifest/cluster.capnp documented this rule; nothing enforced it until recipes/rosary-dev shipped one. Scoped to [inputs.*] — [[connections]] `from` is a bundle name and is legitimate."
     cmds:
       - node lint/dev-escape.mjs
-    sources:
-      - "**/cluster.toml"
-      - lint/dev-escape.mjs
 
   lint:harness-types:
     desc: "Type-check the product-owned harness launch pipeline under cli/lib/harness. The root worker tsconfig does not include Node CLI modules, so this keeps their JSDoc contracts enforced rather than decorative."
     cmds:
       - pnpm exec tsc -p cli/lib/harness/tsconfig.json
-    # tsc follows imports out of cli/lib/harness, so every file it can reach
-    # is an input. Listing only the harness directory skipped this check when
-    # a shared module it imports changed, and CI found what local runs missed.
-    sources:
-      - cli/**/*.mjs
-      - cli/**/*.d.ts
-      - cli/lib/harness/tsconfig.json
 
   lint:shim:
     desc: "Type-check the host-side harness lease shim (cloister-caab2d). Separate tsconfig: the shim is a Node program (lib DOM + node-shims.d.ts), outside the workers tsconfig, so `task type-check` never sees it. This keeps it honest."
     cmds:
       - pnpm exec tsc -p src/harness-shim/tsconfig.json
-    sources:
-      - src/harness-shim/*.ts
-      - src/harness-shim/node-shims.d.ts
-      - src/harness-shim/tsconfig.json
 
   lint:bundle-isolation:
     desc: "Validate ADR-0013 substrate invariants on src/generated/cluster.ts + config.capnp (cloister-ac30e7 + cloister-cf519b) — globalOutbound scope, credential bindings, bundle tiers, orphan bindings. Reads cluster.ts via tsx (the canonical derived artifact per ADR-0025). No `sources:`: Inv 15 holds each file a rationale cites to the tree, so what this rail reads is every tracked file, beside the lockfile, the workerd package and a dozen modules of the CLI. A list of some of them had it report \"up to date\" after a change to one that was not listed."
@@ -214,69 +147,33 @@ tasks:
     desc: "ADR-0028 §6 lane discipline — fails if any [inputs.*].provides/requires value isn't cloister/<name>/v<n> shape (cloister-308ea4). Catches lane-1 URN / lane-2 WIMSE leakage into lane-3 slots. Reads cluster.ts via tsx."
     cmds:
       - "{{.NODE_TSX}} lint/capability-scheme.mjs"
-    sources:
-      - src/generated/cluster.ts
-      - lint/capability-scheme.mjs
 
   lint:app-protocol:
     desc: "ADR-0030 §A4 hybrid namespace lint — fails if any cluster.toml [[edges]].appProtocol isn't substrate-blessed (art.*) or operator-extensible (x-<vendor>-*) shape (cloister-0fa3d7). Pattern mirrors lint:capability-scheme."
     cmds:
       - "{{.NODE_TSX}} lint/app-protocol.mjs"
-    sources:
-      - src/generated/cluster.ts
-      - lint/app-protocol.mjs
 
   lint:tenant-docs:
     desc: "Drift gate for docs/tenants/ (cloister-c9df61) — asserts every tenant cluster.toml's [[routes]] declare + every non-substrate service in cluster.compose.yaml has a matching docs/tenants/<name>.md page."
     cmds:
       - node lint/tenant-docs.mjs
-    sources:
-      - cluster.toml
-      - cluster.compose.yaml
-      - docs/tenants/*.md
-      - lint/tenant-docs.mjs
-      # cluster.toml is read through its parser and the schema it generates.
-      - cli/lib/cluster/**/*.mjs
-      - src/generated/cluster.zod.ts
 
   lint:lockfile-drift:
     desc: "Drift gate for cluster.lock.toml — asserts every file:// input's committed sha256 still matches the bytes on disk. Catches the 2026-06-24 LLO-contract incident class where a vendored source advances but the lockfile stays pinned to the older digest, silently dropping advertised tools from the gateway's declaration (gateway/gateway.json, ADR-0090)."
     cmds:
       - "{{.NODE_TSX}} lint/lockfile-drift.mjs"
-    sources:
-      - cluster.toml
-      - cluster.lock.toml
-      - lint/lockfile-drift.mjs
 
   lint:doc-invocations:
     desc: "mache's doc-vs-CLI gate, for cloister: every `cloister …` / `node …/cloister.mjs …` and `task …` line in a shell fence of a tracked markdown file (ADRs, the CHANGELOG and docs/superpowers/ excepted, as dated records) names a command declared in cli/surface.mjs with flags it declares, and tasks Task itself lists, the scaffold's included. A recipe README once told users to run a command the CLI refused (cloister-449f82). Lines are read with a shell tokenizer (shell-quote), not split on spaces."
     cmds:
       - node lint/doc-invocations.mjs
-    sources:
-      - "**/*.md"
-      - cli/surface.mjs
-      - "**/Taskfile.yml"
-      - lint/doc-invocations.mjs
 
   lint:doc-links:
     desc: "Drift gate for markdown cross-references — asserts every relative link in docs/**/*.md + the canonical top-level docs (README, CHANGELOG, CLAUDE, AGENTS, GETTING-STARTED) resolves to an existing file. Skips code-block content (fenced + inline) so example snippets aren't false-flagged. Catches the PR-#94 class of bug where deleting a doc leaves dangling [foo](foo.md) refs in sibling pages."
     cmds:
       - node lint/doc-links.mjs
-    sources:
-      - "docs/**/*.md"
-      - README.md
-      - CHANGELOG.md
-      - CLAUDE.md
-      - AGENTS.md
-      - GETTING-STARTED.md
-      - lint/doc-links.mjs
 
   lint:recipes:
     desc: "Recipe smoke validation (cloister-449f82) — each recipes/<name>/ has README.md + cluster.toml, its cluster.toml parses, and its gateway/gateway.json is one the gateway reads when it starts (ADR-0090); READMEs link to docs/reference/{bundle-topology,backend-kinds}.md per the canonical-link convention. That each file a recipe ships is what its cluster.toml renders is `recipes:check`'s. Invoked via tsx because lint/recipes.mjs reads cluster.toml with cluster.zod.ts and the declaration with src/manifest/declaration.ts."
     cmds:
       - "{{.NODE_TSX}} lint/recipes.mjs"
-    sources:
-      - recipes/**/*
-      - lint/recipes.mjs
-      - cli/lib/cluster/**/*.mjs
-      - src/**/*.ts

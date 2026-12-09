@@ -17,9 +17,6 @@ tasks:
     cmds:
       # NODE_TSX: dynamically imports cluster.ts + cluster-types.ts.
       - "{{.NODE_TSX}} dev/cluster-dev.mjs"
-    sources:
-      - src/generated/cluster.ts
-      - dev/cluster-dev.mjs
 
   helper:start:
     desc: "Start the leyline-sign-helper in the foreground on 127.0.0.1:8786 (cloister-99165e, ADR-0019). Builds first if needed."
@@ -42,12 +39,6 @@ tasks:
     cmds:
       - pnpm exec tsc --project tsconfig.verify.json
       - node dev/verify-wire-roundtrip.mjs
-    sources:
-      - src/wire/**/*.ts
-      - wire/cloister.capnp
-      - wire/go.capnp
-      - dev/verify-wire-roundtrip.mjs
-      - tsconfig.verify.json
 
   companion:stub:
     desc: Run a local stub of cloister-companion (ADR-0005). HTTP listener on :8385 that decodes capnp ToolCall and returns canned ToolResult — lets `task dev` exercise leylineNet backends without a real Rust companion.
@@ -55,21 +46,12 @@ tasks:
       - pnpm exec tsc --project tsconfig.verify.json
       - 'echo "[task] stub-companion starting on :8385 (PORT=N to override, STUB_COMPANION_VERBOSE=1 for per-request logs)"'
       - node dev/stub-companion.mjs
-    sources:
-      - src/wire/**/*.ts
-      - dev/stub-companion.mjs
-      - tsconfig.verify.json
 
   smoke:leyline-stub:
     desc: End-to-end wire smoke — production codec → real HTTP → stub-companion → real HTTP → production codec. Spawns + tears down the stub on an ephemeral port (default :18385).
     cmds:
       - pnpm exec tsc --project tsconfig.verify.json
       - node dev/smoke-leyline-stub.mjs
-    sources:
-      - src/wire/**/*.ts
-      - dev/stub-companion.mjs
-      - dev/smoke-leyline-stub.mjs
-      - tsconfig.verify.json
 
   build:local:
     desc: "Build the gateway's code as the image does, into dist/cloister/ (index.js, its wasm modules, and code.capnp), for `task serve:local` (ADR-0090 §1)"
@@ -270,7 +252,7 @@ tasks:
       - task: do:harden
 
   mutate:
-    desc: "Targeted mutation testing (cloister-dab35a). OPT-IN — deliberately NOT a `task lint` dep: the inner-loop gate is content-hash cached at ~3s warm and must stay that way. Applies curated mutants to real files (reverting each in a finally, and refusing to run against a dirty tree) and asserts the suite NOTICES. A SURVIVOR is a missing test, not a style nit. `task mutate -- --only=src/` to filter."
+    desc: "Targeted mutation testing (cloister-dab35a). OPT-IN — deliberately NOT a `task lint` dep: it runs a suite for each mutant, and the inner-loop gate must stay quick. Applies curated mutants to real files (reverting each in a finally, and refusing to run against a dirty tree) and asserts the suite NOTICES. A SURVIVOR is a missing test, not a style nit. `task mutate -- --only=src/` to filter."
     cmds:
       - node dev/mutation-probe.mjs {{.CLI_ARGS}}
 
@@ -323,6 +305,9 @@ tasks:
     status:
       - test -f melange.rsa
       - test -f melange.rsa.pub
+    generates:
+      - melange.rsa
+      - melange.rsa.pub
 
   apk:
     desc: Build cloister APK via melange (release-style, signed)

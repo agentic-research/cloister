@@ -58,11 +58,11 @@ test("pre-push hook honors package.json packageManager before running Task", () 
   );
   assert.match(hook, /pnpm --version|\$PNPM_BIN --version|\$candidate" --version/, "hook must verify the selected pnpm version");
   // Non-regex substring checks (operator standing rule): the hook runs the
-  // pre-push Taskfile target and relies on Task's content-hash cache — it must
-  // NOT pass --force (which would defeat caching; the mtime-era bypass is
-  // obsolete under `method: checksum`). cloister-8e40ad + the cacheable-gate change.
+  // pre-push Taskfile target without --force, which would run again every
+  // build whose sources are unchanged and every check that passed on the tree
+  // being pushed (dev/tree-stamp.mjs). cloister-8e40ad, cloister-ca2582.
   assert.ok(hook.includes("task pre-push"), "hook runs the pre-push Taskfile target");
-  assert.ok(!hook.includes("task --force pre-push"), "hook must NOT force-bypass the content-hash cache");
+  assert.ok(!hook.includes("task --force pre-push"), "hook must NOT force every task to run again");
 });
 
 test("Taskfile pre-push runs the strict gate once instead of lint plus verify twice", () => {

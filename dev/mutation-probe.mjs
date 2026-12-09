@@ -40,8 +40,8 @@
 // destroy uncommitted work; the worst case is a file restored from the copy
 // held in memory.
 //
-// Opt-in by design: `task mutate`, never a dependency of `task lint`. The
-// inner-loop gate is content-hash cached at ~3s warm and must stay that way.
+// Opt-in by design: `task mutate`, never a dependency of `task lint`. It runs
+// a suite for each mutant, and the inner-loop gate must stay quick.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
