@@ -19,6 +19,56 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   `@cloudflare/vitest-plugin`, depends on a fixed zod and moves miniflare to
   5.x, so it is a change of its own.
 
+### 2026-12 — `skills pin` reads cluster.toml with the parser, and re-pins a skill on its own row
+
+- `cloister skills list` and `pin` read the declared skills with the parser
+  every command reads `cluster.toml` with. They matched rows with a pattern
+  that knew one layout, so a row written with single quotes, another key
+  order or a comment read as undeclared, and `pin` added a second row for the
+  skill. A run then held the directory to both pins.
+- `pin --force --write` sets a changed skill's new digest on its own row. It
+  added a second row, so the run kept refusing on the first. `--write` writes
+  the file the way `cloister cluster generate` writes it, and refuses a file
+  not already in that form, since writing one would change more than its
+  skills. Without `--write`, `pin` prints a row to add only for a skill
+  `cluster.toml` does not declare, and the digest to set on the row of each
+  declared one. It quotes every name and digest as TOML quotes them.
+- `skills list` reports a declared skill missing from the skills directory as
+  ABSENT, and exits 1: a run refuses to start without it, and `list` said
+  nothing.
+- The parser refuses a `[[gateway.skills]]` row no run can satisfy: a name
+  declared twice, a name that is no directory entry (empty, `.`, `..`, or one
+  with a `/` or a NUL), and a digest that is not `sha256:` and 64 lowercase
+  hex. Each refused every run instead. The canonical writer refuses a row with
+  no name, which it left out of the file.
+- ADR-0081's core ceiling is 25,000 lines. Core was 13 lines under the last
+  one: the declaration gained the gateway's rendered config, the one image
+  decision and the skill rows, and support gained the YAML writer two drivers
+  share. ADR-0081 §4 lists what grew.
+
+### 2026-12 — CI caches each Rust build at one set of dependencies
+
+- The lint, verify and smoke-e2e jobs cache the cargo registry and their Rust
+  builds with Swatinem/rust-cache, at the commit ley-line-open and notme pin.
+  Before it saves, it drops what the current dependencies do not use. The
+  actions/cache steps it replaces restored the previous lockfile's target
+  directory by prefix and saved all of it back. The lint job's cache had
+  reached 3.4 GB and took one to four minutes to restore.
+- The lint job's limit is 15 minutes, up from 8. Its recent runs took five to
+  seven and a half minutes, and one ran past the limit while its cache was
+  still restoring.
+- `lint/test/ci-gate.test.mjs` refuses an actions/cache step that holds a
+  cargo target directory or the cargo registry. It also holds every
+  rust-cache step to one full commit.
+- A task that bundles the Worker provides the wasm modules it imports.
+  `worker:wasm` fetches LLO's leyline_sign.wasm and builds cloister_cas.wasm.
+  `build`, `build:local`, `smoke`, `apk`, `test:watch` and the benches depend
+  on it. The smoke-e2e job used to find cloister_cas.wasm only in the cargo
+  cache it shared with lint and verify, and it failed once each job kept its
+  own cache. `lint/test/worker-wasm.test.mjs` holds each task that bundles
+  the Worker to the modules, and holds each such task that lists its sources
+  to list them.
+
 ### 2026-12 — Every command is parsed from its declaration, `runtime`'s too
 
 - The eleven `runtime` commands are parsed by `cli/lib/flags.mjs` from their

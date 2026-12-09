@@ -8,9 +8,13 @@ vars:
   NODE_TSX: node --import tsx
 
 tasks:
+  worker:wasm:
+    desc: "Provide each wasm module the Worker imports: LLO's leyline_sign.wasm, fetched and checked against its pinned digest (llo:wasm), and cloister_cas.wasm, built for wasm32 (rs:cas:wasm). Every task that bundles the Worker depends on it, so it builds what it imports wherever it runs. cli/lib/dev/worker-artifacts.mjs lists the same modules for the CLI, and lint/test/worker-wasm.test.mjs holds this task to that list, and each task that bundles the Worker to the modules."
+    deps: [llo:wasm, rs:cas:wasm]
+
   build:
     desc: Bundle Worker for Cloudflare / wrangler dev
-    deps: [tool-schemas]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec wrangler build
     sources:
@@ -19,6 +23,9 @@ tasks:
       # (wrangler.toml's `main`), imports (ADR-0090 §2).
       - gateway/gateway.json
       - tsconfig.json
+      # The wasm modules the Worker imports, which worker:wasm provides.
+      - rs/target/llo-wasm/leyline_sign.wasm
+      - rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm
     generates:
       - .wrangler/tmp/build-*/index.js
 
@@ -80,11 +87,13 @@ tasks:
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
       - manifest/**/*.capnp
+      # The wasm modules the Worker imports, which worker:wasm provides.
       - rs/target/llo-wasm/leyline_sign.wasm
+      - rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm
 
   test:watch:
     desc: Watch mode
-    deps: [tool-schemas, llo:wasm]
+    deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec vitest
 

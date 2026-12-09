@@ -238,21 +238,28 @@ export async function parseTomlToCluster(tomlString) {
   //        legal TOML and silently wrong — every consumer does `.find()`, which
   //        takes the first and ignores the rest. Bundles were already guarded
   //        above, connections in 4c-1 and env rows in 4c-1b; the gateway lists
-  //        were not.
+  //        were not. A skill is one directory, admitted by one row (ADR-0061):
+  //        two rows for one name are two pins for one directory, and a run
+  //        refuses unless the directory matches both.
+  const resolvedByName = "consumers resolve by name and would silently use the first entry";
   const gatewayLists = [
-    ["gateway.vaultProxyServices", validated.gateway?.vaultProxyServices, "name"],
-    ["gateway.harnessTargets", validated.gateway?.harnessTargets, "name"],
+    ["gateway.vaultProxyServices", validated.gateway?.vaultProxyServices, resolvedByName],
+    ["gateway.harnessTargets", validated.gateway?.harnessTargets, resolvedByName],
+    ["gateway.skills", validated.gateway?.skills, "a skill is one directory, admitted by one row with one pin"],
   ];
-  for (const [label, list, key] of gatewayLists) {
+  for (const [label, list, reason] of gatewayLists) {
     if (!Array.isArray(list)) continue;
-    const dup = firstDuplicate(list.map((x) => x?.[key]).filter((v) => v !== undefined));
+    const dup = firstDuplicate(list.map((x) => x?.name).filter((v) => v !== undefined));
     if (dup) {
-      throw new Error(
-        `[[${label}]] ${key} "${dup}" is declared more than once — ` +
-          `consumers resolve by ${key} and would silently use the first entry`,
-      );
+      throw new Error(`[[${label}]] name "${dup}" is declared more than once — ${reason}`);
     }
   }
+
+  //    4c-2a. A skill row names one entry of the harness's skills directory,
+  //        which a run reads by that name, and pins it with the digest a run
+  //        computes (ADR-0061). A row no run can satisfy is refused here, not
+  //        by every run: see assertSkillRow.
+  for (const skill of validated.gateway?.skills ?? []) assertSkillRow(skill);
 
   //    4c-2b. Every harness target names its OWNER (cloister-742e19). Required
   //        and concrete — a URL, never a category word, never empty. An empty
@@ -368,6 +375,32 @@ export function isSha256Hex(s) {
   if (s.length !== 64) return false;
   for (const ch of s) if (!HEX_DIGITS.includes(ch)) return false;
   return true;
+}
+
+/**
+ * Refuse a `[[gateway.skills]]` row no run can satisfy (4c-2a). A run lists
+ * the harness's skills directory and reads each declared skill by its name,
+ * so a name that is empty, `.` or `..`, or holds a `/` or a NUL is no entry's
+ * there. A pin is empty, which declares the skill unpinned, or the digest a
+ * run computes, `sha256:` and 64 lowercase hex, which is the only form that
+ * can match. Exported for tests.
+ *
+ * @param {{name: string, digest: string}} skill
+ */
+export function assertSkillRow({ name, digest }) {
+  if (name === "" || name === "." || name === ".." || name.includes("/") || name.includes("\0")) {
+    throw new Error(
+      `[[gateway.skills]] name ${JSON.stringify(name)} names no directory: a skill is ` +
+        `one entry of the harness's skills directory, read by its name (ADR-0061)`,
+    );
+  }
+  if (digest !== "" && !(digest.startsWith(FP_PREFIX) && isSha256Hex(digest.slice(FP_PREFIX.length)))) {
+    throw new Error(
+      `[[gateway.skills]] "${name}" digest ${JSON.stringify(digest)} is no digest a run ` +
+        `computes, so no skill matches it: pin it with \`cloister skills pin\`, which writes ` +
+        `"sha256:" and 64 lowercase hex, or set it to "" to declare the skill unpinned`,
+    );
+  }
 }
 
 /**
