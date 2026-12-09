@@ -1557,6 +1557,9 @@ export function checkableBundle(b) {
     kind,
     executionMode: b?.kind?.external?.executionMode ?? "",
     host: hostNameOf(b),
+    // The Worker it names: a host's own, which says whether its config is
+    // the one rendered (`runsGateway`), or one inside a host.
+    workerdServiceName: b?.workerdServiceName ?? "",
     args: b?.kind?.external?.args ?? [],
     ports: b?.ports ?? [],
     placements: b?.placements ?? [],

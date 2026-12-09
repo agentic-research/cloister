@@ -164,7 +164,11 @@ as opening nothing. Change one of the two and change the other. An edge out
 of a host is read through it too (`leavingHostHold`): the host's process
 dials for every Worker in it, so the edge is `none` unless its command line
 is read and every other Worker in it is cluster-tier, which Inv 1 and Inv 17
-hold to no way out.
+hold to no way out. Both read only what the rails read: the config
+`cloister cluster generate` renders, which is the gateway's host's alone
+(`runsGateway`). Inside any other host, or out of one that runs another
+Worker, the edge is `none` (ADR-0089 §4, "only a rendered config holds an
+edge").
 
 Together Inv 6-9 enforce the chain `tenantDispatch row.binding → env row → connection → bundle ← input.tenancy.host` for multi-tenant deployments (see [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md)); Inv 12 enforces the parallel chain `bundle DO binding → durableObjectNamespaces entry` — config.capnp's `durableObjectNamespaces` list (line ~235) is a hardcoded host-side declaration on behalf of every bundle that binds a Durable Object, and until Inv 12 nothing checked that a binding's named class was actually declared there.
 

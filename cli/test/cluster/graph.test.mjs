@@ -16,7 +16,7 @@ import { main as clusterMain } from "../../commands/cluster.mjs";
 import { loadClusterSchema } from "../../lib/cluster/cluster-schema.mjs";
 import { URL_SCHEMES, toLabel } from "../../lib/cluster/connections.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
-import { hostStartProblem } from "../../lib/cluster/hosts.mjs";
+import { GATEWAY_WORKER, hostStartProblem } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -294,8 +294,9 @@ test("a connection over HTTP: held on a network of its own, and not when a names
 
   // A Worker inside another bundle's workerd has no container of its own: its
   // connection out of the host is the host's edge, on the host's network
-  // (ADR-0089 §4), and is still named by the Worker.
-  const host = { ...ext("h"), workerdServiceName: "h", kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
+  // (ADR-0089 §4), and is still named by the Worker. `h` is the gateway's
+  // host, whose config the rails read (ADR-0090 §8).
+  const host = { ...ext("h"), workerdServiceName: GATEWAY_WORKER, kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
   const worker = { name: "w", tier: "cluster", workerdServiceName: "w", kind: { workerd: { host: "h", env: [{ name: "WEB_URL", connection: "web" }] } }, ports: [] };
   const inside = { bundles: [host, worker, ext("web", { httpPort: 80 })], connections: [connection("w", "web")] };
   assert.equal(edge(inside, "w", "web").strength, "capability");
@@ -306,9 +307,15 @@ test("a connection over HTTP: held on a network of its own, and not when a names
   assert.match(edge(own, "h", "web").why, /^only "h" and "web" are on network edge-h-web,/);
   assert.equal(
     edge(inside, "w", "web").why,
-    `${edge(own, "h", "web").why}. "h"'s process dials it for the Worker "w". Only "w"'s binding names the external service the edge leaves through (Inv 16), ` +
-      `and "h"'s own Worker, in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). So the process carries the edge for "w" alone (ADR-0089 §4)`,
+    `${edge(own, "h", "web").why}. "h"'s process dials it for the Worker "w". In the config \`cloister cluster generate\` renders for "h", only "w"'s binding names the ` +
+      `external service the edge leaves through (Inv 16), and "h"'s own Worker, in the same process, is cluster-tier, with no way out of its isolate but its own bindings ` +
+      `(Inv 1, Inv 17). So the process carries the edge for "w" alone (ADR-0089 §4)`,
   );
+  // In a host whose own Worker is not the gateway's, nothing renders the
+  // config, and no rail reads what the host's own Worker reaches.
+  const elsewhere = { ...inside, bundles: [{ ...host, workerdServiceName: "h" }, ...inside.bundles.slice(1)] };
+  assert.equal(edge(elsewhere, "w", "web").strength, "none");
+  assert.ok(edge(elsewhere, "w", "web").why.startsWith(`${edge(own, "h", "web").why}. "h"'s process dials it for the Worker "w", and runs "h"'s own Worker too, and nothing renders "h"'s workerd config.`));
 });
 
 test("a connection to a socket is not held when someone else is in the directory, when tenants share its binding, or when the source has no container", () => {
@@ -367,7 +374,7 @@ test("a connection to a socket is not held when someone else is in the directory
   // directory is mounted into the host's container (see the HTTP test above).
   // A binding carries HTTP, so the socket serves it.
   const http = { ...ext("a", "/run/s/a/a.sock"), ports: [{ name: "rpc", port: 0, socket: "/run/s/a/a.sock", appProtocol: "art.http", expose: "cluster" }] };
-  const host = { ...ext("h", ""), workerdServiceName: "h", kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
+  const host = { ...ext("h", ""), workerdServiceName: GATEWAY_WORKER, kind: { external: { ipcSocket: "", httpPort: 0, env: [], args: ["serve", "/config.capnp"] } } };
   const worker = { name: "w", tier: "cluster", workerdServiceName: "w", kind: { workerd: { host: "h", env: [{ name: "A", connection: "a" }] } }, ports: [] };
   const inside = { bundles: [http, host, worker], connections: [{ ...connection("w", "a"), appProtocol: "art.http" }] };
   assert.equal(edge(inside, "w", "a").strength, "capability");

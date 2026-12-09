@@ -36,6 +36,23 @@ export const isHosted = (bundle) => bundle?.kind === "workerd" || Boolean(bundle
 /** The bundle a hosted Worker names as its host, or "" for any other bundle. */
 export const hostNameOf = (bundle) => (isHosted(bundle) ? text(bundle.kind?.workerd ? bundle.kind.workerd.host : bundle.host) : "");
 
+/** The gateway's Worker's name in its host's config: the service config.capnp, the template, runs the built code as (ADR-0090 §1). */
+export const GATEWAY_WORKER = "cloister";
+
+/**
+ * True for the bundle that runs the gateway: a host whose own Worker is the
+ * gateway's. It is the one host whose workerd config `cloister cluster
+ * generate` renders (`gateway/config.capnp`, ADR-0090 §2), so the one whose
+ * config the rails read (§8). Reads either shape: `checkableBundle` carries
+ * the Worker's name. `gatewayHost` refuses two (gateway-host.mjs).
+ */
+export const runsGateway = (bundle) => !isHosted(bundle) && text(bundle?.workerdServiceName) === GATEWAY_WORKER;
+
+/** Why nothing holds what a host's config names: it is not the one `cloister cluster generate` renders. */
+const unrendered = (host) =>
+  `nothing renders "${host.name}"'s workerd config. \`cloister cluster generate\` renders one, for the host whose own Worker is ` +
+  `the gateway's, "${GATEWAY_WORKER}" (ADR-0090 §2), and a second host's is not decided yet (ADR-0090, "Not decided here")`;
+
 /**
  * The bundle whose process `bundle` runs in: itself, or the bundle it names
  * when it is a hosted Worker. Null when that bundle is not declared, which
@@ -186,19 +203,22 @@ export function hostStartProblem(host) {
  * where it can be read:
  *
  *   - the target has no listener: the parser (`hostedPortProblem`);
+ *   - the process opens nothing beside its config: the host's command line,
+ *     read here (`hostStartProblem`);
  *   - the host's config names the target nowhere but as its service, and
  *     every socket serves the host's own Worker: `lint:bundle-isolation`
- *     Inv 19, over the config the driver writes the bindings into;
- *   - the process opens nothing beside its config: the host's command line,
- *     read here (`hostStartProblem`).
+ *     Inv 19, over the config `cloister cluster generate` renders. It
+ *     renders one, the gateway's host's (`runsGateway`), and every placement
+ *     of that host gives it to the host to serve (ADR-0090 §2, §4). An edge
+ *     inside any other host is in a config nothing renders or reads, so it
+ *     is `none`.
  *
  * The host's own Worker is what its sockets serve. An edge to it from a
  * Worker it hosts adds a caller and holds none back, so it is `none`.
  *
- * All of it is a statement about the config the workerd driver writes from
- * this declaration, so about an image built from it. Nothing here can see
- * which image a host runs, and the reason says so (ADR-0089, amended
- * 2026-12-05).
+ * All of it is a statement about the config the cluster directory renders
+ * for the host, read from the declaration that config is rendered from
+ * (ADR-0089 §4, amended 2026-12-09).
  *
  * @param {object} host the bundle both ends run in (validated or checkable)
  * @param {object} target the bundle the edge reaches
@@ -218,9 +238,15 @@ export function insideHostHold(host, target) {
       why: `${unread}. What the process opens beside its config is then not known (workerd's --debug-port, for one, reaches every service in it), so nothing shows the binding is the only way to "${target.name}"`,
     };
   }
+  if (!runsGateway(host)) {
+    return {
+      strength: "none",
+      why: `${unrendered(host)}. So no config cloister writes carries this binding, and no rail reads what names "${target.name}"'s Worker in the one "${host.name}" serves`,
+    };
+  }
   return {
     strength: "capability",
-    why: `the workerd config written for "${host.name}" from this declaration names "${target.name}"'s Worker only where a connection declared to it is bound, and no socket serves it (lint:bundle-isolation Inv 19 holds the config those bindings are written into). "${host.name}" starts workerd with nothing that opens another way in. So in an image built from this declaration, a Worker with no connection to "${target.name}" has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
+    why: `the workerd config \`cloister cluster generate\` renders for "${host.name}" from this declaration, which every placement of "${host.name}" gives it to serve, names "${target.name}"'s Worker only where a connection declared to it is bound, and no socket serves it (lint:bundle-isolation Inv 19 holds the rendered config). "${host.name}" starts workerd with nothing that opens another way in. So a Worker with no connection to "${target.name}" has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller's own edge`,
   };
 }
 
@@ -243,14 +269,19 @@ export function insideHostHold(host, target) {
  *     read here (`hostStartProblem`). workerd's --debug-port reaches every
  *     service in the process, the one the edge leaves through among them.
  *
- * Null when the process runs no workerd, and when all of it holds and the
- * declaring Worker is the only one in the process: the placement's reading
- * is then the whole of it. Otherwise `capped` is true when the edge is
- * `none`, and `why` says, in sentences, what holds it or what does not.
+ * The rails read one config, the one `cloister cluster generate` renders for
+ * the gateway's host (`runsGateway`, ADR-0090 §8). In any other host they
+ * hold nothing, so an edge out of one that runs another declared Worker is
+ * `none` too.
  *
- * Like `insideHostHold`, a statement about the config the workerd driver
- * writes from this declaration, read from the declaration. The graph and the
- * parser's `minStrength` check read it.
+ * Null when the process runs no workerd, and when its command line is read
+ * and the declaring Worker is the only one in the process: the placement's
+ * reading is then the whole of it. Otherwise `capped` is true when the edge
+ * is `none`, and `why` says, in sentences, what holds it or what does not.
+ *
+ * Like `insideHostHold`, a statement about the config the cluster directory
+ * renders for the host, read from the declaration it is rendered from. The
+ * graph and the parser's `minStrength` check read it.
  *
  * @param {string} from the bundle that declares the connection
  * @param {Map<string, object>} byName every bundle as declared (the zod shape: it reads `tier` and `workerdServiceName`), by name
@@ -279,10 +310,17 @@ export function leavingHostHold(from, byName) {
     };
   }
   if (others.length === 0) return null;
+  if (!runsGateway(host)) {
+    return {
+      capped: true,
+      why: `${dials}, and runs ${others.map(said).join(" and ")} too, and ${unrendered(host)}. Inv 16, Inv 1 and Inv 17 read the ` +
+        `gateway's host's config, and no rail reads what the Workers in "${host.name}" reach, ${alone}`,
+    };
+  }
   const one = others.length === 1;
   return {
     capped: false,
-    why: `${dials}. Only "${from}"'s binding names the external service the edge leaves through (Inv 16), and ${others.map(said).join(" and ")}, ` +
+    why: `${dials}. In the config \`cloister cluster generate\` renders for "${host.name}", only "${from}"'s binding names the external service the edge leaves through (Inv 16), and ${others.map(said).join(" and ")}, ` +
       `in the same process, ${one ? "is" : "are"} cluster-tier, with no way out of ${one ? "its isolate" : "their isolates"} but ${one ? "its" : "their"} own ` +
       `bindings (Inv 1, Inv 17). So the process carries the edge for "${from}" alone (ADR-0089 §4)`,
   };

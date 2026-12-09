@@ -27,6 +27,7 @@ import { emitK8sDir, lowerDir } from "../../commands/cluster.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { PLACEMENT_KINDS, checkableBundle, lowerBridgedConnections, placementFor } from "../../lib/cluster/connections.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
+import { GATEWAY_ARGS, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import {
   BINDING_PROTOCOLS,
@@ -41,6 +42,7 @@ import {
   isHosted,
   placedConnections,
   placedEnvRows,
+  runsGateway,
 } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { startOrder } from "../../lib/cluster/up.mjs";
@@ -51,7 +53,9 @@ import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 //
 // `edge` is a bundle whose image runs workerd, with its own Worker, `edge`.
 // `tool` is a Worker inside it. `api` is another process. Each test states
-// only what it varies.
+// only what it varies. `gateway()` writes `edge` as the gateway's host, whose
+// own Worker is the gateway's: the one host whose config `cloister cluster
+// generate` renders and the rails read (ADR-0090 §2, §8).
 
 const HEAD = `
 [metadata]
@@ -89,8 +93,9 @@ ${row.includes("=") ? row : `connection = "${row}"`}
  * @param {string} [o.extra] more TOML, in the bundle's table
  * @param {string[] | null} [o.args] what it starts workerd with; null declares none
  * @param {string} [o.tier]
+ * @param {string} [o.state] the state it keeps (ADR-0078 §4); "" for none
  */
-function host({ name = "edge", worker = name, env = [], placed = [], mode = "", extra = "", args = ["serve", "/etc/workerd/config.capnp"], tier = "cluster" } = {}) {
+function host({ name = "edge", worker = name, env = [], placed = [], mode = "", extra = "", args = ["serve", "/etc/workerd/config.capnp"], tier = "cluster", state = "" } = {}) {
   return `
 [[bundles]]
 name = "${name}"
@@ -99,7 +104,7 @@ tier = "${tier}"${worker === "" ? "" : `\nworkerdServiceName = "${worker}"`}
 ${extra}
 [bundles.external]
 image = "example.com/${name}:1"
-entryPoint = "/usr/local/bin/workerd"${args === null ? "" : `\nargs = ${JSON.stringify(args)}`}${mode === "" ? "" : `\nexecutionMode = "${mode}"`}
+entryPoint = "/usr/local/bin/workerd"${args === null ? "" : `\nargs = ${JSON.stringify(args)}`}${mode === "" ? "" : `\nexecutionMode = "${mode}"`}${state === "" ? "" : `\nstate = "${state}"`}
 ${envRows("external", env)}
 [[bundles.ports]]
 name = "http"
@@ -108,6 +113,13 @@ appProtocol = "art.http"
 expose = "cluster"
 ${placements(placed)}`;
 }
+
+/**
+ * `edge` as the gateway's host: its own Worker is the gateway's, it starts the
+ * image's command, and it keeps the gateway's state. The parser places it on
+ * compose only, the placement that gives it its config (ADR-0090 §4).
+ */
+const gateway = (o = {}) => host({ worker: GATEWAY_WORKER, args: [...GATEWAY_ARGS], state: "edge", ...o });
 
 /**
  * A Worker inside `inside`'s workerd.
@@ -542,8 +554,11 @@ test("an edge inside a host is declared as any connection, both ways, and bound 
 });
 
 // What `insideHostHold` says of the fixture's two edges: to the Worker the
-// host runs for `tool`, and to the host's own.
-const HELD = 'the workerd config written for "edge" from this declaration names "tool"\'s Worker only where a connection declared to it is bound, and no socket serves it (lint:bundle-isolation Inv 19 holds the config those bindings are written into). "edge" starts workerd with nothing that opens another way in. So in an image built from this declaration, a Worker with no connection to "tool" has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller\'s own edge';
+// gateway's host runs for `tool`, and to the host's own.
+const HELD = 'the workerd config `cloister cluster generate` renders for "edge" from this declaration, which every placement of "edge" gives it to serve, names "tool"\'s Worker only where a connection declared to it is bound, and no socket serves it (lint:bundle-isolation Inv 19 holds the rendered config). "edge" starts workerd with nothing that opens another way in. So a Worker with no connection to "tool" has no path to it. A caller that relays requests extends this to whoever can reach it, which is that caller\'s own edge';
+// In a host whose own Worker is not the gateway's: nothing renders its config.
+const UNRENDERED = 'nothing renders "edge"\'s workerd config. `cloister cluster generate` renders one, for the host whose own Worker is the gateway\'s, "cloister" (ADR-0090 §2), and a second host\'s is not decided yet (ADR-0090, "Not decided here")';
+const ELSEWHERE = `${UNRENDERED}. So no config cloister writes carries this binding, and no rail reads what names "tool"'s Worker in the one "edge" serves`;
 const OWN = '"edge"\'s own Worker is the one its sockets serve, so whoever reaches a port of "edge" reaches it: this binding adds a caller and holds none back';
 const UNREAD = (problem) => `${problem}. What the process opens beside its config is then not known (workerd's --debug-port, for one, reaches every service in it), so nothing shows the binding is the only way to "tool"`;
 const DEBUG_PORT = ["serve", "--debug-port=127.0.0.1:9229", "/etc/workerd/config.capnp"];
@@ -586,14 +601,23 @@ test("hostStartProblem reads one command line, and names anything else as not re
   ]) assert.equal(start(args), problem, args.join(" "));
 });
 
-test("insideHostHold: capability to a Worker the host runs for another bundle, none to its own, none when its command line is not read", async () => {
-  const cluster = await parse(host(), hosted());
+test("insideHostHold: capability to a Worker the gateway's host runs for another bundle, none to its own, none in a host whose config nothing renders, none when its command line is not read", async () => {
+  const cluster = await parse(gateway(), hosted());
   const [edge, tool] = cluster.bundles;
   assert.deepEqual(insideHostHold(edge, tool), { strength: "capability", why: HELD });
   assert.deepEqual(insideHostHold(edge, edge), { strength: "none", why: OWN });
   // Both shapes say the same.
   assert.deepEqual(insideHostHold(checkableBundle(edge), checkableBundle(tool)), { strength: "capability", why: HELD });
   assert.deepEqual(insideHostHold(checkableBundle(edge), checkableBundle(edge)), { strength: "none", why: OWN });
+  assert.deepEqual([edge, checkableBundle(edge), tool, checkableBundle(tool)].map(runsGateway), [true, true, false, false]);
+
+  // A host whose own Worker is not the gateway's: no config cloister renders
+  // carries the binding, and no rail reads the one the host serves.
+  const [other] = (await parse(host(), hosted())).bundles;
+  assert.deepEqual([runsGateway(other), runsGateway(checkableBundle(other))], [false, false]);
+  assert.deepEqual(insideHostHold(other, tool), { strength: "none", why: ELSEWHERE });
+  assert.deepEqual(insideHostHold(checkableBundle(other), checkableBundle(tool)), { strength: "none", why: ELSEWHERE });
+  assert.deepEqual(insideHostHold(other, other), { strength: "none", why: OWN });
 
   const [open] = (await parse(host({ args: DEBUG_PORT }), hosted())).bundles;
   const unread = { strength: "none", why: UNREAD('"edge" starts workerd with "--debug-port=127.0.0.1:9229", an option not read here') };
@@ -604,19 +628,25 @@ test("insideHostHold: capability to a Worker the host runs for another bundle, n
 });
 
 test("an edge inside a host is held to its minStrength when the file is read, by what the declaration says holds it", async () => {
-  // To a Worker the host runs for another bundle: every minimum is met,
-  // wherever the host is placed.
+  // To a Worker the gateway's host runs for another bundle: every minimum is
+  // met.
   for (const minStrength of ["none", "policy", "capability"]) {
-    const cluster = await parse(host(), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength }));
+    const cluster = await parse(gateway(), hosted(), connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength }));
     assert.equal(cluster.connections[0].minStrength, minStrength);
   }
-  await parse(host({ mode: "microvm" }), hosted(), connection("edge", "tool", [["local", "tool", "fetch"]], { minStrength: "capability" }));
-  await parse(host({ placed: [["prod", "kubernetes", "edge.yaml"]] }), hosted(), connection("edge", "tool", [["prod", "tool", "fetch"]], { minStrength: "capability" }));
+  const refusal = (from, to, why, minStrength = "policy") =>
+    `: minStrength "${minStrength}" is not met — "${from}" and "${to}" run in one workerd, "edge"'s, and the edge between them is "none": ${why} (ADR-0089 §4)`;
+  // In a host whose config nothing renders: none, wherever the host is
+  // placed, so any minimum above it is refused.
+  for (const [env, placement] of [["compose", {}], ["local", { mode: "microvm" }], ["prod", { placed: [["prod", "kubernetes", "edge.yaml"]] }]]) {
+    await assert.rejects(
+      parse(host(placement), hosted(), connection("edge", "tool", [[env, "tool", "fetch"]], { minStrength: "capability" })),
+      literal(`connection "tool" (from "edge") env "${env}"${refusal("edge", "tool", ELSEWHERE, "capability")}`),
+    );
+  }
 
   // To the host's own Worker: none, so any minimum above it is refused. A
   // microVM's capability is about the process's edges, and this one is inside.
-  const refusal = (from, to, why) =>
-    `: minStrength "policy" is not met — "${from}" and "${to}" run in one workerd, "edge"'s, and the edge between them is "none": ${why} (ADR-0089 §4)`;
   await assert.rejects(
     parse(host({ mode: "microvm" }), hosted(), connection("tool", "edge", [["local", "edge", "http"]], { minStrength: "policy" })),
     literal(`connection "edge" (from "tool") env "local"${refusal("tool", "edge", OWN)}`),
@@ -727,30 +757,42 @@ test("a hosted Worker's connection out of its host is its host's process's, and 
 
 // ── §4: the graph reads the edge through the host ────────────────────────
 
-test("cluster graph: an edge inside a host is a service binding where the host is placed, capability to a Worker it runs and none to its own", async () => {
-  const declare = (args) => parse(
-    host({ args, mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]], env: [["TOOL", "tool"]] }),
+test("cluster graph: an edge inside a host is a service binding where the host is placed, capability to a Worker the gateway's host runs and none to its own", async () => {
+  const cluster = await parse(
+    gateway({ env: [["TOOL", "tool"]] }),
     hosted({ env: [["EDGE", "edge"]] }),
-    connection("edge", "tool", [["prod", "tool", "fetch"], ["local", "tool", "fetch"]], { minStrength: "capability" }),
-    connection("tool", "edge", [["prod", "edge", "http"]]),
+    connection("edge", "tool", [["compose", "tool", "fetch"]], { minStrength: "capability" }),
+    connection("tool", "edge", [["compose", "edge", "http"]]),
   );
-  const cluster = await declare();
-  const prod = clusterGraph(cluster, "prod");
-  assert.deepEqual(prod.edges.map((e) => [e.from, e.to, e.carrier, e.strength, e.minStrength, e.meetsMinimum, e.why]), [
-    ["edge", "tool", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "tool"', "capability", "capability", true, HELD],
-    ["tool", "edge", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "edge"', "none", "none", true, OWN],
+  const graph = clusterGraph(cluster, "compose");
+  assert.deepEqual(graph.edges.map((e) => [e.from, e.to, e.carrier, e.strength, e.minStrength, e.meetsMinimum, e.why]), [
+    ["edge", "tool", 'inside "edge"\'s workerd (compose), a service binding to the Worker "tool"', "capability", "capability", true, HELD],
+    ["tool", "edge", `inside "edge"'s workerd (compose), a service binding to the Worker "${GATEWAY_WORKER}"`, "none", "none", true, OWN],
   ]);
-  assert.deepEqual(prod.counts, { none: 1, policy: 0, capability: 1 });
-  // The same binding under another placement of the host. Its kind is named,
-  // and what holds the edge is the same: it is inside the process.
-  const local = clusterGraph(cluster, "local");
-  assert.deepEqual(local.edges.map((e) => [e.carrier, e.strength, e.why]), [['inside "edge"\'s workerd (microvm), a service binding to the Worker "tool"', "capability", HELD]]);
-  assert.deepEqual(local.elsewhere, [{ from: "tool", name: "edge", envs: ["prod"] }]);
-  const text = renderGraph(prod);
+  assert.deepEqual(graph.counts, { none: 1, policy: 0, capability: 1 });
+  const text = renderGraph(graph);
   assert.ok(text.includes('edge → tool   [capability]   connection "tool"'), text);
   assert.ok(text.includes(`  held by: ${HELD}`), text);
   assert.ok(text.includes('tool → edge   [none]   connection "edge"'), text);
   assert.ok(text.includes(`  held by: ${OWN}`), text);
+
+  // A host whose config nothing renders. The binding is named under each
+  // placement of the host, and nothing holds it in any: no rail reads the
+  // config it would be in.
+  const elsewhere = await parse(
+    host({ mode: "microvm", placed: [["prod", "kubernetes", "edge.yaml"], ["local", "microvm"]], env: [["TOOL", "tool"]] }),
+    hosted({ env: [["EDGE", "edge"]] }),
+    connection("edge", "tool", [["prod", "tool", "fetch"], ["local", "tool", "fetch"]]),
+    connection("tool", "edge", [["prod", "edge", "http"]]),
+  );
+  const prod = clusterGraph(elsewhere, "prod");
+  assert.deepEqual(prod.edges.map((e) => [e.from, e.to, e.carrier, e.strength, e.why]), [
+    ["edge", "tool", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "tool"', "none", ELSEWHERE],
+    ["tool", "edge", 'inside "edge"\'s workerd (kubernetes), a service binding to the Worker "edge"', "none", OWN],
+  ]);
+  const local = clusterGraph(elsewhere, "local");
+  assert.deepEqual(local.edges.map((e) => [e.carrier, e.strength, e.why]), [['inside "edge"\'s workerd (microvm), a service binding to the Worker "tool"', "none", ELSEWHERE]]);
+  assert.deepEqual(local.elsewhere, [{ from: "tool", name: "edge", envs: ["prod"] }]);
 });
 
 test("cluster graph: an edge inside a host whose command line is not read is none, and says what was not read", async () => {
@@ -935,11 +977,12 @@ test("cluster up: a Worker is not started, starts no ordering, and is listed wit
 // say whose it is.
 
 /** The two clusters, with `edge` and `api` placed by `placed`. */
-function outPair({ edgePlaced, apiPlaced, env, edgeMode = "", apiMode = "" }) {
+function outPair({ edgePlaced, apiPlaced, env, edgeMode = "", apiMode = "", runsGateway = false }) {
   const reach = (from) => connection(from, "api", [[env, "api", "http"]]);
+  const edge = runsGateway ? gateway : host;
   return {
-    worker: [HEAD, host({ placed: edgePlaced, mode: edgeMode }), hosted({ env: [["API", "api"]] }), api({ placed: apiPlaced, mode: apiMode }), reach("tool")].join(""),
-    host: [HEAD, host({ placed: edgePlaced, mode: edgeMode, env: [["API", "api"]] }), hosted(), api({ placed: apiPlaced, mode: apiMode }), reach("edge")].join(""),
+    worker: [HEAD, edge({ placed: edgePlaced, mode: edgeMode }), hosted({ env: [["API", "api"]] }), api({ placed: apiPlaced, mode: apiMode }), reach("tool")].join(""),
+    host: [HEAD, edge({ placed: edgePlaced, mode: edgeMode, env: [["API", "api"]] }), hosted(), api({ placed: apiPlaced, mode: apiMode }), reach("edge")].join(""),
   };
 }
 
@@ -1045,28 +1088,43 @@ test("runtime plan (microvm): a host and a Worker inside it that reach one port 
   assert.deepEqual(edge.confinement.unixSocket.allow.filter((g) => g.mode !== "bind").map((g) => g.guestPort), [9000]);
 });
 
-/** What the graph adds for the process that dials, when it runs another Worker than the one that declares the edge. */
+/**
+ * What the graph adds for the process that dials, when it runs another Worker
+ * than the one that declares the edge: in the gateway's host, whose config
+ * the rails read, what holds it there; in any other, that nothing does.
+ */
 const LEAVING = {
-  worker: '"edge"\'s process dials it for the Worker "tool". Only "tool"\'s binding names the external service the edge leaves through (Inv 16), and "edge"\'s own Worker, ' +
-    'in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). So the process carries the edge for "tool" alone (ADR-0089 §4)',
-  host: '"edge"\'s process dials it for its own Worker. Only "edge"\'s binding names the external service the edge leaves through (Inv 16), and the Worker "tool", ' +
-    'in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). So the process carries the edge for "edge" alone (ADR-0089 §4)',
+  worker: '"edge"\'s process dials it for the Worker "tool". In the config `cloister cluster generate` renders for "edge", only "tool"\'s binding names the external service ' +
+    'the edge leaves through (Inv 16), and "edge"\'s own Worker, in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). ' +
+    'So the process carries the edge for "tool" alone (ADR-0089 §4)',
+  host: '"edge"\'s process dials it for its own Worker. In the config `cloister cluster generate` renders for "edge", only "edge"\'s binding names the external service ' +
+    'the edge leaves through (Inv 16), and the Worker "tool", in the same process, is cluster-tier, with no way out of its isolate but its own bindings (Inv 1, Inv 17). ' +
+    'So the process carries the edge for "edge" alone (ADR-0089 §4)',
+};
+const UNRENDERED_OUT = {
+  worker: `"edge"'s process dials it for the Worker "tool", and runs "edge"'s own Worker too, and ${UNRENDERED}. Inv 16, Inv 1 and Inv 17 read the gateway's host's config, ` +
+    'and no rail reads what the Workers in "edge" reach, so nothing shows the process carries the edge for "tool" alone (ADR-0089 §4)',
+  host: `"edge"'s process dials it for its own Worker, and runs the Worker "tool" too, and ${UNRENDERED}. Inv 16, Inv 1 and Inv 17 read the gateway's host's config, ` +
+    'and no rail reads what the Workers in "edge" reach, so nothing shows the process carries the edge for "edge" alone (ADR-0089 §4)',
 };
 
-test("cluster graph: a Worker's edge out of its host is as strong as its host's, carried through the host, and says what holds it inside the process", async () => {
-  for (const [env, edgePlaced, apiPlaced, mode, strength] of [
-    ["compose", [], [], "", "capability"],
-    ["prod", [["prod", "kubernetes", "edge.yaml"]], [["prod", "kubernetes", "api.yaml"]], "", "policy"],
-    ["local", [], [], "microvm", "capability"],
+test("cluster graph: a Worker's edge out of its host is its host's, carried through the host, and says what holds it inside the process", async () => {
+  // The gateway's host is placed on compose only (ADR-0090 §4), and the rails
+  // read its config. Any other host's is none, in every placement.
+  for (const [env, edgePlaced, apiPlaced, mode, runsGateway, strength, said] of [
+    ["compose", [], [], "", true, "capability", LEAVING],
+    ["compose", [], [], "", false, "none", UNRENDERED_OUT],
+    ["prod", [["prod", "kubernetes", "edge.yaml"]], [["prod", "kubernetes", "api.yaml"]], "", false, "none", UNRENDERED_OUT],
+    ["local", [], [], "microvm", false, "none", UNRENDERED_OUT],
   ]) {
-    const both = outPair({ env, edgePlaced, apiPlaced, edgeMode: mode, apiMode: mode });
+    const both = outPair({ env, edgePlaced, apiPlaced, edgeMode: mode, apiMode: mode, runsGateway });
     const [byWorker] = clusterGraph(await parseTomlToCluster(both.worker), env).edges;
     const [byHost] = clusterGraph(await parseTomlToCluster(both.host), env).edges;
     assert.deepEqual([byWorker.from, byHost.from, byWorker.strength, byHost.strength], ["tool", "edge", strength, strength], env);
     assert.equal(byWorker.carrier, byHost.carrier.replace(/^(\w+)/, '$1 (through "edge")'), env);
     // What the placement holds is the same sentence; what the process holds names who it dials for.
-    for (const [which, e] of [["worker", byWorker], ["host", byHost]]) assert.ok(e.why.endsWith(`. ${LEAVING[which]}`), `${env} ${which}: ${e.why}`);
-    assert.equal(byWorker.why.slice(0, -LEAVING.worker.length), byHost.why.slice(0, -LEAVING.host.length), env);
+    for (const [which, e] of [["worker", byWorker], ["host", byHost]]) assert.ok(e.why.endsWith(`. ${said[which]}`), `${env} ${which}: ${e.why}`);
+    assert.equal(byWorker.why.slice(0, -said.worker.length), byHost.why.slice(0, -said.host.length), env);
   }
 });
 
@@ -1115,9 +1173,16 @@ test("an edge out of a host is none when another Worker in its process is not cl
   const [edge] = clusterGraph(await parse(...open, reach("tool")), "prod").edges;
   assert.deepEqual([edge.strength, edge.why], ["none", `${NETWORK_POLICY}. ${OPEN}`]);
   await assert.rejects(parse(...open, reach("tool", "policy")), literal(`connection "api" (from "tool") env "prod": minStrength "policy" is not met — the edge's strength is "none": ${OPEN}`));
-  // The host's own edge is its own Worker's: that Worker's tier is the declared caller's, and caps nothing.
-  const own = await parse(host({ placed, tier: "hypervisor", extra: RATIONALE, env: [["API", "api"]] }), hosted(), target, reach("edge", "policy"));
-  assert.equal(clusterGraph(own, "prod").edges[0].strength, "policy");
+  // The host's own edge is its own Worker's: that Worker's tier is the
+  // declared caller's, and caps nothing. In the gateway's host, whose config
+  // the rails read, the edge keeps the placement's strength.
+  const own = await parse(gateway({ tier: "hypervisor", extra: RATIONALE, env: [["API", "api"]] }), hosted(), api(), connection("edge", "api", [["compose", "api", "http"]], { minStrength: "capability" }));
+  const [ownEdge] = clusterGraph(own, "compose").edges;
+  assert.deepEqual([ownEdge.strength, ownEdge.why.endsWith(`. ${LEAVING.host}`)], ["capability", true], ownEdge.why);
+  // In a host whose config nothing renders, no rail reads what the other Worker reaches.
+  const elsewhere = [host({ placed, tier: "hypervisor", extra: RATIONALE, env: [["API", "api"]] }), hosted(), target];
+  assert.deepEqual(clusterGraph(await parse(...elsewhere, reach("edge")), "prod").edges.map((e) => [e.strength, e.why]), [["none", `${NETWORK_POLICY}. ${UNRENDERED_OUT.host}`]]);
+  await assert.rejects(parse(...elsewhere, reach("edge", "policy")), literal(`connection "api" (from "edge") env "prod": minStrength "policy" is not met — the edge's strength is "none": ${UNRENDERED_OUT.host}`));
   // A Worker of another tier inside the host caps the host's own edge as well.
   await assert.rejects(
     parse(host({ placed, env: [["API", "api"]] }), hosted({ tier: "hypervisor", extra: RATIONALE }), target, reach("edge", "policy")),
