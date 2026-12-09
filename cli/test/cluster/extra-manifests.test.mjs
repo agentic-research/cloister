@@ -425,7 +425,7 @@ test("placementManifests is the extra files in the order written, then the manif
 const MICROVM = `entryPoint = "/bin/web"\nexecutionMode = "microvm"\n`;
 const refusals = [
   ["on a microvm placement",
-    HEAD + bundle("web", { kind: "microvm", manifest: null, extra: ["web-config.yaml"] }).replace('image = "example.com/web:1"\n', `image = "example.com/web:1"\n${MICROVM}`),
+    HEAD + bundle("web", { kind: "microvm", manifest: null, extra: ["web-config.yaml"] }).replace('image = "example.com/web:1"\n', () => `image = "example.com/web:1"\n${MICROVM}`),
     /^bundle "web" placement env "local": kind "microvm" is constructed by cloister and takes no extraManifests \(extraManifests is for forwarded kinds: kubernetes, knative, cloudRun\)$/],
   ["on a compose placement",
     HEAD + bundle("web", { kind: "compose", manifest: null, extra: ["web-config.yaml"] }),

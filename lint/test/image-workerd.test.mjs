@@ -86,7 +86,7 @@ test("the image recipe installs the workerd the tests run, at the image's entryp
 
   const dir = sandbox("image-workerd-");
   try {
-    const script = step.runs.replaceAll(DESTDIR, dir);
+    const script = step.runs.replaceAll(DESTDIR, () => dir);
     assert.ok(!script.includes("${{"), `the step "${step.name}" uses a melange variable other than ${DESTDIR}, so running it here would not be running it:\n${step.runs}`);
     // melange runs a step's `runs` with a shell that stops at the first
     // failure, from the workspace root. `node` is the one running this test.

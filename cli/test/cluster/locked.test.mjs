@@ -206,7 +206,7 @@ test("a bundle whose image its input names is lowered by the lock's digest, and 
     assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], quiet), 0);
 
     // The lock moves on: the manifest lowered before it runs another digest.
-    writeFileSync(join(dir, "cluster.lock.toml"), INPUT_LOCK.replace(A, B));
+    writeFileSync(join(dir, "cluster.lock.toml"), INPUT_LOCK.replace(A, () => B));
     rmSync(out, { recursive: true, force: true });
     const errors = [];
     assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], { log: () => {}, errLog: (l) => errors.push(l) }), 1);

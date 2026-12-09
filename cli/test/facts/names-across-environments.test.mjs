@@ -56,7 +56,7 @@ const placementFindings = (report) => report.findings.filter((f) => f.placement)
 function nameRows(cluster, env, which) {
   for (const b of cluster.bundles) {
     if (!which.includes(b.name)) continue;
-    b.placements.find((p) => p.env === env).name = b.name.replace(/-a$/, `-${env}`);
+    b.placements.find((p) => p.env === env).name = b.name.replace(/-a$/, () => `-${env}`);
   }
   return cluster;
 }

@@ -140,6 +140,11 @@ tasks:
     cmds:
       - node lint/conflict-markers.mjs
 
+  lint:replacement-text:
+    desc: "A replacement that is a value is passed as a function, `() => value` (cloister-ca2582). String.prototype.replace and replaceAll read `$&`, `$1`, `$$` and the like in replacement text, so a HOME holding `$&` expanded `~` into the `~` it matched. Every tracked script is read with TypeScript's parser, and a replacement must be a function, literal text, or a choice between them."
+    cmds:
+      - node lint/replacement-text.mjs
+
   lint:layers:
     desc: "Every tracked source file has a layer (core, driver or feature, ADR-0081), by the map in lint/layers.mjs, and every map entry names a tracked file. Prints the inventory: each layer's size, and where core lives today."
     cmds:

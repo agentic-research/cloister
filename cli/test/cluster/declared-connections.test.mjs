@@ -489,7 +489,7 @@ test("confinement.unixSocket written by hand is refused by cluster:toml and by r
 
 for (const [bad, why] of [["Orders", /contains "O"/], ["orders_svc", /contains "_"/], ["-orders", /starts or ends with a hyphen/]]) {
   test(`a channel-endpoint bundle named ${JSON.stringify(bad)} is refused, saying why`, async () => {
-    const toml = fixtureToml().replaceAll('"orders"', JSON.stringify(bad));
+    const toml = fixtureToml().replaceAll('"orders"', () => JSON.stringify(bad));
     await assert.rejects(
       parseTomlToCluster(toml),
       new RegExp(`bundle "${bad.replace("-", "\\-")}" exposes port "grpc", so its name must be a DNS label[\\s\\S]*case-insensitive filesystem[\\s\\S]*${why.source}`),

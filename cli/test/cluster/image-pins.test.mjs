@@ -238,7 +238,7 @@ test("a declaration's own digest is used as written, by every placement", async 
   const out = emitCompose(composeCluster(`ghcr.io/acme/db@${DIGEST}`), new Map(), { warn: () => {} });
   assert.match(out, new RegExp(`\\n    image: ghcr\\.io/acme/db@${DIGEST}\\n`));
   assert.doesNotMatch(out, /Not pinned by digest/);
-  await inDir({ "cluster.toml": LOWER_TOML.replace("example.com/orders:1", `example.com/orders@${DIGEST}`) }, async (dir) => {
+  await inDir({ "cluster.toml": LOWER_TOML.replace("example.com/orders:1", () => `example.com/orders@${DIGEST}`) }, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
     assert.match(manifest, new RegExp(`image: example\\.com/orders@${DIGEST}\\n`));

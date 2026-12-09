@@ -8,6 +8,23 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — A replacement that is a value is passed as a function
+
+- `String.prototype.replace` and `replaceAll` read `$$`, `$&`, `` $` ``,
+  `$'`, `$1` and `$<name>` in a replacement given as text. Three calls passed
+  a value there. The harness launcher expanded `~` in a companion Worker's
+  directory with a HOME holding `$&` into the `~` it matched, and the facts
+  report wrote a service account holding `$&` into a workload's principal as
+  the `{}` it replaced, so the access row that named it went unmatched. The
+  mutation probe applied a mutant's text the same way. Each passes a function
+  now, and a test of each of the first two fails on the old call.
+- `lint:replacement-text` (`lint/replacement-text.mjs`) reads every tracked
+  script with TypeScript's parser and refuses a `replace` or `replaceAll`
+  call whose replacement is not a function, literal text, or a choice
+  between them. The 44 test calls it refused pass a function now; a run of
+  their tests with each call checked showed none of them changed what it
+  wrote.
+
 ### 2026-12 — Every value reaches a Kubernetes container as declared (ADR-0074 §7)
 
 - kubelet expands `$(NAME)` in a container's command, args and env values

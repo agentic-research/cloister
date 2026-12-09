@@ -162,7 +162,7 @@ for (const [what, from, to, message] of [
   ["a dynamicTools that is a string", "dynamicTools = true", 'dynamicTools = "false"', /row "probe" field "dynamicTools": Invalid input: expected boolean/],
 ]) {
   test(`${what} in a row is refused, naming the lock and the row`, async (t) => {
-    const lock = VALID_ROW.replace(from, to);
+    const lock = VALID_ROW.replace(from, () => to);
     assert.notEqual(lock, VALID_ROW, `the case must change the row: ${from}`);
     const text = await refusal({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(lock) }, t);
     assert.match(text, /cluster\.lock\.toml: \[\[generated_backends\]\] row /);
@@ -349,7 +349,7 @@ for (const [what, from, to, message] of [
   ["an empty headerNamed name", 'name = "x-api-key"', 'name = ""', /headerNamed\.name must be a non-empty string/],
 ]) {
   test(`${what} is refused`, async (t) => {
-    const services = VAULT_SERVICES.replace(from, to);
+    const services = VAULT_SERVICES.replace(from, () => to);
     assert.notEqual(services, VAULT_SERVICES, `the case must change the services: ${from}`);
     assert.match(await refusal({ "cluster.toml": clusterToml(HEALTH, VAULT_ROUTE, services) }, t), message);
   });

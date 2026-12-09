@@ -82,7 +82,7 @@ function stagedCode() {
   assert.equal(steps.length, 1, `${steps.length} steps of melange.yaml's pipeline write ${target}, where the image keeps its code. One does: the step that stages what the build wrote.`);
   const [step] = steps;
   const root = join(work, "root");
-  const script = step.runs.replaceAll(DESTDIR, root);
+  const script = step.runs.replaceAll(DESTDIR, () => root);
   assert.ok(!script.includes("${{"), `the step "${step.name}" uses a melange variable other than ${DESTDIR}, so running it here would not be running it:\n${step.runs}`);
   // melange runs a step's `runs` with a shell that stops at the first
   // failure, from the workspace root: here, the directory the build wrote

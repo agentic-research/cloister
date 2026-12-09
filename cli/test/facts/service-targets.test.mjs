@@ -62,7 +62,7 @@ async function declared({ connection = true } = {}) {
   if (!connection) return parseTomlToCluster(toml);
   const rowAt = '[[bundles.external.env]]\nname = "LOG_LEVEL"';
   assert.ok(toml.includes(rowAt), "the draft no longer writes caller's LOG_LEVEL row");
-  return parseTomlToCluster(toml.replace(rowAt, ROW + rowAt) + CONNECTION);
+  return parseTomlToCluster(toml.replace(rowAt, () => ROW + rowAt) + CONNECTION);
 }
 
 const reportOf = async (doc, cluster) => buildReport(importFacts(doc), cluster ?? (await declared()), { env: "prod" });

@@ -227,7 +227,7 @@ test("a stderr line written in several small pieces is relayed whole, never spli
 /** The demo, publishing dolt.mysql and orders.grpc on the given host ports. */
 function edgeToml(mysql, grpc) {
   assert.ok(DEMO_TOML.includes("port = 3306") && DEMO_TOML.includes("port = 50051"));
-  return DEMO_TOML.replace("port = 3306", `port = ${mysql}`).replace("port = 50051", `port = ${grpc}`);
+  return DEMO_TOML.replace("port = 3306", () => `port = ${mysql}`).replace("port = 50051", () => `port = ${grpc}`);
 }
 
 /** TCP to 127.0.0.1:port: send, half-close, collect until close. Rejects on ECONNREFUSED. */

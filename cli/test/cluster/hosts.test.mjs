@@ -1006,7 +1006,7 @@ function asHostDeclared(text, names) {
   let out = text;
   for (const [worker, host] of names) {
     assert.ok(out.includes(worker), `expected ${JSON.stringify(worker)} in:\n${text}`);
-    out = out.replaceAll(worker, host);
+    out = out.replaceAll(worker, () => host);
   }
   return out;
 }

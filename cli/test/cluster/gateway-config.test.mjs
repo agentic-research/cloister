@@ -335,7 +335,7 @@ test("the image's code goes into the Worker whose modules list holds the marker,
 /** `BASE` with `from` replaced by `to`, once. */
 function base(from, to) {
   assert.equal(BASE.split(from).length, 2, `the test template holds ${JSON.stringify(from)} once`);
-  return BASE.replace(from, to);
+  return BASE.replace(from, () => to);
 }
 
 const MARKER_LINE = `    ${BUILT_MODULES_MARKER}\n`;
@@ -345,7 +345,7 @@ test("a template whose built Worker cannot be read stops the build and the rende
   const cases = [
     ["no marker", base(MARKER_LINE, ""), /config\.capnp has 0 "# @cloister:built-modules" line\(s\), and needs one, inside the `modules = \[ \.\.\. \]` list of the Worker the image builds/],
     ["two markers", base(`    ( name = "other.js"`, `${MARKER_LINE}    ( name = "other.js"`), /config\.capnp has 2 "# @cloister:built-modules" line\(s\)/],
-    ["a marker in a bindings list", base(MARKER_LINE, "").replace(`  bindings = [\n    ${BINDINGS_MARKER}`, `  bindings = [\n${MARKER_LINE}    ${BINDINGS_MARKER}`), /config\.capnp line \d+: "# @cloister:built-modules" is inside no `modules = \[ \.\.\. \]` list/],
+    ["a marker in a bindings list", base(MARKER_LINE, "").replace(`  bindings = [\n    ${BINDINGS_MARKER}`, () => `  bindings = [\n${MARKER_LINE}    ${BINDINGS_MARKER}`), /config\.capnp line \d+: "# @cloister:built-modules" is inside no `modules = \[ \.\.\. \]` list/],
     ["a field of the code left out", base("  compatibilityFlags = [],\n", ""), /sets "compatibilityFlags" 0 times, and must set it once: it is a field of the gateway's code, which the image carries \(ADR-0090 §1\)/],
     ["a field of the code set twice", base("  durableObjectNamespaces = [],\n", "  durableObjectNamespaces = [],\n  durableObjectNamespaces = [],\n"), /sets "durableObjectNamespaces" 2 times/],
     ["no bindings marker", base(`    ${BINDINGS_MARKER} ${GATEWAY_WORKER}\n`, ""), /hold 0 "# @cloister:connection-bindings <worker>" line\(s\), and need one that names the Worker/],
@@ -397,7 +397,7 @@ const ENVIRONMENT_BASE = base(
 /** `GATEWAY_CLUSTER` with more env rows on the gateway's host. */
 const withRows = (...rows) => GATEWAY_CLUSTER.replace(
   '[[bundles.external.env]]\nname = "PEER"\nconnection = "peer"\n',
-  `[[bundles.external.env]]\nname = "PEER"\nconnection = "peer"\n${rows.map(([name, field]) => `\n[[bundles.external.env]]\nname = "${name}"\n${field}\n`).join("")}`,
+  () => `[[bundles.external.env]]\nname = "PEER"\nconnection = "peer"\n${rows.map(([name, field]) => `\n[[bundles.external.env]]\nname = "${name}"\n${field}\n`).join("")}`,
 );
 
 test("a binding the template takes from the environment stays so when the gateway's host gives the value, and is the empty text when it does not (§5)", async () => {

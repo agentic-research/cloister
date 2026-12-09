@@ -36,8 +36,8 @@ function makeFixture({ clusterToml, lockToml, sourceBody }) {
   if (sourceBody !== undefined) writeFileSync(sourcePath, sourceBody);
   const clusterPath = resolve(dir, "cluster.toml");
   const lockPath = resolve(dir, "cluster.lock.toml");
-  writeFileSync(clusterPath, clusterToml.replaceAll("{SOURCE}", sourcePath));
-  writeFileSync(lockPath, lockToml.replaceAll("{SOURCE}", sourcePath));
+  writeFileSync(clusterPath, clusterToml.replaceAll("{SOURCE}", () => sourcePath));
+  writeFileSync(lockPath, lockToml.replaceAll("{SOURCE}", () => sourcePath));
   return {
     dir,
     sourcePath,
