@@ -62,6 +62,12 @@ Two manifests at the operator surface is one too many:
 unchanged in shape; it just reads a generated file instead of a
 hand-edited one.
 
+**Amended 2026-12-09 ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)):** the
+rendered form of the gateway's declaration is `gateway/gateway.json`, which
+the gateway reads when it starts. `cloister.capnp` is a second rendering
+that nothing runs, so it retires, with `build-manifest.mjs` and
+`src/generated/manifest.ts`.
+
 ### Decade arc (Phase 2 = this ADR)
 
 ```

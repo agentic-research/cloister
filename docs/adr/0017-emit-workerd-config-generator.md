@@ -60,6 +60,12 @@ Keep the build-time generator. Document the ES-module-worker
 constraint that forces it to exist. Harden its emission against
 template drift (see Consequences).
 
+**Amended 2026-12-09 ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)):** the image
+carries no config. The generator writes the modules list into the image's
+`code.capnp`, with the template's code fields, and `cloister cluster
+generate` writes each cluster's `gateway/config.capnp`, which imports it.
+The constraints above still decide how the modules list is written.
+
 The generator is the *only* path that satisfies every constraint
 simultaneously:
 

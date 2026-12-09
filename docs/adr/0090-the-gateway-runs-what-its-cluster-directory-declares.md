@@ -1,0 +1,346 @@
+---
+title: "ADR-0090: the gateway runs what its cluster directory declares"
+status: Accepted (2026-12-09)
+date: 2026-12-09
+tags: [gateway, workerd, images, placements, cluster-toml, manifest, drivers]
+tracking-bead: cloister-ca2582
+relates_to:
+  - 0004-capnp-manifest.md
+  - 0013-slice-grant-enforcement.md
+  - 0017-emit-workerd-config-generator.md
+  - 0031-cloister-capnp-as-build-artifact.md
+  - 0074-the-graph-is-derived-cluster-toml-holds-intent.md
+  - 0075-one-graph.md
+  - 0078-needs-are-declared-once-every-placement-provides-them.md
+  - 0083-every-placement-runs-images-by-digest-resolved-for-you.md
+  - 0087-a-page-that-restates-a-declaration-is-rendered-from-it.md
+  - 0089-workerd-is-a-runtime-inside-a-placed-bundle.md
+---
+
+# ADR-0090: the gateway runs what its cluster directory declares
+
+## Status
+
+Accepted (2026-12-09). It was found while checking each recipe README against
+what a scaffold of that recipe runs: a scaffold's `cloister.capnp` is not what
+its gateway runs.
+
+It amends [ADR-0004](0004-capnp-manifest.md) (where a gateway's manifest comes
+from), [ADR-0017](0017-emit-workerd-config-generator.md) (what the image build
+generates), [ADR-0031](0031-cloister-capnp-as-build-artifact.md) (the rendered
+form of a gateway's declaration) and
+[ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4 (what the
+graph's statement about an edge inside a host is about). The table at the end
+says what is built.
+
+## Context
+
+A cluster directory declares its gateway in `cluster.toml`: its routes and
+`[gateway]` block, its connections (the env rows of the bundle that hosts the
+gateway's Worker, [ADR-0075](0075-one-graph.md) §14), its port and its state.
+`cloister cluster generate` writes `cloister.capnp` and `cluster.compose.yaml`
+from it ([ADR-0087](0087-a-page-that-restates-a-declaration-is-rendered-from-it.md)).
+
+### What the image carries
+
+The gateway image carries a declaration of its own, this repository's:
+
+- **The route table is compiled into the code.** `task manifest` evaluates
+  this repository's `cloister.capnp` into `src/generated/manifest.ts`, and
+  `src/index.ts` instantiates it.
+- **The workerd config is written at the image build.**
+  `gen/emit-workerd-config.mjs` writes `dist/config.capnp` from `config.capnp`
+  and this repository's `cluster.toml`: its connections' bindings and
+  external services, its socket on 8787, its state at `/data`, and each
+  configuration value (the trust roots, the disclosure HMAC key, the receipt
+  key) as `text = ""`.
+- **The image's command serves that config:**
+  `serve --experimental /usr/share/cloister/dist/config.capnp`. Every
+  `cluster.toml` repeats it as the gateway's `args`.
+
+### What that does to a cluster directory
+
+Every cluster directory runs this repository's declaration, not its own:
+
+- **Its routes are not read.** Nothing evaluates its `cloister.capnp`, and no
+  placement gives the gateway a file. Each recipe README says what its gateway
+  serves; it serves this repository's routes.
+- **A connection this repository does not declare stops the gateway.**
+  `recipes/multi-tenant-smoke` gives its router
+  `--external-addr=cloister.T_ALICE=…`, and the pinned workerd, with the
+  config the build writes today, exits 1 before it serves: "Config did not
+  define any external service named "cloister.T_ALICE" to match the override
+  provided on the command line."
+- **A connection this repository declares and the cluster does not** stays at
+  the unwired address, `127.0.0.1:0`, and fails on each call.
+- **A configuration value cannot be given at all.** workerd's command line
+  overrides a socket, an external service's address and a directory
+  (`workerd serve --help`), and no binding. The comment above those bindings
+  in `config.capnp` says "An operator supplies real values by overriding
+  these bindings": no placement can.
+- **`recipes/multi-tenant-smoke`'s tenants run the gateway image with no
+  args.** Each starts a whole gateway, with this repository's routes, on a
+  port no bundle dials, and not the echo its description names.
+
+This repository's root runs into the same thing later. An image runs the
+declaration of the commit it was built from: a route added to `cluster.toml`
+runs once the image is rebuilt, and an image pinned by digest
+([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md))
+keeps its routes whatever `cluster.toml` says now. That is the staleness
+ADR-0087's amendment of 2026-12-09 refused for the compose file.
+
+The graph says so itself. What it says of an edge inside the gateway's host is
+a statement "about the config the workerd driver writes from this declaration,
+so about an image built from it" (`insideHostHold`,
+`cli/lib/cluster/hosts.mjs`). ADR-0089 lists two things as not reached:
+"Nothing ties the image a host runs to the declaration its config was written
+from", and "The rails read one config, this repository's gateway's."
+
+### Two facts this decision rests on
+
+Both were checked against the pinned workerd (1.20260511.1), with the
+gateway's compatibility date and flags.
+
+- A config can take a Worker's code from another capnp file:
+  `modules = Code.modules`, `compatibilityDate = Code.compatibilityDate`,
+  `compatibilityFlags = Code.compatibilityFlags` and
+  `durableObjectNamespaces = Code.durableObjectNamespaces`, after
+  `using Code = import "/cloister/code.capnp"`. An absolute import is found
+  only through the import path (`-I`); without one workerd reports "Import
+  failed". An `embed` in the imported file resolves beside that file. A
+  binding to a Durable Object namespace the imported file does not define
+  stops workerd at start: "binding "STORE" refers to a Durable Object
+  namespace named "Store", but no such Durable Object namespace is defined by
+  this Worker".
+- A Worker can read its bindings while its module is evaluated
+  (`import { env } from "cloudflare:workers"`), and a `json` binding arrives
+  parsed. A module that throws then stops workerd before it serves: exit 1,
+  with "service main: Uncaught Error: …".
+
+### Prior art
+
+- **workerd itself** is a program and a config. The config says what the
+  process serves, and `-I` lets it import files it shares with others.
+- **Envoy, nginx and Caddy** ship the proxy in the image, and a deployment
+  mounts the configuration it serves.
+- **Kubernetes ConfigMaps** put configuration into an unchanged image as
+  files. The twelve-factor app separates the build from its config (factor
+  III) and keeps the config in environment variables. A route table and a
+  service graph are typed structures rather than variables, so here they are
+  files, and only plain values are variables (§5).
+- **Helm** renders one chart per release against one image: the rendering is
+  per deployment, the image is not.
+- **Cloudflare** uploads a Worker's script for each deployment and configures
+  its bindings for each environment.
+
+## Decision
+
+### 1. The image carries code, and nothing a cluster declares
+
+The gateway image carries the built modules and one capnp file,
+`/usr/share/cloister/code.capnp`. It exports, as constants, the fields of the
+gateway's Worker that come from its code: its modules, its compatibility date
+and flags, and its Durable Object namespaces. The image carries no route
+table, no binding, no socket, no state path and no configuration value.
+
+`config.capnp` stays the template of the gateway's Worker, and its code
+fields (compatibility date and flags, Durable Object namespaces) stay written
+there. The build writes `code.capnp` from them and from the modules wrangler
+built: the generator ADR-0017 keeps, since wrangler names wasm modules by
+content hash and workerd has no module glob, writes the modules list into
+it, as it writes the config's today.
+
+The image's command serves `/etc/cloister/config.capnp`, with
+`-I/usr/share`. A placement gives that file (§4). With none there, workerd
+exits before it serves.
+
+### 2. `cloister cluster generate` renders what the gateway runs
+
+From `cluster.toml` and `cluster.lock.toml`, into `gateway/` in the cluster
+directory:
+
+- **`gateway/gateway.json`, the gateway's declaration.** It is the
+  `Cloister.Gateway` value of `manifest/cloister.capnp` in capnp's JSON form:
+  metadata, actor, policy, vault proxy services and routes, with the lock's
+  generated backends added to the `/mcp` route (the overlay
+  `gen/build-manifest.mjs` applies today). It is checked by the function the
+  gateway runs at start (§3) before it is written.
+- **`gateway/config.capnp`, the workerd config of the gateway's host.** The
+  host is the bundle that hosts the gateway's Worker (ADR-0089 §2). The config
+  takes the code's fields from the image's `code.capnp`, and writes what the
+  cluster declares:
+  - the declaration, as a `json` binding: `CLOISTER_GATEWAY`, embedding
+    `gateway.json`;
+  - each connection's binding and external service (ADR-0075 §14);
+  - a socket for each port the host declares;
+  - its state at `/data`
+    ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4);
+  - the no-network Worker ([ADR-0013](0013-slice-grant-enforcement.md));
+  - the bindings the code reads, from `config.capnp`, which stays the
+    template, with the configuration values of §5.
+
+Both files are written only when their content changes. `generate --check`
+compares them, and `cluster up` refuses a stale one, as it does a stale
+compose file (ADR-0087's amendment of 2026-12-09).
+
+### 3. The gateway reads its declaration when it starts, and refuses a bad one
+
+The gateway's code takes its declaration through one function, given the
+parsed JSON. The function:
+
+1. applies the gateway's own tool schemas, injecting each one the declaration
+   leaves empty and refusing one that differs (today's `overlayToolSchemas`,
+   which is the code's, not the cluster's);
+2. checks the declaration against the schema's generated zod
+   (`GatewaySchema`, `src/generated/cloister.zod.ts`) and runs the checks
+   `instantiate` and `gen/build-manifest.mjs` both run today, as one function
+   that `cluster generate` also runs;
+3. builds the router.
+
+It runs while the module is evaluated, so a missing or bad declaration stops
+workerd before it serves.
+
+There are two entries, one for each way a placement gives the declaration:
+
+- **The workerd entry** (`src/index.ts`, the image's code) reads it from the
+  `CLOISTER_GATEWAY` binding.
+- **The Cloudflare entry** (`src/cloudflare.ts`, `main` in `wrangler.toml`)
+  imports this repository's `gateway/gateway.json`. Cloudflare builds the
+  Worker from this repository for each deployment, so its declaration is
+  part of that build. There is no image shared between clusters to keep it
+  out of, and `wrangler.toml` stays a file people write.
+
+### 4. Each placement gives the host its `gateway/` directory
+
+Read-only, at `/etc/cloister`:
+
+- **compose:** a bind mount of the cluster directory's `gateway/`.
+- **Kubernetes and Knative lowering:** a ConfigMap rendered from `gateway/`,
+  mounted there.
+- **microVM:** when the gateway runs as a guest (ADR-0089; its exit is the
+  `executionModeRationale` in `cluster.toml`), its root file system carries
+  the directory. Not before.
+- **Cloudflare:** §3's entry.
+
+The gateway host's args become
+`serve --experimental -I/usr/share /etc/cloister/config.capnp`, and the
+parser refuses a gateway host whose args name another config file.
+`hostStartProblem` reads `-I<dir>` (`--import-path=<dir>`) as opening
+nothing: it says where the config's imports resolve, and opens no listener
+and reaches no service.
+
+### 5. A configuration value is the host's environment
+
+A text binding the code reads (`INTERLACE_ROOT_PUBKEY`,
+`INTERLACE_DISCLOSURE_HMAC_KEY`, `RECEIPT_SIGNING_KEY` and the others
+`config.capnp` declares as `text = ""`) is bound `fromEnvironment` of the
+same name when the host declares an env row of that name, and to the empty
+text when it declares none. workerd binds an unset variable to `null`, and
+the slice that builds this makes the code read `null` as it reads `""`:
+absent, with a test for each such binding. Every placement already gives a
+bundle's env rows to its process, and a secret's name per environment
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4), so
+a value reaches the gateway the way it reaches any bundle. `lint:no-dev-mode`
+keeps refusing `CLOISTER_MODE` and `DEV_*` there, as it does now.
+
+### 6. A config rendered for other code is refused at start
+
+The config takes the code's Durable Object namespaces from the image, and
+workerd refuses a binding to one the image does not define. The bindings the
+code reads come from the template the config was rendered with. So the
+rendered config binds two digests of `config.capnp`:
+
+- `CLOISTER_TEMPLATE_RENDERED`, written by `cluster generate`, of the
+  template it rendered with;
+- `CLOISTER_TEMPLATE_BUILT`, the image's, exported by `code.capnp`, of the
+  template the code was built with.
+
+The gateway compares them at start and refuses to start when they differ,
+naming `cloister cluster generate` from the checkout the image was built
+from. This guards against an accident, not an attacker: whoever writes the
+config already decides what the gateway runs.
+
+### 7. `cloister.capnp` retires
+
+`gateway/gateway.json` is the rendered form of the gateway's declaration. A
+second rendering that nothing runs is what this ADR found, so `cloister.capnp`
+is no longer written into a cluster directory. `task manifest`,
+`gen/build-manifest.mjs` and `src/generated/manifest.ts` retire with it.
+
+The schema stays `manifest/cloister.capnp`, as ADR-0004 decided, and its
+generated zod checks the JSON (§3). `cloister:zod:check-drift` holds the zod
+to the schema, as it does now. `lint:recipes` and `lint:tenant-docs` read
+`gateway.json`, and `lint:tenant-docs` no longer needs a capnp compiler to do
+it.
+
+### 8. The rails read what runs
+
+`lint:bundle-isolation`, which evaluates `config.capnp` today, and
+`lint:no-dev-mode` read each cluster directory's `gateway/config.capnp`:
+this repository's root's and each recipe's. They evaluate it with a
+`code.capnp` written from the template as the build writes it, without the
+built modules, which no rail reads. Its Durable Object namespaces are the
+template's, so Inv 12 reads what the image defines. What the graph says of
+an edge inside the gateway's host is then about the config the gateway runs,
+and `insideHostHold`'s "about an image built from it" retires.
+
+## Not decided here
+
+- **A Worker that a host runs for another bundle** has no code in any image
+  yet (ADR-0089, "What the built parts do not reach yet"). When something
+  builds it, its modules are constants of the image that carries it, as the
+  gateway's are here.
+- **A second host whose config `cluster generate` renders.** One host runs the
+  gateway's Worker, and `configHost` refuses a config whose Workers two hosts
+  claim. A second workerd host would need a directory of its own.
+
+## Consequences
+
+- A cluster directory's gateway runs its own routes, connections and values.
+  A scaffold runs what its `cluster.toml` says, and a recipe README can be
+  checked against it.
+- A route change is `cloister cluster generate` and a restart, not an image
+  build. One image serves every cluster, and ADR-0083's digest pins code
+  only.
+- A cluster directory carries `gateway/` and no `cloister.capnp`.
+- The gateway checks its declaration at start, where the build checked it
+  before. A bad one still stops it before it serves.
+- `-I/usr/share` joins the gateway host's command line, and the parser reads
+  it.
+- `recipes/multi-tenant-smoke`'s tenants name the gateway image and host no
+  Worker, so with §1 they stop at start, as its router stops today. Its
+  tenants need code of their own; the recipe changes with the change that
+  holds recipe READMEs to what a scaffold runs.
+
+## Alternatives considered
+
+1. **An image per cluster directory.** A route edit becomes an image build,
+   every scaffold needs a builder, and an image digest would pin code and
+   declaration at once, so ADR-0083's pin could not say which changed.
+2. **Read a mounted route table on the first request** (a `disk` service).
+   A Worker does no I/O while its module is evaluated, so a bad table would
+   be found by the first caller, after the gateway reported it was up. A
+   binding is read at start (§3).
+3. **workerd's `inherit`**: the image defines the Worker, and the cluster's
+   config derives one from it. A derived Worker may only override bindings
+   its base declares ("Each binding listed in the derived worker must match
+   the name and type of some binding in the inherited worker",
+   `workerd.capnp`), and a cluster's connections are its own. A derived
+   Worker also gets its own Durable Object namespace, so the gateway's state
+   would move.
+4. **Evaluate `cloister.capnp` at render with `capnp eval`.** `cloister`
+   runs from a checkout with no capnp compiler. The schema's generated zod
+   checks the same shape.
+5. **The declaration as a JSON var on Cloudflare too**, one entry instead of
+   two. It would put a generated route table into `wrangler.toml`, which
+   people write, to serve a build that already has the file.
+
+## Built
+
+| Part | State |
+|---|---|
+| §2 `gateway/gateway.json`, §3 the one function, §7 `cloister.capnp` retires | not built. Slice 1: both entries import the root's `gateway.json`, and the image's config is unchanged, so a scaffold still runs this repository's declaration |
+| §1 the image carries code, §2 `gateway/config.capnp`, §4 compose and the Kubernetes lowering, §6, §8 | not built. Slice 2, in one change, since the image and every placement that runs it move together |
+| §5 configuration values | not built. Slice 3 |
+| §4 microVM | not built. It waits on the gateway running as a guest |
+| The notes in ADR-0004, ADR-0017, ADR-0031 and ADR-0089 | written with this ADR |
