@@ -7,6 +7,7 @@
 #       plan: plan.json        # `terraform show -json` output, NOT committed
 #       dir: infra             # the directory holding cluster.toml
 #       env: prod
+#       locked: true           # hold each image to its bundle's digest
 #
 # The check is the step's status and the job summary. It posts nothing to a
 # pull request. There is no `result` output: a composite action that fails
@@ -42,6 +43,10 @@ inputs:
     description: Finding kinds that fail the check, a comma list of undeclared, contradicted, unknown
     required: false
     default: undeclared,contradicted
+  locked:
+    description: true holds each workload's image to the digest cluster.toml writes or cluster.lock.toml pins for its bundle, and any other image, the same tag included, is contradicted (ADR-0083 §5). It needs env.
+    required: false
+    default: "false"
   checker:
     description: Path to a cloister.mjs to run instead of downloading one. For testing this action.
     required: false
@@ -87,10 +92,19 @@ runs:
         DIR: ${{ inputs.dir }}
         ENV_NAME: ${{ inputs.env }}
         FAIL_ON: ${{ inputs.fail-on }}
+        LOCKED: ${{ inputs.locked }}
       run: |
         set -uo pipefail
         args=(inspect --terraform "$PLAN" --dir "$DIR" --fail-on "$FAIL_ON")
         if [ -n "$ENV_NAME" ]; then args+=(--env "$ENV_NAME"); fi
+        case "$LOCKED" in
+          true) args+=(--locked) ;;
+          false) ;;
+          *)
+            echo "::error::locked is '$LOCKED'. It takes true or false."
+            exit 2
+            ;;
+        esac
         report="$RUNNER_TEMP/cloister-plan-report.txt"
         node "$CHECKER" "${args[@]}" > "$report" 2> "$report.err"
         code=$?

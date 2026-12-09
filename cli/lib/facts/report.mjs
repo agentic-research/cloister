@@ -1239,8 +1239,9 @@ const endsWith = (list, suffix) => suffix.length <= list.length && suffix.every(
  * `lock` is the parsed cluster.lock.toml: a bundle's image is the one every
  * placement runs, decided from cluster.toml and the lock (`decidedImage`,
  * ADR-0083 §1), by the digest the declaration writes or the lock pins.
+ * `locked` holds the image as a locked run does (`compareImage`).
  */
-function compareRuns(join, cluster, env, lock) {
+function compareRuns(join, cluster, env, lock, locked) {
   const findings = [];
   for (const b of cluster?.bundles ?? []) {
     const external = b.kind?.external;
@@ -1298,7 +1299,7 @@ function compareRuns(join, cluster, env, lock) {
       say("container", named, "evidenced", { matched });
     }
 
-    compareImage(decidedImage(lock, b.name, cluster), w.bundle, run, (kind, basis) => say("image", "", kind, basis));
+    compareImage(decidedImage(lock, b.name, cluster), w.bundle, run, (kind, basis) => say("image", "", kind, basis), locked);
     // A host is started with its args and then the address of each binding
     // that leaves its workerd (ADR-0075 §14).
     const bindings = hostBindings(cluster, b);
@@ -1381,17 +1382,26 @@ function compareLimits(external, bundle, run, say) {
  * evidence, and a different one is not known to be a different image. The
  * bundle's image is the one every placement runs (`decidedImage`): the
  * operator's, else the one its inputs name.
+ *
+ * `locked` (`inspect --locked`) holds the workload as a locked run holds what
+ * it starts (ADR-0083 §5): only the digest cluster.toml writes or
+ * cluster.lock.toml pins for its bundle is evidence, and any other image is
+ * contradicted, the same reference without a digest among them. An image the
+ * inputs do not show stays unknown, since whether a digest pins it is not
+ * known.
  */
-function compareImage({ source, linked }, bundle, run, say) {
+function compareImage({ source, linked }, bundle, run, say, locked = false) {
   if (!run.reads.image) return say("unknown", { reason: "the mapping does not read its image" });
   if (bundle.imageWithheld) return say("unknown", { reason: `its image is ${bundle.imageWithheld} and was not read` });
   if (bundle.image === "") return say("unknown", { reason: "these inputs do not show its image" });
+  // An image no digest pins: not known to be another, and refused when locked.
+  const unpinned = (why, unlocked = why) => (locked
+    ? say("contradicted", { reason: `${why}, and --locked holds a workload only to the digest cluster.toml writes or cluster.lock.toml pins for its bundle (ADR-0083 §5)` })
+    : say("unknown", { reason: unlocked }));
   if (source === null) {
-    return say("unknown", {
-      reason: linked.size > 1
-        ? `cluster.toml writes no image for the bundle, and the inputs that run in it name ${linked.size} images: a bundle runs one, and nothing decides which`
-        : "cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml",
-    });
+    return unpinned(linked.size > 1
+      ? `cluster.toml writes no image for the bundle, and the inputs that run in it name ${linked.size} images: a bundle runs one, and nothing decides which`
+      : "cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml");
   }
   const ours = source.ref;
   const ourDigest = parseImageRef(ours).digest;
@@ -1401,12 +1411,16 @@ function compareImage({ source, linked }, bundle, run, say) {
       ? say("evidenced", { matched: "the same digest", label: "image (by digest)" })
       : say("contradicted", { reason: "it runs another digest" });
   }
-  if (ours === bundle.image) return say("evidenced", { matched: "the same reference; neither side pins it by digest", label: "image (by reference: no digest)" });
-  return say("unknown", {
-    reason: ourDigest
-      ? "the workload's image gives no digest, and a reference is not compared across placements: a registry path is per environment"
-      : "the bundle's image is not pinned by digest (`cloister cluster resolve` pins one that names a registry), and a reference is not compared across placements: a registry path is per environment",
-  });
+  // The same text with a digest on one side has it on both, above.
+  if (ours === bundle.image) {
+    return locked
+      ? unpinned("neither side pins its image by digest")
+      : say("evidenced", { matched: "the same reference; neither side pins it by digest", label: "image (by reference: no digest)" });
+  }
+  const across = "and a reference is not compared across placements: a registry path is per environment";
+  if (ourDigest) return unpinned("the workload's image gives no digest", `the workload's image gives no digest, ${across}`);
+  const bundleUnpinned = "the bundle's image is not pinned by digest (`cloister cluster resolve` pins one that names a registry)";
+  return unpinned(bundleUnpinned, `${bundleUnpinned}, ${across}`);
 }
 
 /**
@@ -1872,7 +1886,7 @@ const valueField = (value) => (value.name ? `${value.field} "${value.name}"` : v
  * `lock` is the parsed cluster.lock.toml ({} when there is none), so a
  * bundle's image is compared as every placement runs it (ADR-0083).
  */
-export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null, lock = {} } = {}) {
+export function buildReport({ facts, skipped, kind, formatVersion, registry }, cluster, { env, checkout = null, lock = {}, locked = false } = {}) {
   const byType = (type) => facts.filter((f) => f.type === type);
 
   // Workers: Terraform scripts, Terraform Workers with their versions, and
@@ -1979,7 +1993,12 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
   const sections = declaredSections(facts, kind, { registry, withRun: checkValues, containers });
   const join = joinByName(sections, cluster, env);
   const connections = compareConnections(join, cluster, env, workerBundles, workerJoin.unjoined);
-  const values = checkValues ? compareRuns(join, cluster, env, lock) : [];
+  // A locked check holds each workload's image to its bundle's: with no
+  // workload compared it would pass having checked nothing.
+  if (locked && !checkValues) {
+    throw new Error("internal: a locked check compares each workload's image with its bundle's, which needs an environment and a cluster");
+  }
+  const values = checkValues ? compareRuns(join, cluster, env, lock, locked) : [];
 
   const workerNames = new Set(workers.map((w) => w.name));
   const routes = byType("cloudflare_workers_route").map((f) => {
@@ -2036,6 +2055,7 @@ export function buildReport({ facts, skipped, kind, formatVersion, registry }, c
     findings: [...findings, ...connections.findings, ...values],
     skipped,
     checkout,
+    locked,
   };
 }
 
@@ -2072,6 +2092,9 @@ export function renderReport(report) {
     (kind ? `Terraform ${kind} document (format ${formatVersion}). ` : "No Terraform document given. ") +
       "Read-only: nothing was run or written.",
   );
+  if (report.locked) {
+    lines.push("Locked: each workload's image is held to the digest cluster.toml writes or cluster.lock.toml pins for its bundle, and any other is contradicted (ADR-0083 §5).");
+  }
   if (report.checkout) {
     // What the checkout changed about the check comes first: it is what a
     // reviewer of the checkout has to see (ADR-0073, amendment of 2026-11-24).

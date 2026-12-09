@@ -510,9 +510,10 @@
         "unlisted": { "type": "array", "items": { "$ref": "#/$defs/UnlistedResource" } },
         "findings": { "type": "array", "items": { "$ref": "#/$defs/Finding" } },
         "skipped": { "type": "array", "items": { "$ref": "#/$defs/SkippedType" } },
-        "checkout": { "$ref": "#/$defs/InspectCheckout", "description": "What the checkout supplied, and what it checked. Empty lists when it supplied nothing." }
+        "checkout": { "$ref": "#/$defs/InspectCheckout", "description": "What the checkout supplied, and what it checked. Empty lists when it supplied nothing." },
+        "locked": { "type": "boolean", "description": "Whether --locked was given: each workload's image was held to the digest cluster.toml writes or cluster.lock.toml pins for its bundle, and any other was contradicted (ADR-0083 §5)." }
       },
-      "required": ["formatVersion", "document", "workloads", "referencedByConfiguration", "routes", "requestPaths", "tunnels", "ingress", "privateServices", "accessApplications", "storage", "sections", "dns", "declaredWires", "declaredConnections", "unlisted", "findings", "skipped", "checkout"],
+      "required": ["formatVersion", "document", "workloads", "referencedByConfiguration", "routes", "requestPaths", "tunnels", "ingress", "privateServices", "accessApplications", "storage", "sections", "dns", "declaredWires", "declaredConnections", "unlisted", "findings", "skipped", "checkout", "locked"],
       "additionalProperties": false
     }
   }

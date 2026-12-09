@@ -64,11 +64,6 @@ const EGRESS_EXIT =
   "cloister-1569a0 declares the hosts a bundle may reach, and ADR-0082's boundary, hooked per placement, is where " +
   "they would be held. Neither is built";
 
-const UNLOCKED_PLAN = gap(
-  "A workload a plan describes is held to its bundle's image by `inspect --env`, which reads the same tag on both " +
-    "sides as evidence. Nothing refuses an image no digest pins, as `cluster up --locked` and `cluster k8s --locked` do",
-  "ADR-0083, Still open",
-);
 
 const BETWEEN_BUNDLES = (placement) => gap(
   `A call between two bundles ${placement} is admitted by the channel it is given, and is not authenticated per ` +
@@ -86,6 +81,8 @@ const LOWER = "cli/test/cluster/lower.test.mjs";
 const STATE = "cli/test/cluster/state.test.mjs";
 const WORKSPACE = "cli/test/cluster/workspace.test.mjs";
 const NO_DEV_MODE = "lint/test/no-dev-mode.test.mjs";
+const VALUES = "cli/test/facts/values.test.mjs";
+const FAIL_ON = "cli/test/facts/fail-on.test.mjs";
 
 const STATE_REFUSED = test(STATE, "a placement that does not give state refuses the declaration, by name");
 const WORKSPACE_REFUSED = test(WORKSPACE, "a placement that does not give a workspace refuses the declaration, by name");
@@ -129,22 +126,22 @@ export const GUARANTEES = Object.freeze([
           test(LOCKED, "`cluster k8s --locked` refuses a manifest lowered before its image was pinned, and writes nothing"),
           test(IMAGE_PINS, "a lowered Kubernetes workload runs the lock's digest, and says whether its image is pinned"),
           ci("lowered-kind", "smoke:lowered-kind"),
+          test(FAIL_ON, "--locked on a Kubernetes plan: an image by tag, which a locked run refuses, is contradicted, so --fail-on contradicted exits 3"),
         ],
-        gaps: [UNLOCKED_PLAN],
       },
       knative: {
         checks: [
           test(LOCKED, "kubernetes and knative: every init and app container's image is read, from every workload kind"),
           ci("lowered-knative", "smoke:lowered-knative"),
+          test("cli/test/facts/kubernetes-manifest.test.mjs", "--locked holds a Knative Service's image to the digest its bundle is pinned by, as a Deployment's"),
         ],
-        gaps: [UNLOCKED_PLAN],
       },
       cloudRun: {
         checks: [
-          test("cli/test/facts/values.test.mjs", "an image is the same by digest, wherever each side's registry is, and another digest is another image"),
-          test("cli/test/facts/values.test.mjs", "the lock's pin is the bundle's digest"),
+          test(VALUES, "an image is the same by digest, wherever each side's registry is, and another digest is another image"),
+          test(VALUES, "the lock's pin is the bundle's digest"),
+          test(VALUES, "--locked: a Cloud Run workload's image is evidenced only by the digest its bundle is pinned by, and any other is contradicted"),
         ],
-        gaps: [UNLOCKED_PLAN],
       },
     },
   },

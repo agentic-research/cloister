@@ -815,6 +815,8 @@ export const InspectReportSchema: z.ZodType<InspectReport> = z.lazy(() =>
     skipped: z.array(SkippedTypeSchema).readonly().default([]),
     /** What the checkout supplied, and what it checked. Empty lists when it supplied nothing. */
     checkout: InspectCheckoutSchema,
+    /** Whether --locked was given: each workload's image was held to the digest cluster.toml writes or cluster.lock.toml pins for its bundle, and any other was contradicted (ADR-0083 §5). */
+    locked: z.boolean().default(false),
   }).strict());
 
 export interface InspectReport {
@@ -837,5 +839,6 @@ export interface InspectReport {
   findings: readonly Finding[];
   skipped: readonly SkippedType[];
   checkout: InspectCheckout;
+  locked: boolean;
 }
 

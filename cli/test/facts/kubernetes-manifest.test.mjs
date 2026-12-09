@@ -590,6 +590,26 @@ test("a Knative Service's visibility label says when it is cluster-local; with n
   assert.ok(notes.some((n) => n.startsWith(`"server": these inputs do not state its ${label}, so whether it can be reached from outside is unknown`)), notes.join("\n"));
 });
 
+test("--locked holds a Knative Service's image to the digest its bundle is pinned by, as a Deployment's", async () => {
+  const { parseTomlToCluster } = await import("../../lib/cluster/toml-to-cluster.mjs");
+  const LOCKED = ", and --locked holds a workload only to the digest cluster.toml writes or cluster.lock.toml pins for its bundle (ADR-0083 §5)";
+  const DIGEST = `sha256:${"a".repeat(64)}`;
+  const drafted = async (doc) => parseTomlToCluster(draftCluster(importFacts(doc), { env: "prod" }).toml);
+  const image = (doc, cluster, locked) => {
+    const found = buildReport(importFacts(doc), cluster, { env: "prod", locked }).findings.filter((f) => f.value?.bundle === "server" && f.value.field === "image");
+    assert.equal(found.length, 1, JSON.stringify(found));
+    return [found[0].kind, found[0].matched ?? found[0].reason];
+  };
+  const tagged = withKnativeServer();
+  const pinned = withKnativeServer((o) => { for (const c of o.spec.template.spec.containers) c.image = `${c.image}@${DIGEST}`; });
+  // The same tag is evidence unlocked, and contradicted locked.
+  assert.deepEqual(image(tagged, await drafted(tagged), false), ["evidenced", "the same reference; neither side pins it by digest"]);
+  assert.deepEqual(image(tagged, await drafted(tagged), true), ["contradicted", `neither side pins its image by digest${LOCKED}`]);
+  // The same digest is evidence, and a workload without one is contradicted.
+  assert.deepEqual(image(pinned, await drafted(pinned), true), ["evidenced", "the same digest"]);
+  assert.deepEqual(image(tagged, await drafted(pinned), true), ["contradicted", `the workload's image gives no digest${LOCKED}`]);
+});
+
 test("a Knative Service's limits are read from its container as a Deployment's are, and drafted", () => {
   const doc = withKnativeServer();
   assert.deepEqual(workload(doc, "server", "Knative services").bundle.limits, { stated: { cpu: "1", memory: "512Mi" }, withheld: {} });
