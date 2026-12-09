@@ -43,7 +43,7 @@ const PROJECT_FILES = [
   "tools/harness-sandbox/Cargo.toml",
   "tools/harness-sandbox/Taskfile.yml",
   "cluster.toml",
-  "cloister.capnp",
+  "gateway",
   "manifest",
   // The published cluster.toml schema: the parser reads it to refuse a key it
   // does not define, so a checkout without it cannot parse cluster.toml.

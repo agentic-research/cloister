@@ -37,7 +37,7 @@ import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 export const HOST_ADDRESSES = Object.freeze({
   // `mache serve --http 127.0.0.1:7532`, as cluster.toml's mache bundle runs.
   "cloister.MACHE_MCP": "127.0.0.1:7532",
-  // `rsry serve --transport http --port 8383` (gen/sync-rsry-tools.mjs).
+  // `rsry serve --transport http --port 8383`, rosary's MCP server.
   "cloister.ROSARY_BUNDLE": "127.0.0.1:8383",
   // `wrangler dev --port 8788` in notme's worker (GETTING-STARTED.md §6b).
   "cloister.NOTME": "127.0.0.1:8788",

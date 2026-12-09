@@ -1,5 +1,5 @@
 name: generated-drift
-# Gates that src/generated/{manifest,tool-schemas,cluster}.ts match
+# Gates that src/generated/{tool-schemas,cluster}.ts match
 # what their respective build scripts produce (per cloister-0854b7), and
 # that the schema-bridge Go surfaces under pkg/ match theirs.
 #
@@ -43,7 +43,9 @@ jobs:
     # mention pkg/*.go did exactly that on PR #229 — the header below already
     # said it was required, which is why the coupling is now pinned by
     # lint/test/required-checks.test.mjs rather than by a comment.
-    # Changing it means updating branch protection FIRST (admin action).
+    # Changing it means updating branch protection FIRST (admin action). It
+    # still says "manifest" after src/generated/manifest.ts retired (ADR-0090)
+    # for that reason.
     name: regen + diff (manifest, tool-schemas, cluster)
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -101,12 +103,12 @@ jobs:
         # artifact means adding a Taskfile target, not editing this
         # workflow alongside.
         #
-        # `task manifest` depends on `task tool-schemas` so calling
-        # manifest runs both. `task cluster:ts` does the forward leg
-        # (TOML → cluster.ts), per ADR-0025; `cloister cluster generate`
-        # (`task cluster:toml`) writes nothing under src/ (ADR-0087).
+        # `task tool-schemas` writes src/generated/tool-schemas.ts. `task
+        # cluster:ts` does the forward leg (TOML → cluster.ts), per ADR-0025;
+        # `cloister cluster generate` (`task cluster:toml`) writes nothing
+        # under src/ (ADR-0087).
         run: |
-          task manifest
+          task tool-schemas
           task cluster:ts
 
       - name: Assert no drift in src/generated/
@@ -117,7 +119,7 @@ jobs:
         run: |
           if ! git diff --exit-code src/generated/; then
             echo "::error::src/generated/ has drift; regenerate locally + commit:" >&2
-            echo "::error::  task manifest" >&2
+            echo "::error::  task tool-schemas" >&2
             echo "::error::  task cluster:ts" >&2
             echo "::error::  git add src/generated/ && git commit" >&2
             exit 1
@@ -184,8 +186,8 @@ jobs:
         # follows automatically. Per cloister-8e40ad.
         run: |
           if ! task cluster:toml:roundtrip; then
-            echo "::error::cluster.toml, cloister.capnp or cluster.compose.yaml is not what cluster.toml renders; regenerate locally + commit:" >&2
+            echo "::error::cluster.toml, gateway/gateway.json or cluster.compose.yaml is not what cluster.toml renders; regenerate locally + commit:" >&2
             echo "::error::  task cluster:toml" >&2
-            echo "::error::  git add cluster.toml cloister.capnp cluster.compose.yaml && git commit" >&2
+            echo "::error::  git add cluster.toml gateway/gateway.json cluster.compose.yaml && git commit" >&2
             exit 1
           fi

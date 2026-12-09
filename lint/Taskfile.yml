@@ -228,17 +228,20 @@ tasks:
       - lint/app-protocol.mjs
 
   lint:tenant-docs:
-    desc: "Drift gate for docs/tenants/ (cloister-c9df61) — asserts every tenant in cloister.capnp + every non-substrate service in cluster.compose.yaml has a matching docs/tenants/<name>.md page."
+    desc: "Drift gate for docs/tenants/ (cloister-c9df61) — asserts every tenant cluster.toml's [[routes]] declare + every non-substrate service in cluster.compose.yaml has a matching docs/tenants/<name>.md page."
     cmds:
       - node lint/tenant-docs.mjs
     sources:
-      - cloister.capnp
+      - cluster.toml
       - cluster.compose.yaml
       - docs/tenants/*.md
       - lint/tenant-docs.mjs
+      # cluster.toml is read through its parser and the schema it generates.
+      - cli/lib/cluster/**/*.mjs
+      - src/generated/cluster.zod.ts
 
   lint:lockfile-drift:
-    desc: "Drift gate for cluster.lock.toml — asserts every file:// input's committed sha256 still matches the bytes on disk. Catches the 2026-06-24 LLO-contract incident class where a vendored source advances but the lockfile stays pinned to the older digest, silently dropping advertised tools from src/generated/manifest.ts."
+    desc: "Drift gate for cluster.lock.toml — asserts every file:// input's committed sha256 still matches the bytes on disk. Catches the 2026-06-24 LLO-contract incident class where a vendored source advances but the lockfile stays pinned to the older digest, silently dropping advertised tools from the gateway's declaration (gateway/gateway.json, ADR-0090)."
     cmds:
       - "{{.NODE_TSX}} lint/lockfile-drift.mjs"
     sources:
@@ -270,12 +273,11 @@ tasks:
       - lint/doc-links.mjs
 
   lint:recipes:
-    desc: "Phase 1 recipe smoke validation (cloister-449f82) — each recipes/<name>/ has README.md + (cloister.capnp OR cluster.toml); READMEs link to docs/reference/{bundle-topology,backend-kinds}.md per the canonical-link convention. Phase 2 will add capnp/TOML parse validation; Phase 3 will add local boot smoke. Invoked via tsx because lint/recipes.mjs transitively dynamic-imports cluster.zod.ts at runtime (per toml-to-cluster.mjs ADR-0025 Phase 1); plain `node` can't load .ts."
+    desc: "Recipe smoke validation (cloister-449f82) — each recipes/<name>/ has README.md + cluster.toml, its cluster.toml parses, and its gateway/gateway.json is one the gateway reads when it starts (ADR-0090); READMEs link to docs/reference/{bundle-topology,backend-kinds}.md per the canonical-link convention. That each file a recipe ships is what its cluster.toml renders is `recipes:check`'s. Invoked via tsx because lint/recipes.mjs reads cluster.toml with cluster.zod.ts and the declaration with src/manifest/declaration.ts."
     cmds:
       - "{{.NODE_TSX}} lint/recipes.mjs"
     sources:
       - recipes/**/*
       - lint/recipes.mjs
-      - cli/lib/cluster/emit-cloister-capnp.mjs
       - cli/lib/cluster/**/*.mjs
-      - src/generated/cluster.zod.ts
+      - src/**/*.ts

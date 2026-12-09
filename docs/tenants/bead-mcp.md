@@ -17,7 +17,7 @@ its own DO instance.
 > `cloister-f34f7b` and gate on operator-rollout decisions. Until
 > then, this doc remains accurate for the legacy path.
 
-## Wire (current as of 2026-05-12; see [`cloister.capnp`](../../cloister.capnp) for source of truth)
+## Wire (current as of 2026-05-12; see [`cluster.toml`](../../cluster.toml) for source of truth)
 
 ```capnp
 ( name          = "bead",

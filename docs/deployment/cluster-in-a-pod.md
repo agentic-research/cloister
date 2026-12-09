@@ -508,8 +508,9 @@ What rides on what:
 - **Tags** (mutable `(repo, tag) → manifest_digest` pointers) live in
   `TrustStore.registry_tags`. One row per tag; UPSERT on import,
   read-only on pull.
-- **Route table** declares one `ociRegistry` entry in
-  [`cloister.capnp`](../../cloister.capnp); the handler
+- **Route table** declares one `ociRegistry` route in
+  [`cluster.toml`](../../cluster.toml), which `cloister cluster generate`
+  writes into [`gateway/gateway.json`](../../gateway/gateway.json); the handler
   [`src/routes/oci-registry.ts`](../../src/routes/oci-registry.ts) maps
   every `/v2/*` endpoint to BlobStore + TrustStore reads internally.
 

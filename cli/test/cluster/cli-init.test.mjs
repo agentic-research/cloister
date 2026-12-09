@@ -5,8 +5,8 @@
 // Smoke tests for `cloister init --recipe <name>` (cloister-ca1dab).
 // Runs the CLI for each shipped recipe, asserts the expected files
 // land in the target, asserts port substitution flows into
-// cluster.compose.yaml, and (when `capnp` is on PATH) `capnp eval`s
-// the generated cloister.capnp to verify it parses.
+// cluster.compose.yaml, and reads the scaffold's gateway/gateway.json with
+// the function the gateway reads it with (ADR-0090).
 //
 // Lives in a node:test directory (not test/) for the same reason the
 // bundle-isolation tests do — vitest's pool-workers runner has no
@@ -16,9 +16,7 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import {
   mkdtempSync,
-  mkdirSync,
   writeFileSync,
-  symlinkSync,
   rmSync,
   existsSync,
   readFileSync,
@@ -29,6 +27,8 @@ import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { GATEWAY_DECLARATION, loadGatewayCode } from "../../lib/cluster/emit-gateway.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../..");
 const CLI_SCRIPT = resolve(REPO_ROOT, "cli/commands/init.mjs");
@@ -36,18 +36,13 @@ const RECIPES_DIR = resolve(REPO_ROOT, "recipes");
 
 // ── Recipe discovery ──────────────────────────────────────────────────────
 
+// A recipe is a directory with a cluster.toml (ADR-0087). Each one is
+// scaffolded below, so a recipe that lacks a file the CLI requires fails
+// here rather than being left out of the list.
 function discoverRecipes() {
   if (!existsSync(RECIPES_DIR)) return [];
   return readdirSync(RECIPES_DIR)
-    .filter(
-      (name) =>
-        existsSync(join(RECIPES_DIR, name, "cloister.capnp")) &&
-        existsSync(join(RECIPES_DIR, name, "cluster.compose.yaml")) &&
-        // Phase 3 of ADR-0031 (cloister-6b572a) — cluster.toml is the
-        // operator-readable surface that ships in every recipe alongside
-        // the runtime cloister.capnp.
-        existsSync(join(RECIPES_DIR, name, "cluster.toml")),
-    )
+    .filter((name) => existsSync(join(RECIPES_DIR, name, "cluster.toml")))
     .sort();
 }
 
@@ -77,30 +72,6 @@ function makeTmp(prefix) {
   };
 }
 
-/**
- * Build a `capnp eval -I <root>` schema root by symlinking the real
- * manifest into a `<tmp>/cloister/manifest/` shape so the
- * `using Cloister = import "/cloister/manifest/cloister.capnp"` line
- * in each recipe resolves.
- */
-function makeCapnpSchemaRoot() {
-  const tmp = makeTmp("recipe-capnp-root");
-  const cloisterDir = resolve(tmp.dir, "cloister");
-  const manifestDir = resolve(cloisterDir, "manifest");
-  mkdirSync(manifestDir, { recursive: true });
-  symlinkSync(
-    resolve(REPO_ROOT, "manifest", "cloister.capnp"),
-    resolve(manifestDir, "cloister.capnp"),
-  );
-  return tmp;
-}
-
-function capnpAvailable() {
-  const r = spawnSync("capnp", ["--version"], { encoding: "utf8" });
-  return r.status === 0;
-}
-
-const CAPNP = capnpAvailable();
 
 // ── Sanity: at least one recipe ships ─────────────────────────────────────
 
@@ -122,7 +93,7 @@ test("`init` subcommand form is accepted (for `cloister init ...` via bin)", () 
   try {
     const r = runCli(["init", "--recipe", RECIPES[0], "--out", tmp.dir, "--force"]);
     assert.equal(r.status, 0, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
-    assert.ok(existsSync(resolve(tmp.dir, "cloister.capnp")));
+    assert.ok(existsSync(resolve(tmp.dir, GATEWAY_DECLARATION)));
   } finally {
     tmp.cleanup();
   }
@@ -178,7 +149,7 @@ test("--force overwrites an existing non-empty --out", () => {
       "--force",
     ]);
     assert.equal(r.status, 0, `stderr: ${r.stderr}\nstdout: ${r.stdout}`);
-    assert.ok(existsSync(resolve(tmp.dir, "cloister.capnp")));
+    assert.ok(existsSync(resolve(tmp.dir, GATEWAY_DECLARATION)));
     // Pre-existing file should still be there (we don't wipe).
     assert.ok(existsSync(resolve(tmp.dir, "preexisting.txt")));
   } finally {
@@ -203,9 +174,10 @@ for (const recipe of RECIPES) {
         "missing cluster.compose.yaml",
       );
       assert.ok(
-        existsSync(resolve(tmp.dir, "cloister.capnp")),
-        "missing cloister.capnp",
+        existsSync(resolve(tmp.dir, GATEWAY_DECLARATION)),
+        `missing ${GATEWAY_DECLARATION}`,
       );
+      assert.match(r.stdout, /^ {2}- gateway\/gateway\.json$/m, "the banner names the file by its path in the scaffold");
       assert.ok(
         existsSync(resolve(tmp.dir, "cluster.toml")),
         "missing cluster.toml (Phase 3 of ADR-0031, cloister-6b572a)",
@@ -214,10 +186,6 @@ for (const recipe of RECIPES) {
         existsSync(resolve(tmp.dir, "README.md")),
         "missing README.md",
       );
-
-      // Sanity: cloister.capnp body contains a Gateway literal.
-      const body = readFileSync(resolve(tmp.dir, "cloister.capnp"), "utf8");
-      assert.match(body, /const gateway :Cloister\.Gateway/);
 
       // Sanity: cluster.toml body declares the metadata table (the
       // operator-readable surface entry point).
@@ -259,47 +227,22 @@ for (const recipe of RECIPES) {
     }
   });
 
-  // capnp-eval check: gated on capnp binary availability so contributors
-  // without capnp installed don't fail this test.
-  if (CAPNP) {
-    test(`recipe ${recipe} — generated cloister.capnp parses via capnp eval`, () => {
-      const tmp = makeTmp(`recipe-${recipe}-eval-out`);
-      const schemaRoot = makeCapnpSchemaRoot();
-      try {
-        const r = runCli([
-          "--recipe", recipe,
-          "--out", tmp.dir,
-          "--force",
-        ]);
-        assert.equal(r.status, 0);
-
-        const e = spawnSync(
-          "capnp",
-          [
-            "eval",
-            "-I", schemaRoot.dir,
-            "--no-standard-import",
-            resolve(tmp.dir, "cloister.capnp"),
-            "gateway",
-            "-o", "json",
-          ],
-          { encoding: "utf8" },
-        );
-        assert.equal(
-          e.status,
-          0,
-          `capnp eval failed for recipe ${recipe}:\nstderr: ${e.stderr}\nstdout: ${e.stdout}`,
-        );
-        // The output must be a JSON-shaped Gateway literal.
-        const parsed = JSON.parse(e.stdout);
-        assert.equal(typeof parsed.metadata?.name, "string");
-        assert.ok(Array.isArray(parsed.routes), "routes missing");
-      } finally {
-        tmp.cleanup();
-        schemaRoot.cleanup();
-      }
-    });
-  }
+  test(`recipe ${recipe} — the scaffold's ${GATEWAY_DECLARATION} is one the gateway reads`, async () => {
+    const tmp = makeTmp(`recipe-${recipe}-declaration`);
+    try {
+      const r = runCli(["--recipe", recipe, "--out", tmp.dir, "--force"]);
+      assert.equal(r.status, 0, `stderr: ${r.stderr}`);
+      const { readGatewayDeclaration, toolSchemas } = await loadGatewayCode();
+      const gateway = readGatewayDeclaration(
+        JSON.parse(readFileSync(resolve(tmp.dir, GATEWAY_DECLARATION), "utf8")),
+        toolSchemas,
+      );
+      assert.equal(typeof gateway.metadata.name, "string");
+      assert.ok(gateway.routes.some((route) => route.path === "/health"), "the gateway serves /health");
+    } finally {
+      tmp.cleanup();
+    }
+  });
 }
 
 test("--port on a compose file that publishes nothing as the emitter writes it is an error, not a silent 8787", async () => {

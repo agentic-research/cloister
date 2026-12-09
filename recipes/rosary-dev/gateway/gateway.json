@@ -1,0 +1,155 @@
+{
+  "metadata": {
+    "name": "cloister-art",
+    "version": "0.1.0"
+  },
+  "routes": [
+    {
+      "path": "/health",
+      "kind": {
+        "health": null
+      }
+    },
+    {
+      "path": "/.well-known/interlace/index.json",
+      "kind": {
+        "wellKnownInterlace": null
+      }
+    },
+    {
+      "path": "/interlace/peers/:fp",
+      "kind": {
+        "disclosure": null
+      }
+    },
+    {
+      "path": "/.well-known/identity-bridge",
+      "kind": {
+        "wellKnownIdentityBridge": null
+      }
+    },
+    {
+      "path": "/v2",
+      "kind": {
+        "ociRegistry": null
+      }
+    },
+    {
+      "path": "/.well-known/mcp-registry",
+      "kind": {
+        "wellKnownMcpRegistry": null
+      }
+    },
+    {
+      "path": "/identity",
+      "kind": {
+        "serviceBindingProxy": {
+          "binding": "NOTME",
+          "upstreamHost": "notme-bot",
+          "stripPrefix": "/identity"
+        }
+      }
+    },
+    {
+      "path": "/mcp",
+      "kind": {
+        "mcp": {
+          "backends": [
+            {
+              "name": "bead",
+              "handlesPrefix": "bead_",
+              "kind": {
+                "durableObject": {
+                  "binding": "BEAD_STORE",
+                  "keyArg": "repo",
+                  "tools": [
+                    {
+                      "name": "bead_create",
+                      "description": "Create a new bead (work item) in the store for the given repo."
+                    },
+                    {
+                      "name": "bead_update",
+                      "description": "Update fields on an existing bead."
+                    },
+                    {
+                      "name": "bead_search",
+                      "description": "Full-text search beads by title/description."
+                    },
+                    {
+                      "name": "bead_list",
+                      "description": "List beads, optionally filtered by state."
+                    },
+                    {
+                      "name": "bead_close",
+                      "description": "Mark a bead as done."
+                    },
+                    {
+                      "name": "bead_comment",
+                      "description": "Add a comment to a bead."
+                    }
+                  ]
+                }
+              }
+            },
+            {
+              "name": "lsp",
+              "handlesPrefix": "lsp_",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "dynamicTools": true,
+                  "serviceBinding": "LSP_MCP"
+                }
+              }
+            },
+            {
+              "name": "leyline-lifecycle",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "LLO_MCP_URL",
+                  "tools": [
+                    {
+                      "name": "reparse",
+                      "description": "Re-run tree-sitter parsing over the source tree (or a single file via `source`)."
+                    },
+                    {
+                      "name": "enrich",
+                      "description": "Run an enrichment pass (e.g. `lsp`, `embed`) optionally scoped to specific files."
+                    },
+                    {
+                      "name": "status",
+                      "description": "Daemon lifecycle status: phase, head_sha, last_reparse_at_ms, per-pass enrichment."
+                    }
+                  ],
+                  "serviceBinding": "LSP_MCP"
+                }
+              }
+            },
+            {
+              "name": "mache",
+              "handlesPrefix": "mache_",
+              "kind": {
+                "mcpProxy": {
+                  "urlBinding": "MACHE_MCP_URL",
+                  "dynamicTools": true,
+                  "stripPrefix": "mache_",
+                  "requiresSession": true,
+                  "serviceBinding": "MACHE_MCP"
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "actor": {
+    "algorithm": "ed25519",
+    "pubkeyBinding": "INTERLACE_MASTER_PUBKEY"
+  },
+  "policy": {
+    "maxCertLifetimeSeconds": 300,
+    "requireInterlock": true,
+    "minAlgorithm": "ed25519"
+  }
+}

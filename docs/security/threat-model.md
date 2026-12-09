@@ -67,12 +67,13 @@ the trust-state machinery that enforces §13.2 of the Interlace spec
 | Master Ed25519 keypair | Mints any ephemeral cert with any scope | `notme` `SigningAuthority` DO; private half "born and dies in CF" |
 | `INTERLACE_MASTER_PUBKEY` env binding | Used as initial pin for verifier bootstrap | wrangler / config.capnp |
 | Notme CA bundle | Identifies the live `(epoch, keyId)` pair plus rotation prevKey | `env.NOTME` service binding (intra-platform, unforgeable) |
-| Cloister actor fingerprint in `cloister.capnp` | What we publish in `.well-known/interlace/index.json` | The build-pinned manifest |
+| Cloister actor fingerprint in `gateway/gateway.json` (declared in `cluster.toml`'s `[gateway.actor]`) | What we publish in `.well-known/interlace/index.json` | The build-pinned declaration |
 | **leyline-sign-helper binary** (ADR-0019, post-cloister-99165e) | Signs payloads using OS-keystore-resident keys; never returns key bytes | Host filesystem at operator-owned path; supervisor-managed (launchd / systemd user unit); loopback-bound at `127.0.0.1:8786` |
 
 A compromise of the master key, a compromise of the notme worker, or a
-compromise of the build pipeline (modifying `cloister.capnp` or the env
-bindings before deploy) all defeat the model. None are addressed here.
+compromise of the build pipeline (modifying `cluster.toml`, the
+`gateway/gateway.json` it generates, or the env bindings before deploy)
+all defeat the model. None are addressed here.
 
 **leyline-sign-helper trust boundary (per ADR-0019):** anyone with
 access to UID:port on the host is in the trust base. Mitigations:

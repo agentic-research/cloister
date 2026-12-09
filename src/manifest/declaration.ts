@@ -1,0 +1,144 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The one function a gateway's declaration goes through before the gateway
+// serves it (ADR-0090 §3).
+//
+// The declaration is the `Cloister.Gateway` value of manifest/cloister.capnp
+// in capnp's JSON form, which `cloister cluster generate` writes to a cluster
+// directory's gateway/gateway.json. It is read here:
+//   - by the gateway, while its module is evaluated (src/index.ts), so a
+//     missing or bad declaration stops workerd before it serves;
+//   - by `cloister cluster generate`, before it writes the file
+//     (cli/lib/cluster/emit-gateway.mjs);
+//   - by lint:recipes, for each recipe's file.
+//
+// It imports nothing that reaches a platform, so the CLI can run it under
+// Node.
+
+import {
+  GatewaySchema,
+  type Backend as DeclaredBackend,
+  type Route as DeclaredRoute,
+} from "../generated/cloister.zod.js";
+import { checkGateway } from "./check.js";
+import type { Backend, BackendKind, Gateway, McpToolSpec, Route } from "./types.js";
+
+/**
+ * Read a gateway's declaration: check it against the schema's generated zod,
+ * give each of the gateway's own tools the input schema its code registers,
+ * and run the checks every declaration passes (`checkGateway`). Throws a
+ * `TypeError` naming the first problem.
+ *
+ * `toolSchemas` maps a tool's name to the JSON Schema its handler registers
+ * (src/generated/tool-schemas.ts). A tool's schema is the code's, not the
+ * cluster's: a tool whose `inputSchemaJson` is empty gets the code's, and one
+ * that declares a different schema is refused (cloister-7ca96c). A tool the
+ * code registers no schema for keeps the one it declares.
+ */
+export function readGatewayDeclaration(
+  json: unknown,
+  toolSchemas: Readonly<Record<string, unknown>>,
+): Gateway {
+  const parsed = parseGatewayDeclaration(json);
+  const gateway: Gateway = {
+    ...parsed,
+    routes: parsed.routes.map((route) => withToolSchemas(route, toolSchemas)),
+  };
+  checkGateway(gateway);
+  return gateway;
+}
+
+/**
+ * The declaration's shape only: checked against the schema's generated zod,
+ * with every field the JSON leaves out at the schema's default. A field the
+ * schema does not define is refused, and so is a backend of the kind the
+ * schema keeps only to hold its ordinal. `readGatewayDeclaration` starts
+ * here; `cloister cluster generate` uses it alone for the form it writes,
+ * since a tool's schema is the code's, not the cluster's.
+ */
+export function parseGatewayDeclaration(json: unknown): Gateway {
+  const parsed = GatewaySchema.safeParse(json);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    const at = issue.path.length > 0 ? ` at ${issue.path.map(String).join(".")}` : "";
+    throw new TypeError(
+      `manifest: the gateway's declaration is not a Cloister.Gateway (manifest/cloister.capnp)${at}: ${issue.message}`,
+    );
+  }
+  return { ...parsed.data, routes: parsed.data.routes.map(routeOf) };
+}
+
+function routeOf(route: DeclaredRoute): Route {
+  const k = route.kind;
+  if (!("mcp" in k)) return { ...route, kind: k };
+  return { ...route, kind: { mcp: { ...k.mcp, backends: k.mcp.backends.map(backendOf) } } };
+}
+
+/**
+ * `httpForward @3` is in the schema only to hold its ordinal: ADR-0015
+ * renamed the kind `mcpProxy`, and the gateway does not dispatch it. The
+ * gateway's types leave it out, which refused it while a declaration was
+ * compiled into the code; a declaration read when the gateway starts is
+ * refused here.
+ */
+function backendOf(b: DeclaredBackend): Backend {
+  const k = b.kind;
+  if ("httpForward" in k) {
+    throw new TypeError(
+      `manifest: backend "${b.name}" is an httpForward backend, the kind ADR-0015 renamed mcpProxy; declare it as mcpProxy`,
+    );
+  }
+  return { ...b, kind: k };
+}
+
+function withToolSchemas(route: Route, toolSchemas: Readonly<Record<string, unknown>>): Route {
+  if (!("mcp" in route.kind)) return route;
+  const backends = route.kind.mcp.backends.map((b) => ({ ...b, kind: kindWithToolSchemas(b, toolSchemas) }));
+  return { ...route, kind: { mcp: { ...route.kind.mcp, backends } } };
+}
+
+function kindWithToolSchemas(b: Backend, toolSchemas: Readonly<Record<string, unknown>>): BackendKind {
+  const k = b.kind;
+  const each = (tools: readonly McpToolSpec[]) => tools.map((t) => withToolSchema(t, toolSchemas));
+  if ("durableObject" in k)  return { durableObject:  { ...k.durableObject,  tools: each(k.durableObject.tools) } };
+  if ("mcpProxy" in k)       return { mcpProxy:       { ...k.mcpProxy,       tools: each(k.mcpProxy.tools) } };
+  if ("serviceBinding" in k) return { serviceBinding: { ...k.serviceBinding, tools: each(k.serviceBinding.tools) } };
+  if ("udsForward" in k)     return { udsForward:     { ...k.udsForward,     tools: each(k.udsForward.tools) } };
+  if ("leylineNet" in k)     return { leylineNet:     { ...k.leylineNet,     tools: each(k.leylineNet.tools) } };
+  const _exhaustive: never = k;
+  void _exhaustive;
+  throw new TypeError(`manifest: backend "${b.name}" has no kind`);
+}
+
+function withToolSchema(t: McpToolSpec, toolSchemas: Readonly<Record<string, unknown>>): McpToolSpec {
+  if (!Object.hasOwn(toolSchemas, t.name)) return t;
+  if (t.inputSchemaJson === "") return { ...t, inputSchemaJson: JSON.stringify(toolSchemas[t.name]) };
+  let declared: unknown;
+  try {
+    declared = JSON.parse(t.inputSchemaJson);
+  } catch {
+    throw new TypeError(`manifest: tool "${t.name}" has an inputSchemaJson that is not JSON`);
+  }
+  // What a JSON Schema means does not depend on the order of an object's
+  // keys, so the two are compared with each object's keys sorted.
+  const declaredText = sortedJson(declared);
+  const registeredText = sortedJson(toolSchemas[t.name]);
+  if (declaredText !== registeredText) {
+    throw new TypeError(
+      `manifest: tool "${t.name}" declares an input schema that differs from the one its code ` +
+      `registers in src/tool-schemas/ (cloister-7ca96c): declared ${declaredText}, registered ` +
+      `${registeredText}. Declare its inputSchemaJson empty, and the code's is used; or change ` +
+      `src/tool-schemas/ if the declared one is right.`,
+    );
+  }
+  return t;
+}
+
+/** JSON text with each object's keys in sorted order, at every depth. Arrays keep their order. */
+function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_key, v: unknown) => {
+    if (v === null || typeof v !== "object" || Array.isArray(v)) return v;
+    const object = v as Record<string, unknown>;
+    return Object.fromEntries(Object.keys(object).sort().map((key) => [key, object[key]]));
+  });
+}

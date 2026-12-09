@@ -46,9 +46,11 @@ environment:
       # `capnp` + `go-task` so it could run `task manifest` + `task
       # build:local`. Wolfi doesn't ship `capnp`. Rather than switch
       # base images (Alpine has it, but ABI-differs from the rest of
-      # the substrate's Wolfi-based siblings), `src/generated/{manifest,
-      # tool-schemas,cluster}.ts` are now TRACKED in git as the
-      # deterministic codegen outputs they are. The OCI build invokes
+      # the substrate's Wolfi-based siblings), the modules under
+      # `src/generated/` are now TRACKED in git as the
+      # deterministic codegen outputs they are, and the gateway's
+      # declaration, gateway/gateway.json, is a tracked file the bundle
+      # imports (ADR-0090). The OCI build invokes
       # `wrangler build` directly (see the pipeline step below); no
       # capnp at build time, no task runner needed. Drift between
       # source + generated is gated in CI by .github/workflows/
@@ -78,9 +80,9 @@ pipeline:
 
   - name: Install + bundle the worker (wrangler direct — no capnp needed)
     runs: |
-      # Generated TS modules (src/generated/{manifest,tool-schemas,cluster}.ts)
-      # are checked in per cloister-0854b7, so the OCI build skips capnp +
-      # task-runner entirely. Local-dev still uses `task build:local` which
+      # Generated TS modules (src/generated/) are checked in per
+      # cloister-0854b7, and so is gateway/gateway.json (ADR-0090), so the OCI
+      # build skips capnp + task-runner entirely. Local-dev still uses `task build:local` which
       # regenerates first; CI drift check at .github/workflows/generated-drift.yml
       # keeps the checked-in artifacts honest.
       #

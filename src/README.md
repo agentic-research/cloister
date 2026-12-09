@@ -35,7 +35,9 @@ src/
 │   ├── oci-registry.ts            # OCI Distribution Spec Phase 1+2 (cloister-3a3b0d)
 │   └── roots-state.ts             # MCP roots-state helpers
 │
-├── manifest/            # capnp manifest → runtime EdgeRoute table
+├── manifest/            # the gateway's declaration → runtime EdgeRoute table
+│   ├── declaration.ts       # readGatewayDeclaration: the one reader of gateway/gateway.json (ADR-0090)
+│   ├── check.ts             # checkGateway: the checks every declaration passes
 │   ├── types.ts             # hand-mirrored Cloister.Gateway TS types
 │   ├── cluster-types.ts     # hand-mirrored Cluster.* TS types
 │   ├── runtime.ts           # instantiate(manifest): EdgeRoute[]
@@ -59,8 +61,9 @@ src/
 │                        # disclosure-cursor, seen-nonces, registry-tags, pending-attestations,
 │                        # ca-bundle-cache, notme-bundle-fetcher, typed-cid, canonical, workerd)
 │
-└── generated/           # gitignored — populated by `task manifest`
-    └── manifest.ts      # typed JSON literal of the consumer cloister.capnp
+└── generated/           # generated and committed; among them:
+    ├── cloister.zod.ts      # zod schemas from manifest/cloister.capnp (task cloister:zod)
+    └── tool-schemas.ts      # each tool's JSON Schema from src/tool-schemas/ (task tool-schemas)
 ```
 
 ## Two-layer dispatch
@@ -98,18 +101,20 @@ dispatches MCP tool calls to `ToolBackend`s.
 |---|---|
 | Add a new public path | `routes/<name>.ts` + manifest schema entry + `manifest/runtime.ts` branch |
 | Add a new MCP backend kind | `manifest/backends/<kind>.ts` + manifest schema field + `manifest/types.ts` mirror + `manifest/runtime.ts` branch |
-| Add a new MCP tool to an existing backend | edit the consumer `cloister.capnp` only — schema travels through `task manifest` |
+| Add a new MCP tool to an existing backend | declare it in `cluster.toml`, with its input schema registered in `src/tool-schemas/` when the gateway's code serves it, or as its `inputSchemaJson` when an upstream does; `task cluster:toml cluster:ts` writes `gateway/gateway.json` and `src/generated/cluster.ts` |
 | Touch the wire format | `src/wire/<file>.ts` + `wire/cloister.capnp` schema + regenerate fixtures via `task wire:fixtures` |
 | Add a Durable Object | new file alongside `beads.ts`, register in `wrangler.toml` + `config.capnp` (must travel together) |
 
 ## Worker entry
 
-`src/index.ts` is the composition root. It imports the typed manifest
-from `src/generated/manifest.ts`, hands it to `instantiate()`, and
-exports the `default { fetch(...) }` Worker handler.
+`src/index.ts` is the composition root. It imports the gateway's
+declaration, `gateway/gateway.json`, reads it with
+`readGatewayDeclaration`, hands the result to `instantiate()`, and
+exports the `default { fetch(...) }` Worker handler
+([ADR-0090](../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 ```ts
-const router = new Router(instantiate(manifest));
+const router = new Router(instantiate(readGatewayDeclaration(declaration, toolSchemas)));
 export default {
   fetch(request, env, ctx): Promise<Response> {
     return router.handle(request, env);
@@ -123,6 +128,7 @@ it is.
 ## See also
 
 - [`../manifest/`](../manifest/) — capnp schema for what we instantiate
+- [`../gateway/gateway.json`](../gateway/gateway.json) — this repository's gateway declaration, generated from `cluster.toml`
 - [`../wire/`](../wire/) — capnp wire schemas (production + test fixtures)
 - [`../docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md) — runtime model, sequence diagrams
 - [`../CLAUDE.md`](../CLAUDE.md) — conventions, gotchas, when-to-write-an-ADR rules

@@ -7,11 +7,12 @@
 // state — and a partially-written TypeScript module does not throw a helpful
 // error, it fails whatever assertion happens to depend on its contents.
 //
-// The measured failure. `gen/test/build-manifest-row-shape.test.mjs` and
-// `gen/test/e2e-manifest-pipeline.test.mjs` both spawn `task manifest`,
-// node:test runs test FILES in parallel, and `task manifest` depends on `task
-// tool-schemas` — so two processes wrote src/generated/tool-schemas.ts while a
-// third imported it. The observable result was:
+// The measured failure. Two test files (gen/test/build-manifest-row-shape and
+// gen/test/e2e-manifest-pipeline, retired with src/generated/manifest.ts in
+// ADR-0090) both spawned `task manifest`, node:test runs test FILES in
+// parallel, and `task manifest` depended on `task tool-schemas` — so two
+// processes wrote src/generated/tool-schemas.ts while a third imported it. The
+// observable result was:
 //
 //     task: [manifest] node --import tsx gen/build-manifest.mjs
 //     build-manifest: validation failed — src/generated/tool-schemas.ts must

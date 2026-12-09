@@ -36,8 +36,13 @@ top-level docs describe *what*.
 
 ## Source-of-truth files
 
-- **`cloister.capnp`** — the consumer manifest at the repo root. Routes,
-  backends, scopes. Edit this, then `task manifest`. Schema lives at
+- **`cluster.toml`** — the declaration at the repo root: bundles, inputs,
+  routes, backends and the gateway's identity. Edit this, then
+  `task cluster:toml`, which writes `gateway/gateway.json` (the gateway's
+  declaration, ADR-0090) and `cluster.compose.yaml`. The gateway reads
+  `gateway/gateway.json` when it starts, through `readGatewayDeclaration`
+  (`src/manifest/declaration.ts`), the function the CLI runs before it
+  writes one. Schemas live at `manifest/cluster.capnp` and
   `manifest/cloister.capnp`. Schema-evolution rules: append-only fields,
   monotonically-increasing ordinals, never renumber. Per ADR-0004.
 - **`config.capnp` + `wrangler.toml`** — must stay in sync, now ENFORCED by
@@ -60,9 +65,10 @@ top-level docs describe *what*.
   *Implementation* status (did an ADR actually ship) lives in its tracking
   bead + git, never in prose. Reserved numbers: 0032 (unused), 0037 (secure
   MCP ingress transports).
-- **`src/index.ts`** — composition root. Imports the typed manifest,
-  hands it to `instantiate()`, exports the Worker. Don't add logic
-  here; add routes / backends in their own files.
+- **`src/index.ts`** — composition root. Imports `gateway/gateway.json`,
+  reads it with `readGatewayDeclaration`, hands it to `instantiate()`,
+  exports the Worker. Don't add logic here; add routes / backends in
+  their own files.
 
 ## Build & test
 
@@ -92,7 +98,7 @@ onto it is `cloister-9170d0`.
 task lint            # tsc + worker tests + script/rail tests, ~2s gate
 task test            # workerd integration (real DOs, real SQLite)
 task verify          # strict CI gate: lint + capnp CLI roundtrip + companion stub
-task manifest        # capnp → src/generated/manifest.ts (run after cloister.capnp edits)
+task cluster:toml cluster:ts  # cluster.toml → gateway/gateway.json + cluster.compose.yaml, then src/generated/cluster.ts (run after cluster.toml edits)
 task dev             # wrangler dev hot-reload on :8787
 task serve:local     # workerd serve directly, each peer at its host port (no CF account needed)
 task smoke           # end-to-end with leyline + cloister on private ports
@@ -166,9 +172,9 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | one pnpm (`lint/test/pnpm-pin.test.mjs`) | pnpm's version is written once, as `packageManager` in `package.json`. pnpm records it in `pnpm-lock.yaml` with its checksums, and a frozen install refuses a record of another. No other tracked file writes a version: the workflows use one pinned `pnpm/setup`, which reads `package.json`, and the image recipe and the install image ask npm for what it names, each run by the test. pnpm reads its settings from `pnpm-workspace.yaml`; it takes only registry and auth settings from an `.npmrc`, and this tree has none. `pnpm-lock.yaml` is two YAML documents, so read it through `lint/lib/pnpm-lock.mjs` | `cloister-ca2582` |
 | one workerd (`lint/test/image-workerd.test.mjs`) | `pnpm-lock.yaml` resolves one version of workerd, and the image is built with it: `melange.yaml` writes no version, and the test runs the recipe's step and compares what it installs with the binary the tests run. `workerd`, `wrangler` and the vitest pool are named exactly in `package.json` and move together | ADR-0001, amended 2026-12-06 |
 | one Task (`lint/test/task-pin.test.mjs`) | The gate runs on a Task that runs every task it is asked for. The root Taskfile's `version` is the first release whose JSON task listing leaves a task's up-to-date record alone (3.55.0). Task refuses a Taskfile newer than itself, and an included Taskfile that states another version, so an older Task runs nothing. CI and the install image install one exact release, no older. The test tries both refusals and the listing on the Task that is running | `cloister-ca2582` |
-| `cluster:emit:check-drift` | `cluster.compose.yaml` matches the emitter — it is generated, committed, and `lint:tenant-docs` READS it | `cloister-cb735c` |
+| `cluster:emit:check-drift` | `cluster.compose.yaml` and `gateway/gateway.json` are what `cloister cluster generate --check` says `cluster.toml` renders — both are generated and committed; `lint:tenant-docs` READS the compose file, and the gateway imports the declaration | `cloister-cb735c` / ADR-0090 |
 | `cluster:ts:check-drift` | `src/generated/cluster.ts`, which the rails read, is what `cluster.toml` renders. `gen/cluster-ts.mjs` writes it: it is this repository's own, so `cloister cluster generate` does not write it into a cluster directory | ADR-0087 |
-| `recipes:check` | each recipe ships what its `cluster.toml` renders (canonical `cluster.toml`, `cloister.capnp`, `cluster.compose.yaml`), written by the function `cloister cluster generate` uses, from the recipe's files alone. A recipe is a directory with a `cluster.toml`; `task recipes:generate` writes the rest | ADR-0087 |
+| `recipes:check` | each recipe ships what its `cluster.toml` renders (canonical `cluster.toml`, `gateway/gateway.json`, `cluster.compose.yaml`), written by the function `cloister cluster generate` uses, from the recipe's files alone. A recipe is a directory with a `cluster.toml`; `task recipes:generate` writes the rest | ADR-0087 / ADR-0090 |
 | `lint:binding-parity` | a binding read in `src/` is declared on BOTH deployment paths (or carries a declared asymmetry) | `cloister-9aeb3f` |
 | `cluster:jsonschema:check-drift` + `cluster:toml:schema:check` | `schema/cluster.toml.schema.json` (the published cluster.toml schema) matches LLO schema-bridge's output for `cluster.capnp`, reshaped for TOML; the parser refuses any key it does not define | [`docs/reference/cluster-toml-schema.md`](docs/reference/cluster-toml-schema.md) |
 | `lint:structured-parse` | a format with a parser is parsed, not hand-matched (`.capnp` + prose exempt) | `cloister-2fb46a` |
@@ -220,9 +226,10 @@ accidental renames to be reconciled.
 
 ## Recipes have TWO validity contracts — keep them reconciled
 
-`lint:recipes` accepts `README.md` + (`cloister.capnp` OR `cluster.toml`).
-The init CLI's `listRecipes` requires `cloister.capnp` AND
-`cluster.compose.yaml` AND `cluster.toml`. The weaker one was the gate, so
+`lint:recipes` accepts `README.md` + `cluster.toml` and a
+`gateway/gateway.json` the gateway reads. The init CLI's `listRecipes`
+requires `cluster.toml`, `gateway/gateway.json` AND `cluster.compose.yaml`.
+When the two disagreed the weaker one was the gate, so
 `recipes/multi-tenant-smoke` passed lint, shipped a README telling users to
 run `task init -- --recipe multi-tenant-smoke`, and the CLI answered
 `unknown recipe` (`cloister-449f82` thread).
@@ -263,7 +270,7 @@ Taskfile and is pulled in:
 - `lint/`, `gen/`, `dev/`, `cli/`, `src/` and `tools/harness-sandbox/` each have a
   `Taskfile.yml`, included
   with `flatten: true`, so their tasks keep the names they always had
-  (`task lint:doc-links`, `task manifest`, `task smoke`, `task cluster:toml`,
+  (`task lint:doc-links`, `task tool-schemas`, `task smoke`, `task cluster:toml`,
   `task test`). A task in one may depend on a task in another by name.
 
 A rail that reads Taskfile text must read all of them:
@@ -303,8 +310,9 @@ been. Decided once already on `cloister-aa6a71`.
 
 ## Architecture conventions
 
-- **Routes are declarative** — defined in `cloister.capnp`, instantiated
-  by `src/manifest/runtime.ts`. Don't hand-code routes in `src/index.ts`.
+- **Routes are declarative** — declared in `cluster.toml`'s `[[routes]]`,
+  written into `gateway/gateway.json`, instantiated by
+  `src/manifest/runtime.ts`. Don't hand-code routes in `src/index.ts`.
 - **Backends are kind-typed** — five variants (`durableObject`,
   `mcpProxy`, `serviceBinding`, `udsForward`, `leylineNet`). Canonical
   reference: [`docs/reference/backend-kinds.md`](docs/reference/backend-kinds.md)
@@ -380,8 +388,8 @@ been. Decided once already on `cloister-aa6a71`.
 - **Disclosure endpoint lives in `src/routes/disclosure.ts`** —
   `GET /interlace/peers/{fp}` streams a peer's attestation chain +
   pending state as JSONL, with HMAC-signed cursors and constant-time
-  404 error responses (threat model §9). Registered in `cloister.capnp`
-  as a `disclosure` route kind. Lease-gated whenever the gate enforces
+  404 error responses (threat model §9). Declared as a `disclosure`
+  route kind (`manifest/cloister.capnp`). Lease-gated whenever the gate enforces
   (see `resolveLeaseGate` above — not merely "when
   `INTERLACE_ROOT_PUBKEY` is set"); scope `disclosure:<fp>`.
   Auth-failure collapses into the same constant-time 404 to avoid
@@ -553,14 +561,15 @@ Two gotchas to know:
 1. **`pnpm install` doesn't auto-run** when `git worktree add` creates
    a new tree. Run it manually before `task lint`.
 2. **`CLOISTER_SCHEMA_ROOT` is derived now — you should not need to set it**
-   (`cloister-70df69`). The capnp `import "/cloister/manifest/cloister.capnp"`
-   needs a literal `cloister/`-named directory at the schema root, which a
-   worktree path lacks; `build-manifest.mjs` finds the main checkout via
+   (`cloister-70df69`). An absolute capnp import (`import
+   "/cloister/wire/cloister.capnp"`) needs a literal `cloister/`-named
+   directory at the schema root, which a worktree path lacks;
+   `gen/schema-root.mjs` finds the main checkout via
    `git rev-parse --git-common-dir` and uses its parent. Explicit env still
-   wins. This used to be a documented workaround, and the tests that spawn
-   `task manifest` inherit the caller's env — so 19 script tests failed in any
-   worktree and passed in the main checkout and CI, a signal indistinguishable
-   from a real regression until you checked.
+   wins. This used to be a documented workaround, and the tests that spawned
+   `task manifest` inherited the caller's env — so 19 script tests failed in
+   any worktree and passed in the main checkout and CI, a signal
+   indistinguishable from a real regression until you checked.
 3. **The pre-push hook enforces the pinned pnpm.** It reads
    `package.json#packageManager` and refuses to run the gate with a
    `pnpm` that reports another version. Any pnpm 10 or newer switches to

@@ -1,6 +1,6 @@
 # `src/manifest/backends/` — `ToolBackend` implementations
 
-One file per `kind` in the [`cloister.capnp`](../../../cloister.capnp)
+One file per `kind` in the [`manifest/cloister.capnp`](../../../manifest/cloister.capnp)
 `Backend` union. Each implements the `ToolBackend` interface from
 `src/backends.ts` — `handles(toolName)` plus a JSON-RPC dispatch method
 — so the MCP edge can hand `tools/call` to whichever backend claimed

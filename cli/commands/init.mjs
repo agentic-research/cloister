@@ -10,9 +10,10 @@
 // runtime, just file copies with optional port substitution.
 //
 // Recipes are discovered at runtime by listing the `recipes/` directory
-// next to the script. Adding a new recipe means dropping a directory
-// containing `cluster.compose.yaml`, `cloister.capnp`, `README.md`,
-// and (post Phase 3 of ADR-0031) `cluster.toml`; no CLI changes needed.
+// next to the script. A recipe is a directory with a `cluster.toml` and a
+// `README.md`, and what `task recipes:generate` writes from the first
+// (`gateway/gateway.json`, `cluster.compose.yaml`; ADR-0087, ADR-0090); no
+// CLI changes needed.
 //
 // The CLI is hand-rolled (no commander/yargs dep) — the surface is
 // small enough that pulling in a parser would be more cost than value.
@@ -27,7 +28,7 @@ import {
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { resolve, join, dirname, basename } from "node:path";
+import { resolve, join, dirname, relative } from "node:path";
 import { publishedPort } from "../lib/cluster/http-networks.mjs";
 import { fileURLToPath } from "node:url";
 import { startedAsScript } from "../lib/started-as-script.mjs";
@@ -62,18 +63,17 @@ export function findRecipesRoot(start) {
 }
 
 /**
- * Files every recipe ships. Order matters for the smoke test.
+ * Files every recipe ships, as paths under the recipe's directory.
  *
- * cluster.toml is the post-ADR-0031-Phase-3 operator-readable surface
- * (cloister-6b572a). It's copied alongside cloister.capnp; both ship in
- * the scaffold output so the operator can read the TOML and the
- * runtime can consume the capnp. Phase 4 retires cloister.capnp once
- * the emitter consumes `[gateway]` from cluster.toml.
+ * cluster.toml is the declaration. gateway/gateway.json (the gateway's
+ * declaration, ADR-0090) and cluster.compose.yaml are what `cloister cluster
+ * generate` writes from it, and `recipes:check` holds each recipe's to what its
+ * cluster.toml renders (ADR-0087), so a scaffold runs as copied.
  */
 export const RECIPE_FILES = Object.freeze([
   "cluster.compose.yaml",
   "cluster.toml",
-  "cloister.capnp",
+  "gateway/gateway.json",
   "README.md",
 ]);
 
@@ -102,13 +102,13 @@ export function listRecipes(recipesRoot) {
       const full = join(recipesRoot, name);
       if (!statSync(full).isDirectory()) return false;
       // A valid recipe ships at least:
-      //   - cloister.capnp        (runtime artifact)
+      //   - cluster.toml          (the declaration)
+      //   - gateway/gateway.json  (the gateway's declaration, ADR-0090)
       //   - cluster.compose.yaml  (compose topology)
-      //   - cluster.toml          (operator-readable surface, Phase 3 of ADR-0031)
       return (
-        existsSync(join(full, "cloister.capnp")) &&
-        existsSync(join(full, "cluster.compose.yaml")) &&
-        existsSync(join(full, "cluster.toml"))
+        existsSync(join(full, "cluster.toml")) &&
+        existsSync(join(full, "gateway", "gateway.json")) &&
+        existsSync(join(full, "cluster.compose.yaml"))
       );
     })
     .sort();
@@ -270,6 +270,7 @@ export function runInit(opts, runOpts = {}) {
       body = applyPortSubstitution(body, opts.port, filename);
     }
     const dst = join(outDir, filename);
+    mkdirSync(dirname(dst), { recursive: true });
     writeFileSync(dst, body);
     written.push(dst);
   }
@@ -296,7 +297,7 @@ export function runInit(opts, runOpts = {}) {
   log("");
   log(`Scaffolded recipe ${JSON.stringify(opts.recipe)} into ${outDir}`);
   log("Files written:");
-  for (const f of written) log(`  - ${basename(f)}`);
+  for (const f of written) log(`  - ${relative(outDir, f)}`);
   log("");
   log("Next steps:");
   log(`  cd ${outDir}`);
@@ -336,9 +337,8 @@ export function applyPortSubstitution(body, port, filename) {
     }
     return body.replaceAll(emitted, publishedPort(port, 8787));
   }
-  // For other files, leave the body alone — recipes don't currently
-  // hard-code a port in cloister.capnp. READMEs mention 8787
-  // prosaically; leaving them is fine.
+  // For other files, leave the body alone: no other file a recipe ships
+  // publishes a port. READMEs mention 8787 prosaically; leaving them is fine.
   return body;
 }
 

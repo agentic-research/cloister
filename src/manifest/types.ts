@@ -1,11 +1,13 @@
 /**
  * TS mirror of the Cap'n Proto schema in `manifest/cloister.capnp`.
  *
- * The build pipeline (`task manifest`) compiles a consumer's `cloister.capnp`
- * to a typed JSON literal at `src/generated/manifest.ts` and types it as
- * `Gateway`. Schema and TS types are kept in sync by hand — `manifest/cloister.capnp`
- * is the source of truth; this file is a faithful mirror so consumers of the
- * generated module get end-to-end type safety.
+ * The gateway reads its declaration, `gateway/gateway.json`, as a `Gateway`
+ * (`readGatewayDeclaration`, ./declaration.ts, ADR-0090): the zod schema
+ * generated from `manifest/cloister.capnp` (src/generated/cloister.zod.ts)
+ * parses it, and this file types the result. Schema and TS types are kept in
+ * sync by hand — `manifest/cloister.capnp` is the source of truth; this file
+ * is a faithful mirror so the code that reads a declaration gets end-to-end
+ * type safety.
  *
  * Schema-evolution rules: see comments in `manifest/cloister.capnp`. The TS
  * union types use object-with-single-key (matching capnp's JSON encoding of
@@ -51,13 +53,15 @@ export interface Gateway {
  * Runtime conversion to the route's `VaultProxyService` shape (which
  * uses a TS-discriminated-union injection) lives in
  * `./vault-proxy-services.ts`. Same pure module is invoked by
- * `src/manifest/runtime.ts` AND `gen/build-manifest.mjs` — single
- * code path for build-time + boot-time validation.
+ * `checkGateway` (./check.ts), wherever a declaration is read — the
+ * gateway at start and `cloister cluster generate` before it writes one —
+ * and by `src/manifest/runtime.ts`.
  *
- * **`defaultAllowedSubs` is optional**: capnp's JSON encoding OMITS
- * default-empty pointer fields, so a service that leaves the list
- * empty arrives here as `undefined`. `buildServiceRegistry` treats
- * `undefined` as `[]` (the safe-closed default — deny-all).
+ * **`defaultAllowedSubs` is optional**: capnp's JSON encoding and the
+ * declaration's minimal form both leave out a default-empty list. The zod
+ * parse fills it with `[]`, but a value handed to `instantiate` without
+ * that parse can lack it, so `buildServiceRegistry` treats `undefined` as
+ * `[]` (the safe-closed default — deny-all).
  */
 export interface VaultProxyServiceConfig {
   name:                string;

@@ -1,9 +1,15 @@
 {
   "metadata": {
-    "name": "recipe-instantiate-test",
-    "version": "0.0.0"
+    "name": "cloister-multi-tenant-smoke",
+    "version": "0.1.0"
   },
   "routes": [
+    {
+      "path": "/health",
+      "kind": {
+        "health": null
+      }
+    },
     {
       "path": "/",
       "kind": {
@@ -27,15 +33,10 @@
     }
   ],
   "actor": {
-    "fingerprint": "",
-    "algorithm": "ed25519",
-    "pubkeyBinding": "",
-    "attestationRepo": "",
-    "tunnelEndpoint": ""
+    "algorithm": "ed25519"
   },
   "policy": {
     "maxCertLifetimeSeconds": 300,
-    "requireInterlock": false,
     "minAlgorithm": "ed25519"
   }
 }

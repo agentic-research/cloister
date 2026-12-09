@@ -14,7 +14,7 @@ import { generateClusterArtifacts } from "../../cli/lib/cluster/generate.mjs";
 import { RECIPES, generateRecipes } from "../recipes.mjs";
 
 const quiet = () => {};
-const SHIPPED = ["cluster.toml", "cloister.capnp", "cluster.compose.yaml"];
+const SHIPPED = ["cluster.toml", "gateway/gateway.json", "cluster.compose.yaml"];
 
 /** A copy of one shipped recipe, as recipe `r` of a recipes directory of its own. */
 function copyRecipe(t, name = "oss-launch-minimal") {
@@ -31,11 +31,11 @@ test("every recipe this repository ships is what its cluster.toml renders", asyn
 test("a recipe file that is not its cluster.toml's render is named, --check writes nothing, and writing puts back what the recipe ships", async (t) => {
   const root = copyRecipe(t);
   writeFileSync(join(root, "r", "cluster.compose.yaml"), "services: {}\n");
-  writeFileSync(join(root, "r", "cloister.capnp"), "@0xa000000000000000;\n");
-  assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), ["r/cloister.capnp", "r/cluster.compose.yaml"]);
+  writeFileSync(join(root, "r", "gateway", "gateway.json"), "{}\n");
+  assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), ["r/gateway/gateway.json", "r/cluster.compose.yaml"]);
   assert.equal(readFileSync(join(root, "r", "cluster.compose.yaml"), "utf8"), "services: {}\n");
 
-  assert.deepEqual(await generateRecipes({ recipesRoot: root, warn: quiet }), ["r/cloister.capnp", "r/cluster.compose.yaml"]);
+  assert.deepEqual(await generateRecipes({ recipesRoot: root, warn: quiet }), ["r/gateway/gateway.json", "r/cluster.compose.yaml"]);
   for (const file of SHIPPED) {
     assert.equal(readFileSync(join(root, "r", file), "utf8"), readFileSync(join(RECIPES, "oss-launch-minimal", file), "utf8"), file);
   }
@@ -73,8 +73,8 @@ test("a new recipe is a directory with a cluster.toml: the gate names what it la
   writeFileSync(join(root, "new", "cluster.toml"), readFileSync(join(RECIPES, "oss-launch-minimal", "cluster.toml"), "utf8"));
   assert.deepEqual(listRecipes(root), [], "init does not list a recipe that ships only its cluster.toml");
 
-  assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), ["new/cloister.capnp", "new/cluster.compose.yaml"]);
-  assert.deepEqual(await generateRecipes({ recipesRoot: root, names: ["new"], warn: quiet }), ["new/cloister.capnp", "new/cluster.compose.yaml"]);
+  assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), ["new/gateway/gateway.json", "new/cluster.compose.yaml"]);
+  assert.deepEqual(await generateRecipes({ recipesRoot: root, names: ["new"], warn: quiet }), ["new/gateway/gateway.json", "new/cluster.compose.yaml"]);
   assert.deepEqual(listRecipes(root), ["new"]);
   assert.deepEqual(await generateRecipes({ recipesRoot: root, check: true, warn: quiet }), []);
 });

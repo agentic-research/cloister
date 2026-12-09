@@ -13,7 +13,7 @@
 # storage policy. Emitters that consume it include:
 #
 #   cli/lib/cluster/emit-compose.mjs        → docker-compose.yaml (nerdctl/podman/compose)
-#   cli/lib/cluster/emit-cloister-capnp.mjs → the generated cloister.capnp Gateway value
+#   cli/lib/cluster/emit-gateway.mjs        → gateway/gateway.json, the gateway's declaration (ADR-0090)
 #   cli/commands/runtime-plan.mjs   → cloister/host-runtime/v1 launch plans
 #
 # Per cloister-be0607 / ADR-0009 amendment 2026-05-10. The other ADR-0009
@@ -71,31 +71,29 @@ struct Cluster $Traits.doc("A cloister cluster: its bundles, how they connect, a
   # ── Routes (Phase 2 of "cloister.capnp as build artifact" arc,
   # cloister-345ad1 / ADR-0031) ──────────────────────────────────────────
   #
-  # Route declarations the emitter lifts into the generated `cloister.capnp`
-  # (Gateway value). Mirrors the Route struct + per-kind specs from
-  # `manifest/cloister.capnp`. The operator authors routes alongside
-  # bundles in `cluster.toml`; the emitter then projects the cluster's
-  # routes into the Gateway schema at build time. Empty list = no routes
-  # declared (back-compat with pre-Phase-2 cluster.toml that left route
-  # declarations in hand-edited `cloister.capnp` shells).
+  # Route declarations `cloister cluster generate` writes into the
+  # gateway's declaration, gateway/gateway.json (ADR-0090). Mirrors the
+  # Route struct + per-kind specs from `manifest/cloister.capnp`. The
+  # operator authors routes alongside bundles in `cluster.toml`. Empty
+  # list = no routes declared.
   routes   @5 :List(Route) $Traits.doc("The HTTP routes the gateway serves.");
   # ── Gateway (Phase 4a of "cloister.capnp as build artifact" arc,
   # cloister-c919d7 / ADR-0031) ──────────────────────────────────────────
   #
   # Operator-authored Gateway-level surface (metadata + actor + policy)
-  # that the emitter lifts into the generated `cloister.capnp`. Mirrors
-  # the `Cloister.Gateway` struct from `manifest/cloister.capnp` (same
-  # rationale as `routes` above — cluster.capnp is the self-contained
-  # operator schema; cloister.capnp is downstream).
+  # that `cloister cluster generate` writes into gateway/gateway.json
+  # (ADR-0090). Mirrors the `Cloister.Gateway` struct from
+  # `manifest/cloister.capnp` (same rationale as `routes` above —
+  # cluster.capnp is the self-contained operator schema; the gateway's
+  # declaration is downstream).
   #
-  # Phase 4a closes the gap left by Phase 2: previously the emitter
+  # Phase 4a closed the gap left by Phase 2: before it the emitter
   # pinned `gateway.metadata` / `actor` / `policy` to ART-default
-  # values (the cloister-art template), which made the per-recipe
+  # values (the cloister-art template), which left the per-recipe
   # `cloister.capnp` files hand-edited to preserve their distinctive
   # identity (Phase 3 Hybrid Model A). With this field populated, the
-  # emitter consumes the TOML values; with it empty (back-compat for
-  # pre-Phase-4a cluster.toml), the emitter falls through to the
-  # ART-default template + emits a warning to stderr.
+  # TOML values are used; with it setting nothing (back-compat for
+  # pre-Phase-4a cluster.toml), the default identity and policy are.
   #
   # Append-only ordinal per ADR-0004.
   gateway  @6 :Gateway $Traits.doc("The gateway's own identity and policy, and its vault proxy services, harness targets and skills.");
@@ -844,8 +842,9 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # When this input resolves to an MCP server.json with
   # `_meta.art.cloister/v1.groups[]`, the resolver writes one
   # `[[generated_backends]]` row per group into `cluster.lock.toml`.
-  # The downstream manifest emitter (`gen/build-manifest.mjs`) reads
-  # those rows + injects them into the appropriate `McpRouteSpec.backends`.
+  # `cloister cluster generate` reads those rows and adds them to the /mcp
+  # route's backends in the gateway's declaration (gateway/gateway.json,
+  # ADR-0090).
   #
   # `urlBinding` names the env-var binding that holds the upstream URL
   # (e.g. "LLO_MCP_URL") — used at request time when the runtime can't
@@ -859,7 +858,7 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   #
   # Both fields are optional. Phase 1 keeps existing hand-declared
   # backend shells as the fallback; when both an [[generated_backends]]
-  # row AND a hand-shell with the same backend name exist, the emitter
+  # row AND a hand-shell with the same backend name exist, generation
   # warns + prefers the generated row (so operators can stage the
   # migration upstream by upstream).
   urlBinding @7 :Text $Traits.doc("The binding that holds the input's upstream URL.");
@@ -1044,16 +1043,16 @@ struct EdgeSpec {
 # arc, cloister-345ad1 / ADR-0031) ────────────────────────────────────────
 #
 # Mirrors the Route struct + per-kind specs from `manifest/cloister.capnp`.
-# The cluster manifest pipeline (`gen/build-manifest.mjs` emitter
-# extension in Phase 2) lifts these Route declarations into the generated
-# `cloister.capnp` Gateway value at build time.
+# `cloister cluster generate` writes these Route declarations into the
+# gateway's declaration, gateway/gateway.json (ADR-0090).
 #
 # Why mirror instead of import the cloister.capnp definitions?
 #
 #   - cluster.capnp is the operator surface; it should be self-contained.
 #     A consumer manifest depends on ONE schema file, not two.
-#   - The cloister.capnp schema (Gateway) is a build artifact post-Phase-2;
-#     it shouldn't be a dependency of cluster.capnp going forward.
+#   - The cloister.capnp schema (Gateway) describes a generated artifact
+#     (the gateway's declaration); it shouldn't be a dependency of
+#     cluster.capnp.
 #   - The two schemas evolve at different cadences. Mirroring lets each
 #     extend its own ordinals without coupling the other's evolution.
 #
@@ -1127,8 +1126,8 @@ struct VaultProxySpec {
 
 # ── TenantDispatchSpec (ADR-0030 §A2 / cloister-0f144c) ──────────────────
 # Mirrors manifest/cloister.capnp's TenantDispatchSpec verbatim — the
-# cluster manifest carries the same routing-table shape so the emitter
-# can lift it into the generated cloister.capnp.
+# cluster manifest carries the same routing-table shape so `cloister
+# cluster generate` can write it into gateway/gateway.json.
 struct TenantDispatchSpec {
   tenants @0 :List(TenantDispatchRow);
 }
@@ -1284,15 +1283,16 @@ struct McpTool {
 # authored manifest identity (metadata), Interlace identity (actor),
 # Interlace policy, and credential-isolation service declarations. Same
 # rationale as Route above: cluster.capnp is the self-contained operator
-# schema; cloister.capnp is the downstream generated artifact. Mirroring
-# keeps the two schemas independently evolvable + decouples cluster.capnp
-# consumers from the cloister.capnp schema dependency.
+# schema; the gateway's declaration (gateway/gateway.json) is the
+# downstream generated artifact. Mirroring keeps the two schemas
+# independently evolvable + decouples cluster.capnp consumers from the
+# cloister.capnp schema dependency.
 #
 # Append-only ordinals per ADR-0004. New optional fields land at higher
-# ordinals; never renumber. An all-empty Gateway value (the back-compat
-# default for pre-Phase-4a cluster.toml) signals the emitter to fall
-# through to the ART-default template + emit a warning to stderr; see
-# cli/lib/cluster/emit-cloister-capnp.mjs for the fall-through rule.
+# ordinals; never renumber. A Gateway value whose metadata, actor, policy
+# and vaultProxyServices set nothing (the back-compat default for
+# pre-Phase-4a cluster.toml) takes the default identity and policy; see
+# `gatewayValue` in cli/lib/cluster/emit-gateway.mjs for the rule.
 
 struct Gateway {
   # Logical manifest name + version. Distinct from `cluster.metadata`:
@@ -1580,9 +1580,11 @@ struct InterlacePolicy {
 #
 # Declared here so the row shape is DERIVED rather than hand-maintained
 # (cloister-71a9f4 / cloister-11cd61). schema-bridge emits a strict
-# `GeneratedBackendSchema` for this struct, and build-manifest.mjs validates
-# against it — so an unknown key or a wrong-typed value fails the build
-# without anyone maintaining a parallel field table in JavaScript.
+# `GeneratedBackendSchema` for this struct, and `cloister cluster generate`
+# validates each row against it (`lockedGeneratedBackends`,
+# cli/lib/cluster/emit-gateway.mjs) — so an unknown key or a wrong-typed
+# value fails generation without anyone maintaining a parallel field table
+# in JavaScript.
 #
 # The history this replaces: every field was read as
 # `typeof x === "string" ? x : ""`, which cannot distinguish absent from
@@ -1592,7 +1594,7 @@ struct InterlacePolicy {
 # nothing.
 #
 # This struct is NOT reachable from `Cluster`: the lockfile is a separate
-# artifact (resolve-inputs.mjs writes it; build-manifest.mjs reads it).
+# artifact (resolve-inputs.mjs writes it; emit-gateway.mjs reads it).
 # schema-bridge emits a schema per struct regardless of reachability, which
 # is what makes a standalone declaration work.
 #
@@ -1600,9 +1602,9 @@ struct InterlacePolicy {
 # default — schema-bridge honours capnp's native `= value` as of
 # ley-line-open f72fca, so nothing restates it in JS.
 struct GeneratedBackend {
-  # Backend name. Required — a row without one is a build failure.
+  # Backend name. Required — a row without one fails generation.
   name            @0 :Text;
-  # Which [inputs.*] produced this row. Read by build-manifest.mjs to report
+  # Which [inputs.*] produced this row. Read by emit-gateway.mjs to report
   # cross-input name collisions and to build the qualified name.
   input           @1 :Text;
   # Advertised tool-name prefix this backend handles.

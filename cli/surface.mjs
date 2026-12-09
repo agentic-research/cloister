@@ -270,7 +270,7 @@ export const COMMANDS = [
     summary: "Generate what a cluster directory runs from, from its cluster.toml",
     detail:
       "Reads cluster.toml once, validates it, then produces canonical " +
-      "cluster.toml, cloister.capnp and cluster.compose.yaml, reading the " +
+      "cluster.toml, gateway/gateway.json and cluster.compose.yaml, reading the " +
       "pins of the cluster.lock.toml beside it. If validation or rendering " +
       "fails, the existing generated files are left alone.",
     flags: [

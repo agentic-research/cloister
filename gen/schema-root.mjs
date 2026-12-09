@@ -2,18 +2,19 @@
 //
 // schema-root — where capnp's import root lives (cloister-70df69).
 //
-// `import "/cloister/manifest/cloister.capnp"` needs a literal
+// An absolute capnp import (`import "/cloister/wire/cloister.capnp"`, as
+// wire/cross-check-fixtures.capnp has) needs a literal
 // `cloister/`-named directory AT the import root. Parent-of-parent gives that
 // in the main checkout and NOT in a git worktree, whose path is
 // `~/.rsry/worktrees/cloister/<bead>/` with no `cloister/` sibling.
 //
 // CLAUDE.md used to answer this with a workaround: export
-// CLOISTER_SCHEMA_ROOT. Two problems with a workaround. Tests that spawn
-// `task manifest` inherit the caller's env, so 19 script tests failed in any
+// CLOISTER_SCHEMA_ROOT. Two problems with a workaround. Tests that spawned
+// `task manifest` inherited the caller's env, so 19 script tests failed in any
 // worktree and passed in the main checkout and CI — a signal indistinguishable
 // from a real regression until checked, which cost two investigations in one
-// session. And FIVE scripts invoke capnp with an import root, so a
-// per-script fix leaves four of them broken; the first draft of this fix did
+// session. And five scripts invoked capnp with an import root then, so a
+// per-script fix left four of them broken; the first draft of this fix did
 // exactly that and `lint:tenant-docs` failed next.
 //
 // So the derivation lives here, once, and every capnp caller imports it.
@@ -26,7 +27,7 @@ import { dirname, join, resolve } from "node:path";
  * Resolve the capnp import root.
  *
  * @param {object} opts
- * @param {string} opts.schemaFile  path to manifest/<name>.capnp
+ * @param {string} opts.schemaFile  path to a capnp file two levels under the repo's parent (wire/<name>.capnp)
  * @param {string} [opts.cwd]       repo dir for the git lookup
  * @param {NodeJS.ProcessEnv} [opts.env]
  * @returns {string} absolute path containing a `cloister/` directory

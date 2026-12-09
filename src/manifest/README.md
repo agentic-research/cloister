@@ -1,29 +1,32 @@
 # `src/manifest/` — manifest runtime (TS side)
 
-The TypeScript runtime that consumes the typed JSON literal emitted by
-`task manifest` and instantiates a list of `EdgeRoute`s ready to plug
-into the `Router`. This dir is the **TS half** of the manifest pipeline.
+The TypeScript runtime that reads the gateway's declaration
+(`gateway/gateway.json`, which `cloister cluster generate` writes from
+`cluster.toml`) and instantiates a list of `EdgeRoute`s ready to plug
+into the `Router`. This dir is the **TS half** of the manifest pipeline
+([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 **Do not confuse this with [`manifest/`](../../manifest/) at the repo
 root.** That dir holds the *Cap'n Proto schema* — the source-of-truth
 schema file (`manifest/cloister.capnp`) and its README. `src/manifest/`
-is the TS runtime that consumes the generated TS bindings produced from
-that schema by `gen/build-manifest.mjs`.
+is the TS runtime that reads a declaration by the zod schema generated
+from it (`src/generated/cloister.zod.ts`).
 
 ```mermaid
 flowchart LR
     SCH["manifest/cloister.capnp<br/>(schema, source of truth)"]
-    CONS["&lt;repo&gt;/cloister.capnp<br/>(consumer value)"]
-    BLD["gen/build-manifest.mjs"]
-    GEN["src/generated/manifest.ts<br/>(typed JSON, gitignored)"]
+    ZOD["src/generated/cloister.zod.ts"]
+    DECL["gateway/gateway.json<br/>(generated from cluster.toml)"]
+    READ["src/manifest/declaration.ts<br/>(readGatewayDeclaration)"]
     TYP["src/manifest/types.ts<br/>(hand-mirror)"]
     RT["src/manifest/runtime.ts<br/>(instantiate)"]
     IDX["src/index.ts"]
 
-    SCH -.->|import| CONS
-    CONS --> BLD --> GEN
+    SCH -->|schema-bridge| ZOD
+    ZOD --> READ
+    DECL --> READ
     SCH -.->|hand-mirror| TYP
-    GEN -->|"typed as Gateway"| RT
+    READ -->|"typed as Gateway"| RT
     TYP --> RT
     RT --> IDX
 ```
@@ -34,7 +37,9 @@ flowchart LR
 |------|----------------|
 | `types.ts` | Hand-mirrored TS types for `manifest/cloister.capnp` — `Gateway`, `Route`, `Backend` union, per-kind backend specs, `McpToolSpec`, `Actor`, `InterlacePolicy`. Source of truth for the TS side; the capnp schema is the source of truth for the wire. |
 | `cluster-types.ts` | Hand-mirrored TS types for the sibling `manifest/cluster.capnp` schema — `Cluster`, `Bundle`, `Connection`, `StoragePolicy`. `src/generated/cluster.ts` types its `cluster` with `Cluster`, and `dev/cluster-dev.mjs` validates with it. Per [ADR-0009](../../docs/adr/0009-compute-substrate-portability.md) Phase 1. |
-| `runtime.ts` | `instantiate(manifest, env)` — turns a typed `Gateway` into `EdgeRoute[]`. Three phases: re-validate (defense in depth), backend instantiation (kind→factory registry), route instantiation (`McpEdgeRoute` / `HealthRoute` / `NotmeIdentityRoute` / `HttpProxyRoute`). |
+| `declaration.ts` | `readGatewayDeclaration(json, toolSchemas)` — the one function a declaration goes through. Parses it with the generated `GatewaySchema`, gives each tool the input schema its code registers in `src/tool-schemas/` (a declared schema must be the same one), refuses the retired `httpForward` kind, and runs `checkGateway`. The gateway runs it at start; `cloister cluster generate` runs it before it writes `gateway/gateway.json`. |
+| `check.ts` | `checkGateway(gateway)` — the checks every declaration passes: route paths and kinds, backend prefixes and claims, tool names and input schemas, vault proxy services. Throws a `TypeError`. |
+| `runtime.ts` | `instantiate(manifest)` — turns a typed `Gateway` into `EdgeRoute[]`. Three phases: `checkGateway` again (defense in depth), backend instantiation (kind→factory registry), route instantiation (`McpEdgeRoute` / `HealthRoute` / `NotmeIdentityRoute` / `HttpProxyRoute`). |
 | `spec.ts` | `McpToolSpec` → `McpTool` conversion. Parses `inputSchemaJson` (string in capnp) into `McpTool['inputSchema']` once at startup; throws cleanly on invalid JSON. |
 | `backends/` | The five backend kind implementations (`durableObject`, `mcpProxy`, `serviceBinding`, `udsForward`, `leylineNet`) — see [`backends/README.md`](backends/README.md) for the per-file map and [`docs/reference/backend-kinds.md`](../../docs/reference/backend-kinds.md) for the operator-facing reference. |
 
@@ -49,8 +54,8 @@ three-file move documented in
 3. Add the runtime branch in `runtime.ts` if the field is a new union
    variant or backend kind.
 
-Then run `task manifest` to regenerate `src/generated/manifest.ts` and
-`task lint` to type-check.
+Then run `task cloister:zod` to regenerate `src/generated/cloister.zod.ts`
+and `task lint` to type-check.
 
 ## Decisions
 
@@ -59,12 +64,12 @@ Then run `task manifest` to regenerate `src/generated/manifest.ts` and
   small enough to maintain by hand. See
   [ADR-0004](../../docs/adr/0004-capnp-manifest.md) "Negative
   consequences."
-- **Why instantiation re-validates** — `gen/build-manifest.mjs`
-  validates at build time. Re-validating here is defense in depth: if
-  a manifest reaches the runtime through a path that bypassed the
-  build (e.g. tests injecting raw structs), we surface the same
-  diagnostics as `TypeError` at boot rather than letting bad shape
-  reach the network.
+- **Why instantiation re-validates** — `readGatewayDeclaration` checks a
+  declaration where it is read, and `cloister cluster generate` runs it
+  before it writes one. Re-validating here is defense in depth: if a
+  manifest reaches the runtime through a path that bypassed the reader
+  (e.g. tests injecting raw structs), we surface the same diagnostics as
+  `TypeError` at boot rather than letting bad shape reach the network.
 - **Why backends live in a sub-directory** — five files, one per
   Backend union variant. Keeping them flat in `src/manifest/` mixes the
   union-variant impls in with the type definitions and the runtime

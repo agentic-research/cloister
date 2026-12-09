@@ -2,8 +2,8 @@
  * GET /.well-known/interlace/index.json — Interlace discovery doc
  * (ADR-0007). The body is synthesized at request time from the typed
  * manifest's `actor`, `policy`, and mcp-route capabilities. Manifest is
- * the single source of truth — capabilities flow from `cloister.capnp`,
- * never hand-maintained alongside.
+ * the single source of truth — capabilities flow from the gateway's
+ * declaration (gateway/gateway.json), never hand-maintained alongside.
  *
  * Schema follows Interlace §4.1 (extended Cloudflare Agent Skills RFC).
  * The actor's master public key bytes are loaded from the env binding

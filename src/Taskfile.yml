@@ -10,11 +10,13 @@ vars:
 tasks:
   build:
     desc: Bundle Worker for Cloudflare / wrangler dev
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec wrangler build
     sources:
       - src/**/*.ts
+      # The gateway's declaration, which src/index.ts imports (ADR-0090).
+      - gateway/gateway.json
       - tsconfig.json
     generates:
       - .wrangler/tmp/build-*/index.js
@@ -44,14 +46,15 @@ tasks:
     # correct behavior. Without this wire-up, the failing tests don't
     # gate the merge — which defeats the entire point of the gate.
     desc: Run tests inside workerd (real DOs, real SQLite)
-    deps: [manifest, rs:test, llo:wasm]
+    deps: [tool-schemas, rs:test, llo:wasm]
     cmds:
       - pnpm exec vitest run
     # Content-hash cache (Task `method: checksum`): skip the workerd suite when
     # none of its inputs changed. The invalidation set is deliberately broad —
     # the code under test, the tests, the vitest/miniflare config surface
-    # (vitest.config.ts reads wrangler.toml), the generated manifest (src/generated
-    # is under src/**), the capnp schema, and the wasm the suite loads at module
+    # (vitest.config.ts reads wrangler.toml), the gateway's declaration and each
+    # recipe's (src/index.ts and the tests import them, ADR-0090), the capnp
+    # schema, and the wasm the suite loads at module
     # init. Over-inclusive by design: a listed-but-irrelevant change just re-runs
     # the suite; a real change is never missed. CI runs on a fresh checkout with a
     # cold cache, so it always executes the full suite regardless (cloister-8e40ad).
@@ -66,6 +69,8 @@ tasks:
     sources:
       - src/**/*.ts
       - test/**/*.ts
+      - gateway/gateway.json
+      - recipes/*/gateway/gateway.json
       - vitest.config.ts
       - wrangler.toml
       - config.capnp
@@ -78,13 +83,13 @@ tasks:
 
   test:watch:
     desc: Watch mode
-    deps: [manifest, llo:wasm]
+    deps: [tool-schemas, llo:wasm]
     cmds:
       - pnpm exec vitest
 
   type-check:
     desc: TypeScript type check (no emit)
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec tsc --noEmit
     # Content-hash cache (Task `method: checksum`, the v3 default): re-check only
@@ -101,6 +106,9 @@ tasks:
     sources:
       - src/**/*.ts
       - test/**/*.ts
+      # src/index.ts imports the gateway's declaration (ADR-0090), so tsc
+      # reads it.
+      - gateway/gateway.json
       - tsconfig.json
       - package.json
       - pnpm-lock.yaml

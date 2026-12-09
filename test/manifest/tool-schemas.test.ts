@@ -4,29 +4,29 @@
 //
 // What this enforces:
 //
-// 1. Every MCP tool declared in cloister.capnp has a registered zod
-//    schema in src/tool-schemas/. The build-time injector relies on
-//    this; without it, a tool would ship with `inputSchemaJson = ""`,
-//    which the build script does reject — but failing in a test gives
-//    a sharper error.
+// 1. Every MCP tool the gateway's declaration lists (gateway/gateway.json,
+//    from cluster.toml) has a registered zod schema in src/tool-schemas/.
+//    `readGatewayDeclaration` injects it when the gateway starts; without
+//    it, a tool would have `inputSchemaJson = ""`, which `checkGateway`
+//    refuses — but failing in a test gives a sharper error.
 //
 // 2. The reverse: every TS-registered schema corresponds to a declared
-//    tool. Catches "I added a zod schema and forgot to wire the tool
-//    into cloister.capnp" — otherwise the schema is dead code.
+//    tool. Catches "I added a zod schema and forgot to declare the tool
+//    in cluster.toml" — otherwise the schema is dead code.
 //
-// 3. Every generated `inputSchemaJson` is valid JSON and parses to a
-//    well-formed JSON Schema object. The build script already does
-//    this, but the test pins the contract.
+// 3. Every injected `inputSchemaJson` is valid JSON and parses to a
+//    well-formed JSON Schema object. `checkGateway` already checks it is
+//    JSON, but the test pins the contract.
 //
 // The reason this matters: prior to cloister-7ca96c, inline JSON
-// schemas in cloister.capnp could disagree with the TS handler shape
+// schemas in the declaration could disagree with the TS handler shape
 // — nothing checked. An MCP client would call the tool, the handler
 // would silently ignore an unknown field, and a typo'd flag would
-// produce surprising results. Build-time injection from the TS source
-// closes that gap; these tests prevent regression on the contract.
+// produce surprising results. Injection from the TS source closes that
+// gap; these tests prevent regression on the contract.
 
 import { describe, expect, it } from "vitest";
-import { manifest } from "../../src/generated/manifest.js";
+import { shippedGateway as manifest } from "../helpers/shipped-gateway.js";
 import { schemas as tsSchemas, TOOL_SCHEMAS_RECIPES_ONLY } from "../../src/tool-schemas/index.js";
 
 /** Tool names declared anywhere in the manifest's mcp routes. */
@@ -93,7 +93,7 @@ describe("tool-schema parity (cloister-7ca96c)", () => {
         const dynamic = "dynamicTools" in inner && inner.dynamicTools;
         if (dynamic) continue;
         for (const t of inner.tools ?? []) {
-          // Empty string would mean the build-time overlay didn't run —
+          // Empty string would mean the start-time overlay didn't run —
           // a hard fail since the runtime advertises this on tools/list.
           expect(t.inputSchemaJson, `${t.name}: inputSchemaJson is empty — TS schema overlay didn't run`).not.toBe("");
           const parsed = JSON.parse(t.inputSchemaJson);

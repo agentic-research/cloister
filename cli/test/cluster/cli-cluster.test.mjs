@@ -3,7 +3,7 @@
 // `cloister cluster up|down` — and the scaffold that depends on it.
 //
 // Why this verb exists: `task cluster:up` worked in THIS repo and nowhere else.
-// A scaffolded cluster ships cluster.toml + cloister.capnp +
+// A scaffolded cluster shipped cluster.toml + cloister.capnp +
 // cluster.compose.yaml and NO Taskfile, so both the recipe README and the CLI's
 // own next-steps told operators to run `task cluster:up` in a directory where
 // `task` reports "No Taskfile found". Measured, not inferred.
@@ -41,7 +41,7 @@ function generationDir(t) {
 function generatedBodies(root) {
   return Object.fromEntries([
     "cluster.toml",
-    "cloister.capnp",
+    "gateway/gateway.json",
     "cluster.compose.yaml",
   ].map((file) => [file, readFileSync(join(root, file), "utf8")]));
 }
@@ -56,7 +56,7 @@ test("generate makes what a cluster directory runs from, from cluster.toml, and 
   );
   const first = generatedBodies(root);
   assert.ok(first["cluster.toml"].length > 0, "canonical cluster.toml must be retained");
-  assert.match(first["cloister.capnp"], /^@0x[0-9a-f]+;/m);
+  assert.ok(Array.isArray(JSON.parse(first["gateway/gateway.json"]).routes), "the gateway's declaration holds its routes");
   assert.match(first["cluster.compose.yaml"], /^services:/m);
   // src/generated/cluster.ts is this repository's own file, written by
   // gen/cluster-ts.mjs (ADR-0087), and nothing a cluster runs reads it.

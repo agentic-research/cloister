@@ -131,4 +131,6 @@ on the whole bundle.
   The `#` comments in `cluster.capnp` reach no generated file
   (`ley-line-open-d554a0`), so a description has to be written as an
   annotation.
-- **`cloister.capnp` has no schema here.** This covers `cluster.toml` only.
+- **`gateway/gateway.json` has no schema here.** This covers `cluster.toml`
+  only. The gateway reads its declaration by the zod schema generated from
+  `manifest/cloister.capnp` (`src/generated/cloister.zod.ts`).

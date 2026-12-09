@@ -1,11 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 //
-// Runtime half of the multi-tenant recipe bridge. The Node-side test at
-// cli/test/cluster/recipe-multi-tenant-bridge.test.mjs parses and validates the
-// real recipe, then proves this portable fixture is byte-for-byte equivalent
-// to its Gateway projection. Keeping that Node-only parser out of workerd is
-// intentional: importing node:fs / tsx into a Worker isolate is not a product
-// boundary and crashes the native pool before tests can register.
+// The multi-tenant recipe's declaration, run by the gateway's runtime. The
+// recipe ships gateway/gateway.json, which `recipes:check` holds to what its
+// cluster.toml renders, so this reads the recipe's own file, through the
+// function the gateway reads its declaration with (ADR-0090).
 //
 // What this catches that the contract test doesn't:
 //
@@ -21,16 +19,14 @@
 // Per ADR-0030 §A2 + cloister-f289c8 epic. Tracking bead: cloister-c2bd47.
 
 import { describe, expect, it } from "vitest";
-// `?raw` inlines the checked JSON bridge at bundle time. workerd has no
-// host filesystem primitive, and the Node-side test keeps this projection
-// synchronized with the real TOML recipe.
-// eslint-disable-next-line import/no-unresolved
-import RECIPE_GATEWAY_JSON from "../fixtures/multi-tenant-smoke.gateway.json?raw";
+import declaration from "../../recipes/multi-tenant-smoke/gateway/gateway.json";
 import { TenantDispatchRoute, compileDispatchTable } from "../../src/routes/tenant-dispatch.js";
 import { instantiate } from "../../src/manifest/runtime.js";
-import type { Gateway, TenantDispatchSpec } from "../../src/manifest/types.js";
+import { readGatewayDeclaration } from "../../src/manifest/declaration.js";
+import { toolSchemas } from "../../src/generated/tool-schemas.js";
+import type { TenantDispatchSpec } from "../../src/manifest/types.js";
 
-const gateway = JSON.parse(RECIPE_GATEWAY_JSON) as Gateway;
+const gateway = readGatewayDeclaration(declaration, toolSchemas);
 
 function recipeSpec(): TenantDispatchSpec {
   const route = gateway.routes.find((candidate) => "tenantDispatch" in candidate.kind);
@@ -39,9 +35,10 @@ function recipeSpec(): TenantDispatchSpec {
 }
 
 describe("recipe → instantiate pipeline: multi-tenant-smoke (cloister-c2bd47)", () => {
-  it("the validated recipe fixture carries both declared tenants", () => {
+  it("the recipe's declaration carries both declared tenants at /", () => {
     const spec = recipeSpec();
-    expect(gateway.routes[0]?.path).toBe("/");
+    expect(gateway.metadata.name).toBe("cloister-multi-tenant-smoke");
+    expect(gateway.routes.find((r) => "tenantDispatch" in r.kind)?.path).toBe("/");
     expect(spec.tenants.length).toBe(2);
 
     // The recipe shape: alice via SNI, bob via path-prefix. Pin both.
@@ -55,16 +52,10 @@ describe("recipe → instantiate pipeline: multi-tenant-smoke (cloister-c2bd47)"
     expect(bob.binding).toBe("T_BOB");
   });
 
-  // ── Stage 2: build a Gateway from the parsed tenants table and
-  //              instantiate() it. This closes the cross-pipeline gap —
-  //              the parsed shape MUST be assignable to Gateway.routes
-  //              and instantiate() MUST construct a TenantDispatchRoute
-  //              from it without throwing.
-
   it("the parsed tenantDispatch payload survives instantiate() without throwing", () => {
     const routes = instantiate(gateway);
-    expect(routes.length).toBe(1);
-    expect(routes[0]).toBeInstanceOf(TenantDispatchRoute);
+    expect(routes.length).toBe(gateway.routes.length);
+    expect(routes.filter((r) => r instanceof TenantDispatchRoute).length).toBe(1);
   });
 
   it("compileDispatchTable accepts the recipe's tenants without operator-config rejections", () => {

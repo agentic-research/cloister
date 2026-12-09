@@ -4,10 +4,11 @@
  *
  * Three phases:
  *
- *   1. Static validation — done in `gen/build-manifest.mjs` at build
- *      time (duplicate paths, prefixes, tool names; valid JSON schemas).
- *      We re-validate here as a defense-in-depth check; the same
- *      diagnostics surface as TypeError at instantiation.
+ *   1. The checks every declaration passes (`checkGateway`, ./check.ts):
+ *      the function `readGatewayDeclaration` runs when the gateway starts
+ *      and `cloister cluster generate` runs before it writes
+ *      gateway/gateway.json (ADR-0090 §3). It runs here too, on whatever
+ *      `instantiate` is handed; a problem surfaces as a TypeError.
  *
  *   2. Backend instantiation — for each McpRoute, build the list of
  *      ToolBackends from the kind→factory registry below.
@@ -38,6 +39,7 @@ import { VaultProxyRoute } from "../routes/vault-proxy-route.js";
 import { TenantDispatchRoute } from "../routes/tenant-dispatch.js";
 import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.js";
 import { buildServiceRegistry } from "./vault-proxy-services.js";
+import { checkGateway } from "./check.js";
 import { DurableObjectToolBackend } from "./backends/durable-object.js";
 import { McpProxyToolBackend } from "./backends/mcp-proxy.js";
 import { ServiceBindingToolBackend } from "./backends/service-binding.js";
@@ -48,13 +50,12 @@ import { LeylineNetToolBackend } from "./backends/leyline-net.js";
 
 /**
  * Compile a manifest into the EdgeRoute table. Throws a TypeError on any
- * structural problem. The `path` field on each route is preserved as the
- * route's match target; HealthRoute and NotmeIdentityRoute internally know
- * their own paths today, so this implementation enforces those paths match
- * the route kind.
+ * problem `checkGateway` finds. The `path` field on each route is preserved
+ * as the route's match target; HealthRoute and NotmeIdentityRoute know their
+ * own paths, and `checkGateway` holds each route's path to its kind.
  */
 export function instantiate(manifest: Gateway): EdgeRoute[] {
-  validate(manifest);
+  checkGateway(manifest);
   return manifest.routes.map((route) => toEdgeRoute(route, manifest));
 }
 
@@ -63,19 +64,9 @@ export function instantiate(manifest: Gateway): EdgeRoute[] {
 function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
   const k = route.kind;
   if ("health" in k) {
-    if (route.path !== "/health") {
-      throw new TypeError(
-        `manifest: health route must have path "/health"; got "${route.path}"`,
-      );
-    }
     return new HealthRoute();
   }
   if ("mcp" in k) {
-    if (route.path !== "/mcp") {
-      throw new TypeError(
-        `manifest: mcp route must have path "/mcp"; got "${route.path}"`,
-      );
-    }
     const backends = k.mcp.backends.map(toToolBackend);
     // ADR-0015 Phase 2 / cloister-a35fdb: the gateway-level
     // `supportedProtocolVersions` controls what cloister advertises in
@@ -85,24 +76,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
   }
   if ("serviceBindingProxy" in k) {
     // NotmeIdentityRoute hard-codes "/identity/*" + NOTME binding +
-    // "notme-bot" host today. Enforce those at instantiation; future
-    // generalisation is a follow-up bead.
-    const spec = k.serviceBindingProxy;
-    if (route.path !== "/identity") {
-      throw new TypeError(
-        `manifest: serviceBindingProxy currently only supports path "/identity"; got "${route.path}"`,
-      );
-    }
-    if (spec.binding !== "NOTME") {
-      throw new TypeError(
-        `manifest: serviceBindingProxy currently only supports binding "NOTME"; got "${spec.binding}"`,
-      );
-    }
-    if (spec.upstreamHost !== "notme-bot") {
-      throw new TypeError(
-        `manifest: serviceBindingProxy upstreamHost must be "notme-bot"; got "${spec.upstreamHost}"`,
-      );
-    }
+    // "notme-bot" host today; `checkGateway` refuses any other.
     return new NotmeIdentityRoute();
   }
   if ("httpProxy" in k) {
@@ -171,7 +145,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     // is converted from the capnp object-with-single-key shape into
     // the route's TS discriminated-union shape via `buildServiceRegistry`
     // imported from `./vault-proxy-services.ts` (the pure module that
-    // both runtime AND `gen/build-manifest.mjs` import).
+    // `checkGateway` also runs, so a list it refuses never gets here).
     //
     // Credential store stays defaulted to in-memory (production wires
     // a vault-DO-backed impl via the composition root; separate bead).
@@ -222,11 +196,11 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
 
 // ── VaultProxyService conversion lives in ./vault-proxy-services.ts ──────
 //
-// Imported above. Pure module so the build-time validator
-// (gen/build-manifest.mjs) can use the same code path without
-// pulling in cloudflare:workers. Single source of truth — same
-// `buildServiceRegistry` runs at build time AND at boot time.
-// Per cloister-8f57f0 + the Copilot review on PR #36.
+// Imported above. Pure module so `checkGateway` (./check.ts) runs the same
+// code under Node, in `cloister cluster generate`, without pulling in
+// cloudflare:workers. One `buildServiceRegistry` runs when a declaration is
+// rendered AND when the gateway starts. Per cloister-8f57f0 + the Copilot
+// review on PR #36.
 
 // ── ToolBackend instantiation ─────────────────────────────────────────────
 
@@ -285,105 +259,4 @@ class HttpProxyRoute implements EdgeRoute {
 
 function escapeRegex(s: string): string {
   return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
-
-// ── Validation ────────────────────────────────────────────────────────────
-
-function validate(g: Gateway): void {
-  const seenPaths = new Set<string>();
-  const seenPrefixes = new Set<string>();
-  const seenClaimsPrefixes = new Set<string>();
-  const seenToolNames = new Set<string>();
-
-  for (const r of g.routes) {
-    if (seenPaths.has(r.path)) {
-      throw new TypeError(`manifest: duplicate route path "${r.path}"`);
-    }
-    seenPaths.add(r.path);
-
-    if ("mcp" in r.kind) {
-      for (const b of r.kind.mcp.backends) {
-        const hasClaims = "mcpProxy" in b.kind && (b.kind.mcpProxy.claims?.length ?? 0) > 0;
-
-        // Empty prefix = exact-match-against-tool-list mode. Multiple
-        // empty-prefix backends can coexist; tool-name uniqueness (below)
-        // is the right invariant. The duplicate-prefix check applies only
-        // to non-empty prefixes (where two backends both claiming "x_"
-        // would silently first-wins shadow each other) — UNLESS every
-        // backend sharing the prefix has a non-empty `claims` set.
-        // McpProxyToolBackend.handles() (mcp-proxy.ts) checks `claims`
-        // BEFORE falling back to prefix matching, so two claims-backed
-        // backends sharing a prefix dispatch by exact upstream tool name,
-        // not by prefix — no first-wins-shadow hazard. This is the shape
-        // the P3 resolver produces for a multi-group server.json whose
-        // groups share one `advertisedPrefix` (cloister-cb7263; e.g. mache's
-        // navigation/callgraph/lsp/lifecycle/linter/mutate groups all
-        // advertise under "mache_" but claim disjoint tool sets). A
-        // claims-less backend sharing that same prefix is still the
-        // original hazard (it falls back to prefix matching in
-        // `handles()`), so it's tracked + rejected separately.
-        if (b.handlesPrefix !== "") {
-          const prefixSeenBefore = seenPrefixes.has(b.handlesPrefix);
-          const bothClaimsBacked = hasClaims && seenClaimsPrefixes.has(b.handlesPrefix);
-          if (prefixSeenBefore && !bothClaimsBacked) {
-            throw new TypeError(
-              hasClaims || seenClaimsPrefixes.has(b.handlesPrefix)
-                ? `manifest: backend "${b.name}" shares prefix "${b.handlesPrefix}" with a ` +
-                  `claims-less backend — the claims-less backend falls back to prefix matching ` +
-                  `in handles() and would collide`
-                : `manifest: duplicate backend prefix "${b.handlesPrefix}" (backend "${b.name}")`,
-            );
-          }
-          if (hasClaims) seenClaimsPrefixes.add(b.handlesPrefix);
-          seenPrefixes.add(b.handlesPrefix);
-        }
-
-        const inner =
-          ("durableObject"  in b.kind) ? b.kind.durableObject  :
-          ("mcpProxy"       in b.kind) ? b.kind.mcpProxy       :
-          ("serviceBinding" in b.kind) ? b.kind.serviceBinding :
-          ("udsForward"     in b.kind) ? b.kind.udsForward     :
-          ("leylineNet"     in b.kind) ? b.kind.leylineNet     : null;
-        if (!inner) {
-          throw new TypeError(`manifest: backend "${b.name}" has no kind`);
-        }
-
-        // ADR-0006: dynamicTools requires a non-empty prefix so handles()
-        // can dispatch upstream tools before the cache populates. An empty
-        // prefix would leave handles() returning false until refreshTools()
-        // runs, which races with the first tools/call from the client.
-        //
-        // Exception (cloister-8ede3f, P1): when `claims` is non-empty,
-        // claim-aware routing in `McpProxyToolBackend.handles()` (see
-        // src/manifest/backends/mcp-proxy.ts) dispatches by exact name
-        // match against the claims set — no prefix needed. This is the
-        // shape lockfile-generated backends use for groups without an
-        // `advertisedPrefix` (e.g. LLO's `lifecycle` group: status /
-        // enrich / reparse are bare names). Cloister-05334b (P1 of LLO
-        // arc).
-        if (
-          "mcpProxy" in b.kind &&
-          b.kind.mcpProxy.dynamicTools &&
-          b.handlesPrefix === "" &&
-          (b.kind.mcpProxy.claims?.length ?? 0) === 0
-        ) {
-          throw new TypeError(
-            `manifest: backend "${b.name}" has dynamicTools=true but empty handlesPrefix AND empty claims; dynamic tools require either a non-empty prefix (ADR-0006) or a non-empty claims set (cloister-8ede3f)`,
-          );
-        }
-
-        for (const t of inner.tools) {
-          if (b.handlesPrefix !== "" && !t.name.startsWith(b.handlesPrefix)) {
-            throw new TypeError(
-              `manifest: tool "${t.name}" does not start with backend prefix "${b.handlesPrefix}"`,
-            );
-          }
-          if (seenToolNames.has(t.name)) {
-            throw new TypeError(`manifest: duplicate tool name "${t.name}" across backends`);
-          }
-          seenToolNames.add(t.name);
-        }
-      }
-    }
-  }
 }

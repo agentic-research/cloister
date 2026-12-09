@@ -206,21 +206,22 @@ gateway) are different things, and the ADR-0011 test is applied to each.
 ## From cluster.toml to a running gateway
 
 Nothing in `src/index.ts` names a route or a backend. They are declared, and
-the declaration is generated.
+the gateway's declaration (`gateway/gateway.json`) is generated from the
+cluster's ([ADR-0090](adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 ```mermaid
 graph TB
     TOML["cluster.toml<br/>(the operator's file)"]
     INPUTS["[inputs.*]<br/>each tool's server.json,<br/>pinned by ref + version"]
-    LOCK["cluster.lock.toml<br/>content digests"]
+    LOCK["cluster.lock.toml<br/>content digests +<br/>generated backends"]
     MATCH["capability matchmaker<br/>provides / requires (ADR-0027)<br/>unsatisfied or ambiguous fails the build"]
     GEN["cloister cluster generate<br/>(task cluster:toml)"]
     GENTS["gen/cluster-ts.mjs<br/>(task cluster:ts)"]
 
     CTS["src/generated/cluster.ts<br/>read by this repository's rails and tests"]
-    CAPNP["cloister.capnp<br/>routes + backends (ADR-0031)"]
+    GJSON["gateway/gateway.json<br/>routes + backends (ADR-0090)"]
     COMPOSE["cluster.compose.yaml"]
-    MTS["src/generated/manifest.ts"]
+    READ["readGatewayDeclaration<br/>src/manifest/declaration.ts"]
     RT["manifest/runtime.ts<br/>instantiate()"]
     WORKER["the Worker<br/>src/index.ts"]
 
@@ -230,20 +231,27 @@ graph TB
     LOCK --> GEN
     GEN --> MATCH
     GENTS --> CTS
-    GEN --> CAPNP
+    GEN -->|"read by the gateway's reader before it is written"| GJSON
     GEN --> COMPOSE
-    CAPNP -->|"task manifest (capnp compile)"| MTS
-    MTS --> RT
+    GJSON -->|"imported by src/index.ts, read at start"| READ
+    READ --> RT
     RT --> WORKER
 ```
 
-- **`cluster.toml` is the only file edited by hand.** `cloister.capnp`,
+- **`cluster.toml` is the only file edited by hand.** `gateway/gateway.json`,
   `cluster.compose.yaml` and `src/generated/*` are committed and generated.
   `cloister cluster generate` writes what any cluster directory runs from, and
   a script in `gen/` writes a file only this repository reads (ADR-0087).
   `cluster:emit:check-drift` and `cluster:ts:check-drift` fail `task lint`
   when one does not match `cluster.toml`, and `recipes:check` does the same
   for each recipe's files.
+- **The gateway checks its declaration once, where it is read.**
+  `readGatewayDeclaration` parses `gateway/gateway.json` with the zod schema
+  generated from `manifest/cloister.capnp`, gives each tool the input schema
+  its code registers in `src/tool-schemas/`, and runs `checkGateway`
+  (`src/manifest/check.ts`). `cloister cluster generate` runs the same
+  function before it writes the file, so a declaration the gateway would
+  refuse is refused where it is made.
 - **The schema is `manifest/cluster.capnp`.** It is projected to a strict zod
   schema, Go types, and the published JSON Schema for `cluster.toml`. The
   parser refuses a key the schema does not define.
@@ -968,7 +976,7 @@ Reviewers only read. They file a bead for each finding, tagged
 | --- | --- |
 | `src/` (tests in `test/`) | the Worker: router, routes, backends, Durable Objects, wire codecs |
 | `cli/` | the `cloister` command, the only part that ships to an operator's machine |
-| `manifest/` | the capnp schemas: `cloister.capnp` (gateway) and `cluster.capnp` (cluster.toml) |
+| `manifest/` | the capnp schemas: `cloister.capnp` (the gateway's declaration) and `cluster.capnp` (cluster.toml) |
 | `lint/` | the rails `task lint` runs |
 | `gen/` | code generators and build steps |
 | `dev/` | local launchers, smoke tests, git hooks |

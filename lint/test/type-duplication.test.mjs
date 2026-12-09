@@ -31,8 +31,9 @@
 // `VaultProxyServiceConfig`/`VaultProxyService` and
 // `HarnessTargetConfig`/`HarnessTarget` accidental renames to be reconciled.
 // They are not, or at least not obviously: cloister has TWO capnp schemas and
-// BOTH declare `McpTool` and `VaultProxyService` (cluster.capnp:847,994 and
-// cloister.capnp:612,78). `src/manifest/types.ts` mirrors cloister.capnp and
+// BOTH declare `struct McpTool` and `struct VaultProxyService`
+// (manifest/cluster.capnp and manifest/cloister.capnp).
+// `src/manifest/types.ts` mirrors manifest/cloister.capnp and
 // also declares `McpToolSpec`. The `*Spec` / `*Config` suffix therefore looks
 // like deliberate disambiguation between two schemas that reuse struct names —
 // renaming to match the generated side would reintroduce the collision the

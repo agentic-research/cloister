@@ -13,15 +13,19 @@
  *   Phase 1 catches the cheap drift surface — file-presence + the
  *   canonical-link convention.
  *
- *   Phase 2 drives each recipe's `cloister.capnp` through the real
- *   `task manifest` pipeline (opt-out via `LINT_RECIPES_SKIP_PARSE=1`
- *   for the unit harness).
+ *   Phase 2 (ADR-0090) reads each recipe's gateway/gateway.json with the
+ *   function the gateway reads it with when it starts
+ *   (`readGatewayDeclaration`), so a recipe ships a declaration its gateway
+ *   serves. Opt-out via `LINT_RECIPES_SKIP_DECLARATION=1` for the unit
+ *   harness.
  *
- *   Phase 3 (cloister-6b572a / ADR-0031): if a recipe ships a
- *   `cluster.toml` (the post-Phase-3 operator surface), drive it
- *   through `parseTomlToCluster` so schema drift in the TOML lane is
- *   caught independently of the cloister.capnp lane. Opt-out via
+ *   Phase 3 (cloister-6b572a / ADR-0031): drive each recipe's
+ *   `cluster.toml` through `parseTomlToCluster`. Opt-out via
  *   `LINT_RECIPES_SKIP_TOML_PARSE=1`.
+ *
+ *   That each file a recipe ships is what its cluster.toml renders is
+ *   `recipes:check`'s (gen/recipes.mjs), which replaced this rail's
+ *   cloister.capnp drift gate (ADR-0087).
  *
  * Wire:
  *
@@ -36,11 +40,11 @@
  *                 Defaults to <repo>/recipes/.
  */
 
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+
+import { GATEWAY_DECLARATION, loadGatewayCode } from "../cli/lib/cluster/emit-gateway.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -63,24 +67,13 @@ async function getParseTomlToCluster() {
   return _parseTomlToCluster;
 }
 
-// Phase 4a (cloister-c919d7): same lazy-import pattern for the
-// cloister.capnp emitter. The drift gate compares emit(cluster.toml)
-// against the committed cloister.capnp byte-for-byte.
-let _emitCloisterCapnp = null;
-async function getEmitCloisterCapnp() {
-  if (_emitCloisterCapnp === null) {
-    const mod = await import(resolve(HERE, "../cli/lib/cluster/emit-cloister-capnp.mjs"));
-    _emitCloisterCapnp = mod.emitCloisterCapnp;
-  }
-  return _emitCloisterCapnp;
-}
-
 class ToolchainError extends Error {}
 
 // ── Contract ─────────────────────────────────────────────────────────────
 
-const REQUIRED_FILES = ["README.md"];
-const REQUIRED_ONE_OF = [["cloister.capnp", "cluster.toml"]];
+// A recipe is a directory with a cluster.toml (gen/recipes.mjs), and its
+// README is what `cloister init` users read first.
+const REQUIRED_FILES = ["README.md", "cluster.toml"];
 
 /**
  * Canonical reference pages that recipe READMEs SHOULD link to, per
@@ -111,38 +104,53 @@ function discoverRecipes() {
 }
 
 /**
- * Phase 2 (cloister-449f82): drive each recipe's `cloister.capnp`
- * through the real `task manifest` pipeline (the same entry point
- * CI + dev + docs use, per the cloister-8e40ad invocation principle)
- * and assert it parses + emits without error. Catches manifest schema
- * changes / backend-kind renames / canonical-doc additions that break
- * a recipe today's Phase 1 file-presence check would miss.
+ * Phase 2 (ADR-0090): the recipe's gateway/gateway.json, read as the
+ * gateway reads it when it starts. A scaffold's gateway serves this file,
+ * so a declaration the gateway refuses is a recipe that does not start.
  *
- * Opt-out env: `LINT_RECIPES_SKIP_PARSE=1` (used by the unit test
- * harness — invoking `task manifest` requires the full toolchain so
- * isn't appropriate inside a focused unit test).
+ * Opt-out env: `LINT_RECIPES_SKIP_DECLARATION=1` (used by the unit test
+ * harness for fixtures about the other phases).
+ *
+ * Returns a violation string, or null.
  */
+async function declarationCheckRecipe(recipe) {
+  if (process.env.LINT_RECIPES_SKIP_DECLARATION === "1") return null;
+  const file = join(recipe.path, GATEWAY_DECLARATION);
+  if (!existsSync(file)) {
+    return `missing ${GATEWAY_DECLARATION}, the gateway's declaration: \`task recipes:generate\` writes it from cluster.toml (ADR-0090)`;
+  }
+  let json;
+  try {
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch (e) {
+    return `${GATEWAY_DECLARATION} is not JSON: ${e.message}`;
+  }
+  try {
+    const { readGatewayDeclaration, toolSchemas } = await loadGatewayCode();
+    readGatewayDeclaration(json, toolSchemas);
+    return null;
+  } catch (e) {
+    return `the gateway refuses ${GATEWAY_DECLARATION}: ${e.message}`;
+  }
+}
+
 /**
- * Phase 3 (cloister-6b572a / ADR-0031): if the recipe ships a
- * `cluster.toml`, drive it through the bidi pipeline's parse leg
- * (`parseTomlToCluster`) and assert it shapes cleanly into a validated
- * Cluster. Catches schema drift independently of the Phase 2
- * cloister.capnp check.
- *
- * Recipes that don't ship cluster.toml are skipped (back-compat for the
- * Phase 1 contract; capnp-only recipes still pass).
+ * Phase 3 (cloister-6b572a / ADR-0031): drive the recipe's `cluster.toml`
+ * through the bidi pipeline's parse leg (`parseTomlToCluster`) and assert
+ * it shapes cleanly into a validated Cluster. A recipe without one is
+ * refused by the required-file check.
  *
  * Opt-out env: `LINT_RECIPES_SKIP_TOML_PARSE=1` (used by the unit test
  * harness — synthesized fixtures don't carry a valid Cluster schema).
  *
  * Failure surface: returns a string describing the parse error; null on
- * success / skip. Same shape as parseCheckRecipe so checkRecipe's
- * violation-list mechanism handles it uniformly.
+ * success / skip, so checkRecipe's violation-list mechanism handles it
+ * uniformly.
  */
 async function tomlParseCheckRecipe(recipe) {
   if (process.env.LINT_RECIPES_SKIP_TOML_PARSE === "1") return null;
   const toml = join(recipe.path, "cluster.toml");
-  if (!existsSync(toml)) return null; // only recipes with cluster.toml are checked
+  if (!existsSync(toml)) return null; // the required-file check reports it
 
   let tomlBody;
   try {
@@ -163,126 +171,6 @@ async function tomlParseCheckRecipe(recipe) {
   }
 }
 
-/**
- * Phase 4a (cloister-c919d7 / ADR-0031): per-recipe Pure Model A drift
- * gate. For recipes that ship BOTH `cluster.toml` AND `cloister.capnp`,
- * regenerate the cloister.capnp from the cluster.toml via the emitter
- * and assert it matches the committed copy byte-for-byte. Catches the
- * case where an operator hand-edits a recipe's cloister.capnp without
- * propagating the change to cluster.toml (the post-Phase-4a operator
- * surface).
- *
- * Skipped (returns null) when:
- *   - LINT_RECIPES_SKIP_CAPNP_DRIFT=1 (unit test harness opt-out)
- *   - the recipe lacks cluster.toml (capnp-only recipe; Pure Model A
- *     doesn't apply — the cloister.capnp IS the source of truth)
- *   - the recipe lacks cloister.capnp (cluster.toml-only recipe;
- *     the cluster.toml IS the source of truth, no drift to gate)
- *
- * Returns a violation string on drift; null on success / skip.
- */
-async function capnpDriftCheckRecipe(recipe) {
-  if (process.env.LINT_RECIPES_SKIP_CAPNP_DRIFT === "1") return null;
-  const toml = join(recipe.path, "cluster.toml");
-  const capnp = join(recipe.path, "cloister.capnp");
-  if (!existsSync(toml) || !existsSync(capnp)) return null;
-
-  let tomlBody, capnpBody;
-  try {
-    tomlBody = readFileSync(toml, "utf8");
-  } catch (e) {
-    return `cluster.toml read failed: ${e.message}`;
-  }
-  try {
-    capnpBody = readFileSync(capnp, "utf8");
-  } catch (e) {
-    return `cloister.capnp read failed: ${e.message}`;
-  }
-
-  let parsed;
-  try {
-    const parse = await getParseTomlToCluster();
-    parsed = await parse(tomlBody);
-  } catch (e) {
-    // Schema-level parse errors surface via tomlParseCheckRecipe;
-    // skip the drift gate here so the operator only sees one violation.
-    return null;
-  }
-
-  let emitted;
-  try {
-    const emit = await getEmitCloisterCapnp();
-    // Quiet — the Phase 4a fall-through warning is signal for
-    // interactive emit calls, but the drift gate runs in CI where
-    // it'd just be noise.
-    emitted = emit(parsed, { quiet: true });
-  } catch (e) {
-    return `cloister.capnp emit failed: ${e.message}`;
-  }
-
-  if (emitted === capnpBody) return null;
-
-  // Provide a compact diff hint — the first divergent line points
-  // operators at the field they need to fix in cluster.toml (or to the
-  // file they hand-edited without canonicalizing).
-  const emittedLines = emitted.split("\n");
-  const capnpLines = capnpBody.split("\n");
-  const len = Math.max(emittedLines.length, capnpLines.length);
-  let firstDelta = null;
-  for (let i = 0; i < len; i++) {
-    if (emittedLines[i] !== capnpLines[i]) {
-      firstDelta = { i: i + 1, want: emittedLines[i] ?? "<EOF>", have: capnpLines[i] ?? "<EOF>" };
-      break;
-    }
-  }
-  let hint = "";
-  if (firstDelta) {
-    hint = `\n        first delta at line ${firstDelta.i}:\n` +
-           `          want (emit): ${firstDelta.want.slice(0, 80)}\n` +
-           `          have (file): ${firstDelta.have.slice(0, 80)}`;
-  }
-  return (
-    `cloister.capnp drift (Pure Model A invariant violated):\n` +
-    `        emit(cluster.toml) differs from the committed cloister.capnp.\n` +
-    `        Run \`task emit:cloister-capnp\` inside the recipe (or update\n` +
-    `        cluster.toml to match the desired cloister.capnp) and commit both.\n` +
-    `        Per cloister-c919d7 / ADR-0031 Phase 4a.${hint}`
-  );
-}
-
-function parseCheckRecipe(recipe) {
-  if (process.env.LINT_RECIPES_SKIP_PARSE === "1") return null;
-  const capnp = join(recipe.path, "cloister.capnp");
-  if (!existsSync(capnp)) return null; // only recipes with capnp are checked
-
-  const dir = mkdtempSync(resolve(tmpdir(), "lint-recipes-parse-"));
-  const outFile = resolve(dir, "manifest.ts");
-  try {
-    // Same `task manifest --force` invocation as e2e-manifest-pipeline.test.mjs.
-    // CLOISTER_MANIFEST overrides which consumer cloister.capnp gets compiled.
-    // --force bypasses Task's checksum cache (env-vars aren't cache keys).
-    const r = spawnSync("task", ["manifest", "--force"], {
-      cwd: REPO_ROOT,
-      env: {
-        ...process.env,
-        CLOISTER_MANIFEST: capnp,
-        CLOISTER_OUTPUT:   outFile,
-      },
-      encoding: "utf8",
-    });
-    if (r.status !== 0) {
-      const stderr = (r.stderr || "").trim().split("\n").slice(-5).join("\n");
-      return `parse failed (exit ${r.status}):\n        ${stderr}`;
-    }
-    if (!existsSync(outFile)) {
-      return `parse appeared to succeed but no output file was written at ${outFile}`;
-    }
-    return null;
-  } finally {
-    try { rmSync(dir, { recursive: true, force: true }); } catch { /* best-effort cleanup */ }
-  }
-}
-
 async function checkRecipe(recipe) {
   const violations = [];
   const warnings = [];
@@ -293,38 +181,19 @@ async function checkRecipe(recipe) {
     }
   }
 
-  for (const group of REQUIRED_ONE_OF) {
-    if (!group.some((f) => existsSync(join(recipe.path, f)))) {
-      violations.push(`missing required file (one of): ${group.join(", ")}`);
-    }
-  }
-
-  // Phase 2: parse the recipe's cloister.capnp through the real pipeline.
-  const parseErr = parseCheckRecipe(recipe);
-  if (parseErr !== null) {
-    violations.push(parseErr);
+  // Phase 2 (ADR-0090): the gateway's declaration reads as the gateway reads it.
+  const declarationErr = await declarationCheckRecipe(recipe);
+  if (declarationErr !== null) {
+    violations.push(declarationErr);
   }
 
   // Phase 3 (cloister-6b572a / ADR-0031): parse the recipe's cluster.toml
-  // through the bidi pipeline. Catches schema-shape drift in cluster.toml
-  // independently of cloister.capnp (which Phase 2 already validates).
-  // Opt-out via `LINT_RECIPES_SKIP_TOML_PARSE=1` for the unit test harness
-  // (synthesized fixture recipes don't carry a valid schema).
+  // through the bidi pipeline. Opt-out via `LINT_RECIPES_SKIP_TOML_PARSE=1`
+  // for the unit test harness (synthesized fixture recipes don't carry a
+  // valid schema).
   const tomlErr = await tomlParseCheckRecipe(recipe);
   if (tomlErr !== null) {
     violations.push(tomlErr);
-  }
-
-  // Phase 4a (cloister-c919d7 / ADR-0031): Pure Model A drift gate.
-  // For recipes shipping BOTH cluster.toml + cloister.capnp, the
-  // committed cloister.capnp MUST be byte-identical to
-  // emit(cluster.toml). Closes the gap left by Phase 3 Hybrid Model A
-  // (where the two files could drift independently because the emitter
-  // pinned gateway.metadata / actor / policy to ART-default).
-  // Opt-out via `LINT_RECIPES_SKIP_CAPNP_DRIFT=1` for the unit test harness.
-  const capnpDriftErr = await capnpDriftCheckRecipe(recipe);
-  if (capnpDriftErr !== null) {
-    violations.push(capnpDriftErr);
   }
 
   // Canonical-link convention: soft-required (warn only).

@@ -72,7 +72,7 @@ tasks:
 
   build:local:
     desc: Bundle Worker for local workerd (embeds into dist/)
-    deps: [manifest]
+    deps: [tool-schemas]
     env:
       # A host run keeps its store in a directory of the host's: /data/do,
       # where host runs have always kept it, unless CLOISTER_DO_PATH names
@@ -106,31 +106,31 @@ tasks:
 
   bench:lease:
     desc: "Lease-pipeline microbenchmark (cloister-747d98). Excluded from `task lint`/`task test`. Writes results to stdout — paste into docs/perf/*.md."
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/lease-pipeline.test.ts
 
   bench:dispatch:
     desc: "tools/call dispatch microbenchmark (cloister-e4daae surface 1). Excluded from `task lint`/`task test`."
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/tools-call-dispatch.test.ts
 
   bench:trust-store:
     desc: "TrustStore RPC contention bench (cloister-e4daae surface 2). Excluded from `task lint`/`task test`."
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/trust-store-contention.test.ts
 
   bench:disclosure:
     desc: "Disclosure endpoint throughput bench (cloister-e4daae surface 3). Excluded from `task lint`/`task test`."
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/disclosure-endpoint.test.ts
 
   bench:registry:
     desc: "OCI registry push/pull bench (cloister-3a3b0d). Monolithic + chunked upload, manifest PUT/GET, blob GET — small/medium/large sizes. Excluded from `task lint`/`task test`."
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose test/perf/oci-registry.test.ts
 
@@ -141,7 +141,7 @@ tasks:
 
   bench:all:
     desc: "Run all perf benches (cloister-e4daae). Slow — opt-in. Writes results to stdout."
-    deps: [manifest]
+    deps: [tool-schemas]
     cmds:
       - pnpm exec vitest run --config vitest.bench.config.ts --reporter=verbose
       - node dev/bench-cold-start.mjs

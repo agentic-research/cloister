@@ -102,14 +102,14 @@ overlap = agents collide.
 
 Conventions in this repo:
 
-- `cloister.capnp` is shared by every backend bead; mark it on any
-  bead that adds/edits a route.
+- `cluster.toml` is shared by every backend bead: routes and backends
+  are declared there, and `cloister cluster generate` writes
+  `gateway/gateway.json` from it (ADR-0090). Mark both on any bead
+  that adds or edits a route.
 - `src/manifest/types.ts` is shared by every schema-touching bead.
 - `src/manifest/runtime.ts` is shared by route-kind beads.
 - `wrangler.toml` and `config.capnp` always travel together (per
   CLAUDE.md "Source-of-truth files").
-- `src/generated/manifest.ts` is `.gitignore`'d — don't list it in
-  `files`; never commit it.
 
 ### Parallel direct-dispatch (Agent tool, bypassing rsry)
 
@@ -122,8 +122,8 @@ other's unstaged working-tree edits; the second agent has to re-apply.
 
 **Rule**: before launching two `Agent` tool calls in parallel, compare
 their bead `files` lists. If they intersect on any file in the
-"shared by every X bead" conventions above (`cloister.capnp`,
-`src/manifest/types.ts`, `src/manifest/runtime.ts`,
+"shared by every X bead" conventions above (`cluster.toml` and
+`gateway/gateway.json`, `src/manifest/types.ts`, `src/manifest/runtime.ts`,
 `wrangler.toml`/`config.capnp`, threat-model, AGENTS.md, CLAUDE.md,
 README.md), use one of these mitigations:
 
@@ -158,7 +158,7 @@ parallel-direct against the same checkout.**
 
 | Symptom | Likely cause | Fix |
 |---|---|---|
-| `task manifest` fails: `Import failed: /cloister/manifest/cloister.capnp` | Worktree dir not named `cloister/`; capnp import path can't resolve | Set `CLOISTER_SCHEMA_ROOT="$(realpath path/to/your/main/cloister/checkout/..)"` (the parent of a `cloister/`-named directory — same default `gen/build-manifest.mjs` derives), or symlink the worktree to a `cloister/`-named path |
+| `task wire:fixtures` fails: `Import failed: /cloister/wire/cloister.capnp` | Worktree dir not named `cloister/`, and the main checkout cannot be found from it; capnp import path can't resolve | Set `CLOISTER_SCHEMA_ROOT="$(realpath path/to/your/main/cloister/checkout/..)"` (the parent of a `cloister/`-named directory — the same root `gen/schema-root.mjs` derives), or symlink the worktree to a `cloister/`-named path |
 | `task lint` fails: `Cannot find type definition file for '@cloudflare/workers-types'` | Worktree's `node_modules/` not populated | `pnpm install` in the worktree |
 | Commit rejected: "commit message must start with [bead-id]" | `.rsry-bead-id` missing or message hand-typed without the prefix | `echo <bead-id> > .rsry-bead-id` then re-commit, or include `[<bead-id>]` in message |
 | `cargo test` fails on `axum` / `leyline-cli-lib` | ley-line ↔ ley-line-open Cargo.toml drift (open bead `ley-line-9e6b97`) | Don't `--no-verify`; wait for that bead to land |

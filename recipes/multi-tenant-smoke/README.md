@@ -8,10 +8,16 @@ dispatch" path per threat-model §13.7.1 / §13.7.6.
 ## Operator surface
 
 Edit `cluster.toml` — the operator-readable declaration of bundles,
-connections, storage, and routes. Per ADR-0031 the `cluster.toml` is the
-source-of-truth operator surface; `cloister.capnp` is the runtime
-artifact the workerd substrate consumes, regenerated via
-`task emit:cloister-capnp` on every edit.
+connections, storage, and routes. Two files are generated from it and
+ship in the scaffold: `gateway/gateway.json`, the gateway's declaration,
+and `cluster.compose.yaml`. After each edit, run
+`cloister cluster generate` to rewrite them. It checks the declaration
+with the reader the gateway uses, and leaves the files alone if a check
+fails. `cloister cluster up` refuses a `cluster.compose.yaml` that
+`cluster.toml` no longer renders. The gateway image does not read a
+scaffold's `gateway/gateway.json` yet: it runs cloister's own
+declaration, which it was built with
+([ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
 
 ## What's included
 
@@ -55,9 +61,7 @@ task init -- --recipe multi-tenant-smoke --out my-cluster
 cd my-cluster
 # Edit `cluster.toml` to swap the placeholder tenant images for real
 # tenant workerds. Then:
-task emit:cloister-capnp   # regenerates cloister.capnp from cluster.toml
-task manifest              # regenerates src/generated/manifest.ts
-task cluster:emit          # produces cluster.compose.yaml
+task cluster:emit          # writes gateway/gateway.json and cluster.compose.yaml from cluster.toml
 task cluster:up            # boots the multi-bundle compose stack
 ```
 
@@ -86,6 +90,7 @@ for the operator model + worked example. Lint Invariants 8 + 9
 - [ADR-0030](../../docs/adr/0030-multi-workerd-tenant-isolation.md) — multi-workerd tenant isolation
 - [ADR-0031](../../docs/adr/0031-cloister-capnp-as-build-artifact.md) — `cloister.capnp` as build artifact
 - [ADR-0034](../../docs/adr/0034-multi-tenant-access-spec.md) — true multi-tenant access spec
+- [ADR-0090](../../docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) — the gateway runs what its cluster directory declares
 - [`docs/reference/tenancy-model.md`](../../docs/reference/tenancy-model.md) — operator model for `perTenant` + Inv 7/8/9
 - [`docs/security/threat-model.md`](../../docs/security/threat-model.md) §13.7 + §13.8 — per-tenant security properties
 - [`docs/reference/backend-kinds.md`](../../docs/reference/backend-kinds.md) — wire formats per backend
