@@ -154,9 +154,9 @@
 //   - gen/emit-workerd-config.mjs (the runtime config emitter)
 //   - cli/lib/cluster/toml-to-cluster.mjs     (the cluster-manifest compiler — ADR-0025)
 //
-// (scripts/build-cluster.mjs is the legacy capnp-eval pipeline and still
-// produces an equivalent cluster.ts; the drift gate
-// `task cluster:toml:roundtrip` keeps them aligned.)
+// (src/generated/cluster.ts, which this rail reads, is the second's output:
+// gen/cluster-ts.mjs writes it, and `task cluster:ts:check-drift` holds it to
+// cluster.toml.)
 //
 // If a future runtime-binding-injection path is added (e.g. dynamic
 // `env.X = Y` assignment at request time, or a wasm-component-model
@@ -170,11 +170,9 @@
 //
 // Reads `src/generated/cluster.ts` (the typed derived artifact) via
 // dynamic import. cluster.toml is the authoritative operator source
-// (ADR-0025), cluster.ts is the canonical typed artifact every other
-// consumer already uses (the deployment emitters in scripts/emit-*.mjs,
-// the cluster:dev launcher). The drift gate `task cluster:toml:roundtrip`
-// ensures cluster.toml ↔ cluster.ts agreement; reading cluster.ts here
-// keeps the lint in lock-step with what the runtime sees.
+// (ADR-0025); cluster.ts is this repository's typed module of it, which its
+// rails, tests and cluster:dev launcher read (ADR-0087). The drift gate
+// `task cluster:ts:check-drift` ensures cluster.toml ↔ cluster.ts agreement.
 //
 // Per cloister-cf519b (skeptic N3 follow-up from cloister-ae06f3).
 //
@@ -223,7 +221,7 @@ function serviceKind(serviceEntry) {
 
 // Load the cluster object from `src/generated/cluster.ts` via dynamic
 // import. cluster.ts is the canonical derived artifact (ADR-0025); the
-// drift gate `task cluster:toml:roundtrip` ensures it matches the
+// drift gate `task cluster:ts:check-drift` ensures it matches the
 // authoritative cluster.toml.
 //
 // Requires the tsx loader (the Taskfile entry invokes
@@ -237,7 +235,7 @@ async function loadCluster() {
   const clusterTsPath = process.env.CLUSTER_TS ?? resolve(REPO, "src/generated/cluster.ts");
   if (!existsSync(clusterTsPath)) {
     throw new Error(
-      `cluster source not found at ${clusterTsPath} — run \`task cluster:toml\` ` +
+      `cluster source not found at ${clusterTsPath} — run \`task cluster:ts\` ` +
         `(or set CLUSTER_TS to point at a generated cluster.ts)`,
     );
   }

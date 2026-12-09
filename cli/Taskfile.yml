@@ -9,7 +9,7 @@ vars:
 
 tasks:
   cluster:emit:
-    desc: "Generate every committed cluster artifact from cluster.toml through the Cloister CLI."
+    desc: "Generate what a cluster directory runs from, from cluster.toml, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
     cmds:
       - node bin/cloister.mjs cluster generate --dir .
     sources:
@@ -17,20 +17,22 @@ tasks:
       - cluster.lock.toml
       - cli/lib/cluster/**/*.mjs
     generates:
-      - src/generated/cluster.ts
       - cloister.capnp
       - cluster.compose.yaml
 
   # ── cluster.toml source of truth (ADR-0025, cloister-ae06f3) ──────────────
   #
   # `cloister cluster generate` owns the forward transaction: it reads and
-  # validates cluster.toml once, then atomically updates every committed
-  # projection. Task targets are aliases, not an independent pipeline.
+  # validates cluster.toml once, then atomically updates every projection a
+  # cluster directory runs from. Task targets are aliases, not an independent
+  # pipeline (cli/test/cli-boundary.test.mjs). This repository's own
+  # src/generated/cluster.ts is not one of them: `task cluster:ts` writes it
+  # (ADR-0087).
   #
   # `cluster:toml:export` is a repository-only reverse export for migration
   # and diagnosis. It is not part of ordinary generation.
   cluster:toml:
-    desc: "Operator workflow alias — generate canonical cluster.toml and every projection through the Cloister CLI."
+    desc: "Operator workflow alias — generate canonical cluster.toml and every projection a cluster directory runs from, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
     cmds:
       - node bin/cloister.mjs cluster generate --dir .
     sources:
@@ -39,7 +41,6 @@ tasks:
       - cli/lib/cluster/**/*.mjs
       - src/generated/cluster.zod.ts
     generates:
-      - src/generated/cluster.ts
       - cloister.capnp
       - cluster.compose.yaml
 
@@ -53,7 +54,7 @@ tasks:
       - cli/lib/cluster/cluster-to-toml.mjs
 
   cluster:toml:roundtrip:
-    desc: "Compatibility name for the first-party no-write generation check. Verifies every committed projection matches cluster.toml."
+    desc: "Compatibility name for the first-party no-write generation check. Verifies every projection `cloister cluster generate` writes matches cluster.toml; `task cluster:ts:check-drift` holds src/generated/cluster.ts."
     cmds:
       - node bin/cloister.mjs cluster generate --check --dir .
 
@@ -160,7 +161,7 @@ tasks:
       - node bin/cloister.mjs run --repo "$PWD" --setup-only {{.CLI_ARGS}}
 
   cluster:emit:check-drift:
-    desc: "First-party no-write generation check for cluster.compose.yaml and every other committed cluster.toml projection."
+    desc: "First-party no-write generation check for cluster.compose.yaml and every other projection `cloister cluster generate` writes."
     cmds:
       - node bin/cloister.mjs cluster generate --check --dir .
 

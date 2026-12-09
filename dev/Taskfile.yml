@@ -10,11 +10,12 @@ vars:
 tasks:
   cluster:dev:
     desc: "Mac dev launcher — spawns cluster bundles as native processes with UDS in /tmp (cloister-be0607c). CLUSTER_DEV_DRY_RUN=1 to preview without spawning."
-    # cluster.ts comes from the authoritative cluster.toml leg (ADR-0025); the
-    # legacy capnp→ts cluster:manifest was retired (cloister-ab8f21).
-    deps: [cluster:toml]
+    # The launcher reads src/generated/cluster.ts, which `cluster:ts` renders
+    # from cluster.toml (ADR-0087); the legacy capnp→ts cluster:manifest was
+    # retired (cloister-ab8f21).
+    deps: [cluster:ts]
     cmds:
-      # NODE_TSX: dynamically imports cluster.ts + cluster-types.ts (see cluster:emit).
+      # NODE_TSX: dynamically imports cluster.ts + cluster-types.ts.
       - "{{.NODE_TSX}} dev/cluster-dev.mjs"
     sources:
       - src/generated/cluster.ts

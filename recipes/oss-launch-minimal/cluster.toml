@@ -18,14 +18,14 @@ image = "cloister:0.1.0"
 state = "cloister-do"
 
 [[bundles.external.env]]
-name = "MACHE_MCP"
 connection = "mache-bundle"
+name = "MACHE_MCP"
 
 [[bundles.ports]]
-name = "mcp"
-port = 8787
 appProtocol = "art.http"
 expose = "edge"
+name = "mcp"
+port = 8787
 
 [[bundles]]
 description = "Code intelligence — symbol search, definitions, callgraph"
@@ -44,20 +44,10 @@ kind = "compose"
 sharesNetworkOf = "cloister-router"
 
 [[bundles.ports]]
-name = "mcp"
-port = 7532
 appProtocol = "art.http"
 expose = "cluster"
-
-[[connections]]
-from = "cloister-router"
-name = "mache-bundle"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "compose"
-bundle = "mache"
-port = "mcp"
+name = "mcp"
+port = 7532
 
 [[routes]]
 kind = "health"
@@ -132,3 +122,13 @@ version = "0.1.0"
 maxCertLifetimeSeconds = 300
 minAlgorithm = "ed25519"
 requireInterlock = false
+
+[[connections]]
+appProtocol = "art.http"
+from = "cloister-router"
+name = "mache-bundle"
+
+[[connections.targets]]
+bundle = "mache"
+env = "compose"
+port = "mcp"

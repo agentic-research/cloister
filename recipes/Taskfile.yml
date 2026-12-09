@@ -23,32 +23,29 @@ tasks:
       - recipes/**/*
       - lint/recipes.mjs
 
-  compose:
+  generate:
     desc: |
-      Regenerate a recipe's cluster.compose.yaml from its own cluster.toml.
-      Usage: task recipes:compose -- <recipe-name>
+      Regenerate each recipe's generated files from its own cluster.toml:
+      canonical cluster.toml, cloister.capnp and cluster.compose.yaml, written
+      by the function `cloister cluster generate` uses (gen/recipes.mjs).
+      Usage: task recipes:generate [-- <recipe-name>...]   (every recipe by default)
 
-      Exists because recipes/multi-tenant-smoke shipped WITHOUT one and nothing
-      noticed: `lint:recipes` accepts README + (capnp OR toml), while the init
-      CLI requires capnp AND compose AND toml. Two definitions of "valid
-      recipe", the weaker one gating — so the recipe passed lint, its README
-      told users to run `task init -- --recipe multi-tenant-smoke`, and the CLI
-      answered `unknown recipe`. Reconciled by a property in
-      lint/test/gate-integrity.test.mjs; this task is how you satisfy it.
+      A recipe needs all three: the init CLI copies a recipe only when it
+      ships cloister.capnp AND cluster.compose.yaml AND cluster.toml.
+      recipes/multi-tenant-smoke once shipped without a compose file:
+      `lint:recipes` accepted it, its README told users to run
+      `task init -- --recipe multi-tenant-smoke`, and the CLI answered
+      `unknown recipe`. lint/test/gate-integrity.test.mjs holds every recipe
+      with a README to be instantiable; this task writes what it needs.
     dir: ..
     cmds:
-      - |
-        set -euo pipefail
-        R="{{.CLI_ARGS}}"
-        if [ -z "$R" ]; then echo "usage: task recipes:compose -- <recipe-name>" >&2; exit 2; fi
-        D="recipes/$R"
-        [ -f "$D/cluster.toml" ] || { echo "no $D/cluster.toml" >&2; exit 2; }
-        TMP="$(mktemp -d)"
-        trap 'rm -rf "$TMP"' EXIT
-        CLUSTER_TOML="$D/cluster.toml" CLUSTER_OUTPUT="$TMP/cluster.ts" \
-          {{.NODE_TSX}} cli/lib/cluster/toml-to-cluster.mjs
-        CLUSTER_TS="$TMP/cluster.ts" COMPOSE_OUTPUT="$D/cluster.compose.yaml" \
-          node cli/lib/cluster/emit-compose.mjs
+      - node gen/recipes.mjs {{.CLI_ARGS}}
+
+  check:
+    desc: "Drift gate: every recipe's cluster.toml, cloister.capnp and cluster.compose.yaml are what its cluster.toml renders, so a recipe ships what `cloister cluster generate` would write for it. Regenerate with `task recipes:generate`. No `sources:`: it reads each cluster.toml through the parser and the emitters, most of cli/lib."
+    dir: ..
+    cmds:
+      - node gen/recipes.mjs --check
 
   instantiable:
     desc: "Assert every recipe with a README can actually be instantiated by `task init` — the contract lint:recipes does not check."

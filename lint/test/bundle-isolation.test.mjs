@@ -1708,7 +1708,7 @@ test("Inv 6 — sharesHostWith naming an input with the same host passes", () =>
 test("cloister-cf519b — lint exits 2 with helpful error when cluster.ts is missing", () => {
   // Negative: confirm the missing-cluster.ts path produces a clear
   // toolchain error (exit 2), not a silent pass. Operators should see
-  // an actionable message pointing at `task cluster:toml`.
+  // an actionable message pointing at `task cluster:ts`.
   const scenario = makeScenario({
     clusterTs: "", // ignored — omitClusterTs takes precedence
     omitClusterTs: true,
@@ -1721,7 +1721,7 @@ test("cloister-cf519b — lint exits 2 with helpful error when cluster.ts is mis
     const r = runLint(scenario.workDir, scenario.clusterTsPath);
     assert.equal(r.status, 2, `missing cluster.ts should be a toolchain error (exit 2); got ${r.status}`);
     assert.match(r.stderr, /cluster source not found/);
-    assert.match(r.stderr, /task cluster:toml/);
+    assert.match(r.stderr, /`task cluster:ts`/);
   } finally {
     scenario.cleanup();
   }

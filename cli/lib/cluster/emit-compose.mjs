@@ -1,11 +1,12 @@
-#!/usr/bin/env node
 /**
  * Emit a docker-compose.yaml (containerd/podman/nerdctl-compatible)
- * from `src/generated/cluster.ts`. First deployment-shape emitter for
+ * from a parsed cluster. First deployment-shape emitter for
  * cloister-be0607a; tenancy-aware per ADR-0030 §A1 + §A5 (cloister-0ecb6c).
  *
- * Pipeline:
- *   src/generated/cluster.ts → this script → cluster.compose.yaml
+ * `cloister cluster generate` (generate.mjs) is what writes the file: it
+ * parses cluster.toml, reads the pins of the cluster.lock.toml beside it, and
+ * writes cluster.compose.yaml with the directory's other projections. It
+ * renders them all before it writes one, so a failure writes none.
  *
  * Where inputs run (ADR-0030 §A5, ADR-0089 §5):
  *   - An input runs in the bundle its `tenancy.host` names, or else in
@@ -24,18 +25,9 @@
  *   nerdctl compose up    (containerd directly)
  *   podman compose up     (daemonless)
  *   docker compose up     (Docker Desktop / colima / docker)
- *
- * Usage:
- *   node cli/lib/cluster/emit-compose.mjs
- *   → writes cluster.compose.yaml in the repo root.
  */
 
-import { mkdirSync, writeFileSync, existsSync, readFileSync } from "node:fs";
-import { writeGeneratedFile } from "../atomic-write.mjs";
 import { parse as parseToml } from "smol-toml";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { tsImport } from "tsx/esm/api";
 import { linkedImages, ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
@@ -47,11 +39,6 @@ import { composeWorkspaceMount, workspaceAccess } from "./workspace.mjs";
 import { STATE_PATH } from "./state.mjs";
 import { composeStateMount } from "./compose-state.mjs";
 import { CPU_PERIOD_US, bundleLimits, cpuQuotaUs } from "./limits.mjs";
-import { startedAsScript } from "../started-as-script.mjs";
-
-const __filename = fileURLToPath(import.meta.url);
-const __dirname = dirname(__filename);
-const REPO = resolve(__dirname, "../../..");
 
 /**
  * Every connection with a target in the compose env is one this emitter
@@ -536,82 +523,8 @@ function unpinnedHeader(unpinned) {
   ];
 }
 
-// ── CLI ──────────────────────────────────────────────────────────────────
+// ── The lock ─────────────────────────────────────────────────────────────
 
 export function parseOciPins(lockText) {
   return ociPins(parseToml(lockText));
-}
-
-export async function main(_argv = process.argv.slice(2), deps = {}) {
-  const env = deps.env ?? process.env;
-  const log = deps.log ?? console.log;
-  const errLog = deps.errLog ?? console.error;
-  const INPUT_PATH = env.CLUSTER_TS ?? resolve(REPO, "src/generated/cluster.ts");
-  const OUTPUT = env.COMPOSE_OUTPUT ?? resolve(REPO, "cluster.compose.yaml");
-
-  if (!existsSync(INPUT_PATH)) {
-    errLog("emit-compose: failed to load cluster manifest");
-    errLog(`  tried: ${INPUT_PATH}`);
-    errLog("  run `cloister cluster generate` first");
-    return 1;
-  }
-
-  let mod;
-  try {
-    mod = await tsImport(pathToFileURL(INPUT_PATH).href, { parentURL: import.meta.url });
-  } catch (error) {
-    errLog("emit-compose: failed to import cluster manifest");
-    errLog(error?.message ?? error);
-    return 1;
-  }
-  const cluster = mod.cluster;
-
-  // Validate via the hand-authored validator. Imported lazily so the
-  // pure-function path above stays import-free.
-  const { validateCluster } = await tsImport(
-    pathToFileURL(resolve(REPO, "src/manifest/cluster-types.ts")).href,
-    { parentURL: import.meta.url },
-  );
-  validateCluster(cluster);
-
-  // ADR-0038: load each input's self-declared oci image from the lockfile
-  // (resolve-inputs records packages[].oci there). Absent lockfile / no oci
-  // → empty map → emitCompose falls back to the operator's ext.image as
-  // before (fully back-compat).
-  let pins = { ociByInput: new Map(), ociByBundle: new Map(), images: new Map() };
-  const LOCKFILE = env.CLOISTER_LOCKFILE ?? resolve(REPO, "cluster.lock.toml");
-  if (existsSync(LOCKFILE)) {
-    try {
-      pins = parseOciPins(readFileSync(LOCKFILE, "utf8"));
-    } catch (e) {
-      errLog(`emit-compose: could not read oci packages from ${LOCKFILE}: ${e.message}`);
-    }
-  }
-
-  let body;
-  try {
-    // Every pin, as one object (see generate.mjs).
-    body = emitCompose(cluster, pins.ociByInput, { ...pins, doBindPath: env.CLOISTER_DO_BIND || "", exists: existsSync });
-  } catch (e) {
-    errLog(e.message);
-    return 1;
-  }
-
-  mkdirSync(dirname(OUTPUT), { recursive: true });
-  writeGeneratedFile(OUTPUT, body);
-  const rel = OUTPUT.replace(REPO + "/", "");
-  log(`emit-compose: wrote ${rel}`);
-  const externalCount = cluster.bundles.filter((b) => "external" in b.kind).length;
-  const inputCount = (cluster.inputs ?? []).length;
-  const inBundle = inputHosts(cluster.inputs ?? [], cluster.bundles ?? []).hosts.size;
-  log(
-    `emit-compose:   ${externalCount} external bundle(s)` +
-      (inputCount > 0 ? `, ${inBundle} of ${inputCount} input(s) run in a bundle (ADR-0089 §5)` : ""),
-  );
-  return 0;
-}
-
-const invokedDirectly = startedAsScript(import.meta.url);
-if (invokedDirectly) {
-  process.exitCode = await main();
 }

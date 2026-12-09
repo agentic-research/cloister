@@ -18,18 +18,18 @@ image = "cloister:0.1.0"
 state = "cloister-do"
 
 [[bundles.external.env]]
-name = "T_ALICE"
 connection = "t-alice"
+name = "T_ALICE"
 
 [[bundles.external.env]]
-name = "T_BOB"
 connection = "t-bob"
+name = "T_BOB"
 
 [[bundles.ports]]
-name = "mcp"
-port = 8787
 appProtocol = "art.http"
 expose = "edge"
+name = "mcp"
+port = 8787
 
 [[bundles]]
 description = "Tenant alice — echoes inbound request URLs as proof of routing"
@@ -42,10 +42,10 @@ image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/alice/alice.sock"
 
 [[bundles.ports]]
-name = "http"
-socket = "/run/cloister-uds/alice/alice.sock"
 appProtocol = "art.http"
 expose = "cluster"
+name = "http"
+socket = "/run/cloister-uds/alice/alice.sock"
 
 [[bundles]]
 description = "Tenant bob — echoes inbound request URLs as proof of routing"
@@ -58,32 +58,10 @@ image = "cloister:0.1.0"
 ipcSocket = "/run/cloister-uds/bob/bob.sock"
 
 [[bundles.ports]]
-name = "http"
-socket = "/run/cloister-uds/bob/bob.sock"
 appProtocol = "art.http"
 expose = "cluster"
-
-[[connections]]
-from = "cloister-router"
-name = "t-alice"
-appProtocol = "art.http"
-minStrength = "capability"
-
-[[connections.targets]]
-env = "compose"
-bundle = "alice-tenant"
-port = "http"
-
-[[connections]]
-from = "cloister-router"
-name = "t-bob"
-appProtocol = "art.http"
-minStrength = "capability"
-
-[[connections.targets]]
-env = "compose"
-bundle = "bob-tenant"
-port = "http"
+name = "http"
+socket = "/run/cloister-uds/bob/bob.sock"
 
 [[routes]]
 kind = "health"
@@ -116,3 +94,25 @@ version = "0.1.0"
 maxCertLifetimeSeconds = 300
 minAlgorithm = "ed25519"
 requireInterlock = false
+
+[[connections]]
+appProtocol = "art.http"
+from = "cloister-router"
+minStrength = "capability"
+name = "t-alice"
+
+[[connections.targets]]
+bundle = "alice-tenant"
+env = "compose"
+port = "http"
+
+[[connections]]
+appProtocol = "art.http"
+from = "cloister-router"
+minStrength = "capability"
+name = "t-bob"
+
+[[connections.targets]]
+bundle = "bob-tenant"
+env = "compose"
+port = "http"

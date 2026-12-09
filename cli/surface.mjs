@@ -267,12 +267,12 @@ export const COMMANDS = [
   {
     name: "cluster generate",
     usage: "cloister cluster generate [--dir <path>] [--check]",
-    summary: "Generate every committed projection from cluster.toml",
+    summary: "Generate what a cluster directory runs from, from its cluster.toml",
     detail:
       "Reads cluster.toml once, validates it, then produces canonical " +
-      "cluster.toml, src/generated/cluster.ts, cloister.capnp and " +
-      "cluster.compose.yaml. If validation or rendering fails, the existing " +
-      "generated files are left alone.",
+      "cluster.toml, cloister.capnp and cluster.compose.yaml, reading the " +
+      "pins of the cluster.lock.toml beside it. If validation or rendering " +
+      "fails, the existing generated files are left alone.",
     flags: [
       { flag: "--dir", value: "<path>", default: ".", summary: "cluster directory" },
       { flag: "--check", summary: "report drift without writing any file" },

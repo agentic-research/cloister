@@ -47,10 +47,20 @@ tasks:
 
   # NOTE: the legacy capnp→ts generator (`cluster:manifest` / build-cluster.mjs)
   # was retired in cloister-ab8f21. src/generated/cluster.ts is generated
-  # solely from the operator-authoritative cluster.toml via `cluster:toml`
-  # (ADR-0025). The old leg read the hand-authored root cluster.capnp, which
-  # carries no `inputs` — so it would have regenerated cluster.ts WITHOUT the
-  # declared inputs, silently regressing them.
+  # solely from the operator-authoritative cluster.toml (ADR-0025), by
+  # `cluster:ts` below. The old leg read the
+  # hand-authored root cluster.capnp, which carries no `inputs` — so it would
+  # have regenerated cluster.ts WITHOUT the declared inputs, silently
+  # regressing them.
+  cluster:ts:
+    desc: "Write src/generated/cluster.ts, this repository's cluster.toml as a typed module (gen/cluster-ts.mjs). Its readers are this repository's rails, tests and dev launcher; `cloister cluster generate` writes only what a cluster directory runs from (ADR-0087), so after editing cluster.toml run `task cluster:toml cluster:ts`. No `sources:`: it reads cluster.toml through the parser, whose inputs are most of cli/lib, and it takes under a second."
+    cmds:
+      - node gen/cluster-ts.mjs
+
+  cluster:ts:check-drift:
+    desc: "Drift gate for src/generated/cluster.ts: it is what cluster.toml renders. Regenerate with `task cluster:ts`."
+    cmds:
+      - node gen/cluster-ts.mjs --check
 
   # schema-bridge tasks
   #

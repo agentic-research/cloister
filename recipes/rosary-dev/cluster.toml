@@ -18,22 +18,22 @@ image = "cloister:0.1.0"
 state = "cloister-do"
 
 [[bundles.external.env]]
-name = "MACHE_MCP"
 connection = "mache-bundle"
+name = "MACHE_MCP"
 
 [[bundles.external.env]]
-name = "ROSARY_BUNDLE"
 connection = "rosary-bundle"
+name = "ROSARY_BUNDLE"
 
 [[bundles.external.env]]
-name = "NOTME"
 connection = "notme"
+name = "NOTME"
 
 [[bundles.ports]]
-name = "mcp"
-port = 8787
 appProtocol = "art.http"
 expose = "edge"
+name = "mcp"
+port = 8787
 
 [[bundles]]
 description = "Identity authority — Signet master CA, lease cert mint"
@@ -47,10 +47,10 @@ httpPort = 8788
 image = "notme:0.1.0"
 
 [[bundles.ports]]
-name = "http"
-port = 8788
 appProtocol = "art.http"
 expose = "cluster"
+name = "http"
+port = 8788
 
 [[bundles]]
 description = "Code intelligence — symbol search, definitions, callgraph"
@@ -69,10 +69,10 @@ kind = "compose"
 sharesNetworkOf = "cloister-router"
 
 [[bundles.ports]]
-name = "mcp"
-port = 7532
 appProtocol = "art.http"
 expose = "cluster"
+name = "mcp"
+port = 7532
 
 [[bundles]]
 description = "Bead orchestrator — `rsry_bead_*` MCP tools, agent dispatch"
@@ -86,41 +86,10 @@ image = "rosary:0.2.0"
 ipcSocket = "/run/cloister-uds/rosary.sock"
 
 [[bundles.ports]]
-name = "mcp"
-socket = "/run/cloister-uds/rosary.sock"
 appProtocol = "art.http"
 expose = "cluster"
-
-[[connections]]
-from = "cloister-router"
-name = "mache-bundle"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "compose"
-bundle = "mache"
-port = "mcp"
-
-[[connections]]
-from = "cloister-router"
-name = "rosary-bundle"
-appProtocol = "art.http"
-minStrength = "capability"
-
-[[connections.targets]]
-env = "compose"
-bundle = "rosary"
-port = "mcp"
-
-[[connections]]
-from = "cloister-router"
-name = "notme"
-appProtocol = "art.http"
-
-[[connections.targets]]
-env = "compose"
-bundle = "notme-identity"
-port = "http"
+name = "mcp"
+socket = "/run/cloister-uds/rosary.sock"
 
 [inputs.llo]
 ref = "io.github.org/agentic-research/ley-line-open@main"
@@ -275,3 +244,34 @@ version = "0.1.0"
 maxCertLifetimeSeconds = 300
 minAlgorithm = "ed25519"
 requireInterlock = true
+
+[[connections]]
+appProtocol = "art.http"
+from = "cloister-router"
+name = "mache-bundle"
+
+[[connections.targets]]
+bundle = "mache"
+env = "compose"
+port = "mcp"
+
+[[connections]]
+appProtocol = "art.http"
+from = "cloister-router"
+minStrength = "capability"
+name = "rosary-bundle"
+
+[[connections.targets]]
+bundle = "rosary"
+env = "compose"
+port = "mcp"
+
+[[connections]]
+appProtocol = "art.http"
+from = "cloister-router"
+name = "notme"
+
+[[connections.targets]]
+bundle = "notme-identity"
+env = "compose"
+port = "http"
