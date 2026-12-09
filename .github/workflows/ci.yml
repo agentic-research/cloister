@@ -606,12 +606,12 @@ jobs:
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
-        # The smoke starts `wrangler dev`, whose bundler resolves
-        # src/wire/signet-verify.ts:48 -> rs/target/wasm32-unknown-unknown/
-        # release/leyline_sign.wasm. Without the artifact the Worker never
-        # builds, cloister never binds its port, and the run dies at "backends
-        # did not become ready" with the real cause 30 lines down in clst.log.
-        # Same pin + rationale as the lint job above.
+        # The smoke starts `wrangler dev`, which bundles the Worker and the
+        # wasm modules it imports. `task smoke` depends on `worker:wasm`, which
+        # fetches LLO's leyline_sign.wasm and builds cloister_cas.wasm for this
+        # target. Without them the Worker never builds, cloister never binds
+        # its port, and the run dies at "backends did not become ready" with
+        # the real cause 30 lines down in clst.log. Same pin as the lint job.
         uses: dtolnay/rust-toolchain@29eef336d9b2848a0b548edc03f92a220660cdb8 # stable
         with:
           toolchain: 1.95.0
@@ -625,13 +625,6 @@ jobs:
 
       - name: Install Node dependencies
         run: task deps:node
-
-      - name: Fetch the leyline-sign wasm artifact
-        # Fetched explicitly rather than relied on as a transitive dep: wrangler
-        # invokes esbuild directly, not Task, so nothing in the smoke path would
-        # trigger it on its own. LLO's digest-pinned release asset, not a local
-        # wasm32 build (cloister-dbe9c3).
-        run: task llo:wasm
 
       - name: Fetch upstream binaries, each checked against a pinned digest
         # Both repos publish linux-amd64 release assets, so the smoke runs

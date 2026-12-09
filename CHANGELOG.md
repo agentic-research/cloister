@@ -22,6 +22,14 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 - `lint/test/ci-gate.test.mjs` refuses an actions/cache step that holds a
   cargo target directory or the cargo registry. It also holds every
   rust-cache step to one full commit.
+- A task that bundles the Worker provides the wasm modules it imports.
+  `worker:wasm` fetches LLO's leyline_sign.wasm and builds cloister_cas.wasm.
+  `build`, `build:local`, `smoke`, `apk`, `test:watch` and the benches depend
+  on it. The smoke-e2e job used to find cloister_cas.wasm only in the cargo
+  cache it shared with lint and verify, and it failed once each job kept its
+  own cache. `lint/test/worker-wasm.test.mjs` holds each task that bundles
+  the Worker to the modules, and holds each such task that lists its sources
+  to list them.
 
 ### 2026-12 — Every command is parsed from its declaration, `runtime`'s too
 
