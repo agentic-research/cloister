@@ -20,19 +20,9 @@ import { render as renderReference } from "../../gen/cli-docs.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-test("every declared command is actually dispatched by the CLI", () => {
-  // The direction that matters most: a command documented but not routed is a
-  // promise the tool does not keep.
-  // lint-allow-rawparse: matches the literal dispatch conditions, which is what
-  // "does this string reach a handler" actually means.
-  const src = readFileSync(resolve(ROOT, "cli/index.mjs"), "utf8");
-  const undispatched = COMMANDS.filter((c) => {
-    const [head, ...rest] = c.name.split(" ");
-    if (!src.includes(`command === "${head}"`)) return true;
-    return rest.some((seg) => !src.includes(`"${seg}"`));
-  }).map((c) => c.name);
-  assert.deepEqual(undispatched, [], `declared but not dispatched: ${undispatched}`);
-});
+// That every declared command is dispatched is held by cli/test/flags.test.mjs,
+// which runs each one through the real entry point: a command documented but
+// not routed is a promise the tool does not keep.
 
 test("`run` is declared, and names --repo as required", () => {
   // Non-vacuity plus the specific regression: this is the verb whose absence

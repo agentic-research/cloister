@@ -66,10 +66,16 @@ RUN npm install -g "$(node -p 'require("./package.json").packageManager')"
 # dependencies before the dependency-using CLI modules are imported.
 RUN task install
 
+# The checkout's cluster.toml declares the pr-board skill, which a clean image
+# does not hold: `skills list` reports it ABSENT and exits 1, as a run refuses
+# to start until the skill is there (ADR-0061). cli/test/install.test.mjs
+# expects the same of a fresh install.
 RUN node --input-type=module -e \
     'await Promise.all(["chalk", "smol-toml", "tsx"].map((name) => import(name)))' \
   && cloister --help \
-  && cloister skills list --dir /workspace --color never \
+  && { status=0; skills=$(cloister skills list --dir /workspace --color never) || status=$?; \
+       printf '%s\n' "$skills"; test "$status" -eq 1; } \
+  && printf '%s\n' "$skills" | grep -q "declared and ABSENT" \
   && cloister cluster generate --check --dir /workspace \
   && cloister run --harness claude-code --repo /workspace --dry-run --color never
 

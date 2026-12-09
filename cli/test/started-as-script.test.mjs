@@ -27,8 +27,12 @@ test("no module in cli/ decides for itself whether it was started as a script", 
   const offenders = files.filter((f) => /process\.argv\[1\]/.test(readFileSync(resolve(ROOT, f), "utf8")));
   assert.deepEqual(offenders, [], `compare process.argv[1] through startedAsScript(import.meta.url) instead (${HELPER})`);
 
+  // The scan reads the call as the modules write it: a module that is also a
+  // script calls the helper. How many there are shrinks as their commands
+  // move behind the CLI's one entry (`runtime plan` did), so it asks for one,
+  // not a count.
   const callers = files.filter((f) => readFileSync(resolve(ROOT, f), "utf8").includes("startedAsScript(import.meta.url)"));
-  assert.ok(callers.length >= 10, "the modules that are also scripts use the helper");
+  assert.ok(callers.length > 0, "the modules that are also scripts use the helper");
 });
 
 test("startedAsScript is true for the module node was started with, and false otherwise", () => {

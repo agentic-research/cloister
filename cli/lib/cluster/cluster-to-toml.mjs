@@ -255,10 +255,15 @@ function canonicalizeGateway(g) {
   // ADR-0061. An empty `digest` is MEANINGFUL — declared but unpinned — so
   // unlike the other canonicalizers this keeps the key rather than dropping it,
   // otherwise the round-trip would turn "admitted, unverified" into "absent".
+  // A row that names no skill is refused, as the parser refuses it, rather than
+  // left out of the file, which would erase a declaration.
   const skills = Array.isArray(g.skills)
-    ? g.skills
-        .filter((k) => k && typeof k.name === "string" && k.name !== "")
-        .map((k) => sortKeys({ name: k.name, digest: typeof k.digest === "string" ? k.digest : "" }))
+    ? g.skills.map((k) => {
+        if (!k || typeof k.name !== "string" || k.name === "") {
+          throw new Error(`clusterToToml: a [[gateway.skills]] row names no skill: ${JSON.stringify(k)}`);
+        }
+        return sortKeys({ name: k.name, digest: typeof k.digest === "string" ? k.digest : "" });
+      })
     : [];
 
   const metaBody = {};

@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
 import {
   runCompatibilityJson as invokeCompatibilityJson,
+  runHostRuntime,
 } from "../lib/runtime/compatibility-client.mjs";
 import {
   lloCapabilities,
@@ -15,22 +16,23 @@ import {
   lloCollect,
   lloCancel,
   lloCleanup,
+  lloProvision,
+  runLloEnvelope,
 } from "../lib/runtime/llo-client.mjs";
+import { verifyExecutionReceipt } from "../lib/runtime/llo-execution-adapter.mjs";
 import { assertNoCasRootOverride } from "../lib/runtime/cas-root.mjs";
 import {
   RuntimeNotInstalledError,
   RuntimeProviderError,
   readProviderRecord,
 } from "../lib/runtime/provider-record.mjs";
-import { renderCommandHelp } from "../surface.mjs";
+import { helpFor } from "../help.mjs";
+import { FlagsError, parseFlags } from "../lib/flags.mjs";
+import { commandFor } from "../surface.mjs";
+import { emitPlan, planOptions } from "./runtime-plan.mjs";
+import { importImage, importOptions } from "./runtime-import.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-
-function parseJsonOnly(argv, usage) {
-  if (argv.length === 0) return false;
-  if (argv.length === 1 && argv[0] === "--json") return true;
-  throw new Error(`${usage} accepts only --json`);
-}
 
 // `krunvmCompatibility` is the persisted provider-record identifier and stays
 // as-is so existing records validate; what it runs is LLO's libkrun worker,
@@ -157,198 +159,331 @@ function reportRuntimeError(error, errLog) {
   return error instanceof RuntimeProviderError ? 2 : 1;
 }
 
+/**
+ * The options a `runtime plan` command line gives: its flags, parsed from the
+ * command's declaration (cli/surface.mjs), then checked (planOptions).
+ *
+ * @param {string[]} argv what follows `cloister runtime plan`
+ */
+export function parsePlanArgs(argv) {
+  return planOptions(parseFlags("runtime plan", argv));
+}
+
+/**
+ * The options a `runtime import` command line gives: its flags, parsed from
+ * the command's declaration, then checked (importOptions).
+ *
+ * @param {string[]} argv what follows `cloister runtime import`
+ */
+export function parseImportArgs(argv) {
+  return importOptions(parseFlags("runtime import", argv));
+}
+
+/** The storage backends LLO provisions (`runtime storage init --backend`). */
+const BACKENDS = ["native", "microVm"];
+
+/**
+ * `cloister runtime <command>`. Every runtime command is parsed from its
+ * declaration in cli/surface.mjs (ADR-0077 Part 3), before any provider is
+ * asked anything, so a command line is refused the same way whichever
+ * provider would run it.
+ */
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   const env = deps.env ?? process.env;
-  const runCompatibilityJson = deps.runCompatibilityJson ?? invokeCompatibilityJson;
-  const lloSocket = env.CLOISTER_LLO_CONTROL_SOCKET;
-  const runLloCapabilities = deps.lloCapabilities ?? lloCapabilities;
-  const runLloStatus = deps.lloStatus ?? lloStatus;
-  const runLloInspect = deps.lloInspect ?? lloInspect;
-  const runLloCollect = deps.lloCollect ?? lloCollect;
-  const runLloCancel = deps.lloCancel ?? lloCancel;
-  const runLloCleanup = deps.lloCleanup ?? lloCleanup;
-  const [sub, ...rest] = argv;
-
-  if (sub === "--help" || sub === "-h") {
-    log(renderCommandHelp("runtime install"));
+  // Help is the declaration's (cli/help.mjs), however main is reached.
+  const help = helpFor(["runtime", ...argv]);
+  if (help !== undefined) {
+    log(help);
     return 0;
   }
-  if (sub === "doctor") {
-    if (rest.includes("--help") || rest.includes("-h")) {
-      log(renderCommandHelp("runtime doctor"));
-      return 0;
-    }
-    let json;
-    try {
-      json = parseJsonOnly(rest, "cloister runtime doctor");
-      const report = lloSocket
-        ? lloDoctorReport(await runLloCapabilities(lloSocket, deps))
-        : doctorReport(runCompatibilityJson(["doctor"], {
-          env,
-          spawnSync: deps.spawnSync,
-        }));
-      if (json) log(JSON.stringify(report, null, 2));
-      else renderDoctor(report, log);
-      return 0;
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      return reportRuntimeError(error, errLog);
-    }
-  }
-  if (sub === "storage" && rest[0] === "status") {
-    if (rest.includes("--help") || rest.includes("-h")) {
-      log(renderCommandHelp("runtime storage status"));
-      return 0;
-    }
-    try {
-      const json = parseJsonOnly(rest.slice(1), "cloister runtime storage status");
-      let data;
-      if (lloSocket) {
-        const value = await runLloStatus(lloSocket, deps);
-        data = {
-          state: value.provisioned ? "prepared" : "notPrepared",
-          provider: "llo",
-          maturity: "native",
-          backend: value.backend || "unavailable",
-          storageVolume: "managed by LLO",
-          trackedRuns: null,
-          runningRuns: null,
-        };
-      } else {
-        // The compatibility provider's storage is the microVM store that
-        // `cloister runtime install` provisioned and RECORDED: the CAS root
-        // is read from the provider record (the one place it is decided,
-        // cloister-727354), never re-derived from the install layout. The
-        // volume itself is observed by the host runtime's read-only
-        // `cas-status` (no create, no attach). Run lifecycle moved to LLO in
-        // cloister-17e502 (cloister-a4e446).
-        const layout = resolveInstallLayout({ env, checkoutRoot: resolve(deps.root ?? ROOT) });
-        const exists = deps.existsSync ?? nodeExistsSync;
-        let microvm = null;
-        try {
-          microvm = (deps.readProviderRecord ?? readProviderRecord)(layout).microvm ?? null;
-        } catch (error) {
-          if (!(error instanceof RuntimeNotInstalledError)) throw error;
-        }
-        if (microvm) assertNoCasRootOverride(env, microvm.casRoot);
-        const base = {
-          provider: "compatibility",
-          maturity: "experimental",
-          backend: "microVm",
-          trackedRuns: null,
-          runningRuns: null,
-        };
-        if (!microvm) {
-          data = { ...base, state: "notPrepared", storageVolume: "not installed", volume: null };
-        } else if (!microvm.casStateDir) {
-          // A record from before the CAS volume: a plain directory, whose
-          // case-sensitivity was never established.
-          data = {
-            ...base,
-            state: exists(microvm.casRoot) && exists(microvm.runRoot) ? "prepared" : "notPrepared",
-            storageVolume: microvm.casRoot,
-            volume: null,
-          };
-        } else {
-          const runJson = deps.runCompatibilityJson ?? invokeCompatibilityJson;
-          const observed = runJson(["cas-status", "--state-dir", microvm.casStateDir], { env }).data;
-          const caseSensitive = observed.filesystem?.caseSensitive ?? null;
-          data = {
-            ...base,
-            state: observed.attached && caseSensitive === true && exists(microvm.runRoot) ? "prepared" : "notPrepared",
-            storageVolume: microvm.casRoot,
-            volume: {
-              image: observed.image,
-              mountpoint: observed.mountpoint,
-              attached: observed.attached,
-              imageExists: observed.imageExists,
-              caseSensitive,
-              normalizationSensitive: observed.filesystem?.normalizationSensitive ?? null,
-            },
-          };
-        }
-      }
-      if (json) log(JSON.stringify(data, null, 2));
-      else renderStorageStatus(data, log);
-      return 0;
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      return reportRuntimeError(error, errLog);
-    }
-  }
-  if (["inspect", "collect", "cancel", "cleanup"].includes(sub)) {
-    if (!lloSocket) {
-      errLog(`cloister runtime ${sub}: set CLOISTER_LLO_CONTROL_SOCKET to use the LLO provider`);
+  const declared = commandFor(["runtime", ...argv]);
+  if (!declared) {
+    // `cloister runtime` and `cloister runtime storage` name no command: say
+    // which there are.
+    const group = argv[0] === "storage" ? ["runtime", "storage"] : ["runtime"];
+    const word = argv[group.length - 1];
+    if (word === undefined) {
+      errLog(helpFor([...group, "--help"]));
       return 2;
     }
-    const runId = rest[0];
-    if (!runId || rest.includes("--help") || rest.includes("-h")) {
-      errLog(`cloister runtime ${sub}: expected <run-id>`);
-      return 2;
-    }
-    const cursor = sub === "inspect" ? Number(rest[1] ?? 0) : 0;
-    if (sub === "inspect" && (!Number.isInteger(cursor) || cursor < 0)) {
-      errLog("cloister runtime inspect: expected a non-negative integer after-sequence");
-      return 2;
-    }
-    const keyFlag = rest.indexOf("--idempotency-key");
-    const idempotencyKey = keyFlag >= 0 ? rest[keyFlag + 1] : undefined;
-    if (keyFlag >= 0 && (!idempotencyKey || keyFlag + 1 >= rest.length)) {
-      errLog(`cloister runtime ${sub}: --idempotency-key requires a value`);
-      return 2;
-    }
-    if ((sub === "cancel" || sub === "cleanup") && !idempotencyKey) {
-      errLog(`cloister runtime ${sub}: --idempotency-key is required`);
-      return 2;
-    }
-    try {
-      const value = sub === "inspect"
-        ? await runLloInspect(lloSocket, runId, cursor, deps)
-        : sub === "collect"
-          ? await runLloCollect(lloSocket, runId, deps)
-            : sub === "cancel"
-            ? await runLloCancel(lloSocket, runId, idempotencyKey ?? "", deps)
-            : await runLloCleanup(lloSocket, runId, idempotencyKey ?? "", deps);
-      log(JSON.stringify(value));
-      return 0;
-    } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      return reportRuntimeError(error, errLog);
-    }
-  }
-  if (sub === "install" && (rest.includes("--help") || rest.includes("-h"))) {
-    log(renderCommandHelp("runtime install"));
-    return 0;
-  }
-  if (sub !== "install" || rest.length > 0) {
-    errLog(`cloister runtime: expected \`install\`, \`doctor\`, or \`storage status\`, got ${JSON.stringify(argv.join(" "))}`);
+    errLog(`cloister runtime: unknown ${group.join(" ")} command ${JSON.stringify(word)}`);
     return 2;
   }
-
-  const root = resolve(deps.root ?? ROOT);
-  const layout = resolveInstallLayout({ env, checkoutRoot: root });
+  const words = declared.name.split(" ");
+  let flags;
   try {
-    const install = deps.installCompatibilityProvider
-      ?? (await import("../lib/runtime/install-compatibility.mjs")).installCompatibilityProvider;
-    const record = await install({
-      root, layout, spawn: deps.spawn, platform: deps.platform, env,
-      log: (m) => log(`cloister runtime install: ${m}`),
+    flags = parseFlags(declared.name, argv.slice(words.length - 1));
+  } catch (error) {
+    if (!(error instanceof FlagsError)) throw error;
+    errLog(`cloister runtime: ${error.message}`);
+    return 2;
+  }
+  const io = { ...deps, log, errLog, env };
+  switch (declared.name) {
+    case "runtime plan": return plan(flags, io);
+    case "runtime install": return install(io);
+    case "runtime import": return importCommand(flags, io);
+    case "runtime run": return run(flags, io);
+    case "runtime inspect":
+    case "runtime collect":
+    case "runtime cancel":
+    case "runtime cleanup":
+      return lifecycle(words[1], flags, io);
+    case "runtime doctor": return doctor(flags, io);
+    case "runtime storage init": return storageInit(flags, io);
+    case "runtime storage status": return storageStatus(flags, io);
+    default:
+      throw new Error(`internal: \`cloister ${declared.name}\` is declared and nothing runs it`);
+  }
+}
+
+async function plan(flags, io) {
+  let opts;
+  try {
+    opts = planOptions(flags);
+  } catch (error) {
+    io.errLog(`cloister runtime plan: ${error.message}`);
+    return 2;
+  }
+  // The kubernetes driver's reader, which the composition root
+  // (cli/index.mjs) gives: the two placements a bridged edge joins meet
+  // there (ADR-0081).
+  return emitPlan(opts, { log: io.log, error: io.errLog, env: io.env, nodePortReader: io.nodePortReader });
+}
+
+async function importCommand(flags, io) {
+  let opts;
+  try {
+    opts = importOptions(flags);
+  } catch (error) {
+    io.errLog(`cloister runtime import: ${error.message}`);
+    return 2;
+  }
+  return importImage(opts, io);
+}
+
+async function run(flags, io) {
+  const socketPath = io.env.CLOISTER_LLO_CONTROL_SOCKET;
+  if (!socketPath) {
+    // The compatibility runtime runs a host launch plan, and stops it when
+    // its stdin closes if asked to (as `cluster up` runs each one).
+    const stop = flags.stopOnStdinEof ? ["--stop-on-stdin-eof"] : [];
+    return (io.runHostRuntime ?? runHostRuntime)(["run", ...stop, flags.plan], { errLog: io.errLog, env: io.env });
+  }
+  if (flags.stopOnStdinEof) {
+    io.errLog(
+      "cloister runtime: --stop-on-stdin-eof is the compatibility runtime's; " +
+        "LLO runs an envelope until it ends, or until `cloister runtime cancel` stops it",
+    );
+    return 2;
+  }
+  try {
+    const started = await (io.runLloEnvelope ?? runLloEnvelope)(socketPath, flags.plan, io);
+    const inspect = io.lloInspect ?? lloInspect;
+    const collect = io.lloCollect ?? lloCollect;
+    const sleep = io.sleep ?? ((ms) => new Promise((done) => setTimeout(done, ms)));
+    const runtimeWaitMs = io.runtimeWaitMs ?? 30_000;
+    const deadline = Date.now() + runtimeWaitMs;
+    let state = started.state;
+    while (!["succeeded", "failed", "cancelled"].includes(state)) {
+      if (Date.now() >= deadline) {
+        throw new Error(`LLO execution did not reach a terminal state before the ${runtimeWaitMs}ms wait limit`);
+      }
+      await sleep(io.runtimePollMs ?? 100);
+      const inspection = await inspect(socketPath, started.runId, 0, io);
+      state = inspection.state;
+    }
+    const collected = await collect(socketPath, started.runId, io);
+    await (io.verifyExecutionReceipt ?? verifyExecutionReceipt)(collected.receipt, {
+      verify: io.verify,
+      allowUnverifiedEvidence: io.allowUnverifiedEvidence,
+      localFixture: io.localFixture,
+      env: io.env,
     });
-    log(
+    io.log(JSON.stringify(collected));
+    return 0;
+  } catch (cause) {
+    io.errLog(`cloister runtime run: ${cause.message}`);
+    return 1;
+  }
+}
+
+async function lifecycle(sub, flags, io) {
+  let cursor = 0;
+  if (flags.afterSequence !== undefined) {
+    cursor = Number(flags.afterSequence);
+    if (!/^[0-9]+$/.test(flags.afterSequence) || !Number.isSafeInteger(cursor)) {
+      io.errLog(`cloister runtime: <after-sequence> must be a non-negative integer, not ${JSON.stringify(flags.afterSequence)}`);
+      return 2;
+    }
+  }
+  const socketPath = io.env.CLOISTER_LLO_CONTROL_SOCKET;
+  if (!socketPath) {
+    io.errLog(`cloister runtime ${sub}: set CLOISTER_LLO_CONTROL_SOCKET to use the LLO provider`);
+    return 2;
+  }
+  try {
+    const value = sub === "inspect"
+      ? await (io.lloInspect ?? lloInspect)(socketPath, flags.runId, cursor, io)
+      : sub === "collect"
+        ? await (io.lloCollect ?? lloCollect)(socketPath, flags.runId, io)
+        : sub === "cancel"
+          ? await (io.lloCancel ?? lloCancel)(socketPath, flags.runId, flags.idempotencyKey, io)
+          : await (io.lloCleanup ?? lloCleanup)(socketPath, flags.runId, flags.idempotencyKey, io);
+    io.log(JSON.stringify(value));
+    return 0;
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return reportRuntimeError(error, io.errLog);
+  }
+}
+
+async function doctor(flags, io) {
+  const lloSocket = io.env.CLOISTER_LLO_CONTROL_SOCKET;
+  try {
+    const report = lloSocket
+      ? lloDoctorReport(await (io.lloCapabilities ?? lloCapabilities)(lloSocket, io))
+      : doctorReport((io.runCompatibilityJson ?? invokeCompatibilityJson)(["doctor"], {
+        env: io.env,
+        spawnSync: io.spawnSync,
+      }));
+    if (flags.json) io.log(JSON.stringify(report, null, 2));
+    else renderDoctor(report, io.log);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return reportRuntimeError(error, io.errLog);
+  }
+}
+
+async function storageInit(flags, io) {
+  if (!BACKENDS.includes(flags.backend)) {
+    io.errLog(`cloister runtime: --backend must be one of ${BACKENDS.join(", ")}, not ${JSON.stringify(flags.backend)}`);
+    return 2;
+  }
+  const socketPath = io.env.CLOISTER_LLO_CONTROL_SOCKET;
+  if (!socketPath) {
+    // The compatibility provider needs no storage step: `cloister runtime
+    // install` creates the microVM store. The krunvm sparsebundle this used
+    // to create is read by nothing since cloister-17e502 (cloister-a4e446).
+    io.errLog("cloister runtime storage init: only the LLO provider has a storage step (set CLOISTER_LLO_CONTROL_SOCKET).");
+    io.errLog("  For the compatibility provider, `cloister runtime install` creates the microVM store.");
+    return 2;
+  }
+  try {
+    const response = await (io.lloProvision ?? lloProvision)(socketPath, flags.backend, flags.idempotencyKey, io);
+    io.log(JSON.stringify(response));
+    return 0;
+  } catch (cause) {
+    io.errLog(`cloister runtime storage init: ${cause.message}`);
+    return 1;
+  }
+}
+
+async function storageStatus(flags, io) {
+  const { env } = io;
+  const lloSocket = env.CLOISTER_LLO_CONTROL_SOCKET;
+  try {
+    let data;
+    if (lloSocket) {
+      const value = await (io.lloStatus ?? lloStatus)(lloSocket, io);
+      data = {
+        state: value.provisioned ? "prepared" : "notPrepared",
+        provider: "llo",
+        maturity: "native",
+        backend: value.backend || "unavailable",
+        storageVolume: "managed by LLO",
+        trackedRuns: null,
+        runningRuns: null,
+      };
+    } else {
+      // The compatibility provider's storage is the microVM store that
+      // `cloister runtime install` provisioned and RECORDED: the CAS root
+      // is read from the provider record (the one place it is decided,
+      // cloister-727354), never re-derived from the install layout. The
+      // volume itself is observed by the host runtime's read-only
+      // `cas-status` (no create, no attach). Run lifecycle moved to LLO in
+      // cloister-17e502 (cloister-a4e446).
+      const layout = resolveInstallLayout({ env, checkoutRoot: resolve(io.root ?? ROOT) });
+      const exists = io.existsSync ?? nodeExistsSync;
+      let microvm = null;
+      try {
+        microvm = (io.readProviderRecord ?? readProviderRecord)(layout).microvm ?? null;
+      } catch (error) {
+        if (!(error instanceof RuntimeNotInstalledError)) throw error;
+      }
+      if (microvm) assertNoCasRootOverride(env, microvm.casRoot);
+      const base = {
+        provider: "compatibility",
+        maturity: "experimental",
+        backend: "microVm",
+        trackedRuns: null,
+        runningRuns: null,
+      };
+      if (!microvm) {
+        data = { ...base, state: "notPrepared", storageVolume: "not installed", volume: null };
+      } else if (!microvm.casStateDir) {
+        // A record from before the CAS volume: a plain directory, whose
+        // case-sensitivity was never established.
+        data = {
+          ...base,
+          state: exists(microvm.casRoot) && exists(microvm.runRoot) ? "prepared" : "notPrepared",
+          storageVolume: microvm.casRoot,
+          volume: null,
+        };
+      } else {
+        const runJson = io.runCompatibilityJson ?? invokeCompatibilityJson;
+        const observed = runJson(["cas-status", "--state-dir", microvm.casStateDir], { env }).data;
+        const caseSensitive = observed.filesystem?.caseSensitive ?? null;
+        data = {
+          ...base,
+          state: observed.attached && caseSensitive === true && exists(microvm.runRoot) ? "prepared" : "notPrepared",
+          storageVolume: microvm.casRoot,
+          volume: {
+            image: observed.image,
+            mountpoint: observed.mountpoint,
+            attached: observed.attached,
+            imageExists: observed.imageExists,
+            caseSensitive,
+            normalizationSensitive: observed.filesystem?.normalizationSensitive ?? null,
+          },
+        };
+      }
+    }
+    if (flags.json) io.log(JSON.stringify(data, null, 2));
+    else renderStorageStatus(data, io.log);
+    return 0;
+  } catch (error) {
+    if (!(error instanceof Error)) throw error;
+    return reportRuntimeError(error, io.errLog);
+  }
+}
+
+async function install(io) {
+  const root = resolve(io.root ?? ROOT);
+  const layout = resolveInstallLayout({ env: io.env, checkoutRoot: root });
+  try {
+    const installProvider = io.installCompatibilityProvider
+      ?? (await import("../lib/runtime/install-compatibility.mjs")).installCompatibilityProvider;
+    const record = await installProvider({
+      root, layout, spawn: io.spawn, platform: io.platform, env: io.env,
+      log: (m) => io.log(`cloister runtime install: ${m}`),
+    });
+    io.log(
       `cloister runtime install: installed ${record.provider} provider ` +
       `(${record.maturity}) in ${layout.libexecDir}`,
     );
     if (record.microvm) {
-      log(
+      io.log(
         `cloister runtime install: microVM tier — worker ${record.microvm.krunWorker.file}, ` +
         `guest kernel ${record.microvm.libkrunfw.path}, store ${record.microvm.casRoot}`,
       );
     }
     return 0;
   } catch (error) {
-    errLog(`cloister runtime install: ${error.message}`);
+    io.errLog(`cloister runtime install: ${error.message}`);
     return 1;
   }
 }
