@@ -54,17 +54,11 @@ import { canonical, type CanonicalValue } from "../../storage/canonical.js";
 import { encodeToolCall } from "../../wire/tool-call.js";
 import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.js";
 import { companionSender, companionUnconfigured } from "./companion.js";
+import { boundText } from "../../core-env.js";
 
 type FetchFn = typeof fetch;
 
 const TEXT_DECODER = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
-
-/**
- * Well-known URL var for the companion endpoint, the Cloudflare path's way
- * to it. Singleton per cluster — see file-header rationale. Under workerd the
- * `COMPANION` binding is used first (`companion.ts`, ADR-0075 §13).
- */
-const COMPANION_URL_BINDING = "COMPANION_URL";
 
 export class UdsForwardToolBackend implements ToolBackend {
   private readonly toolList: McpTool[];
@@ -97,11 +91,14 @@ export class UdsForwardToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<unknown> {
-    const send = companionSender(env, COMPANION_URL_BINDING, this.fetchImpl);
+    // COMPANION_URL: the companion's URL, the Cloudflare path's way to it, one
+    // per cluster (see the file header). Under workerd the `COMPANION` binding
+    // is used first (`companion.ts`, ADR-0075 §13).
+    const send = companionSender(env, boundText(env.COMPANION_URL), this.fetchImpl);
     if (!send) {
       throw new JsonRpcInvocationError(
         -32603,
-        `manifest: ${companionUnconfigured(COMPANION_URL_BINDING)} — cannot route ${this.handlesPrefix || toolName}* calls to UDS socket "${this.spec.socketPath}"`,
+        `manifest: ${companionUnconfigured("COMPANION_URL")} — cannot route ${this.handlesPrefix || toolName}* calls to UDS socket "${this.spec.socketPath}"`,
       );
     }
 

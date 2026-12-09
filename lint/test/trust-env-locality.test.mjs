@@ -44,9 +44,9 @@ test("a file with no trust-secret read is clean", () => {
   assert.equal(findViolations("src/routes/health.ts", "return env.ROSARY_MCP_URL || 'x';").length, 0);
 });
 
-test("the OWNED table covers the receipt + vault + dev-CA + dev-overlay secrets", () => {
+test("the OWNED table covers the receipt + vault + dev-CA + dev-overlay + disclosure secrets", () => {
   const names = new Set(OWNED.map((o) => o.name));
-  for (const expected of ["RECEIPT_SIGNING_KEY", "VAULT_KEK_SOURCE", "DEV_CA_MASTER", "DEV_PASSTHROUGH_SERVICES"]) {
+  for (const expected of ["RECEIPT_SIGNING_KEY", "VAULT_KEK_SOURCE", "DEV_CA_MASTER", "DEV_PASSTHROUGH_SERVICES", "INTERLACE_DISCLOSURE_HMAC_KEY"]) {
     assert.ok(names.has(expected), `OWNED should cover ${expected}`);
   }
 });

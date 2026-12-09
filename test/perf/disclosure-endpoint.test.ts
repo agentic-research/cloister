@@ -86,7 +86,6 @@ async function clearTrustTables(): Promise<void> {
 function makeEnvUnGated(): typeof env {
   return Object.assign({}, env, {
     INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY,
-    INTERLACE_PUBLISHED_MASTER:    MASTER_PUBKEY,
   }) as typeof env;
 }
 
@@ -123,7 +122,7 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
       });
     }
 
-    const route = new DisclosureRoute(undefined, "INTERLACE_PUBLISHED_MASTER");
+    const route = new DisclosureRoute(() => MASTER_PUBKEY);
     const ungatedEnv = makeEnvUnGated();
 
     // ── Section 1: Constant-time 404 (no peer) ───────────────────────

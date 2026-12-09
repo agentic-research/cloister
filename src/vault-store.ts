@@ -123,6 +123,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.js";
+import { bindingText } from "./core-env.js";
 import { logEvent } from "./obs/log.js";
 import {
   buildErrorResponse,
@@ -146,7 +147,7 @@ import {
   encrypt,
   type SealedCredential,
 } from "../vault/src/crypto.js";
-import { buildKekSource, type KekSource } from "../vault/src/kek-source.js";
+import { buildKekSource, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.js";
 import { buildKekScopeSource } from "../vault/src/kek-scope.js";
 import { RATE_LIMITS, refillBucket, tryConsume } from "../vault/src/rate-bucket.js";
 import { errorResponse } from "./routes/vault-proxy.js";
@@ -209,7 +210,7 @@ export interface VaultStoreRpc {
 // is the persistence + dispatch layer: load state from SQL, call refill
 // + tryConsume, persist updated state back, gate the RPC.
 
-export class CredentialVault extends DurableObject implements VaultStoreRpc {
+export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc {
   private kekPromise: Promise<CryptoKey> | null = null;
   /**
    * In-flight proxy-call counter, sharded by `subject_fp` per DoS F2 from
@@ -476,7 +477,7 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
   async #maybeDevSeed(): Promise<void> {
     if (this.#devSeeded) return;
     this.#devSeeded = true;
-    const env = this.env as Env;
+    const env = this.env;
     if (env.CLOISTER_MODE !== "dev" || !env.DEV_VAULT_SEED) return;
     try {
       const seed = JSON.parse(env.DEV_VAULT_SEED) as {
@@ -751,7 +752,7 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
    * recovery semantics.
    */
   #assertKekSourceSpecPinned(): void {
-    const env = this.env as Env;
+    const env = this.env;
     const currentSpec = kekSourceSpec(env);
     const currentTenantScoped = kekTenantScoped(env) ? "1" : "0";
 
@@ -847,8 +848,10 @@ export class CredentialVault extends DurableObject implements VaultStoreRpc {
    * makes explicit.
    */
   #resolveKekSource(): KekSource {
-    const env = this.env as Env;
-    const kekEnv = this.env as unknown as Record<string, unknown>;
+    const env = this.env;
+    // The text an env:// spec names, read by the name the spec gives, and the
+    // helper, read by its own (ADR-0090 §8, amended 2026-12-09).
+    const kekEnv: KekSourceEnv = { text: (name) => bindingText(env, name), helper: env.KEK_HELPER };
     const explicit = kekSourceSpec(env);
     if (explicit.length === 0) {
       throw new Error(

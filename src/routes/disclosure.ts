@@ -38,6 +38,8 @@
 
 import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
+import { boundText } from "../core-env.js";
+import { rootPublicKey } from "../storage/ca-bundle-source.js";
 import type { PeerAttestation } from "../storage/peer-attestations.js";
 import type { PendingAttestation } from "../storage/pending-attestations.js";
 import {
@@ -121,15 +123,13 @@ const PEER_DISCLOSURE_PATTERN = new URLPattern({
 
 export class DisclosureRoute implements EdgeRoute {
   /**
-   * @param hmacKeyBinding name of the env binding holding the
-   *                       INTERLACE_DISCLOSURE_HMAC_KEY (b64-std/url, 32+ bytes)
-   * @param masterKeyBinding name of the env binding holding the
-   *                         cluster master public key (b64-standard)
+   * @param masterKey where the header's master public key (b64-standard)
+   *                  comes from: the root the lease gate pins. A test passes
+   *                  its own, to read the header without turning the gate on.
+   *                  The cursor key is `INTERLACE_DISCLOSURE_HMAC_KEY`
+   *                  (b64-std/url, 32+ bytes), read by name.
    */
-  constructor(
-    private readonly hmacKeyBinding:   string = "INTERLACE_DISCLOSURE_HMAC_KEY",
-    private readonly masterKeyBinding: string = "INTERLACE_ROOT_PUBKEY",
-  ) {}
+  constructor(private readonly masterKey: (env: Env) => string | undefined = rootPublicKey) {}
 
   match(request: Request): boolean {
     if (request.method !== "GET") return false;
@@ -180,7 +180,7 @@ export class DisclosureRoute implements EdgeRoute {
 
     // Cursor — if present, MUST validate. Reject unsigned / tampered
     // cursors with a constant-time 404 (threat model §9.4).
-    const hmacKeyB64 = readEnvString(env, this.hmacKeyBinding);
+    const hmacKeyB64 = boundText(env.INTERLACE_DISCLOSURE_HMAC_KEY);
     if (!hmacKeyB64) rejectReason ??= "denied";
 
     // Import the key once if available; both cursor-verify (incoming)
@@ -255,7 +255,7 @@ export class DisclosureRoute implements EdgeRoute {
 
     // Build header + page. If we read `limit + 1` rows, there's a
     // next page; emit a cursor that points at the next seq.
-    const masterKeyB64 = readEnvString(env, this.masterKeyBinding) ?? "";
+    const masterKeyB64 = this.masterKey(env) ?? "";
     const hasMore = attestations.length > limit;
     const page = hasMore ? attestations.slice(0, limit) : attestations;
 
@@ -329,12 +329,6 @@ export class DisclosureRoute implements EdgeRoute {
 
 function trustStoreStub(env: Env): DurableObjectStub {
   return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
-}
-
-function readEnvString(env: Env, binding: string): string | undefined {
-  if (!binding) return undefined;
-  const v = (env as unknown as Record<string, unknown>)[binding];
-  return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
 function b64Std(bytes: Uint8Array | ArrayBuffer): string {

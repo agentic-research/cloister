@@ -37,6 +37,7 @@ import { canonical, type CanonicalValue } from "../../storage/canonical.js";
 import { encodeToolCall } from "../../wire/tool-call.js";
 import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.js";
 import { companionSender, companionUnconfigured } from "./companion.js";
+import { bindingText } from "../../core-env.js";
 
 type FetchFn = typeof fetch;
 
@@ -69,7 +70,7 @@ export class LeylineNetToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<unknown> {
-    const send = companionSender(env, this.spec.companionUrlBinding, this.fetchImpl);
+    const send = companionSender(env, bindingText(env, this.spec.companionUrlBinding), this.fetchImpl);
     if (!send) {
       throw new JsonRpcInvocationError(
         -32603,

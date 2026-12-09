@@ -8,6 +8,7 @@
  */
 
 import type { Env, JsonRpcResponse, McpTool } from "../../types.js";
+import { bindingEndpoint } from "../../core-env.js";
 import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
 import type { ServiceBindingBackend } from "../types.js";
 import { toolsFromSpecs } from "../spec.js";
@@ -47,11 +48,11 @@ export class ServiceBindingToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<unknown> {
-    const fetcher = (env as unknown as Record<string, Fetcher>)[this.spec.binding];
+    const fetcher = bindingEndpoint(env, this.spec.binding);
     if (!fetcher) {
       throw new JsonRpcInvocationError(
         -32603,
-        `manifest: service binding "${this.spec.binding}" not present in env`,
+        `manifest: env has no service bound as "${this.spec.binding}"`,
       );
     }
 
@@ -62,11 +63,11 @@ export class ServiceBindingToolBackend implements ToolBackend {
       params: { name: toolName, arguments: args },
     };
 
-    const res = await fetcher.fetch("https://upstream/mcp", {
+    const res = await fetcher.fetch(new Request("https://upstream/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(innerReq),
-    });
+    }));
 
     if (!res.ok) {
       const body = await res.text().catch(() => "");

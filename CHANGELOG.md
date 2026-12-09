@@ -8,6 +8,36 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `lint:binding-parity` reads the code by type
+
+- The rail took the names the gateway's code reads from its text, by a
+  pattern for `env.X` over `src/`. It counted a name written in a comment, did
+  not read `vault/src/`, and saw no read spelled any other way, and fourteen
+  places erased the environment's type before reading it. It now reads the
+  code with TypeScript's checker (`lint/lib/env-reads.mjs`): every read of a
+  property `CoreEnv` or `Env` declares, with the kind of value its type is (a
+  text, a Durable Object namespace, a service), which each path must declare
+  it as (ADR-0090 §8, amended 2026-12-09).
+- A value of `CoreEnv` or `Env` that loses their properties is refused,
+  except in `bindingNamed` (`src/core-env.ts`), the one reader of a binding
+  whose name the code computes; `bindingText` and `bindingEndpoint` narrow
+  what it returns. The Durable Objects are typed by `Env`, and the vault's key
+  source takes a port of two readers, so its read of `KEK_HELPER` is one the
+  rail sees.
+- A declared asymmetry is refused once the code stops reading its name or a
+  second path declares it. `MACHE_MCP` and `LSP_MCP` left the list.
+- A name the code knows is read as a property. The disclosure route read its
+  two keys, and the `udsForward` backend the companion's URL, through names
+  written in the code, which the pattern saw only where a comment spelled
+  `env.COMPANION_URL`. The root key is read through `rootPublicKey`, in the
+  CA-bundle source, and `INTERLACE_DISCLOSURE_HMAC_KEY` joins
+  `lint:trust-env-locality`'s list.
+- The threat model (§21, row 21.2) and the proxy backend said this rail held
+  a backend's `urlBinding` and `serviceBinding` to both paths. It never read
+  the declaration that gives them. An input's `serviceBinding`, which the
+  backends generated from it inherit, is bound on the workerd path by Inv 16
+  (d); the rest is the rail's next change (ADR-0090 §8, "Still open").
+
 ### 2026-12 — The vault refuses a `file://` key source
 
 - `file:///path` read the vault's key-encryption key through `KEK_DISK`, a

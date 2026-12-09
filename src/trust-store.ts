@@ -201,7 +201,7 @@ function checkAndConsumeFault(key: FaultKey): boolean {
   return false;
 }
 
-export class TrustStore extends DurableObject {
+export class TrustStore extends DurableObject<Env> {
   private readonly db: SqlStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {

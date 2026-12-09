@@ -83,7 +83,7 @@ function checkAndConsumeFault(key: FaultKey): boolean {
  */
 export const BLOB_PUT_FAULT_DIGEST = "__fault:blobStorePut" as Digest;
 
-export class BlobStore extends DurableObject {
+export class BlobStore extends DurableObject<Env> {
   private readonly inner: WorkerdBlobStore;
 
   constructor(ctx: DurableObjectState, env: Env) {

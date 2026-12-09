@@ -16,29 +16,34 @@ import { describe, expect, it } from "vitest";
 
 import { buildKekSource, HELPER_SCHEMES, type KekSourceEnv } from "../kek-source";
 
+/** The port a test gives the source: each text in `texts` under its name, and `helper` as KEK_HELPER. */
+function kekEnv(texts: Readonly<Record<string, string>> = {}, helper?: KekSourceEnv["helper"]): KekSourceEnv {
+  return { text: (name) => (Object.hasOwn(texts, name) ? texts[name] : undefined), helper };
+}
+
 // ── env:// ──────────────────────────────────────────────────────────────────
 
 describe("env:// KEK source", () => {
   it("resolves the value of the named env binding", async () => {
-    const env: KekSourceEnv = { MY_KEK: "super-secret-32-bytes-pretend" };
+    const env = kekEnv({ MY_KEK: "super-secret-32-bytes-pretend" });
     const src = buildKekSource("env://MY_KEK", env);
     await expect(src.resolve()).resolves.toBe("super-secret-32-bytes-pretend");
   });
 
   it("throws when the env binding is unset", async () => {
-    const env: KekSourceEnv = {};
+    const env = kekEnv();
     const src = buildKekSource("env://NOPE", env);
     await expect(src.resolve()).rejects.toThrow(/env:\/\/NOPE is unset or empty/);
   });
 
   it("throws when the env binding is the empty string", async () => {
-    const env: KekSourceEnv = { EMPTY: "" };
+    const env = kekEnv({ EMPTY: "" });
     const src = buildKekSource("env://EMPTY", env);
     await expect(src.resolve()).rejects.toThrow(/unset or empty/);
   });
 
   it("rejects invalid var names at construction (no shell-like chars)", () => {
-    const env: KekSourceEnv = {};
+    const env = kekEnv();
     expect(() => buildKekSource("env://", env)).toThrow();
     expect(() => buildKekSource("env://has spaces", env)).toThrow();
     expect(() => buildKekSource("env://semi;colon", env)).toThrow();
@@ -60,12 +65,10 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
 
   it("issues GET /resolve?url=<spec> against KEK_HELPER and returns body", async () => {
     let seenUrl = "";
-    const env: KekSourceEnv = {
-      KEK_HELPER: fakeHelper((url) => {
-        seenUrl = url;
-        return new Response("keychain-bytes-here");
-      }),
-    };
+    const env = kekEnv({}, fakeHelper((url) => {
+      seenUrl = url;
+      return new Response("keychain-bytes-here");
+    }));
     const src = buildKekSource("keychain://com.cloister/kek", env);
     await expect(src.resolve()).resolves.toBe("keychain-bytes-here");
     expect(seenUrl).toContain("/resolve?url=");
@@ -73,30 +76,24 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
   });
 
   it("strips trailing newlines from helper response", async () => {
-    const env: KekSourceEnv = {
-      KEK_HELPER: fakeHelper(() => new Response("hex\n")),
-    };
+    const env = kekEnv({}, fakeHelper(() => new Response("hex\n")));
     const src = buildKekSource("keychain://x", env);
     await expect(src.resolve()).resolves.toBe("hex");
   });
 
   it("strips trailing newlines from helper response (multiple + CRLF)", async () => {
-    const env: KekSourceEnv = {
-      KEK_HELPER: fakeHelper(() => new Response("abc\r\n\n\r\n")),
-    };
+    const env = kekEnv({}, fakeHelper(() => new Response("abc\r\n\n\r\n")));
     const src = buildKekSource("keychain://x", env);
     await expect(src.resolve()).resolves.toBe("abc");
   });
 
   it("throws if KEK_HELPER is unbound", async () => {
-    const src = buildKekSource("keychain://x", {});
+    const src = buildKekSource("keychain://x", kekEnv());
     await expect(src.resolve()).rejects.toThrow(/KEK_HELPER service binding/);
   });
 
   it("throws on non-2xx helper response and does NOT leak the spec", async () => {
-    const env: KekSourceEnv = {
-      KEK_HELPER: fakeHelper(() => new Response("not found", { status: 404 })),
-    };
+    const env = kekEnv({}, fakeHelper(() => new Response("not found", { status: 404 })));
     const src = buildKekSource("keychain://secret-service-name", env);
     await expect(src.resolve()).rejects.toThrow(/keychain:\/\/ lookup returned 404/);
     // The error must NOT contain the service name (potential info leak).
@@ -108,17 +105,13 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
   });
 
   it("throws on empty helper body", async () => {
-    const env: KekSourceEnv = {
-      KEK_HELPER: fakeHelper(() => new Response("")),
-    };
+    const env = kekEnv({}, fakeHelper(() => new Response("")));
     const src = buildKekSource("keychain://x", env);
     await expect(src.resolve()).rejects.toThrow(/returned empty body/);
   });
 
   it("supports http:// helper URLs (treated as helper-backed)", async () => {
-    const env: KekSourceEnv = {
-      KEK_HELPER: fakeHelper(() => new Response("http-backed-kek")),
-    };
+    const env = kekEnv({}, fakeHelper(() => new Response("http-backed-kek")));
     const src = buildKekSource("http://my-helper.local/kek", env);
     await expect(src.resolve()).resolves.toBe("http-backed-kek");
   });
@@ -140,12 +133,10 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
     ["keyring://cloister-kek",         "keyring-kek"],
   ])("routes %s through KEK_HELPER with spec preserved", async (spec, body) => {
     let seenUrl = "";
-    const env: KekSourceEnv = {
-      KEK_HELPER: fakeHelper((url) => {
-        seenUrl = url;
-        return new Response(body);
-      }),
-    };
+    const env = kekEnv({}, fakeHelper((url) => {
+      seenUrl = url;
+      return new Response(body);
+    }));
     const src = buildKekSource(spec, env);
     await expect(src.resolve()).resolves.toBe(body);
     // The spec must reach the helper verbatim (URL-encoded). If the
@@ -160,7 +151,7 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
     "apple-password://x",
     "keyring://x",
   ])("%s throws when KEK_HELPER is unbound (same error path as keychain://)", async (spec) => {
-    const src = buildKekSource(spec, {});
+    const src = buildKekSource(spec, kekEnv());
     await expect(src.resolve()).rejects.toThrow(/KEK_HELPER service binding/);
   });
 
@@ -173,7 +164,7 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
       // Minimal valid spec per scheme — `<prefix>x` is enough since we
       // only test construction routing, not the helper interaction.
       const spec = `${prefix}x`;
-      expect(() => buildKekSource(spec, {})).not.toThrow(/unsupported URL scheme/);
+      expect(() => buildKekSource(spec, kekEnv())).not.toThrow(/unsupported URL scheme/);
     }
   });
 });
@@ -182,15 +173,15 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
 
 describe("buildKekSource — construction errors", () => {
   it("rejects empty spec", () => {
-    expect(() => buildKekSource("", {})).toThrow();
+    expect(() => buildKekSource("", kekEnv())).toThrow();
   });
 
   it("rejects unknown scheme", () => {
-    expect(() => buildKekSource("dpapi://stuff", {})).toThrow(/unsupported URL scheme/);
+    expect(() => buildKekSource("dpapi://stuff", kekEnv())).toThrow(/unsupported URL scheme/);
   });
 
   it("rejects a spec missing a scheme entirely", () => {
-    expect(() => buildKekSource("just-some-string", {})).toThrow(/unsupported URL scheme/);
+    expect(() => buildKekSource("just-some-string", kekEnv())).toThrow(/unsupported URL scheme/);
   });
 
   // ADR-0014, amended 2026-12-09: no deployment path binds the disk file://
@@ -198,8 +189,8 @@ describe("buildKekSource — construction errors", () => {
   // what to use instead, and never reaches for a binding.
   it("refuses file://, saying why and naming the schemes to use instead", () => {
     for (const spec of ["file:///etc/cloister/kek.bin", "file://somehost/path", "file:///"]) {
-      expect(() => buildKekSource(spec, {})).toThrow(/file:\/\/ is not supported: no deployment binds a disk/);
-      expect(() => buildKekSource(spec, {})).toThrow(/use env:\/\/ or one of keychain:\/\//);
+      expect(() => buildKekSource(spec, kekEnv())).toThrow(/file:\/\/ is not supported: no deployment binds a disk/);
+      expect(() => buildKekSource(spec, kekEnv())).toThrow(/use env:\/\/ or one of keychain:\/\//);
     }
   });
 });

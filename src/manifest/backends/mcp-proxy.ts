@@ -57,6 +57,7 @@ import { z } from "zod";
 import { fetchedOrigin } from "../../wire/origin.js";
 import type { OriginSet } from "../../wire/origin.js";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.js";
+import { bindingEndpoint, bindingText } from "../../core-env.js";
 import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
 import type { HttpForwardBackend } from "../types.js";
 import { toolsFromSpecs } from "../spec.js";
@@ -266,20 +267,15 @@ export class McpProxyToolBackend implements ToolBackend {
    * neither route is configured (binding empty AND URL var empty).
    */
   private resolveUpstream(env: Env): Upstream | null {
-    const envAny = env as unknown as Record<string, unknown>;
-    const bindingName = this.spec.serviceBinding ?? "";
-    if (bindingName !== "") {
-      const binding = envAny[bindingName];
-      if (binding && typeof binding === "object" && typeof (binding as { fetch?: unknown }).fetch === "function") {
-        const fetcher = binding as { fetch: (req: Request) => Promise<Response> };
-        const syntheticUrl = `${SERVICE_BINDING_SYNTHETIC_HOST}/mcp`;
-        return {
-          fetch: (init) => fetcher.fetch(new Request(syntheticUrl, init)),
-        };
-      }
+    const endpoint = bindingEndpoint(env, this.spec.serviceBinding ?? "");
+    if (endpoint) {
+      const syntheticUrl = `${SERVICE_BINDING_SYNTHETIC_HOST}/mcp`;
+      return {
+        fetch: (init) => endpoint.fetch(new Request(syntheticUrl, init)),
+      };
     }
-    const url = envAny[this.spec.urlBinding];
-    if (typeof url !== "string" || url === "") return null;
+    const url = bindingText(env, this.spec.urlBinding);
+    if (url === undefined) return null;
     return {
       // URL-var path — same call shape as the pre-cloister-b65a20
       // implementation so existing fetch-injection tests are unchanged.
@@ -292,8 +288,9 @@ export class McpProxyToolBackend implements ToolBackend {
    * backend, as a cloister-vouched origin.
    *
    * Both routes are operator-declared and neither is caller-steerable (§21.2):
-   * the service-binding name and the URL var both come from the manifest and are
-   * enforced on both deployment paths by `lint:binding-parity`.
+   * the service-binding name and the URL var both come from the declaration,
+   * and no tool argument reaches either. That each deployment path binds them
+   * is held only in part (ADR-0090 §8, amended 2026-12-09, "Still open").
    *
    * The service-binding route reports the BINDING, not the synthetic URL the
    * fetch is dressed in. `SERVICE_BINDING_SYNTHETIC_HOST` exists so workerd has
@@ -307,17 +304,12 @@ export class McpProxyToolBackend implements ToolBackend {
    * never contacted.
    */
   contentOrigin(env: Env): OriginSet {
-    const envAny = env as unknown as Record<string, unknown>;
     const bindingName = this.spec.serviceBinding ?? "";
-    if (bindingName !== "") {
-      const binding = envAny[bindingName];
-      if (binding && typeof binding === "object" && typeof (binding as { fetch?: unknown }).fetch === "function") {
-        return [fetchedOrigin(`cloister:service-binding/${bindingName}`)];
-      }
+    if (bindingEndpoint(env, bindingName)) {
+      return [fetchedOrigin(`cloister:service-binding/${bindingName}`)];
     }
-    const url = envAny[this.spec.urlBinding];
-    if (typeof url !== "string" || url === "") return [];
-    return [fetchedOrigin(url)];
+    const url = bindingText(env, this.spec.urlBinding);
+    return url === undefined ? [] : [fetchedOrigin(url)];
   }
 
   tools(): McpTool[] {

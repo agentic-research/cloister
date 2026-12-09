@@ -37,19 +37,19 @@ export type CompanionSend = (init: RequestInit) => Promise<Response>;
 
 /**
  * How to reach the companion from `env`: the `COMPANION` binding when it is a
- * Fetcher, else the URL in `env[urlBinding]`. Null when neither is configured.
+ * Fetcher, else `url`, the companion URL the calling backend read. Null when
+ * neither is configured.
  */
 export function companionSender(
   env: Env,
-  urlBinding: string,
+  url: string | undefined,
   fetchImpl: typeof fetch,
 ): CompanionSend | null {
   const binding = env.COMPANION;
   if (binding && typeof binding.fetch === "function") {
     return (init) => binding.fetch(new Request(BINDING_REQUEST_URL, init));
   }
-  const url = (env as unknown as Record<string, unknown>)[urlBinding];
-  if (typeof url !== "string" || url === "") return null;
+  if (url === undefined) return null;
   return (init) => fetchImpl(url, init);
 }
 

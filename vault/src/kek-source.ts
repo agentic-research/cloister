@@ -41,29 +41,30 @@
 // no deployment path could give the scheme what it read.
 
 /**
- * The minimal env shape this module reads.
- *
- * Treated structurally — we don't import `Env` from src/types.ts to keep
- * this module reusable from the pure vault library + unit tests. The
- * cast at the call site (in `src/vault-store.ts`) handles the Cloudflare
- * `Env` → `KekSourceEnv` widening.
- *
- * The `unknown` value type accommodates the fact that the cloudflare
- * `Env` interface doesn't have a string index signature; the resolver
- * narrows to `string`/`KekEndpoint` at access time and throws on type
- * mismatch.
- */
-export type KekSourceEnv = {
-  readonly [name: string]: unknown;
-};
-
-/**
  * What KEK_HELPER must answer: an HTTP request. A workerd service binding
  * does, and so does any client another placement passes.
  * Declared here rather than imported, so this module stays free of src/
  * (the same structural shape as `HttpEndpoint` in src/core-env.ts).
  */
 type KekEndpoint = { fetch(request: Request): Promise<Response> };
+
+/**
+ * What this module reads from the vault's environment: the text an `env://`
+ * spec names, and the helper bound as KEK_HELPER.
+ *
+ * A port rather than the environment itself, so this module stays free of
+ * src/ and of any platform's binding types. The vault's Durable Object reads
+ * the text through `bindingText` (src/core-env.ts), the one reader of a
+ * binding whose name the code computes, and KEK_HELPER by its name, which is
+ * how `lint:binding-parity` sees the read (ADR-0090 §8, amended 2026-12-09).
+ * A test passes a map.
+ */
+export interface KekSourceEnv {
+  /** The text bound at `name`, or undefined when none is. */
+  text(name: string): string | undefined;
+  /** What KEK_HELPER binds, when it binds anything. */
+  readonly helper?: KekEndpoint;
+}
 
 /**
  * Public contract: resolve a URL spec to the raw KEK secret bytes.
@@ -154,8 +155,8 @@ class EnvKekSource implements KekSource {
   }
 
   async resolve(): Promise<string> {
-    const raw = this.env[this.varName];
-    if (typeof raw !== "string" || raw.length === 0) {
+    const raw = this.env.text(this.varName);
+    if (raw === undefined || raw.length === 0) {
       throw new Error(
         `kek-source: env://${this.varName} is unset or empty — vault cannot derive its key`,
       );
@@ -173,7 +174,7 @@ class HelperKekSource implements KekSource {
   ) {}
 
   async resolve(): Promise<string> {
-    const helper = this.env.KEK_HELPER as KekEndpoint | undefined;
+    const helper = this.env.helper;
     if (!helper) {
       throw new Error(
         `kek-source: ${schemeOf(this.spec)} requires the KEK_HELPER service binding ` +
