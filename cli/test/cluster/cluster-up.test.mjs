@@ -1390,7 +1390,7 @@ test("lockedPin: the inputs that run in a bundle name one image, recorded on the
 });
 
 test("lockedPin is given the cluster: which image a bundle runs is the declaration's to say", () => {
-  assert.throws(() => lockedPin({}, "dolt"), /internal: lockedPin reads the image a bundle runs from its cluster, and none was given/);
+  assert.throws(() => lockedPin({}, "dolt"), /internal: the image a bundle runs is decided from its cluster, and none was given/);
 });
 
 test("pullable: every pin but a local build's is pulled, by its digest", () => {

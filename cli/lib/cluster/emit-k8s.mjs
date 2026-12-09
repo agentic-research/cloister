@@ -53,7 +53,7 @@ import { basename } from "node:path";
 import { parseAllDocuments, stringify } from "yaml";
 
 import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking } from "./manifest-addresses.mjs";
-import { parseImageRef, pinnedImage } from "../oci-artifact.mjs";
+import { parseImageRef } from "../oci-artifact.mjs";
 import {
   bridgedConnections,
   bridgedTargets,
@@ -1177,23 +1177,24 @@ export function addressNotes({ references, unread, unreferenced }) {
 
 /**
  * What `cluster k8s --locked` refuses (ADR-0083 §5), one sentence each: a
- * container whose image carries no digest, and one that runs a digest other
- * than the lock's pin for its bundle's declared image. A lowered manifest is
- * the operator's file, and lowering never overwrites one, so a manifest
- * lowered before its image was pinned is caught here.
+ * container whose image carries no digest, and one that runs its bundle's
+ * image by another digest. A lowered manifest is the operator's file, and
+ * lowering never overwrites one, so a manifest lowered before its image was
+ * pinned is caught here.
  *
  * @param {{manifests: Array<{bundle: string, path: string, images: Array<{workload: string, container: string, image: string}>}>,
- *          declared: Map<string, string>, images: Map<string, string>}} input
- *   the manifests' images (from `lowerK8s`), each bundle's declared image, and
- *   the lock's pins (`lockedImages`)
+ *          decided: Map<string, string>}} input
+ *   the manifests' images (from `lowerK8s`), and the image each of their
+ *   bundles runs, as every placement decides it (`decidedImage`), or "" when
+ *   nothing decides one
  * @returns {string[]}
  */
-export function lockedManifestProblems({ manifests, declared, images }) {
+export function lockedManifestProblems({ manifests, decided }) {
   const problems = [];
   const repository = (ref) => `${ref.registry ?? ""}/${ref.repository}`;
   for (const { bundle, path, images: running } of manifests) {
-    const pin = pinnedImage(declared.get(bundle) ?? "", images);
-    const pinned = pin ? parseImageRef(pin) : null;
+    const pin = decided.get(bundle) ?? "";
+    const pinned = parseImageRef(pin).digest ? parseImageRef(pin) : null;
     for (const { workload, container, image } of running) {
       const ref = parseImageRef(image);
       const where = `${path}: ${workload} container ${JSON.stringify(container)}`;
@@ -1204,8 +1205,8 @@ export function lockedManifestProblems({ manifests, declared, images }) {
         );
       } else if (pinned && repository(ref) === repository(pinned) && ref.digest !== pinned.digest) {
         problems.push(
-          `${where} runs ${image}, but cluster.lock.toml pins ${pin} for bundle "${bundle}". Lower it again, or ` +
-          `update the manifest (ADR-0083 §5)`,
+          `${where} runs ${image}, but bundle "${bundle}" runs ${pin} (ADR-0083 §1). Update the manifest, or ` +
+          `remove it and lower it again (ADR-0083 §5)`,
         );
       }
     }

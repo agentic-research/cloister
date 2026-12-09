@@ -4,6 +4,8 @@
 // and host-runtime launch-plan lowering. Keep registry-reference precedence in
 // one place; callers own presentation and fail/warn policy.
 
+import { inputHosts } from "./cluster/hosts.mjs";
+
 const SHA256 = /^sha256:[0-9a-fA-F]{64}$/;
 
 export function isSha256Digest(value) {
@@ -146,7 +148,8 @@ export function resolveBundleImage(operatorImage, colocatedInputs, ociByInput, b
  * The image a bundle runs, and what decides it: one decision for every
  * placement (ADR-0083 §1, amended 2026-12-09). Compose and Kubernetes run
  * `ref`. The microVM placement runs the rootfs recorded on the lock row that
- * `by` names (`lockedPin`, runtime/rootfs-lock.mjs). In order:
+ * `by` names (`lockedPin`, runtime/rootfs-lock.mjs). A reader that has the
+ * cluster and its lock takes it through `decidedImage`. In order:
  *
  *   1. `by: "operator"`: the operator's image, `declared` as written, run by
  *      the lock's digest when the lock pins it;
@@ -182,6 +185,46 @@ export function bundleImageSource(operatorImage, colocatedInputs, ociByInput, bu
   if (linked.size !== 1) return null;
   const [[ref, names]] = linked;
   return { ref, by: "input", input: [...names].sort()[0] };
+}
+
+/**
+ * The image a bundle runs, decided from cluster.toml and its lock
+ * (`bundleImageSource`, ADR-0083 §1, amended 2026-12-09), with the inputs
+ * that run in it read as the parser reads them (`inputHosts`, ADR-0089 §5).
+ * Every reader that has the two takes a bundle's image from here: the
+ * Kubernetes lowering writes `source.ref`, `cluster k8s --locked` and
+ * `inspect` hold a manifest to it, and the microVM placement runs the rootfs
+ * its deciding row records (`lockedPin`). A producer's image names the input
+ * that publishes it, as an input's does.
+ *
+ * Without an image, `why` says what is missing, naming the images when the
+ * inputs that run in the bundle name several, and `linked` holds them
+ * (`linkedImages`), for a reader that names no value.
+ *
+ * @param {object} lock the parsed cluster.lock.toml, or {} when there is none
+ * @param {string} bundle
+ * @param {{bundles: Array, inputs?: Array}} cluster the parsed cluster.toml
+ * @returns {{source: {ref: string, by: string, declared?: string, input?: string}, why: null} |
+ *           {source: null, why: string, linked: Map<string, string[]>}}
+ */
+export function decidedImage(lock, bundle, cluster) {
+  if (!Array.isArray(cluster?.bundles)) {
+    throw new Error("internal: the image a bundle runs is decided from its cluster, and none was given");
+  }
+  const declared = cluster.bundles.find((candidate) => candidate.name === bundle);
+  const { ociByInput, ociByBundle, images } = ociPins(lock);
+  const hosted = inputHosts(cluster.inputs ?? [], cluster.bundles).byHost.get(bundle) ?? [];
+  const source = bundleImageSource(declared?.kind?.external?.image ?? "", hosted, ociByInput, bundle, ociByBundle, images);
+  if (source?.by === "producer") return { source: { ...source, input: ociBundleClaims(lock).get(bundle).input }, why: null };
+  if (source !== null) return { source, why: null };
+  const linked = linkedImages(hosted, ociByInput);
+  const why = linked.size > 1
+    ? `the inputs that run in it name ${linked.size} images (` +
+      `${[...linked].map(([ref, names]) => `${names.join(", ")}: ${ref}`).join("; ")}), and a bundle runs one: ` +
+      `declare its image (ADR-0038, ADR-0089 §5)`
+    : `no input that runs in it has an image pinned in cluster.lock.toml. Declare its image, or run ` +
+      `\`cloister cluster resolve\` (ADR-0083 §1)`;
+  return { source: null, why: `bundle "${bundle}" has no image to run: it declares no [bundles.external] image, and ${why}`, linked };
 }
 
 /**
