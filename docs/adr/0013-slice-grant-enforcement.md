@@ -285,9 +285,11 @@ something. By (2), workerd is no check on this inside the gateway.
 ### What holds it
 
 - **Inv 16 (a)** refuses a service named `no-network` in `config.capnp`,
-  whatever it is, and says to remove it. The rails read the config with
-  the emitter's entry written in (`withConnectionBindings`, which is given
-  the entry as `capnp eval` prints it), so they read what the image runs.
+  whatever it is, and says to remove it. The rails read each cluster
+  directory's rendered `gateway/config.capnp`, the config the gateway's host
+  runs ([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+  §8), and require one service of that name in it: the emitter's entry, as
+  `capnp eval` prints it.
 - **Inv 1** requires a cluster-tier Worker's global outbound to name that
   service, with no entrypoint and no props. It no longer compares a
   declared service to the entry, because no config declares one.

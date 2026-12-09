@@ -14,16 +14,15 @@
 //
 // Each configuration is read by its parser, never as text:
 //
-//   - config.capnp, the template of the workerd config the gateway's host
-//     serves, as `capnp eval` gives it (lint/lib/workerd-config.mjs), with
-//     the bindings `cloister cluster generate` writes into the config it
-//     renders from it (withConnectionBindings). The render writes three more
-//     (GATEWAY_BINDINGS): the declaration and two digests, none a variable;
-//     cli/test/cluster/gateway-config.test.mjs holds each rendered config to
-//     this one with those beside it. A Worker sees a variable only through a
-//     binding, so this is all that any placement can set for the gateway: the
-//     environment a placement gives the gateway's process reaches the Worker
-//     through no binding this admits;
+//   - the workerd config the gateway's host serves, in each cluster directory
+//     this repository ships (its own and each recipe's, as `cloister init`
+//     lists them) where cluster.toml renders one: `gateway/config.capnp`,
+//     which `cloister cluster generate` renders from config.capnp, the
+//     template (ADR-0090 §2), evaluated with the image's code as `capnp eval`
+//     gives it (lint/lib/workerd-config.mjs). A Worker sees a variable only
+//     through a binding, so this is all that any placement can set for the
+//     gateway: the environment a placement gives the gateway's process
+//     reaches the Worker through no binding this admits;
 //   - wrangler.toml, which `wrangler deploy` deploys to Cloudflare: its
 //     `vars`, at the top and in each environment;
 //   - the environment of every bundle in each cluster this repository ships:
@@ -53,18 +52,17 @@
 //
 // Exit 0 clean, 1 on problems, 2 when a configuration cannot be read.
 
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
 import { listRecipes } from "../cli/commands/init.mjs";
+import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
-import { withConnectionBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
-import { noNetworkServiceValue } from "../cli/lib/cluster/workerd-no-network.mjs";
-import { evalCheckoutConfig, evalWorkerdValue } from "./lib/workerd-config.mjs";
+import { evalGatewayConfig } from "./lib/workerd-config.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -181,20 +179,25 @@ export async function noDevModeProblems(root = ROOT) {
   const problems = [];
   const read = [];
 
-  const parseCluster = async (file) => {
+  const directories = [".", ...listRecipes(join(root, "recipes")).map((recipe) => `recipes/${recipe}`)];
+  const at = (directory, file) => (directory === "." ? file : `${directory}/${file}`);
+  for (const directory of directories) {
+    const file = at(directory, "cluster.toml");
     const cluster = await parseTomlToCluster(readFileSync(join(root, file), "utf8"));
     problems.push(...clusterProblems(cluster, file));
     read.push({ file, entries: (cluster.bundles ?? []).reduce((n, b) => n + envRowsOf(b).length, 0), of: "env row(s)" });
-    return cluster;
-  };
-  const own = await parseCluster("cluster.toml");
-  for (const recipe of listRecipes(join(root, "recipes"))) await parseCluster(`recipes/${recipe}/cluster.toml`);
+  }
 
-  const noNetwork = evalWorkerdValue(root, "Service", noNetworkServiceValue());
-  const config = withConnectionBindings(evalCheckoutConfig(root), own, noNetwork);
-  problems.push(...workerdProblems(config, "config.capnp"));
-  const bindings = (config.services ?? []).reduce((n, s) => n + (s.worker?.bindings?.length ?? 0), 0);
-  read.push({ file: "config.capnp", entries: bindings, of: "binding(s), as the gateway's config is rendered with them" });
+  // The config each directory's gateway host serves, where its cluster.toml
+  // renders one: a directory whose cluster runs no gateway has none.
+  for (const directory of directories) {
+    const file = at(directory, GATEWAY_CONFIG_FILE);
+    if (!existsSync(join(root, file))) continue;
+    const config = evalGatewayConfig(join(root, file), root);
+    problems.push(...workerdProblems(config, file));
+    const bindings = (config.services ?? []).reduce((n, s) => n + (s.worker?.bindings?.length ?? 0), 0);
+    read.push({ file, entries: bindings, of: "binding(s)" });
+  }
 
   const wrangler = parseToml(readFileSync(join(root, "wrangler.toml"), "utf8"));
   problems.push(...wranglerProblems(wrangler, "wrangler.toml"));

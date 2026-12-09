@@ -11,7 +11,7 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { listRecipes } from "../../cli/commands/init.mjs";
+import { gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { evalWorkerdConfig } from "../lib/workerd-config.mjs";
 import { clusterProblems, noDevModeProblems, workerdProblems, wranglerProblems } from "../no-dev-mode.mjs";
@@ -56,13 +57,21 @@ test("the configurations this repository ships set no dev mode, and the rail rea
   assert.deepEqual(problems, []);
   const recipes = listRecipes(join(ROOT, "recipes"));
   assert.ok(recipes.length > 0, "cloister init lists no recipe, so no recipe's environment was read");
+  // The gateway's config of each directory whose cluster runs the gateway,
+  // read from cluster.toml here, and not from what the rail found on disk.
+  const rendered = [];
+  for (const directory of [".", ...recipes.map((r) => `recipes/${r}`)]) {
+    const cluster = await parseTomlToCluster(readFileSync(join(ROOT, directory, "cluster.toml"), "utf8"));
+    if (gatewayHost(cluster) !== null) rendered.push(directory === "." ? "gateway/config.capnp" : `${directory}/gateway/config.capnp`);
+  }
+  assert.ok(rendered.includes("gateway/config.capnp"), "this repository's cluster runs no gateway, so no workerd config was read");
   assert.deepEqual(
     read.map((r) => r.file),
-    ["cluster.toml", ...recipes.map((r) => `recipes/${r}/cluster.toml`), "config.capnp", "wrangler.toml"],
+    ["cluster.toml", ...recipes.map((r) => `recipes/${r}/cluster.toml`), ...rendered, "wrangler.toml"],
   );
   // A file the rail read nothing from would pass for want of anything to read.
   const entries = Object.fromEntries(read.map((r) => [r.file, r.entries]));
-  assert.ok(entries["config.capnp"] > 0, "no binding was read from the gateway's config");
+  for (const file of rendered) assert.ok(entries[file] > 0, `no binding was read from ${file}`);
   assert.ok(entries["wrangler.toml"] > 0, "no var was read from wrangler.toml");
   assert.ok(entries["cluster.toml"] > 0, "no env row was read from cluster.toml");
 });
@@ -71,7 +80,7 @@ test("the rail's script passes on this tree and names each configuration it read
   const out = execFileSync(process.execPath, ["lint/no-dev-mode.mjs"], { cwd: ROOT, encoding: "utf8" });
   assert.match(out, /^lint-no-dev-mode: OK — no dev mode in /);
   assert.match(out, /cluster\.toml \(\d+ env row\(s\)\)/);
-  assert.match(out, /config\.capnp \(\d+ binding\(s\), as the gateway's config is rendered with them\)/);
+  assert.match(out, /, gateway\/config\.capnp \(\d+ binding\(s\)\)/);
   assert.match(out, /wrangler\.toml \(\d+ var\(s\)\)/);
 });
 

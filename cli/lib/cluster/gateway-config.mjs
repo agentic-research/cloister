@@ -243,11 +243,12 @@ function headerEnd(src, kind) {
  * it at /etc/cloister beside gateway.json.
  *
  * Throws, by name: for a cluster no bundle of which runs the gateway; for a
- * template whose built Worker is not the gateway's, or that embeds a file
+ * template whose built Worker is not the gateway's, that embeds a file
  * anywhere but in that Worker's modules (a path in the rendered config is
- * read from gateway/, not from the checkout); for a port its socket cannot
- * serve; and for a connection the bindings cannot carry
- * (emitConnectionBindings).
+ * read from gateway/, not from the checkout), or that writes a socket (the
+ * render writes the list, so one written there would serve nothing); for a
+ * port its socket cannot serve; and for a connection the bindings cannot
+ * carry (emitConnectionBindings).
  *
  * @param {string} template config.capnp's text
  * @param {object} cluster a parsed cluster
@@ -294,6 +295,14 @@ export function renderGatewayConfig(template, cluster) {
   const socketFields = configStruct < 0 ? [] : structFields(template, kind, configStruct).filter((f) => f.name === "sockets");
   if (socketFields.length !== 1 || template[socketFields[0].valueStart] !== "[") {
     throw new Error(`config.capnp: the config that holds "${SERVICES_MARKER}" sets "sockets" ${socketFields.length} times, and the render writes one list there (ADR-0090 §2)`);
+  }
+  for (let at = socketFields[0].valueStart + 1; at < socketFields[0].valueEnd - 1; at += 1) {
+    if (kind[at] === COMMENT || /\s/.test(template[at])) continue;
+    throw new Error(
+      `config.capnp line ${lineOf(template, at)} writes a socket, and the render writes the sockets list: one socket for each ` +
+        `port the gateway's host declares in [[bundles.ports]], in place of what the template lists, so a socket written ` +
+        `there would serve nothing. Leave the list empty, and declare the port (ADR-0090 §2)`,
+    );
   }
   const usingAt = template.split("\n").findIndex((line) => line.trim() === USING_WORKERD);
   const usingLines = template.split("\n").filter((line) => line.trim() === USING_WORKERD);

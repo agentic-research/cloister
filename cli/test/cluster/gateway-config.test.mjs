@@ -8,12 +8,12 @@
 // Evaluated, it holds the modules beside it and the template's own fields of
 // the Worker's code, and the template's digest.
 //
-// `cloister cluster generate` renders gateway/config.capnp for one cluster.
-// Evaluated with the image's code, the rendered config is the config the
-// rails read (the template, with what workerd-bindings.mjs writes for the
-// cluster), with the bindings and sockets the render writes beside it. That
-// holds the two together until the rails read each cluster directory's
-// rendered config (ADR-0090 §8).
+// `cloister cluster generate` renders gateway/config.capnp for one cluster:
+// the template, with the cluster's connections written at its markers
+// (workerd-bindings.mjs), the declaration and the two digests on the
+// gateway's Worker, and a socket for each port of its host. Evaluated with
+// the image's code, it is the config the host serves, and the one
+// lint:bundle-isolation reads for that cluster directory (ADR-0090 §8).
 //
 // The built Worker is found by the marker its modules list holds, never by
 // its place in the text, and a template the render cannot read is refused
@@ -51,7 +51,7 @@ import {
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../lib/cluster/toml-to-cluster.mjs";
-import { BINDINGS_MARKER, SERVICES_MARKER, withConnectionBindings } from "../../lib/cluster/workerd-bindings.mjs";
+import { BINDINGS_MARKER, SERVICES_MARKER } from "../../lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, capnpString, noNetworkServiceValue } from "../../lib/cluster/workerd-no-network.mjs";
 import { evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
 import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../../lint/lib/workerd-run.mjs";
@@ -64,10 +64,7 @@ const TEMPLATE = readFileSync(join(REPO, "config.capnp"), "utf8");
 /** The smallest valid wasm module, its magic number and version, which workerd compiles. */
 const WASM = Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]);
 
-/**
- * The no-network Worker's entry as `capnp eval` prints it. It is what
- * lint:bundle-isolation gives the model, so the model here is the rail's.
- */
+/** The no-network Worker's entry as `capnp eval` prints it: what the emitter writes into every config (ADR-0013). */
 const NO_NETWORK = evalWorkerdValue(REPO, "Service", noNetworkServiceValue());
 
 /** The modules of the Worker service `name` in an evaluated config. */
@@ -95,32 +92,6 @@ function writeRendered(dir, text, declaration = "{}\n") {
   writeFileSync(join(dir, GATEWAY_CONFIG_FILE), text);
   writeFileSync(join(dir, "gateway", GATEWAY_FILES.declaration), declaration);
   return join(dir, GATEWAY_CONFIG_FILE);
-}
-
-/** Services by name, each Worker's bindings by name, modules left out: what a binding check reads. */
-function bindingView(config) {
-  const out = {};
-  for (const s of [...config.services].sort((a, b) => a.name.localeCompare(b.name))) {
-    if (!s.worker) {
-      out[s.name] = s;
-      continue;
-    }
-    const { modules: _modules, bindings = [], ...rest } = s.worker;
-    const byName = [...bindings].sort((a, b) => a.name.localeCompare(b.name)).map((b) => [b.name, b]);
-    out[s.name] = { ...s, worker: { ...rest, bindings: Object.fromEntries(byName) } };
-  }
-  return out;
-}
-
-/** `config` without the bindings the render writes onto the gateway's Worker. */
-function withoutRendered(config) {
-  const names = Object.values(GATEWAY_BINDINGS);
-  return {
-    ...config,
-    services: config.services.map((s) =>
-      s.name === GATEWAY_WORKER && s.worker ? { ...s, worker: { ...s.worker, bindings: s.worker.bindings.filter((b) => !names.includes(b.name)) } } : s,
-    ),
-  };
 }
 
 // ── The build: code.capnp (§1) ─────────────────────────────────────────────
@@ -188,14 +159,12 @@ const DECLARATIONS = [".", ...readdirSync(join(REPO, "recipes"), { withFileTypes
   .map((d) => join("recipes", d.name))];
 
 for (const where of DECLARATIONS) {
-  test(`the rendered config is the config the rails read, with what the render writes beside it: ${where === "." ? "this repository's cluster.toml" : where}`, async () => {
+  test(`the rendered config carries the declaration, the two digests and a socket for each port: ${where === "." ? "this repository's cluster.toml" : where}`, async () => {
     const cluster = await parseTomlToCluster(readFileSync(join(REPO, where, "cluster.toml"), "utf8"));
     const dir = sandbox("gateway-render-");
     try {
       const declaration = readFileSync(join(REPO, where, "gateway", GATEWAY_FILES.declaration), "utf8");
       const rendered = evalGatewayConfig(writeRendered(dir, renderGatewayConfig(TEMPLATE, cluster), declaration), REPO);
-      const model = withConnectionBindings(evalCheckoutConfig(REPO), cluster, NO_NETWORK);
-      assert.deepEqual(bindingView(withoutRendered(rendered)), bindingView(model));
 
       // The declaration, and the digests of the template it was rendered
       // with and of the one the code was built with: one template here.
@@ -335,9 +304,7 @@ const config :Workerd.Config = (
     ( name = "${GATEWAY_WORKER}", worker = .cloisterWorker ),
     ${SERVICES_MARKER}
   ],
-  sockets = [
-    ( name = "http", address = "*:8787", http = (), service = "${GATEWAY_WORKER}" ),
-  ],
+  sockets = [],
 );
 `;
 
@@ -395,7 +362,8 @@ test("a template the render cannot write the gateway's config from is refused, n
     ["a binding the render writes", base(`( name = "NOTE", text =`, `( name = "${GATEWAY_BINDINGS.declaration}", text =`), /config\.capnp line \d+ names "CLOISTER_GATEWAY", a binding the render writes onto the gateway's Worker/],
     ["an embed outside the built Worker's modules", base(`esModule = ${JSON.stringify(OTHER_MODULE)}`, `esModule = embed "other.js"`), /config\.capnp line \d+ embeds a file, and only the built Worker's modules may/],
     ["no services marker", base(`    ${SERVICES_MARKER}\n`, ""), /config\.capnp has 0 "# @cloister:connection-services" line\(s\)/],
-    ["no sockets", base(`  sockets = [\n    ( name = "http", address = "*:8787", http = (), service = "${GATEWAY_WORKER}" ),\n  ],\n`, ""), /sets "sockets" 0 times/],
+    ["no sockets", base("  sockets = [],\n", ""), /sets "sockets" 0 times/],
+    ["a socket written in the template", base("  sockets = [],", `  sockets = [ ( name = "http", address = "*:8787", http = (), service = "${GATEWAY_WORKER}" ) ],`), /config\.capnp line \d+ writes a socket, and the render writes the sockets list: one socket for each port the gateway's host declares/],
     ["two schema imports", base(`using Workerd = import "/workerd/workerd.capnp";\n`, `using Workerd = import "/workerd/workerd.capnp";\nusing Workerd = import "/workerd/workerd.capnp";\n`), /config\.capnp has 2 `using Workerd = import "\/workerd\/workerd\.capnp";` line\(s\)/],
   ];
   for (const [label, template, message] of cases) assert.throws(() => renderGatewayConfig(template, cluster), message, label);
@@ -485,9 +453,7 @@ const config :Workerd.Config = (
       ),
     ),
   ],
-  sockets = [
-    ( name = "http", address = "*:8080", http = (), service = "${GATEWAY_WORKER}" ),
-  ],
+  sockets = [],
 );
 
 const gatewayWorker :Workerd.Worker = (
@@ -691,9 +657,8 @@ test("the graph's edges of a host are what generate writes: a binding inside it,
     // compose gives the host the directory generate wrote, where its command reads it.
     assert.ok(compose.services.edge.volumes.includes(`./gateway:${GATEWAY_MOUNT}:ro`), JSON.stringify(compose.services.edge.volumes));
 
-    // The config the rails read is this one, for a Worker inside a host too.
+    // The template, as written, to compare the hosted Worker's module with.
     const declared = evalWorkerdConfig(join(dir, "config.capnp"), REPO);
-    assert.deepEqual(bindingView(withoutRendered(emitted)), bindingView(withConnectionBindings(declared, cluster, NO_NETWORK)));
     // The image's code is the host's own Worker's, and the hosted Worker's
     // module is as the template writes it. The no-network Worker it names
     // is there, once.
@@ -711,8 +676,8 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
   const listener = await target();
   let workerd;
   try {
-    // lint:bundle-isolation, on the declaration and on config.capnp as
-    // written. It is run as `task lint` runs it, in a tree of its own.
+    // lint:bundle-isolation, on the declaration and on the config generate
+    // rendered from it. It is run as `task lint` runs it, in a tree of its own.
     const clusterTs = join(dir, "src", "generated", "cluster.ts");
     mkdirSync(join(dir, "src", "generated"), { recursive: true });
     writeFileSync(clusterTs, renderClusterTs(await parseTomlToCluster(HOST_CLUSTER)));
@@ -733,7 +698,7 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
       rail.stdout,
     );
     // And held the host's socket to its port, and its port to the socket.
-    assert.match(rail.stdout, /\n {2}1 edge\(s\) inside "edge"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, 1 socket\(s\), each serving its own Worker at a port it declares, and 1 listener\(s\) it declares, each a socket config\.capnp serves, for Inv 19/);
+    assert.match(rail.stdout, /\n {2}1 edge\(s\) inside "edge"'s workerd, 1 Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, 1 socket\(s\), each serving its own Worker at a port it declares, and 1 listener\(s\) it declares, each a socket gateway\/config\.capnp serves, for Inv 19/);
 
     // The config generate rendered, run as the host's args run it, with the
     // build's code on the import path. Three things are the run's and not
