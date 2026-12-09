@@ -17,7 +17,8 @@ import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
-import { WORKSPACE_PATH } from "../../lib/cluster/workspace.mjs";
+import { WORKSPACE_PATH, WORKSPACE_PLACEMENTS } from "../../lib/cluster/workspace.mjs";
+import { PLACEMENT_KINDS } from "../../lib/cluster/connections.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -75,14 +76,19 @@ test("a microvm plan carries the declared workspace for the host runtime, and on
 });
 
 test("a placement that does not give a workspace refuses the declaration, by name", async () => {
-  const placed = toml({
-    workspace: "read",
-    extra: '\n[[bundles.placements]]\nenv = "prod"\nkind = "kubernetes"\nmanifest = "tool.yaml"\n',
-  });
-  await assert.rejects(
-    parseTomlToCluster(placed),
-    /bundle "tool" declares workspace = "read", and its "kubernetes" placement for env "prod" does not give it one/,
-  );
+  // Every placement kind that does not give a workspace, so a new one is held too.
+  const refusing = PLACEMENT_KINDS.filter((kind) => !WORKSPACE_PLACEMENTS.includes(kind));
+  assert.deepEqual(refusing, ["kubernetes", "knative", "cloudRun"]);
+  for (const kind of refusing) {
+    const placed = toml({
+      workspace: "read",
+      extra: `\n[[bundles.placements]]\nenv = "prod"\nkind = "${kind}"\n`,
+    });
+    await assert.rejects(
+      parseTomlToCluster(placed),
+      new RegExp(`bundle "tool" declares workspace = "read", and its "${kind}" placement for env "prod" does not give it one`),
+    );
+  }
 });
 
 test("a workspace value other than read or write is refused, and so is one shared between tenants", async () => {

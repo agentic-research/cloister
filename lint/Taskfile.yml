@@ -138,6 +138,11 @@ tasks:
     cmds:
       - node lint/rust-exits.mjs
 
+  lint:guarantees:
+    desc: "What holds each of core's five guarantees (ADR-0081 §2), in core and on every placement kind: GUARANTEES in lint/guarantees.mjs states them word for word as the ADR does, cites tests and CI jobs that check them, and lists each gap with the work that ends it. A cited test is one the gate runs, registered once under that title, and run to its end (lint/lib/test-registrations.mjs reports a skip, a condition, a loop, an early return or a skipping hook as not run); a cited CI job runs on every pull request into main with no condition of its own, ci-ok fails when it fails, and one of its steps runs exactly `task <name>` from the root; a gap's exit names a bead, a repo#N issue or an ADR."
+    cmds:
+      - node lint/guarantees.mjs
+
   lint:conflict-markers:
     desc: "No merge-conflict markers (<<<<<<< , ||||||| , =======, >>>>>>> ) at line start in any tracked text file (cloister-991e65). Two diff3 base markers reached CHANGELOG.md, one already on main, because nothing parses markdown."
     cmds:

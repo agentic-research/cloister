@@ -45,6 +45,7 @@ import { parse as parseShell } from "shell-quote";
 import { FlagsError, parseFlags } from "../cli/lib/flags.mjs";
 import { COMMANDS, GLOBAL_OPTIONS, commandFor } from "../cli/surface.mjs";
 import { isDatedRecord } from "./lib/dated-records.mjs";
+import { listedTasks } from "./lib/task-list.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_FENCES = new Set(["sh", "bash", "shell", "console"]);
@@ -242,12 +243,7 @@ function parsedProblem(declared, after) {
  * (recipes/_shared/), since the docs tell a user to run those inside one.
  */
 export function taskNames(root = ROOT) {
-  // Names only. `--no-status` leaves out whether each task is up to date,
-  // which this rail has no use for and which Task works out by hashing every
-  // task's sources.
-  const list = (cwd, args = []) => JSON.parse(execFileSync("task", ["--list-all", "--json", "--no-status", ...args], { cwd, encoding: "utf8" }))
-    .tasks.flatMap((t) => [t.name, ...(t.aliases ?? [])]);
-  return new Set([...list(root), ...list(resolve(root, "recipes/_shared"), ["--taskfile", "Taskfile.yml"])]);
+  return new Set([...listedTasks(root), ...listedTasks(resolve(root, "recipes/_shared"), ["--taskfile", "Taskfile.yml"])]);
 }
 
 /** Why `args` (after `task`) names a task that does not exist, or null. */

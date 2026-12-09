@@ -425,12 +425,15 @@ function emitBundleContainer(lines, b, cluster, colocation, tenant, stateVolumes
   if (edge.length > 0 && nsHost) {
     throw new Error(`emit-compose: bundle "${b.name}" declares ${edge.map((p) => `port "${p.name}"`).join(", ")} with expose = "edge", but it runs inside "${nsHost}"'s network namespace and has no ports of its own to publish. Declare the port on "${nsHost}"`);
   }
-  if (edge.length > 0 && !tenant) {
+  if (edge.length > 0 && tenant) {
+    // Every tenant's instance would ask for the same host port. Publishing
+    // none of them, with a comment, would drop the need the declaration
+    // states (ADR-0078).
+    throw new Error(`emit-compose: bundle "${b.name}" is perTenant and declares ${edge.map((p) => `port "${p.name}"`).join(", ")} with expose = "edge", and one host port cannot serve every tenant's instance. Reach the tenants through the bundle that dispatches to them, or declare the port expose = "cluster" (ADR-0078)`);
+  }
+  if (edge.length > 0) {
     lines.push(`    ports:`);
     for (const p of edge) lines.push(`      - ${publishedPort(p.port, p.port)}`);
-  } else if (edge.length > 0) {
-    // Every tenant's instance would ask for the same host port.
-    lines.push(`    # not published: ${edge.map((p) => p.port).join(", ")} — one host port cannot serve every tenant's instance`);
   }
   if (ext.httpPort > 0 && !nsHost && !edge.some((p) => p.port === ext.httpPort)) {
     // The bundle's own port row for this listener, when it declares one.

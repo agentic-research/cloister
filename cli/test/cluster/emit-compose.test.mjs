@@ -924,13 +924,14 @@ test("emitCompose: an edge port on the bundle inside the gateway's namespace is 
   assert.throws(() => emitCompose(cluster), /bundle "mache" declares port "http" with expose = "edge", but it runs inside "cloister-router"'s network namespace[\s\S]*Declare the port on "cloister-router"/);
 });
 
-test("emitCompose: a tenant instance's edge port is not published, and the file says why", () => {
+test("emitCompose: a tenant instance's edge port is refused by name: one host port cannot serve every tenant's instance", () => {
   const cluster = perTenantCluster([{ name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" }]);
   // Added beside the socket port the router's connection targets.
   cluster.bundles.find((b) => b.name === "tenant-app").ports.push({ name: "http", port: 8080, appProtocol: "art.http", expose: "edge" });
-  const block = serviceBlock(emitCompose(cluster), "tenant-app-alice");
-  assert.doesNotMatch(block, /    ports:/);
-  assert.match(block, /    # not published: 8080 — one host port cannot serve every tenant's instance\n/);
+  assert.throws(
+    () => emitCompose(cluster),
+    /^Error: emit-compose: bundle "tenant-app" is perTenant and declares port "http" with expose = "edge", and one host port cannot serve every tenant's instance\. Reach the tenants through the bundle that dispatches to them, or declare the port expose = "cluster" \(ADR-0078\)$/,
+  );
 });
 
 test("emitCompose: network names that would collide are told apart", () => {

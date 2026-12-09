@@ -57,6 +57,12 @@ moved into core, not behind a hook (Consequences). The budget became a coarse
 ceiling (§4). Lines are a proxy; what core does is checked by its guarantees
 (§2) and the import rule (§3), not by managing a number line by line.
 
+**Amended a fourth time when each guarantee was mapped to what holds it.**
+§2 now says where each guarantee is checked, in core and on each placement
+kind, and where it does not hold yet, each gap with the work that ends it.
+`task lint` holds the map to §2's text and to checks that run
+(`lint:guarantees`).
+
 ## Context
 
 A 14 KB HTTPS server that is its own operating system (k15) prompted the
@@ -165,6 +171,47 @@ at their boundary, and no feature may weaken them.
    and recorded.
 5. A need a placement cannot provide is refused by name, never dropped
    (ADR-0078).
+
+**What holds each one (amended 2026-12-09).** `GUARANTEES` in
+`lint/guarantees.mjs` is the map. Core cites tests of the code every
+placement shares. Each placement kind cites the tests and CI jobs that check
+its driver keeps the guarantee, and lists its gaps. `lint:guarantees` refuses:
+
+- a map whose guarantees are not these five, word for word, in this order;
+- a guarantee whose core cites no test, and a placement kind with neither a
+  check nor a gap;
+- a cited test the gate does not run, or one that may not run to its end: it
+  is registered with a modifier or option that skips it, on a condition, in a
+  loop or once per case, or its body or a hook may skip it or return early
+  (`lint/lib/test-registrations.mjs` reads this with TypeScript's parser, and
+  reports what it does not follow as not run);
+- a cited CI job that may not run on a pull request into main, or whose
+  failure `ci-ok` does not fail on;
+- a gap whose exit names no bead, issue or ADR.
+
+It checks that a citation names a check that runs, not that the check is
+right. That is review's.
+
+Two guarantees hold within a scope:
+
+- Guarantee 1 is kept by a locked run. `cluster up --locked` and
+  `cluster k8s --locked` refuse an image no digest pins
+  ([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md)
+  §5), and CI's kind and Knative jobs lower locked. A run that is not locked
+  runs an image the lock does not pin, and the render's header names it.
+  `inspect` reads the workloads a plan describes with no locked mode yet
+  (ADR-0083, Still open).
+- Guarantee 4 holds wherever the lease gate enforces. Its one opt-out,
+  `CLOISTER_MODE=dev` with no authority configured
+  ([ADR-0053](0053-lease-gate-authority-resolution.md)), leaves it off, and
+  `lint:no-dev-mode` refuses a committed config that sets dev mode.
+
+Most of the gaps are one boundary, the one
+[ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)
+names as its north star: a call between bundles is admitted by its channel and
+is not authenticated per call, scoped or recorded; Kubernetes, Knative and
+Cloud Run give a workload its credential; and no placement holds a bundle's
+outbound traffic to the hosts it declares (`cloister-1569a0`).
 
 ### 3. Dependencies point inward
 
