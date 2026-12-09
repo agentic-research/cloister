@@ -137,8 +137,9 @@ echo "→ starting cloister wrangler dev on :$CLST_PORT"
 CLST_PID=$!
 
 # Run from the trap below, which ShellCheck does not follow, so it reads the
-# function as unreachable.
-# shellcheck disable=SC2317
+# function as unreachable (SC2317) and, from ShellCheck 0.11.0, as never
+# invoked (SC2329).
+# shellcheck disable=SC2317,SC2329
 cleanup() {
   kill "$CLST_PID" "$LLO_PID" "$MACHE_PID" 2>/dev/null || true
   # workerd subprocess can outlive `pnpm exec wrangler dev` if SIGTERM races.

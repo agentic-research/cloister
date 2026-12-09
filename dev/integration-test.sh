@@ -101,13 +101,14 @@ epoch_ms() {
 }
 
 # The three cleanup functions run from the trap below, which ShellCheck does
-# not follow, so it reads them as unreachable.
-# shellcheck disable=SC2317
+# not follow, so it reads them as unreachable (SC2317) and, from ShellCheck
+# 0.11.0, as never invoked (SC2329).
+# shellcheck disable=SC2317,SC2329
 cleanup_smoke_containers() {
   docker rm -f cloister-smoke-notme cloister-smoke-llo 2>/dev/null || true
 }
 
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 cleanup_cluster() {
   # Skip if no compose file or if no cloister-* containers remain (the
   # success path already ran `task cluster:down` and the trap would be
@@ -118,7 +119,7 @@ cleanup_cluster() {
   (cd "$CLOISTER_DIR" && task cluster:down >>"$LOG_DIR/cluster-down.log" 2>&1) || true
 }
 
-# shellcheck disable=SC2317
+# shellcheck disable=SC2317,SC2329
 cleanup_all() {
   cleanup_smoke_containers
   cleanup_cluster

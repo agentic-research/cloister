@@ -22,8 +22,11 @@
 // `.shellcheckrc`, in the tree or in a home directory, is not read.
 //
 // ShellCheck must be on PATH (`brew install shellcheck`, `apt-get install
-// shellcheck`); CI installs it from the Ubuntu archive. Exit 0 clean, 1 on a
-// finding, a script no checker reads, or no ShellCheck.
+// shellcheck`); CI installs it from the Ubuntu archive of the runner's
+// release. A later ShellCheck reports what an earlier one does not (0.11.0
+// added SC2329), so a tree an older one passes can fail in CI, whose report
+// is the one a merge is held to. Exit 0 clean, 1 on a finding, a script no
+// checker reads, or no ShellCheck.
 
 import { spawnSync } from "node:child_process";
 import { closeSync, lstatSync, openSync, readSync } from "node:fs";

@@ -24,10 +24,13 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   `node -e` held a JavaScript template literal in single quotes, which reads
   as a shell expansion left unexpanded.
 - Two kinds stay, each with a directive and its reason: a cleanup function a
-  trap runs, which ShellCheck reads as unreachable, and two commands whose
+  trap runs, which ShellCheck reads as unreachable and, from 0.11.0, as never
+  invoked, and two commands whose
   `$` is for the container's shell.
 - CI's lint and verify jobs install ShellCheck from the Ubuntu archive, and
-  the README names it beside the gate's other tools.
+  the README names it beside the gate's other tools. A later ShellCheck
+  reports what an earlier one does not, so a tree an older one passes can
+  still fail in CI, whose report a merge is held to.
 - Shell written inside a workflow step or a Taskfile command is not read by
   it yet.
 
