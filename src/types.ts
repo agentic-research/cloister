@@ -152,17 +152,13 @@ export interface Env extends CoreEnv {
     >;
   };
 
-  // URL vars: the Cloudflare path's address for each peer (wrangler.toml's
-  // [vars], host addresses under `task dev`). Declared empty under workerd,
-  // where a binding below reaches the peer (ADR-0075 §14, Inv 16 (e)).
+  // URL vars the code reads by name: the Cloudflare path's address for a
+  // peer (wrangler.toml's [vars], host addresses under `task dev`). Declared
+  // empty under workerd, where a binding below reaches the peer (ADR-0075
+  // §14, Inv 16 (e)). A backend's URL var is not one: the declaration names
+  // it (`urlBinding`), and lint:binding-parity holds it on Cloudflare.
   ROSARY_MCP_URL: string;  // rosary MCP HTTP endpoint
   SIGNET_URL:     string;  // signet key exchange (empty until deployed)
-  LLO_MCP_URL:    string;  // ley-line-open MCP HTTP endpoint (`leyline daemon --mcp-port`)
-  CANONICAL_HOURS_MCP_URL: string;  // canonical-hours MCP HTTP endpoint (`eve dev`, canonical-hours-f17ca7)
-  /// mache MCP HTTP endpoint (`mache serve --http :7532` under `task dev`).
-  /// Used by the `mache_*` backend with dynamicTools=true (ADR-0006) when
-  /// MACHE_MCP is not bound. Empty, with no binding, disables it.
-  MACHE_MCP_URL?: string;
   /// cloister-companion endpoint (ADR-0005), used when COMPANION is not
   /// bound. Empty, with no binding, disables LeylineNet backends;
   /// `task companion:stub` provides a local-dev listener.

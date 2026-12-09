@@ -123,7 +123,7 @@
 
 import { DurableObject } from "cloudflare:workers";
 import type { Env } from "./types.js";
-import { bindingText } from "./core-env.js";
+import { bindingText, type ConfiguredName } from "./core-env.js";
 import { logEvent } from "./obs/log.js";
 import {
   buildErrorResponse,
@@ -850,8 +850,10 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
   #resolveKekSource(): KekSource {
     const env = this.env;
     // The text an env:// spec names, read by the name the spec gives, and the
-    // helper, read by its own (ADR-0090 §8, amended 2026-12-09).
-    const kekEnv: KekSourceEnv = { text: (name) => bindingText(env, name), helper: env.KEK_HELPER };
+    // helper, read by its own. The spec is a configuration value, and a
+    // deployment's secret, so no path's file holds the name it gives
+    // (ADR-0090 §8, amended 2026-12-09).
+    const kekEnv: KekSourceEnv = { text: (name: ConfiguredName) => bindingText(env, name), helper: env.KEK_HELPER };
     const explicit = kekSourceSpec(env);
     if (explicit.length === 0) {
       throw new Error(

@@ -8,6 +8,34 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `lint:binding-parity` holds each name the declaration gives
+
+- The code reads a backend's binding and URL var, the actor's key and a
+  tenant's binding through `bindingNamed`, by the names the declaration gives
+  (`gateway/gateway.json`), so the rail held none of them to a path. Each
+  field that gives one is typed `BindingName<K, P>` now (`src/core-env.ts`):
+  `K` is the kind its reader takes, and `P` the paths that bind it. A
+  backend's `urlBinding` is Cloudflare's alone, and its `serviceBinding`
+  workerd's.
+- The rail reads each cluster directory's declaration as the gateway's type,
+  and holds each name it gives on each path its field names, as that kind:
+  the root's on workerd and Cloudflare, a recipe's on the workerd config its
+  `cluster.toml` renders. A field left out is refused on those paths unless
+  its type admits it (`| ""`), as the actor's key does.
+- It refuses a name that reaches a reader from anywhere but the declaration:
+  a value given to a parameter of type `BindingName` is a field of that type
+  or such a parameter, naming kinds the parameter reads. The variable an
+  `env://` key spec names is a `ConfiguredName`, read only in the vault's key
+  source (`CONFIGURED_READS`), and an entry there that reads none is refused.
+- It found canonical-hours unreachable under workerd: its backend named no
+  service binding. The input declares `serviceBinding =
+  "CANONICAL_HOURS_MCP"`, which the render writes into the gateway's config
+  as it writes the LLO daemon's (ADR-0075 §17), and `task serve:local` gives
+  its address.
+- `config.capnp` no longer declares `LLO_MCP_URL`, `MACHE_MCP_URL` and
+  `CANONICAL_HOURS_MCP_URL` empty, and `Env` no longer lists them: the code
+  reads none of them by name.
+
 ### 2026-12 — `lint:binding-parity` reads the code by type
 
 - The rail took the names the gateway's code reads from its text, by a
@@ -36,7 +64,7 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   a backend's `urlBinding` and `serviceBinding` to both paths. It never read
   the declaration that gives them. An input's `serviceBinding`, which the
   backends generated from it inherit, is bound on the workerd path by Inv 16
-  (d); the rest is the rail's next change (ADR-0090 §8, "Still open").
+  (d); the change above holds the rest (ADR-0090 §8, amended a second time).
 
 ### 2026-12 — The vault refuses a `file://` key source
 

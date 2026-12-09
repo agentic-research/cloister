@@ -14,6 +14,8 @@
  * unions) — exactly one variant key is present on each value.
  */
 
+import type { BindingName } from "../core-env.js";
+
 // ── Top-level ─────────────────────────────────────────────────────────────
 
 export interface Gateway {
@@ -100,8 +102,12 @@ export interface Actor {
   fingerprint:     string;
   /** "ed25519" | "ml-dsa-44" */
   algorithm:       string;
-  /** Env-var binding name holding the master public key (SPKI/raw bytes). */
-  pubkeyBinding:   string;
+  /**
+   * Env-var binding name holding the master public key (SPKI/raw bytes).
+   * Left out, the identity routes publish no key, as they do when the
+   * binding's value is empty; a cluster that declares none of them gives none.
+   */
+  pubkeyBinding:   BindingName<"text"> | "";
   /** URL to attestation chain repo, or empty for in-DO storage. */
   attestationRepo: string;
   /** Off-platform endpoint (CF Tunnel hostname, etc.), or empty. */
@@ -274,7 +280,7 @@ export interface TenantDispatchRow {
   readonly name: string;
   readonly mode: string;
   readonly matchValue: string;
-  readonly binding: string;
+  readonly binding: BindingName<"service">;
 }
 
 export interface McpRouteSpec {
@@ -309,7 +315,7 @@ export type BackendKind =
 // ── Backend kinds ─────────────────────────────────────────────────────────
 
 export interface DoBackend {
-  binding: string;
+  binding: BindingName<"namespace">;
   keyArg:  string;
   tools:   readonly McpToolSpec[];
 }
@@ -324,8 +330,13 @@ export interface HttpForwardBackend {
    * populated so the same manifest works locally (Service binding →
    * `external` server in config.capnp) and on CF prod (URL var → public
    * internet fetch).
+   *
+   * Cloudflare binds it, and workerd does not: Cloudflare has no external
+   * services, and a text binding in a workerd config holds no http(s) URL
+   * (Inv 16 (e), ADR-0075 §14), so workerd reaches the peer through
+   * `serviceBinding` alone.
    */
-  urlBinding:    string;
+  urlBinding:    BindingName<"text", "cloudflare">;
   tools:         readonly McpToolSpec[];
   /**
    * When true, `tools/list` is fetched from `urlBinding` at request time and
@@ -378,8 +389,12 @@ export interface HttpForwardBackend {
    * `Fetcher`; otherwise the runtime falls back to `urlBinding`.
    * Introduced by cloister-b65a20 — append-only schema field at
    * ordinal `@6` in `HttpForwardBackend`.
+   *
+   * workerd binds it, from the connection or the input of its name (ADR-0075
+   * §14, §17), and a backend workerd serves declares it, though the schema
+   * leaves it optional: `urlBinding` is not bound there.
    */
-  serviceBinding?: string;
+  serviceBinding?: BindingName<"service", "workerd">;
   /**
    * Explicit list of upstream tool names this backend handles. When
    * non-empty, the backend filters its derived (upstream `tools/list`)
@@ -398,7 +413,7 @@ export interface HttpForwardBackend {
 }
 
 export interface ServiceBindingBackend {
-  binding: string;
+  binding: BindingName<"service">;
   tools:   readonly McpToolSpec[];
 }
 
@@ -414,7 +429,12 @@ export interface UdsForwardBackend {
  * (UDS/TCP/capnp-RPC). The wire schema lives at `wire/cloister.capnp`.
  */
 export interface LeylineNetBackend {
-  companionUrlBinding: string;
+  /**
+   * The URL var Cloudflare reaches the companion through. workerd reaches it
+   * through the `COMPANION` binding, the gateway's connection to it
+   * (src/manifest/backends/companion.ts), and binds no URL var.
+   */
+  companionUrlBinding: BindingName<"text", "cloudflare">;
   upstreamId:          string;
   tools:               readonly McpToolSpec[];
 }
@@ -422,13 +442,13 @@ export interface LeylineNetBackend {
 // ── Non-MCP route kinds ───────────────────────────────────────────────────
 
 export interface ServiceBindingProxySpec {
-  binding:      string;
+  binding:      BindingName<"service">;
   upstreamHost: string;
   stripPrefix:  string;
 }
 
 export interface HttpProxySpec {
-  urlBinding:  string;
+  urlBinding:  BindingName<"text">;
   stripPrefix: string;
 }
 

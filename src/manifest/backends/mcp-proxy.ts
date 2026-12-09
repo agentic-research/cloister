@@ -267,7 +267,7 @@ export class McpProxyToolBackend implements ToolBackend {
    * neither route is configured (binding empty AND URL var empty).
    */
   private resolveUpstream(env: Env): Upstream | null {
-    const endpoint = bindingEndpoint(env, this.spec.serviceBinding ?? "");
+    const endpoint = bindingEndpoint(env, this.spec.serviceBinding);
     if (endpoint) {
       const syntheticUrl = `${SERVICE_BINDING_SYNTHETIC_HOST}/mcp`;
       return {
@@ -289,8 +289,9 @@ export class McpProxyToolBackend implements ToolBackend {
    *
    * Both routes are operator-declared and neither is caller-steerable (§21.2):
    * the service-binding name and the URL var both come from the declaration,
-   * and no tool argument reaches either. That each deployment path binds them
-   * is held only in part (ADR-0090 §8, amended 2026-12-09, "Still open").
+   * and no tool argument reaches either. lint:binding-parity holds each on the
+   * deployment path that binds it, as the kind it is read as (ADR-0090 §8,
+   * amended 2026-12-09).
    *
    * The service-binding route reports the BINDING, not the synthetic URL the
    * fetch is dressed in. `SERVICE_BINDING_SYNTHETIC_HOST` exists so workerd has
@@ -304,9 +305,8 @@ export class McpProxyToolBackend implements ToolBackend {
    * never contacted.
    */
   contentOrigin(env: Env): OriginSet {
-    const bindingName = this.spec.serviceBinding ?? "";
-    if (bindingEndpoint(env, bindingName)) {
-      return [fetchedOrigin(`cloister:service-binding/${bindingName}`)];
+    if (bindingEndpoint(env, this.spec.serviceBinding)) {
+      return [fetchedOrigin(`cloister:service-binding/${this.spec.serviceBinding}`)];
     }
     const url = bindingText(env, this.spec.urlBinding);
     return url === undefined ? [] : [fetchedOrigin(url)];

@@ -486,7 +486,7 @@ export const cluster: Cluster = {
       "provides": [],
       "requires": [],
       "urlBinding": "CANONICAL_HOURS_MCP_URL",
-      "serviceBinding": "",
+      "serviceBinding": "CANONICAL_HOURS_MCP",
       "tenancy": {
         "mode": "",
         "workerdId": "",

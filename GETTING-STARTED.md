@@ -1119,9 +1119,11 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    or `Env` (`src/core-env.ts`, `src/types.ts`), and is declared on both
    paths, as the kind the code reads it as, or listed with its reason in
    `DECLARED_ASYMMETRY` (`lint/binding-parity.mjs`). A backend's
-   `urlBinding` is a name the declaration gives, which the code reads
-   through `bindingNamed`: declare it on both paths too, in `wrangler.toml`'s
-   `[vars]` and in `config.capnp` as empty text. No rail holds that yet
+   `urlBinding` and `serviceBinding` are names the declaration gives, which
+   the code reads through `bindingNamed`. Declare the `urlBinding` in
+   `wrangler.toml`'s `[vars]` alone, since a workerd config holds no URL;
+   the `serviceBinding` is bound under workerd as above.
+   `lint:binding-parity` holds each on the path that binds it
    ([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
    §8).
 4. Run `task cluster:toml cluster:ts`. `cluster:toml` writes the gateway's

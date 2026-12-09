@@ -32,19 +32,57 @@ export function isHttpEndpoint(value: unknown): value is HttpEndpoint {
   return typeof value === "object" && value !== null && typeof (value as { fetch?: unknown }).fetch === "function";
 }
 
+/** The kinds of binding the gateway reads: a text, a Durable Object namespace, and a service. */
+export type BindingKind = "text" | "namespace" | "service";
+
 /**
- * What `env` binds at `name`, of whatever kind, or undefined.
- *
- * The one place the gateway reads a binding whose name it computes: a name its
- * declaration gives (a backend's binding, the actor's public key, a tenant's)
- * or one a configuration value gives (the variable the vault's key spec names).
- * A name the code knows is read as a property of `CoreEnv` or `Env`, never
- * through this function: TypeScript checks it, and `lint:binding-parity` holds
- * it to each deployment path and refuses any other place a value of either
- * type loses its properties (ADR-0090 §8, amended 2026-12-09).
+ * The deployment paths: workerd, serving the config `cloister cluster
+ * generate` renders for a cluster directory (gateway/config.capnp), and
+ * Cloudflare, deploying wrangler.toml.
  */
-export function bindingNamed(env: CoreEnv, name: string): unknown {
-  return name === "" ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];
+export type DeploymentPath = "workerd" | "cloudflare";
+
+/**
+ * A binding's name that the gateway's declaration gives (gateway/gateway.json).
+ * A field of the declaration's types (src/manifest/types.ts) is typed by it, and
+ * so is a parameter that carries one to `bindingNamed`. `K` is the kind the code
+ * reads the binding as, and `P` the deployment paths that bind it for the
+ * gateway to reach what it names.
+ *
+ * It is `string` to TypeScript, and lint:binding-parity reads it (ADR-0090 §8,
+ * amended 2026-12-09). The rail holds the name each field of this type gives,
+ * in each cluster directory's declaration, to each path in `P`, as `K`. A
+ * field the declaration leaves out names nothing a path can bind, so it is
+ * refused on those paths, unless its type admits leaving it out
+ * (`BindingName<K, P> | ""`). And the rail refuses a value of this type that
+ * does not come from such a field, so every name the code reads through
+ * `bindingNamed` is one the declaration gives.
+ */
+export type BindingName<K extends BindingKind = BindingKind, P extends DeploymentPath = DeploymentPath> = string;
+
+/**
+ * A binding's name that a configuration value gives: the variable an `env://`
+ * key spec names (vault/src/kek-source.ts). It is `string` to TypeScript. The
+ * configuration value is a deployment's secret, so no path's file holds the
+ * name, and lint:binding-parity admits it only in the files it lists
+ * (ADR-0090 §8, amended 2026-12-09).
+ */
+export type ConfiguredName = string;
+
+/**
+ * What `env` binds at `name`, of whatever kind, or undefined, as it is when
+ * `name` is undefined or empty.
+ *
+ * The one place the gateway reads a binding whose name it does not know: one
+ * its declaration gives (`BindingName`) or one a configuration value gives
+ * (`ConfiguredName`). A name the code knows is read as a property of `CoreEnv`
+ * or `Env`, never through this function: TypeScript checks it, and
+ * `lint:binding-parity` holds it to each deployment path and refuses any other
+ * place a value of either type loses its properties (ADR-0090 §8, amended
+ * 2026-12-09).
+ */
+export function bindingNamed(env: CoreEnv, name: BindingName | undefined): unknown {
+  return name === undefined || name === "" ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];
 }
 
 /** The text a binding holds, or undefined when it holds none, an empty one, or another kind. */
@@ -53,12 +91,12 @@ export function boundText(value: unknown): string | undefined {
 }
 
 /** The text `env` binds at `name`, or undefined when it binds none, an empty one, or another kind. */
-export function bindingText(env: CoreEnv, name: string): string | undefined {
+export function bindingText(env: CoreEnv, name: BindingName<"text"> | undefined): string | undefined {
   return boundText(bindingNamed(env, name));
 }
 
 /** The endpoint `env` binds at `name`, or undefined when it binds none or another kind. */
-export function bindingEndpoint(env: CoreEnv, name: string): HttpEndpoint | undefined {
+export function bindingEndpoint(env: CoreEnv, name: BindingName<"service"> | undefined): HttpEndpoint | undefined {
   const value = bindingNamed(env, name);
   return isHttpEndpoint(value) ? value : undefined;
 }

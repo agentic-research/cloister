@@ -18,11 +18,13 @@ import { tmpdir } from "node:os";
 import {
   bindingsOnWorkerd,
   bindingsInWrangler,
+  clusterDirectories,
+  declaredNameViolations,
   findViolations,
   DECLARED_ASYMMETRY,
   isDevModeName,
 } from "../binding-parity.mjs";
-import { COMPUTED_READER, envReads } from "../lib/env-reads.mjs";
+import { COMPUTED_READER, CONFIGURED_READS, envReads } from "../lib/env-reads.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
@@ -38,20 +40,30 @@ function replaceOnce(text, from, to) {
 /** wrangler.toml declaring each of `names` in [vars], as text. */
 const vars = (...names) => `[vars]\n${names.map((name) => `${name} = ""\n`).join("")}`;
 
+/** A declaration whose type declares nothing: the gateway's type, and a value of it. */
+const EMPTY_DECLARATION = Object.freeze({ types: "export interface Gateway {}\n", value: {} });
+
 /**
  * A checkout in a scratch directory. src/types.ts declares `Env`, with a
  * property of each name in `env`, typed as its value; it extends `CoreEnv`,
- * which src/core-env.ts declares beside `bindingNamed`. src/x.ts is `code`,
- * which by default reads each name in `env`. wrangler.toml is `wrangler`.
- * config.capnp is this repository's template after `template`, and
- * gateway/config.capnp is what `cloister cluster generate` renders
- * (renderGatewayConfig) from the template after `renderFrom` (by default the
- * one written), then `rendered`. `render: false` writes no gateway/, and
- * `reader: false` no `bindingNamed`. Its node_modules is this repository's,
- * for TypeScript and workerd's schema. The caller removes the directory.
+ * which src/core-env.ts declares beside `bindingNamed`, whose name is typed
+ * `readerName`, and the types a binding's name is written as. src/x.ts is
+ * `code`, which by default reads each name in `env`. wrangler.toml is
+ * `wrangler`. src/manifest/types.ts is `declaration.types`, which declares
+ * the gateway's type, `Gateway`, and gateway/gateway.json is
+ * `declaration.value`. config.capnp is this repository's template after
+ * `template`, and gateway/config.capnp is what `cloister cluster generate`
+ * renders (renderGatewayConfig) from the template after `renderFrom` (by
+ * default the one written), then `rendered`. `files` are written last, by
+ * path. `render: false` writes no gateway/, `reader: false` no
+ * `bindingNamed`, `nameTypes: false` none of the name types, and
+ * `declaration: null` no src/manifest/types.ts. Its node_modules is this
+ * repository's, for TypeScript and workerd's schema. The caller removes the
+ * directory.
  */
 async function checkout({
   env = {}, code, wrangler = "", template = (t) => t, renderFrom = template, rendered = (t) => t, render = true, reader = true,
+  readerName = "string", nameTypes = true, declaration = EMPTY_DECLARATION, files = {},
 } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), "binding-parity-"));
   symlinkSync(resolve(ROOT, "node_modules"), resolve(dir, "node_modules"));
@@ -63,12 +75,22 @@ async function checkout({
   writeFileSync(resolve(dir, "src/core-env.ts"), [
     "export interface CoreEnv { CORE_UNREAD?: string }",
     ...(reader ? [
-      "export function bindingNamed(env: CoreEnv, name: string): unknown {",
-      "  return (env as unknown as Readonly<Record<string, unknown>>)[name];",
+      `export function bindingNamed(env: CoreEnv, name: ${readerName}): unknown {`,
+      "  return name === undefined ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];",
       "}",
+    ] : []),
+    ...(nameTypes ? [
+      'export type BindingKind = "text" | "namespace" | "service";',
+      'export type DeploymentPath = "workerd" | "cloudflare";',
+      "export type BindingName<K extends BindingKind = BindingKind, P extends DeploymentPath = DeploymentPath> = string;",
+      "export type ConfiguredName = string;",
     ] : []),
     "",
   ].join("\n"));
+  if (declaration !== null) {
+    mkdirSync(resolve(dir, "src/manifest"));
+    writeFileSync(resolve(dir, "src/manifest/types.ts"), declaration.types);
+  }
   writeFileSync(resolve(dir, "src/types.ts"), [
     'import type { CoreEnv } from "./core-env.js";',
     "export interface HttpEndpoint { fetch(request: unknown): Promise<unknown> }",
@@ -89,8 +111,12 @@ async function checkout({
   if (render) {
     const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
     mkdirSync(resolve(dir, GATEWAY_DIRECTORY));
-    writeFileSync(resolve(dir, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "{}\n");
+    writeFileSync(resolve(dir, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), `${JSON.stringify(declaration?.value ?? {})}\n`);
     writeFileSync(resolve(dir, GATEWAY_CONFIG_FILE), rendered(renderGatewayConfig(renderFrom(original), cluster)));
+  }
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(resolve(dir, path)), { recursive: true });
+    writeFileSync(resolve(dir, path), text);
   }
   return dir;
 }
@@ -286,6 +312,161 @@ test("a declared asymmetry holds only while the code reads the name and one path
 test("without the environment's interfaces or its reader, the rail does not guess", async () => {
   await inCheckout({ reader: false, render: false }, (dir) => {
     assert.throws(() => envReads(dir), /declares no `function bindingNamed` in src\/core-env\.ts/);
+  });
+  // Nor without the types a binding's name is written as, or the
+  // declaration's: no name the declaration gives could be read.
+  await inCheckout({ nameTypes: false, declaration: null, render: false }, (dir) => {
+    assert.throws(() => envReads(dir), /no `type BindingName` in src\/core-env\.ts, and no `type ConfiguredName` in src\/core-env\.ts, and no `interface Gateway` in src\/manifest\/types\.ts/);
+  });
+});
+
+// ── A name the declaration gives ──────────────────────────────────────────
+//
+// The code reads a backend's binding, the actor's key and a tenant's binding
+// by a name the declaration gives (gateway/gateway.json). Each field that
+// holds one is typed BindingName<K, P> (src/core-env.ts): K the kind its
+// reader takes, P the deployment paths that bind it.
+
+/** A declaration type with a field of each shape: a name both paths bind, one each binds alone, and one that may be left out. */
+const BACKENDS_TYPES = [
+  'import type { BindingName } from "../core-env.js";',
+  "export interface Backend {",
+  '  binding: BindingName<"service">;',
+  '  url: BindingName<"text", "cloudflare">;',
+  '  peer?: BindingName<"service", "workerd">;',
+  '  key?: BindingName<"text"> | "";',
+  "}",
+  "export interface Gateway { backends: Backend[] }",
+  "",
+].join("\n");
+
+/** wrangler.toml declaring LLO_MCP_URL as text and NOTME as a service. */
+const BACKENDS_WRANGLER = '[vars]\nLLO_MCP_URL = ""\n\n[[services]]\nbinding = "NOTME"\nservice = "notme"\n';
+
+test("the shipped declarations name bindings of each kind, on each path, and the rail holds each", () => {
+  const { declaredNames } = envReads(ROOT);
+  const given = declaredNames(JSON.parse(readFileSync(resolve(ROOT, "gateway/gateway.json"), "utf8")), "gateway/gateway.json");
+  const shapes = new Set(given.filter((g) => g.name !== "").map((g) => `${g.kind}:${g.paths.join("+")}`));
+  for (const shape of ["service:workerd+cloudflare", "namespace:workerd+cloudflare", "text:cloudflare", "service:workerd", "text:workerd+cloudflare"]) {
+    assert.ok(shapes.has(shape), `the root's declaration names no binding of the shape ${shape}; got ${[...shapes].join(", ")}`);
+  }
+  const directories = clusterDirectories(ROOT);
+  assert.ok(directories.length > 1, "no recipe was read");
+  assert.ok(directories.filter((d) => d.directory !== ".").every((d) => d.paths.every((p) => p.path === "workerd")), "a recipe has a Cloudflare path");
+  const { violations, held } = declaredNameViolations(ROOT, directories, declaredNames);
+  assert.deepEqual(lines(violations), []);
+  assert.ok(held > 10, `only ${held} bindings held`);
+});
+
+test("the shipped code takes each binding's name from the declaration, and a configured one only where CONFIGURED_READS lists", () => {
+  const { names, configured } = envReads(ROOT);
+  assert.deepEqual(names, []);
+  for (const file of CONFIGURED_READS) {
+    assert.ok(configured.some((at) => at.startsWith(`${file}:`)), `CONFIGURED_READS lists ${file}, where no name a configuration value gives is read: remove it (the list only shrinks)`);
+  }
+  for (const at of configured) assert.ok(CONFIGURED_READS.some((file) => at.startsWith(`${file}:`)), at);
+});
+
+test("a name the declaration gives is held on each path its field's type names, as the kind its reader takes", async () => {
+  const value = { backends: [{ binding: "NOTME", url: "LLO_MCP_URL", peer: "MACHE_MCP" }] };
+  await inCheckout({ wrangler: BACKENDS_WRANGLER, declaration: { types: BACKENDS_TYPES, value } }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), []);
+  });
+  // Another kind on workerd, and missing on Cloudflare; and a name Cloudflare
+  // lacks, given twice, reported once.
+  const drifted = { backends: [{ binding: "INTERLACE_ROOT_PUBKEY", url: "NOPE_URL", peer: "MACHE_MCP" }, { binding: "NOTME", url: "NOPE_URL", peer: "MACHE_MCP" }] };
+  await inCheckout({ wrangler: BACKENDS_WRANGLER, declaration: { types: BACKENDS_TYPES, value: drifted } }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [
+      `gateway/gateway.json at backends[0].binding: names INTERLACE_ROOT_PUBKEY as Backend.binding, which workerd reads as a service, and ${GATEWAY_CONFIG_FILE} declares it as text`,
+      "gateway/gateway.json at backends[0].binding: names INTERLACE_ROOT_PUBKEY as Backend.binding, which cloudflare reads as a service, and wrangler.toml declares no binding of that name",
+      "gateway/gateway.json at backends[0].url and 1 more: names NOPE_URL as Backend.url, which cloudflare reads as a text, and wrangler.toml declares no binding of that name",
+    ]);
+  });
+});
+
+test("a field the declaration leaves out is refused on each path that binds it, unless its type admits leaving it out", async () => {
+  // canonical-hours' backend named no service binding, so under workerd it
+  // reached nothing, and no rail said so.
+  const value = { backends: [{ binding: "NOTME", url: "LLO_MCP_URL" }] };
+  await inCheckout({ wrangler: BACKENDS_WRANGLER, declaration: { types: BACKENDS_TYPES, value } }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [
+      `gateway/gateway.json at backends[0].peer: gives Backend.peer no name, which workerd reads as a service: ${GATEWAY_CONFIG_FILE} can bind none, so its reader there reads nothing, and its type does not admit leaving it out (\`| ""\`)`,
+    ]);
+  });
+});
+
+test("a recipe's declaration is held on the workerd path its config gives, and on no other", async () => {
+  // A recipe ships no wrangler.toml. One whose gateway runs in no bundle
+  // renders no config, so nothing binds what it names.
+  const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
+  const config = renderGatewayConfig(readFileSync(resolve(ROOT, "config.capnp"), "utf8"), cluster);
+  const ghost = JSON.stringify({ backends: [{ binding: "GHOST_SERVICE", url: "NOPE_URL", peer: "MACHE_MCP" }] });
+  const files = {
+    "recipes/served/cluster.toml": "",
+    "recipes/served/gateway/gateway.json": ghost,
+    "recipes/served/gateway/config.capnp": config,
+    "recipes/unserved/cluster.toml": "",
+    "recipes/unserved/gateway/gateway.json": ghost,
+  };
+  const value = { backends: [{ binding: "NOTME", url: "LLO_MCP_URL", peer: "MACHE_MCP" }] };
+  await inCheckout({ wrangler: BACKENDS_WRANGLER, declaration: { types: BACKENDS_TYPES, value }, files }, (dir) => {
+    assert.deepEqual(clusterDirectories(dir).map((d) => [d.directory, d.paths.map((p) => p.file)]), [
+      [".", [GATEWAY_CONFIG_FILE, "wrangler.toml"]],
+      ["recipes/served", [`recipes/served/${GATEWAY_CONFIG_FILE}`]],
+      ["recipes/unserved", []],
+    ]);
+    assert.deepEqual(lines(findViolations(dir, {})), [
+      `recipes/served/gateway/gateway.json at backends[0].binding: names GHOST_SERVICE as Backend.binding, which workerd reads as a service, and recipes/served/${GATEWAY_CONFIG_FILE} declares no binding of that name`,
+    ]);
+  });
+});
+
+test("a binding's name reaches a reader only from the declaration", async () => {
+  // To TypeScript a BindingName is a string, so the checker keeps no name
+  // from anywhere; lint/lib/env-reads.mjs reads where each one comes from.
+  const types = [
+    'import type { BindingName } from "../core-env.js";',
+    'export interface Backend { binding: BindingName<"service"> }',
+    "export interface Gateway { backends: Backend[] }",
+    "",
+  ].join("\n");
+  const code = [
+    'import type { Env } from "./types.js";',
+    'import type { BindingName, ConfiguredName } from "./core-env.js";',
+    'import { bindingNamed } from "./core-env.js";',
+    'import type { Backend } from "./manifest/types.js";',
+    'export const literal = (env: Env) => bindingNamed(env, "GHOST");',
+    'export function local(env: Env) { const name = "GHOST"; return bindingNamed(env, name); }',
+    'export function parameter(env: Env, name: BindingName<"service">) { return bindingNamed(env, name); }',
+    "export const arrow = (env: Env, name: BindingName) => bindingNamed(env, name);",
+    "export function field(env: Env, backend: Backend) { return bindingNamed(env, backend.binding); }",
+    'export function readText(env: Env, name: BindingName<"text">) { return bindingNamed(env, name); }',
+    "export function wrongKind(env: Env, backend: Backend) { return readText(env, backend.binding); }",
+    "export function configured(env: Env, name: ConfiguredName) { return bindingNamed(env, name); }",
+    'export const made: Backend = { binding: "GHOST" };',
+    'export function assign(backend: Backend) { backend.binding = "GHOST"; }',
+    "",
+  ].join("\n");
+  const vault = [
+    'import type { Env } from "./types.js";',
+    'import type { ConfiguredName } from "./core-env.js";',
+    'import { bindingNamed } from "./core-env.js";',
+    "export function kek(env: Env, name: ConfiguredName) { return bindingNamed(env, name); }",
+    "",
+  ].join("\n");
+  const options = { code, readerName: "BindingName | undefined", declaration: { types, value: {} }, files: { "src/vault-store.ts": vault } };
+  await inCheckout(options, (dir) => {
+    const { names, configured } = envReads(dir);
+    assert.deepEqual(names.map((n) => n.at), ["src/x.ts:5", "src/x.ts:6", "src/x.ts:8", "src/x.ts:11", "src/x.ts:12", "src/x.ts:13", "src/x.ts:14"]);
+    assert.deepEqual(configured, ["src/vault-store.ts:4"]);
+    const problem = (at) => names.find((n) => n.at === at).problem;
+    assert.match(problem("src/x.ts:5"), /^`"GHOST"`, given to `name`, is not a field of the declaration's types of type BindingName, or a parameter of that type of a declared function, method or constructor, so no declaration gives the name it reads$/);
+    assert.match(problem("src/x.ts:8"), /^`name`, given to `name`, is not a field/);
+    assert.match(problem("src/x.ts:11"), /^`backend\.binding`, given to `name`, names a binding read as service, and is given to a parameter that reads text$/);
+    assert.match(problem("src/x.ts:12"), /is a name a configuration value gives \(ConfiguredName\), read in a file CONFIGURED_READS does not list$/);
+    assert.match(problem("src/x.ts:13"), /^`binding: "GHOST"` sets Backend\.binding, a binding's name: only the declaration the gateway reads gives one/);
+    assert.match(problem("src/x.ts:14"), /^`backend\.binding = "GHOST"` sets Backend\.binding/);
+    assert.deepEqual(findViolations(dir, {}).map((v) => v.name), names.map((n) => n.at));
   });
 });
 
