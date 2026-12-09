@@ -27,6 +27,42 @@ export interface HttpEndpoint {
   fetch(request: Request): Promise<Response>;
 }
 
+/** Whether `value` answers `fetch`, as a service binding does. */
+export function isHttpEndpoint(value: unknown): value is HttpEndpoint {
+  return typeof value === "object" && value !== null && typeof (value as { fetch?: unknown }).fetch === "function";
+}
+
+/**
+ * What `env` binds at `name`, of whatever kind, or undefined.
+ *
+ * The one place the gateway reads a binding whose name it computes: a name its
+ * declaration gives (a backend's binding, the actor's public key, a tenant's)
+ * or one a configuration value gives (the variable the vault's key spec names).
+ * A name the code knows is read as a property of `CoreEnv` or `Env`, never
+ * through this function: TypeScript checks it, and `lint:binding-parity` holds
+ * it to each deployment path and refuses any other place a value of either
+ * type loses its properties (ADR-0090 §8, amended 2026-12-09).
+ */
+export function bindingNamed(env: CoreEnv, name: string): unknown {
+  return name === "" ? undefined : (env as unknown as Readonly<Record<string, unknown>>)[name];
+}
+
+/** The text a binding holds, or undefined when it holds none, an empty one, or another kind. */
+export function boundText(value: unknown): string | undefined {
+  return typeof value === "string" && value !== "" ? value : undefined;
+}
+
+/** The text `env` binds at `name`, or undefined when it binds none, an empty one, or another kind. */
+export function bindingText(env: CoreEnv, name: string): string | undefined {
+  return boundText(bindingNamed(env, name));
+}
+
+/** The endpoint `env` binds at `name`, or undefined when it binds none or another kind. */
+export function bindingEndpoint(env: CoreEnv, name: string): HttpEndpoint | undefined {
+  const value = bindingNamed(env, name);
+  return isHttpEndpoint(value) ? value : undefined;
+}
+
 export interface CoreEnv {
   // ── Authority: the trust root and the lease gate (ADR-0053) ────────────
 

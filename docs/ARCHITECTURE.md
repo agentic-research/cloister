@@ -691,11 +691,15 @@ Bindings are declared in two files, one per launcher: `config.capnp` for
 `workerd serve` (the template the gateway's config, `gateway/config.capnp`,
 is rendered from) and `wrangler.toml` for Cloudflare. **Those files are the
 list**, with the bindings the render writes from `cluster.toml`.
-`lint:binding-parity` fails when a binding read in `src/` is not
-declared on both paths, unless it carries a declared asymmetry or is one of
-dev mode's names, which no path declares. It reads the
-workerd path in `gateway/config.capnp`, the config the gateway runs. So this
-section names the groups and what each is for, not every entry.
+`lint:binding-parity` fails when a binding the code reads (`src/` and
+`vault/src/`, read by TypeScript's checker) is not declared on both paths, as
+the kind the code reads it as, unless it carries a declared asymmetry or is
+one of dev mode's names, which no path declares. It reads the
+workerd path in `gateway/config.capnp`, the config the gateway runs. A binding
+whose name the declaration gives (a backend's, the actor's key, a tenant's)
+is read through `bindingNamed` and is not held to a path yet
+(ADR-0090 §8). So this section names the groups and what each is for, not
+every entry.
 
 | Group | Bindings | Used for |
 | --- | --- | --- |

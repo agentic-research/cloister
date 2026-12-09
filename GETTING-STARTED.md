@@ -1115,10 +1115,15 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    - **On Cloudflare**, the backend reaches its peer through the URL its
      `urlBinding` names, set in `wrangler.toml`'s `[vars]`.
 
-   A binding `src/` reads by name (`env.X`) is typed in `Env`
-   (`src/types.ts`), and is declared on both paths or listed with its reason
-   in `DECLARED_ASYMMETRY` (`lint/binding-parity.mjs`). `config.capnp`
-   declares such a URL binding as empty text.
+   A binding the code reads by a fixed name (`env.X`) is typed in `CoreEnv`
+   or `Env` (`src/core-env.ts`, `src/types.ts`), and is declared on both
+   paths, as the kind the code reads it as, or listed with its reason in
+   `DECLARED_ASYMMETRY` (`lint/binding-parity.mjs`). A backend's
+   `urlBinding` is a name the declaration gives, which the code reads
+   through `bindingNamed`: declare it on both paths too, in `wrangler.toml`'s
+   `[vars]` and in `config.capnp` as empty text. No rail holds that yet
+   ([ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)
+   §8).
 4. Run `task cluster:toml cluster:ts`. `cluster:toml` writes the gateway's
    directory, `gateway/` (its declaration, `gateway.json`, and its workerd
    config, `config.capnp`), only once the gateway's own reader accepts the

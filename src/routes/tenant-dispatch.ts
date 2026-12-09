@@ -38,6 +38,7 @@
 import type { EdgeRoute } from "../router.js";
 import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.js";
 import type { Env } from "../types.js";
+import { bindingNamed, isHttpEndpoint } from "../core-env.js";
 import { constantTimeErrorResponse } from "../storage/disclosure-cursor.js";
 
 /**
@@ -286,8 +287,8 @@ export class TenantDispatchRoute implements EdgeRoute {
       return notFoundResponse();
     }
     const { row, strippedPath } = matched;
-    const fetcher = (env as unknown as Record<string, unknown>)[row.binding] as Fetcher | undefined;
-    if (!fetcher || typeof fetcher.fetch !== "function") {
+    const bound = bindingNamed(env, row.binding);
+    if (!isHttpEndpoint(bound)) {
       // Operator declared a binding that isn't wired. Return 404 (not
       // 500) so the failure mode is indistinguishable from "no tenant"
       // — keeps the constant-time-404 invariant intact even under
@@ -306,7 +307,7 @@ export class TenantDispatchRoute implements EdgeRoute {
         console.warn(JSON.stringify({
           event:   "tenant_dispatch.unwired_binding",
           binding: row.binding,
-          env_kind: typeof fetcher,
+          env_kind: typeof bound,
           bead:    "cloister-9339c0",
         }));
       }
@@ -322,6 +323,6 @@ export class TenantDispatchRoute implements EdgeRoute {
       forwardUrl = url.toString();
     }
     const forwardedRequest = new Request(forwardUrl, request);
-    return fetcher.fetch(forwardedRequest);
+    return bound.fetch(forwardedRequest);
   }
 }

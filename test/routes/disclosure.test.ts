@@ -127,14 +127,11 @@ describe("DisclosureRoute.handle — happy path", () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_B, prevSelfRef: HASH_A }));
 
-    // Use a DIFFERENT env binding for the surfaced master pubkey so we
-    // can set it WITHOUT triggering the lease gate (which keys on
-    // INTERLACE_ROOT_PUBKEY). This test is about response shape, not auth.
-    const route = new DisclosureRoute(undefined, "INTERLACE_PUBLISHED_MASTER");
-    const res = await route.handle(
-      makeReq(`/interlace/peers/${PEER}`),
-      makeEnv({ INTERLACE_PUBLISHED_MASTER: MASTER_PUBKEY } as unknown as Partial<typeof env>),
-    );
+    // Give the route the master pubkey it publishes, so the test sets it
+    // WITHOUT setting INTERLACE_ROOT_PUBKEY, which turns the lease gate on.
+    // This test is about response shape, not auth.
+    const route = new DisclosureRoute(() => MASTER_PUBKEY);
+    const res = await route.handle(makeReq(`/interlace/peers/${PEER}`), makeEnv());
 
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toMatch(/jsonl/);

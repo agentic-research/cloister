@@ -90,6 +90,7 @@
 
 import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
+import { bindingText } from "../core-env.js";
 import type { Backend, Gateway, McpToolSpec, Route } from "../manifest/types.js";
 import { resolveActorFingerprint } from "./actor-fingerprint.js";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.js";
@@ -240,7 +241,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
 
     // No delegated signer bound — the pre-delegation path, where cloister
     // publishes whatever key the manifest names.
-    const masterB64 = readEnvString(env, this.manifest.actor.pubkeyBinding);
+    const masterB64 = bindingText(env, this.manifest.actor.pubkeyBinding);
     if (!masterB64) {
       // The pubkey binding is unset — without it we can't publish a
       // verification key, so the IdP isn't operational. 503 matches the
@@ -313,7 +314,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // other formats.
     const url = new URL(request.url);
     const requestedName = url.searchParams.get("name");
-    const masterB64 = readEnvString(env, this.manifest.actor.pubkeyBinding);
+    const masterB64 = bindingText(env, this.manifest.actor.pubkeyBinding);
     if (!masterB64) {
       return new Response("nostr: master pubkey binding unset", { status: 503 });
     }
@@ -583,12 +584,6 @@ function baseUrl(request: Request): string {
   // origin, so this is the canonical issuer for the deployment.
   const url = new URL(request.url);
   return `${url.protocol}//${url.host}`;
-}
-
-function readEnvString(env: Env, binding: string): string | undefined {
-  if (!binding) return undefined;
-  const v = (env as unknown as Record<string, unknown>)[binding];
-  return typeof v === "string" && v.length > 0 ? v : undefined;
 }
 
 function jsonResponse(body: unknown): Response {

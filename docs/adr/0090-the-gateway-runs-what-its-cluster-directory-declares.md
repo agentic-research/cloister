@@ -340,6 +340,63 @@ template's, so Inv 12 reads what the image defines. What the graph says of
 an edge inside the gateway's host is then about the config the gateway runs,
 and `insideHostHold`'s "about an image built from it" retires.
 
+**Amended 2026-12-09: the code's reads are read by type.**
+`lint:binding-parity` took the names the code reads from its text, by a
+pattern for `env.X` over `src/`. It counted a name written in a comment, did
+not read `vault/src/`, and saw no read spelled any other way, as one made
+after a cast had erased the environment's type. Fourteen places erased it.
+Three Durable Objects passed theirs to the base class, which types it by
+Cloudflare's `Env`, an empty interface; the vault read it back through casts,
+one of them to a map it gave its key source. Ten times a backend or route
+read the binding its declaration names through `env as unknown as
+Record<…>`, and once a route read `TRUST_STORE`, a fixed name, through a cast
+to a type of its own. So the rail held only what the code happened to spell
+`env.X`.
+
+It now reads the code with TypeScript's checker (`lint/lib/env-reads.mjs`). A
+read is a property access, a literal element access or a destructuring of a
+property `CoreEnv` or `Env` declares, also through a type made of their
+properties (`Pick`, `Partial`), and it has the kind of value the property's
+type is: a text, a Durable Object namespace, or a service (a value that
+answers `fetch`). Each path must declare the name as that kind: under workerd
+a `text` or `fromEnvironment`, a `durableObjectNamespace` or a `service`
+binding; in `wrangler.toml` a `[vars]` string, a `[durable_objects]` binding
+or a `[[services]]` entry. A read whose type is none of these is held only
+through a declared asymmetry, which names the one path that declares it.
+
+A value of either type that reaches a type that does not keep their
+properties (a cast, an argument, a return, an assignment typed otherwise) is
+refused, except in `bindingNamed` (`src/core-env.ts`). That is the one reader
+of a binding whose name the code computes: a backend's binding or URL var,
+the actor's public key, a tenant's binding, the variable an `env://` key spec
+names. `bindingText` and `bindingEndpoint` narrow what it returns. A name the
+code knows is read as a property, so the rail holds it. The disclosure route
+read its two keys, and the `udsForward` backend the companion's URL, through
+names written in the code, which the pattern saw only where a comment spelled
+`env.COMPANION_URL`; they are read by property now. The root key is read
+through `rootPublicKey`, in the CA-bundle source `lint:lease-gate-source`
+names as its reader, and the disclosure key joins `lint:trust-env-locality`'s
+list. The Durable Objects are typed by `Env`, and the
+vault's key source takes a port of two readers: the text a spec names, and
+the helper the vault reads as `KEK_HELPER`, by name, so the rail sees that
+read.
+
+A declared asymmetry holds only while the code reads its name and one path
+declares it, as the kind it is read as, and one that stops holding is
+refused. `MACHE_MCP` and `LSP_MCP` left the list: the code reads them only by
+the names the declaration gives.
+
+Still open: a name the declaration gives is read through `bindingNamed`, so
+this rail does not hold it to a path. Other rails hold some of them on the
+workerd path (Inv 16 (d) binds every input's `serviceBinding`, and Inv 7
+holds a tenant's binding to a connection). Nothing holds a backend's
+`urlBinding` to `wrangler.toml`, or any such name, on either path, to the
+kind its reader takes. The rail's next change reads the declaration,
+`gateway/gateway.json`, through `readGatewayDeclaration`, and holds each name
+it gives to the paths that read it, as that kind. The variable an `env://`
+spec names is chosen by a configuration value, so it is held when the vault
+derives its key, which it refuses to do from an unset one.
+
 ## Not decided here
 
 - **A Worker that a host runs for another bundle** has no code in any image
@@ -400,5 +457,5 @@ and `insideHostHold`'s "about an image built from it" retires.
 | §4 Kubernetes and Knative | not built. The gateway's host declares state, which the Kubernetes lowering does not give yet ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4, where a claim mounted at `/data` is that engineering), so the parser refuses the placement before the ConfigMap would matter. The ConfigMap is built with the claim |
 | §4 microVM | not built. It waits on the gateway running as a guest; until then the parser refuses a microVM placement of the gateway's host |
 | §5 configuration values | built (slice 3). Under compose a secret of the gateway's host is taken from compose's environment (ADR-0074 §4, amendment of 2026-12-09), and a microVM refuses one (§5, "As built"). `renderGatewayConfig` keeps a binding the template takes `fromEnvironment` when the gateway's host declares the value (`gatewayValueRows`, `cli/lib/cluster/hosts.mjs`) and binds it to the empty text otherwise, and `templateEnvironment` names the seven. Every placement sets the host's value rows through `placedEnvRows`: compose writes a literal, `task cluster:dev` passes one as `--var`, and `task serve:local` sets one over the shell's environment. `gen/test/emit-workerd-code.test.mjs` runs the image's workerd on three configs: a declared value it is given is read, a declared value its process lacks reads as unset, and the committed config, which declares none, reads none whatever the process has |
-| §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge") |
+| §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. Since the amendment of 2026-12-09 it reads what the code reads by type, with each read's kind, which each path must declare (`lint/lib/env-reads.mjs`), and refuses a value of `CoreEnv` or `Env` that loses their properties anywhere but `bindingNamed`; a name the declaration gives is not held to a path yet (§8, "Still open"). The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge") |
 | The notes in ADR-0004, ADR-0017, ADR-0031 and ADR-0089 | written with this ADR |

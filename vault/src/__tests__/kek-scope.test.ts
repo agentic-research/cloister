@@ -25,6 +25,11 @@ import {
 } from "../kek-scope";
 import type { KekSourceEnv } from "../kek-source";
 
+/** The port a test gives the source: each text in `texts` under its name, and `helper` as KEK_HELPER. */
+function kekEnv(texts: Readonly<Record<string, string>> = {}, helper?: KekSourceEnv["helper"]): KekSourceEnv {
+  return { text: (name) => (Object.hasOwn(texts, name) ? texts[name] : undefined), helper };
+}
+
 // ── deriveClusterTenantKek — happy path ──────────────────────────────────
 
 describe("deriveClusterTenantKek", () => {
@@ -147,7 +152,7 @@ describe("deriveClusterTenantKek: tenantName validation", () => {
 
 describe("buildKekScopeSource: cluster scope", () => {
   it("resolves via HKDF over the cluster root", async () => {
-    const env: KekSourceEnv = { MY_ROOT_KEK: "cluster-root-bytes" };
+    const env = kekEnv({ MY_ROOT_KEK: "cluster-root-bytes" });
     const scope: KekScope = { kind: "cluster", tenantName: "alice" };
     const src = buildKekScopeSource(scope, "env://MY_ROOT_KEK", new Map(), env);
     const got = await src.resolve();
@@ -156,7 +161,7 @@ describe("buildKekScopeSource: cluster scope", () => {
   });
 
   it("each tenant gets distinct bytes from the same root", async () => {
-    const env: KekSourceEnv = { MY_ROOT_KEK: "shared-root" };
+    const env = kekEnv({ MY_ROOT_KEK: "shared-root" });
     const aliceSrc = buildKekScopeSource(
       { kind: "cluster", tenantName: "alice" },
       "env://MY_ROOT_KEK",
@@ -174,7 +179,7 @@ describe("buildKekScopeSource: cluster scope", () => {
   });
 
   it("propagates errors from the underlying root resolver", async () => {
-    const env: KekSourceEnv = {}; // MY_ROOT_KEK unset
+    const env = kekEnv(); // MY_ROOT_KEK unset
     const src = buildKekScopeSource(
       { kind: "cluster", tenantName: "alice" },
       "env://MY_ROOT_KEK",
@@ -189,7 +194,7 @@ describe("buildKekScopeSource: cluster scope", () => {
 
 describe("buildKekScopeSource: service scope", () => {
   it("loads from the operator's per-service URL spec", async () => {
-    const env: KekSourceEnv = { S1_KEK: "service-1-secret" };
+    const env = kekEnv({ S1_KEK: "service-1-secret" });
     const services = new Map([["s1", "env://S1_KEK"]]);
     const src = buildKekScopeSource(
       { kind: "service", name: "s1" },
@@ -201,7 +206,7 @@ describe("buildKekScopeSource: service scope", () => {
   });
 
   it("throws when the named service has no declared spec", () => {
-    const env: KekSourceEnv = {};
+    const env = kekEnv();
     expect(() =>
       buildKekScopeSource(
         { kind: "service", name: "missing" },
@@ -213,7 +218,7 @@ describe("buildKekScopeSource: service scope", () => {
   });
 
   it("services are independent: different specs → different bytes", async () => {
-    const env: KekSourceEnv = { S1: "secret-1", S2: "secret-2" };
+    const env = kekEnv({ S1: "secret-1", S2: "secret-2" });
     const services = new Map([
       ["s1", "env://S1"],
       ["s2", "env://S2"],
@@ -243,10 +248,10 @@ describe("§13.7.3 contract: service-tier survives cluster-master compromise", (
     // tenantName list. They can derive every cluster-tier tenant's KEK
     // via HKDF. But the service-tier KEK was provisioned independently
     // and has no derivation path from the cluster root.
-    const env: KekSourceEnv = {
+    const env = kekEnv({
       CLUSTER_ROOT: "compromised-root",
       SERVICE_S1_KEK: "independent-service-secret",
-    };
+    });
     const services = new Map([["s1", "env://SERVICE_S1_KEK"]]);
 
     // Attacker derives cluster-tier KEKs for every known tenant.

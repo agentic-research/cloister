@@ -15,6 +15,7 @@
  */
 
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../types.js";
+import { bindingNamed } from "../../core-env.js";
 import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
 import type { DoBackend } from "../types.js";
 import { toolsFromSpecs } from "../spec.js";
@@ -49,11 +50,11 @@ export class DurableObjectToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
   ): Promise<unknown> {
-    const ns = (env as unknown as Record<string, DurableObjectNamespace>)[this.spec.binding];
-    if (!ns) {
+    const ns = bindingNamed(env, this.spec.binding);
+    if (!isNamespace(ns)) {
       throw new JsonRpcInvocationError(
         -32603,
-        `manifest: DO binding "${this.spec.binding}" not present in env`,
+        `manifest: env has no Durable Object namespace bound as "${this.spec.binding}"`,
       );
     }
     const key = String(args[this.spec.keyArg] ?? "");
@@ -79,4 +80,11 @@ export class DurableObjectToolBackend implements ToolBackend {
     }
     return body.result;
   }
+}
+
+/** Whether `value` is a Durable Object namespace: what the backend calls `idFromName` and `get` on. */
+function isNamespace(value: unknown): value is DurableObjectNamespace {
+  return typeof value === "object" && value !== null &&
+    typeof (value as { idFromName?: unknown }).idFromName === "function" &&
+    typeof (value as { get?: unknown }).get === "function";
 }

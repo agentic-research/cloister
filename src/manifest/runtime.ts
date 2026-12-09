@@ -20,6 +20,7 @@
 
 import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
+import { bindingText } from "../core-env.js";
 import type { ToolBackend } from "../backends.js";
 import {
   type Backend,
@@ -90,9 +91,9 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
   }
   if ("disclosure" in k) {
     // GET /interlace/peers/:fp — selective disclosure of peer_attestations
-    // chains. Lease-gated when INTERLACE_ROOT_PUBKEY is set. Defaults are
-    // sane (INTERLACE_DISCLOSURE_HMAC_KEY for cursors, INTERLACE_ROOT_PUBKEY
-    // for the published master pubkey). See ADR-0007 §11 / cloister-bdef0c.
+    // chains. Lease-gated when INTERLACE_ROOT_PUBKEY is set. It signs its
+    // cursors with INTERLACE_DISCLOSURE_HMAC_KEY, and publishes the root the
+    // lease gate pins as the master pubkey. See ADR-0007 §11 / cloister-bdef0c.
     return new DisclosureRoute();
   }
   if ("wellKnownIdentityBridge" in k) {
@@ -244,8 +245,8 @@ class HttpProxyRoute implements EdgeRoute {
   }
 
   async handle(request: Request, env: Env): Promise<Response> {
-    const upstream = (env as unknown as Record<string, string>)[this.urlBinding];
-    if (!upstream) {
+    const upstream = bindingText(env, this.urlBinding);
+    if (upstream === undefined) {
       return new Response(`manifest: ${this.urlBinding} not configured`, { status: 503 });
     }
     const reqUrl  = new URL(request.url);

@@ -18,6 +18,7 @@
 
 import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
+import { bindingText } from "../core-env.js";
 import { resolveActorFingerprint } from "./actor-fingerprint.js";
 import type {
   Backend,
@@ -127,7 +128,7 @@ export function synthesize(
 ): InterlaceDoc {
   const actor       = manifest.actor;
   const policy      = manifest.policy;
-  const masterKeyB64 = readEnvString(env, actor.pubkeyBinding) ?? "";
+  const masterKeyB64 = bindingText(env, actor.pubkeyBinding) ?? "";
 
   const capabilities = manifest.routes.flatMap(routeCapabilities);
 
@@ -213,12 +214,6 @@ function scopeFor(toolName: string, _prefix: string): string {
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
-function readEnvString(env: Env, binding: string): string | undefined {
-  if (!binding) return undefined;
-  const v = (env as unknown as Record<string, unknown>)[binding];
-  return typeof v === "string" ? v : undefined;
-}
-
 function weakEtag(body: InterlaceDoc): string {
   // Cheap stable hash — fingerprint ⊕ capability count ⊕ current epoch
   // is plenty for cache validation; anything finer-grained would
@@ -241,7 +236,7 @@ interface TrustStoreRpc {
  * epochs[] so clients can rely on the field's presence.
  */
 async function fetchEpochSummaries(env: Env): Promise<readonly ActorCaBundleEntry[]> {
-  const trustBinding = (env as unknown as { TRUST_STORE?: DurableObjectNamespace }).TRUST_STORE;
+  const trustBinding: DurableObjectNamespace | undefined = env.TRUST_STORE;
   if (!trustBinding) return [];
   try {
     const stub = trustBinding.get(trustBinding.idFromName("cluster")) as DurableObjectStub & TrustStoreRpc;

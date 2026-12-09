@@ -129,8 +129,10 @@ export type Confidence =
  *
  * Asserts exactly this: cloister dialled this endpoint, and the endpoint was
  * named by an operator-declared binding rather than by the caller. The URL comes
- * from `env[urlBinding]` / a service binding, declared on both deployment paths
- * and enforced by `lint:binding-parity`, so a caller cannot steer it (§21.2).
+ * from `env[urlBinding]` / a service binding, names the operator's declaration
+ * gives and no tool argument reaches, so a caller cannot steer it (§21.2). That
+ * each deployment path binds them is held only in part (threat model §21,
+ * ADR-0090 §8, amended 2026-12-09).
  *
  * It asserts NOTHING about the bytes that came back, and the distinction is the
  * whole reason this constructor is separate from `declaredOrigin`. "cloister

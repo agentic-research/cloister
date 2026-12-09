@@ -14,7 +14,7 @@
 // are still route-side; unifying all three behind one authority-source selector
 // is the follow-on design (see the 5-whys analysis in cloister-d2e89a's thread).
 
-import type { CoreEnv } from "../core-env.js";
+import { boundText, type CoreEnv } from "../core-env.js";
 import { CaUnavailableError, getCABundle, type CABundle } from "./ca-bundle-cache.js";
 import { notmeBundleFetcher } from "./notme-bundle-fetcher.js";
 
@@ -55,7 +55,8 @@ export function devCaBundle(env: CoreEnv): CABundle | null {
 export async function resolveCABundle(env: CoreEnv, nowMs: number): Promise<CABundle> {
   const dev = devCaBundle(env);
   if (dev) return dev;
-  if (!env.INTERLACE_ROOT_PUBKEY) {
+  const rootPubkey = rootPublicKey(env);
+  if (!rootPubkey) {
     // No trust anchor: neither a dev master nor a pinned root pubkey. Fail
     // closed rather than fall through to getCABundle with an empty rootPubkey,
     // which would skip signature verification (a dev-only affordance we must
@@ -66,7 +67,14 @@ export async function resolveCABundle(env: CoreEnv, nowMs: number): Promise<CABu
         "or CLOISTER_MODE=dev + DEV_CA_MASTER (turnkey dev)",
     );
   }
-  return getCABundle(notmeBundleFetcher(env), nowMs, {
-    rootPubkey: env.INTERLACE_ROOT_PUBKEY,
-  });
+  return getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey });
+}
+
+/**
+ * The root public key the lease gate pins (base64-standard), or undefined when
+ * none is set. The disclosure route publishes it, and reads it here rather
+ * than from `env` (lint:lease-gate-source).
+ */
+export function rootPublicKey(env: CoreEnv): string | undefined {
+  return boundText(env.INTERLACE_ROOT_PUBKEY);
 }
