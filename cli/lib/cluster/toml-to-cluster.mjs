@@ -195,14 +195,17 @@ export async function parseTomlToCluster(tomlString) {
   //        place, and a connection binding names a connection the bundle
   //        declares.
   assertEnvBindings(validated.bundles, validated.connections ?? []);
-  //    4c-1b-i. A Worker reads no variable, so each env row of a bundle that
-  //        names one is a service binding to a connection, or the file is
-  //        refused (ADR-0075 §14, ADR-0089 §3): a host's own Worker and a
-  //        Worker inside another bundle's workerd alike. A literal, a secret
-  //        or a path on one would be read by nothing in any placement. A host
-  //        with a binding that leaves it declares the command its image
-  //        starts workerd with, which every placement appends the binding's
-  //        address to.
+  //    4c-1b-i. A Worker reads a variable only through a binding its config
+  //        takes from the environment, and the one config cloister renders
+  //        is the gateway's. So each env row of a bundle that names a Worker
+  //        is a service binding to a connection, or the file is refused
+  //        (ADR-0075 §14, ADR-0089 §3): a host's own Worker and a Worker
+  //        inside another bundle's workerd alike. The gateway's host alone
+  //        may also declare a value of its configuration, a row bound to no
+  //        connection, which the render holds to the template's bindings
+  //        (ADR-0090 §5). A host with a binding that leaves it declares the
+  //        command its image starts workerd with, which every placement
+  //        appends the binding's address to.
   assertWorkerHosts(validated);
   //    4c-1c. A bundle placed "microvm" declares no confinement grant the
   //        microVM tier cannot apply (a path, egress, a raw listener, a

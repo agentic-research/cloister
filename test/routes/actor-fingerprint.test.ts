@@ -56,6 +56,10 @@ describe("the opt-out survives", () => {
     expect(resolveActorFingerprint("", envWith("   "))).toBeNull();
   });
 
+  it("null is disabled: workerd binds it when the gateway's host declares the value and its process lacks the variable (ADR-0090 §5)", () => {
+    expect(resolveActorFingerprint("", { INTERLACE_ACTOR_FP: null } as unknown as CoreEnv)).toBeNull();
+  });
+
   it("a non-string env value is disabled rather than coerced", () => {
     const env = { INTERLACE_ACTOR_FP: 12345 } as unknown as CoreEnv;
     expect(resolveActorFingerprint("", env)).toBeNull();

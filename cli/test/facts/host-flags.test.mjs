@@ -8,7 +8,7 @@
 // (ADR-0075 §14). So the workload is held to the bundle's args followed by
 // those flags alone, and each binding to the flag that gives its external
 // service an address, which workerd takes last. A variable of a binding's
-// name is no binding: a Worker reads none.
+// name is no binding: workerd gives a binding from its config.
 //
 // The plan is the trimmed Kubernetes one, with its caller made a host, and
 // then what `cluster lower` writes for a host, read back.
@@ -103,7 +103,8 @@ test("workerd's address flags are read in each spelling it documents, split at t
 test("a host started with its args and then an address for each binding that leaves its workerd is evidenced, binding by binding", async () => {
   const report = await reportOf(callerStarted(["pause", FLAG]));
   assert.deepEqual(startOf(report), [COMMAND, REACHED]);
-  // It reads no variable, so none is compared or reported.
+  // It is not the gateway's host, so it reads no variable (ADR-0090 §5), and
+  // none is compared or reported.
   assert.deepEqual(report.findings.filter((f) => f.value?.bundle === "caller" && f.value.field === "env"), []);
   // Each spelling workerd reads is the same start.
   for (const spelling of [["--external-addr", FLAG.slice("--external-addr=".length)], ["-e", FLAG.slice("--external-addr=".length)], [`-e${FLAG.slice("--external-addr=".length)}`]]) {
@@ -175,7 +176,7 @@ test("a variable of a binding's name is undeclared: workerd gives a Worker its b
   const report = await reportOf(callerStarted(["pause", FLAG], { env: true }));
   assert.deepEqual(startOf(report), [COMMAND, REACHED]);
   assert.deepEqual(report.findings.filter((f) => f.value?.bundle === "caller" && f.value.field === "env").map((f) => [f.kind, f.value.name, f.reason]), [
-    ["undeclared", "SERVER_URL", 'the bundle reads it as a binding of the Worker "caller", which workerd gives it from its config and not from a variable: a Worker reads none, and a binding\'s address is on workerd\'s command line (ADR-0075 §14)'],
+    ["undeclared", "SERVER_URL", 'the bundle reads it as a service binding of the Worker "caller", which workerd gives it from its config and not from a variable: a binding\'s address is on workerd\'s command line (ADR-0075 §14)'],
     ["undeclared", "LOG_LEVEL", "the workload sets it, and the bundle declares no such variable"],
     ["undeclared", "DB_PASSWORD", "the workload sets it, and the bundle declares no such variable"],
   ]);

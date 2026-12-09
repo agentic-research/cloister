@@ -31,6 +31,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { DeclaredService } from "../vault/src/inject";
+import { kekSourceSpec } from "../src/vault-store";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {
@@ -529,6 +530,18 @@ describe("CredentialVault DO — per-peer inflight isolation (cloister-6f21dc / 
 //
 // These tests use UNIQUE idFromName values per case so the
 // per-singleton vault_state row doesn't bleed between tests.
+
+describe("kekSourceSpec: the one reading of VAULT_KEK_SOURCE", () => {
+  it("is the trimmed spec when one is given", () => {
+    expect(kekSourceSpec({ VAULT_KEK_SOURCE: "  keychain://prod\n" })).toBe("keychain://prod");
+  });
+
+  it("is empty when none is: unset, empty, or null, which workerd binds when the gateway's host declares the value and its process lacks the variable (ADR-0090 §5)", () => {
+    expect(kekSourceSpec({})).toBe("");
+    expect(kekSourceSpec({ VAULT_KEK_SOURCE: "" })).toBe("");
+    expect(kekSourceSpec({ VAULT_KEK_SOURCE: null })).toBe("");
+  });
+});
 
 describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => {
   it("first putCredential writes the pin to vault_state", async () => {

@@ -51,6 +51,8 @@
  *                                       # to the router's wrangler dev process
  *   CLUSTER_DEV_INTERLACE_MASTER_PUBKEY=B64
  *                                       # pass --var INTERLACE_MASTER_PUBKEY:B64
+ *                                       # (either is refused when cluster.toml
+ *                                       # gives the router that value)
  *   CLUSTER_DEV_RUN_DIR=/path           # default /tmp/cloister-dev/run
  *   CLUSTER_DEV_DO_DIR=/path            # default $HOME/.cache/cloister-dev/do
  *   CLUSTER_DEV_DRY_RUN=1               # print the plan, don't spawn anything
@@ -204,8 +206,11 @@ for (const b of cluster.bundles) {
 
   // Build env: an env row bound to a connection holds its target's address
   // here (a relocated socket, or loopback), and any other row its value. A
-  // bundle that names a Worker gets none: a Worker reads no variable, and each
-  // of its rows is a service binding in its workerd config (ADR-0075 §14).
+  // bundle that names a Worker gets only the gateway's configuration values,
+  // which its workerd config takes from its environment (ADR-0090 §5): each
+  // of its other rows is a service binding in that config (ADR-0075 §14).
+  // `wrangler dev` gives a Worker no variable of its own process, so the
+  // router's are also passed to it as vars, below.
   const env = {};
   for (const e of placedEnvRows(b)) {
     try {
@@ -236,7 +241,8 @@ for (const b of cluster.bundles) {
       String(ext.httpPort || 8787),
       "--inspector-port",
       String(inspectorPortFor(b.name)),
-      ...interlaceWranglerVarArgs(),
+      ...gatewayVarArgs(b),
+      ...interlaceWranglerVarArgs(b),
     ];
   } else if (b.name === "notme-identity") {
     // notme's worker is at ../notme/worker/ (sibling repo). Allow
@@ -371,11 +377,29 @@ function cleanup() {
   try { rmSync(RUN_DIR, { recursive: true, force: true }); } catch { /* best effort */ }
 }
 
-function interlaceWranglerVarArgs() {
+/**
+ * The gateway's configuration values its host gives as literals, as
+ * `wrangler dev` takes a var. A secret row has no value here: wrangler dev
+ * reads a secret from `.dev.vars`, which the operator writes.
+ */
+function gatewayVarArgs(b) {
+  return placedEnvRows(b).flatMap((row) => (typeof row.value === "string" && row.value !== "" ? ["--var", `${row.name}:${row.value}`] : []));
+}
+
+function interlaceWranglerVarArgs(b) {
   const pairs = [
     ["INTERLACE_ROOT_PUBKEY", ENV.CLUSTER_DEV_INTERLACE_ROOT_PUBKEY],
     ["INTERLACE_MASTER_PUBKEY", ENV.CLUSTER_DEV_INTERLACE_MASTER_PUBKEY],
   ];
+  // One name with two sources is refused, so a dev override never replaces
+  // a value cluster.toml declares without saying so.
+  const declared = new Set(placedEnvRows(b).map((row) => row.name));
+  for (const [name, value] of pairs) {
+    if (value !== undefined && declared.has(name)) {
+      console.error(`cluster-dev: CLUSTER_DEV_${name} is set, and cluster.toml gives ${name} to ${b.name}: unset one (ADR-0090 §5)`);
+      process.exit(1);
+    }
+  }
   return pairs.flatMap(([name, value]) =>
     value === undefined ? [] : ["--var", `${name}:${value}`],
   );

@@ -32,6 +32,7 @@ import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import {
   BINDING_PROTOCOLS,
   envRowsOf,
+  gatewayValueRows,
   hostNameIn,
   hostNameOf,
   hostOf,
@@ -243,7 +244,7 @@ test("envRowsOf reads a bundle's rows where its kind keeps them", async () => {
   assert.deepEqual(envRowsOf(undefined), []);
 });
 
-test("insideHost, placedConnections, placedEnvRows: an edge inside a host is no placement's, and a Worker reads no variable", async () => {
+test("insideHost, placedConnections, placedEnvRows: an edge inside a host is no placement's, and a Worker reads no variable but the gateway's values", async () => {
   const cluster = await parse(
     host({ env: [["TOOL", "tool"], ["API", "api"]] }),
     hosted({ env: [["EDGE", "edge"]] }),
@@ -270,6 +271,15 @@ test("insideHost, placedConnections, placedEnvRows: an edge inside a host is no 
   // A process that names no Worker keeps every row as a variable.
   const process = await parse(host({ worker: "", env: [["API", "api"], ["LEVEL", 'value = "debug"']] }), api(), connection("edge", "api", [["compose", "api", "http"]]));
   assert.deepEqual(placedEnvRows(process.bundles[0]).map((r) => r.name), ["API", "LEVEL"]);
+  // The gateway's host keeps its configuration values, a literal and a
+  // secret alike, which its config takes from its environment (ADR-0090 §5),
+  // and no binding.
+  const values = [["API", "api"], ["LEVEL", 'value = "debug"'], ["KEY", 'secret = "edge-key"']];
+  const gw = await parse(gateway({ env: values }), api(), connection("edge", "api", [["compose", "api", "http"]]));
+  assert.deepEqual(placedEnvRows(gw.bundles[0]).map((r) => r.name), ["LEVEL", "KEY"]);
+  assert.deepEqual(gatewayValueRows(gw.bundles[0]).map((r) => r.name), ["LEVEL", "KEY"]);
+  assert.deepEqual(gatewayValueRows(process.bundles[0]), [], "a process is no gateway's host");
+  assert.deepEqual(gatewayValueRows(cluster.bundles[0]), [], "nor is a host whose own Worker is another");
 });
 
 test("two bundles that each name a Worker are two workerds: only a shared host is inside", async () => {
@@ -417,9 +427,10 @@ const ROW_REFUSALS = [
   [
     "a literal",
     ["LEVEL", 'value = "debug"'],
-    'bundle "tool" (the Worker "tool" in "edge"\'s workerd) declares env row "LEVEL" bound to no connection. A Worker has no environment: ' +
-      "it reads the bindings its workerd config declares, and the one a row writes there is a service binding to a connection, " +
-      "so nothing would read this row. Bind it to a connection, or remove it (ADR-0075 §14)",
+    'bundle "tool" (the Worker "tool" in "edge"\'s workerd) declares env row "LEVEL" bound to no connection. A Worker reads the ' +
+      "bindings its workerd config declares, and the one a row writes there is a service binding to a connection. Only the " +
+      "gateway's config takes a value from its host's environment, the one cloister renders, so nothing would read this row. " +
+      "Bind it to a connection, or remove it (ADR-0075 §14, ADR-0090 §5)",
   ],
   [
     "a secret",

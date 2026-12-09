@@ -24,6 +24,12 @@ describe("resolveCABundle — fail-closed trust anchor", () => {
     await expect(resolveCABundle(envWith({}), Date.now())).rejects.toThrow(CaUnavailableError);
   });
 
+  it("throws when the root pubkey is null, which workerd binds when the gateway's host declares it and its process lacks the variable (ADR-0090 §5)", async () => {
+    await expect(
+      resolveCABundle(envWith({ INTERLACE_ROOT_PUBKEY: null }), Date.now()),
+    ).rejects.toThrow(CaUnavailableError);
+  });
+
   it("throws when CLOISTER_MODE=dev but no DEV_CA_MASTER and no root pubkey", async () => {
     // Dev mode alone must not conjure a trust anchor — ADR-0053 rule 3 only
     // turns the GATE off; it never fabricates a CA bundle.

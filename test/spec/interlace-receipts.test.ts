@@ -161,6 +161,59 @@ describe("integration: receipt emission on POST /mcp", () => {
     expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
   });
 
+  // workerd binds null to a value the gateway's host declares and its process
+  // lacks (ADR-0090 §5). Each binding reads it as unset.
+  it("does NOT emit a receipt when RECEIPT_SIGNING_KEY is null, as when it is unset (ADR-0090 §5)", async () => {
+    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
+    const bundle = await makeBundleResponder(rootKey);
+    const responder = async (req: Request) => {
+      if (new URL(req.url).pathname === "/internal/ca-bundle") {
+        return new Response(JSON.stringify(bundle), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const testEnv = envWith({ INTERLACE_ROOT_PUBKEY: publicKeyB64, RECEIPT_SIGNING_KEY: null }, responder);
+    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const { request } = await signedMcpRequest({
+      method: "tools/call",
+      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      url: "https://example.com/mcp",
+      tsMs: Date.now(),
+    });
+    const resp = await route.handle(request, testEnv);
+    expect(resp.status).toBe(200);
+    expect(resp.headers.get(INTERLACE_RECEIPT_HEADER)).toBeNull();
+  });
+
+  it("commits epoch 1 when RECEIPT_EPOCH is null, as when it is unset (ADR-0090 §5)", async () => {
+    const { privateKey: rootKey, publicKeyB64 } = await makeRootKey();
+    const bundle = await makeBundleResponder(rootKey);
+    const responder = async (req: Request) => {
+      if (new URL(req.url).pathname === "/internal/ca-bundle") {
+        return new Response(JSON.stringify(bundle), { status: 200 });
+      }
+      return new Response("not found", { status: 404 });
+    };
+    const testEnv = envWith({
+      INTERLACE_ROOT_PUBKEY: publicKeyB64,
+      RECEIPT_SIGNING_KEY:   KEYPAIR_B64STD,
+      RECEIPT_EPOCH:         null,
+    }, responder);
+    const route = new McpEdgeRoute([NOOP_BACKEND]);
+    const { request } = await signedMcpRequest({
+      method: "tools/call",
+      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      url: "https://example.com/mcp",
+      tsMs: Date.now(),
+    });
+    const resp = await route.handle(request, testEnv);
+    expect(resp.status).toBe(200);
+    const decoded = decodeReceiptHeader(resp.headers.get(INTERLACE_RECEIPT_HEADER)!);
+    expect(decoded.ok).toBe(true);
+    if (!decoded.ok) return;
+    expect(decoded.value.commitment.epoch).toBe(1);
+  });
+
   it("does NOT emit a receipt on a 401 lease-rejection response", async () => {
     const { publicKeyB64 } = await makeRootKey();
     // NOTME returns nothing useful — but the route should still 401

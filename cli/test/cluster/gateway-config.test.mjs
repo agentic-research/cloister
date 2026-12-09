@@ -47,6 +47,7 @@ import {
   renderGatewayConfig,
   templateCode,
   templateDigest,
+  templateEnvironment,
 } from "../../lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph } from "../../lib/cluster/graph.mjs";
@@ -383,6 +384,90 @@ test("a cluster whose gateway host its config cannot serve is refused, naming th
     ["an ipcSocket that is no port", withHost((b) => ({ ...b, kind: { external: { ...b.kind.external, ipcSocket: "/run/x.sock" } } })), /its ipcSocket "\/run\/x\.sock" is none of its ports/],
   ];
   for (const [label, cluster, message] of cases) assert.throws(() => renderGatewayConfig(BASE, cluster), message, label);
+});
+
+// ── Configuration values: the host's environment (§5) ──────────────────────
+
+/** `BASE` with the gateway's Worker taking LEVEL and KEY from its environment. */
+const ENVIRONMENT_BASE = base(
+  `  bindings = [\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`,
+  `  bindings = [\n    ( name = "LEVEL", fromEnvironment = "LEVEL" ),\n    ( name = "KEY",\n      # a comment between the fields\n      fromEnvironment = "KEY",\n    ),\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`,
+);
+
+/** `GATEWAY_CLUSTER` with more env rows on the gateway's host. */
+const withRows = (...rows) => GATEWAY_CLUSTER.replace(
+  '[[bundles.external.env]]\nname = "PEER"\nconnection = "peer"\n',
+  `[[bundles.external.env]]\nname = "PEER"\nconnection = "peer"\n${rows.map(([name, field]) => `\n[[bundles.external.env]]\nname = "${name}"\n${field}\n`).join("")}`,
+);
+
+test("a binding the template takes from the environment stays so when the gateway's host gives the value, and is the empty text when it does not (§5)", async () => {
+  assert.deepEqual(templateEnvironment(ENVIRONMENT_BASE), ["LEVEL", "KEY"]);
+  const cluster = await parseTomlToCluster(withRows(["LEVEL", 'value = "debug"']));
+  const dir = sandbox("gateway-environment-");
+  try {
+    writeCode(join(dir, "code"), ENVIRONMENT_BASE);
+    const rendered = evalWorkerdConfig(writeRendered(dir, renderGatewayConfig(ENVIRONMENT_BASE, cluster)), REPO, [join(dir, "code")]);
+    const bindings = rendered.services.find((s) => s.name === GATEWAY_WORKER).worker.bindings;
+    assert.deepEqual(bindings.find((b) => b.name === "LEVEL"), { name: "LEVEL", fromEnvironment: "LEVEL" });
+    assert.deepEqual(bindings.find((b) => b.name === "KEY"), { name: "KEY", text: "" });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // A secret row is a value too: the placement sets it, from its store.
+  const secret = renderGatewayConfig(ENVIRONMENT_BASE, await parseTomlToCluster(withRows(["KEY", 'secret = "gateway-key"'])));
+  assert.match(secret, /\( name = "KEY",\n\s*# a comment between the fields\n\s*fromEnvironment = "KEY",/);
+  assert.match(secret, /\( name = "LEVEL", text = "" \)/);
+  // The template this checkout builds takes the gateway's configuration
+  // values from its host's environment, and nothing else. workerd binds null
+  // to one the host declares and its process lacks, and the code reads null
+  // as unset: each has a test of that beside its empty case
+  // (test/vault-store.test.ts, test/routes/lease-gate.test.ts,
+  // test/storage/ca-bundle-source.test.ts,
+  // test/routes/well-known-identity.test.ts, test/routes/disclosure.test.ts,
+  // test/routes/actor-fingerprint.test.ts, test/spec/interlace-receipts.test.ts).
+  // A value added here gets one.
+  assert.deepEqual(templateEnvironment(TEMPLATE), [
+    "VAULT_KEK_SOURCE",
+    "INTERLACE_ROOT_PUBKEY",
+    "INTERLACE_MASTER_PUBKEY",
+    "INTERLACE_DISCLOSURE_HMAC_KEY",
+    "INTERLACE_ACTOR_FP",
+    "RECEIPT_SIGNING_KEY",
+    "RECEIPT_EPOCH",
+  ]);
+});
+
+test("a value the render cannot hold to the host's declaration is refused, naming why (§5)", async () => {
+  const cluster = await parseTomlToCluster(withRows(["LEVEL", 'value = "debug"']));
+  const cases = [
+    [
+      "a value no binding reads",
+      ENVIRONMENT_BASE,
+      await parseTomlToCluster(withRows(["MODE", 'value = "dev"'])),
+      /bundle "gateway" runs the gateway, and its env row "MODE" is bound to no connection, so it is a value of the gateway's configuration, and config\.capnp takes none of that name from its environment: it takes "LEVEL", "KEY"\. A Worker reads a variable only through a binding \(ADR-0090 §5\)/,
+    ],
+    [
+      "a variable of another name",
+      ENVIRONMENT_BASE.replace('fromEnvironment = "LEVEL"', 'fromEnvironment = "LOG_LEVEL"'),
+      cluster,
+      /config\.capnp line \d+: a binding the gateway's Worker takes from its host's environment is written `\( name = "X", fromEnvironment = "X" \)`/,
+    ],
+    [
+      "a variable named with an escape",
+      ENVIRONMENT_BASE.replace('fromEnvironment = "LEVEL"', 'fromEnvironment = "LEV\\x45L"'),
+      cluster,
+      /a binding the gateway's Worker takes from its host's environment is written/,
+    ],
+    [
+      "a value taken outside the built Worker's bindings",
+      ENVIRONMENT_BASE.replace('( name = "NOTE", text = "modules = [ is text here" )', '( name = "NOTE", fromEnvironment = "NOTE" )'),
+      cluster,
+      /config\.capnp line \d+ takes a value from the environment, and only a binding in the list of the built Worker's bindings may/,
+    ],
+  ];
+  for (const [label, template, c, message] of cases) assert.throws(() => renderGatewayConfig(template, c), message, label);
+  // A comment may say fromEnvironment.
+  assert.doesNotThrow(() => renderGatewayConfig(ENVIRONMENT_BASE.replace("# A comment may say modules", "# A comment may say fromEnvironment = and modules"), cluster));
 });
 
 test("a connection the gateway's binding cannot carry is refused with the rule's message, by the parser and by the render", async () => {

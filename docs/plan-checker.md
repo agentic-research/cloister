@@ -225,7 +225,7 @@ that is the bundle there is held to it, field by field:
   connection, the whole address of the workload that connection reaches
   there, with the same path;
 - for a bundle that runs workerd, each binding of its Workers that leaves
-  it. Such a bundle has no variables, since a Worker reads none: the
+  it. A binding is no variable, since workerd gives it from its config: the
   workload gives each binding's external service its address on workerd's
   command line, after the bundle's arguments
   (`--external-addr=<worker>.<binding>=<host>:<port>`). The last flag for a

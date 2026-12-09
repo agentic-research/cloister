@@ -130,19 +130,36 @@ export function placedConnections(cluster) {
 }
 
 /**
- * The env rows of `bundle` a placement writes as variables of the process it
- * starts: none for a bundle that names a Worker, and every row of any other.
+ * The configuration values the gateway's host declares (ADR-0090 §5): its
+ * env rows bound to no connection, each a literal or a secret. Its other rows
+ * are its Worker's service bindings. Empty for every other bundle.
  *
- * A Worker reads no variable. Each row of its bundle is a service binding in
- * its workerd config, and the parser refuses any other (`assertWorkerHosts`).
- * A binding to a Worker in the same host has no address, and one whose
+ * A Worker reads a variable only through a binding its workerd config takes
+ * `fromEnvironment`. The one config cloister renders is the gateway's, and it
+ * binds a value of the host's that way when the template, config.capnp,
+ * writes a binding of its name so (`renderGatewayConfig`, which refuses a row
+ * no binding reads).
+ */
+export function gatewayValueRows(bundle) {
+  return runsGateway(bundle) ? envRowsOf(bundle).filter((row) => text(row?.connection) === "") : [];
+}
+
+/**
+ * The env rows of `bundle` a placement writes as variables of the process it
+ * starts: for a bundle that names a Worker, the gateway's host's
+ * configuration values (`gatewayValueRows`) and nothing else, and every row
+ * of any other bundle.
+ *
+ * Each other row of a bundle that names a Worker is a service binding in its
+ * workerd config, and the parser refuses any other (`assertWorkerHosts`). A
+ * binding to a Worker in the same host has no address, and one whose
  * connection leaves the host has its address on workerd's command line, which
  * the placement writes (`hostFlags`) (ADR-0075 §14, ADR-0089 §4). Only a
  * bundle that names a Worker has a connection that stays inside a host: a
  * host names its own (`assertHosts`), and no connection targets its source.
  */
 export function placedEnvRows(bundle) {
-  return text(bundle?.workerdServiceName) !== "" ? [] : envRowsOf(bundle);
+  return text(bundle?.workerdServiceName) !== "" ? gatewayValueRows(bundle) : envRowsOf(bundle);
 }
 
 /** The arguments a bundle starts with, on a validated bundle or a checkable one. */

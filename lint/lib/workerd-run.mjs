@@ -113,18 +113,22 @@ export function cannotTrace() {
  * nothing leaves it empty: workerd reads and writes the sockets it accepts
  * with none of those calls. `cannotTrace()` says whether this machine can.
  *
+ * With `env`, workerd's environment is that and nothing else, as a
+ * placement gives one: a binding taken `fromEnvironment` reads it. Without
+ * it, workerd inherits this process's.
+ *
  * @param {string[]} args workerd's arguments: `serve`, the config, flags
  * @param {string[]} sockets the unix sockets the config (or a `--socket-addr`) has it listen on
- * @param {{path?: string, binary?: string, trace?: string}} [options] the path asked for; the binary, when not the pinned one; the file strace writes to
+ * @param {{path?: string, binary?: string, trace?: string, env?: Record<string, string>}} [options] the path asked for; the binary, when not the pinned one; the file strace writes to; workerd's environment
  * @returns {Promise<{child: import("node:child_process").ChildProcess, exited: Promise<{code: number | null, signal: string | null}>, output: () => string, signal: (name: string) => void}>}
  */
-export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD, trace } = {}) {
+export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD, trace, env } = {}) {
   // Traced, workerd is strace's child, and the two get a process group of
   // their own. A signal to the group reaches workerd itself; strace sees it
   // exit, finishes the file and exits after it.
   const child = trace
-    ? spawn("strace", ["-f", "-qq", "-e", `trace=${DIALS}`, "-e", "signal=none", "-o", trace, binary, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true })
-    : spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+    ? spawn("strace", ["-f", "-qq", "-e", `trace=${DIALS}`, "-e", "signal=none", "-o", trace, binary, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true, env })
+    : spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env });
   const signal = (name) => (trace ? process.kill(-child.pid, name) : child.kill(name));
   let output = "";
   child.stdout.on("data", (d) => (output += d));

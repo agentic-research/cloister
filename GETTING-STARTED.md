@@ -136,6 +136,29 @@ connection's service is named for the Worker and its binding:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
 ([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)).
 
+**Where Path B's configuration values come from:** the trust anchors, the
+receipt key and epoch, the actor fingerprint and the vault's KEK source are
+values of one deployment. The gateway reads one only when `cloister-router`
+declares it in `cluster.toml`, as an env row of the binding's name bound to
+no connection
+([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+A literal row is the value. A secret row is read from this shell's variable
+of the row's name, which `task serve:local` passes to workerd:
+
+```toml
+[[bundles.external.env]]
+name = "INTERLACE_ACTOR_FP"
+value = "sha256:<64 lowercase hex>"
+
+[[bundles.external.env]]
+name = "RECEIPT_SIGNING_KEY"
+secret = "receipt-signing-key"
+```
+
+Run `task cluster:toml` after the edit, then export `RECEIPT_SIGNING_KEY`
+before `task serve:local`. A value the router does not declare is empty,
+whatever the shell has, and one it declares that the shell lacks is unset.
+
 **Where DO SQLite lands:** Path B writes to `/data/do` by default (the OCI
 image keeps its store at `/data`, the gateway's declared state, per
 [ADR-0078 §4](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
@@ -699,10 +722,12 @@ When you move past local dev, set:
 ALLOWED_ORIGINS="https://app.example.com,http://localhost:*"
 ```
 
-**Activate the Interlace lease gate** (ADR-0007). The lease pipeline
-runs when `INTERLACE_ROOT_PUBKEY` is set; unset (the default) leaves
-cloister in dev-mode where `/mcp` accepts unauthenticated requests.
-Wrangler uses `.dev.vars` for local-dev overrides:
+**Give the Interlace lease gate its authority** (ADR-0007). The gate
+always enforces, and with no authority it fails closed (`-32005 CA bundle
+unavailable`). It is off only under `CLOISTER_MODE=dev` with no authority set
+([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)), so unsetting
+`INTERLACE_ROOT_PUBKEY` does not turn it off. Wrangler uses `.dev.vars` for
+local-dev overrides:
 
 ```sh
 # .dev.vars (gitignored by default; create if you don't have one)
@@ -728,6 +753,13 @@ RECEIPT_EPOCH=1
 Production deploys use `wrangler secret put <NAME>` instead of
 `.dev.vars`. With the gate active, `POST /mcp` requires a Signet lease
 cert; bundles like notme issue them.
+
+Under workerd (the image, `task serve:local`, compose), the gateway reads
+each of these only when `cloister-router` declares it in `cluster.toml`, as
+in Path B above
+([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
+Compose writes a literal value into the compose file and refuses a secret
+one, so under compose a secret has no path yet.
 
 **Optional — opt into the rsry/bd bead substrate** (cloister-c8b907):
 

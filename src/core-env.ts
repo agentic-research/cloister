@@ -9,7 +9,10 @@
 // own configuration.
 //
 // Two kinds of thing are declared:
-//   - configuration: strings, which any placement can set;
+//   - configuration: strings, which any placement can set. Under workerd, a
+//     value the gateway's host declares is taken from its process's
+//     environment, and one the process lacks is null (ADR-0090 §5), so a
+//     value read that way is typed `string | null`;
 //   - endpoints core calls, each typed by the calls core makes rather than by
 //     a platform's binding type. A workerd service binding satisfies
 //     `HttpEndpoint`, and so does any client that answers `fetch`.
@@ -32,7 +35,7 @@ export interface CoreEnv {
   /// Bundles fetched from notme that don't verify against this key are
   /// rejected. Empty disables verification (dev only — production MUST
   /// have it set).
-  INTERLACE_ROOT_PUBKEY?: string;
+  INTERLACE_ROOT_PUBKEY?: string | null;
   /// Interlace ACTOR fingerprint — "sha256:<64 lowercase hex>" over the master
   /// public key. Read ONLY by src/routes/actor-fingerprint.ts
   /// (`lint:trust-env-locality`).
@@ -51,7 +54,7 @@ export interface CoreEnv {
   /// Neither set still means disabled. `cloister dev bootstrap` derives and
   /// writes this so a local scaffold publishes a live surface instead of a
   /// declared-but-dead one.
-  INTERLACE_ACTOR_FP?: string;
+  INTERLACE_ACTOR_FP?: string | null;
   /// notme-bot — agent identity, JWT/Ed25519 certs, and the CA bundle the
   /// lease gate verifies against (src/storage/notme-bundle-fetcher.ts).
   NOTME: HttpEndpoint;
@@ -88,11 +91,11 @@ export interface CoreEnv {
   /// no signer binding means
   /// receipts are NOT emitted (dev/test mode; the 0.2.0 spec Phase 1
   /// migration allows this — see RECEIPTS.md §8.2).
-  RECEIPT_SIGNING_KEY?: string;
+  RECEIPT_SIGNING_KEY?: string | null;
   /// Current key epoch for this actor (decimal uint). Defaults to 1
   /// when unset. Increments when the master signing key rotates; old
   /// epochs remain resolvable via TrustStore's actor_ca_bundle table.
-  RECEIPT_EPOCH?: string;
+  RECEIPT_EPOCH?: string | null;
   /// Actor fingerprint (SHA-256 of master pubkey, hex). Committed to
   /// every receipt's `actor_fp` field. When unset, derived from the
   /// pubkey at startup. Pinning it via binding lets the operator
@@ -134,7 +137,7 @@ export interface CoreEnv {
   /// `secret-tool://name` (Linux libsecret, future), `http(s)://...`
   /// (generic helper). Empty/unset throws at vault-DO construction.
   /// See ADR-0014 + `vault/src/kek-source.ts`.
-  VAULT_KEK_SOURCE?: string;
+  VAULT_KEK_SOURCE?: string | null;
   /// "1" derives the vault's KEK per tenant (ADR-0030 §A3); anything else,
   /// or unset, derives one KEK for the cluster. Pinned in the vault's own
   /// storage on first use, like VAULT_KEK_SOURCE, because flipping it changes

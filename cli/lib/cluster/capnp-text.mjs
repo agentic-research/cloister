@@ -7,9 +7,10 @@
 // capnp compiler, so config.capnp, the template of the gateway's Worker, is
 // read here as text: which characters are code, comment or string, where a
 // bracket closes, and which fields a struct literal sets. Nothing here
-// evaluates a value. The build (gen/emit-workerd-code.mjs) and the render
-// (gateway-config.mjs) both read the template through this module, and their
-// tests hold what they write to `capnp eval` of it.
+// evaluates a value, beyond reading a string literal a field holds. The
+// build (gen/emit-workerd-code.mjs) and the render (gateway-config.mjs) both
+// read the template through this module, and their tests hold what they
+// write to `capnp eval` of it.
 //
 // The places it reads are found by marker comments the template writes on a
 // line of their own (`# @cloister:built-modules`, ADR-0017), never by a
@@ -165,6 +166,53 @@ export function structFields(src, kind, open) {
     fields.push({ name, at, valueStart, valueEnd });
     i += 1; // past the comma, or past the end
   }
+}
+
+/**
+ * The struct literals the list `[ ... ]` at `open` holds, in order, as the
+ * offset of each one's `(`. Comments, spaces and the commas between them are
+ * skipped.
+ *
+ * Throws, by line, for an element that is not a struct literal: a constant
+ * named there, say, whose fields the text does not hold.
+ *
+ * @param {string} src
+ * @param {Uint8Array} kind
+ * @param {number} open the offset of the list's `[`
+ * @returns {number[]}
+ */
+export function listStructs(src, kind, open) {
+  if (kind[open] !== CODE || src[open] !== "[") throw new Error(`line ${lineOf(src, open)}: no list opens here`);
+  const end = closingBracket(src, kind, open) - 1; // the list's "]"
+  const out = [];
+  for (let i = open + 1; i < end; ) {
+    if (kind[i] === COMMENT || (kind[i] === CODE && (/\s/.test(src[i]) || src[i] === ","))) {
+      i += 1;
+      continue;
+    }
+    if (kind[i] !== CODE || src[i] !== "(") {
+      throw new Error(`line ${lineOf(src, i)}: the list at line ${lineOf(src, open)} holds something other than a struct literal`);
+    }
+    out.push(i);
+    i = closingBracket(src, kind, i);
+  }
+  return out;
+}
+
+/**
+ * The text a field holds when its value is one string literal with no escape
+ * in it, or null for any other value. A binding's name and a variable's are
+ * identifiers, so one written another way is not read here.
+ *
+ * @param {string} src
+ * @param {Uint8Array} kind
+ * @param {{valueStart: number, valueEnd: number}} field what `structFields` returns
+ * @returns {string | null}
+ */
+export function plainString(src, kind, field) {
+  const value = src.slice(field.valueStart, field.valueEnd);
+  if (kind[field.valueStart] !== STRING || !/^"[^"\\\n]*"$/.test(value)) return null;
+  return value.slice(1, -1);
 }
 
 /**

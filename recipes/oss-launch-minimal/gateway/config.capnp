@@ -8,6 +8,11 @@
 # workerd's import path (-I/usr/share). A placement gives this directory to
 # "cloister-router" at /etc/cloister, read-only, and the image serves this file
 # from there.
+#
+# A binding the template takes from the environment is a value of the
+# gateway's configuration (ADR-0090 §5). It is taken `fromEnvironment` here
+# when "cloister-router" declares the value, which the placement sets in its
+# environment, and is the empty text when it does not.
 
 using Workerd = import "/workerd/workerd.capnp";
 using Code = import "/cloister/code.capnp";
@@ -179,27 +184,33 @@ const cloisterWorker :Workerd.Worker = (
     # The legacy `env://VAR=<plaintext>` carrier is gone. Plaintext key
     # material is not representable in committed config. The
     # VAULT_KEK_SECRET text binding from v1 has been deleted.
+    #
+    # A configuration value, so it is taken from the environment, as the
+    # bindings below are.
     ( name = "VAULT_KEK_SOURCE",
       text = "",
     ),
 
-    # ── Trust-surface bindings (cloister-9aeb3f) ────────────────────────
+    # ── Configuration values (cloister-9aeb3f, ADR-0090 §5) ─────────────
     #
-    # Declared with empty text for the same reason VAULT_KEK_SOURCE is:
-    # plaintext key material is not representable in committed config, but
-    # the BINDING must exist on this path or code reading it gets undefined
-    # where the CF path gets a value. They were present in wrangler.toml and
-    # absent here, which meant the lease gate, disclosure HMAC and receipt
-    # signing could not be exercised under `serve:local` or `task smoke` at
-    # all — a testability gap on exactly the surface the threat model treats
-    # as the contract.
+    # A value of one deployment, not of the code, so none is written here:
+    # plaintext key material is not representable in committed config. Each
+    # binding takes its value from the environment of the process that runs
+    # the gateway. The gateway's host declares the value as an env row of the
+    # binding's name, bound to no connection, in cluster.toml, and every
+    # placement sets it as a variable of that process. `cloister cluster
+    # generate` binds each one the host does not declare to the empty text,
+    # so the Worker reads no variable the declaration does not name. One the
+    # host declares and the process lacks reads as null.
     #
-    # Empty is NOT a posture change: resolveLeaseGate tests
-    # `!!env.INTERLACE_ROOT_PUBKEY`, so "" reads as absent exactly as before
-    # (ADR-0053 — no authority still enforces, then fails closed at
-    # resolveCABundle). No placement gives them a value yet: workerd's command
-    # line overrides no binding. ADR-0090 §5 binds each to the host's
-    # environment.
+    # They were present in wrangler.toml and absent here, which meant the
+    # lease gate, disclosure HMAC and receipt signing could not be exercised
+    # under `serve:local` or `task smoke` at all — a testability gap on
+    # exactly the surface the threat model treats as the contract.
+    #
+    # Empty or null is NOT a posture change: resolveLeaseGate tests
+    # `!!env.INTERLACE_ROOT_PUBKEY`, so either reads as absent (ADR-0053 — no
+    # authority still enforces, then fails closed at resolveCABundle).
     ( name = "INTERLACE_ROOT_PUBKEY",
       text = "",
     ),
@@ -228,9 +239,6 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "RECEIPT_EPOCH",
       text = "",
     ),
-    ( name = "CANONICAL_HOURS_MCP_URL",
-      text = "",
-    ),
 
     # ── Service bindings (workerd-native) ──────────────────────────────────
     # Each targets an external service declared above. The HttpForwardBackend
@@ -253,7 +261,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:4897cb4c69cac5e6f745975b5c205bfbf8896758661917fd50b709239e311bb7" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:b8cb95aed26e2375b674efc41835335e989c4c0d8d8a70515f8ee12c570f27d2" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".
     ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),
@@ -292,6 +300,12 @@ const cloisterWorker :Workerd.Worker = (
     ),
     # mache MCP (ADR-0006), reached here through MACHE_MCP.
     ( name = "MACHE_MCP_URL",
+      text = "",
+    ),
+    # canonical-hours MCP (docs/tenants/canonical-hours-mcp.md). Its input
+    # declares a urlBinding and no serviceBinding, so under workerd no binding
+    # reaches it yet.
+    ( name = "CANONICAL_HOURS_MCP_URL",
       text = "",
     ),
   ],

@@ -142,19 +142,39 @@ test("a connection to a Worker of the same host and to another bundle is refused
 
 test("a row a service binding cannot carry is refused, by name", () => {
   const withRow = (row) => cluster({ bundles: [bundle("cloister-router", { worker: "cloister", env: [row] }), bundle("mache"), bundle("notme-identity")] });
+  // The same rows on a host whose own Worker is not the gateway's.
+  const onEdge = (row) => cluster({ bundles: [bundle("cloister-router", { worker: "edge", env: [row] }), bundle("mache"), bundle("notme-identity")] });
   // A Worker's name is its own only within its host, so a refusal names both.
-  const where = /bundle "cloister-router" \(the Worker "cloister" in "cloister-router"'s workerd\)/;
+  const where = /bundle "cloister-router" \(the Worker "edge" in "cloister-router"'s workerd\)/;
 
   assert.throws(
-    () => workerConnections(withRow({ name: "MODE", value: "dev" })),
-    /declares env row "MODE" bound to no connection\. A Worker has no environment: it reads the bindings its workerd config declares, and the one a row writes there is a service binding to a connection, so nothing would read this row\. Bind it to a connection, or remove it \(ADR-0075 §14\)/,
+    () => workerConnections(onEdge({ name: "MODE", value: "dev" })),
+    /declares env row "MODE" bound to no connection\. A Worker reads the bindings its workerd config declares, and the one a row writes there is a service binding to a connection\. Only the gateway's config takes a value from its host's environment, the one cloister renders, so nothing would read this row\. Bind it to a connection, or remove it \(ADR-0075 §14, ADR-0090 §5\)/,
   );
+  assert.throws(() => workerConnections(onEdge({ name: "MODE", value: "dev" })), where);
+  assert.throws(() => workerConnections(onEdge({ name: "KEY", secret: "key" })), where);
   assert.throws(() => workerConnections(withRow({ name: "X", connection: "nowhere" })), /reads connection "nowhere" as "X", and declares no connection of that name/);
   assert.throws(() => workerConnections(withRow({ name: "MACHE-MCP", connection: "mache-bundle" })), /character "-" at 5 is not a letter, digit or underscore/);
   assert.throws(() => workerConnections(withRow({ name: "9LIVES", connection: "mache-bundle" })), /a name starts with a letter or underscore/);
   assert.throws(() => workerConnections(withRow({ name: "MACHE_MCP", connection: "mache-bundle", secret: "mache-url" })), /with its address kept in secret "mache-url"/);
   assert.throws(() => workerConnections(withRow({ name: "MACHE_MCP", connection: "mache-bundle", path: "/mcp" })), /with path "\/mcp" appended/);
-  assert.throws(() => workerConnections(withRow({ name: "MODE", value: "dev" })), where);
+});
+
+test("the gateway's host may declare a value of its configuration, which is no service binding (ADR-0090 §5)", () => {
+  const c = cluster();
+  c.bundles[0].kind.external.args = ["serve", "/etc/config.capnp"];
+  c.bundles[0].kind.external.env = [...GATEWAY_ROWS, { name: "LEVEL", value: "debug" }, { name: "KEY", secret: "gateway-key" }];
+  assertWorkerHosts(c);
+  assert.deepEqual(workerConnections(c).map((r) => r.name), ["MACHE_MCP", "NOTME"]);
+  // Its binding is read as env.<name>, so the name is an identifier.
+  c.bundles[0].kind.external.env = [...GATEWAY_ROWS, { name: "LOG-LEVEL", value: "debug" }];
+  assert.throws(() => assertWorkerHosts(c), /declares env row "LOG-LEVEL", a value of the gateway's configuration, read through a binding of its name as env\.<name>, and character "-" at 3 is not a letter, digit or underscore \(ADR-0090 §5\)/);
+  // A Worker of the gateway's name inside another bundle's workerd does not
+  // run the gateway: no config cloister renders is its.
+  const inside = cluster();
+  inside.bundles[0].kind.external.args = ["serve", "/etc/config.capnp"];
+  inside.bundles.push(bundle("edge", { worker: "edge" }), hosted("second", "edge", { worker: "cloister", env: [{ name: "LEVEL", value: "debug" }] }));
+  assert.throws(() => assertWorkerHosts(inside), /bundle "second" \(the Worker "cloister" in "edge"'s workerd\) declares env row "LEVEL" bound to no connection/);
 });
 
 test("only HTTP/1.1 protocols are carried", () => {
@@ -246,7 +266,8 @@ test("a host with a binding that leaves its workerd and no args is refused: a pl
 
 test("assertWorkerHosts holds every Worker's rows, a host's own as much as a hosted one's", () => {
   const c = cluster();
+  c.bundles[0].workerdServiceName = "edge";
   c.bundles[0].kind.external.args = ["serve", "/etc/config.capnp"];
   c.bundles[0].kind.external.env = [...GATEWAY_ROWS, { name: "LEVEL", value: "debug" }];
-  assert.throws(() => assertWorkerHosts(c), /bundle "cloister-router" \(the Worker "cloister" in "cloister-router"'s workerd\) declares env row "LEVEL" bound to no connection/);
+  assert.throws(() => assertWorkerHosts(c), /bundle "cloister-router" \(the Worker "edge" in "cloister-router"'s workerd\) declares env row "LEVEL" bound to no connection/);
 });

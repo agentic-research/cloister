@@ -965,7 +965,12 @@ to the host's `args`:
 | `task serve:local` | where each peer listens on the host (`dev/serve-local.mjs`) |
 
 A bundle that names a Worker has no variables in any placement now: each of
-its env rows is a binding. `cluster k8s` reads an address in a container's
+its env rows is a binding. (Since
+[ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md) §5,
+2026-12-09, the gateway's host has one kind: a row bound to no connection is
+a value of the gateway's configuration, which its config takes from the
+host's environment. A row bound to a connection is still a binding.)
+`cluster k8s` reads an address in a container's
 arguments as it reads one in a variable, so it finds the target of each flag
 a lowered host carries, and a test holds that.
 
@@ -1022,7 +1027,9 @@ under the field `binding` (`InspectReport` 1.8):
 - a flag for a service no binding declares is `undeclared`: workerd stops
   at it before it serves;
 - a variable of a binding's name is `undeclared`, and the reason says that
-  a Worker reads none.
+  a Worker reads none. (Since ADR-0090 §5 it says that workerd gives a
+  service binding from its config, not from a variable: the gateway's host
+  has variables, its configuration values.)
 
 Arguments the plan withholds leave every binding `unknown`, and are not
 read for flags. A finding names the binding, or the service an address is

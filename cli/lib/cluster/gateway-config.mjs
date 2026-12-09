@@ -19,7 +19,8 @@
 // declares: the gateway's declaration, as the `json` binding CLOISTER_GATEWAY
 // embedding gateway/gateway.json beside it; each connection's binding and
 // external service (workerd-bindings.mjs, ADR-0075 §14); a socket for each
-// port the host declares, serving its own Worker; and the digest of the
+// port the host declares, serving its own Worker; each configuration value
+// the host gives, bound to its environment (§5); and the digest of the
 // template it was rendered with. The gateway compares the two digests when it
 // starts and refuses to start when they differ (§6): a binding the code reads
 // comes from the template, and so does a Durable Object namespace a binding
@@ -30,9 +31,9 @@
 
 import { createHash } from "node:crypto";
 
-import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, markerLines, structFields } from "./capnp-text.mjs";
+import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStructs, markerLines, plainString, structFields } from "./capnp-text.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
-import { BINDING_PROTOCOLS } from "./hosts.mjs";
+import { BINDING_PROTOCOLS, gatewayValueRows } from "./hosts.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER, emitConnectionBindings } from "./workerd-bindings.mjs";
 import { capnpString } from "./workerd-no-network.mjs";
 
@@ -221,6 +222,61 @@ function socketsOf(host, worker) {
   return sockets.map((s) => ({ ...s, worker }));
 }
 
+/**
+ * The bindings of the built Worker the template takes from the environment of
+ * the process that runs it (§5), each written `( name = "X", fromEnvironment =
+ * "X" )`: as its name and its `fromEnvironment` field. The host gives each
+ * value as an env row of the binding's name, and a placement sets the
+ * variable of the row's name, so the two names are one.
+ *
+ * Throws, by line: for one whose name or variable is not a plain string, or
+ * differs from the other; and for `fromEnvironment` anywhere else in the
+ * template, where the render could not hold it to the host's rows.
+ */
+function environmentBindings(template, kind, bindings) {
+  const out = [];
+  for (const open of listStructs(template, kind, bindings.valueStart)) {
+    const fields = structFields(template, kind, open);
+    const from = fields.find((f) => f.name === "fromEnvironment");
+    if (from === undefined) continue;
+    const nameField = fields.find((f) => f.name === "name");
+    const name = nameField === undefined ? null : plainString(template, kind, nameField);
+    const variable = plainString(template, kind, from);
+    if (name === null || variable === null || name !== variable) {
+      throw new Error(
+        `config.capnp line ${lineOf(template, from.at)}: a binding the gateway's Worker takes from its host's environment ` +
+          `is written \`( name = "X", fromEnvironment = "X" )\`, a plain string naming the binding's own name, since the ` +
+          `host gives it as the env row of that name in cluster.toml (ADR-0090 §5)`,
+      );
+    }
+    out.push({ name, field: from });
+  }
+  const read = new Set(out.map((b) => b.field.at));
+  for (let at = template.indexOf("fromEnvironment"); at !== -1; at = template.indexOf("fromEnvironment", at + 1)) {
+    const word = kind[at] === CODE && !/[A-Za-z0-9_]/.test(template[at - 1] ?? "") && !/[A-Za-z0-9_]/.test(template[at + 15] ?? "");
+    if (!word || read.has(at)) continue;
+    throw new Error(
+      `config.capnp line ${lineOf(template, at)} takes a value from the environment, and only a binding in the list of ` +
+        `the built Worker's bindings may: the render binds each to the empty text unless the gateway's host declares ` +
+        `the value, and cannot do that anywhere else (ADR-0090 §5)`,
+    );
+  }
+  return out;
+}
+
+/**
+ * The names of the bindings the template takes from its host's environment
+ * (§5), in its order: the configuration values the gateway's host may give
+ * as env rows bound to no connection.
+ *
+ * @param {string} template config.capnp's text
+ * @returns {string[]}
+ */
+export function templateEnvironment(template) {
+  const kind = lex(template);
+  return environmentBindings(template, kind, builtWorker(template, kind).fields.bindings).map((b) => b.name);
+}
+
 /** The indentation of the line `offset` is on. */
 function indentAt(src, offset) {
   const start = lineStart(src, offset);
@@ -242,13 +298,21 @@ function headerEnd(src, kind) {
  * workerd config of the bundle that runs the gateway, which a placement gives
  * it at /etc/cloister beside gateway.json.
  *
+ * A binding the template takes from the environment (§5) stays so when the
+ * host declares an env row of its name bound to no connection, which every
+ * placement sets as a variable of the host's process. Each other one is bound
+ * to the empty text, so the Worker reads no variable the declaration does
+ * not name.
+ *
  * Throws, by name: for a cluster no bundle of which runs the gateway; for a
  * template whose built Worker is not the gateway's, that embeds a file
  * anywhere but in that Worker's modules (a path in the rendered config is
- * read from gateway/, not from the checkout), or that writes a socket (the
- * render writes the list, so one written there would serve nothing); for a
- * port its socket cannot serve; and for a connection the bindings cannot
- * carry (emitConnectionBindings).
+ * read from gateway/, not from the checkout), that writes a socket (the
+ * render writes the list, so one written there would serve nothing), or that
+ * takes a value from the environment other than as `environmentBindings`
+ * reads one; for a configuration value of the host's the template takes from
+ * no binding; for a port its socket cannot serve; and for a connection the
+ * bindings cannot carry (emitConnectionBindings).
  *
  * @param {string} template config.capnp's text
  * @param {object} cluster a parsed cluster
@@ -311,6 +375,19 @@ export function renderGatewayConfig(template, cluster) {
   }
   const usingEnd = template.split("\n").slice(0, usingAt + 1).join("\n").length;
 
+  // §5: a configuration value is the host's, and only a declared one is read.
+  const environment = environmentBindings(template, kind, built.fields.bindings);
+  const given = new Set(gatewayValueRows(host).map((row) => row.name));
+  for (const name of given) {
+    if (environment.some((b) => b.name === name)) continue;
+    throw new Error(
+      `bundle "${host.name}" runs the gateway, and its env row "${name}" is bound to no connection, so it is a value of ` +
+        `the gateway's configuration, and config.capnp takes none of that name from its environment` +
+        (environment.length === 0 ? "" : `: it takes ${environment.map((b) => `"${b.name}"`).join(", ")}`) +
+        `. A Worker reads a variable only through a binding (ADR-0090 §5)`,
+    );
+  }
+
   const sockets = socketsOf(host, built.worker);
   const socketIndent = indentAt(template, socketFields[0].at);
   const bindingIndent = indentAt(template, built.bindingsMarker);
@@ -331,12 +408,18 @@ export function renderGatewayConfig(template, cluster) {
         `# workerd's import path (-I${GATEWAY_IMPORT_PATH}). A placement gives this directory to`,
         `# "${host.name}" at ${GATEWAY_MOUNT}, read-only, and the image serves this file`,
         `# from there.`,
+        `#`,
+        `# A binding the template takes from the environment is a value of the`,
+        `# gateway's configuration (ADR-0090 §5). It is taken \`fromEnvironment\` here`,
+        `# when "${host.name}" declares the value, which the placement sets in its`,
+        `# environment, and is the empty text when it does not.`,
         ``,
         ``,
       ].join("\n"),
     },
     { start: usingEnd, end: usingEnd, text: `\nusing Code = import "${CODE_IMPORT}";` },
     ...CODE_FIELDS.map((name) => ({ start: built.fields[name].valueStart, end: built.fields[name].valueEnd, text: `Code.${name}` })),
+    ...environment.filter((b) => !given.has(b.name)).map((b) => ({ start: b.field.at, end: b.field.valueEnd, text: 'text = ""' })),
     {
       start: socketFields[0].valueStart,
       end: socketFields[0].valueEnd,

@@ -8,6 +8,33 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The gateway's configuration values come from its host's environment (ADR-0090 §5)
+
+- `config.capnp` takes each value of one deployment from the environment:
+  the trust anchors, the disclosure HMAC key, the receipt key and epoch,
+  `INTERLACE_ACTOR_FP` and `VAULT_KEK_SOURCE`, seven bindings written
+  `fromEnvironment`. `cloister cluster generate` keeps one when
+  `cloister-router` declares an env row of its name bound to no connection,
+  and binds the rest to the empty text, so the gateway reads no variable
+  `cluster.toml` does not declare. Under workerd each was the empty text
+  before, whatever the deployment.
+- A placement sets the host's value rows as variables of its process.
+  Compose writes a literal into the compose file and refuses a secret row,
+  so under compose a secret value has no path yet. `task serve:local` sets
+  each literal over the shell's environment, which gives the secrets.
+  `task cluster:dev` passes each literal to `wrangler dev` as `--var`, and
+  refuses a `CLUSTER_DEV_<NAME>` for a name `cluster.toml` declares.
+- The parser accepts an env row bound to no connection on the gateway's host
+  alone; any other Worker host's is refused, as before. The render refuses a
+  value row the template takes no binding for.
+- workerd binds `null` to a declared value its process lacks. The code reads
+  it as unset, with a test for each of the seven, and `CoreEnv` types each
+  `string | null`. `kekSourceSpec` (`src/vault-store.ts`) is now the one
+  reading of `VAULT_KEK_SOURCE`.
+- The guide's hardening section said an unset `INTERLACE_ROOT_PUBKEY` leaves
+  `/mcp` unauthenticated. It does not: the gate enforces, and fails closed
+  without an authority, unless `CLOISTER_MODE=dev` (ADR-0053).
+
 ### 2026-12 — lint:binding-parity reads what the gateway runs (ADR-0090 §8)
 
 - `lint:binding-parity` reads the workerd path in the config the gateway's
