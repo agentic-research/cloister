@@ -6,7 +6,7 @@ tags: [architecture, core, drivers, features, layering, tcb, budget]
 tracking-bead: cloister-ca2582
 # A coarse ceiling on core's size in lines, read by lint/layers.mjs (§4). A
 # tripwire, not a target: raising it is a change here that says why.
-core-budget: 24000
+core-budget: 25000
 relates_to:
   - 0002-edge-router-protocol-agnostic-backends.md
   - 0011-hypervisor-bundle-boundary.md
@@ -289,6 +289,30 @@ that table gave. How a placement gives the state is its driver's: compose's
 part is `cli/lib/cluster/compose-state.mjs`, and the launch plan's refusal is
 in `cli/commands/runtime-plan.mjs`. No driver or feature moved in. This
 ceiling sits 828 lines above core.
+
+**Raised from 24,000 to 25,000 on 2026-12-09.** With each
+`[[gateway.skills]]` row held to what a run reads
+([ADR-0061](0061-skills-declared-and-verified.md)), core is 24,025 lines, 25
+over the ceiling; it was 23,987 before, 815 lines above where the raise above
+left it. Since that raise the declaration grew from 9,837 lines to 10,414:
+the gateway's declaration and the config each cluster directory renders for
+the gateway's host
+([ADR-0090](0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
+the one image decision every placement reads
+([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md)),
+the host port an edge is published on
+([ADR-0069](0069-declared-connections.md) §2), a secret a placement gives the
+gateway's host
+([ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4), what
+no process can be given, refused where it is declared, and the skill rows.
+Support grew from 385 lines to 683: the binding names `CoreEnv` types, which
+`lint:binding-parity` reads (ADR-0090 §8), and the YAML writer
+(`cli/lib/yaml-text.mjs`, ADR-0074 §7), which moved in from compose's driver
+when the Kubernetes lowering came to write YAML a process reads too. A driver
+imports no other driver (§3), so code two drivers share that carries no
+policy is support. Credentials shrank by 32 lines with the `file://` key
+source retired ([ADR-0014](0014-pluggable-kek-source.md)). No other driver
+or feature moved in. This ceiling sits 975 lines above core.
 
 What core must do is checked another way: by tests of its guarantees (§2),
 and by the import rule (§3), which keeps any one driver or feature out of

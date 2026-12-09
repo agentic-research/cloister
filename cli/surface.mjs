@@ -236,14 +236,15 @@ export const COMMANDS = [
   {
     name: "skills list",
     usage: "cloister skills list [--dir <cluster>] [--state-dir <path>]",
-    summary: "Show which skills are pinned, unpinned, undeclared, or CHANGED",
+    summary: "Show which skills are pinned, unpinned, undeclared, CHANGED, or ABSENT",
     detail:
       "Surveys the harness skills directory against a cluster's " +
       "`[[gateway.skills]]` declarations. Exits non-zero when a PINNED skill's " +
-      "bytes no longer match — that is the state worth acting on, and an exit " +
-      "code makes it usable from a script. Results are grouped by what needs " +
-      "attention: CHANGED, unpinned, undeclared, then pinned. The text labels " +
-      "remain when color is off.",
+      "bytes no longer match, or when a declared skill is ABSENT from the " +
+      "directory, which a run refuses to start without — those are the states " +
+      "worth acting on, and an exit code makes them usable from a script. " +
+      "Results are grouped by what needs attention: CHANGED, ABSENT, unpinned, " +
+      "undeclared, then pinned. The text labels remain when color is off.",
     flags: [
       { flag: "--dir", value: "<cluster>", summary: "cluster directory holding cluster.toml (default: the current directory)" },
       { flag: "--state-dir", value: "<path>", summary: "harness state dir; skills are read from <path>/skills (default: ~/.claude)" },
@@ -261,18 +262,21 @@ export const COMMANDS = [
       "vouching into a keystroke, and the reflex after a failed verification is " +
       "to re-run it.\n\n" +
       "Name one or more skills to pin only those skills; with no names, every " +
-      "discovered skill is selected. `--write` appends for the first-run case. " +
-      "Skills already pinned are left " +
+      "discovered skill is selected. It prints a row to add for each skill " +
+      "cluster.toml does not declare, and the digest to set on the row of each " +
+      "it declares unpinned. `--write` writes them into cluster.toml for the " +
+      "first-run case, as `cloister cluster generate` writes the file, and " +
+      "refuses a file not already in that form. Skills already pinned are left " +
       "alone; re-pinning one whose bytes CHANGED needs `--force`, because " +
       "adopting an unpinned skill is bookkeeping while changing an existing pin " +
-      "is a decision.",
+      "is a decision. A re-pin sets the digest on the skill's own row.",
     arguments: [
       { name: "<name>", repeatable: true, summary: "a discovered skill to pin; with none, every discovered skill is selected" },
     ],
     flags: [
       { flag: "--dir", value: "<cluster>", summary: "cluster directory holding cluster.toml (default: the current directory)" },
       { flag: "--state-dir", value: "<path>", summary: "harness state dir; skills are read from <path>/skills (default: ~/.claude)" },
-      { flag: "--write", summary: "append to cluster.toml instead of printing" },
+      { flag: "--write", summary: "write the pins into cluster.toml instead of printing them" },
       { flag: "--force", summary: "also re-pin skills whose bytes changed under an existing pin" },
     ],
     seeAlso: "docs/adr/0061-skills-declared-and-verified.md",

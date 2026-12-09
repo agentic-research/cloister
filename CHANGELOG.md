@@ -32,6 +32,33 @@ Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
   rail reads (`fieldsSetOutside`), for a Worker, the config and a module
   alike.
 
+### 2026-12 — `skills pin` reads cluster.toml with the parser, and re-pins a skill on its own row
+
+- `cloister skills list` and `pin` read the declared skills with the parser
+  every command reads `cluster.toml` with. They matched rows with a pattern
+  that knew one layout, so a row written with single quotes, another key
+  order or a comment read as undeclared, and `pin` added a second row for the
+  skill. A run then held the directory to both pins.
+- `pin --force --write` sets a changed skill's new digest on its own row. It
+  added a second row, so the run kept refusing on the first. `--write` writes
+  the file the way `cloister cluster generate` writes it, and refuses a file
+  not already in that form, since writing one would change more than its
+  skills. Without `--write`, `pin` prints a row to add only for a skill
+  `cluster.toml` does not declare, and the digest to set on the row of each
+  declared one. It quotes every name and digest as TOML quotes them.
+- `skills list` reports a declared skill missing from the skills directory as
+  ABSENT, and exits 1: a run refuses to start without it, and `list` said
+  nothing.
+- The parser refuses a `[[gateway.skills]]` row no run can satisfy: a name
+  declared twice, a name that is no directory entry (empty, `.`, `..`, or one
+  with a `/` or a NUL), and a digest that is not `sha256:` and 64 lowercase
+  hex. Each refused every run instead. The canonical writer refuses a row with
+  no name, which it left out of the file.
+- ADR-0081's core ceiling is 25,000 lines. Core was 13 lines under the last
+  one: the declaration gained the gateway's rendered config, the one image
+  decision and the skill rows, and support gained the YAML writer two drivers
+  share. ADR-0081 §4 lists what grew.
+
 ### 2026-12 — CI caches each Rust build at one set of dependencies
 
 - The lint, verify and smoke-e2e jobs cache the cargo registry and their Rust

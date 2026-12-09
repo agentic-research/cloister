@@ -194,10 +194,10 @@ undeclared — goes to the receipt file, because a wall of names on every run is
 how a real warning becomes scrollback.
 
 ```sh
-cloister skills list                 # pinned / unpinned / undeclared / CHANGED
+cloister skills list                 # pinned / unpinned / undeclared / CHANGED / ABSENT
 cloister skills pin                  # prints declarations to paste
 cloister skills pin pr-board         # prints only pr-board's declaration
-cloister skills pin pr-board --write # appends only that skill to cluster.toml
+cloister skills pin pr-board --write # writes only that skill's pin into cluster.toml
 cloister cluster generate            # refreshes outputs from cluster.toml
 ```
 
@@ -205,6 +205,11 @@ cloister cluster generate            # refreshes outputs from cluster.toml
 looked at these bytes and I vouch for them"*, and a command that rewrote the
 manifest silently would turn vouching into a keystroke — the reflex after a
 failed verification is to re-run it.
+
+`--write` writes `cluster.toml` the way `cloister cluster generate` writes it,
+and puts a declared skill's pin on that skill's own row. It refuses a file that
+is not already in that form, because writing it would change more than its
+skills: run `cloister cluster generate` first.
 
 Name one or more skills after `pin` when you do not want to approve everything
 in a large skills folder. `skills list` keeps the text labels when color is off;
