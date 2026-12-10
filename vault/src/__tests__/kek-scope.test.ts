@@ -25,9 +25,12 @@ import {
 } from "../kek-scope";
 import type { KekSourceEnv } from "../kek-source";
 
-/** The port a test gives the source: each text in `texts` under its name, and `helper` as KEK_HELPER. */
+/** Where a test's port says the vault's host dials KEK_HELPER. */
+const HELPER_AUTHORITY = "127.0.0.1:8786";
+
+/** The port a test gives the source: each text in `texts` under its name, and `helper` as KEK_HELPER, dialled at HELPER_AUTHORITY. */
 function kekEnv(texts: Readonly<Record<string, string>> = {}, helper?: KekSourceEnv["helper"]): KekSourceEnv {
-  return { text: (name) => (Object.hasOwn(texts, name) ? texts[name] : undefined), helper };
+  return { text: (name) => (Object.hasOwn(texts, name) ? texts[name] : undefined), helper, helperUrl: (path) => `http://${HELPER_AUTHORITY}${path}` };
 }
 
 // ── deriveClusterTenantKek — happy path ──────────────────────────────────

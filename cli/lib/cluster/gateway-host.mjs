@@ -47,6 +47,22 @@ export const GATEWAY_IMPORT_PATH = "/usr/share";
 export const GATEWAY_ARGS = Object.freeze(["serve", "--experimental", `-I${GATEWAY_IMPORT_PATH}`, GATEWAY_CONFIG]);
 
 /**
+ * The bindings the render writes onto the gateway's Worker, which the workerd
+ * entry reads when it starts (src/gateway.ts): the declaration and the
+ * digests of the two templates, written into the config (ADR-0090 §2, §6),
+ * and the authority the host dials each binding at, which the config takes
+ * from the host's environment, where every placement sets it (`hostStart`,
+ * ADR-0075 §18). The host declares no env row of any of these names
+ * (`workerConnections`).
+ */
+export const GATEWAY_BINDINGS = Object.freeze({
+  declaration: "CLOISTER_GATEWAY",
+  rendered: "CLOISTER_TEMPLATE_RENDERED",
+  built: "CLOISTER_TEMPLATE_BUILT",
+  authorities: "CLOISTER_AUTHORITIES",
+});
+
+/**
  * The placements that give the gateway's host its directory at
  * GATEWAY_MOUNT. The Kubernetes lowering gives a bundle no state, which the
  * gateway keeps (ADR-0078 §4), and a microVM guest's root file system will

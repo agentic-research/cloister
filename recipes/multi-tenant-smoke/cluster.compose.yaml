@@ -38,6 +38,8 @@ services:
       - uds-run-cloister-uds-bob:/run/cloister-uds/bob
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
+    environment:
+      - "CLOISTER_AUTHORITIES={\"T_ALICE\":\"localhost\",\"T_BOB\":\"localhost\"}"
 
   alice-tenant:
     image: cloister:0.1.0

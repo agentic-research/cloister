@@ -21,7 +21,7 @@
 // - The address of each external service. The config writes none: every
 //   external service in it is at 127.0.0.1:0, where nothing can listen. A
 //   placement gives each one as `--external-addr=<service>=<address>`, from
-//   cluster.toml (cli/lib/cluster/worker-connections.mjs, `hostFlags`), to
+//   cluster.toml (cli/lib/cluster/worker-connections.mjs, `hostStart`), to
 //   the service named for the Worker and the binding (`cloister.MACHE_MCP`).
 //   This run gives each the address its peer listens at on this host
 //   (`hostRunAddresses`). A peer that is a bundle reached at a TCP port,
@@ -43,12 +43,21 @@
 //   `task do:harden` locks down. It is given as
 //   `--directory-path=do-storage=<path>`, and must exist.
 //
-// And in workerd's environment, the gateway's configuration values
-// (ADR-0090 §5). The config takes each one cloister-router declares in
-// cluster.toml from the environment, and binds every other to the empty text.
-// A placement sets a declared literal, and so does this run, over this
-// shell's variable of that name. A declared secret is read from this shell,
-// where a run on this host keeps it (`serveEnvironment`).
+// And in workerd's environment:
+//
+// - The gateway's configuration values (ADR-0090 §5). The config takes each
+//   one cloister-router declares in cluster.toml from the environment, and
+//   binds every other to the empty text. A placement sets a declared literal,
+//   and so does this run, over this shell's variable of that name. A declared
+//   secret is read from this shell, where a run on this host keeps it
+//   (`serveEnvironment`).
+// - The authority of each address this run gives (ADR-0075 §18), which the
+//   gateway names in every request through the binding that reaches it:
+//   CLOISTER_AUTHORITIES, a JSON object from the binding's name to the
+//   authority, as every placement sets it (`hostStart`). Each binding is read
+//   from the config this run serves (`gatewayServiceBindings`), so the
+//   template's `KEK_HELPER` and the inputs that run in no bundle are named
+//   too. The gateway refuses to start without it.
 //
 // dev/test/serve-local.test.mjs holds the names to the external services of
 // the root's gateway/config.capnp, and runs workerd on a rendered config
@@ -57,10 +66,13 @@
 // external service with no flag stays at 127.0.0.1:0 and fails at its first
 // dial.
 //
-// Arguments after `--` (`task serve:local -- …`) go to workerd after these.
-// workerd takes the last `--external-addr` it is given for a service, so
-// `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
-// moves one peer for that run.
+// Arguments after `--` (`task serve:local -- …`) go to workerd after these,
+// except an address workerd would read from them, which this run takes
+// (`takeAddresses`): `task serve:local --
+// --external-addr=cloister.MACHE_MCP=127.0.0.1:9000` moves one peer for that
+// run, and the gateway names the moved address in its requests to it. Given
+// to workerd past this run, the flag would move the peer and not the
+// authority the gateway names.
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
@@ -69,11 +81,12 @@ import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 
 import { hostTarget } from "../cli/lib/cluster/connections.mjs";
-import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, gatewayServiceBindings } from "../cli/lib/cluster/gateway-config.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
+import { GATEWAY_TEMPLATE } from "../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
-import { hostBindings } from "../cli/lib/cluster/worker-connections.mjs";
+import { addressFlags, authorityOf, hostBindings } from "../cli/lib/cluster/worker-connections.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /**
@@ -124,6 +137,47 @@ export function hostRunAddresses(cluster) {
   return { ...declared, ...HAND_ADDRESSES };
 }
 
+/**
+ * The arguments given after `--`, as the addresses this run moves and what it
+ * passes on to workerd. Each address workerd would read from them
+ * (`addressFlags`, in any spelling workerd documents) gives its service that
+ * address in place of the one this run would give it, and the last given for
+ * a service wins, as in workerd. Every other argument goes to workerd as it
+ * is: one workerd reads as no address, it refuses or reads as something else.
+ *
+ * @param {string[]} argv
+ * @returns {{moved: Record<string, string>, rest: string[]}}
+ */
+export function takeAddresses(argv) {
+  const flags = addressFlags(argv);
+  const taken = new Set(flags.flatMap((f) => Array.from({ length: f.length }, (_, k) => f.at + k)));
+  return {
+    moved: Object.fromEntries(flags.map((f) => [f.service, f.address])),
+    rest: argv.filter((_, i) => !taken.has(i)),
+  };
+}
+
+/**
+ * The authority the gateway names in a request through each of its
+ * bindings, for a run that gives `addresses` (ADR-0075 §18): for each service
+ * binding of its Worker (`gatewayServiceBindings`) whose service is given an
+ * address, that address's (`authorityOf`). A binding whose service is given
+ * none is left out, and the gateway names `localhost` through it.
+ *
+ * Throws for an address no authority can name (`authorityOf`).
+ *
+ * @param {Array<{name: string, service: string}>} bindings
+ * @param {Readonly<Record<string, string>>} addresses service name → address
+ * @returns {Record<string, string>}
+ */
+export function hostRunAuthorities(bindings, addresses) {
+  const out = {};
+  for (const { name, service } of bindings) {
+    if (Object.hasOwn(addresses, service)) out[name] = authorityOf(addresses[service]);
+  }
+  return out;
+}
+
 /** The directory `task build:local` writes cloister/code.capnp under, as `-I/usr/share` holds it in the image. */
 export const BUILD_IMPORT_PATH = "dist";
 
@@ -153,20 +207,24 @@ export function hostStore(env = process.env) {
 /**
  * workerd's environment for a run on this host: `env`, with each
  * configuration value the gateway's host declares as a literal set to it, as
- * a placement sets it (ADR-0090 §5). A value it declares as a secret is left
- * as `env` has it. One it does not declare is the empty text in its config,
- * so `env`'s variable of that name is never read.
+ * a placement sets it (ADR-0090 §5), and the authority of each address the
+ * run gives (`hostRunAuthorities`) as GATEWAY_BINDINGS.authorities
+ * (ADR-0075 §18). A value it declares as a secret is left as `env` has it.
+ * One it does not declare is the empty text in its config, so `env`'s
+ * variable of that name is never read.
  *
  * @param {object} cluster a parsed cluster
  * @param {Record<string, string | undefined>} env
+ * @param {Readonly<Record<string, string>>} authorities binding name → authority
  * @returns {Record<string, string | undefined>}
  */
-export function serveEnvironment(cluster, env = process.env) {
+export function serveEnvironment(cluster, env = process.env, authorities = {}) {
   const host = gatewayHost(cluster);
   const out = { ...env };
   for (const row of host === null ? [] : gatewayValueRows(host)) {
     if (typeof row.value === "string" && row.value !== "") out[row.name] = row.value;
   }
+  out[GATEWAY_BINDINGS.authorities] = JSON.stringify(authorities);
   return out;
 }
 
@@ -224,15 +282,18 @@ async function main(argv) {
     process.exit(1);
   }
   const cluster = await parseTomlToCluster(readFileSync("cluster.toml", "utf8"));
-  let addresses;
+  let addresses, authorities, extra;
   try {
-    addresses = hostRunAddresses(cluster);
+    const { moved, rest } = takeAddresses(argv);
+    addresses = { ...hostRunAddresses(cluster), ...moved };
+    authorities = hostRunAuthorities(gatewayServiceBindings(readFileSync(GATEWAY_TEMPLATE, "utf8"), cluster), addresses);
+    extra = rest;
   } catch (e) {
     console.error(`serve:local: ${e.message}`);
     process.exit(1);
   }
   const workerd = workerdBinary();
-  const child = spawn(workerd, serveArgs({ store, addresses, extra: argv }), { stdio: "inherit", env: serveEnvironment(cluster) });
+  const child = spawn(workerd, serveArgs({ store, addresses, extra }), { stdio: "inherit", env: serveEnvironment(cluster, process.env, authorities) });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (e) => {
     console.error(`serve:local: could not start ${workerd}: ${e.message}`);

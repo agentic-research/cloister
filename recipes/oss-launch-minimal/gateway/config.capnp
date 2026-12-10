@@ -286,6 +286,10 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
     ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:92121fb2d6b1b28c8d02236bf7364931c8be8dffbea533e6a5aa695f7311739d" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
+    # The authority the host dials each binding at, which every placement
+    # sets in the host's environment from the addresses it gives. The gateway
+    # reads it when it starts, and names it in each request (ADR-0075 §18).
+    ( name = "CLOISTER_AUTHORITIES", fromEnvironment = "CLOISTER_AUTHORITIES" ),
     # Generated from cluster.toml (ADR-0075 §14): connection "mache-bundle".
     ( name = "MACHE_MCP", service = "cloister.MACHE_MCP" ),
     # Vault DO → leyline-sign-helper for keystore-backed KEK resolution

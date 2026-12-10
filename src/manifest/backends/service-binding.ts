@@ -4,11 +4,14 @@
  *
  * Same wire shape as McpProxyToolBackend (POST tools/call JSON-RPC, unwrap
  * MCP content), but the upstream is a workerd `Fetcher`, so the call goes
- * through the service-binding RPC path with no network hop.
+ * through the service-binding RPC path with no network hop. The request is
+ * addressed to `/mcp` at the binding (`addressed`): workerd sends its URL's
+ * authority as its `Host`, so it names the authority the gateway's host dials
+ * the binding at, `localhost` for a Worker in the same workerd (ADR-0075 §18).
  */
 
 import type { Env, JsonRpcResponse, McpTool } from "../../types.js";
-import { bindingEndpoint } from "../../core-env.js";
+import { addressed, bindingEndpoint } from "../../core-env.js";
 import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
 import type { ServiceBindingBackend } from "../types.js";
 import { toolsFromSpecs } from "../spec.js";
@@ -63,7 +66,7 @@ export class ServiceBindingToolBackend implements ToolBackend {
       params: { name: toolName, arguments: args },
     };
 
-    const res = await fetcher.fetch(new Request("https://upstream/mcp", {
+    const res = await fetcher.fetch(new Request(addressed(env, this.spec.binding, "/mcp"), {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(innerReq),

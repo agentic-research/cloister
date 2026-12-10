@@ -76,8 +76,9 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
     return new McpEdgeRoute(backends, manifest.supportedProtocolVersions);
   }
   if ("serviceBindingProxy" in k) {
-    // NotmeIdentityRoute hard-codes "/identity/*" + NOTME binding +
-    // "notme-bot" host today; `checkGateway` refuses any other.
+    // NotmeIdentityRoute serves "/identity/*" through the NOTME binding,
+    // addressed to the authority the host dials notme at (ADR-0075 §18);
+    // `checkGateway` refuses any other path or binding.
     return new NotmeIdentityRoute();
   }
   if ("httpProxy" in k) {

@@ -9,8 +9,9 @@
 // keys map as the cluster master pubkey set for cert verification.
 //
 // notme-side endpoint: cloister calls `env.NOTME.fetch("/internal/ca-bundle")`
-// (see `notme-internal-ca-bundle` bead for the cross-repo work). The
-// response is JSON matching `CABundle` (revocation.ts in notme).
+// (see `notme-internal-ca-bundle` bead for the cross-repo work), addressed to
+// the authority the gateway's host dials notme at (`addressed`, ADR-0075 §18).
+// The response is JSON matching `CABundle` (revocation.ts in notme).
 //
 // This module is intentionally thin: it owns the transport (service
 // binding URL + JSON parsing + error swallowing). Signature verification
@@ -18,7 +19,7 @@
 // keeps the trust-decision logic in one place — this fetcher cannot
 // accidentally accept an unverified bundle.
 
-import type { CoreEnv } from "../core-env.js";
+import { addressed, type CoreEnv } from "../core-env.js";
 import type { BundleFetcher, CABundle } from "./ca-bundle-cache.js";
 import { logEvent } from "../obs/log.js";
 
@@ -49,7 +50,7 @@ export function notmeBundleFetcher(env: CoreEnv): BundleFetcher {
     // debugging nightmare. The fetcher's contract stays "null on failure"
     // (getCABundle fails closed), but the reason is logged on one queryable schema.
     // Public data only — the upstream URL + status + error name/message.
-    const upstream = `https://notme-bot${NOTME_BUNDLE_PATH}`;
+    const upstream = addressed(env, "NOTME", NOTME_BUNDLE_PATH);
     try {
       const res = await env.NOTME.fetch(new Request(upstream, { method: "GET" }));
       if (!res.ok) {

@@ -291,6 +291,10 @@ const cloisterWorker :Workerd.Worker = (
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
     ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:92121fb2d6b1b28c8d02236bf7364931c8be8dffbea533e6a5aa695f7311739d" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
+    # The authority the host dials each binding at, which every placement
+    # sets in the host's environment from the addresses it gives. The gateway
+    # reads it when it starts, and names it in each request (ADR-0075 §18).
+    ( name = "CLOISTER_AUTHORITIES", fromEnvironment = "CLOISTER_AUTHORITIES" ),
     # Named by gateway.json's actor.pubkeyBinding (ADR-0090 §8).
     # "cloister-router" declares no value of that name, so it is empty (§5).
     ( name = "INTERLACE_MASTER_PUBKEY", text = "" ),

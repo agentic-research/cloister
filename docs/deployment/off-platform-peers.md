@@ -139,6 +139,10 @@ services:
     volumes:
       - cloister-do:/data            # its state (ADR-0078 §4)
       - ./gateway:/etc/cloister:ro   # the config its command serves (ADR-0090 §4)
+    environment:
+      # The authority of each address its command gives a connection: none
+      # here. The gateway stops at start without it (ADR-0075 §18).
+      - 'CLOISTER_AUTHORITIES={}'
     # No port mapping — cloudflared reaches it on the internal network.
     networks:
       - cloister-net

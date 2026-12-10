@@ -101,7 +101,111 @@ export function bindingEndpoint(env: CoreEnv, name: BindingName<"service"> | und
   return isHttpEndpoint(value) ? value : undefined;
 }
 
+/**
+ * The authority a request names for a binding the placement gives no address:
+ * a Worker in the same workerd, a Cloudflare service binding, or one left at
+ * workerd's unanswerable `127.0.0.1:0`. Also a unix socket's, which a URL
+ * cannot name (ADR-0075 §18).
+ */
+export const UNADDRESSED_AUTHORITY = "localhost";
+
+/**
+ * Whether `value` is an authority as a URL writes it (RFC 9110 §7.2): a host,
+ * in lowercase, and a port unless it is HTTP's own, with nothing else. The
+ * placement writes each one so (`authorityOf`,
+ * cli/lib/cluster/worker-connections.mjs), so any other text is not what a
+ * placement gave.
+ */
+function isAuthority(value: unknown): value is string {
+  if (typeof value !== "string" || value === "") return false;
+  let url: URL;
+  try {
+    url = new URL(`http://${value}`);
+  } catch {
+    // lint-allow-silent: text the URL parser refuses is no authority, and the caller refuses it by binding name.
+    return false;
+  }
+  return url.host === value;
+}
+
+const NO_AUTHORITIES: ReadonlyMap<string, string> = new Map();
+
+/** The last text `dialledAuthorities` read, and what it gave. */
+let lastRead: { text: string; authorities: ReadonlyMap<string, string> } | undefined;
+
+/**
+ * The authority the gateway's host dials each binding of its Worker at, by
+ * the binding's name: CLOISTER_AUTHORITIES, as a placement sets it
+ * (ADR-0075 §18). Empty for an absent value, as on Cloudflare, where nothing
+ * sets it.
+ *
+ * Throws for text that is not a JSON object whose every value is an authority
+ * as a URL writes it. The message names the binding, never the text. The
+ * workerd entry reads it when it starts (src/gateway.ts), so a config given
+ * such a value stops before it serves.
+ */
+export function dialledAuthorities(text: string | null | undefined): ReadonlyMap<string, string> {
+  if (text === undefined || text === null) return NO_AUTHORITIES;
+  if (lastRead?.text === text) return lastRead.authorities;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (e) {
+    throw new Error(
+      `CLOISTER_AUTHORITIES is not JSON (${e instanceof Error ? e.name : "unparsed"}). The placement that starts the ` +
+        "gateway's host sets it to a JSON object from binding name to the authority it dials (ADR-0075 §18)",
+    );
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error(
+      `CLOISTER_AUTHORITIES is ${parsed === null ? "null" : Array.isArray(parsed) ? "an array" : `a ${typeof parsed}`}, ` +
+        "and the placement that starts the gateway's host sets it to a JSON object from binding name to authority (ADR-0075 §18)",
+    );
+  }
+  const authorities = new Map<string, string>();
+  for (const [name, value] of Object.entries(parsed)) {
+    if (!isAuthority(value)) {
+      throw new Error(
+        `CLOISTER_AUTHORITIES gives binding ${JSON.stringify(name)} something that is not an authority as a URL writes it: ` +
+          "a host in lowercase, and a port unless it is HTTP's own (ADR-0075 §18)",
+      );
+    }
+    authorities.set(name, value);
+  }
+  lastRead = { text, authorities };
+  return authorities;
+}
+
+/**
+ * The URL a request to `path` through binding `binding` is addressed to:
+ * `http://<authority><path>`, where the authority is the one the gateway's
+ * host dials the binding at (`dialledAuthorities`), or UNADDRESSED_AUTHORITY
+ * for a binding it gives none. workerd sends a request's URL authority as its
+ * `Host`, so the peer reads the name it was dialled by (ADR-0075 §18).
+ *
+ * `path` is the path, with its query, and starts with "/". Throws for one
+ * that does not: it would change the authority.
+ */
+export function addressed(env: CoreEnv, binding: string, path: string): string {
+  if (!path.startsWith("/")) {
+    throw new Error(`a request through binding ${JSON.stringify(binding)} is addressed to a path, which starts with "/" (ADR-0075 §18)`);
+  }
+  return `http://${dialledAuthorities(env.CLOISTER_AUTHORITIES).get(binding) ?? UNADDRESSED_AUTHORITY}${path}`;
+}
+
 export interface CoreEnv {
+  // ── Where the host dials each connection (ADR-0075 §18) ────────────────
+
+  /// The authority the gateway's host dials each binding of its Worker at, as
+  /// a JSON object from binding name to authority. The placement that starts
+  /// the host sets it, from the addresses it gives on workerd's command line,
+  /// and the rendered config takes it from the environment, so it is null
+  /// when the variable is unset. Read only through `dialledAuthorities`, by
+  /// `addressed` and by the workerd entry when it starts (src/gateway.ts).
+  /// Nothing sets it on Cloudflare, where a service binding is dialled at no
+  /// address.
+  CLOISTER_AUTHORITIES?: string | null;
+
   // ── Authority: the trust root and the lease gate (ADR-0053) ────────────
 
   /// Cluster root Ed25519 public key (base64-standard, 32 bytes). Pinned

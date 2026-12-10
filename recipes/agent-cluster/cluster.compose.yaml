@@ -41,6 +41,8 @@ services:
     volumes:
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
+    environment:
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"NOTME\":\"notme-identity:8788\",\"COMPANION\":\"companion:9091\"}"
 
   notme-identity:
     image: notme:0.1.0

@@ -25,7 +25,9 @@
 // template it was rendered with. The gateway compares the two digests when it
 // starts and refuses to start when they differ (§6): a binding the code reads
 // comes from the template, and so does a Durable Object namespace a binding
-// names.
+// names. It binds one value no cluster declares, too: CLOISTER_AUTHORITIES,
+// the authority the host dials each binding at, which every placement sets in
+// the host's environment from the addresses it gives (ADR-0075 §18).
 //
 // Both read the template as text (capnp-text.mjs), at places it marks, so
 // neither needs a capnp compiler. Their tests evaluate what they write.
@@ -33,7 +35,7 @@
 import { createHash } from "node:crypto";
 
 import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStructs, markerLines, plainString, structFields } from "./capnp-text.mjs";
-import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
 import { BINDING_PROTOCOLS, gatewayValueRows } from "./hosts.mjs";
 import { bindingNameProblem } from "./worker-connections.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER, configConnections, emitConnectionBindings, inputBindings } from "./workerd-bindings.mjs";
@@ -48,12 +50,8 @@ export const CODE_IMPORT = "/cloister/code.capnp";
 /** code.capnp's Cap'n Proto file ID. An imported file needs one; it names the file, so it never changes. */
 export const CODE_FILE_ID = "@0xca5c114460e86137";
 
-/** The bindings the render writes onto the gateway's Worker (ADR-0090 §2, §6). The workerd entry reads them. */
-export const GATEWAY_BINDINGS = Object.freeze({
-  declaration: "CLOISTER_GATEWAY",
-  rendered: "CLOISTER_TEMPLATE_RENDERED",
-  built: "CLOISTER_TEMPLATE_BUILT",
-});
+/** The bindings the render writes onto the gateway's Worker (gateway-host.mjs). The workerd entry reads them. */
+export { GATEWAY_BINDINGS };
 
 /** The rendered config, as a cluster directory carries it: the file the image's command serves, from GATEWAY_MOUNT. */
 export const GATEWAY_CONFIG_FILE = `${GATEWAY_DIRECTORY}/${GATEWAY_FILES.config}`;
@@ -281,15 +279,61 @@ export function templateEnvironment(template) {
 
 /**
  * The bindings of the built Worker the template writes, each as its name (null
- * for one that is not a plain string) and the member of workerd's
- * `Worker.Binding` it sets ("nothing" for none).
+ * for one that is not a plain string), the member of workerd's
+ * `Worker.Binding` it sets ("nothing" for none), that member's value when it
+ * is a plain string (null otherwise; for a `service` binding, the service it
+ * designates by name), and where it opens.
  */
 function templateBindings(template, kind, bindings) {
   return listStructs(template, kind, bindings.valueStart).map((open) => {
     const fields = structFields(template, kind, open);
     const name = fields.find((f) => f.name === "name");
-    return { name: name === undefined ? null : plainString(template, kind, name), member: fields.find((f) => f.name !== "name")?.name ?? "nothing" };
+    const member = fields.find((f) => f.name !== "name");
+    return {
+      name: name === undefined ? null : plainString(template, kind, name),
+      member: member?.name ?? "nothing",
+      value: member === undefined ? null : plainString(template, kind, member),
+      at: open,
+    };
   });
+}
+
+/**
+ * The service bindings of the gateway's Worker in the config the render
+ * writes for `cluster` from `template`, each as the binding's name and the
+ * name of the service it designates: the template's own (`KEK_HELPER`), then
+ * one for each connection of the gateway's Worker (ADR-0075 §14), then one
+ * for each input that runs in no bundle (§17). A run that gives a service an
+ * address names its authority in each request through the binding that
+ * designates it (§18). dev/test/serve-local.test.mjs holds this to the
+ * root's rendered config, evaluated.
+ *
+ * Throws for a service binding the template writes whose name or service is
+ * not a plain string, which this could not name.
+ *
+ * @param {string} template config.capnp's text
+ * @param {object} cluster a parsed cluster
+ * @returns {Array<{name: string, service: string}>}
+ */
+export function gatewayServiceBindings(template, cluster) {
+  const kind = lex(template);
+  const built = builtWorker(template, kind);
+  const own = templateBindings(template, kind, built.fields.bindings).filter((b) => b.member === "service");
+  for (const b of own) {
+    if (b.name !== null && b.value !== null) continue;
+    throw new Error(
+      `config.capnp line ${lineOf(template, b.at)}: a service binding of the gateway's Worker is written ` +
+        `\`( name = "X", service = "Y" )\`, its name and its service plain strings, so that a run that gives the ` +
+        `service an address knows the binding that reaches it (ADR-0075 §18)`,
+    );
+  }
+  return [
+    ...own.map((b) => ({ name: b.name, service: b.value })),
+    ...configConnections(cluster, [built.worker])
+      .filter((r) => r.worker === built.worker)
+      .map((r) => ({ name: r.name, service: r.service })),
+    ...inputBindings(cluster, [built.worker]).map((r) => ({ name: r.name, service: r.service })),
+  ];
 }
 
 /**
@@ -535,6 +579,10 @@ export function renderGatewayConfig(template, cluster, declaration) {
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.declaration}", json = embed ${capnpString(GATEWAY_FILES.declaration)} ),`,
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.rendered}", text = ${capnpString(templateDigest(template))} ),`,
         `${bindingIndent}( name = "${GATEWAY_BINDINGS.built}", text = Code.templateDigest ),`,
+        `${bindingIndent}# The authority the host dials each binding at, which every placement`,
+        `${bindingIndent}# sets in the host's environment from the addresses it gives. The gateway`,
+        `${bindingIndent}# reads it when it starts, and names it in each request (ADR-0075 §18).`,
+        `${bindingIndent}( name = "${GATEWAY_BINDINGS.authorities}", fromEnvironment = "${GATEWAY_BINDINGS.authorities}" ),`,
         ...written.flatMap(({ field, name }) => [
           `${bindingIndent}# Named by gateway.json's ${field} (ADR-0090 §8).`,
           `${bindingIndent}# ${given.has(name) ? `"${host.name}" declares its value, which the placement sets (§5).` : `"${host.name}" declares no value of that name, so it is empty (§5).`}`,

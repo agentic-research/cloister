@@ -135,7 +135,12 @@ the key helper `8786`. A peer that is not running fails only
 the calls that reach it. To move one for a run, append its flag. A
 connection's service is named for the Worker and its binding:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`
-([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)).
+([ADR-0075 §14, §15](docs/adr/0075-one-graph.md)). Each request through a
+binding is addressed to the host and port its peer is dialled at, or to
+`localhost` for a unix socket, and the peer reads that as its `Host`:
+`task serve:local` gives the gateway each authority with its address, an
+appended one included, in `CLOISTER_AUTHORITIES`, which the gateway refuses
+to start without ([ADR-0075 §18](docs/adr/0075-one-graph.md)).
 
 **Where Path B's configuration values come from:** the trust anchors, the
 receipt key, epoch and fingerprint pin, the actor fingerprint, the vault's KEK
@@ -699,7 +704,7 @@ If the second call returns `fn main()` info, the chain
 task apk:keygen   # one-time — generate the melange signing key
 task image:load   # melange build → apko compose → docker load, as cloister:0.1.0
 docker run --rm -p 8787:8787 -v cloister-do:/data \
-  -v "$PWD/gateway:/etc/cloister:ro" cloister:0.1.0
+  -v "$PWD/gateway:/etc/cloister:ro" -e 'CLOISTER_AUTHORITIES={}' cloister:0.1.0
 ```
 
 `task image:run` runs the same. The image carries the gateway's code and no
@@ -710,7 +715,11 @@ so every run gives it the cluster directory's `gateway/` there, read-only
 Without it, workerd stops at start. Its Durable Objects live at `/data`, here
 the named volume `cloister-do`, which takes the image's ownership of `/data`.
 Run alone like this, the gateway gives none of its connections an address, so
-each fails at its first dial; `task cluster:up` runs it with its bundles.
+each fails at its first dial; `task cluster:up` runs it with its bundles. A
+placement gives the gateway the authority of each address it gives, in
+`CLOISTER_AUTHORITIES`, and the gateway stops at start without it, so a run
+that gives none says so, `{}`
+([ADR-0075 §18](docs/adr/0075-one-graph.md)).
 
 `task image:check` parses `melange.yaml` + `apko.yaml` end-to-end without
 running a real build — handy in CI. The output image is distroless: workerd

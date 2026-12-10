@@ -16,6 +16,7 @@
 //     gateway/gateway.json, built into the Worker with its code.
 
 import type { Env } from "./types.js";
+import { dialledAuthorities } from "./core-env.js";
 import { Router } from "./router.js";
 import { instantiate } from "./manifest/runtime.js";
 import { readGatewayDeclaration } from "./manifest/declaration.js";
@@ -32,7 +33,7 @@ export function gatewayHandler(declaration: unknown): ExportedHandler<Env> {
 }
 
 /** The bindings a rendered config gives the gateway's Worker (cli/lib/cluster/gateway-config.mjs). */
-export type RenderedBindings = Pick<Env, "CLOISTER_GATEWAY" | "CLOISTER_TEMPLATE_RENDERED" | "CLOISTER_TEMPLATE_BUILT">;
+export type RenderedBindings = Pick<Env, "CLOISTER_GATEWAY" | "CLOISTER_TEMPLATE_RENDERED" | "CLOISTER_TEMPLATE_BUILT" | "CLOISTER_AUTHORITIES">;
 
 /**
  * The declaration a rendered config gives the gateway's Worker on workerd,
@@ -46,6 +47,12 @@ export type RenderedBindings = Pick<Env, "CLOISTER_GATEWAY" | "CLOISTER_TEMPLATE
  * refuses to start when the two differ, naming both. It refuses too when a
  * binding is missing: the config was not rendered by `cloister cluster
  * generate`.
+ *
+ * It reads one value the placement gives, too: CLOISTER_AUTHORITIES, the
+ * authority the host dials each of the Worker's bindings at (ADR-0075 §18).
+ * Without it every request through a connection would name a host the peer
+ * was not dialled by, so the Worker refuses to start when the variable is
+ * unset or is not what a placement writes.
  *
  * Throws; workerd stops at start, before it serves.
  */
@@ -66,5 +73,20 @@ export function renderedDeclaration(env: RenderedBindings): unknown {
         "must be one: run `cloister cluster generate` with the cloister this image was built from (ADR-0090 §6)",
     );
   }
+  const authorities = env.CLOISTER_AUTHORITIES;
+  if (authorities === undefined) {
+    throw new Error(
+      "the gateway's workerd config gives its Worker no CLOISTER_AUTHORITIES binding, so it was rendered before the " +
+        "placement gave the authority of each address: run `cloister cluster generate` (ADR-0075 §18)",
+    );
+  }
+  if (authorities === null) {
+    throw new Error(
+      "CLOISTER_AUTHORITIES is not set in the environment of the gateway's host. The placement that starts the host " +
+        "sets it: a JSON object from the name of each binding that leaves the host to the authority its address gives, " +
+        "`{}` when none does. A host started by hand sets it too (ADR-0075 §18)",
+    );
+  }
+  dialledAuthorities(authorities);
   return env.CLOISTER_GATEWAY;
 }

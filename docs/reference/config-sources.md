@@ -55,7 +55,8 @@ Serves `gateway/config.capnp`, which `task cluster:toml` renders from
 `config.capnp` and `cluster.toml`, with the code `task build:local` builds into
 `dist/cloister` (ADR-0090 §1, §2); `.dev.vars` is not involved. Each external service's
 address is given at launch, on workerd's command line (`dev/serve-local.mjs`,
-ADR-0075 §14). Secrets are injected at launch (e.g. `cluster-dev.mjs` passes
+ADR-0075 §14), and the authority of each in `CLOISTER_AUTHORITIES`, without
+which the gateway stops at start (§18). Secrets are injected at launch (e.g. `cluster-dev.mjs` passes
 `--var INTERLACE_ROOT_PUBKEY:…`).
 
 ### Cloudflare (prod)

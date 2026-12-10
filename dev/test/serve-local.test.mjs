@@ -10,7 +10,8 @@
 // it, against peers this test serves: on a unix socket and on a loopback port.
 // It holds what every placement relies on. compose writes the same flags with
 // its own addresses (cluster.compose.yaml), and this run gives them as
-// dev/serve-local.mjs does.
+// dev/serve-local.mjs does, with the authority of each in workerd's
+// environment (ADR-0075 §18).
 //
 // Run with:
 //   node --import tsx --test dev/test/serve-local.test.mjs
@@ -22,9 +23,22 @@ import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BUILD_IMPORT_PATH, HAND_ADDRESSES, HOST_STORE, STORE_SERVICE, hostRunAddresses, hostStore, serveArgs, serveEnvironment, workerdBinary } from "../serve-local.mjs";
-import { CODE_IMPORT, GATEWAY_CONFIG_FILE, WORKER_MODULE, codeCapnp, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
-import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH } from "../../cli/lib/cluster/gateway-host.mjs";
+import {
+  BUILD_IMPORT_PATH,
+  HAND_ADDRESSES,
+  HOST_STORE,
+  STORE_SERVICE,
+  hostRunAddresses,
+  hostRunAuthorities,
+  hostStore,
+  serveArgs,
+  serveEnvironment,
+  takeAddresses,
+  workerdBinary,
+} from "../serve-local.mjs";
+import { CODE_IMPORT, GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, WORKER_MODULE, codeCapnp, gatewayServiceBindings, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
+import { GATEWAY_TEMPLATE } from "../../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
@@ -53,6 +67,52 @@ test("the store a run on this host moves is the rendered config's one writable d
   // host, so it fails here until the run gives it a directory too.
   const config = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT);
   assert.deepEqual(config.services.filter((s) => s.disk?.writable === true).map((s) => s.name), [STORE_SERVICE]);
+});
+
+test("the bindings a run on this host names an authority for are the service bindings of the gateway's Worker in the root's rendered config, and each external service it reaches is named (ADR-0075 §18)", async () => {
+  const config = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT);
+  const workers = config.services.filter((s) => s.name === GATEWAY_WORKER && s.worker);
+  assert.equal(workers.length, 1, `the rendered config declares ${workers.length} Workers named "${GATEWAY_WORKER}"`);
+  const rendered = (workers[0].worker.bindings ?? [])
+    .filter((b) => b.service !== undefined)
+    .map((b) => ({ name: b.name, service: typeof b.service === "string" ? b.service : b.service.name }));
+  const byName = (rows) => [...rows].sort((a, b) => a.name.localeCompare(b.name));
+  const cluster = await rootCluster();
+  const read = gatewayServiceBindings(readFileSync(GATEWAY_TEMPLATE, "utf8"), cluster);
+  assert.deepEqual(byName(read), byName(rendered));
+
+  const external = new Set(config.services.filter((s) => s.external).map((s) => s.name));
+  const reached = read.filter((b) => external.has(b.service));
+  assert.ok(reached.some((b) => !b.service.startsWith(`${GATEWAY_WORKER}.`)), "no binding the template writes reaches an external service, so none was compared");
+  const authorities = hostRunAuthorities(read, hostRunAddresses(cluster));
+  assert.deepEqual(Object.keys(authorities).sort(), reached.map((b) => b.name).sort());
+});
+
+test("a run takes each address workerd would read from what follows --, the last for a service winning, and passes every other argument to workerd", () => {
+  assert.deepEqual(
+    takeAddresses(["--verbose", "--external-addr=A=127.0.0.1:1", "--external-addr", "B=unix:/run/b.sock", "-eC=h:3", "-e", "A=127.0.0.1:2", "--socket-addr=http=*:1"]),
+    { moved: { A: "127.0.0.1:2", B: "unix:/run/b.sock", C: "h:3" }, rest: ["--verbose", "--socket-addr=http=*:1"] },
+  );
+  // workerd reads no address from these, so neither does the run: they go to
+  // workerd, which refuses one or reads it as no address.
+  for (const argv of [["--external-addr"], ["--external-addr=A"], ["--external-addr==127.0.0.1:1"], ["--", "--external-addr=A=127.0.0.1:1"]]) {
+    assert.deepEqual(takeAddresses(argv), { moved: {}, rest: argv }, JSON.stringify(argv));
+  }
+});
+
+test("the authority of each address a run gives is named for the binding that reaches its service, and a binding whose service it gives none is left out (ADR-0075 §18)", () => {
+  const bindings = [
+    { name: "TCP", service: "cloister.TCP" },
+    { name: "SOCK", service: "cloister.SOCK" },
+    { name: "IDLE", service: "cloister.IDLE" },
+    { name: "KEK_HELPER", service: "KEK_HELPER" },
+  ];
+  assert.deepEqual(hostRunAuthorities(bindings, { "cloister.TCP": "127.0.0.1:9000", "cloister.SOCK": "unix:/run/p.sock", KEK_HELPER: "LocalHost:80", OTHER: "127.0.0.1:1" }), {
+    TCP: "127.0.0.1:9000",
+    SOCK: "localhost",
+    KEK_HELPER: "localhost",
+  });
+  assert.throws(() => hostRunAuthorities(bindings, { "cloister.TCP": "127.0.0.1:9000/mcp" }), /is not a host and a port, or a unix socket/);
 });
 
 test("no address given is the one the image leaves unwired", async () => {
@@ -85,7 +145,9 @@ test("workerd's arguments: the image's command with this run's config and import
 
 // The gateway's Worker answers GET /<NAME> with what the peer bound as NAME
 // answers, or with what the dial threw, and GET /STORE with what its Durable
-// Object answers once it has written to its storage.
+// Object answers once it has written to its storage. It addresses a request
+// through a binding as the gateway does (`addressed`, src/core-env.ts): to
+// the authority its environment names for the binding, else localhost.
 const WORKER = `export class Store {
   constructor(state) {
     this.state = state;
@@ -101,7 +163,8 @@ export default {
     const name = new URL(request.url).pathname.slice(1);
     if (name === "STORE") return env.STORE.get(env.STORE.idFromName("one")).fetch(request);
     try {
-      const res = await env[name].fetch("http://peer.test/");
+      const authority = JSON.parse(env.CLOISTER_AUTHORITIES)[name] ?? "localhost";
+      const res = await env[name].fetch("http://" + authority + "/");
       return new Response(await res.text(), { status: res.status });
     } catch (e) {
       return new Response("threw: " + e.message, { status: 502 });
@@ -227,9 +290,11 @@ test("workerd's environment is this shell's, with each literal value the gateway
     'state = "gateway-store"\n\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "debug"\n\n[[bundles.external.env]]\nname = "KEY"\nsecret = "gateway-key"\n',
   );
   const cluster = await parseTomlToCluster(toml);
-  const shell = { LEVEL: "from the shell", KEY: "from the shell", OTHER: "x" };
-  assert.deepEqual(serveEnvironment(cluster, shell), { LEVEL: "debug", KEY: "from the shell", OTHER: "x" });
+  const shell = { LEVEL: "from the shell", KEY: "from the shell", OTHER: "x", [GATEWAY_BINDINGS.authorities]: "from the shell" };
+  assert.deepEqual(serveEnvironment(cluster, shell), { LEVEL: "debug", KEY: "from the shell", OTHER: "x", [GATEWAY_BINDINGS.authorities]: "{}" });
   assert.equal(shell.LEVEL, "from the shell", "the shell's environment was changed");
+  // The authorities are the run's, as a placement sets them (ADR-0075 §18).
+  assert.deepEqual(serveEnvironment(cluster, {}, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
 });
 
 /**
@@ -254,9 +319,9 @@ async function hostRun(dir, peers) {
   return { config, importPath: join(dir, "code"), store: join(dir, "do") };
 }
 
-/** An HTTP server answering every request with `body`, listening on `at` (a path, or a port on loopback). */
+/** An HTTP server answering every request with `body` and the Host it was sent, listening on `at` (a path, or a port on loopback). */
 async function serve(at, body) {
-  const server = createServer((_req, res) => res.end(body));
+  const server = createServer((req, res) => res.end(`${body} to ${req.headers.host}`));
   await new Promise((done, fail) => {
     server.once("error", fail);
     if (typeof at === "string") server.listen(at, done);
@@ -265,13 +330,15 @@ async function serve(at, body) {
   return server;
 }
 
-test("workerd, serving a rendered config as a run on this host does, reaches each peer at the address its flag gives, no peer without one, and keeps its store where the run says", { timeout: 60_000 }, async () => {
+test("workerd, serving a rendered config as a run on this host does, reaches each peer at the address its flag gives and names its authority, no peer without one, and keeps its store where the run says", { timeout: 60_000 }, async () => {
   const binary = workerdBinary();
   const dir = sandbox("serve-local-");
   const servers = [];
   let workerd;
   try {
-    const run = await hostRun(dir, [peer("sock-peer", "SOCK"), peer("tcp-peer", "TCP"), peer("idle-peer", "UNWIRED")]);
+    const peers = [peer("sock-peer", "SOCK"), peer("tcp-peer", "TCP"), peer("idle-peer", "UNWIRED")];
+    const run = await hostRun(dir, peers);
+    const cluster = await parseTomlToCluster(clusterToml(peers));
 
     servers.push(await serve(join(dir, "peer.sock"), "over a unix socket"));
     const tcp = await serve(0, "over loopback");
@@ -281,14 +348,18 @@ test("workerd, serving a rendered config as a run on this host does, reaches eac
     // Each external service is named for the gateway's Worker and the
     // binding, and workerd reads the flag's service up to its first "=", so
     // the "." in the name is the binary's to accept (ADR-0075 §14). TCP is
-    // given twice: workerd takes the last, which is how
-    // `task serve:local -- --external-addr=…` moves one peer for a run.
-    const addresses = { "cloister.SOCK": `unix:${join(dir, "peer.sock")}`, "cloister.TCP": `unix:${join(dir, "nothing-here.sock")}` };
-    const args = serveArgs({ ...run, addresses, extra: [`--external-addr=cloister.TCP=127.0.0.1:${tcp.address().port}`, `--socket-addr=http=unix:${gateway}`] });
-    workerd = await startWorkerd(args, [gateway], { binary });
+    // moved by a flag after `--`, which the run takes, as
+    // `task serve:local -- --external-addr=…` moves one peer for a run: the
+    // authority the gateway names is read from the address it moves to.
+    const { moved, rest } = takeAddresses([`--external-addr=cloister.TCP=127.0.0.1:${tcp.address().port}`, `--socket-addr=http=unix:${gateway}`]);
+    const addresses = { "cloister.SOCK": `unix:${join(dir, "peer.sock")}`, "cloister.TCP": `unix:${join(dir, "nothing-here.sock")}`, ...moved };
+    const authorities = hostRunAuthorities(gatewayServiceBindings(TEMPLATE, cluster), addresses);
+    workerd = await startWorkerd(serveArgs({ ...run, addresses, extra: rest }), [gateway], { binary, env: serveEnvironment(cluster, {}, authorities) });
 
-    assert.deepEqual(await get(gateway, "/SOCK"), { status: 200, body: "over a unix socket" });
-    assert.deepEqual(await get(gateway, "/TCP"), { status: 200, body: "over loopback" }, "workerd did not take the last flag for TCP");
+    // workerd sends the authority of the URL as Host (ADR-0075 §18): a
+    // socket's is localhost, a port's the address the run gives.
+    assert.deepEqual(await get(gateway, "/SOCK"), { status: 200, body: "over a unix socket to localhost" });
+    assert.deepEqual(await get(gateway, "/TCP"), { status: 200, body: `over loopback to 127.0.0.1:${tcp.address().port}` });
     // No flag for UNWIRED: it is still at 127.0.0.1:0, and the dial fails.
     const unwired = await get(gateway, "/UNWIRED");
     assert.equal(unwired.status, 502, `UNWIRED answered: ${unwired.body}`);

@@ -369,7 +369,7 @@ tasks:
         exit 1
 
   image:run:
-    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with what every placement gives the gateway's host: this checkout's gateway/, read-only, at /etc/cloister, where the image's command finds the config `task cluster:toml` renders (ADR-0090 §4), and its state, the named volume cloister-do, at /data; 8787 forwarded. Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14). `task cluster:up` runs it with its bundles, each connection's address given."
+    desc: "Build, load, and run the cloister OCI image locally (cloister-a3681d). One-stop for `I want to validate it works in the container` — chains image → image:load → docker run with what every placement gives the gateway's host: this checkout's gateway/, read-only, at /etc/cloister, where the image's command finds the config `task cluster:toml` renders (ADR-0090 §4), and its state, the named volume cloister-do, at /data; 8787 forwarded. Foreground; Ctrl+C stops it. Extra args via `task image:run -- -d` pass through to `docker run` (-d to detach, --name foo, etc.). The gateway runs alone, its connections unwired: the image gives no address, so each fails at its first dial (ADR-0075 §14), and the run gives the gateway the authority of each address it gives, none, as CLOISTER_AUTHORITIES={}, without which the gateway stops at start (§18). `task cluster:up` runs it with its bundles, each connection's address given."
     deps: [image:load]
     vars:
       TAG: '{{.TAG | default "0.1.0"}}'
@@ -380,10 +380,11 @@ tasks:
       # container itself. The image carries no config: gateway/ is this
       # checkout's, mounted read-only where the image's command reads it, as
       # compose mounts it (dev/test/image-run.test.mjs holds the two mounts to
-      # the paths the CLI writes them at). CLI_ARGS pass through to `docker
-      # run` so the user can add -d, --env, --name, etc. without editing the
-      # Taskfile.
-      - 'docker run --rm -p 8787:8787 -v cloister-do:/data -v "{{.ROOT_DIR}}/gateway:/etc/cloister:ro" {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
+      # the paths the CLI writes them at). The run gives no address, so it
+      # gives the gateway no authority, `{}` (ADR-0075 §18; the same test
+      # holds it). CLI_ARGS pass through to `docker run` so the user can add
+      # -d, --env, --name, etc. without editing the Taskfile.
+      - 'docker run --rm -p 8787:8787 -v cloister-do:/data -v "{{.ROOT_DIR}}/gateway:/etc/cloister:ro" -e "CLOISTER_AUTHORITIES={}" {{.CLI_ARGS | default ""}} cloister:{{.TAG}}'
 
   image:check:
     desc: Validate melange.yaml + apko.yaml syntax without running a real build

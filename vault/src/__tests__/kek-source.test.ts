@@ -16,9 +16,12 @@ import { describe, expect, it } from "vitest";
 
 import { buildKekSource, HELPER_SCHEMES, type KekSourceEnv } from "../kek-source";
 
-/** The port a test gives the source: each text in `texts` under its name, and `helper` as KEK_HELPER. */
+/** Where a test's port says the vault's host dials KEK_HELPER. */
+const HELPER_AUTHORITY = "127.0.0.1:8786";
+
+/** The port a test gives the source: each text in `texts` under its name, and `helper` as KEK_HELPER, dialled at HELPER_AUTHORITY. */
 function kekEnv(texts: Readonly<Record<string, string>> = {}, helper?: KekSourceEnv["helper"]): KekSourceEnv {
-  return { text: (name) => (Object.hasOwn(texts, name) ? texts[name] : undefined), helper };
+  return { text: (name) => (Object.hasOwn(texts, name) ? texts[name] : undefined), helper, helperUrl: (path) => `http://${HELPER_AUTHORITY}${path}` };
 }
 
 // ── env:// ──────────────────────────────────────────────────────────────────
@@ -71,7 +74,8 @@ describe("keychain:// + http(s):// KEK source (via KEK_HELPER)", () => {
     }));
     const src = buildKekSource("keychain://com.cloister/kek", env);
     await expect(src.resolve()).resolves.toBe("keychain-bytes-here");
-    expect(seenUrl).toContain("/resolve?url=");
+    // Addressed to the URL the port gives: the authority the host dials (ADR-0075 §18).
+    expect(seenUrl.startsWith(`http://${HELPER_AUTHORITY}/resolve?url=`)).toBe(true);
     expect(decodeURIComponent(seenUrl)).toContain("keychain://com.cloister/kek");
   });
 

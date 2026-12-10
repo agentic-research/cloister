@@ -56,8 +56,10 @@ function checkRouteKind(route: Route): void {
     throw new TypeError(`manifest: mcp route must have path "/mcp"; got "${route.path}"`);
   }
   if ("serviceBindingProxy" in k) {
-    // NotmeIdentityRoute serves "/identity/*" through the NOTME binding to
-    // the "notme-bot" host, and nothing else yet.
+    // NotmeIdentityRoute serves "/identity/*" through the NOTME binding, and
+    // nothing else yet. `upstreamHost` names no host the route writes: the
+    // request is addressed to the authority the host dials notme at
+    // (ADR-0075 §18). It is still held to its one value until it is retired.
     const spec = k.serviceBindingProxy;
     if (route.path !== "/identity") {
       throw new TypeError(
