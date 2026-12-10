@@ -19,34 +19,47 @@
 // statements of one fact that can disagree — which is exactly the class of
 // defect this substrate keeps finding.
 
+import { readFileSync } from "node:fs";
+
+import { parseTomlToCluster } from "../cluster/toml-to-cluster.mjs";
+
 /**
  * A skill admitted to the trust boundary (ADR-0061). Verified at LOAD — the
  * skills dir stays writable because nono grants are a union, not an
  * intersection, so a substituted skill fails the NEXT run.
  *
- * @typedef {object} SkillDeclaration
- * @property {string} name    directory under the harness skills dir
- * @property {string} digest  `sha256:<hex>`; empty ⇒ declared but UNPINNED
+ *   name    directory under the harness skills dir
+ *   digest  `sha256:<hex>`; empty ⇒ declared but UNPINNED
+ *
+ * @typedef {import("../../../src/generated/cluster.zod.js").SkillDeclaration} SkillDeclaration
  */
 
 /**
- * @typedef {object} HarnessTarget
- * @property {string}   name        `--target <name>` selector.
- * @property {string}   service     Vault service; names a vaultProxyServices entry.
- * @property {string}   entryPoint  Absolute path to the executable. Empty ⇒ resolve
- *                                  `name` on $PATH (convenience only; unavailable
- *                                  under confinement, which execs by path).
- * @property {string}   executable  Binary NAME when it differs from `name`
- *                                  (claude-code's binary is `claude`). Empty ⇒
- *                                  use `name`. Distinct from entryPoint, which
- *                                  is absolute. Per ADR-0060.
- * @property {string}   apiKeyEnv   Env var supplying a key in custody mode.
- * @property {string}   baseUrlEnv  Env var the harness reads for the proxy URL.
- * @property {string[]} stripEnv    Credential env vars scrubbed before exec.
- * @property {string}   stateDirEnv Env var overriding the state dir.
- * @property {string}   stateDir    State dir relative to $HOME.
- * @property {string[]} authModes   "custody" and/or "audit".
+ * A harness target, as the reader returns it: the generated schema's type, so
+ * the fields are stated once, in cluster.capnp.
+ *
+ *   name        `--target <name>` selector.
+ *   service     Vault service; names a vaultProxyServices entry.
+ *   entryPoint  Absolute path to the executable. Empty ⇒ resolve `name` on
+ *               $PATH (convenience only; unavailable under confinement, which
+ *               execs by path).
+ *   executable  Binary NAME when it differs from `name` (claude-code's binary
+ *               is `claude`). Empty ⇒ use `name`. Distinct from entryPoint,
+ *               which is absolute. Per ADR-0060.
+ *   apiKeyEnv   Env var supplying a key in custody mode.
+ *   baseUrlEnv  Env var the harness reads for the proxy URL.
+ *   stripEnv    Credential env vars scrubbed before exec.
+ *   subscriptionTokenEnv  The subscription token's env var: stripped in
+ *               custody, kept in audit (`envStripFor`, ADR-0064).
+ *   stateDirEnv Env var overriding the state dir.
+ *   stateDir    State dir relative to $HOME.
+ *   authModes   "custody" and/or "audit".
+ *   provenance  The URL of the target's owner.
+ *
+ * @typedef {import("../../../src/generated/cluster.zod.js").HarnessTarget} HarnessTarget
  */
+
+/** @typedef {import("../../../src/generated/cluster.zod.js").VaultProxyService} VaultProxyService */
 
 /** Thrown for operator-facing misuse; callers exit 2 rather than stack-trace. */
 export class UsageError extends Error {}
@@ -54,39 +67,39 @@ export class UsageError extends Error {}
 export const DEFAULT_TARGET = "claude-code";
 
 /**
- * Load `[[gateway.harnessTargets]]` + `[[gateway.vaultProxyServices]]` from the
- * operator surface.
+ * Load `[[gateway.harnessTargets]]`, `[[gateway.vaultProxyServices]]` and
+ * `[[gateway.skills]]` from the operator surface.
  *
- * Parses cluster.toml rather than importing src/generated/cluster.ts because
- * `task harness:dev` runs under plain `node` — making the turnkey path require
- * tsx to read one field would add a toolchain dependency to the single command
- * meant to just work. cluster.toml is also what the operator edits, so errors
- * name the file they changed.
+ * cluster.toml is read by the CLI's one reader of it, `parseTomlToCluster`,
+ * which every cluster command uses: the schema's types and defaults, and the
+ * checks it makes of a harness target (a unique name, an owner by URL, a
+ * declared service). The harness read the TOML itself before, unchecked, so a
+ * `stripEnv` written as one string was spread into its characters, and the
+ * variable it named was left in the confined harness's environment. A
+ * declaration the reader refuses is a usage error that names the file, the one
+ * the operator edits.
  *
  * @param {string} clusterTomlPath
- * @returns {Promise<{targets: HarnessTarget[], services: any[], skills: SkillDeclaration[]}>}
+ * @returns {Promise<{targets: readonly HarnessTarget[], services: readonly VaultProxyService[], skills: readonly SkillDeclaration[]}>}
  */
 export async function loadHarnessConfig(clusterTomlPath) {
-  const { readFileSync } = await import("node:fs");
-  // Named import, not `.default` — smol-toml has no default export, and a
-  // dynamic import like this is invisible to a grep for `from "…"`, which is
-  // exactly how it survived the migration sweep and failed only at runtime.
-  const { parse: parseToml } = await import("smol-toml");
-  // The TOML parser returns AnyJson; the shape below is cluster.toml's declared
-  // gateway block, checked for real by `task cluster:toml` on the way in.
-  const parsed = /** @type {any} */ (parseToml(readFileSync(clusterTomlPath, "utf8")));
-  const gateway = parsed?.gateway ?? {};
+  let cluster;
+  try {
+    cluster = await parseTomlToCluster(readFileSync(clusterTomlPath, "utf8"));
+  } catch (error) {
+    throw new UsageError(`${clusterTomlPath}: ${error instanceof Error ? error.message : String(error)}`);
+  }
   return {
-    targets: gateway.harnessTargets ?? [],
-    services: gateway.vaultProxyServices ?? [],
+    targets: cluster.gateway.harnessTargets,
+    services: cluster.gateway.vaultProxyServices,
     // ADR-0061 — declared skills, verified at load by verifySkills().
-    skills: gateway.skills ?? [],
+    skills: cluster.gateway.skills,
   };
 }
 
 /**
  * Declared target names, sorted — for usage text and error messages.
- * @param {HarnessTarget[]} targets
+ * @param {readonly HarnessTarget[]} targets
  */
 export function targetNames(targets) {
   return targets.map((t) => t.name).sort();
@@ -99,7 +112,7 @@ export function targetNames(targets) {
  * a default: a typo would silently launch a different provider and bill the
  * wrong account with nothing indicating anything was wrong.
  *
- * @param {HarnessTarget[]} targets
+ * @param {readonly HarnessTarget[]} targets
  * @param {string[]} argv
  * @param {Record<string, string|undefined>} env
  * @returns {HarnessTarget}
@@ -136,7 +149,7 @@ export function resolveTarget(targets, argv, env = process.env) {
  * nothing is stated twice.
  *
  * @param {HarnessTarget} target
- * @param {any[]} services
+ * @param {readonly VaultProxyService[]} services
  */
 export function serviceFor(target, services) {
   const svc = services.find((s) => s.name === target.service);

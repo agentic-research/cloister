@@ -8,6 +8,20 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `cloister run` reads cluster.toml through the CLI's one reader
+
+- The harness read `[[gateway.harnessTargets]]`, `[[gateway.vaultProxyServices]]`
+  and `[[gateway.skills]]` with a bare TOML parse, unchecked. A `stripEnv`
+  written as one string was spread into its characters, so the variable it
+  named, the target's key, stayed in the confined harness's environment.
+- It reads them through `parseTomlToCluster`, which every cluster command
+  uses. A value of the wrong type, a key the schema does not define, and a
+  target the reader refuses (a repeated name, no owner's URL, an undeclared
+  service) stop the run with a usage error that names the file.
+- The harness's strict type-check reads the reader's type from
+  `toml-to-cluster.d.mts`, and its targets, services and skills are the
+  generated schema's types, read-only as the reader returns them.
+
 ### 2026-12 — Every task runs when it is asked
 
 - No Taskfile task lists `sources:` or `generates:`. Task skipped a build
