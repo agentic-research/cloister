@@ -400,7 +400,11 @@ export const COMMANDS = [
       "placed \"knative\", checks its Knative Service, copies its manifest unchanged and adds " +
       "the Namespace the Service names when the manifest does not declare it. No " +
       "NetworkPolicy is written for it. Each printed apply line names the namespace: the " +
-      "bundle's own for kubernetes, the Service's for knative. Beside the directories it " +
+      "bundle's own for kubernetes, the Service's for knative. So each object in a knative " +
+      "bundle's manifest states that namespace or none, since kubectl refuses one that states " +
+      "another there, and another Knative Service in a file it names is another knative " +
+      "bundle's Service, exactly as that bundle's manifest defines it, in that namespace too. " +
+      "Beside the directories it " +
       "writes apply.sh, which applies each directory in that namespace and gives its own " +
       "arguments to every kubectl apply (sh <out>/apply.sh --context <context>), and " +
       "kind.conf, the config of a kind cluster to apply them to, which publishes on host " +

@@ -855,12 +855,17 @@ line breaks. The kind job creates the cluster of each scenario from
 `kind.conf` and applies with `apply.sh`, and
 `cli/test/cluster/lower.test.mjs` holds `dev/lowered-kind.sh` to both.
 
-Still open. A Knative manifest whose objects state several namespaces gets
-one apply line, which kubectl refuses. (A Service's name must also start with
-a letter: since 2026-12-09 `cluster lower` refuses a bundle whose name does
-not where it writes a Service named after it, [ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md)
-§7. The port mapping has run on a cluster since the §3 amendment of
-2026-12-08, which decides what admits a bridged edge on the cluster side.)
+Nothing here is open now. A knative bundle's directory is applied in the
+namespace its Knative Service states. Since 2026-12-09 `cluster k8s` refuses a
+namespaced object in the bundle's files that states another namespace, which
+kubectl would refuse, and another Knative Service there unless it is another
+knative bundle's, exactly as that bundle's manifest defines it, and lands in
+one namespace from each directory that copies it. A Service's name must start
+with a letter: since 2026-12-09 `cluster lower` refuses a bundle whose name
+does not where it writes a Service named after it,
+[ADR-0074](0074-the-graph-is-derived-cluster-toml-holds-intent.md) §7. The
+port mapping has run on a cluster since the §3 amendment of 2026-12-08, which
+decides what admits a bridged edge on the cluster side.
 
 ## Rails shipped with the implementation
 

@@ -1256,9 +1256,11 @@ test("a ConfigMap another manifest applies into the pod's namespace is read", as
 });
 
 test("a ConfigMap of that name in another namespace is not the pod's, and is not read", async () => {
+  // reconciler's Service states no namespace, so its directory is applied in
+  // none, and the ConfigMap is created in the one it states.
   const { unread, references } = await lowerKn(knToml(), {
     "workqueue.yaml": ksvc("workqueue", { env: [FROM_URLS] }),
-    "reconciler.yaml": withDoc(ksvc("reconciler"), urlsMap("http://reconciler.platform.svc", "elsewhere")),
+    "reconciler.yaml": withDoc(ksvc("reconciler", { namespace: "" }), urlsMap("http://reconciler.platform.svc", "elsewhere")),
   });
   assert.deepEqual(unread, [{ bundle: "workqueue", container: "app", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls", variable: "RECONCILER_URL", key: "reconciler", namespace: "platform" }]);
   assert.deepEqual(references, []);
@@ -1289,15 +1291,17 @@ test("with no namespace stated, a reference resolves in its own manifest and in 
 
 test("a workload that states its own namespace reads from that one, not from the one its manifest is applied in", async () => {
   const job = `apiVersion: batch/v1\nkind: Job\nmetadata:\n  name: migrate\n  namespace: jobs\nspec:\n  template:\n    spec:\n      restartPolicy: Never\n      containers:\n        - name: migrate\n          image: example.com/migrate:1\n          env:\n            - name: RECONCILER_URL\n              ${FROM_URLS[1]}\n`;
-  // The Service's namespace holds a ConfigMap of that name, with a port no
-  // connection reaches. The Job's pod is not in that namespace, so it is not
-  // what the Job reads: nothing is refused, and the reference is unread.
-  const workqueue = withDoc(withDoc(ksvc("workqueue"), urlsMap("http://reconciler.platform.svc:8080")), job);
-  const apart = await lowerKn(knToml(), { "workqueue.yaml": workqueue, "reconciler.yaml": ksvc("reconciler") });
+  // workqueue's Service states no namespace, so its directory is applied in
+  // none, and each object is created in the one it states. "platform" holds a
+  // ConfigMap of that name, with a port no connection reaches. The Job's pod
+  // is not in that namespace, so it is not what the Job reads: nothing is
+  // refused, and the reference is unread.
+  const workqueue = (...docs) => [urlsMap("http://reconciler.platform.svc:8080"), ...docs, job].reduce(withDoc, ksvc("workqueue", { namespace: "" }));
+  const apart = await lowerKn(knToml(), { "workqueue.yaml": workqueue(), "reconciler.yaml": ksvc("reconciler") });
   assert.deepEqual(apart.unread, [{ bundle: "workqueue", container: "migrate", where: "env RECONCILER_URL", kind: "ConfigMap", name: "urls", variable: "RECONCILER_URL", key: "reconciler", namespace: "jobs" }]);
   assert.deepEqual(apart.references, []);
   // One of that name in the Job's own namespace is the one it reads.
-  const together = await lowerKn(knToml(), { "workqueue.yaml": workqueue, "reconciler.yaml": withDoc(ksvc("reconciler"), urlsMap("http://reconciler.platform.svc", "jobs")) });
+  const together = await lowerKn(knToml(), { "workqueue.yaml": workqueue(urlsMap("http://reconciler.platform.svc", "jobs")), "reconciler.yaml": ksvc("reconciler") });
   assert.deepEqual(together.unread, []);
   assert.deepEqual(together.references.map((r) => [r.bundle, r.container, r.to, r.connections]), [["workqueue", "migrate", "reconciler", ["reconcile"]]]);
 });
@@ -1549,8 +1553,8 @@ test("no other bundle's manifest puts an object in a kubernetes bundle's namespa
       what,
     );
   }
-  // The same objects in the Service's own namespace, or in one no bundle owns, are the manifest's to place.
-  for (const namespace of ["platform", "elsewhere"]) {
+  // The same objects in the Service's own namespace, or stating none, are the manifest's to place.
+  for (const namespace of ["platform", ""]) {
     await lowerKn(mixed, { "workqueue.yaml": withDoc(ksvc("workqueue"), urlsMap("http://example.com", namespace)), "reconciler.yaml": CORE_RECONCILER });
   }
 });
@@ -1733,6 +1737,66 @@ test("a kubernetes placement reads a List export too", async () => {
   const { files, references } = lowerK8s({ bundles: cluster.bundles.map(checkableBundle), connections: cluster.connections, env: "local", readManifest: (p) => wrapped[p] });
   assert.equal(files.length, 6);
   assert.deepEqual(references.map((r) => r.connections), [["orders-db"]]);
+});
+
+// ── what a knative bundle's directory applies, and where ──────────────────
+//
+// The directory is applied in the namespace the bundle's Knative Service
+// states (`kubectl apply -n`), and kubectl refuses a namespaced object there
+// that states another. A file several bundles name is copied into each of
+// their directories, and each directory is applied whole.
+
+test("each object a knative bundle's directory applies states its Service's namespace or none", async () => {
+  const reconciler = (...docs) => ({ ...KN_MANIFESTS, "reconciler.yaml": docs.reduce(withDoc, ksvc("reconciler")) });
+  await assert.rejects(
+    lowerKn(knToml(), reconciler(urlsMap("http://example.com", "billing"))),
+    /^Error: bundle "reconciler" manifest reconciler\.yaml: ConfigMap "urls" is in namespace "billing", but bundle "reconciler"'s directory is applied in namespace "platform", the one its Knative Service states \(kubectl apply -n platform\), and kubectl refuses a namespaced object there that states another\. Put it in namespace "platform" or state none, or move it to a file this bundle's placement does not name$/,
+  );
+  // In the Service's namespace, or stating none, it is created there. A
+  // Namespace is cluster-scoped: the manifest may declare another one.
+  for (const namespace of ["platform", ""]) await lowerKn(knToml(), reconciler(urlsMap("http://example.com", namespace)));
+  await lowerKn(knToml(), reconciler("apiVersion: v1\nkind: Namespace\nmetadata:\n  name: billing\n"));
+  // A Service that states no namespace is applied in none, so each object is
+  // created in the one it states.
+  const { applies } = await lowerKn(knToml(), { ...KN_MANIFESTS, "reconciler.yaml": withDoc(ksvc("reconciler", { namespace: "" }), urlsMap("http://example.com", "billing")) });
+  assert.deepEqual(applies, [{ bundle: "workqueue", namespace: "platform" }, { bundle: "reconciler", namespace: "" }]);
+});
+
+test("another Knative Service in a bundle's files is another knative bundle's, exactly as that bundle's manifest defines it", async () => {
+  const beside = (other) => ({ ...KN_MANIFESTS, "reconciler.yaml": withDoc(ksvc("reconciler"), other) });
+  // reconciler's directory would create a Service nothing describes.
+  await assert.rejects(
+    lowerKn(knToml(), beside(ksvc("cache"))),
+    /^Error: bundle "reconciler" manifest reconciler\.yaml: Knative Service "cache" is not bundle "reconciler"'s, and it is no other bundle's placed "knative" in env "local" as that bundle's manifest defines it\. Bundle "reconciler"'s directory copies this file, so it would create a Service that nothing cloister checks describes\. Name this file from the placement of the bundle whose Service it is, in place of any other definition of it, or remove the Service from the file$/,
+  );
+  // workqueue's name, but not workqueue's Service: each directory would apply its own.
+  await assert.rejects(
+    lowerKn(knToml(), beside(ksvc("workqueue", { containerPort: 9090 }))),
+    /^Error: bundle "reconciler" manifest reconciler\.yaml: Knative Service "workqueue" is not bundle "reconciler"'s, and it is no other bundle's placed "knative"/,
+  );
+  // workqueue's Service exactly: both directories create the same object.
+  const { checked } = await lowerKn(knToml(), beside(ksvc("workqueue")));
+  assert.deepEqual(checked.map((c) => `${c.bundle}=${c.service}`), ["workqueue=workqueue", "reconciler=reconciler"]);
+});
+
+test("a Knative Service in a file two bundles name is created in one namespace from either directory", async () => {
+  const stack = (workqueue, reconciler) => ({ "stack.yaml": `${ksvc("workqueue", { namespace: workqueue })}---\n${ksvc("reconciler", { namespace: reconciler })}` });
+  const refusal = (where) => new RegExp(
+    `^Error: bundle "workqueue" manifest stack\\.yaml: Knative Service "reconciler" is bundle "reconciler"'s, and bundle "workqueue"'s directory copies this file too\\. ${where}\\. Give the two Services one namespace, or keep each in a file only its own bundle's placement names$`,
+  );
+  await assert.rejects(
+    lowerKn(shared("stack.yaml"), stack("billing", "platform")),
+    refusal('That directory is applied in namespace "billing" \\(kubectl apply -n billing\\), and kubectl refuses an object there that states namespace "platform"'),
+  );
+  // reconciler's directory is applied in none, and workqueue's would create reconciler's Service in "platform" too.
+  await assert.rejects(
+    lowerKn(shared("stack.yaml"), stack("platform", "")),
+    refusal(`That directory is applied in namespace "platform" \\(kubectl apply -n platform\\), where it would create the Service, which states no namespace, as well as in kubectl's current namespace, where bundle "reconciler"'s directory puts it`),
+  );
+  for (const namespace of ["platform", ""]) {
+    const { applies } = await lowerKn(shared("stack.yaml"), stack(namespace, namespace));
+    assert.deepEqual(applies.map((a) => a.namespace), [namespace, namespace]);
+  }
 });
 
 // ── sharesNetworkOf names something that can host a namespace (ADR-0075 §8) ──
