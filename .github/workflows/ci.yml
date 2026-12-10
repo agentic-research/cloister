@@ -83,7 +83,7 @@ jobs:
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install capnp, libdbus dev headers and strace
+      - name: Install capnp, libdbus dev headers, strace and ShellCheck
         # `capnproto` — `task lint` compiles the schemas under manifest/ with
         # schema-bridge (`capnp compile`, in the zod and JSON Schema drift
         # checks) and evaluates config.capnp (`capnp eval`, in
@@ -93,6 +93,7 @@ jobs:
         # nothing (ADR-0013). The test skips where strace cannot watch a
         # child; the Lint step sets CLOISTER_STRACE_REQUIRED=1, so here it
         # fails instead.
+        # `shellcheck` — lint:shell runs it over every tracked shell script.
         # `libdbus-1-dev pkg-config` — required by `task rs:sign:host`
         # (a dep of `task test` → `task lint`). On Linux, the
         # `keyring` crate's `sync-secret-service` feature is activated
@@ -108,7 +109,7 @@ jobs:
         # accepted cost.
         uses: ./.github/actions/ubuntu-packages
         with:
-          packages: capnproto libdbus-1-dev pkg-config strace
+          packages: capnproto libdbus-1-dev pkg-config strace shellcheck
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # Required by `task rs:cas:wasm` and `task rs:sign:host`, both
@@ -292,7 +293,7 @@ jobs:
           # rate limits on shared runner IPs (setup-task otherwise flakes).
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Install capnp, libdbus dev headers and strace
+      - name: Install capnp, libdbus dev headers, strace and ShellCheck
         # See the lint job's matching step for the rationale. `task verify`
         # additionally runs `rs:sign:host-extras` (cargo test with the
         # nono closure) which also links against libdbus on Linux.
@@ -303,7 +304,7 @@ jobs:
         # just the compiler; the standard includes ship in `libcapnp-dev`.
         uses: ./.github/actions/ubuntu-packages
         with:
-          packages: capnproto libcapnp-dev libdbus-1-dev pkg-config strace
+          packages: capnproto libcapnp-dev libdbus-1-dev pkg-config strace shellcheck
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
         # See the lint job's matching step for the rustup-race rationale.

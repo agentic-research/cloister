@@ -41,7 +41,7 @@
 set -e
 cd "$(git rev-parse --show-toplevel)"
 
-PACKAGE_MANAGER="$(node -e 'const fs = require("node:fs"); const p = JSON.parse(fs.readFileSync("package.json", "utf8")).packageManager || ""; if (!p.startsWith("pnpm@")) { console.error(`pre-push: expected packageManager to start with pnpm@, got ${p || "<empty>"}`); process.exit(1); } process.stdout.write(p);')"
+PACKAGE_MANAGER="$(node -e 'const fs = require("node:fs"); const p = JSON.parse(fs.readFileSync("package.json", "utf8")).packageManager || ""; if (!p.startsWith("pnpm@")) { console.error("pre-push: expected packageManager to start with pnpm@, got " + (p || "<empty>")); process.exit(1); } process.stdout.write(p);')"
 EXPECTED_PNPM_VERSION="${PACKAGE_MANAGER#pnpm@}"
 
 pnpm_version() {
