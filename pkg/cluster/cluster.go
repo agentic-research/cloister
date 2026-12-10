@@ -325,7 +325,7 @@ type ExternalBundle struct {
 	IpcSocket string `json:"ipcSocket"`
 	// A TCP port the bundle also serves HTTP on. 0 means none.
 	HttpPort uint16 `json:"httpPort"`
-	// Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments.
+	// Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen.
 	Args []string `json:"args"`
 	// Environment variables to set for the bundle. Stored in clear, so not for secrets.
 	Env []EnvVar `json:"env"`

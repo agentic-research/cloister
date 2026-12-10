@@ -17,12 +17,12 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BUILD_IMPORT_PATH, HOST_ADDRESSES, HOST_STORE, STORE_SERVICE, hostStore, serveArgs, serveEnvironment, workerdBinary } from "../serve-local.mjs";
+import { BUILD_IMPORT_PATH, HAND_ADDRESSES, HOST_STORE, STORE_SERVICE, hostRunAddresses, hostStore, serveArgs, serveEnvironment, workerdBinary } from "../serve-local.mjs";
 import { CODE_IMPORT, GATEWAY_CONFIG_FILE, WORKER_MODULE, codeCapnp, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
@@ -34,11 +34,17 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
 // ── The names ─────────────────────────────────────────────────────────────
 
-test("a run on this host gives an address to every external service of the root's rendered config, and to no other", () => {
+/** The root's cluster.toml, parsed. */
+const rootCluster = () => parseTomlToCluster(readFileSync(join(ROOT, "cluster.toml"), "utf8"));
+
+test("a run on this host gives an address to every external service of the root's rendered config, and to no other", async () => {
   const config = evalGatewayConfig(join(ROOT, GATEWAY_CONFIG_FILE), ROOT);
   const external = config.services.filter((s) => s.external).map((s) => s.name).sort();
   assert.ok(external.length > 0, "the rendered config has no external service, so nothing was compared");
-  assert.deepEqual(Object.keys(HOST_ADDRESSES).sort(), external);
+  const addresses = hostRunAddresses(await rootCluster());
+  assert.deepEqual(Object.keys(addresses).sort(), external);
+  // Some come from cluster.toml, so the hand table is not the whole of it.
+  assert.ok(Object.keys(addresses).length > Object.keys(HAND_ADDRESSES).length, "every address is a hand entry, so none was read from cluster.toml");
 });
 
 test("the store a run on this host moves is the rendered config's one writable disk", () => {
@@ -49,8 +55,8 @@ test("the store a run on this host moves is the rendered config's one writable d
   assert.deepEqual(config.services.filter((s) => s.disk?.writable === true).map((s) => s.name), [STORE_SERVICE]);
 });
 
-test("no address given is the one the image leaves unwired", () => {
-  for (const [service, address] of Object.entries(HOST_ADDRESSES)) {
+test("no address given is the one the image leaves unwired", async () => {
+  for (const [service, address] of Object.entries(hostRunAddresses(await rootCluster()))) {
     assert.notEqual(address, UNWIRED_ADDRESS, `${service} would still fail at its first dial`);
   }
 });
@@ -196,6 +202,24 @@ ${peers.map((p) => p.bundle).join("\n")}
 ${peers.map((p) => p.connection).join("\n")}
 `;
 }
+
+test("a peer that is a bundle reached at a TCP port is reached where cluster.toml gives the port on this host, a socket's peer is the hand table's, and a hand entry cluster.toml gives is refused", async () => {
+  const onSocket = peer("sock-peer", "SOCK");
+  onSocket.bundle = onSocket.bundle.replace("port = 9000\n", 'socket = "/run/test/peer.sock"\n');
+  const addresses = hostRunAddresses(await parseTomlToCluster(clusterToml([peer("tcp-peer", "TCP"), onSocket])));
+  assert.equal(addresses["cloister.TCP"], "127.0.0.1:9000");
+  assert.equal(Object.hasOwn(addresses, "cloister.SOCK"), false, "a port served on a socket was given a TCP address on this host");
+  for (const [service, address] of Object.entries(HAND_ADDRESSES)) assert.equal(addresses[service], address);
+
+  // The port moved in cluster.toml moves this run's address with it.
+  const moved = await parseTomlToCluster(clusterToml([peer("tcp-peer", "TCP")]).replace("port = 9000\n", "port = 9100\n"));
+  assert.equal(hostRunAddresses(moved)["cloister.TCP"], "127.0.0.1:9100");
+
+  // A hand entry for a service cluster.toml gives would repeat it.
+  const service = Object.keys(HAND_ADDRESSES).find((name) => name.startsWith("cloister."));
+  const repeated = await parseTomlToCluster(clusterToml([peer("tcp-peer", service.slice("cloister.".length))]));
+  assert.throws(() => hostRunAddresses(repeated), { message: `HAND_ADDRESSES gives ${service}, which cluster.toml gives this host as 127.0.0.1:9000: remove it there` });
+});
 
 test("workerd's environment is this shell's, with each literal value the gateway's host declares set over it, and a secret left to the shell (ADR-0090 §5)", async () => {
   const toml = clusterToml([]).replace(

@@ -650,7 +650,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // values' process is read back, and held to what cluster.toml declares:
     // every string the fixture holds that a command line can, and references
     // to names its environment holds.
-    const values = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values");
+    const values = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values", "local");
     assert.deepEqual(values.argv.slice(4), [...AS_DECLARED, ...KIND_REFERENCES]);
     assert.ok(smokeScript().includes(SMOKE_READBACK_LINE), `dev/lowered-kind.sh does not read values' process back: ${SMOKE_READBACK_LINE}`);
     // And the script names the same bundles this file declares.
@@ -665,7 +665,7 @@ const SERVICE_VARIABLES = Object.freeze({ KUBERNETES_SERVICE_HOST: "10.96.0.1", 
 // it declares, and a Service variable. kubelet would expand each if lowering
 // wrote it as it is.
 const KIND_REFERENCES = Object.freeze(["$(FIRST)", "$$(FIRST)", "$$$(FIRST)", "$(KUBERNETES_SERVICE_HOST)"]);
-const SMOKE_READBACK_LINE = 'node "$ROOT/dev/process-values.mjs" "$WORK/cluster.toml" values "$WORK/values.cmdline" "$WORK/values.environ"';
+const SMOKE_READBACK_LINE = 'node "$ROOT/dev/process-values.mjs" "$WORK/cluster.toml" values "$ENV_NAME" "$WORK/values.cmdline" "$WORK/values.environ"';
 
 /** What /proc gives for a command line or an environment: each entry followed by a NUL. */
 const procBytes = (entries) => Buffer.from(entries.map((entry) => `${entry}\0`).join(""), "utf8");
@@ -695,7 +695,7 @@ test("the kind smoke's values reach its process as declared, with kubelet's expa
     await lowerDir({ root: dir, env: "local" });
     asTheKindSmokeEdits(dir);
     await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT });
-    const declared = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values");
+    const declared = declaredProcess(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "values", "local");
     const text = readFileSync(join(dir, "k8s/values/10-values.yaml"), "utf8");
     assert.equal(text, readFileSync(join(dir, "values.yaml"), "utf8"));
     const containerIn = (source, version) => readYamlDocuments(source, { version }).find((o) => o.kind === "Deployment").spec.template.spec.containers[0];

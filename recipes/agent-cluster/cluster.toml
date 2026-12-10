@@ -67,7 +67,7 @@ name = "mache"
 tier = "cluster"
 
 [bundles.external]
-args = [ "serve", "--http", "localhost:7532" ]
+args = [ "serve", "--http", "${CLOISTER_ADDR_mcp}" ]
 executionMode = "microvm"
 httpPort = 7532
 image = "mache:0.8.0"

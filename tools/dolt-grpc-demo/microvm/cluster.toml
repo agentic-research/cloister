@@ -21,7 +21,7 @@ tier = "cluster"
 image = "dolt-grpc-demo/dolt"
 entryPoint = "/usr/bin/dolt"
 executionMode = "microvm"
-args = ["sql-server", "--host", "127.0.0.1", "--port", "3306", "--data-dir", "/data"]
+args = ["sql-server", "--host", "${CLOISTER_HOST_mysql}", "--port", "${CLOISTER_PORT_mysql}", "--data-dir", "/data"]
 
 [[bundles.ports]]
 name = "mysql"
@@ -38,7 +38,7 @@ tier = "cluster"
 image = "dolt-grpc-demo/orders"
 entryPoint = "/usr/bin/orders"
 executionMode = "microvm"
-args = ["-db", "127.0.0.1:3306", "-listen", "127.0.0.1:50051"]
+args = ["-db", "127.0.0.1:3306", "-listen", "${CLOISTER_ADDR_grpc}"]
 
 [[bundles.ports]]
 name = "grpc"

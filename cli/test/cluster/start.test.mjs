@@ -7,6 +7,9 @@
 // image's arguments. Compose dropped entryPoint until this test, so one
 // declaration started one process under compose and another under
 // Kubernetes or in a microVM.
+//
+// An argument may name where one of the bundle's ports listens, and each
+// placement writes the address it gives that port (ADR-0078 §5).
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -18,7 +21,7 @@ import { parse as parseYaml, parseAllDocuments } from "yaml";
 import { checkableBundle, parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { knativeWorkload, kubernetesWorkload } from "../../lib/cluster/emit-workload.mjs";
-import { startOf } from "../../lib/cluster/connections.mjs";
+import { COMPOSE_ENV, addressTokens, listenAddresses, startOf } from "../../lib/cluster/connections.mjs";
 import { buildLaunchPlan } from "../../commands/runtime-plan.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
@@ -119,6 +122,18 @@ test("without an entryPoint the image's entrypoint runs, given the args in place
   await assert.rejects(PLACEMENTS.microvm(start), /requires an absolute external\.entryPoint/);
 });
 
+test("an argument that names a port's address is written as each placement gives it: every address where peers reach the port over the placement's network, the guest's loopback in a microVM", async () => {
+  const token = (form) => "${CLOISTER_" + form + "_http}";
+  const start = { entryPoint: "/usr/bin/tool", args: ["serve", "--listen", token("ADDR"), `--bind=${token("HOST")}:${token("PORT")}`] };
+  const written = (host) => ({ command: ["/usr/bin/tool"], args: ["serve", "--listen", `${host}:8080`, `--bind=${host}:8080`] });
+  // The fixture's compose bundle declares no placement, so it runs on a
+  // network of its own, and the others are placed in env "local".
+  const given = { compose: "0.0.0.0", kubernetes: "0.0.0.0", knative: "0.0.0.0", microvm: "127.0.0.1" };
+  for (const [name, lower] of Object.entries(PLACEMENTS)) {
+    assert.deepEqual(await lower(start), written(given[name]), name);
+  }
+});
+
 // A process takes each argument and variable as a C string, which a NUL ends,
 // and a variable as NAME=VALUE. What no process can be given is refused where
 // it is declared, so every placement refuses it alike, and the message names
@@ -156,6 +171,7 @@ test("what no process can be given is refused where it is declared, for every pl
 test("every compose service this repository ships starts its bundle as the bundle declares", async () => {
   const files = ["cluster.toml", ...readdirSync(resolve(ROOT, "recipes")).map((r) => `recipes/${r}/cluster.toml`).filter((f) => existsSync(resolve(ROOT, f)))];
   let entryPoints = 0;
+  let addressed = 0;
   for (const file of files) {
     const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, file), "utf8"));
     const services = parseYaml(emitCompose(cluster)).services;
@@ -164,8 +180,9 @@ test("every compose service this repository ships starts its bundle as the bundl
       if (!label) continue;
       const bundle = cluster.bundles.find((b) => b.name === label.slice("cloister.bundle=".length));
       if (!bundle?.kind?.external) continue;
-      const { command, args } = startOf(bundle.kind.external);
+      const { command, args } = startOf(bundle.kind.external, listenAddresses(bundle, COMPOSE_ENV));
       entryPoints += command.length;
+      addressed += bundle.kind.external.args.filter((arg) => addressTokens(arg).tokens.length > 0).length;
       const where = `${file}: bundle "${bundle.name}"`;
       assert.deepEqual(service.entrypoint ?? [], command, `${where}: entrypoint`);
       // A gateway's connection addresses follow its args (ADR-0075 §14).
@@ -174,4 +191,7 @@ test("every compose service this repository ships starts its bundle as the bundl
   }
   // mache declares one, and its microVM plan starts it there too.
   assert.ok(entryPoints >= 1, `found ${entryPoints} entryPoints across ${files.join(", ")}`);
+  // mache names its listener's address, which compose gives it in the
+  // gateway's namespace (ADR-0078 §5).
+  assert.ok(addressed >= 1, `found ${addressed} arguments naming an address across ${files.join(", ")}`);
 });

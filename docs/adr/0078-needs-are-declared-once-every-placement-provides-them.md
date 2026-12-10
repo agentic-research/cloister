@@ -2,7 +2,7 @@
 title: "ADR-0078: A bundle's needs are declared once, and every placement provides each one or refuses"
 status: Accepted (2026-11-21)
 date: 2026-11-21
-tags: [placement, microvm, compose, workspace, state, isolation, no-exemptions, fail-closed]
+tags: [placement, microvm, compose, workspace, state, listener, isolation, no-exemptions, fail-closed]
 tracking-bead: cloister-ca2582
 relates_to:
   - 0050-fs-mediation-approach.md
@@ -11,6 +11,7 @@ relates_to:
   - 0069-declared-connections.md
   - 0070-placements-and-channel-strength.md
   - 0074-the-graph-is-derived-cluster-toml-holds-intent.md
+  - 0075-one-graph.md
 ---
 
 # ADR-0078: A bundle's needs are declared once, and every placement provides each one or refuses
@@ -22,6 +23,9 @@ lost when a bundle moves placement. The workspace (§3) is the first need this
 covers. The rule (§2) applies to every need already declared.
 
 Amended 2026-12-08 (§4): state a bundle keeps across runs is the second.
+
+Amended 2026-12-10 (§5): where a listener listens is its placement's to say,
+and a bundle's `args` name it.
 
 ## Context
 
@@ -57,7 +61,7 @@ A bundle states what it needs, whatever runs it:
 
 | Need | Declared as |
 |---|---|
-| a listener | `[[bundles.ports]]` (ADR-0069) |
+| a listener | `[[bundles.ports]]` (ADR-0069); `args` name its address (§5, 2026-12-10) |
 | an outbound channel | `[[connections]]` (ADR-0069) |
 | the operator's workspace | `[bundles.external] workspace` (§3, new) |
 | state kept across runs | `[bundles.external] state` (§4, 2026-12-08) |
@@ -151,6 +155,99 @@ Held by lint Inv 20 (every disk the gateway's workerd writes lies at or beneath
 the image's `/data` is its user's directory, and `/data/do` an empty file),
 and `cli/test/cluster/state.test.mjs`. These replace `lint:paths`, which
 matched the text of three files for one path.
+
+### 5. Amendment (2026-12-10): a listener's address is given by its placement, and `args` name it
+
+A bundle that listens on TCP is told where by its own arguments, and until
+this amendment it wrote the address there itself: mache's `--http
+127.0.0.1:7532` here, `localhost:7532` in three recipes. Which address is
+right is not the bundle's to know. It depends on who may reach the port, and
+on how the placement carries them to it:
+
+| Placement | A peer reaches the port | So the process listens on |
+|---|---|---|
+| microvm | through the runner, which presents it at the guest's `127.0.0.1` (confinement/v1 §6, `guestPort`) | the guest's loopback |
+| compose, in another bundle's network namespace (`sharesNetworkOf`, ADR-0075 §8) | from that bundle, at `127.0.0.1` | loopback |
+| compose, on a network of its own | from each bundle on a network it shares, by name | every address of its container |
+| kubernetes, knative, cloudRun | through the platform, at the address of its pod or instance | every address of its pod or instance |
+| the dev launcher (`task cluster:dev`) | from the other processes on the host, at `127.0.0.1` | loopback |
+
+So an address written in `args` is right in some placements and wrong in
+the others. `127.0.0.1` cannot be reached under compose on a network of its
+own, or in a pod; Cloud Run's container contract says the ingress container
+"must listen for requests on `0.0.0.0`" and "should not listen on
+`127.0.0.1`". `0.0.0.0` in a bundle that shares the gateway's namespace is a
+listener on every network the gateway is on, which bundles that declare no
+connection to it can reach. And the number was written twice, in the port
+row and in `args`: changing one left the process listening where no peer
+dials.
+
+`args` name a TCP port's address instead, by the port's name, and every
+placement gives it:
+
+| In `args` | Becomes |
+|---|---|
+| `${CLOISTER_ADDR_<port>}` | `<host>:<number>` |
+| `${CLOISTER_HOST_<port>}` | `<host>` |
+| `${CLOISTER_PORT_<port>}` | `<number>` |
+
+`<number>` is the port's own number, which the process listens on wherever
+it runs. A placement that is dialled on another number (ADR-0074 §7) maps
+that one to it. `<host>` is:
+
+- `127.0.0.1` where nothing outside the process's network namespace may
+  reach the port: its `expose` is `"none"` in that placement, or the bundle
+  is a microVM guest, shares another bundle's namespace under compose, or
+  runs on the host under the dev launcher;
+- `0.0.0.0` elsewhere: under compose on a network of its own, and on
+  kubernetes, knative and cloudRun.
+
+`0.0.0.0` is IPv4's. The networks these placements give a bundle are IPv4:
+compose's as cloister writes them, and a cluster's unless it is set up for
+IPv6. A placement on an IPv6-only network would give `::`, and is an
+amendment when cloister lowers one.
+
+One function gives the addresses (`listenAddresses`,
+`cli/lib/cluster/connections.mjs`), and the one start every placement lowers
+takes them (`startOf`): the compose file, the kubernetes and knative
+workloads, a microVM's launch plan, the dev launcher, and `inspect`, which
+holds what a workload is started with to them.
+
+The tokens are read in `args` only. There `${CLOISTER_` begins one of them
+and nothing else: the parser refuses an argument where it begins any other
+text, and a token that names no port of the bundle, or a port served on a
+unix socket, which has no host or number. It refuses `${CLOISTER_` in
+`entryPoint`, and in an env row's name, value and path, where nothing reads
+it. So a token cloister gives later changes the meaning of no declaration
+that parses today. Any other `$` in `args` is passed as written.
+
+The names and the interpolation are Nomad's: a task names its port's
+address `${NOMAD_ADDR_<label>}`, `${NOMAD_IP_<label>}` and
+`${NOMAD_PORT_<label>}` in its arguments.
+
+Nothing is lost moving. mache declares `--http ${CLOISTER_ADDR_mcp}`, and
+each placement it has gives it `127.0.0.1:7532`, what its `args` wrote
+before: compose in the gateway's namespace, and a microVM, where the runner
+presents the port. mache listens only on loopback: its `serve` refuses any
+other address (ADR-0075 §16). So a placement that gives it every address,
+compose on a network of its own or a pod, is one it cannot run in yet. There
+it now stops at start, naming the address, where the loopback address its
+`args` wrote would have started it where no peer reaches it. Running it
+there is the work ADR-0075 §16 leaves open: mache serves on a socket, or a
+relay in its namespace presents its port.
+
+Two alternatives were rejected:
+
+- **Every bundle listens on `0.0.0.0`.** A bundle that shares another's
+  namespace would then be reachable on every network that one is on.
+- **The placement sets a variable the process reads.** Kubernetes expands
+  `$(NAME)` in a container's arguments from its variables, but compose
+  expands its own file, from the shell that runs it, and a microVM's launch
+  plan passes arguments as written. One substitution, made where each
+  placement's start is written, gives every placement the same answer.
+
+Held by `cli/test/cluster/listen-addresses.test.mjs`, and by each
+placement's own tests of the start it writes.
 
 ## Consequences
 

@@ -1408,6 +1408,154 @@ export function secretIn(row, bundle, env) {
   };
 }
 
+// ── A listener's address (ADR-0078 §5) ─────────────────────────────────────
+
+/** Where a port listens when nothing outside its process's network namespace may reach it. */
+export const LOOPBACK = "127.0.0.1";
+
+/** Where a port listens when peers reach it over its placement's network: every IPv4 address. */
+export const EVERY_ADDRESS = "0.0.0.0";
+
+/** What begins an address token in `args`, and nothing else there (ADR-0078 §5). */
+export const ADDRESS_TOKEN_PREFIX = "${CLOISTER_";
+
+/** The forms of an address token, and what each gives of a port's address. */
+const ADDRESS_FORMS = Object.freeze({
+  ADDR: (a) => `${a.host}:${a.number}`,
+  HOST: (a) => a.host,
+  PORT: (a) => String(a.number),
+});
+
+/**
+ * The address tokens in one argument, in order: each `{at, end, form, port}`,
+ * `form` being ADDR, HOST or PORT and `port` the name of the port it gives.
+ * `problem` is the index of the first `${CLOISTER_` that begins no token, or
+ * null. Port names are IANA service names (`portNameProblem`), so a token's
+ * name is lowercase letters, digits and hyphens.
+ *
+ * @param {string} arg
+ * @returns {{tokens: Array<{at: number, end: number, form: string, port: string}>, problem: number | null}}
+ */
+export function addressTokens(arg) {
+  const token = /\$\{CLOISTER_(ADDR|HOST|PORT)_([a-z0-9-]+)\}/y;
+  const tokens = [];
+  for (let at = arg.indexOf(ADDRESS_TOKEN_PREFIX); at !== -1; at = arg.indexOf(ADDRESS_TOKEN_PREFIX, token.lastIndex)) {
+    token.lastIndex = at;
+    const match = token.exec(arg);
+    if (match === null) return { tokens, problem: at };
+    tokens.push({ at, end: token.lastIndex, form: match[1], port: match[2] });
+  }
+  return { tokens, problem: null };
+}
+
+/**
+ * Where each of a bundle's TCP ports listens in `env` (ADR-0078 §5): at the
+ * port's own number, which the process binds wherever it runs, and at
+ * `127.0.0.1` where nothing outside the process's network namespace may
+ * reach it. That is a port whose `expose` there is "none", and every port of a
+ * microVM guest, whose runner presents it at the guest's loopback
+ * (confinement/v1 §6), or of a compose bundle in another's namespace
+ * (`sharesNetworkOf`, ADR-0075 §8), whose one peer reaches it there. A peer
+ * reaches any other over its placement's network: compose's own, or the
+ * platform's for kubernetes, knative and cloudRun. It listens there at every
+ * address.
+ *
+ * `ports` is null where the bundle is not placed in `env`, and `where` names
+ * the bundle and env for a refusal.
+ *
+ * @param {object} bundle a validated bundle (the zod shape)
+ * @param {string} env
+ * @returns {{where: string, ports: Map<string, {host: string, number: number}> | null}}
+ */
+export function listenAddresses(bundle, env) {
+  const checkable = checkableBundle(bundle);
+  const where = `bundle "${checkable.name}" in env "${env}"`;
+  const kind = placementFor(checkable, env);
+  if (kind === null) return { where: `${where}, where it is not placed`, ports: null };
+  const row = checkable.placements.find((p) => p.env === env);
+  const network = kind === "compose" ? text(row?.sharesNetworkOf) === "" : FORWARDED_KINDS.includes(kind);
+  const ports = new Map();
+  for (const port of portsFor(checkable, env)) {
+    if (isSocketPort(port)) continue;
+    ports.set(port.name, { host: network && isExposed(port) ? EVERY_ADDRESS : LOOPBACK, number: port.listen });
+  }
+  return { where, ports };
+}
+
+/**
+ * Where each of a bundle's TCP ports listens when the dev launcher runs it as
+ * a process on this host: on its loopback, where the other processes reach
+ * it, at the port's own number (ADR-0078 §5).
+ *
+ * @param {object} bundle a validated bundle (the zod shape)
+ */
+export function hostAddresses(bundle) {
+  const ports = new Map();
+  for (const port of bundle?.ports ?? []) {
+    if (!isSocketPort(port)) ports.set(port.name, { host: LOOPBACK, number: port.port });
+  }
+  return { where: `bundle "${bundle?.name}" on this host`, ports };
+}
+
+/**
+ * What connection `name` of bundle `from` reaches when the bundles run as
+ * processes on this host, as the dev launcher runs them: its target in the
+ * compose env, the env `task cluster:up` starts. `port` is the target
+ * bundle's port row there, and `address` is where a run on this host gives a
+ * TCP port (`hostAddresses`): the address the target's own args name, so
+ * whatever dials it reads the one rule (ADR-0078 §5). It is null for a port
+ * served on a unix socket. `problem` says why there is no target, completing
+ * "connection <name>, …": the connection has none in that env, or it reaches
+ * a Service cloister does not place, whose name only a pod of its cluster
+ * resolves (ADR-0069 §1, amendment of 2026-12-08).
+ *
+ * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster a validated cluster
+ * @param {string} from the bundle that declares the connection
+ * @param {string} name the connection's name
+ * @returns {{connection: object, port: object, address: {host: string, number: number} | null, problem: null} | {problem: string}}
+ */
+export function hostTarget(cluster, from, name) {
+  const connection = normalizeConnections(cluster?.connections ?? []).find((c) => c.from === from && c.name === name);
+  const target = connection?.targets.find((t) => t.env === COMPOSE_ENV);
+  if (!target) return { problem: `which has no target for env "${COMPOSE_ENV}", the one a run on this host runs` };
+  if (isServiceTarget(target)) {
+    return { problem: `which reaches ${targetLabel(target)} in env "${COMPOSE_ENV}". Only a pod of that cluster resolves its name, and a run on this host runs bundles on this host` };
+  }
+  const bundle = (cluster?.bundles ?? []).find((b) => b.name === target.bundle);
+  const port = portsFor(checkableBundle(bundle), COMPOSE_ENV).find((p) => p.name === target.port);
+  const address = isSocketPort(port) ? null : hostAddresses(bundle).ports.get(target.port) ?? null;
+  return { connection, port, address, problem: null };
+}
+
+/**
+ * One argument with each address token replaced by what `addresses` gives its
+ * port. The parser refuses a token it cannot give (`assertEnvBindings`), so a
+ * refusal here is a reader that passed no placement's addresses, or a bundle
+ * where it is not placed.
+ */
+function withAddresses(arg, i, addresses) {
+  const { tokens, problem } = addressTokens(arg);
+  if (problem !== null) {
+    throw new Error(`args[${i}] holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} where no address token begins, which the parser refuses (ADR-0078 §5)`);
+  }
+  if (tokens.length === 0) return arg;
+  let out = "";
+  let last = 0;
+  for (const token of tokens) {
+    const address = addresses?.ports?.get(token.port);
+    if (address === undefined) {
+      throw new Error(
+        addresses === undefined
+          ? `args[${i}] names the address of port "${token.port}", which its placement gives, and no placement's addresses were given (ADR-0078 §5)`
+          : `${addresses.where}: args[${i}] names the address of port "${token.port}", which ${addresses.ports === null ? "no placement gives here" : "is not one of its TCP ports"} (ADR-0078 §5)`,
+      );
+    }
+    out += arg.slice(last, token.at) + ADDRESS_FORMS[token.form](address);
+    last = token.end;
+  }
+  return out + arg.slice(last);
+}
+
 /**
  * What a bundle starts with, as every placement lowers it. `command` (its
  * `entryPoint`) replaces the image's entrypoint, and the image's own
@@ -1416,11 +1564,20 @@ export function secretIn(row, bundle, env) {
  * is. Compose writes the two as `entrypoint` and `command`, Kubernetes and
  * Knative as `command` and `args`, and a microVM plan as its artifact's
  * `entrypoint` and `args`. `inspect` reads a bundle's start here too.
+ *
+ * An address token in `args` becomes what `addresses` gives its port: the
+ * placement's, from `listenAddresses`, or the dev launcher's, from
+ * `hostAddresses` (ADR-0078 §5). Every other argument is passed as written.
+ *
+ * @param {object | undefined} external the bundle's external facet
+ * @param {ReturnType<typeof listenAddresses>} [addresses]
  */
-export const startOf = (external) => ({
-  command: text(external?.entryPoint) !== "" ? [external.entryPoint] : [],
-  args: [...(external?.args ?? [])],
-});
+export function startOf(external, addresses) {
+  return {
+    command: text(external?.entryPoint) !== "" ? [external.entryPoint] : [],
+    args: (external?.args ?? []).map((arg, i) => withAddresses(text(arg), i, addresses)),
+  };
+}
 
 /** Where an env row's value comes from: "value", "connection" or "secret". */
 export function envSource(row) {
@@ -1549,9 +1706,14 @@ export function assertEnvBindings(bundles, connections) {
       }
     }
     const nul = (what) => new Error(`${what} holds a NUL character, which no placement can give: a process takes each argument and variable as a C string, which a NUL ends`);
+    // An address token is read in args only (ADR-0078 §5), so its prefix
+    // anywhere else is a value no placement would give.
+    const unread = (what) => new Error(`${what} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)}, which is read only in args, where it names the address a placement gives one of the bundle's ports (ADR-0078 §5)`);
     if (text(external?.entryPoint).includes("\u0000")) throw nul(`bundle "${b.name}" entryPoint`);
+    if (text(external?.entryPoint).includes(ADDRESS_TOKEN_PREFIX)) throw unread(`bundle "${b.name}" entryPoint`);
     for (const [i, arg] of (external?.args ?? []).entries()) {
       if (text(arg).includes("\u0000")) throw nul(`bundle "${b.name}" args[${i}]`);
+      assertAddressTokens(b, `bundle "${b.name}" args[${i}]`, text(arg));
     }
     const names = new Set();
     for (const [i, row] of envRowsOf(b).entries()) {
@@ -1561,6 +1723,7 @@ export function assertEnvBindings(bundles, connections) {
       if (name.includes("=")) throw new Error(`${where}: a name cannot hold "=", since a process takes a variable as NAME=VALUE`);
       for (const field of ["name", "value", "path"]) {
         if (text(row?.[field]).includes("\u0000")) throw nul(`${where} ${field}`);
+        if (text(row?.[field]).includes(ADDRESS_TOKEN_PREFIX)) throw unread(`${where} ${field}`);
       }
       // A variable has one value. Two rows of one name would each be emitted,
       // and which one the bundle reads would be up to the placement.
@@ -1602,6 +1765,37 @@ export function assertEnvBindings(bundles, connections) {
           throw new Error(`${where} appends path ${JSON.stringify(row.path)} to connection "${row.connection}", whose target in env "${socket.env}" is the unix socket "${socket.bundle}.${socket.port}": a socket's address is its path, with nothing to append to`);
         }
       }
+    }
+  }
+}
+
+/**
+ * Refuse an argument that holds `${CLOISTER_` where no address token begins,
+ * or a token naming a port the bundle does not declare or one served on a
+ * unix socket, which has no host or number to give (ADR-0078 §5).
+ */
+function assertAddressTokens(b, where, arg) {
+  const { tokens, problem } = addressTokens(arg);
+  if (problem !== null) {
+    throw new Error(
+      `${where} holds ${JSON.stringify(ADDRESS_TOKEN_PREFIX)} at character ${problem} where no address token begins. In args ` +
+        `it begins \${CLOISTER_ADDR_<port>}, \${CLOISTER_HOST_<port>} or \${CLOISTER_PORT_<port>}, <port> being the name of one of ` +
+        `the bundle's TCP ports, and nothing else (ADR-0078 §5)`,
+    );
+  }
+  for (const token of tokens) {
+    const named = arg.slice(token.at, token.end);
+    const port = (b.ports ?? []).find((p) => p.name === token.port);
+    if (!port) {
+      const own = (b.ports ?? []).filter((p) => !isSocketPort(p)).map((p) => p.name);
+      throw new Error(
+        `${where} names ${named}, but bundle "${b.name}" declares no port "${token.port}"` +
+          (own.length ? ` (its TCP ports: ${own.join(", ")})` : " (it declares no TCP port)") +
+          `. Declare it in [[bundles.ports]] (ADR-0078 §5)`,
+      );
+    }
+    if (isSocketPort(port)) {
+      throw new Error(`${where} names ${named}, but port "${token.port}" is the unix socket ${JSON.stringify(port.socket)}, which has no host or number: name its path (ADR-0078 §5)`);
     }
   }
 }

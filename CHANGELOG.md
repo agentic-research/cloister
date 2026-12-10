@@ -8,6 +8,34 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — A port's listen address is given by its placement
+
+- A bundle's `args` name the address of one of its ports, and each placement
+  writes it as it gives that port: `${CLOISTER_ADDR_<port>}` (host and
+  number), `${CLOISTER_HOST_<port>}` or `${CLOISTER_PORT_<port>}`. The host
+  is every address, `0.0.0.0`, where peers reach the port over the
+  placement's network (compose on a network of its own, a pod, Knative,
+  Cloud Run), and loopback where nothing outside the process's namespace may
+  reach it (a microVM guest, compose in another bundle's namespace, a port
+  exposed `none`, a run on this host). The number is the port's own
+  (ADR-0078 §5). Before, each bundle wrote a literal, and one written for a
+  placement was wrong in the next.
+- `cluster.toml` is refused when an argument names what no placement can
+  give: a port the bundle does not declare, a port served on a unix socket,
+  or `${CLOISTER_` beginning no token. The prefix is refused in an
+  `entryPoint` and in an env row, where nothing gives it.
+- mache declares `--http ${CLOISTER_ADDR_mcp}`, which each placement it has
+  gives as `127.0.0.1:7532`, what its `args` wrote before; the three recipes
+  that wrote `localhost:7532` write the token too. mache listens only on
+  loopback, so a placement that gives it every address is one where it stops
+  at start, naming the address (ADR-0075 §16).
+- `cloister inspect` compares a workload's arguments with the address its
+  placement gives each port.
+- `task serve:local` reads the address of each peer that is a bundle reached
+  at a TCP port, mache and notme, from `cluster.toml`, as the dev launcher
+  does when it starts mache and gives a bundle its connections' addresses:
+  one function, `hostTarget`, finds what a connection reaches on this host.
+
 ### 2026-12 — What a knative bundle's directory applies is created where `cluster k8s` says
 
 - `cluster k8s` writes a knative bundle's directory to be applied in the

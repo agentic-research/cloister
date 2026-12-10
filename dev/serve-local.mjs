@@ -23,12 +23,18 @@
 //   placement gives each one as `--external-addr=<service>=<address>`, from
 //   cluster.toml (cli/lib/cluster/worker-connections.mjs, `hostFlags`), to
 //   the service named for the Worker and the binding (`cloister.MACHE_MCP`).
-//   This run gives the addresses below: where each peer listens when a
-//   contributor starts it on this host with the command named beside it. A
-//   peer that is not a bundle has no placement that knows its address, and
-//   this run gives it: the LLO daemon and canonical-hours, whose services are
+//   This run gives each the address its peer listens at on this host
+//   (`hostRunAddresses`). A peer that is a bundle reached at a TCP port,
+//   mache and notme-identity, listens where a run on this host gives that
+//   port: loopback, at the port's own number (`hostTarget`, ADR-0078 §5).
+//   This run reads it from cluster.toml, so a port moved there moves here
+//   too, and it is the address mache's args name, which the dev launcher
+//   starts it with. Every other peer is in HAND_ADDRESSES, at the address
+//   the command named beside it listens on: rosary and the companion, which
+//   listen on unix sockets where a placement runs them; the LLO daemon and
+//   canonical-hours, which run in no bundle, though their services are
 //   written from their inputs the same way (`cloister.LSP_MCP`,
-//   `cloister.CANONICAL_HOURS_MCP`), and the key helper, which config.capnp
+//   `cloister.CANONICAL_HOURS_MCP`); and the key helper, which config.capnp
 //   declares (`KEK_HELPER`).
 // - Where the Durable Objects are kept. The config keeps them at /data, the
 //   state every placement gives the gateway (ADR-0078 §4). This run keeps
@@ -62,21 +68,26 @@ import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { hostTarget } from "../cli/lib/cluster/connections.mjs";
 import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { hostBindings } from "../cli/lib/cluster/worker-connections.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
-/** Where each peer of the gateway listens when it runs on this host, by the external service that reaches it. */
-export const HOST_ADDRESSES = Object.freeze({
-  // `mache serve --http 127.0.0.1:7532`, as cluster.toml's mache bundle runs.
-  "cloister.MACHE_MCP": "127.0.0.1:7532",
-  // `rsry serve --transport http --port 8383`, rosary's MCP server.
+/**
+ * Where each peer of the gateway that cluster.toml gives no TCP address on
+ * this host listens when a contributor starts it here, by the external
+ * service that reaches it.
+ */
+export const HAND_ADDRESSES = Object.freeze({
+  // `rsry serve --transport http --port 8383`, rosary's MCP server. A
+  // placement runs it on its unix socket, which a run on this host does not
+  // make.
   "cloister.ROSARY_BUNDLE": "127.0.0.1:8383",
-  // `wrangler dev --port 8788` in notme's worker (GETTING-STARTED.md §6b).
-  "cloister.NOTME": "127.0.0.1:8788",
-  // `task companion:stub` (dev/stub-companion.mjs).
+  // `task companion:stub` (dev/stub-companion.mjs). A placement runs the
+  // companion on its unix socket too.
   "cloister.COMPANION": "127.0.0.1:8385",
   // `leyline daemon --mcp-port 8384`, the LLO daemon (GETTING-STARTED.md §6a).
   "cloister.LSP_MCP": "127.0.0.1:8384",
@@ -86,6 +97,32 @@ export const HOST_ADDRESSES = Object.freeze({
   // `task helper:start`, the leyline-sign-helper (ADR-0019).
   KEK_HELPER: "127.0.0.1:8786",
 });
+
+/**
+ * Where the gateway, run on this host, reaches each peer, by the external
+ * service that reaches it. A peer that is a bundle reached at a TCP port is
+ * where a run on this host gives that port, read from cluster.toml
+ * (`hostTarget`, ADR-0078 §5); every other is HAND_ADDRESSES's. Throws for a
+ * service both name: cluster.toml gives that one, and a hand entry would
+ * repeat it.
+ *
+ * @param {object} cluster a parsed cluster
+ * @returns {Record<string, string>}
+ */
+export function hostRunAddresses(cluster) {
+  const host = gatewayHost(cluster);
+  const declared = {};
+  for (const row of host === null ? [] : hostBindings(cluster, host)) {
+    const { address } = hostTarget(cluster, row.bundle, row.connection);
+    if (!address) continue;
+    const at = `${address.host}:${address.number}`;
+    if (Object.hasOwn(HAND_ADDRESSES, row.service)) {
+      throw new Error(`HAND_ADDRESSES gives ${row.service}, which cluster.toml gives this host as ${at}: remove it there`);
+    }
+    declared[row.service] = at;
+  }
+  return { ...declared, ...HAND_ADDRESSES };
+}
 
 /** The directory `task build:local` writes cloister/code.capnp under, as `-I/usr/share` holds it in the image. */
 export const BUILD_IMPORT_PATH = "dist";
@@ -142,11 +179,11 @@ export function serveEnvironment(cluster, env = process.env) {
  * @param {string} [run.config] the rendered config to serve
  * @param {string} [run.importPath] the directory that holds cloister/code.capnp
  * @param {string | null} [run.store] the directory the Durable Objects are kept in, or null to leave the config's
- * @param {Readonly<Record<string, string>>} [run.addresses] service name → address
+ * @param {Readonly<Record<string, string>>} [run.addresses] service name → address (`hostRunAddresses`)
  * @param {string[]} [run.extra] arguments given after `--`, last
  * @returns {string[]}
  */
-export function serveArgs({ config = GATEWAY_CONFIG_FILE, importPath = BUILD_IMPORT_PATH, store = HOST_STORE, addresses = HOST_ADDRESSES, extra = [] } = {}) {
+export function serveArgs({ config = GATEWAY_CONFIG_FILE, importPath = BUILD_IMPORT_PATH, store = HOST_STORE, addresses = {}, extra = [] } = {}) {
   return [
     "serve",
     "--experimental",
@@ -187,8 +224,15 @@ async function main(argv) {
     process.exit(1);
   }
   const cluster = await parseTomlToCluster(readFileSync("cluster.toml", "utf8"));
+  let addresses;
+  try {
+    addresses = hostRunAddresses(cluster);
+  } catch (e) {
+    console.error(`serve:local: ${e.message}`);
+    process.exit(1);
+  }
   const workerd = workerdBinary();
-  const child = spawn(workerd, serveArgs({ store, extra: argv }), { stdio: "inherit", env: serveEnvironment(cluster) });
+  const child = spawn(workerd, serveArgs({ store, addresses, extra: argv }), { stdio: "inherit", env: serveEnvironment(cluster) });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (e) => {
     console.error(`serve:local: could not start ${workerd}: ${e.message}`);

@@ -36,8 +36,10 @@ import {
   checkableBundle,
   URL_SCHEMES,
   connectionKey,
+  listenAddresses,
   lowerBridgedConnections,
   lowerChannels,
+  startOf,
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
 import { STATE_PATH, stateName } from "../lib/cluster/state.mjs";
@@ -242,7 +244,9 @@ export function buildLaunchPlan(cluster, lock, options) {
       image: pin.image,
       digest,
       entrypoint: external.entryPoint,
-      args: [...(Array.isArray(external.args) ? external.args : []), ...flags],
+      // An address token in args is the guest's loopback, where the runner
+      // presents each port it grants (ADR-0078 §5).
+      args: [...startOf(external, listenAddresses(bundle, env)).args, ...flags],
     },
     confinement,
     // Added only when a bridged edge exists, so every other plan is

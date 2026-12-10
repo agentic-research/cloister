@@ -72,7 +72,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { COMPOSE_ENV, URL_SCHEMES, checkableBundle, isServiceTarget, isSocketPort, normalizeConnections, portsFor, targetLabel } from "../cli/lib/cluster/connections.mjs";
+import { URL_SCHEMES, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 
@@ -105,28 +105,26 @@ const mod = await import(pathToFileURL(INPUT_PATH).href);
 const cluster = mod.cluster;
 const { validateCluster } = await import(pathToFileURL(resolve(REPO, "src/manifest/cluster-types.ts")).href);
 validateCluster(cluster);
-const connections = normalizeConnections(cluster.connections ?? []);
 
 /**
  * The address an env row bound to a connection holds when the bundles run on
  * this host (ADR-0075 §9): its connection's target in the compose env, the
- * env `task cluster:up` starts. A port served on a unix socket is the socket,
- * relocated as every socket here is. A port on a number is on loopback, where
- * every bundle here listens. A protocol with no URL form is refused, as
- * emit-compose refuses it, and so is a Service cloister does not place: only
- * a pod of its cluster resolves its name (ADR-0069 §1, amendment of 2026-12-08).
+ * env `task cluster:up` starts (`hostTarget`). A port served on a unix socket
+ * is the socket, relocated as every socket here is. A port on a number is
+ * where this launcher starts the bundle that listens on it (`hostAddresses`,
+ * ADR-0078 §5). A protocol with no URL form is refused, as emit-compose
+ * refuses it, and so is a Service cloister does not place: only a pod of its
+ * cluster resolves its name (ADR-0069 §1, amendment of 2026-12-08).
  */
 function devAddress(bundle, row) {
   const where = `cluster-dev: bundle "${bundle.name}" env "${row.name}"`;
-  const c = connections.find((x) => x.from === bundle.name && x.name === row.connection);
-  const target = c?.targets.find((t) => t.env === COMPOSE_ENV);
-  if (!target) throw new Error(`${where} is bound to connection "${row.connection}", which has no target for env "${COMPOSE_ENV}", the one this launcher runs`);
-  if (isServiceTarget(target)) throw new Error(`${where} is bound to connection "${row.connection}", which reaches ${targetLabel(target)} in env "${COMPOSE_ENV}". Only a pod of that cluster resolves its name, and this launcher runs bundles on this host`);
-  const port = portsFor(checkableBundle(cluster.bundles.find((x) => x.name === target.bundle)), COMPOSE_ENV).find((x) => x.name === target.port);
+  const { connection: c, port, address, problem } = hostTarget(cluster, bundle.name, row.connection);
+  if (problem) throw new Error(`${where} is bound to connection "${row.connection}", ${problem}`);
   if (isSocketPort(port)) return relocateSocket(port.socket);
+  const listens = `${address.host}:${address.number}`;
   const scheme = URL_SCHEMES[c.appProtocol] ?? "";
-  if (!scheme) throw new Error(`${where}: connection "${row.connection}" speaks "${c.appProtocol}", which has no URL form. Give the row a literal value to run it here (it listens on 127.0.0.1:${port.port})`);
-  return `${scheme}://127.0.0.1:${port.port}${row.path ?? ""}`;
+  if (!scheme) throw new Error(`${where}: connection "${row.connection}" speaks "${c.appProtocol}", which has no URL form. Give the row a literal value to run it here (it listens on ${listens})`);
+  return `${scheme}://${listens}${row.path ?? ""}`;
 }
 
 // ── Resolve per-bundle launch plans ───────────────────────────────────────
@@ -195,10 +193,19 @@ for (const b of cluster.bundles) {
   // Translate bundle-declared args by substituting the relocated UDS path,
   // and the workspace's path (/work, ADR-0078) with the workspace on this
   // host: a native process is given the directory itself, as compose mounts
-  // it. CLOISTER_WORKSPACE chooses it, as it does for compose.
+  // it. CLOISTER_WORKSPACE chooses it, as it does for compose. An address
+  // token is this host's loopback, where the other processes dial the port
+  // (`hostAddresses`, ADR-0078 §5).
   const workspaceDir = resolve(ENV.CLOISTER_WORKSPACE ?? REPO);
   const declaresWorkspace = typeof ext.workspace === "string" && ext.workspace !== "";
-  const args = ext.args.map((a) => {
+  let started;
+  try {
+    started = startOf(ext, hostAddresses(b)).args;
+  } catch (error) {
+    console.error(`cluster-dev: ${error.message}`);
+    process.exit(1);
+  }
+  const args = started.map((a) => {
     if (a === ext.ipcSocket) return localSocket;
     if (!declaresWorkspace) return a;
     if (a === WORKSPACE_PATH) return workspaceDir;

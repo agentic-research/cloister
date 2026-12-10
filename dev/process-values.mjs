@@ -14,32 +14,36 @@
 // each NAME=value followed by a NUL). It compares them with the bundle's entry
 // point and args, and with each env row whose value cluster.toml states. A row
 // bound to a connection or a secret is given its value by the placement, and
-// is not compared.
+// is not compared. An address token in args is compared as the bundle's
+// placement in <env> gives it (ADR-0078 §5).
 //
-//   node dev/process-values.mjs <cluster.toml> <bundle> <cmdline file> <environ file>
+//   node dev/process-values.mjs <cluster.toml> <bundle> <env> <cmdline file> <environ file>
 //
 // It prints each value that differs, a line each, and exits 1 when one does.
 
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-import { envSource, startOf } from "../cli/lib/cluster/connections.mjs";
+import { envSource, listenAddresses, startOf } from "../cli/lib/cluster/connections.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
 /**
- * What cluster.toml declares a bundle's process is started with: its command
- * line, entry point first, and each env row whose value it states, in order.
+ * What cluster.toml declares a bundle's process is started with in `env`: its
+ * command line, entry point first, as the placement there lowers it (an
+ * address token in args is the address it gives the port), and each env row
+ * whose value it states, in order.
  *
  * @param {object} cluster as `parseTomlToCluster` returns it
  * @param {string} name the bundle
+ * @param {string} env the environment the process was placed in
  * @returns {{argv: string[], env: Array<[string, string]>}}
  */
-export function declaredProcess(cluster, name) {
+export function declaredProcess(cluster, name, env) {
   const bundle = (cluster.bundles ?? []).find((b) => b.name === name);
   if (!bundle) throw new Error(`cluster.toml declares no bundle "${name}"`);
   const external = bundle.kind?.external;
   if (!external) throw new Error(`bundle "${name}" is not an external bundle: nothing declares what its process is started with`);
-  const { command, args } = startOf(external);
+  const { command, args } = startOf(external, listenAddresses(bundle, env));
   // With no entry point, the image's own comes first, and cluster.toml does not state it.
   if (command.length === 0) {
     throw new Error(`bundle "${name}" declares no entryPoint: its command line starts with the image's own, which cluster.toml does not state`);
@@ -124,12 +128,12 @@ export function processFindings(declared, cmdline, environ) {
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  if (process.argv.length !== 6) {
-    console.error("usage: node dev/process-values.mjs <cluster.toml> <bundle> <cmdline file> <environ file>");
+  if (process.argv.length !== 7) {
+    console.error("usage: node dev/process-values.mjs <cluster.toml> <bundle> <env> <cmdline file> <environ file>");
     process.exit(2);
   }
-  const [toml, bundle, cmdline, environ] = process.argv.slice(2);
-  const declared = declaredProcess(await parseTomlToCluster(readFileSync(toml, "utf8")), bundle);
+  const [toml, bundle, env, cmdline, environ] = process.argv.slice(2);
+  const declared = declaredProcess(await parseTomlToCluster(readFileSync(toml, "utf8")), bundle, env);
   const findings = processFindings(declared, readFileSync(cmdline), readFileSync(environ));
   if (findings.length > 0) {
     console.error(`"${bundle}"'s process does not hold what cluster.toml declares:`);

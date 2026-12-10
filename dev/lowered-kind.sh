@@ -432,7 +432,7 @@ if [ "$SCENARIO" != "knative" ]; then
     k rollout status deployment/values -n values --timeout=180s
     k exec -n values deployment/values -- cat /proc/1/cmdline > "$WORK/values.cmdline"
     k exec -n values deployment/values -- cat /proc/1/environ > "$WORK/values.environ"
-    node "$ROOT/dev/process-values.mjs" "$WORK/cluster.toml" values "$WORK/values.cmdline" "$WORK/values.environ" \
+    node "$ROOT/dev/process-values.mjs" "$WORK/cluster.toml" values "$ENV_NAME" "$WORK/values.cmdline" "$WORK/values.environ" \
       || fail "values' process does not hold what cluster.toml declares: the lines above name each value"
   fi
 

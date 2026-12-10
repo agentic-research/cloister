@@ -28,7 +28,9 @@ const ADMITS = tableAdmits({
 // connections, and cluster.toml refuses a hand-declared grant on one
 // (cloister-ca2582). This fixture once declared the port and a /workspace
 // path under confinement, and its first test asserted they reached the plan
-// unchanged: a plan the host runtime then refused at launch.
+// unchanged: a plan the host runtime then refused at launch. Its args name the
+// port's address, which the plan writes as the guest's loopback, where the
+// runner presents the port (ADR-0078 §5).
 const CLUSTER_TOML = `
 [metadata]
 name = "plan-fixture"
@@ -42,7 +44,7 @@ tier = "cluster"
 [bundles.external]
 entryPoint = "/usr/bin/mache"
 executionMode = "microvm"
-args = ["serve", "--http", "127.0.0.1:7532", "/workspace"]
+args = ["serve", "--http", "\${CLOISTER_ADDR_mcp}", "/workspace"]
 
 [[bundles.ports]]
 name = "mcp"
@@ -171,11 +173,12 @@ test("the declared Mache tenant declares its workspace, and reads it where every
   const mache = declared.bundles.find((bundle) => bundle.name === "mache");
   assert.equal(mache.external.entryPoint, "/usr/local/bin/mache");
   // ADR-0078: the workspace is a declared need, given at /work in every
-  // placement, so the argument naming it does not change with the placement.
+  // placement, and the listener's address is its port's, which each placement
+  // gives (§5), so no argument changes with the placement.
   assert.equal(mache.external.workspace, "write");
   assert.deepEqual(
     mache.external.args,
-    ["serve", "--http", "127.0.0.1:7532", "--path", "/work"],
+    ["serve", "--http", "${CLOISTER_ADDR_mcp}", "--path", "/work"],
   );
 });
 
