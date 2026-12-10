@@ -14,6 +14,11 @@ and readiness are all derived from [`cluster.toml`](cluster.toml):
 `127.0.0.1` (loopback only), relayed to the bundle's socket. So the stock
 `mysql` and `grpcurl` clients reach the VMs over TCP (ADR-0069 §2).
 
+Neither bundle writes where it listens. Its args name the address by its port,
+`-listen ${CLOISTER_ADDR_grpc}` and `--host ${CLOISTER_HOST_mysql} --port
+${CLOISTER_PORT_mysql}`, and the microVM placement writes in the guest's
+loopback, where the runner presents each port it grants (ADR-0078 §5).
+
 ## Requirements
 
 - An Apple-silicon Mac (the images are linux/arm64), with libkrun and libkrunfw

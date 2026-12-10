@@ -1127,7 +1127,8 @@ loopback. Either of two would do:
   mache keeps its loopback port, and its listen address differs by
   placement: each placement has to give it, which nothing does yet. This is
   mache's change, and the one this ADR prefers: it adds no process, and it
-  keeps the posture mache chose.
+  keeps the posture mache chose. *Since ADR-0078 §5 each placement gives a
+  TCP port's address; none gives a socket's path yet.*
 - cloister presents mache's loopback port on a socket, as LLO's runner does
   for a guest (confinement/v1 §6, `bind` with `guestPort`): a relay in
   mache's namespace serves a socket in a directory of its own and dials

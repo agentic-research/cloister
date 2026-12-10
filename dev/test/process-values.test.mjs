@@ -32,12 +32,18 @@ tier = "cluster"
 [bundles.external]
 image = "example.com/server:1"
 entryPoint = "/server"
+args = ["--listen=\${CLOISTER_ADDR_http}", "--admin", "\${CLOISTER_ADDR_admin}"]
 
 [[bundles.ports]]
 name = "http"
 port = 8080
 appProtocol = "art.http"
 expose = "cluster"
+
+[[bundles.ports]]
+name = "admin"
+port = 9090
+appProtocol = "art.http"
 
 [[bundles.placements]]
 env = "local"
@@ -106,9 +112,14 @@ const GIVEN = ["PATH=/usr/bin", "HOSTNAME=app-1", "KUBERNETES_SERVICE_HOST=10.96
 test("a bundle's process is its entry point, its args, and each env row whose value cluster.toml states", async () => {
   const cluster = await parseTomlToCluster(CLUSTER);
   // A row bound to a connection or a secret is given its value by the placement.
-  assert.deepEqual(declaredProcess(cluster, "app"), DECLARED);
-  assert.throws(() => declaredProcess(cluster, "image-start"), /^Error: bundle "image-start" declares no entryPoint: its command line starts with the image's own, which cluster\.toml does not state$/);
-  assert.throws(() => declaredProcess(cluster, "nope"), /^Error: cluster\.toml declares no bundle "nope"$/);
+  assert.deepEqual(declaredProcess(cluster, "app", "local"), DECLARED);
+  assert.throws(() => declaredProcess(cluster, "image-start", "local"), /^Error: bundle "image-start" declares no entryPoint: its command line starts with the image's own, which cluster\.toml does not state$/);
+  assert.throws(() => declaredProcess(cluster, "nope", "local"), /^Error: cluster\.toml declares no bundle "nope"$/);
+  // An address token is the address its placement gives the port there
+  // (ADR-0078 §5): a pod listens on every address for a port peers reach,
+  // and on its loopback for one nobody may.
+  assert.deepEqual(declaredProcess(cluster, "server", "local").argv, ["/server", "--listen=0.0.0.0:8080", "--admin", "127.0.0.1:9090"]);
+  assert.throws(() => declaredProcess(cluster, "server", "prod"), /^Error: bundle "server" in env "prod", where it is not placed: args\[0\] names the address of port "http", which no placement gives here \(ADR-0078 §5\)$/);
 });
 
 test("a process that holds every value as declared has nothing to report", () => {
@@ -154,7 +165,7 @@ test("run as a command, it exits 1 and names each difference, and exits 0 when t
     writeFileSync(join(dir, "cluster.toml"), CLUSTER);
     writeFileSync(join(dir, "cmdline"), proc(DECLARED.argv));
     writeFileSync(join(dir, "environ"), proc([...GIVEN, "FIRST=first", "EMPTY="]));
-    const run = () => spawnSync(process.execPath, [SCRIPT, join(dir, "cluster.toml"), "app", join(dir, "cmdline"), join(dir, "environ")], { encoding: "utf8" });
+    const run = () => spawnSync(process.execPath, [SCRIPT, join(dir, "cluster.toml"), "app", "local", join(dir, "cmdline"), join(dir, "environ")], { encoding: "utf8" });
     const held = run();
     assert.equal(held.status, 0, held.stderr);
     assert.equal(held.stdout, 'ok: "app"\'s process holds its 5 arguments and 2 declared variables as cluster.toml declares them\n');
@@ -166,7 +177,7 @@ test("run as a command, it exits 1 and names each difference, and exits 0 when t
 
     const usage = spawnSync(process.execPath, [SCRIPT, join(dir, "cluster.toml")], { encoding: "utf8" });
     assert.equal(usage.status, 2);
-    assert.match(usage.stderr, /^usage: node dev\/process-values\.mjs <cluster\.toml> <bundle> <cmdline file> <environ file>\n$/);
+    assert.match(usage.stderr, /^usage: node dev\/process-values\.mjs <cluster\.toml> <bundle> <env> <cmdline file> <environ file>\n$/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

@@ -45,7 +45,7 @@
 
 import { yamlStreamText } from "../yaml-text.mjs";
 import { kubeletLiteral } from "./kubelet-values.mjs";
-import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, placementFor, portsFor, secretIn, serviceHost, serviceNameProblem, startOf } from "./connections.mjs";
+import { URL_SCHEMES as SCHEMES, bridgedConnections, envSource, isExposed, isServiceTarget, joinable, listenAddresses, placementFor, portsFor, secretIn, serviceHost, serviceNameProblem, startOf } from "./connections.mjs";
 import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "./emit-k8s.mjs";
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
@@ -287,12 +287,14 @@ function resourcesOf(bundle) {
 /**
  * A container's `command` and `args`, from the bundle's start (`startOf`),
  * each only when it has one, and each item as kubelet passes it on
- * (`kubeletLiteral`). `flags` follow the bundle's args: the addresses of a
- * Worker host's bindings (`hostFlags`), which refuses a host that has flags and
- * no args.
+ * (`kubeletLiteral`). An address token in args is where the pod listens
+ * (`listenAddresses`, ADR-0078 §5): every address for a port a peer reaches
+ * over the cluster's network, the loopback for one nothing may reach. `flags`
+ * follow the bundle's args: the addresses of a Worker host's bindings
+ * (`hostFlags`), which refuses a host that has flags and no args.
  */
-function started(external, flags = []) {
-  const start = startOf(external);
+function started(external, addresses, flags = []) {
+  const start = startOf(external, addresses);
   const command = start.command.map(kubeletLiteral);
   const args = [...start.args, ...flags].map(kubeletLiteral);
   return { ...(command.length ? { command } : {}), ...(args.length ? { args } : {}) };
@@ -353,7 +355,7 @@ export function kubernetesWorkload(bundle, { bundles, connections, env, lock = {
   const container = {
     name,
     image,
-    ...started(external, flags),
+    ...started(external, listenAddresses(bundle, env), flags),
     ...(ports.length ? { ports: ports.map((p) => ({ name: p.name, containerPort: p.listen })) } : {}),
     ...(rows.length ? { env: rows } : {}),
     ...(resources.limits ? { resources } : {}),
@@ -435,7 +437,7 @@ export function knativeWorkload(bundle, { bundles, connections, env, lock = {}, 
   const container = {
     name,
     image,
-    ...started(external, flags),
+    ...started(external, listenAddresses(bundle, env), flags),
     // Knative reads the wire from the port's name, and routes to this number.
     ports: [{ name: wires[0], containerPort: port.listen }],
     ...(rows.length ? { env: rows } : {}),

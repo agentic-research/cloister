@@ -568,7 +568,14 @@ struct ExternalBundle $Traits.doc("A bundle that runs its own image, as a proces
   # the image's own arguments, and the image's entrypoint runs them. Every
   # placement lowers the two the same way (`startOf`,
   # cli/lib/cluster/connections.mjs).
-  args @3 :List(Text) $Traits.doc("Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments.");
+  #
+  # Where a port listens is its placement's to say, not the bundle's: the
+  # loopback in a microVM guest or another's namespace, every address on a
+  # network peers dial (ADR-0078 §5). An argument names it with a token,
+  # ${CLOISTER_ADDR_<port>} (host:number), ${CLOISTER_HOST_<port>} or
+  # ${CLOISTER_PORT_<port>}, <port> one of the bundle's TCP ports, and each
+  # placement writes the address in. "${CLOISTER_" is read nowhere else.
+  args @3 :List(Text) $Traits.doc("Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen.");
 
   # Environment variables to set inside the container. KV pairs.
   env @4 :List(EnvVar) $Traits.doc("Environment variables to set for the bundle. Stored in clear, so not for secrets.");

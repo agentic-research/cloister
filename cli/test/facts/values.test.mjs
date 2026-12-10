@@ -382,6 +382,26 @@ test("a start is compared as both would start from the same image: the same or d
   }
 });
 
+test("an argument that names a port's address is compared as the workload's placement gives the port", async () => {
+  // The plan's server runs ["/agnhost"] with ["netexec", "--http-port=8080"],
+  // and Cloud Run gives its port http1 every address, at the port's own
+  // number (ADR-0078 §5).
+  const serverArgs = (args) => clusterOf(plan(), (file) => { bundleIn(file, "server").external.args = args; });
+  const cases = [
+    [["netexec", "--http-port=${CLOISTER_PORT_http1}"], ["netexec", "--http-port=8080"], "evidenced"],
+    [["netexec", "--http-addr=${CLOISTER_ADDR_http1}"], ["netexec", "--http-addr=0.0.0.0:8080"], "evidenced"],
+    // Loopback is where nothing outside the container reaches the port.
+    [["netexec", "--http-addr=${CLOISTER_ADDR_http1}"], ["netexec", "--http-addr=127.0.0.1:8080"], "contradicted"],
+    // A workload started with the token itself was given no address.
+    [["netexec", "--http-addr=${CLOISTER_ADDR_http1}"], ["netexec", "--http-addr=${CLOISTER_ADDR_http1}"], "contradicted"],
+  ];
+  for (const [declared, theirs, kind] of cases) {
+    const doc = plan();
+    container(doc, SERVER).planned.args = theirs;
+    assert.equal(one(check(doc, await serverArgs(declared)), "server", "command")[0], kind, JSON.stringify([declared, theirs]));
+  }
+});
+
 test("a command of two words and no arguments is drafted as a command and its argument, and the draft says it is not known to be the same", async () => {
   const doc = plan();
   Object.assign(container(doc, CALLER).planned, { command: ["/agnhost", "pause"], args: null });

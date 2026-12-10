@@ -286,7 +286,7 @@ export const cluster: Cluster = {
           "args": [
             "serve",
             "--http",
-            "127.0.0.1:7532",
+            "${CLOISTER_ADDR_mcp}",
             "--path",
             "/work"
           ],

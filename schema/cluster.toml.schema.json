@@ -578,7 +578,7 @@
           "items": {
             "type": "string"
           },
-          "description": "Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments."
+          "description": "Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen."
         },
         "env": {
           "type": "array",

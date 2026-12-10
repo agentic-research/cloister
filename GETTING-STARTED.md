@@ -129,8 +129,9 @@ after an edit to `config.capnp`, run both.
 **Where Path B reaches each peer:** the rendered config writes no
 address. `task serve:local` gives each external service the address its peer
 listens at on this host ([`dev/serve-local.mjs`](dev/serve-local.mjs)): mache
-`127.0.0.1:7532`, rosary `8383`, notme `8788`, the companion `8385`, the LLO
-daemon `8384` and the key helper `8786`. A peer that is not running fails only
+`127.0.0.1:7532` and notme `8788`, read from the ports `cluster.toml` declares
+for them, and rosary `8383`, the companion `8385`, the LLO daemon `8384` and
+the key helper `8786`. A peer that is not running fails only
 the calls that reach it. To move one for a run, append its flag. A
 connection's service is named for the Worker and its binding:
 `task serve:local -- --external-addr=cloister.MACHE_MCP=127.0.0.1:9000`

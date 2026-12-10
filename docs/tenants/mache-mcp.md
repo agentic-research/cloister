@@ -134,7 +134,10 @@ binding `127.0.0.1:7532` ([ADR-0075](../adr/0075-one-graph.md) §8, §14,
 ## Upstream project
 
 - Repo: [github.com/agentic-research/mache](https://github.com/agentic-research/mache)
-- Process: `mache serve --http localhost:7532`
+- Process: `mache serve --http ${CLOISTER_ADDR_mcp} --path /work`, the
+  address being the one its placement gives port `mcp`: `127.0.0.1:7532`
+  under compose, in the gateway's namespace, and in a microVM
+  ([ADR-0078](../adr/0078-needs-are-declared-once-every-placement-provides-them.md) §5)
 - Transport: MCP Streamable HTTP (mark3labs/mcp-go server)
 - `server.json`'s `_meta.art.cloister/v1.groups[]`: navigation,
   callgraph, lsp, lifecycle, linter, mutate

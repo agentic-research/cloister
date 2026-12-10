@@ -42,6 +42,7 @@ import {
   serviceHost,
   serviceLabel,
   serviceOf,
+  listenAddresses,
   startOf,
   toLabel,
 } from "../cluster/connections.mjs";
@@ -1488,10 +1489,13 @@ function compareRuns(join, cluster, env, lock, locked) {
     compareImage(decidedImage(lock, b.name, cluster), w.bundle, run, (kind, basis) => say("image", "", kind, basis), locked);
     // A host is started with its args and then the address of each binding
     // that leaves its workerd (ADR-0075 §14).
+    // The bundle's start as this placement lowers it, an address token in
+    // its args being where the platform's network reaches the port (ADR-0078 §5).
+    const declaredStart = startOf(external, listenAddresses(b, env));
     const bindings = hostBindings(cluster, b);
-    if (bindings.length === 0) compareCommand(external, run, (kind, basis) => say("command", "", kind, basis));
+    if (bindings.length === 0) compareCommand(declaredStart, run, (kind, basis) => say("command", "", kind, basis));
     else {
-      const start = compareHostStart(external, run, (kind, basis) => say("command", "", kind, basis));
+      const start = compareHostStart(declaredStart, run, (kind, basis) => say("command", "", kind, basis));
       compareBindings(bindings, start, join, cluster, env, (fieldName, kind, basis) => say("binding", fieldName, kind, basis));
     }
     compareEnv(b, run.shown, join, cluster, env, (fieldName, kind, basis) => say("env", fieldName, kind, basis));
@@ -1632,7 +1636,7 @@ function compareImage({ source, linked }, bundle, run, say, locked = false) {
  * arguments is not known to be a command of one and an argument: the first
  * may be followed by the image's arguments, and the second is not.
  */
-function compareCommand(external, run, say) {
+function compareCommand(declared, run, say) {
   if (!run.reads.command || !run.reads.args) return say("unknown", { reason: "the mapping does not read its command and arguments" });
   const unread = [["command", run.commandWithheld], ["arguments", run.argsWithheld]].filter(([, why]) => why);
   if (unread.length) return say("unknown", { reason: `${unreadPhrase(unread)}, so what it is started with is not known` });
@@ -1641,7 +1645,6 @@ function compareCommand(external, run, say) {
   if (expanded) return say("unknown", { reason: `${expanded}, so what it is started with is not known` });
   const SHAPES = ["whole", "command", "args", "image"];
   const start = (who, command, args) => ({ who, command, args, argv: [...command, ...args], shape: SHAPES[(command.length ? 0 : 2) + (args.length ? 0 : 1)] });
-  const declared = startOf(external);
   const bundle = start("bundle", declared.command, declared.args);
   const workload = start("workload", run.command, run.args);
   if (sameList(bundle.command, workload.command) && sameList(bundle.args, workload.args)) {
@@ -1811,18 +1814,18 @@ function compareEnv(b, shown, join, cluster, env, say) {
  * ones given after the bundle's args, or `{ unread }`, why which arguments
  * they are is not known.
  */
-function compareHostStart(external, run, say) {
+function compareHostStart(start, run, say) {
   // The addresses are arguments, so a command not read leaves them read.
   const unread = !run.reads.args ? "the mapping does not read its arguments"
     : run.argsWithheld ? `its arguments are ${run.argsWithheld}, so the addresses they give are not known`
       : run.argsUnknown ? `${run.argsUnknown}, so the addresses they give are not known` : null;
   if (unread !== null) {
-    compareCommand(external, run, say);
+    compareCommand(start, run, say);
     return { unread };
   }
-  const declared = startOf(external).args;
+  const declared = start.args;
   if (declared.length > run.args.length || declared.some((arg, i) => run.args[i] !== arg)) {
-    compareCommand(external, run, say);
+    compareCommand(start, run, say);
     return { unread: "its arguments do not begin with the bundle's args, so which of them give workerd the addresses is not read" };
   }
   const after = run.flags.filter((f) => f.at >= declared.length);
@@ -1833,7 +1836,7 @@ function compareHostStart(external, run, say) {
         "address workerd gives an external service, and a placement appends only those (ADR-0075 §14)",
     });
   } else {
-    compareCommand(external, { ...run, args: declared }, say);
+    compareCommand(start, { ...run, args: declared }, say);
   }
   return { flags: run.flags, after };
 }

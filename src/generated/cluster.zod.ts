@@ -302,7 +302,7 @@ export const ExternalBundleSchema: z.ZodType<ExternalBundle> = z.lazy(() =>
     ipcSocket: z.string().default(""),
     /** A TCP port the bundle also serves HTTP on. 0 means none. */
     httpPort: z.number().int().nonnegative().default(0),
-    /** Command-line arguments, passed exactly as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. */
+    /** Command-line arguments, passed as written: after entryPoint, or, with none, to the image's entrypoint in place of its own arguments. ${CLOISTER_ADDR_<port>}, ${CLOISTER_HOST_<port>} and ${CLOISTER_PORT_<port>} become where the placement has that port listen. */
     args: z.array(z.string()).readonly().default([]),
     /** Environment variables to set for the bundle. Stored in clear, so not for secrets. */
     env: z.array(EnvVarSchema).readonly().default([]),

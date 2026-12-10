@@ -32,7 +32,7 @@ import { parse as parseToml } from "smol-toml";
 import { linkedImages, ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
 import { composeView } from "./compose-placement.mjs";
-import { DEFAULT_SECRET_KEY, STRENGTHS, envSource, secretIn, secretKeyOf, startOf, tenantInstances } from "./connections.mjs";
+import { DEFAULT_SECRET_KEY, STRENGTHS, envSource, listenAddresses, secretIn, secretKeyOf, startOf, tenantInstances } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows, runsGateway } from "./hosts.mjs";
 import { hostFlags } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
@@ -438,8 +438,10 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   // its entryPoint is compose's `entrypoint`, which also drops the image's
   // own command, and its args are compose's `command`. Each argument reaches
   // the process as declared: compose-file.mjs escapes what compose would
-  // interpolate.
-  const start = startOf(ext);
+  // interpolate. An address token in args becomes where compose gives the
+  // port: 0.0.0.0 on the container's own networks, 127.0.0.1 inside another's
+  // namespace or for a port nothing may reach (ADR-0078 §5).
+  const start = startOf(ext, listenAddresses(b, netPlan.env));
   if (start.command.length > 0) svc.set("entrypoint", start.command.map(quoted));
   if (start.args.length > 0) svc.set("command", [...start.args, ...flags].map(quoted));
 
