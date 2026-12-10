@@ -65,6 +65,19 @@ describe("parseGatewayDeclaration", () => {
       .toThrow(/backend "old" is an httpForward backend, the kind ADR-0015 renamed mcpProxy; declare it as mcpProxy/);
   });
 
+  it("refuses a value for upstreamHost, which the schema keeps only for its ordinal (ADR-0075 §18), and leaves it out", () => {
+    const proxy = (spec: Record<string, string>) => ({
+      ...IDENTITY,
+      routes: [{ path: "/identity", kind: { serviceBindingProxy: { binding: "NOTME", stripPrefix: "/identity", ...spec } } }],
+    });
+    expect(() => parseGatewayDeclaration(proxy({ upstreamHost: "notme-bot" })))
+      .toThrow(/route "\/identity" sets upstreamHost, which is retired: nothing read it\. A request through the binding names the authority the gateway's host dials\. Remove upstreamHost \(ADR-0075 §18\)/);
+    for (const spec of [{}, { upstreamHost: "" }]) {
+      expect(parseGatewayDeclaration(proxy(spec)).routes[0].kind)
+        .toEqual({ serviceBindingProxy: { binding: "NOTME", stripPrefix: "/identity" } });
+    }
+  });
+
   it("gives a field the file leaves out the schema's default", () => {
     const gateway = parseGatewayDeclaration({ ...IDENTITY, routes: [{ path: "/health", kind: { health: null } }] });
     expect(gateway.actor.fingerprint).toBe("");

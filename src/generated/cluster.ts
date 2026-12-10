@@ -562,7 +562,7 @@ export const cluster: Cluster = {
       "kind": {
         "serviceBindingProxy": {
           "binding": "NOTME",
-          "upstreamHost": "notme-bot",
+          "upstreamHost": "",
           "stripPrefix": "/identity"
         }
       }

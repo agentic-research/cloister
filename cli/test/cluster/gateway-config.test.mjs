@@ -538,7 +538,7 @@ test("an httpProxy route is refused: it reaches its upstream by a URL var, which
   );
   // In its minimal form, a route whose fields are all empty is the kind alone.
   assert.throws(() => renderGatewayConfig(BASE, cluster, route({ httpProxy: {} })), /as httpProxy, which reaches its upstream by the URL var ""/);
-  assert.doesNotThrow(() => renderGatewayConfig(BASE, cluster, route({ serviceBindingProxy: { binding: "PEER", upstreamHost: "peer", stripPrefix: "/proxy" } })));
+  assert.doesNotThrow(() => renderGatewayConfig(BASE, cluster, route({ serviceBindingProxy: { binding: "PEER", stripPrefix: "/proxy" } })));
 });
 
 test("a connection the gateway's binding cannot carry is refused with the rule's message, by the parser and by the render", async () => {

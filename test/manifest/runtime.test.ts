@@ -152,7 +152,7 @@ describe("manifest runtime: validation", () => {
       metadata: { name: "t", version: "0.0.0" },
       routes: [
         { path: "/identity", kind: { serviceBindingProxy: {
-          binding: "OTHER", upstreamHost: "notme-bot", stripPrefix: "/identity",
+          binding: "OTHER", stripPrefix: "/identity",
         }}},
       ],
     };
@@ -169,7 +169,7 @@ describe("manifest runtime: instantiation", () => {
       routes: [
         { path: "/health", kind: { health: null } },
         { path: "/identity", kind: { serviceBindingProxy: {
-          binding: "NOTME", upstreamHost: "notme-bot", stripPrefix: "/identity",
+          binding: "NOTME", stripPrefix: "/identity",
         }}},
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "bead", handlesPrefix: "bead_", kind: { durableObject: {

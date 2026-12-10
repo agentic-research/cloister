@@ -57,9 +57,7 @@ function checkRouteKind(route: Route): void {
   }
   if ("serviceBindingProxy" in k) {
     // NotmeIdentityRoute serves "/identity/*" through the NOTME binding, and
-    // nothing else yet. `upstreamHost` names no host the route writes: the
-    // request is addressed to the authority the host dials notme at
-    // (ADR-0075 §18). It is still held to its one value until it is retired.
+    // nothing else yet.
     const spec = k.serviceBindingProxy;
     if (route.path !== "/identity") {
       throw new TypeError(
@@ -69,11 +67,6 @@ function checkRouteKind(route: Route): void {
     if (spec.binding !== "NOTME") {
       throw new TypeError(
         `manifest: serviceBindingProxy currently only supports binding "NOTME"; got "${spec.binding}"`,
-      );
-    }
-    if (spec.upstreamHost !== "notme-bot") {
-      throw new TypeError(
-        `manifest: serviceBindingProxy upstreamHost must be "notme-bot"; got "${spec.upstreamHost}"`,
       );
     }
   }

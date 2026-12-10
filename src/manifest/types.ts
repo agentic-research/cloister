@@ -441,9 +441,14 @@ export interface LeylineNetBackend {
 
 // ── Non-MCP route kinds ───────────────────────────────────────────────────
 
+/**
+ * The schema keeps `upstreamHost @1` for its ordinal (ADR-0004), retired by
+ * ADR-0075 §18: a request through the binding names the authority the
+ * gateway's host dials. `parseGatewayDeclaration` refuses a value, and the
+ * gateway's types leave it out.
+ */
 export interface ServiceBindingProxySpec {
   binding:      BindingName<"service">;
-  upstreamHost: string;
   stripPrefix:  string;
 }
 

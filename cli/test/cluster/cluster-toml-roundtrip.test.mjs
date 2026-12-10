@@ -1320,7 +1320,6 @@ version = "^0.1"
 //   kind = "serviceBindingProxy"
 //     [routes.serviceBindingProxy]
 //     binding = "NOTME"
-//     upstreamHost = "notme-bot"
 //     stripPrefix = "/identity"
 //
 // The bidi pipeline un-flattens this to the zod-nested form
@@ -1396,24 +1395,34 @@ path = "/identity"
 kind = "serviceBindingProxy"
   [routes.serviceBindingProxy]
   binding      = "NOTME"
-  upstreamHost = "notme-bot"
   stripPrefix  = "/identity"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
   assert.equal(parsed.routes.length, 1);
   assert.equal(parsed.routes[0].path, "/identity");
+  // The schema keeps the retired upstreamHost for its ordinal, at "".
   assert.deepEqual(parsed.routes[0].kind, {
     serviceBindingProxy: {
       binding: "NOTME",
-      upstreamHost: "notme-bot",
+      upstreamHost: "",
       stripPrefix: "/identity",
     },
   });
 
-  // Round-trip the payload variant.
+  // Round-trip the payload variant. The file leaves the retired key out.
   const emitted = clusterToToml(parsed);
+  assert.equal(emitted.includes("upstreamHost"), false);
   const reparsed = await parseTomlToCluster(emitted);
   assert.deepEqual(reparsed.routes, parsed.routes, "payload route must round-trip identity");
+
+  // A value is refused by the parser, and by the writer when a cluster
+  // built some other way carries one (ADR-0075 §18).
+  await assert.rejects(
+    parseTomlToCluster(tomlIn.replace('stripPrefix  = "/identity"', () => 'stripPrefix  = "/identity"\n  upstreamHost = "notme-bot"')),
+    /route "\/identity" sets upstreamHost, which is retired: nothing read it\. A request through the binding names the authority the gateway's host dials\. Remove upstreamHost \(ADR-0075 §18\)/,
+  );
+  const carrying = { ...parsed, routes: [{ ...parsed.routes[0], kind: { serviceBindingProxy: { ...parsed.routes[0].kind.serviceBindingProxy, upstreamHost: "notme-bot" } } }] };
+  assert.throws(() => clusterToToml(carrying), /clusterToToml: route "\/identity" carries upstreamHost, which is retired/);
 });
 
 test("routes: mcp variant with durableObject + mcpProxy backends round-trips", async () => {
@@ -1720,7 +1729,7 @@ test("routes: full repository fixture (health + sentinels + identity + mcp) roun
         kind: {
           serviceBindingProxy: {
             binding: "NOTME",
-            upstreamHost: "notme-bot",
+            upstreamHost: "",
             stripPrefix: "/identity",
           },
         },
