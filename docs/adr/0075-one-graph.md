@@ -1194,6 +1194,112 @@ Knative lowering and the microVM plan leave `cloister.LSP_MCP` at
 cluster whose gateway runs that image lists it in `holdsCredential`, and the
 recipes do not yet. Holding them to it is ADR-0090 §8's.
 
+### 18. Amendment (2026-12-10): a request through a connection is addressed to what its host dials
+
+**What was wrong.** A Worker reaches a binding with a request, and workerd
+sends that request's URL authority as its `Host`, whatever the Worker sets.
+The pinned workerd (1.20260511.1) was run to see it: a `Host` header set on
+the `Request` is dropped, and `http://127.0.0.1:7532/x` arrives with
+`Host: 127.0.0.1:7532`. The gateway's code wrote a made-up host into each
+such URL: `http://upstream` (the `mcpProxy` backend), `https://upstream` (the
+`serviceBinding` backend), `http://companion`, `https://notme-bot` (the CA
+bundle fetch and the identity route), `https://internal` (rosary's
+`bead_create`) and `http://kek-helper` (the key helper). A comment in the
+`mcpProxy` backend said a service binding ignores the hostname. It routes by
+the binding, not the hostname, and sends the hostname all the same; §14
+recorded the identity route's `notme-bot` arriving at notme's stand-in. Tenant
+dispatch forwarded the client's URL, so its peer saw the gateway's own host.
+
+A peer that reads `Host` reads a name that is not its own:
+
+- mcp-go, the MCP library mache is built on, answers 403 to a request whose
+  `Host` is not a loopback name when it is served on a loopback address, the
+  DNS-rebinding defence the MCP specification's security practices ask of a
+  local server. mache serves only on loopback (§16), and its main branch
+  builds on an mcp-go that does this. The release `cluster.toml` pins
+  (0.17.0) builds on an older one, which was not read for it.
+- Knative routes a request at its ingress by `Host`, so a request to a
+  Knative bundle addressed to `upstream` reaches no revision.
+
+**What changes.**
+
+1. A request through a connection is addressed `http://<authority><path>`,
+   where the authority is what the gateway's host dials (RFC 9110 §7.2). For
+   an address that is a host and a port, it is the two as a URL writes them:
+   the host in lowercase, and the port left out when it is HTTP's own. For a
+   unix socket it is `localhost`, the name every resolver keeps for the
+   local host (RFC 6761 §6.3). A binding the placement gives no address is
+   addressed to `localhost` too: a Worker in the same workerd, a Cloudflare
+   service binding, and a binding left at `127.0.0.1:0`.
+2. The placement says what each authority is, from the address it gives.
+   `hostStart` (`cli/lib/cluster/worker-connections.mjs`) replaces
+   `hostFlags`: from the one address a placement gives each binding, it
+   writes the `--external-addr` flag, and, for a binding of the gateway's own
+   Worker, its authority, in one variable of the host's environment,
+   `CLOISTER_AUTHORITIES`, a JSON object from binding name to authority.
+   Every placement that starts a Worker's host writes all `hostStart`
+   returns. The parser places the gateway's host only on compose, the
+   placement that gives it its config (ADR-0090 §4), so compose sets the
+   variable, as `{}` when no binding leaves the host. A test starts the
+   gateway's host on each placement that list names, so a placement added to
+   it sets the variable before it starts the gateway. `task serve:local` sets
+   it for every address it gives, the key helper's and one given with
+   `task serve:local -- --external-addr=…` among them. `task image:run`
+   gives no address, so it sets `{}` (`dev/test/image-run.test.mjs`), and a
+   host started by hand sets it as GETTING-STARTED's `docker run` does.
+3. The render binds it on the gateway's Worker, taken from the environment,
+   beside the three bindings it writes (ADR-0090 §2). The parser refuses an
+   env row of that name: the value is the placement's, not the operator's.
+4. The workerd entry reads it when it starts, with the template digests
+   (ADR-0090 §6), and refuses to start when it is unset, is not a JSON
+   object, or holds a value that is not an authority as a URL writes it. The
+   Cloudflare entry reads none.
+5. Core builds every request through a connection's binding with `addressed`
+   (`src/core-env.ts`), the URL of a path at a binding, so no made-up host is
+   left. Tenant dispatch sends the client's path and query to its peer's
+   authority. The vault's key helper is reached the same way, through the
+   port the vault reads its environment by.
+
+**Prior art.** A reverse proxy addresses what it forwards to the upstream it
+dials unless told to keep the client's `Host`. nginx's `proxy_pass` sends
+`$proxy_host` unless `proxy_set_header Host` says otherwise; Go's
+`httputil.ProxyRequest.SetURL` rewrites `Host` to the target's; Envoy's
+`auto_host_rewrite` does it for a cluster's hosts. mcp-go's own advice, on
+the option that turns its check off, is for a proxy in front of a loopback
+server to rewrite `Host` instead. A proxy keeps the client's `Host` when the
+upstream serves virtual hosts by the client's name, and no peer the gateway
+reaches through a connection does.
+
+**Why not `localhost` everywhere.** It satisfies mcp-go and nothing that
+routes by name: a Knative ingress, a service mesh and a server's allow-list
+each route or admit by the name that was dialled.
+
+**Why the placement says it.** One rendered config serves every placement of
+a cluster directory (ADR-0090), and the address of a binding is the
+placement's, so its authority is too. workerd takes an external service's
+address on its command line and no text binding there, so the authority
+reaches the Worker as a variable its config takes from the environment, as
+the gateway's configuration values do (ADR-0090 §5).
+
+**Not done.**
+
+- `serviceBindingProxy.upstreamHost` names the host the identity route
+  writes, and the route never read it. It is retired in a change of its own.
+- `inspect --env` does not read the variable. It reads the workloads a
+  forwarded placement runs (Kubernetes, Knative, Cloud Run), and the parser
+  places the gateway's host on none of them. A placement that does will
+  give inspect the variable to hold to the flags; until then inspect reports
+  it as a variable the bundle does not declare.
+- A Worker the gateway's host runs for another bundle runs that bundle's
+  code, which reads no such variable, so its requests are addressed as that
+  code writes them.
+- A tenant reads its own authority, not the name the client called. Tenant
+  dispatch passes the client's headers on as it did, a `Forwarded`
+  (RFC 7239) or `X-Forwarded-Host` the client set among them, and sets none
+  of its own, so a tenant that writes an absolute URL from its request has
+  no name for the gateway that it can trust. What the gateway vouches for to
+  a peer about its caller is the ingress side of ADR-0082's boundary.
+
 ## Consequences
 
 - The system cloister runs as appears in its own graph. When this was
@@ -1218,6 +1324,10 @@ recipes do not yet. Holding them to it is ADR-0090 §8's.
 - Since §17 an input that runs in no bundle is bound the same way, so
   `config.capnp` declares only the bindings the gateway's code reads
   whatever the cluster (`KEK_HELPER`).
+- Since §18 a request through a connection names the authority its host
+  dials, which the placement gives with the address, so a peer that routes or
+  admits by `Host` reads its own name. The gateway's image no longer starts
+  without the variable that carries it, so a host started by hand sets it.
 
 ## Status
 
@@ -1234,6 +1344,7 @@ recipes do not yet. Holding them to it is ADR-0090 §8's.
 | One name per gateway connection, bound | implemented (§13): Inv 16 holds every Worker, the hypervisor tier included |
 | The gateway's bindings lowered from its connections | implemented (§14): generated from `cluster.toml` into the gateway's config, `gateway/config.capnp` (ADR-0090), with no address in it; Inv 16 reads that config. `task cluster:dev` does not use it yet |
 | The binding of an input that runs in no bundle | implemented (§17): generated onto the host's own Worker the same way, and refused when declared by hand. Only a host run (`task serve:local`) gives its address |
+| The `Host` a request through a connection carries | implemented (§18): compose and `task serve:local` give the authority with the address, the only placements that start the gateway's host, and the workerd entry refuses to start without it. Run under workerd by the gateway's own tests and `task serve:local`'s; not run under compose in CI |
 | Keeping tenant instances out of each other's sockets | implemented (§5), checked against running containers in CI |
 | A connection between two compose bundles | implemented (§7), checked against running containers in CI |
 | Every wire written as a connection | implemented (§12): the parser refuses a wire and prints the connection to write |

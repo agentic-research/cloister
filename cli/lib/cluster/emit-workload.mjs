@@ -33,7 +33,9 @@
 // on workerd's command line, after the bundle's args, as
 // `--external-addr=<service>=<host>:<port>`: the same host and port as above,
 // with no scheme, since workerd's external service speaks HTTP to it
-// (`hostFlags`, ADR-0075 §14).
+// (`hostStart`, ADR-0075 §14). The gateway's host is given the authority of
+// each of those addresses too, in its environment, as the one variable
+// CLOISTER_AUTHORITIES, which its requests name (ADR-0075 §18).
 //
 // Each value reaches the container as cluster.toml declares it. kubelet
 // expands `$(NAME)` in a container's command, args and env values, so each is
@@ -50,7 +52,7 @@ import { KNATIVE_CLUSTER_LOCAL, KNATIVE_VISIBILITY_LABEL, KNATIVE_WIRES } from "
 import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
 import { bundleLimits } from "./limits.mjs";
 import { dialerOf, placedConnections, placedEnvRows } from "./hosts.mjs";
-import { hostFlags, workerConnections } from "./worker-connections.mjs";
+import { hostStart, workerConnections } from "./worker-connections.mjs";
 
 
 /** A Kubernetes Secret name is a DNS subdomain; a key is a short identifier. */
@@ -131,8 +133,10 @@ function urlOf(c, where, host, port) {
 
 /**
  * A bundle's env rows as Kubernetes `env` entries, with what each one is, and
- * the flags its workerd is started with when it names a Worker (`hostFlags`).
- * Shared by every emitter that writes a pod spec.
+ * how its workerd is started when it names a Worker (`hostStart`): the flags,
+ * and for the gateway's host the variable that carries each address's
+ * authority (ADR-0075 §18), which goes first among the entries. Shared by
+ * every emitter that writes a pod spec.
  *
  * `declared` is the cluster as declared: a Worker's bindings are read from the
  * env rows of every bundle in its host, which the checkable bundles do not carry.
@@ -153,15 +157,20 @@ function podEnv(bundle, { byName, connections, env, kind, declared }) {
     ? workerConnections(declared, (b) => b.name === name).filter((r) => !r.external)
       .map((r) => `binding ${r.name}: connection "${r.connection}" stays inside this bundle's workerd, so it is a service binding in its workerd config`)
     : [];
-  // A binding that leaves it: its address, on workerd's command line.
-  const flags = worker
-    ? hostFlags(declared, bundle, (r) => {
+  // A binding that leaves it: its address, on workerd's command line, and,
+  // for the gateway's host, its authority, in the host's environment.
+  const { flags, environment } = worker
+    ? hostStart(declared, bundle, (r) => {
       const c = connections.find((x) => x.from === r.bundle && x.name === r.connection);
       const { host, port } = clusterEndpoint(c, env, byName, kind, `${where} binding "${r.name}"`);
       bound.push(`binding ${r.name}: the address of connection "${r.connection}", on workerd's command line after the args (--external-addr=${r.service}=…)`);
       return `${host}:${port}`;
     })
-    : [];
+    : { flags: [], environment: {} };
+  for (const [variable, value] of Object.entries(environment)) {
+    rows.push({ name: variable, value: kubeletLiteral(value) });
+    bound.push(`env ${variable}: the authority of each address on workerd's command line, which the gateway's requests name (ADR-0075 §18)`);
+  }
   for (const row of placedEnvRows(bundle)) {
     const source = envSource(row);
     if (source === "connection") {
@@ -291,7 +300,7 @@ function resourcesOf(bundle) {
  * (`listenAddresses`, ADR-0078 §5): every address for a port a peer reaches
  * over the cluster's network, the loopback for one nothing may reach. `flags`
  * follow the bundle's args: the addresses of a Worker host's bindings
- * (`hostFlags`), which refuses a host that has flags and no args.
+ * (`hostStart`), which refuses a host that has flags and no args.
  */
 function started(external, addresses, flags = []) {
   const start = startOf(external, addresses);

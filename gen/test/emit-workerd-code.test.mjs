@@ -13,7 +13,10 @@
 //
 // The gateway's Worker refuses to start on a config that does not fit the
 // code it runs: one rendered from another template, and one no render wrote.
-// Each is run here on the code the build wrote, to its exit.
+// Each is run here on the code the build wrote, to its exit. It refuses to
+// start, too, when its host is not given the authority of each address it
+// dials a binding at, which every placement sets (ADR-0075 §18). Given one,
+// a request through the binding names it, and a peer reads its own name.
 //
 // What it does not do: build the image. melange and apko are not part of the
 // gate, so the step's shell runs here, not in melange's.
@@ -25,6 +28,7 @@ import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
 import { dirname, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -109,6 +113,14 @@ function imageArgs(root, config) {
   );
   return args;
 }
+
+/**
+ * workerd's environment for a run here: `base`, with the authority of each
+ * address the run gives a binding of the gateway's Worker, by the binding's
+ * name, as every placement sets it where it starts the gateway's host
+ * (ADR-0075 §18). A run that gives no binding an address gives `{}`.
+ */
+const hostEnvironment = (authorities = {}, base = process.env) => ({ ...base, [GATEWAY_BINDINGS.authorities]: JSON.stringify(authorities) });
 
 /**
  * This checkout's gateway/, given at GATEWAY_MOUNT under `dir` as every
@@ -206,7 +218,7 @@ test("the staged code serves this checkout's gateway/ by the image's command", {
   const dir = join(work, "serve");
   mkdirSync(dir);
   const run = cluster(dir);
-  const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health" });
+  const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: hostEnvironment() });
   try {
     for (const socket of run.sockets) {
       const health = await get(socket, "/health");
@@ -244,7 +256,7 @@ test("a value of the gateway's configuration is read from its host's environment
     mkdirSync(dir);
     const run = cluster(dir);
     if (text !== null) writeFileSync(run.config, text);
-    const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: { ...ambient, ...env } });
+    const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags], run.sockets, { path: "/health", env: hostEnvironment({}, { ...ambient, ...env }) });
     try {
       const got = await get(run.sockets[0], "/.well-known/openid-configuration");
       assert.equal(got.status, status, `${label}: ${got.body}`);
@@ -252,6 +264,82 @@ test("a value of the gateway's configuration is read from its host's environment
     } finally {
       await stopWorkerd(workerd);
     }
+  }
+});
+
+/** GET `path` from the server on the unix socket `socketPath`, as a client that names `host`. */
+function getAs(socketPath, path, host) {
+  return new Promise((done, fail) => {
+    const req = request({ socketPath, path, method: "GET", headers: { host } }, (res) => {
+      let body = "";
+      res.setEncoding("utf8");
+      res.on("data", (chunk) => (body += chunk));
+      res.on("end", () => done({ status: res.statusCode, body }));
+    });
+    req.on("error", fail);
+    req.end();
+  });
+}
+
+test("a request through a binding names the authority of the address its host dials, and the client's path and query (ADR-0075 §18)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  // notme-identity, which the identity route reaches through NOTME: it
+  // answers with the Host and the target each request names.
+  const seen = [];
+  const peer = createServer((req, res) => {
+    seen.push({ host: req.headers.host, target: req.url });
+    res.end("notme");
+  });
+  const socket = join(work, "notme.sock");
+  const runs = [
+    ["over loopback", async () => {
+      await new Promise((listening) => peer.listen(0, "127.0.0.1", listening));
+      return `127.0.0.1:${peer.address().port}`;
+    }],
+    ["over a unix socket", async () => {
+      await new Promise((listening) => peer.listen(socket, listening));
+      return `unix:${socket}`;
+    }],
+  ];
+  for (const [i, [label, listen]] of runs.entries()) {
+    const address = await listen();
+    const authority = address.startsWith("unix:") ? "localhost" : address;
+    const dir = join(work, `authorities-${i}`);
+    mkdirSync(dir);
+    const run = cluster(dir);
+    const flag = `--external-addr=${GATEWAY_WORKER}.NOTME=${address}`;
+    const workerd = await startWorkerd([...imageArgs(root, run.config), ...run.flags, flag], run.sockets, { path: "/health", env: hostEnvironment({ NOTME: authority }) });
+    try {
+      seen.length = 0;
+      const got = await getAs(run.sockets[0], "/identity/x/y?z=1", "client.example");
+      assert.equal(got.status, 200, `${label}: ${got.body}`);
+      assert.equal(got.body, "notme", label);
+      assert.deepEqual(seen, [{ host: authority, target: "/x/y?z=1" }], label);
+    } finally {
+      await stopWorkerd(workerd);
+      await new Promise((closed) => peer.close(closed));
+    }
+  }
+});
+
+test("the gateway stops at start when its host is not given the authorities, or is given what no placement writes (§18)", { timeout: 180_000 }, async () => {
+  const { root } = stagedCode();
+  const { [GATEWAY_BINDINGS.authorities]: _, ...unset } = process.env;
+  const runs = [
+    ["unset", unset, "CLOISTER_AUTHORITIES is not set in the environment of the gateway's host"],
+    ["not JSON", { ...unset, [GATEWAY_BINDINGS.authorities]: "notme:8788" }, "CLOISTER_AUTHORITIES is not JSON"],
+    ["an array", { ...unset, [GATEWAY_BINDINGS.authorities]: "[]" }, "CLOISTER_AUTHORITIES is an array"],
+    ["an authority as no URL writes it", hostEnvironment({ NOTME: "Notme:80" }, unset), 'CLOISTER_AUTHORITIES gives binding "NOTME" something that is not an authority'],
+  ];
+  for (const [i, [label, env, says]] of runs.entries()) {
+    const dir = join(work, `no-authorities-${i}`);
+    mkdirSync(dir);
+    const run = cluster(dir);
+    const { code, output } = await runToExit([...imageArgs(root, run.config), ...run.flags], { env });
+    assert.equal(code, 1, `${label}: ${output}`);
+    assert.ok(output.includes(says), `${label}: ${output}`);
+    // The message names no value it was given.
+    if (label === "an authority as no URL writes it") assert.ok(!output.includes("Notme:80"), output);
   }
 });
 

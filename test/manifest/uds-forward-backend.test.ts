@@ -80,19 +80,22 @@ describe("UdsForwardToolBackend — configuration", () => {
   // Under workerd the gateway's Worker reaches the companion through its
   // COMPANION service binding: a fetch() of the URL from inside the Worker
   // goes out through its `internet` service, which refuses loopback
-  // (ADR-0075 §13). The binding wins even when the URL is also set.
+  // (ADR-0075 §13). The binding wins even when the URL is also set, and the
+  // request names the authority its host dials the binding at (§18).
   it("POSTs through the COMPANION service binding when the Worker has one, not COMPANION_URL", async () => {
     const okResult = encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false });
     const seen: Request[] = [];
     const env = {
       COMPANION: { fetch: async (req: Request) => { seen.push(req); return new Response(bin(okResult), { status: 200 }); } },
       COMPANION_URL: "http://127.0.0.1:8385/mcp",
+      CLOISTER_AUTHORITIES: JSON.stringify({ COMPANION: "companion:9091" }),
     } as unknown as Env;
     const unused: typeof fetch = async () => { throw new Error("fetched COMPANION_URL although the COMPANION binding is set"); };
     const b = new UdsForwardToolBackend(BASE_SPEC, "mache_", unused);
     await b.invoke("mache_search", { query: "foo" }, env);
 
     expect(seen).toHaveLength(1);
+    expect(seen[0].url).toBe("http://companion:9091/mcp");
     expect(seen[0].method).toBe("POST");
     expect(seen[0].headers.get("X-Cloister-Transport")).toBe("uds");
     expect(seen[0].headers.get("X-Cloister-Socket-Path")).toBe("/run/cloister-uds/mache.sock");

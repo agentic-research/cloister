@@ -28,7 +28,8 @@ import { lowerDir } from "../../commands/cluster.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
-import { addressFlags, buildReport, renderReport } from "../../lib/facts/report.mjs";
+import { addressFlags } from "../../lib/cluster/worker-connections.mjs";
+import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { declaredReport } from "../../lib/facts/report-json.mjs";
 import { withChanges } from "../fixtures/plan-changes.mjs";
 
@@ -98,6 +99,8 @@ test("workerd's address flags are read in each spelling it documents, split at t
   assert.deepEqual(addressFlags(["--verbose", "-e"]), []);
   // An argument the plan does not give as text is none.
   assert.deepEqual(addressFlags([null, "-e", null, 7]), []);
+  // workerd reads no option after a `--` of its own.
+  assert.deepEqual(addressFlags(["serve", "-ea.B=h:1", "--", "--external-addr=a.C=h:2", "-ea.D=h:3"]), [{ at: 1, length: 1, service: "a.B", address: "h:1" }]);
 });
 
 test("a host started with its args and then an address for each binding that leaves its workerd is evidenced, binding by binding", async () => {

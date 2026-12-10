@@ -63,6 +63,7 @@
 //     The bead row stays committed. Retry pump drains the queue.
 
 import type { Env, JsonRpcRequest, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.js";
+import { addressed } from "../core-env.js";
 import { JsonRpcInvocationError } from "../backends.js";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.js";
 import type { ApplyAttestationResult, PeerAttestation } from "../storage/peer-attestations.js";
@@ -561,9 +562,10 @@ export async function createBeadViaRsry(
   let res: Response;
   try {
     if (binding && typeof binding.fetch === "function") {
-      // Production / workerd-native: ROSARY_BUNDLE service binding.
+      // Production / workerd-native: ROSARY_BUNDLE service binding, addressed
+      // to the authority the gateway's host dials rosary at (ADR-0075 §18).
       res = await binding.fetch(
-        new Request("https://internal/mcp", { method: "POST", body, headers }),
+        new Request(addressed(env, "ROSARY_BUNDLE", "/mcp"), { method: "POST", body, headers }),
       );
     } else if (url.length > 0) {
       // Local-dev: URL var fallback to rsry MCP HTTP endpoint.

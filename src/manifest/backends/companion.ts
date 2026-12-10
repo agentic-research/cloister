@@ -20,17 +20,20 @@
  */
 
 import type { Env } from "../../types.js";
+import { addressed } from "../../core-env.js";
 
 /** The env row, and the binding, that names the gateway's connection to the companion. */
 export const COMPANION_BINDING = "COMPANION";
 
 /**
- * The URL a request through the binding is dressed in. workerd routes it by
- * the binding, not the host; the path is the one a declared companion URL
- * ends in (`COMPANION_URL` in wrangler.toml), so the companion sees the same
- * request line on both paths.
+ * The path a request through the binding is sent to: the one a declared
+ * companion URL ends in (`COMPANION_URL` in wrangler.toml), so the companion
+ * sees the same request line on both paths. workerd routes the request by the
+ * binding and sends its URL's authority as its `Host`, so the URL names the
+ * authority the gateway's host dials the companion at (`addressed`,
+ * ADR-0075 §18).
  */
-const BINDING_REQUEST_URL = "http://companion/mcp";
+const BINDING_REQUEST_PATH = "/mcp";
 
 /** Sends one request to the companion. */
 export type CompanionSend = (init: RequestInit) => Promise<Response>;
@@ -47,7 +50,8 @@ export function companionSender(
 ): CompanionSend | null {
   const binding = env.COMPANION;
   if (binding && typeof binding.fetch === "function") {
-    return (init) => binding.fetch(new Request(BINDING_REQUEST_URL, init));
+    const at = addressed(env, COMPANION_BINDING, BINDING_REQUEST_PATH);
+    return (init) => binding.fetch(new Request(at, init));
   }
   if (url === undefined) return null;
   return (init) => fetchImpl(url, init);

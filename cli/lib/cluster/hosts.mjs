@@ -154,7 +154,7 @@ export function gatewayValueRows(bundle) {
  * workerd config, and the parser refuses any other (`assertWorkerHosts`). A
  * binding to a Worker in the same host has no address, and one whose
  * connection leaves the host has its address on workerd's command line, which
- * the placement writes (`hostFlags`) (ADR-0075 §14, ADR-0089 §4). Only a
+ * the placement writes (`hostStart`) (ADR-0075 §14, ADR-0089 §4). Only a
  * bundle that names a Worker has a connection that stays inside a host: a
  * host names its own (`assertHosts`), and no connection targets its source.
  */
@@ -177,7 +177,7 @@ export function importPathOf(arg) {
  *
  * A host's `args` are workerd's arguments: every placement starts the
  * process with them, and appends to them only the addresses of the bindings
- * that leave it (`hostFlags`, ADR-0075 §14, §15). `workerd serve` takes options that open the process beside
+ * that leave it (`hostStart`, ADR-0075 §14, §15). `workerd serve` takes options that open the process beside
  * its config: `--debug-port` "exposes a privileged interface that allows
  * access to all services in the process", and `--socket-addr` moves a
  * listener. Those are not listed here. One shape is read,

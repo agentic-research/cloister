@@ -38,7 +38,7 @@
 import type { EdgeRoute } from "../router.js";
 import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.js";
 import type { Env } from "../types.js";
-import { bindingNamed, isHttpEndpoint } from "../core-env.js";
+import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.js";
 import { constantTimeErrorResponse } from "../storage/disclosure-cursor.js";
 
 /**
@@ -314,15 +314,13 @@ export class TenantDispatchRoute implements EdgeRoute {
       return notFoundResponse();
     }
 
-    // Build the forwarded request. For path-prefix mode, swap the URL's
-    // pathname; for SNI mode, forward the URL unchanged.
+    // Build the forwarded request: the client's path, its prefix stripped in
+    // path-prefix mode, and its query, addressed to the authority the
+    // gateway's host dials the tenant's binding at. workerd sends a request's
+    // URL authority as its `Host`, so the tenant reads the name it was dialled
+    // by, not the gateway's (ADR-0075 §18).
     const url = new URL(request.url);
-    let forwardUrl = request.url;
-    if (strippedPath !== url.pathname) {
-      url.pathname = strippedPath;
-      forwardUrl = url.toString();
-    }
-    const forwardedRequest = new Request(forwardUrl, request);
+    const forwardedRequest = new Request(addressed(env, row.binding, strippedPath + url.search), request);
     return bound.fetch(forwardedRequest);
   }
 }

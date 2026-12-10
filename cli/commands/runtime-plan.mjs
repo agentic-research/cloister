@@ -30,7 +30,7 @@ import { lazyRootfsInCas } from "../lib/runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../lib/runtime/guest-platform.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { placedEnvRows } from "../lib/cluster/hosts.mjs";
-import { hostFlags } from "../lib/cluster/worker-connections.mjs";
+import { hostStart } from "../lib/cluster/worker-connections.mjs";
 import {
   DEFAULT_CHANNEL_DIR,
   checkableBundle,
@@ -222,18 +222,22 @@ export function buildLaunchPlan(cluster, lock, options) {
   // bound to one is a service binding in its host's workerd config. One
   // inside the workerd has no address, and no grant presents it. One that
   // leaves it is dialled at the guest port its grant presents, which workerd
-  // is given on its command line, after the bundle's args (`hostFlags`,
+  // is given on its command line, after the bundle's args (`hostStart`,
   // ADR-0075 §14), whichever Worker of the workerd reads it (ADR-0089 §4).
-  // The gateway's host has variables too: its configuration values, which
-  // its config takes from its environment (ADR-0090 §5).
-  const environment = lowerEnvironment(bundle.name, placedEnvRows(bundle), dials);
-  const flags = hostFlags(cluster, bundle, (r) => {
+  // The gateway's host has variables too: the authority of each of those
+  // addresses, which its requests name (ADR-0075 §18), and its configuration
+  // values, which its config takes from its environment (ADR-0090 §5).
+  const { flags, environment: hostEnvironment } = hostStart(cluster, bundle, (r) => {
     const dial = dials.get(connectionKey(r.bundle, r.connection));
     if (!dial) {
       throw new Error(`bundle ${JSON.stringify(r.bundle)} reads connection ${JSON.stringify(r.connection)} as binding ${JSON.stringify(r.name)}, which this bundle does not declare for this environment, so no grant presents it`);
     }
     return `127.0.0.1:${dial.guestPort}`;
   });
+  const environment = [
+    ...Object.entries(hostEnvironment).map(([name, value]) => ({ name, value })),
+    ...lowerEnvironment(bundle.name, placedEnvRows(bundle), dials),
+  ];
   const limits = planLimits(bundle);
 
   return {

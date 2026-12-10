@@ -34,7 +34,7 @@ import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publis
 import { composeView } from "./compose-placement.mjs";
 import { DEFAULT_SECRET_KEY, STRENGTHS, envSource, listenAddresses, secretIn, secretKeyOf, startOf, tenantInstances } from "./connections.mjs";
 import { hostNameOf, inputHosts, placedEnvRows, runsGateway } from "./hosts.mjs";
-import { hostFlags } from "./worker-connections.mjs";
+import { hostStart } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { WORKSPACE_PATH, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
 import { ComposeMap, Interpolation, Required, composeText, isVariableName, joined, quoted } from "./compose-file.mjs";
@@ -426,10 +426,11 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
 
   // A bundle that is a Worker reads its connections as service bindings, not
   // variables (ADR-0075 §14). Compose gives the address of each one that
-  // leaves its workerd on workerd's command line, after the bundle's args
-  // (`hostFlags`); one to a Worker in the same workerd needs none. The
-  // address is the edge's from here: a socket's path, or a host and port.
-  const flags = hostFlags(declared, b, (r) => {
+  // leaves its workerd on workerd's command line, after the bundle's args,
+  // and the gateway's host the authority of each in its environment
+  // (`hostStart`, §18); one to a Worker in the same workerd needs neither.
+  // The address is the edge's from here: a socket's path, or a host and port.
+  const { flags, environment: hostEnvironment } = hostStart(declared, b, (r) => {
     const edge = connectionEdgeOf(r.bundle, r.connection, netPlan);
     if (!edge) throw new Error(`emit-compose: bundle "${r.bundle}" reads connection "${r.connection}" as "${r.name}", which has no target for env "${netPlan.env}"`);
     return edge.kind === "socket" ? `unix:${edge.path}` : edge.hostPort;
@@ -512,7 +513,9 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   }
   // A Worker's rows bound to connections are its bindings, above, and none
   // is a variable. The gateway's host's configuration values are, since its
-  // config takes them from its environment (ADR-0090 §5).
+  // config takes them from its environment (ADR-0090 §5), and so is the
+  // authority of each of its bindings' addresses (ADR-0075 §18).
+  for (const [name, value] of Object.entries(hostEnvironment)) envVars.push(`${name}=${value}`);
   for (const e of placedEnvRows(b)) {
     const source = envSource(e);
     const where = `emit-compose: bundle "${b.name}" env "${e.name}"`;

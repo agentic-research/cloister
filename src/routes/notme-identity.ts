@@ -1,14 +1,17 @@
 /**
- * /identity/* → notme-bot service binding.
+ * /identity/* → notme, through the NOTME binding.
  *
- * Strips the /identity prefix so notme sees its own root paths. The notme
- * vault has no network access; it is reachable only via this service binding,
- * which is an unforgeable intra-process reference. cloister is the only thing
- * on the network in front of it.
+ * Strips the /identity prefix so notme sees its own root paths. On Cloudflare
+ * the binding is the notme-bot Worker's; under workerd it is the gateway's
+ * connection to notme-identity, whose address the placement gives (ADR-0075
+ * §14). Either way the request is addressed to the authority the gateway's
+ * host dials notme at (`addressed`, ADR-0075 §18), not the client's: workerd
+ * sends a request's URL authority as its `Host`.
  */
 
 import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
+import { addressed } from "../core-env.js";
 
 const IDENTITY_PATTERN = new URLPattern({ pathname: "/identity/*" });
 
@@ -23,7 +26,6 @@ export class NotmeIdentityRoute implements EdgeRoute {
   async handle(request: Request, env: Env): Promise<Response> {
     const url      = new URL(request.url);
     const stripped = url.pathname.replace(/^\/identity/, "") || "/";
-    const upstream = new URL(stripped + url.search, "https://notme-bot/");
-    return env.NOTME.fetch(new Request(upstream.toString(), request));
+    return env.NOTME.fetch(new Request(addressed(env, "NOTME", stripped + url.search), request));
   }
 }

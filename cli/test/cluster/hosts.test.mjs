@@ -27,7 +27,7 @@ import { emitK8sDir, lowerDir } from "../../commands/cluster.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { PLACEMENT_KINDS, checkableBundle, lowerBridgedConnections, placementFor } from "../../lib/cluster/connections.mjs";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
-import { GATEWAY_ARGS, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
+import { GATEWAY_ARGS, GATEWAY_BINDINGS, GATEWAY_PLACEMENTS, GATEWAY_WORKER } from "../../lib/cluster/gateway-host.mjs";
 import { clusterGraph, renderGraph } from "../../lib/cluster/graph.mjs";
 import {
   BINDING_PROTOCOLS,
@@ -47,7 +47,7 @@ import {
 } from "../../lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { startOrder } from "../../lib/cluster/up.mjs";
-import { workerConnections } from "../../lib/cluster/worker-connections.mjs";
+import { addressFlags, authorityOf, workerConnections } from "../../lib/cluster/worker-connections.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 // ── The fixture ──────────────────────────────────────────────────────────
@@ -1029,6 +1029,31 @@ test("compose: a Worker's edge out of its host is its host's, and only the bindi
   // The host's container is on the network to the target, and is given the address.
   const { edge } = objectsOf(emitted.worker.yaml)[0].services;
   assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["edge-edge-api"]]);
+});
+
+// The gateway names, in each request through a binding that leaves its host,
+// the authority of the address the host dials that binding at, which the
+// placement gives the host as one variable (ADR-0075 §18). The parser places
+// the gateway's host only where it is given its config (GATEWAY_PLACEMENTS,
+// ADR-0090 §4). Each of those placements starts it here, so one added to the
+// list fails this test until it is started below.
+const GATEWAY_STARTS = {
+  compose: async (toml) => {
+    const { edge } = objectsOf(emitCompose(await parseTomlToCluster(toml), new Map(), { warn: () => {} }))[0].services;
+    const environment = Object.fromEntries((edge.environment ?? []).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
+    return { args: edge.command, environment };
+  },
+};
+
+test("each placement that starts the gateway's host gives it the authority of the address of each binding that leaves it (ADR-0075 §18)", async () => {
+  assert.deepEqual(Object.keys(GATEWAY_STARTS), [...GATEWAY_PLACEMENTS]);
+  for (const kind of GATEWAY_PLACEMENTS) {
+    const toml = [HEAD, gateway({ env: [["API", "api"]], placed: [[kind, kind]] }), api(), connection("edge", "api", [[kind, "api", "http"]])].join("");
+    const { args, environment } = await GATEWAY_STARTS[kind](toml);
+    const flags = addressFlags(args);
+    assert.deepEqual(flags.map((f) => f.service), [`${GATEWAY_WORKER}.API`], kind);
+    assert.deepEqual(JSON.parse(environment[GATEWAY_BINDINGS.authorities]), { API: authorityOf(flags[0].address) }, kind);
+  }
 });
 
 for (const kind of ["kubernetes", "knative"]) {

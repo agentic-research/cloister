@@ -24,8 +24,9 @@
 // binding cannot carry. The workerd driver writes them into the config it
 // renders (cli/lib/cluster/workerd-bindings.mjs, through gateway-config.mjs,
 // which `cloister cluster generate` runs); every placement that starts a host writes the
-// external ones' addresses, through `hostFlags`; the rails read the config
-// with them added. All of them take the rows from here.
+// external ones' addresses, and the gateway's host the authority of each
+// (ADR-0075 §18), through `hostStart`; the rails read the config with them
+// added. All of them take the rows from here.
 //
 // The parser holds every Worker's rows to these refusals when the file is
 // read. A Worker reads a variable only through a binding its config takes
@@ -37,7 +38,7 @@
 
 import { BINDING_PROTOCOLS, argsOf, envRowsOf, hostNameIn, hostOf, isHosted, runsGateway } from "./hosts.mjs";
 import { isServiceTarget, targetLabel } from "./connections.mjs";
-import { GATEWAY_ARGS } from "./gateway-host.mjs";
+import { GATEWAY_ARGS, GATEWAY_BINDINGS } from "./gateway-host.mjs";
 
 const text = (v) => (typeof v === "string" ? v : "");
 
@@ -115,6 +116,16 @@ export function workerConnections(cluster, of = () => true) {
     const who = `bundle "${b.name}" (the Worker "${worker}" in "${host}"'s workerd)`;
     for (const row of envRowsOf(b)) {
       const connection = text(row.connection);
+      const rendered = Object.entries(GATEWAY_BINDINGS).find(([, name]) => name === text(row.name));
+      if (rendered && runsGateway(b)) {
+        throw new Error(
+          `${who} declares env row "${row.name}", and the render writes a binding of that name onto the gateway's Worker: ` +
+            (rendered[0] === "authorities"
+              ? "the authority the host dials each binding at, which every placement sets from the addresses it gives (ADR-0075 §18)"
+              : "the gateway's declaration or a digest of a template (ADR-0090 §2, §6)") +
+            `. Name the row otherwise`,
+        );
+      }
       if (connection === "" && runsGateway(b)) {
         // The template's binding of the row's name takes it from the host's
         // environment, and the render refuses a row no binding reads.
@@ -237,7 +248,7 @@ export function assertWorkerHosts(cluster) {
 /**
  * The bindings of every Worker in host bundle `host`'s workerd whose
  * connection leaves it, in `workerConnections` order: the ones a placement
- * that starts the host gives an address (`hostFlags`), and `inspect` holds
+ * that starts the host gives an address (`hostStart`), and `inspect` holds
  * a workload's command line to. Empty for a bundle that is no host: a hosted
  * Worker is started by its host, and a bundle that names no Worker runs no
  * workerd.
@@ -251,15 +262,51 @@ export function hostBindings(cluster, host) {
   return workerConnections(cluster, (b) => hostOf(b, byName)?.name === host.name).filter((r) => r.external);
 }
 
+/** The authority a request names for a unix socket, whose path a URL cannot hold (RFC 6761 §6.3). */
+export const SOCKET_AUTHORITY = "localhost";
+
 /**
- * The flags a placement appends to the arguments it starts host bundle
- * `host` with: one `--external-addr=<service>=<address>` for each of its
- * `hostBindings`. workerd then gives that external service the address, in
- * place of the `127.0.0.1:0` the generated config writes, which nothing can
- * answer (ADR-0075 §14). Every placement that starts a host writes them, and
- * none writes a variable for a service binding: the only variables a host's
- * Worker reads are the gateway's configuration values (`placedEnvRows`,
- * ADR-0090 §5).
+ * The authority a request to `address` names (RFC 9110 §7.2), as the
+ * gateway's Worker writes it in a URL and workerd sends it as `Host`
+ * (ADR-0075 §18): for a host and port, the two as a URL writes them, the host
+ * in lowercase and the port left out when it is HTTP's own; for a unix socket
+ * (`unix:<path>`), SOCKET_AUTHORITY. `src/core-env.ts` holds each value it
+ * reads to the same form.
+ *
+ * Throws for an address a URL does not hold as a host and a port alone: no
+ * placement writes one.
+ *
+ * @param {string} address an address as workerd reads one on its command line
+ * @returns {string}
+ */
+export function authorityOf(address) {
+  if (address.startsWith("unix:")) return SOCKET_AUTHORITY;
+  const url = URL.canParse(`http://${address}`) ? new URL(`http://${address}`) : null;
+  if (url === null || url.username !== "" || url.password !== "" || url.pathname !== "/" || url.search !== "" || url.hash !== "" || address.includes("/")) {
+    throw new Error(`the address ${JSON.stringify(address)} is not a host and a port, or a unix socket, so no authority can name it (ADR-0075 §18)`);
+  }
+  return url.host;
+}
+
+/**
+ * How a placement starts host bundle `host`: the flags it appends to the
+ * host's arguments, and the variables it sets in the host's environment.
+ *
+ * - One `--external-addr=<service>=<address>` for each of its
+ *   `hostBindings`. workerd then gives that external service the address, in
+ *   place of the `127.0.0.1:0` the generated config writes, which nothing can
+ *   answer (ADR-0075 §14).
+ * - For the host that runs the gateway, GATEWAY_BINDINGS.authorities: a JSON
+ *   object from the name of each binding of the gateway's own Worker that
+ *   leaves the host to the authority of its address (`authorityOf`), which
+ *   the gateway addresses its requests through that binding to (`addressed`,
+ *   src/core-env.ts, ADR-0075 §18). It is set, as `{}` when no binding
+ *   leaves, since the gateway refuses to start without it. Every other host's
+ *   environment is empty here: no other Worker reads a variable, and no
+ *   placement writes one for a service binding (`placedEnvRows`, ADR-0090 §5).
+ *
+ * Every placement that starts a host writes both, from the one address it
+ * gives each binding, so the flag and the authority cannot name two places.
  *
  * `addressOf(row)` is the placement's: where the row's connection is reached
  * from where it runs the host, as workerd reads an address (`<host>:<port>`,
@@ -268,11 +315,49 @@ export function hostBindings(cluster, host) {
  * @param {{bundles?: Array<object>, connections?: Array<object>}} cluster the cluster as declared
  * @param {object} host the bundle the placement starts
  * @param {(row: {worker: string, bundle: string, host: string, name: string, connection: string, appProtocol: string, service: string}) => string} addressOf
- * @returns {Array<string>}
+ * @returns {{flags: Array<string>, environment: Record<string, string>}}
  */
-export function hostFlags(cluster, host, addressOf) {
+export function hostStart(cluster, host, addressOf) {
   const rows = hostBindings(cluster, host);
   const problem = hostArgsProblem(host, rows);
   if (problem) throw new Error(problem);
-  return rows.map((r) => `--external-addr=${r.service}=${addressOf(r)}`);
+  const flags = [];
+  const authorities = [];
+  for (const r of rows) {
+    const address = addressOf(r);
+    flags.push(`--external-addr=${r.service}=${address}`);
+    if (r.bundle === host.name) authorities.push([r.name, authorityOf(address)]);
+  }
+  return { flags, environment: runsGateway(host) ? { [GATEWAY_BINDINGS.authorities]: JSON.stringify(Object.fromEntries(authorities)) } : {} };
+}
+
+/**
+ * The addresses workerd's command line gives external services in `args`,
+ * in each spelling workerd documents for the option: `--external-addr=<s>=<a>`,
+ * as every placement writes it (`hostStart`), `--external-addr <s>=<a>`,
+ * `-e<s>=<a>` and `-e <s>=<a>`. Each is `{at, length, service, address}`:
+ * where it starts in `args`, how many arguments it is, and the service and
+ * address, split at the first "=" as workerd splits them. A value with no
+ * "=" names no service, and is no address. A `--` ends workerd's options, so
+ * nothing after it is read as one.
+ *
+ * @param {string[]} args
+ */
+export function addressFlags(args) {
+  const out = [];
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (arg === "--") break;
+    if (typeof arg !== "string") continue;
+    let value = null;
+    let length = 1;
+    if (arg.startsWith("--external-addr=")) value = arg.slice("--external-addr=".length);
+    else if ((arg === "--external-addr" || arg === "-e") && i + 1 < args.length) [value, length] = [args[i + 1], 2];
+    else if (arg.startsWith("-e") && !arg.startsWith("--") && arg.length > 2) value = arg.slice(2);
+    const eq = typeof value === "string" ? value.indexOf("=") : -1;
+    if (eq <= 0) continue;
+    out.push({ at: i, length, service: value.slice(0, eq), address: value.slice(eq + 1) });
+    i += length - 1;
+  }
+  return out;
 }

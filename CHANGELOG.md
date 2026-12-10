@@ -8,6 +8,39 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — A request through a connection names the authority its host dials
+
+- workerd sends a request's URL authority as its `Host`, and drops a `Host`
+  header the Worker sets. The gateway addressed each request through a
+  binding to a made-up host (`upstream`, `companion`, `notme-bot`,
+  `internal`, `kek-helper`), and tenant dispatch sent the client's own. A
+  peer that reads `Host` read a name not its own: mcp-go answers 403 to a
+  non-loopback `Host` on a loopback listener, and Knative routes by it
+  (ADR-0075 §18).
+- Every request through a binding is now `http://<authority><path>`, built
+  by `addressed` (`src/core-env.ts`). The authority is what the gateway's
+  host dials: the host and port of the address the placement gives the
+  binding, as a URL writes them, or `localhost` for a unix socket and for a
+  binding given no address. Tenant dispatch sends the client's path and
+  query, its prefix stripped, to the tenant's.
+- The placement gives the authorities with the addresses, in one variable of
+  the host's environment, `CLOISTER_AUTHORITIES` (a JSON object from binding
+  name to authority). `hostStart` replaces `hostFlags` and returns both the
+  flags and the variable. Compose and `task serve:local` set it, and the
+  render binds it on the gateway's Worker. The parser refuses an env row of
+  that name on the gateway's host.
+- The gateway's workerd entry refuses to start when the variable is unset,
+  is not a JSON object, or holds a value that is not an authority, naming
+  the binding and never the value. A host started by hand sets it, `{}` when
+  no binding leaves it: `task image:run` does, and GETTING-STARTED's
+  `docker run` of the image.
+- An address given with `task serve:local -- --external-addr=…` is read in
+  any spelling workerd reads (`-e` or `--external-addr`, joined by `=` or as
+  the next argument), the last one winning, and its authority is given with
+  it.
+- `gen/test/emit-workerd-code.test.mjs` runs the built gateway with a peer
+  over loopback and over a unix socket, and each refusal.
+
 ### 2026-12 — One function provides the Worker's wasm modules, to the CLI and the Taskfile
 
 - The Worker imports two wasm modules no checkout tracks. `cloister dev serve`

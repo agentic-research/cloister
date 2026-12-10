@@ -36,6 +36,8 @@ services:
     volumes:
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
+    environment:
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\"}"
 
   mache:
     image: mache:0.8.0

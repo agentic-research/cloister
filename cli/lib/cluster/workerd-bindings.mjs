@@ -32,7 +32,7 @@
 //
 // No address is the image's. Every external service's address in the config
 // is UNWIRED_ADDRESS, and the placement gives the real one on workerd's
-// command line, `--external-addr=<service>=<address>` (`hostFlags`), which
+// command line, `--external-addr=<service>=<address>` (`hostStart`), which
 // workerd's ExternalServer documents for exactly this. Nothing can listen on port 0, so
 // a connection no placement wired fails at the dial, and whatever shares the
 // gateway's loopback cannot answer it.

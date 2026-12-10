@@ -47,7 +47,7 @@ import {
   toLabel,
 } from "../cluster/connections.mjs";
 import { dialerOf, envRowsOf, hostNameOf, hostOf, isHosted, placedEnvRows } from "../cluster/hosts.mjs";
-import { hostBindings } from "../cluster/worker-connections.mjs";
+import { addressFlags, hostBindings } from "../cluster/worker-connections.mjs";
 import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { KUBELET_KINDS, kubeletExpand } from "../cluster/kubelet-values.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
@@ -533,35 +533,6 @@ function wholeUrl(text) {
   try { url = new URL(text); } catch { return null; }
   if (url.username || url.password) return null;
   return { url, path: `${url.pathname === "/" && !text.endsWith("/") ? "" : url.pathname}${url.search}` };
-}
-
-/**
- * The addresses workerd's command line gives external services in `args`,
- * in each spelling workerd documents for the option: `--external-addr=<s>=<a>`,
- * as every placement writes it (ADR-0075 §14), `--external-addr <s>=<a>`,
- * `-e<s>=<a>` and `-e <s>=<a>`. Each is `{at, length, service, address}`:
- * where it starts in `args`, how many arguments it is, and the service and
- * address, split at the first "=" as workerd splits them. A value with no
- * "=" names no service, and is no address.
- *
- * @param {string[]} args
- */
-export function addressFlags(args) {
-  const out = [];
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (typeof arg !== "string") continue;
-    let value = null;
-    let length = 1;
-    if (arg.startsWith("--external-addr=")) value = arg.slice("--external-addr=".length);
-    else if ((arg === "--external-addr" || arg === "-e") && i + 1 < args.length) [value, length] = [args[i + 1], 2];
-    else if (arg.startsWith("-e") && !arg.startsWith("--") && arg.length > 2) value = arg.slice(2);
-    const eq = typeof value === "string" ? value.indexOf("=") : -1;
-    if (eq <= 0) continue;
-    out.push({ at: i, length, service: value.slice(0, eq), address: value.slice(eq + 1) });
-    i += length - 1;
-  }
-  return out;
 }
 
 /**
@@ -1806,7 +1777,7 @@ function compareEnv(b, shown, join, cluster, env, say) {
 /**
  * The start of a bundle that runs a workerd of its own: its args, then the
  * address of each binding that leaves the workerd, which every placement
- * appends (`hostFlags`, ADR-0075 §14). The command is held to the bundle's as
+ * appends (`hostStart`, ADR-0075 §14). The command is held to the bundle's as
  * any bundle's is (`compareCommand`), over the arguments before those
  * addresses. One more argument there is a start the bundle does not declare.
  *

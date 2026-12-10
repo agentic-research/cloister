@@ -794,7 +794,9 @@ What `task image` produces:
 - runs as uid 65532, not root
 - starts as `workerd serve --experimental -I/usr/share /etc/cloister/config.capnp`
   (`GATEWAY_ARGS`, `cli/lib/cluster/gateway-host.mjs`, which
-  `cli/test/cluster/gateway-host.test.mjs` holds `apko.yaml` to)
+  `cli/test/cluster/gateway-host.test.mjs` holds `apko.yaml` to), and stops
+  there unless its placement gives it `CLOISTER_AUTHORITIES`, the authority
+  of each address it gives a connection (ADR-0075 §18)
 - declared for two architectures, `x86_64` and `aarch64`. A local
   `task image` builds the host's only
 - packages from the same upstream share a layer, so an update pulls only the

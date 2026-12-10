@@ -57,7 +57,7 @@ import { z } from "zod";
 import { fetchedOrigin } from "../../wire/origin.js";
 import type { OriginSet } from "../../wire/origin.js";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.js";
-import { bindingEndpoint, bindingText } from "../../core-env.js";
+import { addressed, bindingEndpoint, bindingText } from "../../core-env.js";
 import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
 import type { HttpForwardBackend } from "../types.js";
 import { toolsFromSpecs } from "../spec.js";
@@ -105,18 +105,15 @@ const InitializeResponseSchema = z.object({
  * — same call shape as before this refactor, so existing test stubs that
  * read `init?.method` / `init?.body` keep working without changes.
  *
- * Service-binding path: `fetch(init)` constructs a `Request` against a
- * synthetic absolute URL (`http://upstream/mcp`) and dispatches via
- * `env[serviceBinding].fetch(req)`. workerd's Service binding ignores
- * the hostname (the upstream is decided by the binding) but `Request`
- * still requires an absolute URL.
+ * Service-binding path: `fetch(init)` constructs a `Request` for `/mcp`
+ * at the binding (`addressed`) and dispatches via
+ * `env[serviceBinding].fetch(req)`. The binding decides where the request
+ * goes, and workerd sends the URL's authority as its `Host`, so the URL
+ * names the authority the gateway's host dials the binding at (ADR-0075 §18).
  */
 interface Upstream {
   fetch: (init: RequestInit) => Promise<Response>;
 }
-
-/** Synthetic absolute URL used when an upstream lives behind a Service binding. */
-const SERVICE_BINDING_SYNTHETIC_HOST = "http://upstream";
 
 interface UpstreamMcpResult {
   content: Array<{ type: string; text?: string }>;
@@ -260,18 +257,18 @@ export class McpProxyToolBackend implements ToolBackend {
    * Resolve the upstream transport for this request. When the manifest
    * declares a non-empty `serviceBinding` AND the env binding is a
    * workerd `Fetcher` (duck-typed by the presence of `.fetch`), return
-   * the Service-binding transport: a synthetic absolute URL plus a
-   * fetcher that delegates to `binding.fetch(req)`. Otherwise fall back
+   * the Service-binding transport: the URL of `/mcp` at the binding
+   * (`addressed`) plus a fetcher that delegates to `binding.fetch(req)`. Otherwise fall back
    * to the URL-var path — `env[urlBinding]` resolves to a real upstream
    * URL and bytes flow through `this.fetchImpl`. Returns null when
    * neither route is configured (binding empty AND URL var empty).
    */
   private resolveUpstream(env: Env): Upstream | null {
     const endpoint = bindingEndpoint(env, this.spec.serviceBinding);
-    if (endpoint) {
-      const syntheticUrl = `${SERVICE_BINDING_SYNTHETIC_HOST}/mcp`;
+    if (endpoint !== undefined && this.spec.serviceBinding !== undefined) {
+      const url = addressed(env, this.spec.serviceBinding, "/mcp");
       return {
-        fetch: (init) => endpoint.fetch(new Request(syntheticUrl, init)),
+        fetch: (init) => endpoint.fetch(new Request(url, init)),
       };
     }
     const url = bindingText(env, this.spec.urlBinding);
@@ -293,11 +290,11 @@ export class McpProxyToolBackend implements ToolBackend {
    * deployment path that binds it, as the kind it is read as (ADR-0090 §8,
    * amended 2026-12-09).
    *
-   * The service-binding route reports the BINDING, not the synthetic URL the
-   * fetch is dressed in. `SERVICE_BINDING_SYNTHETIC_HOST` exists so workerd has
-   * a Request to route; it names no real host, and recording it would put a
-   * fictional endpoint into a provenance record — a fabricated fact in the one
-   * structure whose entire purpose is not containing any.
+   * The service-binding route reports the BINDING, not the URL the fetch is
+   * addressed to. That URL's authority is where the gateway's host dials the
+   * binding in one placement (ADR-0075 §18), and `localhost` in another, so it
+   * says where this placement reached the peer, not what the peer is; the
+   * binding is the name the declaration gives the peer in every placement.
    *
    * Returns an EMPTY set when neither route resolves, matching `resolveUpstream`
    * returning null: a backend that cannot dial has ingested nothing, and an

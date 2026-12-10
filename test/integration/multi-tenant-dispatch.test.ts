@@ -125,19 +125,21 @@ describe("multi-tenant reality smoke: instantiate() → TenantDispatchRoute (clo
     expect(route).toBeDefined();
   });
 
-  it("alice (SNI) request: forwarded to T_ALICE, full URL preserved", async () => {
+  it("alice (SNI) request: forwarded to T_ALICE, its path and query at the authority the host dials alice at", async () => {
     const route = buildRoute();
     const { fetcher: aliceF, seenUrls: aliceSeen } = makeStubFetcher("alice");
     const { fetcher: bobF,   seenUrls: bobSeen   } = makeStubFetcher("bob");
-    const env = { T_ALICE: aliceF, T_BOB: bobF } as unknown as Env;
+    // The placement gives alice's binding an address; bob's it gives none.
+    const env = { T_ALICE: aliceF, T_BOB: bobF, CLOISTER_AUTHORITIES: JSON.stringify({ T_ALICE: "alice-app:8080" }) } as unknown as Env;
     const req = new Request("https://alice.example/whatever?q=1");
 
     expect(route.match(req)).toBe(true);
     const res = await route.handle(req, env);
     expect(res.status).toBe(200);
-    expect(await res.text()).toBe("alice:https://alice.example/whatever?q=1");
+    // alice reads the name it was dialled by, not the client's (ADR-0075 §18).
+    expect(await res.text()).toBe("alice:http://alice-app:8080/whatever?q=1");
     // Cross-tenant isolation: bob's fetcher was NOT called.
-    expect(aliceSeen()).toEqual(["https://alice.example/whatever?q=1"]);
+    expect(aliceSeen()).toEqual(["http://alice-app:8080/whatever?q=1"]);
     expect(bobSeen()).toEqual([]);
   });
 
@@ -151,9 +153,11 @@ describe("multi-tenant reality smoke: instantiate() → TenantDispatchRoute (clo
     expect(route.match(req)).toBe(true);
     const res = await route.handle(req, env);
     expect(res.status).toBe(200);
-    // The /t/bob prefix is stripped before forwarding.
-    expect(await res.text()).toBe("bob:https://router.example/mcp");
-    expect(bobSeen()).toEqual(["https://router.example/mcp"]);
+    // The /t/bob prefix is stripped before forwarding, and the placement
+    // gives bob's binding no address, so the request names localhost
+    // (ADR-0075 §18).
+    expect(await res.text()).toBe("bob:http://localhost/mcp");
+    expect(bobSeen()).toEqual(["http://localhost/mcp"]);
     // Cross-tenant isolation.
     expect(aliceSeen()).toEqual([]);
   });

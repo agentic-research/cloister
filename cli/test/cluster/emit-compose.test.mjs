@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { readCompose } from "../../lib/cluster/compose-file.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
-import { GATEWAY_ARGS } from "../../lib/cluster/gateway-host.mjs";
+import { GATEWAY_ARGS, GATEWAY_BINDINGS } from "../../lib/cluster/gateway-host.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -104,7 +104,8 @@ test("emitCompose: the gateway's host gets each value of its configuration as a 
   const row = valueRow;
   cluster.bundles[0].kind.external.env = [row("INTERLACE_ACTOR_FP", { value: "sha256:abc" })];
   const out = emitCompose(cluster);
-  assert.match(out, /^ {4}environment:\n {6}- "INTERLACE_ACTOR_FP=sha256:abc"$/m);
+  // After the authorities, which every placement sets (ADR-0075 §18).
+  assert.match(out, /^ {4}environment:\n {6}- "CLOISTER_AUTHORITIES=\{\}"\n {6}- "INTERLACE_ACTOR_FP=sha256:abc"$/m);
   // Its config takes the value from workerd's environment. A secret is the
   // variable of compose's environment that holds it: the file names the
   // variable and holds no value, and compose refuses to start while it is
@@ -116,7 +117,7 @@ test("emitCompose: the gateway's host gets each value of its configuration as a 
   assert.match(secret, /^# {3}RECEIPT_KEY: secret "RECEIPT_KEY", read as env RECEIPT_SIGNING_KEY of "cloister-router"\n# {3}HMAC_KEY: secret "HMAC_KEY", read as env INTERLACE_DISCLOSURE_HMAC_KEY of "cloister-router"$/m);
   assert.deepEqual(
     readCompose(secret, { env: { RECEIPT_KEY: "k$1", HMAC_KEY: "k2" } }).services["cloister-router"].environment,
-    ["RECEIPT_SIGNING_KEY=k$1", "INTERLACE_DISCLOSURE_HMAC_KEY=k2"],
+    [`${GATEWAY_BINDINGS.authorities}={}`, "RECEIPT_SIGNING_KEY=k$1", "INTERLACE_DISCLOSURE_HMAC_KEY=k2"],
   );
   for (const env of [{ HMAC_KEY: "k2" }, { RECEIPT_KEY: "", HMAC_KEY: "k2" }]) {
     assert.throws(() => readCompose(secret, { env }), new RegExp(`^MissingVariable: required variable RECEIPT_KEY is missing a value: ${SECRET_IN_FILE}$`));
@@ -670,7 +671,11 @@ test("emitCompose: per-tenant binding shape → the gateway's address flag names
     `T_APP_ALICE should resolve to alice's socket:\n${routerBlock}`);
   assert.ok(routerBlock.includes('"--external-addr=cloister.T_APP_BOB=unix:/run/cloister-uds/bob/tenant.sock"'),
     `T_APP_BOB should resolve to bob's socket:\n${routerBlock}`);
-  assert.doesNotMatch(routerBlock, /    environment:/, "the gateway's connections are bindings, not variables");
+  // The gateway's connections are bindings, not variables. Its one variable
+  // names the authority of each address, a socket's localhost (ADR-0075 §18).
+  assert.deepEqual(readCompose(yaml).services["cloister-router"].environment, [
+    `${GATEWAY_BINDINGS.authorities}=${JSON.stringify({ T_APP_ALICE: "localhost", T_APP_BOB: "localhost" })}`,
+  ]);
 });
 
 test("emitCompose: per-tenant container gets TENANT_SOCKET env matching the derived path", () => {
@@ -1044,7 +1049,8 @@ test("emitCompose: the gateway's connection to a network peer is an address flag
   const yaml = emitCompose(asGateway(httpCluster({ gw: 8787, web: 8080 }, [["gw", "web"]]), "gw"));
   // The service is named for the Worker and the binding (ADR-0075 §14).
   assert.deepEqual(commandOf(yaml, "gw"), [...GATEWAY_ARGS, "--external-addr=cloister.WEB_URL=web:8080"]);
-  assert.doesNotMatch(serviceBlock(yaml, "gw"), /WEB_URL=http|    environment:/);
+  // Its one variable names the authority of the address (ADR-0075 §18).
+  assert.deepEqual(readCompose(yaml).services.gw.environment, [`${GATEWAY_BINDINGS.authorities}=${JSON.stringify({ WEB_URL: "web:8080" })}`]);
   assert.deepEqual(networksOf(yaml, "gw"), ["edge-gw-web"], "the flag names the peer on the network the connection is");
 });
 

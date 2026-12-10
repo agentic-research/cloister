@@ -50,7 +50,8 @@ type KekEndpoint = { fetch(request: Request): Promise<Response> };
 
 /**
  * What this module reads from the vault's environment: the text an `env://`
- * spec names, and the helper bound as KEK_HELPER.
+ * spec names, the helper bound as KEK_HELPER, and the URL a request to it is
+ * addressed to.
  *
  * A port rather than the environment itself, so this module stays free of
  * src/ and of any platform's binding types. The vault's Durable Object reads
@@ -64,6 +65,12 @@ export interface KekSourceEnv {
   text(name: string): string | undefined;
   /** What KEK_HELPER binds, when it binds anything. */
   readonly helper?: KekEndpoint;
+  /**
+   * The URL of `path` (with its query) at KEK_HELPER. Its authority is the one
+   * the vault's host dials the helper at, which workerd sends as the request's
+   * `Host` (`addressed`, src/core-env.ts, ADR-0075 §18).
+   */
+  helperUrl(path: string): string;
 }
 
 /**
@@ -194,7 +201,7 @@ class HelperKekSource implements KekSource {
     // Paired with the vault DO `#getKEK` rejection clearing so a final
     // failure here doesn't poison the DO's KEK slot for its instance
     // lifetime.
-    const url = `http://kek-helper/resolve?url=${encodeURIComponent(this.spec)}`;
+    const url = this.env.helperUrl(`/resolve?url=${encodeURIComponent(this.spec)}`);
     const ATTEMPTS = 3;
     const BACKOFF_MS = [100, 250]; // index = attempt number after the first
     let lastErr: string | null = null;

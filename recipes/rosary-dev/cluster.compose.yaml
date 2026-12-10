@@ -42,6 +42,8 @@ services:
       - uds-run-cloister-uds:/run/cloister-uds
       - cloister-do:/data
       - "./gateway:/etc/cloister:ro"
+    environment:
+      - "CLOISTER_AUTHORITIES={\"MACHE_MCP\":\"127.0.0.1:7532\",\"ROSARY_BUNDLE\":\"localhost\",\"NOTME\":\"notme-identity:8788\"}"
 
   notme-identity:
     image: notme:0.1.0

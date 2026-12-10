@@ -207,30 +207,37 @@ describe("matchTenant: path-prefix mode", () => {
 // ── TenantDispatchRoute: end-to-end ──────────────────────────────────────
 
 describe("TenantDispatchRoute: end-to-end", () => {
-  it("forwards SNI-matched request unchanged", async () => {
+  // The tenant is chosen by the client's host or path, and the request it is
+  // sent names the authority the gateway's host dials its binding at, which
+  // the placement gives as CLOISTER_AUTHORITIES, or localhost for a binding
+  // given no address (ADR-0075 §18).
+  it("forwards an SNI-matched request's path and query to the authority the host dials the tenant at", async () => {
     const { fetcher, lastUrl } = makeStubFetcher();
     const route = new TenantDispatchRoute(makeSpec([
       { name: "alice", mode: "sni", matchValue: "alice.cluster.example", binding: "T_ALICE" },
     ]));
-    const env = { T_ALICE: fetcher } as unknown as Env;
-    const req = makeRequest("https://alice.cluster.example/foo/bar");
-    expect(route.match(req)).toBe(true);
-    const res = await route.handle(req, env);
-    expect(res.status).toBe(200);
-    expect(lastUrl()).toBe("https://alice.cluster.example/foo/bar");
+    const req = () => makeRequest("https://alice.cluster.example/foo/bar?x=1");
+    expect(route.match(req())).toBe(true);
+    const unaddressed = await route.handle(req(), { T_ALICE: fetcher } as unknown as Env);
+    expect(unaddressed.status).toBe(200);
+    expect(lastUrl()).toBe("http://localhost/foo/bar?x=1");
+    const env = { T_ALICE: fetcher, CLOISTER_AUTHORITIES: JSON.stringify({ T_ALICE: "alice-app:8080" }) } as unknown as Env;
+    const addressedTo = await route.handle(req(), env);
+    expect(addressedTo.status).toBe(200);
+    expect(lastUrl()).toBe("http://alice-app:8080/foo/bar?x=1");
   });
 
-  it("forwards path-prefix-matched request with stripped path", async () => {
+  it("forwards a path-prefix-matched request with its prefix stripped", async () => {
     const { fetcher, lastUrl } = makeStubFetcher();
     const route = new TenantDispatchRoute(makeSpec([
       { name: "alice", mode: "path-prefix", matchValue: "/t/alice", binding: "T_ALICE" },
     ]));
-    const env = { T_ALICE: fetcher } as unknown as Env;
+    const env = { T_ALICE: fetcher, CLOISTER_AUTHORITIES: JSON.stringify({ T_ALICE: "alice-app:8080" }) } as unknown as Env;
     const req = makeRequest("https://router.example/t/alice/mcp");
     expect(route.match(req)).toBe(true);
     const res = await route.handle(req, env);
     expect(res.status).toBe(200);
-    expect(lastUrl()).toBe("https://router.example/mcp");
+    expect(lastUrl()).toBe("http://alice-app:8080/mcp");
   });
 
   it("unknown tenant → match() returns false (router falls through)", () => {

@@ -73,7 +73,12 @@ top-level docs describe *what*.
   which the placement sets as a variable, and binds the empty text when it
   declares none (ADR-0090 §5).
   Each half records the template's digest, and the gateway refuses to start
-  when they differ.
+  when they differ. It also binds `CLOISTER_AUTHORITIES` from the
+  environment: the authority of each address the placement gives a binding,
+  which every request through that binding names, since workerd sends a
+  request's URL authority as its `Host` (`addressed`, `src/core-env.ts`). The
+  placement sets it with the addresses (`hostStart`), and the gateway refuses
+  to start without it (ADR-0075 §18).
 - **`docs/adr/`** — every architectural decision lives here. Add a new
   numbered ADR before changing the substrate. **Per-ADR design status is
   GENERATED — see [`docs/adr/INDEX.md`](docs/adr/INDEX.md)**, derived from

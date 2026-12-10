@@ -175,14 +175,14 @@ export async function stopWorkerd(workerd) {
 /**
  * Run workerd with `args` to its exit, for a config it is expected to refuse.
  * Throws when it is still running after 20 seconds, which is workerd serving
- * the config.
+ * the config. `env` is as `startWorkerd` reads it.
  *
  * @param {string[]} args workerd's arguments
- * @param {{binary?: string}} [options] the binary, when not the pinned one
+ * @param {{binary?: string, env?: Record<string, string>}} [options] the binary, when not the pinned one; workerd's environment
  * @returns {Promise<{code: number | null, signal: string | null, output: string}>} how it exited, and what it wrote
  */
-export async function runToExit(args, { binary = WORKERD } = {}) {
-  const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"] });
+export async function runToExit(args, { binary = WORKERD, env } = {}) {
+  const child = spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env });
   let output = "";
   child.stdout.on("data", (d) => (output += d));
   child.stderr.on("data", (d) => (output += d));
