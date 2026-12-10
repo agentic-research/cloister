@@ -60,7 +60,6 @@
       "kind": {
         "serviceBindingProxy": {
           "binding": "NOTME",
-          "upstreamHost": "notme-bot",
           "stripPrefix": "/identity"
         }
       }

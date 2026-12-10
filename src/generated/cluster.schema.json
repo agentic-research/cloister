@@ -373,7 +373,7 @@
       "type": "object",
       "properties": {
         "binding": { "type": "string" },
-        "upstreamHost": { "type": "string" },
+        "upstreamHost": { "type": "string", "description": "Retired: a value is refused. A request through the binding names the authority the gateway's host dials." },
         "stripPrefix": { "type": "string" }
       },
       "required": ["binding", "upstreamHost", "stripPrefix"],

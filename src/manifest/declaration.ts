@@ -22,9 +22,10 @@ import {
   GatewaySchema,
   type Backend as DeclaredBackend,
   type Route as DeclaredRoute,
+  type ServiceBindingProxySpec as DeclaredServiceBindingProxySpec,
 } from "../generated/cloister.zod.js";
 import { checkGateway } from "./check.js";
-import type { Backend, BackendKind, Gateway, McpToolSpec, Route } from "./types.js";
+import type { Backend, BackendKind, Gateway, McpToolSpec, Route, ServiceBindingProxySpec } from "./types.js";
 
 /**
  * Read a gateway's declaration: check it against the schema's generated zod,
@@ -73,8 +74,26 @@ export function parseGatewayDeclaration(json: unknown): Gateway {
 
 function routeOf(route: DeclaredRoute): Route {
   const k = route.kind;
+  if ("serviceBindingProxy" in k) return { ...route, kind: { serviceBindingProxy: proxyOf(route.path, k.serviceBindingProxy) } };
   if (!("mcp" in k)) return { ...route, kind: k };
   return { ...route, kind: { mcp: { ...k.mcp, backends: k.mcp.backends.map(backendOf) } } };
+}
+
+/**
+ * `upstreamHost @1` is in the schema only to hold its ordinal: it named the
+ * host of the upstream URL, which the route wrote as a literal, and a request
+ * through the binding now names the authority the gateway's host dials
+ * (ADR-0075 §18). The gateway's types leave it out.
+ */
+function proxyOf(path: string, spec: DeclaredServiceBindingProxySpec): ServiceBindingProxySpec {
+  const { upstreamHost, ...kept } = spec;
+  if (upstreamHost !== "") {
+    throw new TypeError(
+      `manifest: route "${path}" sets upstreamHost, which is retired: nothing read it. A request through ` +
+        `the binding names the authority the gateway's host dials. Remove upstreamHost (ADR-0075 §18)`,
+    );
+  }
+  return kept;
 }
 
 /**

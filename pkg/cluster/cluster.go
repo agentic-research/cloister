@@ -521,7 +521,8 @@ type McpRouteSpec struct {
 }
 
 type ServiceBindingProxySpec struct {
-	Binding      string `json:"binding"`
+	Binding string `json:"binding"`
+	// Retired: a value is refused. A request through the binding names the authority the gateway's host dials.
 	UpstreamHost string `json:"upstreamHost"`
 	StripPrefix  string `json:"stripPrefix"`
 }

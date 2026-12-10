@@ -1281,10 +1281,15 @@ address on its command line and no text binding there, so the authority
 reaches the Worker as a variable its config takes from the environment, as
 the gateway's configuration values do (ADR-0090 §5).
 
+**`upstreamHost` retires.** `serviceBindingProxy.upstreamHost` named the
+host of the identity route's upstream URL. The route wrote that host as a
+literal and never read the field, and it now writes the authority instead.
+Both schemas keep the field's ordinal (ADR-0004); the `cluster.toml` parser
+and the gateway's declaration reader each refuse a value, and the canonical
+`cluster.toml` leaves the key out.
+
 **Not done.**
 
-- `serviceBindingProxy.upstreamHost` names the host the identity route
-  writes, and the route never read it. It is retired in a change of its own.
 - `inspect --env` does not read the variable. It reads the workloads a
   forwarded placement runs (Kubernetes, Knative, Cloud Run), and the parser
   places the gateway's host on none of them. A placement that does will

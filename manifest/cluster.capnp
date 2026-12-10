@@ -1276,8 +1276,11 @@ struct ServiceBindingProxySpec {
   # Name of the Fetcher binding (e.g. "NOTME").
   binding      @0 :Text;
 
-  # Hostname to use when constructing the upstream URL ("notme-bot").
-  upstreamHost @1 :Text;
+  # Retired (ADR-0075 §18). It named the host of the upstream URL, which the
+  # route wrote as a literal and never read from here; a request through the
+  # binding now names the authority the gateway's host dials. The ordinal
+  # stays (ADR-0004), and the gateway's declaration reader refuses a value.
+  upstreamHost @1 :Text $Traits.doc("Retired: a value is refused. A request through the binding names the authority the gateway's host dials.");
 
   # Prefix to strip from the request path before forwarding ("/identity").
   stripPrefix  @2 :Text;

@@ -864,6 +864,7 @@ export interface LeylineNetBackend {
 
 export interface ServiceBindingProxySpec {
   binding:      string;
+  /** Retired (ADR-0075 §18): the gateway's declaration reader refuses a value. */
   upstreamHost: string;
   stripPrefix:  string;
 }

@@ -64,6 +64,7 @@ import { undeclaredKeys } from "./toml-schema.mjs";
  *   - semantic violations (a connection names a port no bundle declares)
  *   - a `[[wires]]` row, retired by ADR-0075 §9
  *   - a `[storage]` table, retired by ADR-0078 §4
+ *   - a route's `upstreamHost` with a value, retired by ADR-0075 §18
  *
  * @param {string} tomlString
  * @returns {Promise<object>} validated Cluster
@@ -144,6 +145,21 @@ export async function parseTomlToCluster(tomlString) {
       throw new Error(
         `${path} is required and must be non-empty — capnp defaults it to "", so ` +
           `the generated schema cannot reject its absence (see 4z).`,
+      );
+    }
+  }
+
+  //    4y. A route sets no retired key. A serviceBindingProxy route's
+  //        `upstreamHost` named the host of the upstream URL, which the route
+  //        wrote as a literal, and a request through the binding now names
+  //        the authority the gateway's host dials (ADR-0075 §18). The
+  //        gateway's declaration reader refuses it in gateway/gateway.json.
+  for (const route of validated.routes ?? []) {
+    const proxy = route.kind?.serviceBindingProxy;
+    if (proxy && proxy.upstreamHost !== "") {
+      throw new Error(
+        `route ${JSON.stringify(route.path)} sets upstreamHost, which is retired: nothing read it. A request ` +
+          `through the binding names the authority the gateway's host dials. Remove upstreamHost (ADR-0075 §18)`,
       );
     }
   }

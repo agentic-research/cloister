@@ -594,6 +594,7 @@ export interface McpRouteSpec {
 export const ServiceBindingProxySpecSchema: z.ZodType<ServiceBindingProxySpec> = z.lazy(() =>
   z.object({
     binding: z.string().default(""),
+    /** Retired: a value is refused. A request through the binding names the authority the gateway's host dials. */
     upstreamHost: z.string().default(""),
     stripPrefix: z.string().default(""),
   }).strict());

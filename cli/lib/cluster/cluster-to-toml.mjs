@@ -599,6 +599,10 @@ function canonicalizeKindPayload(p) {
 function canonicalizeRoute(r) {
   const { kind, ...scalars } = r;
   const flat = { ...scalars };
+  const payloadOf = (tag, payload) =>
+    tag === "mcp"
+      ? canonicalizeMcpRouteSpec(payload)
+      : canonicalizeKindPayload(tag === "serviceBindingProxy" ? withoutUpstreamHost(r.path, payload) : payload);
 
   if (kind && typeof kind === "object" && !Array.isArray(kind)) {
     const tag = pickUnionTag(kind, "Route.kind");
@@ -606,21 +610,14 @@ function canonicalizeRoute(r) {
     const payload = kind[tag];
     if (payload !== null) {
       // Payload variant — emit a sibling subtable.
-      if (tag === "mcp") {
-        flat[tag] = canonicalizeMcpRouteSpec(payload);
-      } else {
-        flat[tag] = canonicalizeKindPayload(payload);
-      }
+      flat[tag] = payloadOf(tag, payload);
     }
     // Void variant (payload === null): emit just the discriminator.
   } else if (typeof kind === "string") {
     // Already TOML-flat (rare in practice; defense).
     flat.kind = kind;
     if (scalars[kind] !== undefined && scalars[kind] !== null) {
-      const tag = kind;
-      flat[tag] = tag === "mcp"
-        ? canonicalizeMcpRouteSpec(scalars[tag])
-        : canonicalizeKindPayload(scalars[tag]);
+      flat[kind] = payloadOf(kind, scalars[kind]);
     }
   } else {
     throw new Error(
@@ -629,6 +626,24 @@ function canonicalizeRoute(r) {
     );
   }
   return sortKeys(flat);
+}
+
+/**
+ * A serviceBindingProxy payload without `upstreamHost`, which is retired
+ * (ADR-0075 §18): the parser refuses a value, so a parsed cluster carries it
+ * as "", which the file leaves out. A cluster that carries a value is refused
+ * here too, rather than written to a file without it.
+ */
+function withoutUpstreamHost(path, spec) {
+  if (!spec || typeof spec !== "object") return spec;
+  const { upstreamHost, ...kept } = spec;
+  if (upstreamHost !== undefined && upstreamHost !== "") {
+    throw new Error(
+      `clusterToToml: route ${JSON.stringify(path)} carries upstreamHost, which is retired: a request ` +
+        `through the binding names the authority the gateway's host dials (ADR-0075 §18)`,
+    );
+  }
+  return kept;
 }
 
 /**

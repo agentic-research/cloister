@@ -197,7 +197,6 @@ path = "/identity"
 [routes.serviceBindingProxy]
 binding = "NOTME"
 stripPrefix = "/identity"
-upstreamHost = "notme-bot"
 
 [[routes]]
 kind = "mcp"

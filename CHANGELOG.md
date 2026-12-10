@@ -8,6 +8,21 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `serviceBindingProxy.upstreamHost` retires
+
+- It named the host of the identity route's upstream URL. The route wrote
+  that host as a literal and never read the field, and since ADR-0075 §18 it
+  writes the authority the gateway's host dials. The gateway's check held
+  the field to `"notme-bot"`, so every cluster declared a value that changed
+  nothing.
+- Both schemas keep its ordinal (ADR-0004), and the generated files describe
+  it as retired. The `cluster.toml` parser and the gateway's declaration
+  reader each refuse a value and say to remove it, and the canonical
+  `cluster.toml` leaves the key out. The gateway's types leave it out, as
+  they leave out the `httpForward` backend kind.
+- This repository's cluster and the `agent-cluster` and `rosary-dev` recipes
+  no longer write it.
+
 ### 2026-12 — A request through a connection names the authority its host dials
 
 - workerd sends a request's URL authority as its `Host`, and drops a `Host`
