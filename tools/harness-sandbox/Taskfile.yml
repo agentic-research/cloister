@@ -10,12 +10,6 @@ tasks:
     dir: tools/harness-sandbox
     cmds:
       - cargo build --release
-    sources:
-      - src/**/*.rs
-      - Cargo.toml
-      - Cargo.lock
-    generates:
-      - target/release/cloister-harness
 
   # `spike:libkrun` + `spike:libkrun:mediated` lived here and are DELETED with
   # tools/libkrun-spike (cloister-5624e8). They proved ADR-0044/0046's

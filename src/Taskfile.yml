@@ -18,17 +18,6 @@ tasks:
     deps: [tool-schemas, worker:wasm]
     cmds:
       - pnpm exec wrangler build
-    sources:
-      - src/**/*.ts
-      # The gateway's declaration, which the Cloudflare entry, src/cloudflare.ts
-      # (wrangler.toml's `main`), imports (ADR-0090 §2).
-      - gateway/gateway.json
-      - tsconfig.json
-      # The wasm modules the Worker imports, which worker:wasm provides.
-      - rs/target/llo-wasm/leyline_sign.wasm
-      - rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm
-    generates:
-      - .wrangler/tmp/build-*/index.js
 
   test:harness-shim:
     desc: "harness-shim CertSource contract (cloister-f2338f) — node:test under tsx, NOT vitest: the shim is a host-side Node program and the vitest suite runs inside workerd, where node:http.createServer is not implemented."

@@ -216,7 +216,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:binding-parity` | a binding the gateway's code reads (`src/` and `vault/src/`, read by TypeScript's checker, `lint/lib/env-reads.mjs`) is declared on BOTH deployment paths, as the kind it is read as (a text, a Durable Object namespace, a service), or carries a declared asymmetry, which is refused once it stops holding: in `wrangler.toml`, and on the gateway's Worker in the config the gateway's host serves, `gateway/config.capnp` as committed, evaluated (ADR-0090 §8). One declared on neither is refused too, except dev mode's names (`CLOISTER_MODE`, `DEV_*`), which only a dev run supplies. A value of `CoreEnv` or `Env` that loses their properties is refused outside `bindingNamed` (`src/core-env.ts`), the one reader of a name the code computes. The names it reads come from fields typed `BindingName<K, P>`: the rail holds each name every cluster directory's `gateway/gateway.json` gives on each path in `P` (the root's two, a recipe's workerd), as `K`, refuses a field left out unless its type admits `\| ""`, and refuses a name that reaches a reader from anywhere but the declaration. The variable an `env://` key spec names (`ConfiguredName`) is read only in the files `CONFIGURED_READS` lists. A binding a path declares that no code reads by name, and the directory's declaration names for no field of that path, is refused: a value given to it changes nothing (ADR-0090 §8, amended 2026-12-09 three times) | `cloister-9aeb3f` |
 | `cluster:jsonschema:check-drift` + `cluster:toml:schema:check` | `schema/cluster.toml.schema.json` (the published cluster.toml schema) matches LLO schema-bridge's output for `cluster.capnp`, reshaped for TOML; the parser refuses any key it does not define | [`docs/reference/cluster-toml-schema.md`](docs/reference/cluster-toml-schema.md) |
 | `lint:structured-parse` | a format with a parser is parsed, not hand-matched (`.capnp` + prose exempt) | `cloister-2fb46a` |
-| gate-integrity properties | every test file runs; every recipe is instantiable; an explicit declaration is never contradicted; a task that makes no file is skipped only by the tree stamp (`dev/tree-stamp.mjs`), and one that takes arguments runs every time it is asked | `846228` / `70df69` / `61c638` / `cloister-ca2582` |
+| gate-integrity properties | every test file runs; every recipe is instantiable; an explicit declaration is never contradicted; no task lists `sources:`, a task is skipped only by the tree stamp (`dev/tree-stamp.mjs`), and one that takes arguments runs every time it is asked | `846228` / `70df69` / `61c638` / `cloister-ca2582` |
 | no temp left (`cli/lib/dev/test-runner.mjs`) | a run of the Node tests leaves nothing in the temp directory: the run gives the tests a TMPDIR of its own, and fails, naming each entry, when one is left there. A test removes what it makes. That TMPDIR's path is as long as sun_path (108 bytes), so no unix socket can be bound beneath it on any machine: a test that binds one makes its directory under `/tmp`, as `cluster up` does (`makeChannelDir`), and removes it all the same. The run reports anything made beside its TMPDIR, where macOS binds a socket whose path is too long | `cloister-ca2582` |
 | `type-duplication` | `cluster-types.ts` never diverges from generated `cluster.zod.ts` (both mirror `cluster.capnp`) | `cloister-204ac9` |
 | `lint:spec-citation` | every `leyline-schema-spec/...` citation resolves to a real file in LLO | `cloister-e83a33` |
@@ -317,12 +317,13 @@ Taskfile and is pulled in:
 A rail that reads Taskfile text must read all of them:
 `lint/lib/taskfiles.mjs` returns the root and every flat include as one text.
 
-A task that makes files lists its `sources:` and `generates:`, and Task skips
-it while those sources are unchanged. A task that makes no file lists no
-`sources:`, so it runs every time it is asked; a slow one has the tree stamp
-as its `status:` (`dev/tree-stamp.mjs`), which skips it only when it passed on
-the tree as it is now. A list of what a check reads falls short of it, and
-Task ignores a task's arguments when it reads one (cloister-ca2582).
+No task lists `sources:` or `generates:`, so a task runs every time it is
+asked. A list of what a task reads falls short of it, a build's as much as a
+check's, and Task ignores a task's arguments when it reads one
+(cloister-ca2582). A build's own tool decides what it redoes (cargo, pnpm),
+and a slow check has the tree stamp as its `status:` (`dev/tree-stamp.mjs`),
+which skips it only when it passed on the tree as it is now. A task that makes
+a file once guards it in its command, as `apk:keygen` does the signing key.
 
 Adding a directory-scoped task means adding it there, not growing the root.
 If a new area needs more than one task, give it a Taskfile and an

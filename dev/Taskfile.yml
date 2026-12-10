@@ -60,28 +60,12 @@ tasks:
       # The build the image recipe runs (melange.yaml): wrangler bundles the
       # workerd entry, then code.capnp is written beside it. It builds into an
       # empty directory only, so an earlier build's wasm modules are not
-      # carried along.
+      # carried along. It writes the image's code and nothing a cluster
+      # declares: the config a run serves is gateway/config.capnp, which
+      # `cloister cluster generate` renders from cluster.toml
+      # (`task cluster:toml`).
       - rm -rf dist/cloister
       - node gen/emit-workerd-code.mjs dist/cloister
-    # The build writes the image's code and nothing a cluster declares. The
-    # config a run serves is gateway/config.capnp, which `cloister cluster
-    # generate` renders from cluster.toml (`task cluster:toml`). So
-    # cluster.toml is not an input here. code.capnp is written from
-    # config.capnp through cli/lib/cluster/gateway-config.mjs and what it
-    # imports, so the CLI's library is named whole: a list of its modules
-    # was stale each time one of them gained an import.
-    sources:
-      - src/**/*.ts
-      - config.capnp
-      - wrangler.toml
-      - gen/emit-workerd-code.mjs
-      - cli/lib/**/*.mjs
-      # The wasm modules the Worker imports, which worker:wasm provides.
-      - rs/target/llo-wasm/leyline_sign.wasm
-      - rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm
-    generates:
-      - dist/cloister/index.js
-      - dist/cloister/code.capnp
 
   bench:lease:
     desc: "Lease-pipeline microbenchmark (cloister-747d98). Excluded from `task lint`/`task test`. Writes results to stdout — paste into docs/perf/*.md."
@@ -299,15 +283,9 @@ tasks:
   # Output: cloister.tar — an OCI image you can `docker load` or push.
 
   apk:keygen:
-    desc: Generate the melange signing key (one-time setup)
+    desc: "Generate the melange signing key, once. `melange keygen` writes a new key over one that is there, and every package is signed with it, so the command makes none while melange.rsa and melange.rsa.pub are both there. The guard is the command's, not a `status:`, so no run of Task replaces the key, `--force` included: remove both files to make a new one."
     cmds:
-      - melange keygen melange.rsa
-    status:
-      - test -f melange.rsa
-      - test -f melange.rsa.pub
-    generates:
-      - melange.rsa
-      - melange.rsa.pub
+      - test -f melange.rsa && test -f melange.rsa.pub || melange keygen melange.rsa
 
   apk:
     desc: Build cloister APK via melange (release-style, signed)

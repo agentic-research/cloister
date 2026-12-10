@@ -59,8 +59,8 @@ test("pre-push hook honors package.json packageManager before running Task", () 
   assert.match(hook, /pnpm --version|\$PNPM_BIN --version|\$candidate" --version/, "hook must verify the selected pnpm version");
   // Non-regex substring checks (operator standing rule): the hook runs the
   // pre-push Taskfile target without --force, which would run again every
-  // build whose sources are unchanged and every check that passed on the tree
-  // being pushed (dev/tree-stamp.mjs). cloister-8e40ad, cloister-ca2582.
+  // check that passed on the tree being pushed (dev/tree-stamp.mjs).
+  // cloister-8e40ad, cloister-ca2582.
   assert.ok(hook.includes("task pre-push"), "hook runs the pre-push Taskfile target");
   assert.ok(!hook.includes("task --force pre-push"), "hook must NOT force every task to run again");
 });

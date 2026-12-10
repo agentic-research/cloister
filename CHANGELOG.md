@@ -8,6 +8,25 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Every task runs when it is asked
+
+- No Taskfile task lists `sources:` or `generates:`. Task skipped a build
+  while the files its list named were unchanged, and the lists fell short of
+  what the builds read: `bundle` bundles the gateway's declaration reader,
+  `src/manifest/declaration.ts`, which its list left out; `cluster.capnp` and
+  `cli.capnp` import `manifest/_traits.capnp`, which no generator's list
+  named; and `tool-schemas` writes what the locked zod makes of its input. A
+  change to one of those left the earlier output in place. The checks dropped
+  their lists earlier for the same reason.
+- A build's own tool decides what it redoes: cargo and pnpm keep their own
+  records, and each generator and bundler took 0.4 to 2.5 seconds warm. A
+  slow check is still skipped by the tree stamp, only when it passed on the
+  tree as it is now.
+- `apk:keygen` makes the image's signing key once, and its command makes none
+  while the key is there, so no run of Task replaces it, `--force` included.
+- `lint/test/gate-integrity.test.mjs` refuses a task that lists `sources:` or
+  `generates:`, and a `status:` other than the tree stamp.
+
 ### 2026-12 — `serviceBindingProxy.upstreamHost` retires
 
 - It named the host of the identity route's upstream URL. The route wrote
