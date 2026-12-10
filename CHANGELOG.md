@@ -8,6 +8,20 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — `task serve:local` gives workerd only what a placement writes
+
+- `task serve:local` started workerd with the shell's environment, the
+  gateway host's declared values set over it. workerd reads variables of
+  its own: WORKERD_ALL_AUTOGATES turns every autogate on for every Worker in
+  the process, and SSL_CERT_FILE and SSL_CERT_DIR name the certificates it
+  trusts. One set in the shell reached it, where no placement sets one.
+- It now gives workerd what a placement writes for the gateway's host and
+  nothing else: each literal the host declares, the empty text included, as
+  compose writes it; each secret from the shell's variable of its row's
+  name; and the authorities (ADR-0075 §18). A trust store or time zone set
+  in the shell no longer applies: workerd finds the host's own, as the image
+  finds its own.
+
 ### 2026-12 — Every task runs when it is asked
 
 - No Taskfile task lists `sources:` or `generates:`. Task skipped a build
