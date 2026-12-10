@@ -136,6 +136,10 @@ echo "→ starting cloister wrangler dev on :$CLST_PORT"
 ) &
 CLST_PID=$!
 
+# Run from the trap below, which ShellCheck does not follow, so it reads the
+# function as unreachable (SC2317) and, from ShellCheck 0.11.0, as never
+# invoked (SC2329).
+# shellcheck disable=SC2317,SC2329
 cleanup() {
   kill "$CLST_PID" "$LLO_PID" "$MACHE_PID" 2>/dev/null || true
   # workerd subprocess can outlive `pnpm exec wrangler dev` if SIGTERM races.
@@ -256,8 +260,8 @@ NAMES=$(echo "$LIST" | python3 -c "import json,sys; print(' '.join(t['name'] for
 assert_family() {
   local label="$1" pattern="$2" want="$3" got
   got=$(echo " $NAMES " | tr ' ' '\n' | grep -cE "$pattern" || true)
-  [[ "$got" -ge "$want" ]] && pass "tools/list has $got $label tool(s)" \
-                           || fail "tools/list has $got $label tool(s), want >= $want — upstream discovery likely failed"
+  if [[ "$got" -ge "$want" ]]; then pass "tools/list has $got $label tool(s)"
+  else fail "tools/list has $got $label tool(s), want >= $want — upstream discovery likely failed"; fi
 }
 
 pass "tools/list returned $COUNT tools total"
@@ -292,16 +296,16 @@ try:
 except Exception:
     print('PARSE_ERROR')
 ")
-[[ "$PHASE" == "ready" ]] && pass "status reports phase: ready" \
-                          || fail "status phase = '$PHASE' (raw: $STATUS)"
+if [[ "$PHASE" == "ready" ]]; then pass "status reports phase: ready"
+else fail "status phase = '$PHASE' (raw: $STATUS)"; fi
 
 echo
 echo "── tools/call lsp_hover on empty db (error mapping) ──────────"
 LSP=$(post_mcp "$CLST_PORT" \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lsp_hover","arguments":{"file":"/tmp/no.rs","line":1,"col":1}}}')
 ERR_CODE=$(echo "$LSP" | python3 -c "import json,sys; r=json.load(sys.stdin); print(r.get('error',{}).get('code',''))")
-[[ "$ERR_CODE" == "-32000" ]] && pass "lsp_hover → JSON-RPC -32000 (LLO inner error)" \
-                              || fail "lsp_hover did not propagate isError (got: $LSP)"
+if [[ "$ERR_CODE" == "-32000" ]]; then pass "lsp_hover → JSON-RPC -32000 (LLO inner error)"
+else fail "lsp_hover did not propagate isError (got: $LSP)"; fi
 
 echo
 echo "── PostToolUse-shaped reparse on a single file ──────────────────────"
@@ -326,8 +330,8 @@ try:
 except Exception:
     print('parse_error')
 ")
-[[ "$COLD_OK" == "yes" ]] && pass "cold reparse populated _file_index" \
-                          || fail "cold reparse failed (raw: $COLD)"
+if [[ "$COLD_OK" == "yes" ]]; then pass "cold reparse populated _file_index"
+else fail "cold reparse failed (raw: $COLD)"; fi
 
 # Edit, then reparse with single-file source (the hook shape).
 sleep 0.1  # mtime bump
@@ -351,8 +355,8 @@ try:
 except Exception:
     print('PARSE_ERROR')
 ")
-[[ "$PARSED" == "1" ]] && pass "reparse {source: <file>} auto-rewrites and parses 1 file" \
-                       || fail "single-file reparse parsed=$PARSED (raw: $REPARSE)"
+if [[ "$PARSED" == "1" ]]; then pass "reparse {source: <file>} auto-rewrites and parses 1 file"
+else fail "single-file reparse parsed=$PARSED (raw: $REPARSE)"; fi
 
 echo
 echo "── tools/call mache_list_directory through dynamic backend ──────────"
@@ -375,16 +379,16 @@ elif 'result' in r and r['result'].get('content'):
 else:
     print('NO_RESULT')
 ")
-[[ "$MACHE_OK" == "OK" ]] && pass "mache_list_directory round-trips through cloister with stripPrefix + session-id" \
-                          || fail "mache_list_directory failed: $MACHE_OK (raw: $MACHE_OUT)"
+if [[ "$MACHE_OK" == "OK" ]]; then pass "mache_list_directory round-trips through cloister with stripPrefix + session-id"
+else fail "mache_list_directory failed: $MACHE_OK (raw: $MACHE_OUT)"; fi
 
 echo
 echo "── unknown tool returns -32601 ──────────────────────────────────────"
 UNK=$(post_mcp "$CLST_PORT" \
   '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"does_not_exist","arguments":{}}}')
 UNK_CODE=$(echo "$UNK" | python3 -c "import json,sys; r=json.load(sys.stdin); print(r.get('error',{}).get('code',''))")
-[[ "$UNK_CODE" == "-32601" ]] && pass "unknown tool → -32601" \
-                              || fail "unknown tool got: $UNK"
+if [[ "$UNK_CODE" == "-32601" ]]; then pass "unknown tool → -32601"
+else fail "unknown tool got: $UNK"; fi
 
 # ── Summary ───────────────────────────────────────────────────────────────
 

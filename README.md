@@ -227,7 +227,9 @@ admits (the install refuses another, and names the range), Rust,
 and the Cap'n Proto compiler with its standard schemas (`brew install capnp` on macOS;
 `apt-get install capnproto libcapnp-dev` on Debian/Ubuntu, where the compiler
 and the schemas are separate packages). On Linux the install also links
-libdbus (`libdbus-1-dev pkg-config`).
+libdbus (`libdbus-1-dev pkg-config`). The gate, `task lint`, also runs
+[ShellCheck](https://www.shellcheck.net) (`brew install shellcheck`,
+`apt-get install shellcheck`).
 
 ```sh
 task install             # dependencies + the `cloister` command

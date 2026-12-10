@@ -8,6 +8,32 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — Every tracked shell script passes ShellCheck
+
+- Nothing read a shell script before it ran. `task lint:shell`, in
+  `task lint`, runs ShellCheck over every tracked file that is one: named
+  `.sh` or `.bash`, or with a first line that names a shell. A script in a
+  shell ShellCheck does not read is refused. No `.shellcheckrc` and no
+  `SHELLCHECK_OPTS` is read, so a machine's own settings do not change what
+  it reports.
+- What it found is fixed. `dev/e2e-smoke.sh` read seven results as
+  `test && pass || fail`, which runs `fail` too if `pass` fails; each is an
+  `if` now. `tools/dolt-grpc-demo/microvm/build-images.sh` split a string into
+  arguments to check each tool's version; a function takes them. Three loop
+  variables in `dev/lowered-kind.sh` were never read. The pre-push hook's
+  `node -e` held a JavaScript template literal in single quotes, which reads
+  as a shell expansion left unexpanded.
+- Two kinds stay, each with a directive and its reason: a cleanup function a
+  trap runs, which ShellCheck reads as unreachable and, from 0.11.0, as never
+  invoked, and two commands whose
+  `$` is for the container's shell.
+- CI's lint and verify jobs install ShellCheck from the Ubuntu archive, and
+  the README names it beside the gate's other tools. A later ShellCheck
+  reports what an earlier one does not, so a tree an older one passes can
+  still fail in CI, whose report a merge is held to.
+- Shell written inside a workflow step or a Taskfile command is not read by
+  it yet.
+
 ### 2026-12 — A check is skipped only when it passed on the tree as it is now
 
 - Task skips a task as up to date when the files its `sources:` list are
