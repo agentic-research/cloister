@@ -734,8 +734,9 @@ environment it runs in, or the `.env` file beside the compose file, and
 refuses to start without it. The file's header names each variable, and the
 file holds no value
 ([ADR-0074](adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
-`task serve:local` sets each literal over the shell's environment, which
-gives the secrets.
+`task serve:local` gives workerd each literal, each secret from the
+shell's variable of its row's name, and nothing else of the shell's
+environment.
 
 **Environment of the signing helper.** `leyline-sign-helper` is a separate
 host process that holds the master signing key (ADR-0019). These variables
