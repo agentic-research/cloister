@@ -474,7 +474,7 @@ platforms it says, and the gaps are written down.
 ## Development
 
 ```sh
-task lint      # ~2s gate, run before every commit
+task lint      # the gate, run before every commit
 task test      # workerd integration, real DOs
 task verify    # strict CI gate
 ```

@@ -120,7 +120,7 @@ generator ships as a downloadable release binary; moving `schema-bridge:build`
 onto it is `cloister-9170d0`.
 
 ```sh
-task lint            # tsc + worker tests + script/rail tests, ~2s gate
+task lint            # the gate: tsc, the worker tests, every rail and their tests
 task test            # workerd integration (real DOs, real SQLite)
 task verify          # strict CI gate: lint + capnp CLI roundtrip + companion stub
 task cluster:toml cluster:ts  # cluster.toml → gateway/ (gateway.json, config.capnp) + cluster.compose.yaml, then src/generated/cluster.ts (run after cluster.toml edits)
