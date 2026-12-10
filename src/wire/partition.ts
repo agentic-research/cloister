@@ -13,7 +13,7 @@
 // Architecture:
 //
 //   - Same `cloister_cas.wasm` artifact as cas-hash.ts — built by
-//     `task rs:cas:wasm`; the artifact lives at
+//     `cloister dev wasm`; the artifact lives at
 //     rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm.
 //   - The wasm module is instantiated synchronously via
 //     `new WebAssembly.Instance(module)` (workerd supports this for

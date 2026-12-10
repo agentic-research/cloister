@@ -14,7 +14,7 @@ import { commandFor } from "../surface.mjs";
 
 export class DevUsageError extends Error {}
 
-const SUBCOMMANDS = ["bootstrap", "serve", "test"];
+const SUBCOMMANDS = ["bootstrap", "serve", "test", "wasm"];
 
 /**
  * A dev command's arguments, parsed from its declaration (cli/surface.mjs,
@@ -107,6 +107,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         root: args.root,
         env: deps.env ?? process.env,
       });
+    }
+    if (args.subcommand === "wasm") {
+      await (deps.ensureWorkerArtifacts ?? defaultEnsureWorkerArtifacts)({
+        root: args.root,
+        env: deps.env ?? process.env,
+        log: errLog,
+      });
+      return 0;
     }
     await (deps.ensureWorkerArtifacts ?? defaultEnsureWorkerArtifacts)({
       root: args.root,

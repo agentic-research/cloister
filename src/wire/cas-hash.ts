@@ -12,7 +12,7 @@
 //
 //   - `cloister_cas.wasm` is bundled via wrangler's
 //     `[[rules]] type = "CompiledWasm"` rule. Built by
-//     `task rs:cas:wasm`; the artifact lives at
+//     `cloister dev wasm`; the artifact lives at
 //     rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm.
 //   - The wasm module is instantiated synchronously via
 //     `new WebAssembly.Instance(module)` (workerd supports this for

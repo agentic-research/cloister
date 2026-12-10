@@ -57,6 +57,35 @@ test("dev serve starts the first-party router and waits for its exit", async () 
   assert.equal(code, 7);
 });
 
+// Each task that bundles the Worker runs `dev wasm` (worker:wasm,
+// lint/test/worker-wasm.test.mjs), so the Taskfile and `dev serve` provide the
+// modules through one function.
+test("dev wasm provides the Worker's wasm modules and starts nothing", async () => {
+  let ensured;
+  const code = await main(["wasm", "--dir", CHECKOUT], {
+    ensureWorkerArtifacts: async (options) => { ensured = options; },
+    startLocalRouter: () => assert.fail("dev wasm starts no router"),
+    log: () => {},
+    errLog: () => {},
+    env: { FIXTURE: "1" },
+  });
+  assert.equal(code, 0);
+  assert.equal(ensured.root, CHECKOUT);
+  assert.deepEqual(ensured.env, { FIXTURE: "1" });
+});
+
+test("dev wasm fails, naming the module, when one cannot be provided", async () => {
+  const errors = [];
+  const code = await main(["wasm", "--dir", CHECKOUT], {
+    ensureWorkerArtifacts: async () => { throw new Error("building rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm failed"); },
+    log: () => {},
+    errLog: (m) => errors.push(m),
+    env: {},
+  });
+  assert.equal(code, 1);
+  assert.match(errors.join("\n"), /^cloister dev: building \S+cloister_cas\.wasm failed/);
+});
+
 test("dev test invokes one deterministic first-party runner", async () => {
   const calls = [];
   const code = await main(["test", "--dir", CHECKOUT], {
@@ -90,7 +119,7 @@ test("a checkout is a directory whose package.json names the package this CLI's 
 
 test("every command declared to work on a checkout refuses a cluster directory, and writes nothing there", async (t) => {
   const declared = COMMANDS.filter((c) => c.worksIn === "checkout");
-  assert.deepEqual(declared.map((c) => c.name), ["dev bootstrap", "dev serve", "dev test"]);
+  assert.deepEqual(declared.map((c) => c.name), ["dev bootstrap", "dev serve", "dev wasm", "dev test"]);
   for (const command of declared) {
     const cluster = directory(t, { "cluster.toml": "" });
     let stderr = "";
@@ -107,11 +136,12 @@ test("every command declared to work on a checkout refuses a cluster directory, 
   }
 });
 
-test("dev help has no bootstrap, router, or test side effects", async () => {
+test("dev help has no bootstrap, wasm, router, or test side effects", async () => {
   let sideEffects = 0;
   const output = [];
   const code = await main(["--help"], {
     bootstrapLocalDev: async () => { sideEffects++; },
+    ensureWorkerArtifacts: async () => { sideEffects++; },
     startLocalRouter: () => { sideEffects++; },
     runNodeTests: () => { sideEffects++; },
     log: (line) => output.push(line),
@@ -121,6 +151,7 @@ test("dev help has no bootstrap, router, or test side effects", async () => {
   assert.equal(sideEffects, 0);
   assert.match(output.join("\n"), /cloister dev bootstrap/);
   assert.match(output.join("\n"), /cloister dev serve/);
+  assert.match(output.join("\n"), /cloister dev wasm/);
   assert.match(output.join("\n"), /cloister dev test/);
 });
 

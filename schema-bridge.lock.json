@@ -32,7 +32,7 @@
     "`wasm` pins the platform-independent wasm32 modules the Worker imports, from the",
     "SAME release (cloister-dbe9c3). They replace building LLO's crates for wasm32",
     "inside cloister. Same trust rule: the digest here, not SHA256SUMS, is the root.",
-    "`task llo:wasm` verifies and places them at rs/target/llo-wasm/<name>.",
+    "`cloister dev wasm` verifies and places them at rs/target/llo-wasm/<name>.",
     "",
     "`leyline-krun-worker` is not a generator: it is LLO's microVM worker, which",
     "`cloister runtime install` places beside cloister-host-runtime (cloister-991e65).",

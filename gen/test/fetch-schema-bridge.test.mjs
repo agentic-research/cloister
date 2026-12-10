@@ -151,7 +151,7 @@ function workerWasmImports() {
 
 test("every LLO wasm module the Worker imports has a pinned digest", () => {
   // The import path is what the bundler resolves; the lock is what verifies it.
-  // A new import with no pin would make `task llo:wasm` never fetch it, and the
+  // A new import with no pin would make `cloister dev wasm` never fetch it, and the
   // build would fall back to whatever stale file happened to be on disk.
   const imported = workerWasmImports();
   assert.ok(imported.includes("leyline_sign.wasm"), `expected signet-verify.ts to import leyline_sign.wasm, saw ${imported}`);

@@ -95,7 +95,7 @@ export async function ensureBinary(name, { lock = readLock(), target = hostTarge
   });
 }
 
-/** Where `task llo:wasm` places a verified module. A FIXED path, because the
+/** Where `ensureWasm` places a verified module. A FIXED path, because the
  * Worker imports it statically; the digest check, not the path, carries the
  * version — a module left over from another pin fails it and is refetched. */
 export const WASM_DIR = resolve(ROOT, "rs/target/llo-wasm");

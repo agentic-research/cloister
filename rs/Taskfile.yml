@@ -8,9 +8,8 @@ env:
 
 tasks:
   test:
-    desc: "Rust gates required before worker tests: wasm artifacts + host test suites. Sequenced to avoid Cargo package/artifact lock contention."
+    desc: "Rust gates required before worker tests: the host test suites. Sequenced to avoid Cargo package/artifact lock contention. The wasm modules the Worker imports come from `worker:wasm`, which runs `cloister dev wasm`."
     cmds:
-      - task: cas:wasm
       - task: sign:host
       - task: cas:test
       - task: host-runtime:test
@@ -38,9 +37,10 @@ tasks:
       - cargo build -p leyline-sign
 
   # `sign:wasm` (cargo-building leyline-sign for wasm32) is gone: the Worker
-  # now imports LLO's published, digest-pinned leyline_sign.wasm via the root
-  # `llo:wasm` task (cloister-dbe9c3). cas:wasm stays until LLO's
-  # leyline_cas_ffi.wasm exports what cloister-cas adds (ley-line-open-dbacd2).
+  # now imports LLO's published, digest-pinned leyline_sign.wasm, which
+  # `cloister dev wasm` fetches (cloister-dbe9c3). It also builds
+  # cloister_cas.wasm from crates/cas, until LLO's leyline_cas_ffi.wasm exports
+  # what cloister-cas adds (ley-line-open-dbacd2).
 
   sign:host:
     desc: "Build-check LLO's leyline-sign crate with the host feature (cloister-99165e). The host feature is enabled via the target-cfg dep row in rs/crates/cas/Cargo.toml (cargo forbids `--features feat -p external-pkg`). LLO owns the host-side unit + adversarial test suites upstream (rs/ll-open/sign/tests/); cloister's job here is verifying the crate compiles with the host closure the ADR-0019 helper needs."
@@ -63,17 +63,6 @@ tasks:
     cmds:
       - cargo build --release --bin leyline-sign-helper -p leyline-sign
       - 'echo "binary: $(pwd)/target/release/leyline-sign-helper ($(wc -c < target/release/leyline-sign-helper) bytes)"'
-
-  cas:wasm:
-    desc: "Build cloister-cas (LLO leyline-cas-ffi bridge) for wasm32 (cloister-713b4e). Requires `rustup target add wasm32-unknown-unknown` once."
-    cmds:
-      - cargo build --release --target wasm32-unknown-unknown -p cloister-cas
-      - 'echo "wasm artifact: $(pwd)/target/wasm32-unknown-unknown/release/cloister_cas.wasm ($(wc -c < target/wasm32-unknown-unknown/release/cloister_cas.wasm) bytes)"'
-    sources:
-      - crates/cas/src/**/*.rs
-      - crates/cas/Cargo.toml
-    generates:
-      - target/wasm32-unknown-unknown/release/cloister_cas.wasm
 
   cas:test:
     desc: "Test the cloister-cas bridge crate. Native tests only; wasm32 behavior is covered by the upstream leyline-cas-ffi test suite."

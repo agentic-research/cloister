@@ -112,17 +112,19 @@ jobs:
           packages: capnproto libdbus-1-dev pkg-config strace shellcheck
 
       - name: Install Rust toolchain (1.95.0 — pinned by rs/rust-toolchain.toml) + wasm32 target
-        # Required by `task rs:cas:wasm` and `task rs:sign:host`, both
-        # deps of `task test` → `task lint`. cloister_cas.wasm is loaded by
+        # Required by `task worker:wasm` and `task rs:sign:host`, both
+        # run by `task test` → `task lint`. worker:wasm runs `cloister dev
+        # wasm`, which builds cloister_cas.wasm, loaded by
         # src/wire/cas-hash.ts; without it, vitest-pool-workers fails every
-        # test file at module init. (leyline_sign.wasm is no longer built
-        # here — `task llo:wasm` fetches LLO's digest-pinned asset,
+        # test file at module init. (leyline_sign.wasm is not built here:
+        # `cloister dev wasm` fetches LLO's digest-pinned asset,
         # cloister-dbe9c3.)
         #
         # Install 1.95.0 explicitly (matching rs/rust-toolchain.toml,
         # pinned by ADR-0019 §"Implementation pins") to avoid a parallel
-        # rustup-download race: `task lint` runs `rs:sign:host` +
-        # `rs:cas:wasm` concurrently via Task's dep parallelism. If
+        # rustup-download race: `task lint` runs `rs:test` and
+        # `worker:wasm` concurrently via Task's dep parallelism, and both
+        # run cargo (`worker:wasm` builds cloister_cas.wasm). If
         # the installed channel here is `stable`, cargo's rustup-proxy
         # sees the override file and BOTH parallel cargo invocations
         # race-fetch 1.95.0 into the same ~/.rustup/downloads/*.partial
@@ -166,7 +168,7 @@ jobs:
         run: cd rs && cargo --version && rustc --version
 
       - name: Lint (the inner-loop gate)
-        # `task lint` chains: task tool-schemas → rs:test + llo:wasm → tsc
+        # `task lint` chains: task tool-schemas → rs:test + worker:wasm → tsc
         # --noEmit → vitest in workerd → the script/rail node:test suites.
         #
         # NOTE: this job's `name:` above is a REQUIRED status check in main's
@@ -331,7 +333,7 @@ jobs:
 
       - name: Pre-warm rustup toolchain
         # See the lint job's matching step. `task verify` fans out
-        # `lint` (which runs rs:sign:host + rs:cas:wasm in parallel)
+        # `lint` (which runs rs:test and worker:wasm in parallel)
         # AND `rs:sign:host-extras` + `rs:audit`; pre-warming avoids
         # the parallel rustup-download race.
         run: cd rs && cargo --version && rustc --version

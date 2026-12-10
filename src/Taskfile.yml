@@ -9,8 +9,9 @@ vars:
 
 tasks:
   worker:wasm:
-    desc: "Provide each wasm module the Worker imports: LLO's leyline_sign.wasm, fetched and checked against its pinned digest (llo:wasm), and cloister_cas.wasm, built for wasm32 (rs:cas:wasm). Every task that bundles the Worker depends on it, so it builds what it imports wherever it runs. cli/lib/dev/worker-artifacts.mjs lists the same modules for the CLI, and lint/test/worker-wasm.test.mjs holds this task to that list, and each task that bundles the Worker to the modules."
-    deps: [llo:wasm, rs:cas:wasm]
+    desc: "Provide each wasm module the Worker imports, through `cloister dev wasm`: LLO's leyline_sign.wasm, fetched and checked against its pinned digest, and cloister_cas.wasm, built for wasm32 by cargo, which rebuilds only what changed. `cloister dev serve` provides them through the same function (ensureWorkerArtifacts, cli/lib/dev/worker-artifacts.mjs), whose test holds its list to src/'s imports. Every task that bundles the Worker depends on this one, so it has what it imports wherever it runs (lint/test/worker-wasm.test.mjs)."
+    cmds:
+      - node bin/cloister.mjs dev wasm --dir .
 
   build:
     desc: Bundle Worker for Cloudflare / wrangler dev
@@ -35,11 +36,8 @@ tasks:
       - "{{.NODE_TSX}} --test lint/test/harness-shim-cert-source.test.mjs"
 
   test:
-    # `llo:wasm` is required because src/wire/signet-verify.ts imports
-    # rs/target/llo-wasm/leyline_sign.wasm; without it vitest-pool-workers
-    # fails every test file at module init. It is LLO's published release
-    # asset, digest-pinned in schema-bridge.lock.json — no longer compiled
-    # here (cloister-dbe9c3).
+    # `worker:wasm` provides the wasm modules src/ imports; without them
+    # vitest-pool-workers fails every test file at module init.
     #
     # `rs:sign:host` runs the host-binary integration + adversarial test
     # suites (cloister-99165e, ADR-0019). Wired into `task test` so the
@@ -50,7 +48,7 @@ tasks:
     # correct behavior. Without this wire-up, the failing tests don't
     # gate the merge — which defeats the entire point of the gate.
     desc: Run tests inside workerd (real DOs, real SQLite)
-    deps: [tool-schemas, rs:test, llo:wasm]
+    deps: [tool-schemas, rs:test, worker:wasm]
     # The suite runs through miniflare, so the installed packages are part of
     # what it tests. The stamp does not read node_modules, but it reads the
     # lockfile and pnpm-workspace.yaml they are installed from, where a

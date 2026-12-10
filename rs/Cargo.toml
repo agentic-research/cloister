@@ -9,10 +9,11 @@
 #   - `cargo build -p leyline-sign` build-checks the NATIVE crate (host
 #     helper, host-extras closure). The wasm32 `leyline_sign.wasm` the
 #     Worker loads is no longer built here: it is LLO's digest-pinned
-#     release asset, fetched by `task llo:wasm` (cloister-dbe9c3), and
-#   - `cargo build --target wasm32-unknown-unknown -p cloister-cas`
-#     emits `cloister_cas.wasm` from the local bridge crate (until LLO's
-#     cas-ffi asset carries its exports, ley-line-open-dbacd2).
+#     release asset, fetched by `cloister dev wasm` (cloister-dbe9c3), and
+#   - `cargo build --target wasm32-unknown-unknown -p cloister-cas`, which
+#     `cloister dev wasm` runs, emits `cloister_cas.wasm` from the local
+#     bridge crate (until LLO's cas-ffi asset carries its exports,
+#     ley-line-open-dbacd2).
 #
 # Both git deps are pinned by SHA in `crates/cas/Cargo.toml`; bumping
 # either rev is a deliberate act and re-runs the cross-runtime fixture

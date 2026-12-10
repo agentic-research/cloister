@@ -187,6 +187,20 @@ export const COMMANDS = [
     ],
   },
   {
+    name: "dev wasm",
+    worksIn: "checkout",
+    usage: "cloister dev wasm [--dir <checkout>]",
+    summary: "Provide the wasm modules the local Worker imports",
+    detail:
+      "Fetches LLO's leyline_sign.wasm, checked against the digest schema-bridge.lock.json pins, " +
+      "and builds cloister_cas.wasm for wasm32 with cargo, which rebuilds only what changed. " +
+      "Run it before a tool that bundles the Worker (wrangler, vitest's Workers pool); " +
+      "`cloister dev serve` runs it itself.",
+    flags: [
+      { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
+    ],
+  },
+  {
     name: "dev test",
     worksIn: "checkout",
     usage: "cloister dev test [--dir <checkout>]",
