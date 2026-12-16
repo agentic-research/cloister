@@ -284,17 +284,39 @@ test("a peer that is a bundle reached at a TCP port is reached where cluster.tom
   assert.throws(() => hostRunAddresses(repeated), { message: `HAND_ADDRESSES gives ${service}, which cluster.toml gives this host as 127.0.0.1:9000: remove it there` });
 });
 
-test("workerd's environment is this shell's, with each literal value the gateway's host declares set over it, and a secret left to the shell (ADR-0090 §5)", async () => {
+test("workerd's environment is what a placement writes for the gateway's host: each literal it declares, each secret from the shell's variable of its row's name, and the authorities, and nothing else of the shell's (ADR-0090 §5)", async () => {
+  const rows = [
+    ["LEVEL", 'value = "debug"'],
+    ["EMPTY", 'value = ""'],
+    ["KEY", 'secret = "gateway-key"'],
+    ["ABSENT", 'secret = "absent-key"'],
+  ];
   const toml = clusterToml([]).replace(
     'state = "gateway-store"\n',
-    'state = "gateway-store"\n\n[[bundles.external.env]]\nname = "LEVEL"\nvalue = "debug"\n\n[[bundles.external.env]]\nname = "KEY"\nsecret = "gateway-key"\n',
+    () => `state = "gateway-store"\n${rows.map(([name, value]) => `\n[[bundles.external.env]]\nname = "${name}"\n${value}\n`).join("")}`,
   );
   const cluster = await parseTomlToCluster(toml);
-  const shell = { LEVEL: "from the shell", KEY: "from the shell", OTHER: "x", [GATEWAY_BINDINGS.authorities]: "from the shell" };
-  assert.deepEqual(serveEnvironment(cluster, shell), { LEVEL: "debug", KEY: "from the shell", OTHER: "x", [GATEWAY_BINDINGS.authorities]: "{}" });
-  assert.equal(shell.LEVEL, "from the shell", "the shell's environment was changed");
+  // workerd reads variables of its own, which no placement sets: the first
+  // turns every autogate on for every Worker in the process (ADR-0013), the
+  // second names the certificates it trusts.
+  const shell = {
+    LEVEL: "from the shell",
+    EMPTY: "from the shell",
+    KEY: "from the shell",
+    "gateway-key": "the secret's name",
+    WORKERD_ALL_AUTOGATES: "",
+    SSL_CERT_FILE: "/elsewhere/certificates.pem",
+    PATH: "/usr/bin",
+    [GATEWAY_BINDINGS.authorities]: "from the shell",
+  };
+  const before = { ...shell };
+  // A literal is the declared one, the empty text included, as compose
+  // writes it; a secret is read by its row's name, and one the shell lacks is
+  // left unset.
+  assert.deepEqual(serveEnvironment(cluster, shell), { LEVEL: "debug", EMPTY: "", KEY: "from the shell", [GATEWAY_BINDINGS.authorities]: "{}" });
+  assert.deepEqual(shell, before, "the shell's environment was changed");
   // The authorities are the run's, as a placement sets them (ADR-0075 §18).
-  assert.deepEqual(serveEnvironment(cluster, {}, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
+  assert.deepEqual(serveEnvironment(cluster, {}, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", EMPTY: "", [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
 });
 
 /**

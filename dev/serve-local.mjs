@@ -43,14 +43,14 @@
 //   `task do:harden` locks down. It is given as
 //   `--directory-path=do-storage=<path>`, and must exist.
 //
-// And in workerd's environment:
+// And in workerd's environment, what a placement writes for the gateway's
+// host and nothing else of this shell's (`serveEnvironment`):
 //
 // - The gateway's configuration values (ADR-0090 §5). The config takes each
 //   one cloister-router declares in cluster.toml from the environment, and
 //   binds every other to the empty text. A placement sets a declared literal,
-//   and so does this run, over this shell's variable of that name. A declared
-//   secret is read from this shell, where a run on this host keeps it
-//   (`serveEnvironment`).
+//   and so does this run. A declared secret is read from this shell's
+//   variable of its row's name, where a run on this host keeps it.
 // - The authority of each address this run gives (ADR-0075 §18), which the
 //   gateway names in every request through the binding that reaches it:
 //   CLOISTER_AUTHORITIES, a JSON object from the binding's name to the
@@ -58,6 +58,11 @@
 //   from the config this run serves (`gatewayServiceBindings`), so the
 //   template's `KEK_HELPER` and the inputs that run in no bundle are named
 //   too. The gateway refuses to start without it.
+//
+// workerd reads variables of its own, which no placement sets:
+// WORKERD_ALL_AUTOGATES turns every autogate on for every Worker in the
+// process (ADR-0013, Inv 21), and SSL_CERT_FILE names the certificates it
+// trusts. So every other variable of this shell's is left out.
 //
 // dev/test/serve-local.test.mjs holds the names to the external services of
 // the root's gateway/config.capnp, and runs workerd on a rendered config
@@ -80,7 +85,7 @@ import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 
-import { hostTarget } from "../cli/lib/cluster/connections.mjs";
+import { envSource, hostTarget } from "../cli/lib/cluster/connections.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, gatewayServiceBindings } from "../cli/lib/cluster/gateway-config.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { GATEWAY_TEMPLATE } from "../cli/lib/cluster/generate.mjs";
@@ -205,13 +210,14 @@ export function hostStore(env = process.env) {
 }
 
 /**
- * workerd's environment for a run on this host: `env`, with each
- * configuration value the gateway's host declares as a literal set to it, as
- * a placement sets it (ADR-0090 §5), and the authority of each address the
- * run gives (`hostRunAuthorities`) as GATEWAY_BINDINGS.authorities
- * (ADR-0075 §18). A value it declares as a secret is left as `env` has it.
- * One it does not declare is the empty text in its config, so `env`'s
- * variable of that name is never read.
+ * workerd's environment for a run on this host: what a placement writes for
+ * the gateway's host, and nothing else of `env`. Each configuration value the
+ * host declares as a literal is set to it, as a placement sets it
+ * (ADR-0090 §5); one it declares as a secret is `env`'s variable of the row's
+ * name, and absent when `env` has none; and the authority of each address the
+ * run gives (`hostRunAuthorities`) is GATEWAY_BINDINGS.authorities
+ * (ADR-0075 §18). workerd reads variables of its own, which no placement
+ * sets, so `env`'s are left out.
  *
  * @param {object} cluster a parsed cluster
  * @param {Record<string, string | undefined>} env
@@ -220,9 +226,14 @@ export function hostStore(env = process.env) {
  */
 export function serveEnvironment(cluster, env = process.env, authorities = {}) {
   const host = gatewayHost(cluster);
-  const out = { ...env };
+  /** @type {Record<string, string | undefined>} */
+  const out = {};
   for (const row of host === null ? [] : gatewayValueRows(host)) {
-    if (typeof row.value === "string" && row.value !== "") out[row.name] = row.value;
+    if (envSource(row) === "secret") {
+      if (env[row.name] !== undefined) out[row.name] = env[row.name];
+    } else {
+      out[row.name] = row.value;
+    }
   }
   out[GATEWAY_BINDINGS.authorities] = JSON.stringify(authorities);
   return out;
