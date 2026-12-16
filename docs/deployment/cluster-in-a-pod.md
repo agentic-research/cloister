@@ -202,8 +202,8 @@ SKIP_PHASE_A=1 task cluster:test   # cluster boot only
 SKIP_PHASE_B=1 task cluster:test   # image smokes only
 ```
 
-`task cluster:test` is **not** wired into `task lint`. The fast inner-
-loop gate (`task lint`) stays ~2 s; integration is opt-in. Logs land
+`task cluster:test` is **not** wired into `task lint`. The inner-loop
+gate (`task lint`) boots no cluster; integration is opt-in. Logs land
 under `/tmp/cloister-integration/`. Authenticated traffic through the
 cluster is **out of scope** here — that's covered by Tier 2 (which
 requires the companion-in-pod topology).

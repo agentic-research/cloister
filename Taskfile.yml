@@ -74,7 +74,7 @@ tasks:
       - docker build --file test/install-image/Dockerfile --tag cloister-install-test:local .
 
   lint:
-    desc: "Fast gate — tsc + worker tests + plugin tests + mermaid + paths + timing + bundle-isolation + tenant-docs + cluster-toml contracts + upstream-pin coherence (lint:upstream-pins) + cluster-zod runtime validation. Runs ≤2s. Use this in inner-loop dev. For Tier 1 integration (image builds + cluster boot), see `task cluster:test` (opt-in, slower)."
+    desc: "The gate, run before every commit: tsc, the worker tests, and every rail with the tests that hold it, each a task in `deps`. It boots no cluster: for Tier 1 integration (image builds + cluster boot), see `task cluster:test` (opt-in, slower)."
     # `cluster:zod:verify` runtime-validates cluster.ts against ClusterSchema.
     # Previously only in `task verify`; promoted to `task lint` after a
     # cedcf3 Phase 1 schema-change drifted past lint and only surfaced
