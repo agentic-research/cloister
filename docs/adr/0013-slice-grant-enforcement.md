@@ -635,6 +635,17 @@ config takes from no binding ([ADR-0090](0090-the-gateway-runs-what-its-cluster-
   reads.
 - `cli/test/cluster/gateway-config.test.mjs` has the render refuse an env
   row named WORKERD_ALL_AUTOGATES, its value empty, on the gateway's host.
+- `dev/test/serve-local.test.mjs` has a run on a developer's host give
+  workerd what a placement writes for the gateway's host, and nothing else
+  of the shell's (2026-12-10). `task serve:local` gave it the shell's
+  environment with the declared values set over it, so a variable workerd
+  reads reached it from the shell. Asked through a getenv probe on Linux,
+  the pinned workerd reads WORKERD_ALL_AUTOGATES, WORKERD_GC_STRESS,
+  KJ_CLEAN_SHUTDOWN, SSL_CERT_FILE and SSL_CERT_DIR, which name the
+  certificates it trusts, TZ, the locale's variables and ICU's, and the
+  tuning variables of the libraries it carries. No placement writes one of
+  them, and now neither does that run. The time zone and the certificates
+  it finds without them are the host's files, as the image's are its own.
 
 ### What is still open
 
@@ -642,14 +653,10 @@ config takes from no binding ([ADR-0090](0090-the-gateway-runs-what-its-cluster-
   variable by what the gateway's code reads, and not by what workerd
   reads. Code that read a binding under a name workerd also takes from its
   environment would have the placement set it. Which names workerd takes is
-  listed nowhere a test can read, as the modules it builds in are not.
-- **A run on a developer's host.** `task serve:local` gives workerd the
-  shell's environment, with the declared values set over it
-  (`dev/serve-local.mjs`), so a WORKERD_ALL_AUTOGATES in that shell reaches
-  it. Giving that run a placement's environment and nothing else would
-  close it. What else workerd reads from a host's environment, on each
-  system a developer runs it on, has not been read, and that is the first
-  step.
+  listed nowhere a test can read, as the modules it builds in are not. The
+  probe above lists the names one run on Linux asked for, a floor: it sees
+  a name asked through getenv on a path that run took, and nothing a run on
+  another system asks.
 - **What a Worker can import.** Unchanged from the amendment above.
 - **What a `text` binding says.** Unchanged from the 2026-12-05 amendment.
 
