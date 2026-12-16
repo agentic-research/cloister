@@ -169,7 +169,7 @@ export class PreconditionError extends Error {
  * @property {import("./targets.mjs").HarnessTarget} target
  *                                         The harness-targets.mjs row.
  * @property {any} service                 The vaultProxyServices row.
- * @property {import("./targets.mjs").SkillDeclaration[]} skills
+ * @property {readonly import("./targets.mjs").SkillDeclaration[]} skills
  *                                         Declared skills, verified BEFORE
  *                                         minting (ADR-0061).
  * @property {AuthPlan} auth
@@ -259,7 +259,7 @@ export class PreconditionError extends Error {
  * @property {(child: unknown) => void} [killProcessGroup]
  * @property {(ports: number[]) => void} [assertPortsFree]
  * @property {Record<string,string|undefined>} [env]
- * @property {Function} [loadHarnessConfig]
+ * @property {typeof import("./targets.mjs").loadHarnessConfig} [loadHarnessConfig]
  * @property {Function} [resolveNativeHelper]
  * @property {Function} [startLocalRouter]
  * @property {(o: {root: string, env?: Record<string,string|undefined>, log?: (m: string) => void}) => Promise<void>} [ensureWorkerArtifacts]

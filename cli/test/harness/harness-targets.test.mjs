@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import {
   DEFAULT_TARGET,
@@ -95,6 +96,51 @@ test("names are unique across targets and services", () => {
     const names = list.map((x) => x.name);
     assert.equal(new Set(names).size, names.length, `${label} have unique names`);
   }
+});
+
+// ── The declaration is read by the CLI's one reader of it ─────────────────
+
+/**
+ * Runs `read` on the shipped cluster.toml with `change` applied to its first
+ * harness target, written to a directory removed afterwards.
+ */
+async function withFirstTarget(change, read) {
+  const doc = /** @type {any} */ (parseToml(readFileSync(resolve(ROOT, "cluster.toml"), "utf8")));
+  change(doc.gateway.harnessTargets[0]);
+  const dir = mkdtempSync(join(tmpdir(), "harness-target-"));
+  try {
+    const path = join(dir, "cluster.toml");
+    writeFileSync(path, stringifyToml(doc));
+    return await read(path);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("the shipped cluster.toml, written back unchanged, is read as it is", async () => {
+  // The two tests below change one value. This one holds the round trip, so
+  // a refusal there is the changed value's.
+  const shipped = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
+  await withFirstTarget(() => {}, async (path) => {
+    assert.deepEqual(await loadHarnessConfig(path), shipped);
+  });
+});
+
+test("a stripEnv written as one string is refused, not spread into characters that strip nothing", async () => {
+  // Read unchecked, `stripEnv = "<key env>"` was spread into its characters
+  // (envStripFor), so the variable it names stayed in the confined harness's
+  // environment, with the key in it.
+  await withFirstTarget((t) => { t.stripEnv = t.apiKeyEnv; }, async (path) => {
+    await assert.rejects(loadHarnessConfig(path), (error) =>
+      error instanceof UsageError && error.message.startsWith(`${path}: `) && error.message.includes("stripEnv"));
+  });
+});
+
+test("a key a harness target does not declare is refused, not dropped", async () => {
+  await withFirstTarget((t) => { t.stripEnvs = t.stripEnv; }, async (path) => {
+    await assert.rejects(loadHarnessConfig(path), (error) =>
+      error instanceof UsageError && error.message.includes("stripEnvs"));
+  });
 });
 
 // ── Resolution ────────────────────────────────────────────────────────────

@@ -455,7 +455,9 @@ export async function resolvePlan(request, deps = {}) {
   // literals (lint:harness-target-literals enforces it). Cross-checked against
   // cluster.toml's vaultProxyServices before anything is minted, so a
   // disagreement is a named error here rather than a provider 401 later.
-  let target, service, skills = [];
+  let target, service;
+  /** @type {readonly import("./targets.mjs").SkillDeclaration[]} */
+  let skills = [];
   try {
     const cfg = await readHarnessConfig(resolve(root, "cluster.toml"));
     target = resolveTargetByName(cfg.targets, request.targetName);
@@ -501,7 +503,7 @@ export async function resolvePlan(request, deps = {}) {
 
 /**
  * resolveTarget takes argv; this takes the already-parsed name. One vocabulary.
- * @param {any[]} targets @param {string|null} name
+ * @param {readonly import("./targets.mjs").HarnessTarget[]} targets @param {string|null} name
  */
 function resolveTargetByName(targets, name) {
   return resolveTarget(targets, name ? ["--target", name] : []);
