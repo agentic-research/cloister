@@ -83,6 +83,11 @@ tasks:
     cmds:
       - node lint/rust-exits.mjs
 
+  lint:runtime-processes:
+    desc: "The runtime commands start a process only where PROCESS_STARTERS lists it, each entry naming its exit (ADR-0063, cloister-17e502): the modules they reach are read from their imports with TypeScript's parser, from the group's module and each module whose function the CLI's root hands the group, and a module that imports anything but tracked files and the builtins and packages INERT lists, or runs code by a value it computes, is held as one that starts a process. Each name the root hands the group is listed, and an entry of any list no longer needed is refused, so the lists only shrink."
+    cmds:
+      - node lint/runtime-processes.mjs
+
   lint:guarantees:
     desc: "What holds each of core's five guarantees (ADR-0081 §2), in core and on every placement kind: GUARANTEES in lint/guarantees.mjs states them word for word as the ADR does, cites tests and CI jobs that check them, and lists each gap with the work that ends it. A cited test is one the gate runs, registered once under that title, and run to its end (lint/lib/test-registrations.mjs reports a skip, a condition, a loop, an early return or a skipping hook as not run); a cited CI job runs on every pull request into main with no condition of its own, ci-ok fails when it fails, and one of its steps runs exactly `task <name>` from the root; a gap's exit names a bead, a repo#N issue or an ADR."
     cmds:

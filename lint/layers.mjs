@@ -468,7 +468,7 @@ export function allowedImport(from, to) {
 }
 
 /** A relative script specifier, resolved to a tracked file the way Node and TypeScript do here. */
-function resolveScript(importer, spec, tracked) {
+export function resolveScript(importer, spec, tracked) {
   // A package is no layer's; a driver's platform module stands for that driver.
   if (!spec.startsWith(".")) return platformLayer(spec) === null ? null : spec;
   const base = posix.normalize(posix.join(posix.dirname(importer), spec));
