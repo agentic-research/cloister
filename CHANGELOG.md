@@ -8,6 +8,27 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The runtime commands start a process only where a list names it
+
+- `task done`'s rule 50 counted the lines naming a call that starts a
+  process in two directories, against a baseline of 9. It counted import
+  lines and a renamed injection, missed the two command modules split from
+  `runtime.mjs`, and failed on main at 10, and no CI job runs `task done`.
+- `lint:runtime-processes`, in the gate, reads the modules the runtime
+  commands reach from their imports, with TypeScript's parser, from the
+  group's module and each module whose function the CLI's root hands it. A
+  module that imports anything but tracked files and the builtins and
+  packages `INERT` lists, or runs code by a value it computes (a computed
+  `import()`, `eval`, `process.getBuiltinModule` and the like), is held as
+  starting a process, and `PROCESS_STARTERS` lists it with its exit
+  (ADR-0063, cloister-17e502). Each name the root hands the group is listed
+  too, and an entry no longer needed is refused, so the lists only shrink.
+- It holds three modules: the compatibility client and its installer, which
+  go with the host runtime (ADR-0079, ADR-0084), and the generated schema's
+  loader, whose tsx starts esbuild's service in a checkout to strip the
+  schema's types. That one goes when the CLI loads the file with Node's own
+  type stripping.
+
 ### 2026-12 — `cloister run` reads cluster.toml through the CLI's one reader
 
 - The harness read `[[gateway.harnessTargets]]`, `[[gateway.vaultProxyServices]]`
