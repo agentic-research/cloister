@@ -526,11 +526,10 @@ and `cluster.compose.yaml`. `task cluster:ts` then regenerates
 `task lint` fails while either is stale, and names the task that regenerates
 it. Commit what they change.
 
-Two ancillary tasks for non-routine cases:
+One more task checks without writing:
 
 ```sh
 task cluster:toml:roundtrip                          # drift gate — task verify runs this
-task cluster:toml:export -- --write cluster.toml     # reverse-only (rare — when you edited cluster.ts directly)
 ```
 
 `cluster.toml` is the operator surface ([ADR-0025](docs/adr/0025-bidi-toml-pipeline.md));

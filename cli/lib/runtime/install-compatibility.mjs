@@ -13,9 +13,10 @@ import {
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { arch as hostArch } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join } from "node:path";
 
 import { writeGeneratedFile } from "../atomic-write.mjs";
+import { ensureBinary } from "./llo-release.mjs";
 import { PROVIDER_SCHEMA, readProviderRecord, sha256File } from "./provider-record.mjs";
 
 export class CompatibilityInstallError extends Error {}
@@ -106,9 +107,9 @@ function defaultProvisionCas(hostRuntime, stateDir) {
   }
 }
 
+/** LLO's krun worker, as the checkout at `root` pins it (its schema-bridge.lock.json). */
 async function defaultFetchKrunWorker(root, target) {
-  const { ensureBinary } = await import(resolve(root, "gen/fetch-schema-bridge.mjs"));
-  return ensureBinary("leyline-krun-worker", { target });
+  return ensureBinary("leyline-krun-worker", { root, target });
 }
 
 /**

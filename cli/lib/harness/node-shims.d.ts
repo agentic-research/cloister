@@ -33,10 +33,17 @@ declare module "node:child_process" {
   ): { status: number | null; error?: Error };
 }
 
+// The pinned-release fetch (cli/lib/runtime/llo-release.mjs), which
+// ensureWorkerArtifacts reaches for the Worker's wasm, writes a verified asset
+// to a private file of this process, sets its mode, and renames it into the
+// cache: `writeFileSync` with bytes and options, `chmodSync`, `renameSync`,
+// `randomBytes`, `arch` and `process.pid` below are its.
 declare module "node:fs" {
   export function readFileSync(path: string, encoding: string): string;
   export function readFileSync(path: string): Uint8Array;
-  export function writeFileSync(path: string, data: string): void;
+  export function writeFileSync(path: string, data: string | Uint8Array, options?: { mode?: number; flag?: string }): void;
+  export function chmodSync(path: string, mode: number): void;
+  export function renameSync(from: string, to: string): void;
   export function rmSync(path: string, options?: { force?: boolean; recursive?: boolean }): void;
   export function existsSync(path: string): boolean;
   export function readdirSync(path: string): string[];
@@ -54,11 +61,13 @@ declare module "node:crypto" {
     digest(encoding: "hex"): string;
   }
   export function createHash(algorithm: string): Hash;
+  export function randomBytes(size: number): { toString(encoding: "hex"): string };
 }
 
 declare module "node:os" {
   export function homedir(): string;
   export function platform(): string;
+  export function arch(): string;
 }
 
 declare module "node:path" {
@@ -75,6 +84,7 @@ declare module "node:url" {
 
 declare const process: {
   getuid?(): number;
+  pid: number;
   kill(pid: number, signal?: string | number): void;
   env: Record<string, string | undefined>;
   argv: string[];

@@ -350,6 +350,30 @@ guard per table.
 
 Reference: [`docs/reference/cluster-toml-schema.md`](../reference/cluster-toml-schema.md).
 
+## Amendment (2026-12-19): the reverse leg is a function, and no command
+
+"Pipeline (reverse)" above starts from `src/generated/cluster.ts`, which it
+loads with a dynamic import, and Phase 6 gave it a task, `cluster:toml:export`.
+That was the way back for a cluster edited as `cluster.ts`, while either file
+could still be the one a person wrote.
+
+Only `cluster.toml` is now. `cloister cluster generate` reads it, validates it
+and writes it back in canonical form in one transaction, and the reverse leg is
+the function that transaction calls, `clusterToToml`. A `cluster.ts` exists in
+this repository alone: `task cluster:ts` generates it from `cluster.toml`, and
+`cluster:ts:check-drift` holds it to that
+([ADR-0087](0087-a-page-that-restates-a-declaration-is-rendered-from-it.md)).
+An edit to it fails the gate, so there is nothing to export from one.
+
+So the task is removed, with the script entry behind it. That entry was also
+the one place the declaration's code loaded a module by a path it computed,
+the `cluster.ts` to read. A rail over the CLI's imports cannot follow such a
+load, and `cli/test/cli-boundary.test.mjs` now refuses one.
+
+Hard contract 1 stands, and is still tested through the file: the roundtrip
+test renders a `cluster.ts`, imports it, and writes the Cluster it exports back
+as TOML.
+
 ## Tracking
 
 - Bead: `cloister-ae06f3` (this ADR + impl).

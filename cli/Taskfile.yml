@@ -23,17 +23,14 @@ tasks:
   # src/generated/cluster.ts is not one of them: `task cluster:ts` writes it
   # (ADR-0087).
   #
-  # `cluster:toml:export` is a repository-only reverse export for migration
-  # and diagnosis. It is not part of ordinary generation.
+  # The reverse leg, a Cluster back to canonical TOML, is a function that
+  # transaction runs (`clusterToToml`), and no task: a cluster.ts is generated
+  # from cluster.toml, so there is none to export from (ADR-0025, amended
+  # 2026-12-19).
   cluster:toml:
     desc: "Operator workflow alias — generate canonical cluster.toml and every projection a cluster directory runs from, through the Cloister CLI. This repository's src/generated/cluster.ts is written by `task cluster:ts`."
     cmds:
       - node bin/cloister.mjs cluster generate --dir .
-
-  cluster:toml:export:
-    desc: "Reverse leg — render canonical TOML from src/generated/cluster.ts. Writes to stdout; pass `-- --write <path>` to land at a file."
-    cmds:
-      - node cli/lib/cluster/cluster-to-toml.mjs {{.CLI_ARGS}}
 
   cluster:toml:roundtrip:
     desc: "Compatibility name for the first-party no-write generation check. Verifies every projection `cloister cluster generate` writes matches cluster.toml; `task cluster:ts:check-drift` holds src/generated/cluster.ts."

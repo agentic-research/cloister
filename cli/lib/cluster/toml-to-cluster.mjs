@@ -797,8 +797,8 @@ function normalizeVaultProxyInjection(svc) {
  * the object from a fixed field list and therefore DROPS anything unknown.
  * The strict ClusterSchema downstream then sees a clean object and passes.
  * Net effect before this guard: `urlBindingg = "TYPO"` was silently deleted
- * from the operator's own cluster.toml by the `cluster-to-toml --write`
- * round-trip — not merely ignored, erased.
+ * from the operator's own cluster.toml when generation wrote it back in
+ * canonical form (clusterToToml) — not merely ignored, erased.
  *
  * The declared key list is read from the generated schema, so a new capnp
  * field is accepted here without anyone editing this file.

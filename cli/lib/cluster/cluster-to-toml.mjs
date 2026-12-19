@@ -1,18 +1,12 @@
-#!/usr/bin/env node
 /**
- * cli/lib/cluster/cluster-to-toml.mjs — cluster.ts → canonical TOML.
+ * cli/lib/cluster/cluster-to-toml.mjs — a Cluster → canonical TOML.
  *
- * Reverse leg of the bidi pipeline (ADR-0025, cloister-ae06f3).
- * Loads the typed `cluster` const out of `src/generated/cluster.ts`,
- * canonicalizes it, and emits TOML matching the rules in ADR-0025
- * §Canonicalization.
+ * Reverse leg of the bidi pipeline (ADR-0025, cloister-ae06f3). Takes a
+ * validated Cluster, canonicalizes it, and emits TOML matching the rules in
+ * ADR-0025 §Canonicalization.
  *
  * Pipeline:
  *
- *   src/generated/cluster.ts
- *       │
- *       │  dynamic import (Node strips its types)
- *       ▼
  *   in-memory Cluster (zod-nested shape: kind = { external: {…} })
  *       │
  *       │  flatten discriminators + sort keys alphabetically
@@ -23,24 +17,18 @@
  *       ▼
  *   canonical cluster.toml
  *
- * Exports `clusterToToml` so the roundtrip tests can drive the
- * conversion without spawning a subprocess. CLI entry loads the
- * default cluster.ts, converts, writes to stdout (or to the target
- * file when `--write <path>` is passed).
+ * It is a function, `clusterToToml`, and no command: `cloister cluster
+ * generate` parses cluster.toml and writes it back through it in one
+ * transaction (cli/lib/cluster/generate.mjs), and so do `cloister init` and
+ * `cloister skills`. It once had a script entry that read the Cluster out of
+ * a `cluster.ts`. That file is generated from cluster.toml and held to it
+ * (ADR-0087), so there is none to export from (ADR-0025, amended 2026-12-19).
  *
  * Per docs/plans/bidi-toml-pipeline.md Phase 4.
  */
 
 import { stringify as stringifyToml } from "smol-toml";
-import { writeFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
-import { startedAsScript } from "../started-as-script.mjs";
 import { declaredDimensions } from "./confinement.mjs";
-
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(HERE, "../../..");
-const DEFAULT_CLUSTER_TS = resolve(REPO_ROOT, "src/generated/cluster.ts");
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -715,44 +703,4 @@ function sortKeys(obj) {
     sorted[k] = v && typeof v === "object" && !Array.isArray(v) ? sortKeys(v) : v;
   }
   return sorted;
-}
-
-// ── CLI entry ─────────────────────────────────────────────────────────────
-
-export async function main(argv = process.argv.slice(2), deps = {}) {
-  // Args: optional --write <path>. With --write, the canonical TOML
-  // is written to <path>; without, it goes to stdout. Mirrors the
-  // shape `task cluster:zod:check-drift` uses for tmpdir handoff.
-  const args = argv;
-  const writeIdx = args.indexOf("--write");
-  const writePath = writeIdx >= 0 ? args[writeIdx + 1] : null;
-  if (writeIdx >= 0 && !writePath) {
-    (deps.errLog ?? console.error)("cluster-to-toml: --write requires a path argument");
-    return 1;
-  }
-
-  const sourcePath = (deps.env ?? process.env).CLUSTER_TS ?? DEFAULT_CLUSTER_TS;
-  // Generated TypeScript, which Node loads by itself (cluster-schema.mjs).
-  const sourceModule = await import(pathToFileURL(sourcePath).href);
-  const cluster = sourceModule.cluster;
-  if (!cluster) {
-    (deps.errLog ?? console.error)(`cluster-to-toml: ${sourcePath} does not export 'cluster'`);
-    return 1;
-  }
-
-  const toml = clusterToToml(cluster);
-
-  if (writePath) {
-    writeFileSync(writePath, toml);
-    const rel = writePath.replace(REPO_ROOT + "/", "");
-    (deps.errLog ?? console.error)(`cluster-to-toml: wrote ${rel}`);
-  } else {
-    (deps.stdout ?? process.stdout).write(toml);
-  }
-  return 0;
-}
-
-const isDirectInvocation = startedAsScript(import.meta.url);
-if (isDirectInvocation) {
-  process.exitCode = await main();
 }
