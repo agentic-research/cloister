@@ -413,3 +413,8 @@ tasks:
     desc: "CI gate: fail if docs/adr/INDEX.md drifts from a fresh generation off the ADR frontmatter. Run `task adr:index` to regenerate. Replaces lint-doc-counts's ADR-count policing with generation."
     cmds:
       - node gen/adr-index.mjs --check
+
+  changelog:fold:
+    desc: "Write the entries under changes/ into CHANGELOG.md and delete them (gen/changelog-fold.mjs, cloister-ca2582): each at the top of its month's section, `## YYYY-MM`, the files of one month in the order of their names, and a month with no section gets one, newest first. Refuses, changing nothing, whatever lint:changelog-fragments refuses. A fold is a change of its own."
+    cmds:
+      - node gen/changelog-fold.mjs

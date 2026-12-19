@@ -162,3 +162,33 @@ test("absolute filesystem path is rejected on SHAPE, even when it exists locally
     repo.cleanup();
   }
 });
+
+test("an entry under changes/ is read from the root, where CHANGELOG.md will hold it", () => {
+  const files = {
+    "CHANGELOG.md":      "# changelog\nSee [pending](changes/README.md).\n",
+    "docs/one.md":       "# one\n",
+    "changes/README.md": "# pending\nFolded into [the changelog](../CHANGELOG.md).\n",
+  };
+  const fromRoot = makeRepo({ ...files, "changes/cloister-abc123.md": "### 2026-12 — Title\n\n- See [one](docs/one.md).\n" });
+  const fromItsDirectory = makeRepo({ ...files, "changes/cloister-abc123.md": "### 2026-12 — Title\n\n- See [one](../docs/one.md).\n" });
+  const readmeFromRoot = makeRepo({ ...files, "changes/README.md": "# pending\nFolded into [the changelog](CHANGELOG.md).\n" });
+  try {
+    const ok = runLint(fromRoot.dir);
+    assert.equal(ok.status, 0, `expected exit 0, got ${ok.status}\nstderr: ${ok.stderr}`);
+    assert.match(ok.stdout, /4 markdown file\(s\) checked/);
+
+    const entry = runLint(fromItsDirectory.dir);
+    assert.equal(entry.status, 1, `expected exit 1, got ${entry.status}\nstdout: ${entry.stdout}`);
+    assert.match(entry.stderr, /1 broken link/);
+    assert.match(entry.stderr, /changes\/cloister-abc123\.md → \.\.\/docs\/one\.md/);
+
+    // The directory's README is no entry: it is read where it lies.
+    const readme = runLint(readmeFromRoot.dir);
+    assert.equal(readme.status, 1, `expected exit 1, got ${readme.status}\nstdout: ${readme.stdout}`);
+    assert.match(readme.stderr, /changes\/README\.md → CHANGELOG\.md/);
+  } finally {
+    fromRoot.cleanup();
+    fromItsDirectory.cleanup();
+    readmeFromRoot.cleanup();
+  }
+});
