@@ -457,6 +457,62 @@ the variable is refused by compose and starts nothing; the container is
 given the value from the shell, or from the `.env` file, with a `$` in it
 kept as written; and `down --destroy` takes the cluster down without it.
 
+**Amendment (2026-12-19): a run on this host reads the variable compose
+reads.** Two launchers run the compose env's bundles as processes of this
+host, outside a placement (`hostTarget`,
+[ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md)
+§5). Neither read a secret as compose does.
+
+- `task serve:local` gave workerd a secret from the shell's variable of the
+  env row's name. Compose reads the variable the secret names. So a row `KEY`
+  that reads the secret `GATEWAY_KEY` was read from `KEY` by one and from
+  `GATEWAY_KEY` by the other, and a `[[bundles.placements.secrets]]` row that
+  names the variable was read by compose alone. With the variable unset, the
+  gateway started without a key it declares, where compose refuses to start.
+- `task cluster:dev` set a row that reads a secret to no value: its plan
+  printed `NAME=undefined`, and the process was started without it. A row
+  compose refuses, a secret on any bundle but the gateway's host, started
+  that bundle all the same.
+
+One function now names the variable, `secretVariables`
+(`cli/lib/cluster/compose-placement.mjs`). It is the rule of the amendment of
+2026-12-09, moved out of the emitter, which reads it as before.
+
+- **`task serve:local` reads it.** Each secret of the gateway's host is the
+  value of that variable in the shell, set in workerd's environment under the
+  row's name, which the config reads (ADR-0090 §5). The run stops while one
+  is unset or empty and names each, in the line the compose file's header
+  gives it, because compose refuses that shell too. It reads the shell alone.
+  The `.env` file beside the compose file is compose's own, in a format its
+  parser defines, so this run does not read it: a second reader would be a
+  second dialect. A contributor who keeps one exports it.
+- **`task cluster:dev` stops where `cloister cluster generate` does**, at a
+  row the rule refuses, with the same refusal. It runs the gateway's host
+  through `wrangler dev`, which gives a Worker no variable of its own
+  process and takes a secret from `.dev.vars`, under the row's name
+  ([config sources](../reference/config-sources.md)). So the launcher gives
+  no secret and reads no secret's value, and its plan names each such row
+  with the variable compose reads. That is still a second source for the
+  value. Running the gateway there on the rendered config, as
+  `task serve:local` does, ends it
+  ([ADR-0075](0075-one-graph.md), "Not done").
+- **What a process of this host has beneath its rows.** workerd on the
+  rendered config is given nothing else of the shell's, because that config
+  reads its environment as configuration
+  ([ADR-0013](0013-slice-grant-enforcement.md)). Every other program the dev
+  launcher starts (`wrangler`, `mache`, `rsry`) is a program of this host,
+  found on its `PATH`, and keeps the host's environment beneath its declared
+  rows, as a container keeps its image's. A list of the variables such a
+  program may keep would be a guess at each program. A declared row is set
+  over the shell's variable of its name.
+
+`dev/test/serve-local.test.mjs` gives one cluster and one shell to
+`serveEnvironment` and to the compose file, read back by compose's own
+interpolation, and holds the two to the same values and to the same
+refusals. `dev/test/cluster-dev.test.mjs` starts the launcher: each process
+holds its declared rows over the shell's, the gateway's host holds no secret
+row, the plan holds no value, and a row compose refuses stops the run.
+
 **Amendment (2026-11-19): who may call a target is compared too.** A provider
 enforces an edge with an access row: "this principal may invoke that
 service". The report already listed those rows. It now holds them beside the
@@ -935,6 +991,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
+| §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` still reads from `.dev.vars` |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |

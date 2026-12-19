@@ -25,8 +25,9 @@
  * - **DO storage in $HOME/.cache** — persists across invocations (so
  *   beads / attestations / lease counters survive a Ctrl-C). Wipe
  *   manually if you want a clean slate.
- * - **cloister-router is launched via `wrangler dev`** — it's a worker,
- *   so we boot it through the same path `task dev` uses. The mache /
+ * - **The gateway's host (cloister-router) is launched via `wrangler dev`**
+ *   — it's a worker, so we boot it through the same path `task dev` uses,
+ *   on this checkout's wrangler.toml. The mache /
  *   rosary / notme bundles are spawned as their native binaries with
  *   the cluster.toml-declared args.
  * - **Missing binaries are surfaced, not fatal** — if `mache` isn't on
@@ -34,6 +35,25 @@
  *   The router still boots; you just lose the mache_* tools. This
  *   matches the user expectation that "I haven't built rosary yet"
  *   shouldn't block cloister dev.
+ *
+ * What a process is given:
+ *
+ * - **Its bundle's env rows.** A literal is its value, and a row bound to a
+ *   connection is its target's address on this host.
+ * - **No secret.** A row that reads one is held to the rule of the compose
+ *   env, the env a run on this host runs (`secretVariables`, ADR-0074 §4):
+ *   only the gateway's host reads a secret, and this run stops at any other
+ *   such row, as `cloister cluster generate` does. The gateway's host runs
+ *   through `wrangler dev` here, which gives its Worker no variable of its
+ *   process and takes a secret from `.dev.vars`, under the row's name. So
+ *   the plan names each such row, and this launcher reads no secret's value.
+ *   Compose and `task serve:local` read one from the variable its secret
+ *   names.
+ * - **This shell's environment beneath those.** Each process is a program of
+ *   this host, found on PATH, so its base environment is the host's, as a
+ *   container's is its image's. A declared row is set over it. Only workerd
+ *   started on the rendered config is given nothing of the shell's
+ *   (`task serve:local`, ADR-0013).
  *
  * Usage:
  *
@@ -72,8 +92,9 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { URL_SCHEMES, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
-import { placedEnvRows } from "../cli/lib/cluster/hosts.mjs";
+import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
+import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
+import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 
 const REPO  = process.cwd();
@@ -130,7 +151,8 @@ function devAddress(bundle, row) {
 // ── Resolve per-bundle launch plans ───────────────────────────────────────
 //
 // Each external bundle is one of:
-//   - cloister-router: workerd via `wrangler dev` (HTTP on httpPort,
+//   - the gateway's host (cloister-router): workerd via `wrangler dev`, on
+//                       this checkout's wrangler.toml (HTTP on httpPort,
 //                       DO storage in DO_DIR)
 //   - notme-identity:  workerd via wrangler too — same shape
 //   - mache:           native `mache` binary, args from cluster.toml,
@@ -144,24 +166,43 @@ function devAddress(bundle, row) {
 // match their binary (rosary → rsry). When in doubt, set
 // CLUSTER_DEV_BIN_<BUNDLE>.
 
-/** bundle-name → default binary lookup. Overridable via env. */
+/**
+ * bundle-name → default binary lookup. Overridable via env. The gateway's
+ * host has no entry: it is the bundle that runs this checkout's Worker
+ * (`runsGateway`), whatever it is named, and `wrangler dev` runs that.
+ */
 const BUNDLE_TO_BIN = {
-  "cloister-router": "wrangler",        // runs workerd via wrangler dev
-  "notme-identity":  "wrangler",        // same; uses its own wrangler.toml in ../notme
+  "notme-identity":  "wrangler",        // runs workerd via wrangler dev; uses its own wrangler.toml in ../notme
   "mache":           "mache",
   "rosary":          "rsry",            // binary name differs from bundle name
 };
 
 /** A planned subprocess to spawn. */
 class Launch {
-  constructor({ name, bin, args, env, cwd, ignoredReason }) {
+  constructor({ name, bin, args, env, secrets, cwd, ignoredReason }) {
     this.name = name;
     this.bin  = bin;
     this.args = args ?? [];
     this.env  = env ?? {};
+    // The rows that read a secret, each with the variable compose reads it
+    // from. This launcher gives none: `wrangler dev` reads them itself.
+    this.secrets = secrets ?? [];
     this.cwd  = cwd ?? REPO;
     this.ignoredReason = ignoredReason ?? null;
   }
+}
+
+// A row that reads a secret is held to the rule of the compose env, the env
+// a run on this host runs (ADR-0074 §4): only the gateway's host reads one,
+// from a variable that can be named. `cloister cluster generate` refuses any
+// other such row, and so does this run: a bundle started without a value it
+// declares is not the one declared.
+let secretRows;
+try {
+  secretRows = [...secretVariables(cluster.bundles).values()];
+} catch (error) {
+  console.error(`cluster-dev: ${error.message}`);
+  process.exit(1);
 }
 
 const launches = [];
@@ -171,9 +212,12 @@ for (const b of cluster.bundles) {
   // runs in that bundle's process, so it has no launch of its own (ADR-0089 §3).
   if (!("external" in b.kind)) continue;
   const ext = b.kind.external;
+  // The bundle that runs the gateway's Worker is run by `wrangler dev`, on
+  // this checkout's wrangler.toml.
+  const gateway = runsGateway(b);
 
   const overrideKey = `CLUSTER_DEV_BIN_${b.name.toUpperCase().replace(/-/g, "_")}`;
-  const defaultBin  = BUNDLE_TO_BIN[b.name] ?? b.name;
+  const defaultBin  = gateway ? "wrangler" : BUNDLE_TO_BIN[b.name] ?? b.name;
   const bin         = ENV[overrideKey] ?? whichSync(defaultBin);
 
   if (!bin) {
@@ -214,34 +258,38 @@ for (const b of cluster.bundles) {
   });
 
   // Build env: an env row bound to a connection holds its target's address
-  // here (a relocated socket, or loopback), and any other row its value. A
+  // here (a relocated socket, or loopback), and a literal row its value. A
   // bundle that names a Worker gets only the gateway's configuration values,
   // which its workerd config takes from its environment (ADR-0090 §5): each
   // of its other rows is a service binding in that config (ADR-0075 §14).
   // `wrangler dev` gives a Worker no variable of its own process, so the
-  // router's are also passed to it as vars, below.
+  // router's are also passed to it as vars, below. A row that reads a secret
+  // is none of this launcher's to give (`secretRows`, above): only the
+  // gateway's host has one, and `wrangler dev` reads it from `.dev.vars`.
   const env = {};
   for (const e of placedEnvRows(b)) {
+    const source = envSource(e);
+    if (source === "secret") continue;
     try {
-      env[e.name] = e.connection ? devAddress(b, e) : e.value;
+      env[e.name] = source === "connection" ? devAddress(b, e) : e.value;
     } catch (error) {
       console.error(error.message);
       process.exit(1);
     }
   }
 
-  // cloister-router special case: wrangler dev needs to know about
+  // The gateway's host: wrangler dev needs to know about
   // local DO storage. wrangler.toml handles that in this repo via
   // `[[durable_objects.bindings]]` + the `local_persistence` flag.
   // We just set CLOISTER_DO_STORAGE_DIR so the worker code can read it
   // if it needs to (and so the operator can see what we picked).
-  if (b.name === "cloister-router") {
+  if (gateway) {
     env.CLOISTER_DO_STORAGE_DIR = DO_DIR;
   }
 
   let resolvedArgs = args;
   let cwd = REPO;
-  if (b.name === "cloister-router") {
+  if (gateway) {
     // wrangler dev binds to httpPort (default 8787 from cluster.toml).
     resolvedArgs = [
       "dev",
@@ -282,6 +330,7 @@ for (const b of cluster.bundles) {
     bin,
     args: resolvedArgs,
     env,
+    secrets: secretRows.filter((s) => s.bundle === b.name),
     cwd,
   }));
 }
@@ -299,6 +348,11 @@ for (const l of launches) {
     const envStr = Object.entries(l.env).map(([k, v]) => `${k}=${v}`).join(" ");
     console.log(`  ✓ ${l.name.padEnd(18)} ${l.bin} ${l.args.join(" ")}`);
     if (envStr) console.log(`    env: ${envStr}`);
+    // Named, never read. Only the gateway's host has one (`secretRows`), and
+    // it runs through wrangler dev.
+    for (const s of l.secrets) {
+      console.log(`    secret: ${s.row} is not given here. wrangler dev reads it from .dev.vars; compose and \`task serve:local\` read it from the variable ${s.variable}`);
+    }
     if (l.cwd !== REPO) console.log(`    cwd: ${l.cwd}`);
   }
 }

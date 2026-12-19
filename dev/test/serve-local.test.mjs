@@ -36,9 +36,12 @@ import {
   takeAddresses,
   workerdBinary,
 } from "../serve-local.mjs";
+import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
+import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
 import { CODE_IMPORT, GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, WORKER_MODULE, codeCapnp, gatewayServiceBindings, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
-import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
+import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH, GATEWAY_WORKER, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { GATEWAY_TEMPLATE } from "../../cli/lib/cluster/generate.mjs";
+import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
@@ -284,26 +287,51 @@ test("a peer that is a bundle reached at a TCP port is reached where cluster.tom
   assert.throws(() => hostRunAddresses(repeated), { message: `HAND_ADDRESSES gives ${service}, which cluster.toml gives this host as 127.0.0.1:9000: remove it there` });
 });
 
-test("workerd's environment is what a placement writes for the gateway's host: each literal it declares, each secret from the shell's variable of its row's name, and the authorities, and nothing else of the shell's (ADR-0090 §5)", async () => {
-  const rows = [
-    ["LEVEL", 'value = "debug"'],
-    ["EMPTY", 'value = ""'],
-    ["KEY", 'secret = "gateway-key"'],
-    ["ABSENT", 'secret = "absent-key"'],
-  ];
-  const toml = clusterToml([]).replace(
-    'state = "gateway-store"\n',
-    () => `state = "gateway-store"\n${rows.map(([name, value]) => `\n[[bundles.external.env]]\nname = "${name}"\n${value}\n`).join("")}`,
+/**
+ * The fixture's cluster with `rows` as the gateway's env rows, and what its
+ * compose placement calls a secret, by the row that reads it.
+ */
+function withValues(rows, placed = []) {
+  const placement = placed.length === 0
+    ? ""
+    : `\n[[bundles.placements]]\nenv = "compose"\nkind = "compose"\n${placed.map(([variable, secret]) => `\n[[bundles.placements.secrets]]\nvariable = "${variable}"\nsecret = "${secret}"\n`).join("")}`;
+  return parseTomlToCluster(
+    clusterToml([])
+      .replace('state = "gateway-store"\n', () => `state = "gateway-store"\n${rows.map(([name, value]) => `\n[[bundles.external.env]]\nname = "${name}"\n${value}\n`).join("")}`)
+      .replace('expose = "edge"\n', () => `expose = "edge"\n${placement}`),
   );
-  const cluster = await parseTomlToCluster(toml);
+}
+
+/** What compose gives the gateway's host for each of its value rows, run in `env`, by the row's name. */
+function composeValues(cluster, env) {
+  const environment = readCompose(emitCompose(cluster, new Map(), { warn: () => {} }), { env }).services.gateway.environment;
+  const names = new Set(gatewayValueRows(gatewayHost(cluster)).map((row) => row.name));
+  return Object.fromEntries(environment.map((entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]).filter(([name]) => names.has(name)));
+}
+
+test("workerd's environment is what a placement writes for the gateway's host: each literal it declares, each secret from the variable compose reads it from, and the authorities, and nothing else of the shell's (ADR-0090 §5, ADR-0074 §4)", async () => {
+  const cluster = await withValues(
+    [
+      ["LEVEL", 'value = "debug"'],
+      ["EMPTY", 'value = ""'],
+      ["KEY", 'secret = "GATEWAY_KEY"'],
+      ["PLACED", 'secret = "placed-key"'],
+      ["AGAIN", 'secret = "GATEWAY_KEY"'],
+    ],
+    [["PLACED", "PLACED_VARIABLE"]],
+  );
   // workerd reads variables of its own, which no placement sets: the first
   // turns every autogate on for every Worker in the process (ADR-0013), the
   // second names the certificates it trusts.
   const shell = {
     LEVEL: "from the shell",
     EMPTY: "from the shell",
-    KEY: "from the shell",
-    "gateway-key": "the secret's name",
+    KEY: "the row's name",
+    PLACED: "the row's name",
+    AGAIN: "the row's name",
+    GATEWAY_KEY: "k$1",
+    PLACED_VARIABLE: "the placed variable",
+    "placed-key": "the secret's own name",
     WORKERD_ALL_AUTOGATES: "",
     SSL_CERT_FILE: "/elsewhere/certificates.pem",
     PATH: "/usr/bin",
@@ -311,12 +339,52 @@ test("workerd's environment is what a placement writes for the gateway's host: e
   };
   const before = { ...shell };
   // A literal is the declared one, the empty text included, as compose
-  // writes it; a secret is read by its row's name, and one the shell lacks is
-  // left unset.
-  assert.deepEqual(serveEnvironment(cluster, shell), { LEVEL: "debug", EMPTY: "", KEY: "from the shell", [GATEWAY_BINDINGS.authorities]: "{}" });
+  // writes it. A secret is the value of the variable the compose env calls it
+  // by: the secret's name, or the one its compose placement gives, and never
+  // the row's name. Two rows that read one secret read one variable.
+  const declared = { LEVEL: "debug", EMPTY: "", KEY: "k$1", PLACED: "the placed variable", AGAIN: "k$1" };
+  assert.deepEqual(serveEnvironment(cluster, shell), { ...declared, [GATEWAY_BINDINGS.authorities]: "{}" });
   assert.deepEqual(shell, before, "the shell's environment was changed");
+  // Compose, run in the same shell, gives the gateway's host the same values.
+  assert.deepEqual(composeValues(cluster, shell), declared);
   // The authorities are the run's, as a placement sets them (ADR-0075 §18).
-  assert.deepEqual(serveEnvironment(cluster, {}, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", EMPTY: "", [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
+  const only = { GATEWAY_KEY: "k", PLACED_VARIABLE: "p" };
+  assert.deepEqual(serveEnvironment(cluster, only, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", EMPTY: "", KEY: "k", PLACED: "p", AGAIN: "k", [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
+  // A cluster with no gateway's host declares no value.
+  assert.deepEqual(serveEnvironment({ bundles: [] }, shell), { [GATEWAY_BINDINGS.authorities]: "{}" });
+});
+
+test("a run on this host stops while a secret's variable is unset or empty, as compose does, and names each one (ADR-0074 §4)", async () => {
+  const cluster = await withValues(
+    [
+      ["KEY", 'secret = "GATEWAY_KEY"'],
+      ["PLACED", 'secret = "placed-key"\nsecretKey = "3"'],
+      ["AGAIN", 'secret = "GATEWAY_KEY"'],
+    ],
+    [["PLACED", "PLACED_VARIABLE"]],
+  );
+  const why = "unset or empty. A secret is read from the variable compose reads it from, and compose refuses to start without it too (ADR-0074 §4):";
+  const key = '  GATEWAY_KEY: secret "GATEWAY_KEY", read as env KEY of "gateway", env AGAIN of "gateway"';
+  const placed = '  PLACED_VARIABLE: secret "placed-key" at key "3", read as env PLACED of "gateway"';
+  // The row's own name holds a value in each shell, and is not read.
+  const rowNames = { KEY: "the row's name", PLACED: "the row's name", AGAIN: "the row's name" };
+  for (const [shell, message, composeNames] of [
+    [{ ...rowNames, PLACED_VARIABLE: "p" }, `a secret the gateway's host reads has no value in this shell: its variable is ${why}\n${key}`, "GATEWAY_KEY"],
+    [{ ...rowNames, GATEWAY_KEY: "k", PLACED_VARIABLE: "" }, `a secret the gateway's host reads has no value in this shell: its variable is ${why}\n${placed}`, "PLACED_VARIABLE"],
+    [{ ...rowNames, GATEWAY_KEY: "" }, `2 secrets the gateway's host reads have no value in this shell: their variables are ${why}\n${key}\n${placed}`, "GATEWAY_KEY"],
+  ]) {
+    assert.throws(() => serveEnvironment(cluster, shell), { message });
+    // Compose refuses the same shell, at the first variable it lacks.
+    assert.throws(() => composeValues(cluster, shell), new RegExp(`^MissingVariable: required variable ${composeNames} is missing a value`));
+  }
+  // A secret no variable can be named for is refused as `cloister cluster
+  // generate` refuses it, by the rule it reads (`secretVariables`).
+  const unnamed = await withValues([["KEY", 'secret = "gateway-key"']]);
+  assert.throws(
+    () => serveEnvironment(unnamed, { KEY: "the row's name", "gateway-key": "the secret's own name" }),
+    { message: 'bundle "gateway" env "KEY" reads secret "gateway-key", which compose takes from a variable of the environment it runs in, and "gateway-key" is not a variable\'s name (letters, digits and "_", not starting with a digit). If the variable has another name, a [[bundles.placements.secrets]] row on its compose placement for env "compose" names the variable' },
+  );
+  assert.throws(() => emitCompose(unnamed, new Map(), { warn: () => {} }), /^Error: emit-compose: bundle "gateway" env "KEY" reads secret "gateway-key"/);
 });
 
 /**
