@@ -74,6 +74,21 @@ export function failedTests(tap) {
 export const tsxCacheName = () => `tsx-${process.geteuid ? process.geteuid() : userInfo().username}`;
 
 /**
+ * The directory Node keeps its compile cache in, under the temp directory,
+ * for a process that calls `module.enableCompileCache()` and names no other
+ * (and NODE_COMPILE_CACHE names none). npm turns the cache on, TypeScript's
+ * `tsc` does, and so does a pnpm 10 before it switches to the release
+ * package.json pins.
+ */
+export const NODE_COMPILE_CACHE_NAME = "node-compile-cache";
+
+/**
+ * The caches the toolchain keeps under the temp directory, by name. Each is
+ * a tool's own, kept from one run to the next, and nothing a test made.
+ */
+export const toolCacheNames = () => [tsxCacheName(), NODE_COMPILE_CACHE_NAME];
+
+/**
  * The bytes a unix socket's path is given, `sockaddr_un.sun_path`: 108 on
  * Linux, 104 on macOS.
  */
@@ -81,9 +96,12 @@ export const SUN_PATH_BYTES = 108;
 
 /**
  * A temp directory for one run, which the run fails for leaving anything in
- * (`runNodeTests`). In it, tsx's cache is a link to the one the shell's temp
+ * (`runNodeTests`). In it, each cache the toolchain keeps under the temp
+ * directory (`toolCacheNames`) is a link to the one the shell's temp
  * directory holds, so a run starts with it warm, and the link is the run's
- * own, not something a test left.
+ * own, not something a test left. Without the link, which tool is on PATH
+ * decides whether a run fails: a test that starts pnpm left Node's compile
+ * cache here when the pnpm found first was a pnpm 10.
  *
  * Its path is SUN_PATH_BYTES long or longer, so no unix socket beneath it
  * fits sun_path, on any machine. A test that binds a socket makes its
@@ -101,9 +119,11 @@ function runTempDirectory() {
   const outer = mkdtempSync(join(tmpdir(), "cloister-tmp-"));
   const temp = join(outer, "t".repeat(Math.max(1, SUN_PATH_BYTES - Buffer.byteLength(outer) - 1)));
   mkdirSync(temp);
-  const cache = join(tmpdir(), tsxCacheName());
-  mkdirSync(cache, { recursive: true });
-  symlinkSync(cache, join(temp, tsxCacheName()));
+  for (const name of toolCacheNames()) {
+    const cache = join(tmpdir(), name);
+    mkdirSync(cache, { recursive: true });
+    symlinkSync(cache, join(temp, name));
+  }
   return { outer, temp };
 }
 
@@ -150,7 +170,8 @@ export function runNodeTests({
       log(`\ncloister dev test: ${failures.length} failing test(s)${failures.length ? ":" : " found in the results; the run itself failed (see above)"}`);
       for (const failure of failures) log(`\n${failure}`);
     }
-    const left = readdirSync(temp).filter((name) => name !== tsxCacheName()).sort();
+    const caches = toolCacheNames();
+    const left = readdirSync(temp).filter((name) => !caches.includes(name)).sort();
     if (left.length > 0) {
       log(`\ncloister dev test: the tests left ${left.length} entr${left.length === 1 ? "y" : "ies"} in the temp directory, which a test removes when it is done with it (each name begins with the prefix the test gave mkdtemp):`);
       for (const name of left) log(`  ${name}`);
