@@ -21,10 +21,9 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { parse as parseToml } from "smol-toml";
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import {
   parseTomlToCluster,
   renderClusterTs,
@@ -34,7 +33,6 @@ import { ClusterSchema } from "../../../src/generated/cluster.zod.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../..");
-const CLUSTER_TO_TOML = resolve(REPO_ROOT, "cli/lib/cluster/cluster-to-toml.mjs");
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -798,30 +796,34 @@ workerdServiceName = ""
 
 `;
 
-async function runChain(workDir, tomlPath, tsPath) {
-  // Forward: parse cluster.toml → render cluster.ts, as gen/cluster-ts.mjs does.
+let chainPasses = 0;
+
+/**
+ * One pass of the pipeline through the module it renders: cluster.toml → a
+ * cluster.ts → the Cluster that module exports → canonical cluster.toml.
+ */
+async function runChain(workDir, tomlPath) {
+  // Forward: parse cluster.toml → render cluster.ts, as gen/cluster-ts.mjs
+  // does. Each pass writes a file of its own: a module is loaded once per
+  // path, so a second pass through one path would read the first pass's value.
+  const tsPath = resolve(workDir, `cluster.${++chainPasses}.ts`);
   writeFileSync(tsPath, renderClusterTs(await parseTomlToCluster(readFileSync(tomlPath, "utf8"))));
-  // Reverse: render cluster.ts → canonical cluster.toml (overwriting input).
-  const rev = spawnSync(process.execPath, [CLUSTER_TO_TOML, "--write", tomlPath], {
-    cwd: workDir,
-    env: { ...process.env, CLUSTER_TS: tsPath },
-    encoding: "utf8",
-  });
-  if (rev.status !== 0) {
-    throw new Error(`cluster-to-toml failed: exit=${rev.status}\nstderr:\n${rev.stderr}\nstdout:\n${rev.stdout}`);
-  }
+  // Reverse: the Cluster the rendered module exports → canonical cluster.toml
+  // (overwriting the input). The module is generated TypeScript, which Node
+  // loads by itself.
+  const { cluster } = await import(pathToFileURL(tsPath).href);
+  writeFileSync(tomlPath, clusterToToml(cluster));
 }
 
 test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edited TOML in one pass", async () => {
   const tmp = mkdtempSync(resolve(tmpdir(), "fe891f-"));
   const tomlPath = resolve(tmp, "cluster.toml");
-  const tsPath = resolve(tmp, "cluster.ts");
 
   try {
     writeFileSync(tomlPath, NON_CANONICAL_TOML);
 
     // A single forward/reverse pass models the CLI generation transaction.
-    await runChain(tmp, tomlPath, tsPath);
+    await runChain(tmp, tomlPath);
 
     const afterChain = readFileSync(tomlPath, "utf8");
 
@@ -857,7 +859,7 @@ test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edi
     );
 
     // 3. Second chain pass is a no-op (canonical is the fixed point).
-    await runChain(tmp, tomlPath, tsPath);
+    await runChain(tmp, tomlPath);
     const afterSecondChain = readFileSync(tomlPath, "utf8");
     assert.equal(
       afterSecondChain,
@@ -2127,9 +2129,8 @@ test("gateway.actor.fingerprint: empty opts out, malformed is rejected", async (
 //
 // normalizeInputDefaults rebuilds each input from a fixed field list, so an
 // unknown key was DROPPED before the strict ClusterSchema ever saw it — and
-// then erased from the operator's own cluster.toml by the
-// `cluster-to-toml --write` round-trip. Not ignored: deleted, evidence and
-// all. assertDeclaredInputKeys runs before normalization and reads its
+// then erased from the operator's own cluster.toml when generation wrote it
+// back in canonical form. Not ignored: deleted, evidence and all. assertDeclaredInputKeys runs before normalization and reads its
 // declared key list from the generated InputSpec schema.
 
 test("an unknown [inputs.*] key fails instead of being silently erased", async () => {

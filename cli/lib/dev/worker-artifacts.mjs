@@ -15,6 +15,7 @@ import { spawnSync as nodeSpawnSync } from "node:child_process";
 import { existsSync as nodeExistsSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { ensureWasm as fetchPinnedWasm } from "../runtime/llo-release.mjs";
 import { LocalDevError } from "./router.mjs";
 
 /**
@@ -25,6 +26,8 @@ import { LocalDevError } from "./router.mjs";
  *   cloister-dbe9c3.
  * `cargo`: still built here, until LLO's cas-ffi asset carries the exports
  *   cloister-cas adds (ley-line-open-dbacd2).
+ *
+ * @type {ReadonlyArray<{path: string, source: "llo", name: string} | {path: string, source: "cargo", pkg: string}>}
  */
 export const WORKER_WASM = [
   { path: "rs/target/llo-wasm/leyline_sign.wasm", source: "llo", name: "leyline_sign.wasm" },
@@ -59,8 +62,7 @@ export async function ensureWorkerArtifacts({
 }) {
   if (!root) throw new LocalDevError("a Cloister checkout directory is required");
   const checkout = resolve(root);
-  const fetchWasm = ensureWasm
-    ?? (await import(resolve(checkout, "gen/fetch-schema-bridge.mjs"))).ensureWasm;
+  const fetchWasm = ensureWasm ?? ((name) => fetchPinnedWasm(name, { root: checkout }));
 
   for (const m of WORKER_WASM) {
     if (m.source === "llo") {

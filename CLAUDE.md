@@ -297,9 +297,14 @@ it is for, with its tests in that directory's `test/`:
 | `gen/` | Code generators and build steps |
 | `dev/` | Local launchers, smoke tests, benchmarks, git hooks |
 
-`cli/` never imports from `lint/`, `gen/` or `dev/` (`cli/test/` may). A file
-in those three that only re-exports `cli/` code is refused. Both are railed in
-`cli/test/cli-boundary.test.mjs` and `lint/test/gate-integrity.test.mjs`. A
+`cli/` never imports from `lint/`, `gen/` or `dev/` (`cli/test/` may), and it
+writes each import as a literal: `cli/test/cli-boundary.test.mjs` reads a
+module's imports with TypeScript's parser (`lint/lib/script-imports.mjs`) and
+refuses one whose specifier is computed, which no rail can follow. Code both
+sides need lives in `cli/` and the script imports it, as
+`gen/fetch-schema-bridge.mjs` does `cli/lib/runtime/llo-release.mjs`. A file in
+those three that only re-exports `cli/` code is refused
+(`lint/test/gate-integrity.test.mjs`). A
 `*.test.mjs` anywhere outside the four `test/` directories (and `cli/test/<area>/`) is never run, and
 `gate-integrity` fails on it.
 

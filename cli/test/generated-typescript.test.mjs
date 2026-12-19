@@ -15,6 +15,10 @@
 // the command. These start a Node with no loader, and with nothing in its
 // environment that names one.
 //
+// The imports read here are all of them: a CLI module writes each import as
+// a literal, and one whose specifier is computed is refused
+// (cli/test/cli-boundary.test.mjs).
+//
 // Run with:
 //   node --test cli/test/generated-typescript.test.mjs
 
@@ -25,11 +29,10 @@ import { readFileSync } from "node:fs";
 import { dirname, extname, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import semver from "semver";
-import { parse as parseToml } from "smol-toml";
 
 import { namedExits } from "../../lint/lib/citations.mjs";
+import { readImports } from "../../lint/lib/script-imports.mjs";
 import { trackedFiles } from "../../lint/lib/tracked-files.mjs";
-import { readImports } from "../../lint/runtime-processes.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ROOT_URL = pathToFileURL(`${ROOT}/`).href;
@@ -184,12 +187,4 @@ test("the CLI's loaders give one module for each generated schema", () => {
     cli: "function",
     cliOnce: true,
   });
-});
-
-test("the reverse export reads src/generated/cluster.ts, which it imports by a path it computes", () => {
-  const run = plainNode(["cli/lib/cluster/cluster-to-toml.mjs"]);
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stderr, "", "Node loads it without a warning");
-  const declared = parseToml(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
-  assert.equal(parseToml(run.stdout).metadata.name, declared.metadata.name);
 });
