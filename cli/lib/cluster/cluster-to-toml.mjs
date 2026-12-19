@@ -11,7 +11,7 @@
  *
  *   src/generated/cluster.ts
  *       │
- *       │  dynamic import (tsx loader)
+ *       │  dynamic import (Node strips its types)
  *       ▼
  *   in-memory Cluster (zod-nested shape: kind = { external: {…} })
  *       │
@@ -35,7 +35,6 @@ import { stringify as stringifyToml } from "smol-toml";
 import { writeFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { tsImport } from "tsx/esm/api";
 import { startedAsScript } from "../started-as-script.mjs";
 import { declaredDimensions } from "./confinement.mjs";
 
@@ -733,7 +732,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
 
   const sourcePath = (deps.env ?? process.env).CLUSTER_TS ?? DEFAULT_CLUSTER_TS;
-  const sourceModule = await tsImport(pathToFileURL(sourcePath).href, { parentURL: import.meta.url });
+  // Generated TypeScript, which Node loads by itself (cluster-schema.mjs).
+  const sourceModule = await import(pathToFileURL(sourcePath).href);
   const cluster = sourceModule.cluster;
   if (!cluster) {
     (deps.errLog ?? console.error)(`cluster-to-toml: ${sourcePath} does not export 'cluster'`);

@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-/// <reference path="./bundle-globals.d.ts" />
 //
 // The JSON outputs the CLI prints, held to their declaration (ADR-0077).
 //
@@ -26,31 +25,15 @@ export function formatVersion(name) {
   return held.formatVersion;
 }
 
-/** @type {Promise<typeof import("../../src/generated/cli.zod.ts")> | null} */
-let loading = null;
-
 /**
- * As cli/lib/cluster/cluster-schema.mjs: a bundle imports the generated
- * TypeScript literally; a checkout loads it through tsx, once per process,
- * since each `tsImport` call keeps a new copy of the module.
+ * As cli/lib/cluster/cluster-schema.mjs: the generated TypeScript is imported
+ * as written, since Node strips its types by itself, and the one-file build's
+ * bundler follows the same import.
  *
  * @returns {Promise<typeof import("../../src/generated/cli.zod.ts")>}
  */
 export function loadCliSchema() {
-  loading ??= load().catch((error) => {
-    loading = null;
-    throw error;
-  });
-  return loading;
-}
-
-async function load() {
-  if (globalThis.__CLOISTER_BUNDLE__ === true) {
-    return import("../../src/generated/cli.zod.ts");
-  } else {
-    const { tsImport } = await import("tsx/esm/api");
-    return tsImport(new URL("../../src/generated/cli.zod.ts", import.meta.url).href, { parentURL: import.meta.url });
-  }
+  return import("../../src/generated/cli.zod.ts");
 }
 
 /**

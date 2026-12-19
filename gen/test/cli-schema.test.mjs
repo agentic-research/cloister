@@ -98,7 +98,7 @@ test("a union's variants are part of its shape: added is minor, removed is major
 });
 
 test("the generated CLI schema is loaded once per process, as the cluster schema is", async () => {
-  // Each tsImport call keeps a new copy of the module, so a load per output grew the heap.
+  // A load that kept a copy of the module per call grew the heap with each output (cluster-schema.test.mjs).
   const [first, second] = await Promise.all([loadCliSchema(), loadCliSchema()]);
   assert.equal(first, second);
   assert.equal(await loadCliSchema(), first);
