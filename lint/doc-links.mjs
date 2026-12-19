@@ -12,10 +12,14 @@
 // ── Scope ────────────────────────────────────────────────────────────────
 //
 //   - Walks `docs/**/*.md` + repo-root canonical docs (README, CHANGELOG,
-//     CLAUDE, AGENTS, GETTING-STARTED).
+//     CLAUDE, AGENTS, GETTING-STARTED) + `changes/*.md`, the entries
+//     CHANGELOG.md does not hold yet (lint/changelog-fragments.mjs).
 //   - Extracts `[label](url)` links. Skips code-block content (``` fenced +
 //     `` inline) so doc snippets showing example markdown don't false-flag.
-//   - Resolves each relative URL against `path.dirname(file)`.
+//   - Resolves each relative URL against `path.dirname(file)`. An entry
+//     under `changes/` is resolved against the repository's root: it is
+//     written as CHANGELOG.md will hold it, and that is where its links are
+//     followed from once it is folded in.
 //   - Out of scope: http(s)://, mailto:, anchor-only (`#section`), URIs
 //     with the protocol-relative `//` form.
 //
@@ -28,6 +32,8 @@
 import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { dirname, resolve as resolvePath, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { CHANGES_DIR, CHANGES_README } from "./changelog-fragments.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = process.env.LINT_DOC_LINKS_REPO_ROOT ?? resolvePath(HERE, "..");
@@ -60,7 +66,7 @@ function stripCode(body) {
 
 const LINK_RE = /\[(?:[^\]]*)\]\(([^) ]+)\)/g;
 
-function checkFile(absPath, root) {
+function checkFile(absPath, root, base = dirname(absPath)) {
   const body = stripCode(readFileSync(absPath, "utf-8"));
   const broken = [];
   let m;
@@ -86,7 +92,7 @@ function checkFile(absPath, root) {
       });
       continue;
     }
-    const resolved = resolvePath(dirname(absPath), url);
+    const resolved = resolvePath(base, url);
     if (!existsSync(resolved)) {
       broken.push({ file: relative(root, absPath), url, resolved: relative(root, resolved) });
     }
@@ -110,6 +116,12 @@ function main() {
   const broken = [];
   for (const file of targets) {
     broken.push(...checkFile(file, REPO_ROOT));
+  }
+  // The directory's README is read where it lies; an entry, where it will.
+  const readme = join(REPO_ROOT, CHANGES_README);
+  for (const file of walk(join(REPO_ROOT, CHANGES_DIR))) {
+    targets.push(file);
+    broken.push(...checkFile(file, REPO_ROOT, file === readme ? dirname(file) : REPO_ROOT));
   }
 
   if (broken.length > 0) {

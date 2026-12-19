@@ -12,10 +12,15 @@
 // One definition, because two rails read it (lint/doc-invocations.mjs and
 // lint/test/pnpm-pin.test.mjs) and a second copy of the list would drift.
 
+import { CHANGELOG, isFragment } from "../changelog-fragments.mjs";
+
 /** True when the tracked path `file` is a dated record. */
 export function isDatedRecord(file) {
   return (
-    file === "CHANGELOG.md" ||
+    file === CHANGELOG ||
+    // An entry CHANGELOG.md does not hold yet (the directory's README says
+    // how to write one today, so it is no record).
+    isFragment(file) ||
     // Architecture decision records.
     file.startsWith("docs/adr/") ||
     // Dated notes, plans and specs.

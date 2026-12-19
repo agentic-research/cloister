@@ -224,6 +224,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:sibling-bead-refs` | no sibling-repo ADR decides a cloister bead we still hold OPEN | `cloister-4c057a` |
 | `lint:harness-target-literals` | provider literals live only in the `[[gateway.harnessTargets]]` declaration | `cloister-742e19` |
 | `lint:conflict-markers` | no merge/rebase conflict marker line (`<<<<<<<`, `=======`, `>>>>>>>`, or a diff3 base marker) survives in a tracked text file | `cloister-991e65` |
+| `lint:changelog-fragments` | a change records itself in a file of its own, `changes/<bead-id>[-slug].md` ([`changes/README.md`](changes/README.md)), and never edits `CHANGELOG.md`: two changes that each add a file merge in either order, where every change's entry at the top of one file conflicted (ley-line-open's scheme). Each file is one entry, headed `### YYYY-MM — <title>`. `CHANGELOG.md`'s `[Unreleased]` holds none, its month sections run newest first, and `task changelog:fold` (`gen/changelog-fold.mjs`) is their one writer: it writes the files in and deletes them. `lint:doc-links` reads an entry's links from the root, where it ends up | `cloister-ca2582` |
 | `lint:replacement-text` | a replacement that is a value is passed as a function, `() => value`: `String.prototype.replace` and `replaceAll` read `$&`, `$1`, `$$` and the like in replacement text, so a value came back with the match in it. Every tracked script is read with TypeScript's parser, and a replacement must be a function, literal text, or a choice between them | `cloister-ca2582` |
 | `lint:shell` | every tracked shell script (named `.sh` or `.bash`, or whose first line names a shell) passes ShellCheck at its default severity, and one in a shell ShellCheck does not read is refused. No `.shellcheckrc` and no `SHELLCHECK_OPTS` is read, so a finding that is meant keeps a directive with its reason on the line before it. CI installs ShellCheck from the Ubuntu archive | `cloister-ca2582` |
 | `lint:layers` | every tracked source file has a layer (core, driver or feature), by the map in `lint/layers.mjs`, and every map entry names a tracked file; imports point inward, except the ones its `OUTWARD` list names, and that list only shrinks; core stays under ADR-0081's coarse `core-budget` ceiling | ADR-0081 |
@@ -357,6 +358,10 @@ public with forks, and re-SHAing published commits breaks cross-repo pins,
 the `llo-execution-contract.lock.json` reachable-from-a-tag rule, and every
 bead that cites a commit — a far louder signal than the message would have
 been. Decided once already on `cloister-aa6a71`.
+
+**A change's changelog entry is a file of its own**,
+`changes/<bead-id>[-slug].md`, written as [`changes/README.md`](changes/README.md)
+says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
 
 ## Architecture conventions
 

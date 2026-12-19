@@ -98,6 +98,11 @@ tasks:
     cmds:
       - node lint/conflict-markers.mjs
 
+  lint:changelog-fragments:
+    desc: "A change records itself in a file of its own, changes/<bead-id>[-slug].md, as ley-line-open does (cloister-ca2582): every change added its entry at the top of CHANGELOG.md, so any two open changes conflicted there. Each file is named for a bead and holds one entry, headed `### YYYY-MM — <title>`; CHANGELOG.md's [Unreleased] holds none, its month sections run newest first, and no file's heading is one it already holds. `task changelog:fold` writes the files in and deletes them."
+    cmds:
+      - node lint/changelog-fragments.mjs
+
   lint:shell:
     desc: "Every tracked shell script passes ShellCheck (cloister-ca2582): a file named .sh or .bash, or whose first line names a shell, so a new script is checked with no list to add it to, and one in a shell ShellCheck does not read is refused. A finding that is meant keeps a `# shellcheck disable=SCnnnn` directive with its reason; no .shellcheckrc and no SHELLCHECK_OPTS is read. Needs ShellCheck on PATH."
     cmds:

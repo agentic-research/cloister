@@ -86,11 +86,15 @@ that supersede earlier in-flight assumptions:
    changes — wire codec edits, schema changes, etc.). Any new cross-DO
    state-mutating sequence requires a fault-injection test per the
    §13.4 audit pattern (`test/security/cross-do-recovery.test.ts`).
-4. **Commit** with `[<bead-id>] type(scope): description`. The
+4. **Record** the change in a file of its own, `changes/<bead-id>.md`
+   (see [`changes/README.md`](changes/README.md)). Don't edit
+   `CHANGELOG.md`: two beads that each add a file share no file, where
+   every bead's entry at the top of one file conflicted.
+5. **Commit** with `[<bead-id>] type(scope): description`. The
    commit-msg hook auto-injects the prefix when `.rsry-bead-id` exists.
-5. **Comment** the bead via `rsry_bead_comment` with the commit hash +
+6. **Comment** the bead via `rsry_bead_comment` with the commit hash +
    what you did + what you couldn't.
-6. **Don't close.** The reconciler verifies and closes — agents leave
+7. **Don't close.** The reconciler verifies and closes — agents leave
    the bead open with a "ready for verify" comment.
 
 ## File-overlap rules

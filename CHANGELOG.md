@@ -8,6 +8,13 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+A change adds its entry as a file of its own under
+[`changes/`](changes/README.md), so two open changes never edit the same
+lines of this file. `task changelog:fold` writes those files into the month
+sections below and deletes them. Everything above `## [0.1.0]` is unreleased.
+
+## 2026-12
+
 ### 2026-12 — The test run keeps Node's compile cache out of what it counts as left
 
 - `task lint` failed on a checkout where the `pnpm` found first on PATH was
@@ -2326,6 +2333,8 @@ repository made them run again.
 - `docs/plan-checker.md` shows a bundle named differently in another
   environment.
 
+## 2026-11
+
 ### 2026-11 — ley-line-open 0.32.0
 
 - Every LLO channel moves to v0.32.0 (`c5a14f60`) in one step (`task llo:bump`):
@@ -4379,6 +4388,8 @@ its `.1.5`/`.1.6` read as peer fingerprint and scope.
 Also from v0.21.1: the native tier refuses Graph workspace grants (workspaces
 are microVM-only). Cloister maps no workspace authority from a launch plan, so
 nothing in cloister routes a workspace run to native.
+
+## 2026-05 to 2026-08
 
 ### Shipped 2026-08-05
 
