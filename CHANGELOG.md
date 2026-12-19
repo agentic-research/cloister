@@ -8,6 +8,22 @@ so we batch changes by month rather than ratcheting semver per release.
 
 Tracking via the bead store (`rsry_list_beads --repo cloister --status open`).
 
+### 2026-12 — The test run keeps Node's compile cache out of what it counts as left
+
+- `task lint` failed on a checkout where the `pnpm` found first on PATH was
+  a pnpm 10, which switches to the release `package.json` pins, as this
+  repository documents. A pnpm 10 turns Node's compile cache on before it
+  switches, and Node keeps it in `node-compile-cache` under the temp
+  directory. The test that starts pnpm inherits the run's temp directory, so
+  the run counted the cache as something a test left, and failed with every
+  test passing. With the pinned pnpm first on PATH, as in CI, nothing was
+  left.
+- The run now links `node-compile-cache` to the shell's temp directory, as
+  it links tsx's cache: a tool's cache is kept from one run to the next and
+  is nothing a test made. npm and TypeScript's `tsc` turn the cache on too.
+- A test starts a Node that turns the cache on and holds the name to where
+  Node keeps it.
+
 ### 2026-12 — The runtime commands start a process only where a list names it
 
 - `task done`'s rule 50 counted the lines naming a call that starts a

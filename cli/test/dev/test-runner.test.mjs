@@ -13,7 +13,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { SUN_PATH_BYTES, failedTests, runNodeTests, tsxCacheName } from "../../lib/dev/test-runner.mjs";
+import {
+  NODE_COMPILE_CACHE_NAME, SUN_PATH_BYTES, failedTests, runNodeTests, toolCacheNames, tsxCacheName,
+} from "../../lib/dev/test-runner.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 
@@ -92,20 +94,63 @@ const leavingNode = (tap, status, leave) => (exe, args, opts) => {
   return fakeNode(tap, status)(exe, args);
 };
 
-test("the tests run with a temp directory of the run's own, which holds tsx's cache as a link and is removed after", () => {
+test("the tests run with a temp directory of the run's own, which holds each tool's cache as a link and is removed after", () => {
   let seen;
   const status = runNodeTests({
     root: ROOT,
     spawn: leavingNode("ok 1 - a\n1..1\n", 0, (temp) => {
-      seen = { temp, entries: readdirSync(temp), link: readlinkSync(join(temp, tsxCacheName())) };
+      const entries = readdirSync(temp).sort();
+      seen = { temp, entries, links: entries.map((name) => readlinkSync(join(temp, name))) };
     }),
     log: () => {},
   });
   assert.equal(status, 0);
   assert.notEqual(seen.temp, tmpdir());
-  assert.deepEqual(seen.entries, [tsxCacheName()]);
-  assert.equal(seen.link, join(tmpdir(), tsxCacheName()));
+  assert.deepEqual(toolCacheNames(), [tsxCacheName(), NODE_COMPILE_CACHE_NAME]);
+  assert.deepEqual(seen.entries, toolCacheNames().sort());
+  assert.deepEqual(seen.links, seen.entries.map((name) => join(tmpdir(), name)));
   assert.equal(existsSync(seen.temp), false);
+});
+
+// A node started as a test starts one, inheriting the run's TMPDIR, that
+// turns Node's compile cache on and names no directory for it. npm does this,
+// TypeScript's tsc does, and so does a pnpm 10 before it switches to the
+// release package.json pins: with that pnpm first on PATH, the test that
+// starts pnpm left `node-compile-cache` in the run's temp directory and
+// failed the run, and with the pinned pnpm first it left nothing.
+const compileCachingNode = (tap, status, seen) => (exe, args, opts) => {
+  const env = { ...opts.env };
+  // Either one moves or turns off the cache this test is about.
+  delete env.NODE_COMPILE_CACHE;
+  delete env.NODE_DISABLE_COMPILE_CACHE;
+  const child = spawnSync(
+    process.execPath,
+    ["-e", "process.stdout.write(JSON.stringify(require('node:module').enableCompileCache()))"],
+    { env, encoding: "utf8" },
+  );
+  seen.temp = opts.env.TMPDIR;
+  seen.child = { status: child.status, stderr: child.stderr, said: child.stdout };
+  return fakeNode(tap, status)(exe, args);
+};
+
+test("a process that turns on Node's compile cache leaves nothing in the run's temp directory", () => {
+  const said = [];
+  const seen = {};
+  const status = runNodeTests({
+    root: ROOT,
+    spawn: compileCachingNode("ok 1 - a\n1..1\n", 0, seen),
+    log: (line) => said.push(line),
+  });
+  assert.equal(seen.child.status, 0, seen.child.stderr);
+  const enabled = JSON.parse(seen.child.said);
+  // Node kept the cache under the name the run links: were the name another,
+  // the link would hold nothing and the cache would be left beside it.
+  assert.equal(enabled.status, 1, `Node did not turn its compile cache on: ${seen.child.said}`);
+  assert.equal(enabled.directory, join(seen.temp, NODE_COMPILE_CACHE_NAME));
+  assert.deepEqual(said, []);
+  assert.equal(status, 0);
+  // It is kept where the shell's temp directory holds it, for the next run.
+  assert.equal(existsSync(join(tmpdir(), NODE_COMPILE_CACHE_NAME)), true);
 });
 
 test("a run whose tests leave anything in the temp directory fails, naming each entry", () => {
