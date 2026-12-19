@@ -3,9 +3,10 @@ version: "3.55"
 # The `cloister` command: the operator aliases that delegate to it, and its
 # tests. Included flat by the root Taskfile, so every task keeps its name
 # (`task cluster:toml`) and runs from the repo root.
-
-vars:
-  NODE_TSX: node --import tsx
+#
+# Every command here is bare `node`, with no loader, since that is how
+# `cloister` runs: the TypeScript the CLI imports as written is generated, and
+# Node strips its types (cli/test/generated-typescript.test.mjs).
 
 tasks:
   cluster:emit:
@@ -32,7 +33,7 @@ tasks:
   cluster:toml:export:
     desc: "Reverse leg — render canonical TOML from src/generated/cluster.ts. Writes to stdout; pass `-- --write <path>` to land at a file."
     cmds:
-      - "{{.NODE_TSX}} cli/lib/cluster/cluster-to-toml.mjs {{.CLI_ARGS}}"
+      - node cli/lib/cluster/cluster-to-toml.mjs {{.CLI_ARGS}}
 
   cluster:toml:roundtrip:
     desc: "Compatibility name for the first-party no-write generation check. Verifies every projection `cloister cluster generate` writes matches cluster.toml; `task cluster:ts:check-drift` holds src/generated/cluster.ts."
@@ -40,9 +41,9 @@ tasks:
       - node bin/cloister.mjs cluster generate --check --dir .
 
   test:cluster-toml:
-    desc: "Bidi TOML pipeline contract tests (cloister-ae06f3) — node:test under tsx loader so the product cluster library can import src/generated/cluster.zod.ts."
+    desc: "Bidi TOML pipeline contract tests (cloister-ae06f3) — node:test with no loader, as the CLI runs: the cluster library imports src/generated/cluster.zod.ts as written, and Node strips its types. `task test:node` runs the same file with tsx's loader."
     cmds:
-      - "{{.NODE_TSX}} --test cli/test/cluster/cluster-toml-roundtrip.test.mjs"
+      - node --test cli/test/cluster/cluster-toml-roundtrip.test.mjs
 
   cluster:resolve:
     desc: "ADR-0026 Phase 1b — resolve cluster.toml [inputs.*] refs (file://, https://) + write cluster.lock.toml with content-addressed digests. Operator runs this after editing cluster.toml; commits both files. Per cloister-cf7a3b."

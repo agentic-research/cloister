@@ -20,14 +20,15 @@
 //   - every "am I being run as a script" check goes through
 //     cli/lib/started-as-script.mjs, which the bundle's define turns off,
 //     so the bundle runs only the entry below;
-//   - the generated cluster schema is loaded through
-//     cli/lib/cluster/cluster-schema.mjs, which imports it literally in a
-//     bundle;
+//   - the generated schemas are TypeScript the CLI imports as written
+//     (cli/lib/cluster/cluster-schema.mjs), which the bundler follows;
 //   - data files are JSON imports, which the bundler carries;
-//   - `tsx`, which two `cluster` paths use to load TypeScript sources from a
-//     checkout, is replaced by a module that refuses. Those paths belong to
-//     commands the bundle does not run; the stub makes sure that if one is
-//     reached anyway, it says why instead of failing on a native binary.
+//   - `tsx`, which one `cluster` path uses to load the gateway's TypeScript
+//     source from a checkout (cli/lib/cluster/emit-gateway.mjs), is never
+//     carried: that path imports the source literally in a bundle, in a
+//     branch the define below selects, and the build refuses any other import
+//     of tsx, naming the module that makes it. tsx runs a native binary, which
+//     one file cannot hold.
 //
 // After building, the bundle is checked: it must not import anything but
 // Node's own modules, so that a missing package is caught here and not on
@@ -49,19 +50,25 @@ import { main } from "./cli/index.mjs";
 process.exitCode = await main(process.argv.slice(2));
 `;
 
-/** What `tsx/esm/api` becomes in the bundle. */
-const TSX_STUB = `
-export async function tsImport(specifier) {
-  throw new Error("loading " + specifier + " needs a cloister checkout; the one-file build does not carry tsx");
-}
-`;
+/** What the build defines. A module reads it to tell the one-file build from a checkout (cli/lib/bundle-globals.d.ts). */
+export const BUNDLE_DEFINE = Object.freeze({ "globalThis.__CLOISTER_BUNDLE__": "true" });
 
-/** Replaces `tsx` with TSX_STUB. */
-const withoutTsx = {
+/**
+ * Refuses an import of `tsx` that reaches the bundle. The bundler drops an
+ * import in a branch the define makes dead before it resolves it, so the one
+ * the checkout's branch of emit-gateway.mjs makes is never asked about.
+ */
+export const withoutTsx = {
   name: "without-tsx",
   setup(b) {
-    b.onResolve({ filter: /^tsx(\/|$)/ }, (args) => ({ path: args.path, namespace: "without-tsx" }));
-    b.onLoad({ filter: /.*/, namespace: "without-tsx" }, () => ({ contents: TSX_STUB, loader: "js" }));
+    b.onResolve({ filter: /^tsx(\/|$)/ }, (args) => ({
+      errors: [{
+        text:
+          `${args.importer} imports ${args.path}, which the one-file build cannot carry: tsx runs a native binary. ` +
+          "Import generated TypeScript as written, as cli/lib/cluster/cluster-schema.mjs does, or keep the import " +
+          "in a branch `globalThis.__CLOISTER_BUNDLE__ === true` turns off, as cli/lib/cluster/emit-gateway.mjs does",
+      }],
+    }));
   },
 };
 
@@ -74,7 +81,7 @@ export async function bundleCli(out = resolve(ROOT, "dist/cloister.mjs")) {
     format: "esm",
     target: "node22",
     outfile: out,
-    define: { "globalThis.__CLOISTER_BUNDLE__": "true" },
+    define: { ...BUNDLE_DEFINE },
     plugins: [withoutTsx],
     // Some dependencies are CommonJS and call require(); an ES module has none.
     banner: {

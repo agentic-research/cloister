@@ -46,9 +46,7 @@ let loading = null;
 
 /**
  * The function the gateway reads its declaration with, and the tool schemas
- * its code registers, loaded once per process as `loadClusterSchema` loads
- * the cluster schema: through tsx in a checkout, and as literal imports the
- * bundler folds into the one-file build (gen/bundle.mjs).
+ * its code registers, loaded once per process.
  *
  * @returns {Promise<GatewayCode>}
  */
@@ -62,26 +60,38 @@ export function loadGatewayCode() {
 }
 
 async function load() {
-  let declaration;
-  let schemas;
-  if (globalThis.__CLOISTER_BUNDLE__ === true) {
-    [declaration, schemas] = await Promise.all([
-      import("../../../src/manifest/declaration.ts"),
-      import("../../../src/generated/tool-schemas.ts"),
-    ]);
-  } else {
-    const { tsImport } = await import("tsx/esm/api");
-    const at = (path) => tsImport(new URL(path, import.meta.url).href, { parentURL: import.meta.url });
-    [declaration, schemas] = await Promise.all([
-      at("../../../src/manifest/declaration.ts"),
-      at("../../../src/generated/tool-schemas.ts"),
-    ]);
-  }
+  const [declaration, schemas] = await Promise.all([
+    loadDeclaration(),
+    // Generated, so Node loads it by itself, as it does the cluster schema (cluster-schema.mjs).
+    import("../../../src/generated/tool-schemas.ts"),
+  ]);
   return {
     parseGatewayDeclaration: declaration.parseGatewayDeclaration,
     readGatewayDeclaration: declaration.readGatewayDeclaration,
     toolSchemas: schemas.toolSchemas,
   };
+}
+
+/**
+ * src/manifest/declaration.ts, the gateway's own source. It names the files
+ * it imports `.js`, as all of src/ does, where each is a `.ts` file, and Node
+ * finds no such file. So a checkout loads it through tsx, which reads all of
+ * TypeScript. The one-file build imports it literally: its bundler reads all
+ * of TypeScript too, the define folds this test, and the tsx branch is
+ * dropped before anything resolves it (gen/bundle.mjs).
+ *
+ * tsx's `tsImport` returns a new copy of the module on every call and keeps
+ * each one, which is why `loadGatewayCode` loads once.
+ *
+ * @returns {Promise<typeof import("../../../src/manifest/declaration.ts")>}
+ */
+async function loadDeclaration() {
+  if (globalThis.__CLOISTER_BUNDLE__ === true) {
+    return import("../../../src/manifest/declaration.ts");
+  } else {
+    const { tsImport } = await import("tsx/esm/api");
+    return tsImport(new URL("../../../src/manifest/declaration.ts", import.meta.url).href, { parentURL: import.meta.url });
+  }
 }
 
 // ── The lock's generated backends ─────────────────────────────────────────

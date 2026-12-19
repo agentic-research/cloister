@@ -87,10 +87,6 @@ export const INERT = Object.freeze({
 
 /** Each module of the runtime commands that starts a process, or may, and the work that ends it. */
 export const PROCESS_STARTERS = Object.freeze({
-  "cli/lib/cluster/cluster-schema.mjs":
-    "Loads the generated schema's TypeScript through tsx, whose loader starts esbuild's service to strip its " +
-    "types. It goes when the CLI loads the file with Node's own type stripping, which every Node engines.node " +
-    "admits has, as the one-file build imports it (cloister-ca2582).",
   "cli/lib/runtime/compatibility-client.mjs":
     "Runs cloister-host-runtime, the compatibility provider, and reads what it prints. It goes when runs go " +
     "through LLO's execution daemon (ADR-0079; ley-line-open#602, ley-line-open#603), with the crate (ADR-0084).",

@@ -12,6 +12,12 @@
 // invocation of a script that imports a .ts module works while that module
 // imports nothing of the kind, and fails, on every machine, the day it does.
 //
+// The CLI is where bare `node` imports TypeScript all the same, since that is
+// how `cloister` runs. What it imports so is generated, and holds neither, and
+// cli/test/generated-typescript.test.mjs loads each such file in a Node with
+// no loader, so the day one does is a failed gate and not a failed command.
+// The scripts of lint/, gen/ and dev/ import src/, and run through the loader.
+//
 // Both known instances were latent for that reason:
 //
 //   cluster:emit      broken on Node 20 since it was written. Surfaced only when

@@ -3,13 +3,14 @@
 // Bidi TOML ↔ cluster.ts roundtrip tests (cloister-ae06f3, ADR-0025).
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/cluster-toml-roundtrip.test.mjs
+//   node --test cli/test/cluster/cluster-toml-roundtrip.test.mjs
 //
 // Lives in a node:test directory (not test/) for the same reason
 // cli-init.test.mjs and lint-bundle-isolation.test.mjs do: vitest-
 // pool-workers runs inside workerd which has no `node:fs`,
-// `node:child_process`, or a TOML parser. Node-native test runner +
-// tsx loader (so the .ts zod schema can be imported).
+// `node:child_process`, or a TOML parser. Node's own test runner, with no
+// loader: the zod schema is generated TypeScript, whose types Node strips
+// (cli/lib/cluster/cluster-schema.mjs). `task test:cluster-toml` runs it so.
 //
 // The product-owned cluster library is exercised directly here. Thin
 // compatibility wrappers under scripts/ are covered only where preserving an
@@ -33,7 +34,6 @@ import { ClusterSchema } from "../../../src/generated/cluster.zod.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "../../..");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const CLUSTER_TO_TOML = resolve(REPO_ROOT, "cli/lib/cluster/cluster-to-toml.mjs");
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
@@ -802,7 +802,7 @@ async function runChain(workDir, tomlPath, tsPath) {
   // Forward: parse cluster.toml → render cluster.ts, as gen/cluster-ts.mjs does.
   writeFileSync(tsPath, renderClusterTs(await parseTomlToCluster(readFileSync(tomlPath, "utf8"))));
   // Reverse: render cluster.ts → canonical cluster.toml (overwriting input).
-  const rev = spawnSync(process.execPath, ["--import", TSX_LOADER, CLUSTER_TO_TOML, "--write", tomlPath], {
+  const rev = spawnSync(process.execPath, [CLUSTER_TO_TOML, "--write", tomlPath], {
     cwd: workDir,
     env: { ...process.env, CLUSTER_TS: tsPath },
     encoding: "utf8",
