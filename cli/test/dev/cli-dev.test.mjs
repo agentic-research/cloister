@@ -102,6 +102,21 @@ test("dev test invokes one deterministic first-party runner", async () => {
   assert.deepEqual(calls[0].env, { FIXTURE: "1" });
 });
 
+test("dev test waits for the run: its status is the command's, and so is an error it ends with", async () => {
+  const errors = [];
+  const deps = { log: () => {}, errLog: (line) => errors.push(line) };
+  const later = (settle) => new Promise((resolveLater, reject) => setImmediate(() => settle(resolveLater, reject)));
+  assert.equal(await main(["test", "--dir", CHECKOUT], { ...deps, runNodeTests: () => later((done) => done(130)) }), 130);
+  assert.equal(
+    await main(["test", "--dir", CHECKOUT], {
+      ...deps,
+      runNodeTests: () => later((_done, fail) => fail(new Error("spawn node ENOENT"))),
+    }),
+    1,
+  );
+  assert.deepEqual(errors, ["cloister dev: spawn node ENOENT"]);
+});
+
 test("a checkout is a directory whose package.json names the package this CLI's checkout names", (t) => {
   assert.equal(checkoutProblem(CHECKOUT), null);
   const cluster = directory(t, { "cluster.toml": "" });

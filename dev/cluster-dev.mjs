@@ -114,8 +114,8 @@ import { pathToFileURL } from "node:url";
 import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
 import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
-import { STOP_SIGNALS } from "../cli/lib/cluster/up.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
+import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
 
 const REPO  = process.cwd();
 const ENV   = process.env;

@@ -29,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
 import { GATEWAY_ARGS, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-to-cluster.mjs";
-import { STOP_SIGNALS } from "../../cli/lib/cluster/up.mjs";
+import { STOP_SIGNALS } from "../../cli/lib/stop-signals.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LAUNCHER = join(ROOT, "dev/cluster-dev.mjs");

@@ -146,6 +146,11 @@ export const LAYERS = Object.freeze({
   "cli/lib/canonical-path.mjs": "core/support",
   "cli/lib/atomic-write.mjs": "core/support",
   "cli/lib/started-as-script.mjs": "core/support",
+  // The signals that ask a command to stop. A driver's supervisor listens
+  // for them (`cluster up`), and so does a feature's (a run of the Node
+  // tests), which must not load a driver to read four names: a driver
+  // imports only core and itself, so the one list is here.
+  "cli/lib/stop-signals.mjs": "core/support",
   // YAML text that every reader reads as written. Two drivers write YAML for
   // readers of different YAML versions (compose's, and kubectl's and kind's),
   // and a driver imports only core and itself, so the one writer is here. It

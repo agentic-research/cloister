@@ -103,7 +103,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       return 0;
     }
     if (args.subcommand === "test") {
-      return (deps.runNodeTests ?? defaultRunNodeTests)({
+      // Awaited here: an error the run ends with is this command's to report.
+      return await (deps.runNodeTests ?? defaultRunNodeTests)({
         root: args.root,
         env: deps.env ?? process.env,
       });
