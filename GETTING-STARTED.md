@@ -247,6 +247,10 @@ names each such row. A secret row on any other bundle stops the run, as it
 stops `task cluster:toml`
 ([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 
+Ctrl-C stops every process, and so does the end of a hypervisor-tier
+bundle's process. The launcher exits with the highest status a process ended
+with by itself, so a run it stopped with every bundle up exits 0.
+
 All three paths bind cloister-router on `:8787`. Storage paths differ
 slightly (`wrangler` uses `.wrangler/state/...`, `workerd` uses
 `/data/do` or `$CLOISTER_DO_PATH`, `cluster:dev` uses

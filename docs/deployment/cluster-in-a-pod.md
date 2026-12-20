@@ -37,9 +37,17 @@ spawned as subprocesses. An env row bound to a connection is set to the
 connection's target for env `compose`: a port served on a unix socket is
 that socket, moved under the run dir, and a port on a number is
 `http://127.0.0.1:<port>` (a protocol with no URL form is refused).
-Fast iteration; survives Ctrl-C cleanly (SIGTERM each child, SIGKILL
-stragglers after 5s). DO state persists in `$HOME/.cache/cloister-dev/`
-across runs.
+DO state persists in `$HOME/.cache/cloister-dev/` across runs.
+
+**How a run ends.** Each bundle's process leads a process group of its own,
+so Ctrl-C reaches the launcher alone, and the launcher stops each group:
+SIGTERM, then SIGKILL five seconds later to one that has not ended. The end
+of a hypervisor-tier bundle's process stops the run too. A cluster-tier
+bundle's end does not: the run goes on without it. When every process has
+ended the run dir is removed, and the exit status is the highest a process
+that ended by itself gave the run (128 plus the signal's number when a
+signal ended it, 1 when it could not be started), so a run stopped with
+every bundle up exits 0.
 
 **Missing binaries are surfaced, not fatal.** If `mache` isn't on
 PATH or `../notme/worker/wrangler.toml` doesn't exist, that bundle is
