@@ -255,6 +255,10 @@ names each such row. A secret row on any other bundle stops the run, as it
 stops `task cluster:toml`
 ([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 
+Each line a process writes is printed once it is whole, after its bundle's
+name, so two processes' lines never mix. A line longer than 48 KiB is printed
+in parts.
+
 Ctrl-C stops every process, and so does the end of a hypervisor-tier
 bundle's process. The launcher exits with the highest status a process ended
 with by itself, so a run it stopped with every bundle up exits 0.

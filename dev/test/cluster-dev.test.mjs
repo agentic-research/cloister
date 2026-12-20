@@ -11,6 +11,10 @@
 // `cloister cluster generate` does, and the plan names each such row of the
 // gateway's host with the variable compose reads it from, and holds no value.
 //
+// What a process writes is relayed a line at a time, headed by its bundle's
+// name: a line once it is whole, and one longer than 48 KiB in parts, each
+// cut where a character ends.
+//
 // How a run ends: the launcher's header says, and the tests below start
 // programs that end as each case needs. Each program ends by itself within
 // thirty seconds, so a test that fails leaves nothing running for long.
@@ -217,12 +221,15 @@ const serves = (ready = "") => [
 ];
 const SERVES = serves();
 
+/** Lines that wait for the file `ready`, for thirty seconds at most. */
+const waitsFor = (ready) => ["i=0", `while [ ! -e "${ready}" ] && [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done`];
+
 /**
- * A program that waits for the file `ready`, for thirty seconds at most,
- * then ends as `exits(status)` does: a test that has one program end while
- * another serves cannot have it end first.
+ * A program that waits for the file `ready`, then ends as `exits(status)`
+ * does: a test that has one program end while another serves cannot have it
+ * end first.
  */
-const exitsOnce = (ready, status) => ["i=0", `while [ ! -e "${ready}" ] && [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done`, ...exits(status)];
+const exitsOnce = (ready, status) => [...waitsFor(ready), ...exits(status)];
 
 /** The id a serving program printed, by the launcher's prefix for its bundle. */
 function servingAs(stdout, bundle) {
@@ -395,6 +402,47 @@ test("a dry run plans every external bundle of this repository's cluster, and it
   assert.equal(r.stdout.includes("undefined"), false, r.stdout);
 });
 
+// ── What a process writes ─────────────────────────────────────────────────
+
+/** The most of one line the launcher relays as one (LINE_MAX, dev/cluster-dev.mjs). */
+const LINE_MAX = 48 * 1024;
+
+test("a process's output is relayed a line at a time: a line written in two writes is one line, with its bundle's name once and its characters whole, another process's line between them is a line of its own, and the last, with no newline, is given one", async (t) => {
+  const { dir } = await checkout(t, clusterToml({ others: ["other"] }));
+  const half = join(dir, "half-written");
+  const between = join(dir, "written-between");
+  // The first write ends inside "é" (0xc3 0xa9), and the other bundle writes
+  // a line before the rest is written. printf writes the byte an octal
+  // escape names.
+  const tool = program(dir, "halves", [
+    String.raw`printf 'one line, \303'`,
+    `: > "${half}"`,
+    ...waitsFor(between),
+    String.raw`printf '\251 written in two\n'`,
+    "printf 'no newline at the end' >&2",
+  ]);
+  const other = program(dir, "between", [...waitsFor(half), 'echo "a line of its own"', `: > "${between}"`]);
+  const r = launch(dir, { [binVariable("tool")]: tool, [binVariable("other")]: other });
+  assert.equal(r.status, 0, r.stderr);
+  assert.deepEqual(printedBy(r.stdout, "tool"), ["one line, é written in two"], r.stdout);
+  assert.deepEqual(printedBy(r.stdout, "other"), ["a line of its own"], r.stdout);
+  // The last line is printed before the run says how its process ended.
+  const said = r.stderr.split("\n");
+  const last = said.indexOf("[tool]               no newline at the end");
+  assert.ok(last !== -1 && last < said.indexOf("[tool]               terminated (exit 0)"), r.stderr);
+});
+
+test("a line longer than 48 KiB is relayed as lines of 48 KiB at most, each cut where a character ends", async (t) => {
+  const { dir } = await checkout(t, clusterToml());
+  // A line of 48 KiB, then a longer one, in which the second byte of "é"
+  // (0xc3 0xa9) is the first past 48 KiB.
+  const long = program(dir, "long", [`printf '%0${LINE_MAX}d\\n' 0`, `printf '%0${LINE_MAX - 1}d' 0`, String.raw`printf '\303\251 and the rest\n'`]);
+  const r = launch(dir, { [binVariable("tool")]: long });
+  assert.equal(r.status, 0, r.stderr);
+  const zeros = (line) => line.replace(/^0+/, (run) => `<${run.length} zeros>`);
+  assert.deepEqual(printedBy(r.stdout, "tool").map(zeros), [`<${LINE_MAX} zeros>`, `<${LINE_MAX - 1} zeros>`, "é and the rest"]);
+});
+
 // ── How a run ends ────────────────────────────────────────────────────────
 
 test("a run is over when every process has ended: RUN_DIR is removed, and the exit status is the highest one of them ended with", async (t) => {
@@ -474,7 +522,7 @@ test("a process that does not stop is killed with its group when the grace perio
   // Ignores the signal that asks it to stop, and so does what it starts.
   const stubborn = program(dir, "stubborn", ["trap '' TERM", "/bin/sleep 30 &", 'echo "serving as $$ with $!"', "wait $!"]);
   // Exits at once, and what it started holds its output.
-  const leaves = program(dir, "leaves", ["/bin/sleep 30 &", 'echo "left $!"', "exit 0"]);
+  const leaves = program(dir, "leaves", ["/bin/sleep 30 &", 'echo "left $!"', "printf 'and a last line, with no newline'", "exit 0"]);
   const run = start(t, dir, { [binVariable("tool")]: stubborn, [binVariable("other")]: leaves });
   await run.seen("[tool]               serving as ", "[other]              left ");
   const ids = (bundle, pattern) => printedBy(run.out.stdout, bundle).map((line) => pattern.exec(line)).find(Boolean).slice(1).map(Number);
@@ -495,6 +543,8 @@ test("a process that does not stop is killed with its group when the grace perio
   await until(() => !stillRuns(leader) && !stillRuns(started), "the process that did not stop, or what it started, still runs");
   // What the exited process left is not this launcher's to signal.
   assert.equal(stillRuns(left), true);
+  // What it wrote after its last newline is relayed when the run is over.
+  assert.ok(printedBy(r.stdout, "other").includes("and a last line, with no newline"), r.stdout);
 });
 
 test("a process that cannot be started is said so, counts as 1, and stops the run when its bundle is hypervisor-tier", async (t) => {

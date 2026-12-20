@@ -35,6 +35,14 @@
  *   The router still boots; you just lose the mache_* tools. This
  *   matches the user expectation that "I haven't built rosary yet"
  *   shouldn't block cloister dev.
+ * - **Each process's output is relayed a line at a time**, on the stream
+ *   it was written to, headed by its bundle's name. A line goes once its
+ *   newline arrives, with the bytes the process wrote, so a line of one
+ *   process never holds another's, and a character split between two reads
+ *   arrives whole. What follows a process's last newline goes when its
+ *   output ends, or when the run is over, with a newline. A line is held to
+ *   LINE_MAX bytes, as journald holds a service's line (`LineMax=`): past
+ *   that, what is held goes as a line of its own, cut where a character ends.
  *
  * What a process is given:
  *
@@ -403,8 +411,16 @@ if (DRY) {
 const STOP_GRACE_MS = 5000;
 
 /**
- * One per bundle that is run: `{ launch, prefix, child, ended }`. `child` is
- * null when `spawn` threw.
+ * The most of one line held before it is relayed: 48 KiB, the length
+ * journald holds a line of a service's output to by default (`LineMax=`).
+ */
+const LINE_MAX = 48 * 1024;
+const NEWLINE = Buffer.from("\n");
+
+/**
+ * One per bundle that is run: `{ launch, prefix, child, ended, flush }`.
+ * `child` is null when `spawn` threw. `flush` relays what each of its
+ * process's streams holds after its last newline (`relayLines`).
  */
 const runs = [];
 /** The run's exit status: the highest a process that ended by itself gave it. */
@@ -468,6 +484,8 @@ function finish() {
   if (finished) return;
   finished = true;
   clearTimeout(killTimer);
+  // A process whose output is still open has not had its last line relayed.
+  for (const flush of runs.flatMap((run) => run.flush)) flush();
   try {
     rmSync(RUN_DIR, { recursive: true, force: true });
   } catch (error) {
@@ -524,7 +542,7 @@ mkdirSync(RUN_DIR, { recursive: true });
 mkdirSync(DO_DIR,  { recursive: true });
 
 for (const l of runnable) {
-  const run = { launch: l, prefix: `[${l.name}]`.padEnd(20), child: null, ended: false };
+  const run = { launch: l, prefix: `[${l.name}]`.padEnd(20), child: null, ended: false, flush: [] };
   runs.push(run);
   try {
     run.child = spawn(l.bin, l.args, {
@@ -542,8 +560,10 @@ for (const l of runnable) {
     continue;
   }
 
-  run.child.stdout.on("data", chunk => process.stdout.write(prefixed(run.prefix, chunk)));
-  run.child.stderr.on("data", chunk => process.stderr.write(prefixed(run.prefix, chunk)));
+  run.flush = [
+    relayLines(run.child.stdout, run.prefix, process.stdout),
+    relayLines(run.child.stderr, run.prefix, process.stderr),
+  ];
   // `close`, not `exit`: it follows the end of the process's output, so what
   // it wrote last is printed before the run says how it ended.
   run.child.on("close", (code, signal) => ended(run, { code, signal }));
@@ -629,11 +649,54 @@ function whichSync(bin) {
   return null;
 }
 
-function prefixed(prefix, chunk) {
-  const text = chunk.toString();
-  // Prefix each non-empty line; keep trailing newline behavior intact
-  // so blank lines aren't doubled.
-  return text.split("\n").map((line, i, arr) =>
-    line === "" && i === arr.length - 1 ? "" : `${prefix} ${line}`
-  ).join("\n");
+/**
+ * Relay what `stream` carries to `out` a line at a time, each headed by
+ * `prefix`, as the header says. It reads bytes, not text: no byte of a
+ * multi-byte UTF-8 character is a newline (0x0a), so a line ends where a
+ * character does.
+ * Returns the function that relays what is held after the last newline.
+ */
+function relayLines(stream, prefix, out) {
+  const head = Buffer.from(`${prefix} `);
+  let line = Buffer.alloc(0);
+  const write = (parts) => {
+    if (parts.length > 0) out.write(Buffer.concat(parts));
+  };
+  stream.on("data", (chunk) => {
+    const parts = [];
+    for (let from = 0; ;) {
+      const newline = chunk.indexOf(NEWLINE, from);
+      line = Buffer.concat([line, chunk.subarray(from, newline === -1 ? chunk.length : newline)]);
+      while (line.length > LINE_MAX) {
+        const cut = characterStart(line, LINE_MAX);
+        parts.push(head, line.subarray(0, cut), NEWLINE);
+        line = line.subarray(cut);
+      }
+      if (newline === -1) break;
+      parts.push(head, line, NEWLINE);
+      line = Buffer.alloc(0);
+      from = newline + 1;
+    }
+    write(parts);
+  });
+  const flush = () => {
+    const parts = line.length === 0 ? [] : [head, line, NEWLINE];
+    line = Buffer.alloc(0);
+    write(parts);
+  };
+  // `end` comes before the stream's `close`, so before the process's, which
+  // says how the process ended.
+  stream.on("end", flush);
+  return flush;
+}
+
+/**
+ * The last offset at or before `at` where `bytes` can be cut without
+ * cutting a UTF-8 character: a character is four bytes at most, and its
+ * first is never a continuation byte (0b10xxxxxx). Where there is none, the
+ * bytes are not UTF-8, and are cut at `at`. `bytes` is longer than `at`.
+ */
+function characterStart(bytes, at) {
+  for (let cut = at; cut > at - 4; cut--) if ((bytes[cut] & 0xc0) !== 0x80) return cut;
+  return at;
 }
