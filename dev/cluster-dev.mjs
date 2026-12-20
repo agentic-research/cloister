@@ -20,8 +20,8 @@
  *   $CLUSTER_DEV_BIN_<bundle>). The whole point of mac-dev mode is
  *   skipping the OCI build loop for iteration.
  * - **UDS in /tmp** — macOS doesn't have writable /run; we use a fresh
- *   /tmp/cloister-dev/run/ each invocation. The dir is removed on exit
- *   so stale sockets don't accumulate.
+ *   /tmp/cloister-dev/run/ each invocation. The dir is removed when the
+ *   run ends, so stale sockets don't accumulate.
  * - **DO storage in $HOME/.cache** — persists across invocations (so
  *   beads / attestations / lease counters survive a Ctrl-C). Wipe
  *   manually if you want a clean slate.
@@ -79,22 +79,42 @@
  *   CLUSTER_DEV_DO_DIR=/path            # default $HOME/.cache/cloister-dev/do
  *   CLUSTER_DEV_DRY_RUN=1               # print the plan, don't spawn anything
  *
- * Signal handling:
+ * How a run ends:
  *
- *   Ctrl-C (SIGINT) or SIGTERM is broadcast to every child. We wait
- *   ≤5s for graceful exit then SIGKILL stragglers. Exit code is the
- *   highest child exit code (so CI surfaces failures).
+ * - **Each bundle's process leads a process group of its own.** A signal
+ *   from the terminal goes to the terminal's foreground group, so it reaches
+ *   this launcher alone, and the launcher stops each group: the process it
+ *   started for the bundle, and what that process started. `cloister cluster
+ *   up` starts its runs the same way.
+ * - **What stops the run:** a signal that stops `cloister cluster up` (SIGINT,
+ *   which is Ctrl-C, SIGTERM, SIGHUP, SIGQUIT); the end of a hypervisor-tier
+ *   bundle's process, by the tier cluster.toml declares, since the platform
+ *   is gone; and an error of this launcher's own. Stopping sends SIGTERM to
+ *   every group, and SIGKILL five seconds later to one whose process has not
+ *   ended.
+ * - **A cluster-tier bundle's end stops nothing.** The run goes on without
+ *   it, as it does without a bundle whose binary is missing.
+ * - **The run is over when every process has ended and its output is
+ *   closed**, or when the five seconds are. RUN_DIR is removed, and the exit
+ *   status is the highest a process that ended by itself gave the run: its
+ *   own status, 128 plus the signal's number when a signal ended it, and 1
+ *   when it could not be started. A process this launcher stopped gives it
+ *   none, so a run stopped with every bundle up exits 0. An error of the
+ *   launcher's own makes it at least 1.
+ * - **A launcher that is killed outright (SIGKILL) stops nothing.** What it
+ *   started runs on: no native binary here watches for its parent.
  */
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { homedir } from "node:os";
+import { constants, homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
 import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
+import { STOP_SIGNALS } from "../cli/lib/cluster/up.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 
 const REPO  = process.cwd();
@@ -179,8 +199,11 @@ const BUNDLE_TO_BIN = {
 
 /** A planned subprocess to spawn. */
 class Launch {
-  constructor({ name, bin, args, env, secrets, cwd, ignoredReason }) {
+  constructor({ name, tier, bin, args, env, secrets, cwd, ignoredReason }) {
     this.name = name;
+    // The bundle's declared tier: the end of a hypervisor-tier bundle's
+    // process stops the run.
+    this.tier = tier;
     this.bin  = bin;
     this.args = args ?? [];
     this.env  = env ?? {};
@@ -223,6 +246,7 @@ for (const b of cluster.bundles) {
   if (!bin) {
     launches.push(new Launch({
       name: b.name,
+      tier: b.tier,
       bin: defaultBin,
       ignoredReason: `binary "${defaultBin}" not found on PATH (set ${overrideKey} to override, or install it)`,
     }));
@@ -309,6 +333,7 @@ for (const b of cluster.bundles) {
     if (!existsSync(join(notmeDir, "wrangler.toml"))) {
       launches.push(new Launch({
         name: b.name,
+        tier: b.tier,
         bin: "wrangler",
         ignoredReason: `${notmeDir}/wrangler.toml not found — set CLUSTER_DEV_DIR_NOTME_IDENTITY to its location`,
       }));
@@ -327,6 +352,7 @@ for (const b of cluster.bundles) {
 
   launches.push(new Launch({
     name: b.name,
+    tier: b.tier,
     bin,
     args: resolvedArgs,
     env,
@@ -369,76 +395,162 @@ if (DRY) {
   process.exit(0);
 }
 
-// ── Set up paths ──────────────────────────────────────────────────────────
+// ── Start the processes, and end the run ──────────────────────────────────
+//
+// What this section does is "How a run ends", in the header.
 
-// Fresh UDS dir each run — stale sockets get cleaned up at exit.
+/** How long a process is given to stop once asked, before it is killed. */
+const STOP_GRACE_MS = 5000;
+
+/**
+ * One per bundle that is run: `{ launch, prefix, child, ended }`. `child` is
+ * null when `spawn` threw.
+ */
+const runs = [];
+/** The run's exit status: the highest a process that ended by itself gave it. */
+let status = 0;
+let stopping = false;
+let killTimer = null;
+let finished = false;
+let failed = false;
+
+/**
+ * Whether a run's process is still this launcher's child: started, and not
+ * yet reaped.
+ */
+const isRunning = (run) => run.child?.pid !== undefined && run.child.exitCode === null && run.child.signalCode === null;
+
+/**
+ * Send `signal` to a run's process group: the process started for the bundle,
+ * and what it started. Only while that process is this launcher's child: its
+ * id is the group's, and once it has been reaped the id names nothing this
+ * launcher started, and may come to name another program's group.
+ */
+function signalGroup(run, signal) {
+  if (!isRunning(run)) return;
+  try {
+    process.kill(-run.child.pid, signal);
+  } catch (error) {
+    // ESRCH: every process of the group has ended, and its `close` follows.
+    if (error.code !== "ESRCH") console.error(`cluster-dev: ${signal} to ${run.launch.name} (process group ${run.child.pid}) failed: ${error.message}`);
+  }
+}
+
+/**
+ * Stop the run: ask every process group to stop, and kill the ones whose
+ * process has not ended when the grace period is over.
+ */
+function stop() {
+  if (stopping) return;
+  stopping = true;
+  console.error("\ncluster-dev: shutting down");
+  for (const run of runs) signalGroup(run, "SIGTERM");
+  killTimer = setTimeout(() => {
+    for (const run of runs.filter((r) => !r.ended)) {
+      if (isRunning(run)) {
+        console.error(`cluster-dev: ${run.launch.name} didn't exit in ${STOP_GRACE_MS / 1000}s — SIGKILL`);
+        signalGroup(run, "SIGKILL");
+      } else {
+        // Exited, and something that holds its output has not: its group is
+        // not signalled, since its process is no longer this launcher's child.
+        console.error(`cluster-dev: ${run.launch.name} has exited, and its output is still open: something it started is still running, and is left running`);
+      }
+    }
+    finish();
+  }, STOP_GRACE_MS);
+}
+
+/**
+ * The run is over: remove RUN_DIR, and exit once what was printed is
+ * written. DO_DIR is kept: what the Durable Objects hold outlives a run.
+ */
+function finish() {
+  if (finished) return;
+  finished = true;
+  clearTimeout(killTimer);
+  try {
+    rmSync(RUN_DIR, { recursive: true, force: true });
+  } catch (error) {
+    console.error(`cluster-dev: could not remove ${RUN_DIR}: ${error.message}`);
+  }
+  // A write to a pipe can be pending, and `process.exit` drops what is.
+  process.stdout.write("", () => process.stderr.write("", () => process.exit(status)));
+}
+
+function finishIfOver() {
+  if (runs.every((run) => run.ended)) finish();
+}
+
+/**
+ * A bundle's process has ended. `how` is what `close` reports, its exit
+ * status or the signal that ended it, or the `error` of a process that could
+ * not be started.
+ */
+function ended(run, how) {
+  // A process that could not be started reports twice: `error`, then `close`.
+  if (run.ended) return;
+  run.ended = true;
+  // One that ends while the run is stopping was stopped by this launcher, and
+  // gives the run no status.
+  if (!stopping) {
+    const said = how.error ? `could not be started: ${how.error.message}` : `terminated (${how.signal ? `signal ${how.signal}` : `exit ${how.code}`})`;
+    console.error(`${run.prefix} ${said}`);
+    status = Math.max(status, how.error ? 1 : how.signal ? 128 + constants.signals[how.signal] : how.code);
+    if (run.launch.tier === "hypervisor") {
+      console.error(`cluster-dev: hypervisor-tier bundle "${run.launch.name}" ended — tearing down`);
+      stop();
+    }
+  }
+  finishIfOver();
+}
+
+// Installed before anything is started, so nothing started outlives a stop.
+for (const signal of STOP_SIGNALS) process.on(signal, stop);
+// An error of this launcher's own stops the run as a signal does, and the
+// run fails: a write to an output that has been closed is one.
+process.on("uncaughtException", (error) => {
+  status = Math.max(status, 1);
+  // The first is printed: a later one is most often the same again, or a
+  // write to an output that the first says is closed.
+  if (!failed) console.error(`cluster-dev: ${error?.stack ?? error}`);
+  failed = true;
+  stop();
+  finishIfOver();
+});
+
+// Fresh UDS dir each run. It is removed when the run ends (`finish`).
 if (existsSync(RUN_DIR)) rmSync(RUN_DIR, { recursive: true, force: true });
 mkdirSync(RUN_DIR, { recursive: true });
 mkdirSync(DO_DIR,  { recursive: true });
 
-// ── Spawn children ────────────────────────────────────────────────────────
-
-const children = [];
-let exitCode = 0;
-let shuttingDown = false;
-
 for (const l of runnable) {
-  const child = spawn(l.bin, l.args, {
-    cwd: l.cwd,
-    env: { ...ENV, ...l.env },
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  children.push({ launch: l, child });
+  const run = { launch: l, prefix: `[${l.name}]`.padEnd(20), child: null, ended: false };
+  runs.push(run);
+  try {
+    run.child = spawn(l.bin, l.args, {
+      cwd: l.cwd,
+      env: { ...ENV, ...l.env },
+      stdio: ["ignore", "pipe", "pipe"],
+      // A process group of its own, which this launcher stops (`signalGroup`).
+      detached: true,
+    });
+  } catch (error) {
+    // `spawn` throws what it does not report as an `error` event: an argument
+    // list the kernel refuses as too long is one. Either way the process
+    // could not be started, which is said once the rest have been.
+    setImmediate(ended, run, { error });
+    continue;
+  }
 
-  const prefix = `[${l.name}]`.padEnd(20);
-  child.stdout.on("data", chunk => process.stdout.write(prefixed(prefix, chunk)));
-  child.stderr.on("data", chunk => process.stderr.write(prefixed(prefix, chunk)));
-  child.on("exit", (code, signal) => {
-    if (shuttingDown) return;
-    const why = code != null ? `exit ${code}` : `signal ${signal}`;
-    console.error(`${prefix} terminated (${why})`);
-    if (code != null && code > exitCode) exitCode = code;
-    // If one of the hypervisor-tier bundles dies, the whole cluster is
-    // dead. Tear down.
-    if (l.name === "cloister-router" || l.name === "notme-identity") {
-      console.error(`cluster-dev: hypervisor-tier bundle "${l.name}" died — tearing down`);
-      shutdown();
-    }
-  });
+  run.child.stdout.on("data", chunk => process.stdout.write(prefixed(run.prefix, chunk)));
+  run.child.stderr.on("data", chunk => process.stderr.write(prefixed(run.prefix, chunk)));
+  // `close`, not `exit`: it follows the end of the process's output, so what
+  // it wrote last is printed before the run says how it ended.
+  run.child.on("close", (code, signal) => ended(run, { code, signal }));
+  run.child.on("error", (error) => ended(run, { error }));
 }
 
 console.log(`cluster-dev: ${runnable.length} bundle(s) running. Ctrl-C to stop.`);
-
-// ── Signal handling ───────────────────────────────────────────────────────
-
-process.on("SIGINT",  shutdown);
-process.on("SIGTERM", shutdown);
-
-function shutdown() {
-  if (shuttingDown) return;
-  shuttingDown = true;
-  console.error("\ncluster-dev: shutting down");
-  for (const { child } of children) {
-    try { child.kill("SIGTERM"); } catch { /* already dead */ }
-  }
-  // SIGKILL stragglers after 5s.
-  setTimeout(() => {
-    for (const { launch, child } of children) {
-      if (child.exitCode == null && child.signalCode == null) {
-        console.error(`cluster-dev: ${launch.name} didn't exit in 5s — SIGKILL`);
-        try { child.kill("SIGKILL"); } catch { /* already dead */ }
-      }
-    }
-    cleanup();
-    process.exit(exitCode);
-  }, 5000).unref();
-}
-
-// Cleanup runs on graceful exit too. cluster-do is intentionally
-// preserved (persistence is the point); RUN_DIR is wiped.
-function cleanup() {
-  try { rmSync(RUN_DIR, { recursive: true, force: true }); } catch { /* best effort */ }
-}
 
 /**
  * The gateway's configuration values its host gives as literals, as
