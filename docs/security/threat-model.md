@@ -1157,6 +1157,27 @@ in plaintext.
 | **Residual risk** | Documented and explicit. The substrate trusts the operator's boot-log discipline. This applies to every fail-fast validator: `compileDispatchTable`, `buildKekScopeSource`'s mode collisions, the toml-to-cluster pipeline's `[[bundles]]` schema errors. **Not exhaustive list:** any new compile-time validator that names tenant rows in its error message inherits this residual; new validators do NOT need their own §13.7.8.x sub-entry, but their reviewer should sanity-check the error wording against the same threat model. |
 | **Test ref** | None — the property is "we keep both names in the error" which is asserted by the existing compile-error tests (`test/routes/tenant-dispatch.test.ts:"rejects duplicate SNI matchValue"`); the residual is doc-only. |
 
+### 13.7.9 What ties a signed request to one tenant
+
+**Added 2026-12-20**, after
+[ADR-0075](../adr/0075-one-graph.md) §18 changed what a tenant reads. A
+tenant's lease check runs inside the tenant (§13.7.1), over the URL the
+tenant observes: under interlace-spec 0.1.0 the signature verifies only if
+the recipient observes the URL the caller signed
+([`wire/lease-envelope.md`](../../interlace-spec/0.1.0/wire/lease-envelope.md)).
+This entry says which URL that is behind the router, and what it does not
+tell apart.
+
+| Aspect | Detail |
+|---|---|
+| **What a tenant observes** | The router sends the caller's path, with the row's prefix stripped in path-prefix mode, and its query, to the authority its host dials the tenant at, and workerd sends that authority as `Host` (ADR-0075 §18). The tenant's workerd reports the protocol it received the request by. So a tenant observes `http://<authority><path>`, which is not the URL the caller called in either mode. A tenant served on a unix socket is addressed to `localhost`, so two such tenants observe the same URL for the same path. |
+| **Before §18** | An SNI tenant observed its own name as the host, so the URL told SNI tenants apart. A path-prefix tenant observed the router's host and the stripped path, as every other path-prefix tenant did. |
+| **Attack** | A tenant's workerd receives each signed request sent to it, whole. Its operator, or code that has taken it over, sends one again through the router to a second tenant. One notme mints every lease in a cluster ([ADR-0034](../adr/0034-multi-tenant-access-spec.md), Tool 4), so the cert chains at the second tenant. The seen-nonce ledger is each tenant's own (§13.7.1), so the nonce is new there. Where both observe the same URL, the signature verifies. The request is admitted if the cert's scope admits it, until the cert expires. |
+| **Mitigation (designed, not built)** | A lease names its tenant in its scope (`tenant:<id>:*`, ADR-0034, Tool 4), so a lease for one tenant is refused at another whatever URL was signed. notme mints no such scope, and the lease check reads none. |
+| **Not the mitigation** | The host. interlace-spec 0.2.0's [URL canonicalization](../../interlace-spec/0.2.0-draft/URL-CANONICALIZATION.md) (`cloister-aecd26`) takes the scheme, the host and the prefix out of the signed bytes, because a proxy between caller and recipient rewrites them, and the router is such a proxy. It rebuilds none of them from a `Forwarded` header (its Option 6), and the router sends none (ADR-0075 §18, "Not done"). |
+| **Residual risk** | None in a cluster cloister renders today: a placement gives a gateway's configuration to one bundle ([ADR-0090](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) §4), so no tenant is a gateway, and a tenant that is not one checks no lease ([ADR-0085](../adr/0085-every-lease-refusal-is-recorded.md)). The first tenant that is a gateway needs the tenant scope minted and checked before it is placed. Its callers also have to sign the URL it observes, which they cannot read from the URL they call. 0.2.0's path-suffix ends that, with the row's `matchValue` as the declared prefix in path-prefix mode. |
+| **Test ref** | `test/routes/tenant-dispatch.test.ts` holds what the router sends ("forwards an SNI-matched request's path and query to the authority the host dials the tenant at"). Nothing tests a tenant scope, because there is none. |
+
 ### 13.7 Summary
 
 | Property | Threat scope | Adversary boundary | Defense |
@@ -1169,6 +1190,7 @@ in plaintext.
 | §13.7.6 pre-auth pipeline | Tenant enumeration + body-bytes DoS | Pre-lease-verify dispatch surface | Byte-equivalent 404 + full-walk path-prefix scan + match/handle WeakMap dedup (cloister-92e846) + unwired-binding warn throttle/redact (cloister-9339c0); body-bytes DoS explicit residual |
 | §13.7.7 hybrid-tier alignment | Cluster-tier-on-hypervisor escalation | Lint resolution-rung bypass | Inv 6 runs on every input's host, read by one function with no inference (cloister-93132f, ADR-0089 §5); no-op on empty `inputs[]` by design |
 | §13.7.8 boot-time config errors | Tenant-name leak via supervisor stderr | Log-aggregator-tier observer reading boot logs | Explicit non-mitigation; operator scrubs at log-supervisor layer |
+| §13.7.9 a signed request and its tenant | A lease used at a second tenant | A tenant's workerd sending on what it received | Per-tenant lease scope (ADR-0034), **designed, not built**; no tenant is a gateway in a cluster cloister renders today |
 
 **Related:**
 - ADR-0030 — the substrate decision this defends
