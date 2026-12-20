@@ -3,8 +3,8 @@
  * Source: wire/cross-check-fixtures.capnp
  * Regenerate with: `task wire:fixtures`
  *
- * Each export is the byte sequence produced by `capnp eval -b` for the
- * named const in cross-check-fixtures.capnp. Used by Phase 2D-codec.D
+ * Each export is the byte sequence `capnp eval -b` writes for the fixture
+ * of that name in cross-check-fixtures.capnp. Used by Phase 2D-codec.D
  * substrate-equivalence tests (cloister-5183bc).
  */
 

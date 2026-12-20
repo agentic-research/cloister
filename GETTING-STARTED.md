@@ -47,15 +47,15 @@ Run the test suite to confirm everything compiles:
 
 ```sh
 task lint            # tsc + worker tests + plugin tests (fast — ≤2s)
-task verify          # lint + external-process harnesses (slower, CI gate)
+task verify          # lint + the stub-companion smoke + the Rust audit (slower, CI gate)
 ```
 
 Tests don't read `.env.local` — `vitest.config.ts` wires its own
 `KEK_HELPER` stub. So you can run `task lint` without bootstrap; only
 `task dev` / `task serve:local` need it.
 
-`lint` is the inner-loop gate; `verify` adds:
-- `wire:verify-roundtrip` — substrate equivalence vs the capnp CLI (requires `capnp` on PATH)
+`lint` is the inner-loop gate. It needs `capnp` on PATH: the wire codec is
+held to the capnp CLI there, in both directions. `verify` adds:
 - `smoke:leyline-stub` — production codec ↔ real HTTP socket ↔ stub-companion (spawns Node)
 
 If you don't have `task`:

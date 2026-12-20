@@ -38,8 +38,8 @@
  *   PORT=9999 task companion:stub       # custom port
  *
  * Validates: cloister's wire produces bytes a real listener parses
- * correctly. Counterpart to `task wire:verify-roundtrip` which does
- * the same thing against the capnp CLI in-process.
+ * correctly. Counterpart to `dev/test/wire-roundtrip.test.mjs`, which does
+ * the same thing against the capnp CLI.
  */
 
 import { createServer } from "node:http";

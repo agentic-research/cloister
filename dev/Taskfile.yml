@@ -34,12 +34,6 @@ tasks:
         resp=$(curl -fsS http://127.0.0.1:8786/healthz) || exit 1
         if command -v jq >/dev/null 2>&1; then printf '%s\n' "$resp" | jq .; else printf '%s\n' "$resp"; fi
 
-  wire:verify-roundtrip:
-    desc: Phase 2D-codec.E direction-2 substrate equivalence (our encode → capnp decode → capnp encode → our decode)
-    cmds:
-      - pnpm exec tsc --project tsconfig.verify.json
-      - node dev/verify-wire-roundtrip.mjs
-
   companion:stub:
     desc: Run a local stub of cloister-companion (ADR-0005). HTTP listener on :8385 that decodes capnp ToolCall and returns canned ToolResult — lets `task dev` exercise leylineNet backends without a real Rust companion.
     cmds:
