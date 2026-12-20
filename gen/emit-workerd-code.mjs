@@ -90,9 +90,10 @@ try {
 } catch (e) {
   die(`wrangler is not installed under ${ROOT} (run pnpm install): ${e.message}`);
 }
-// The build asks nothing of the network. wrangler sends no metrics, and
-// prints no banner: the banner's update check asks the npm registry for
-// wrangler's latest release, and keeps the answer in the temp directory.
+// The build asks nothing of the network. wrangler sends no metrics, which
+// wrangler.toml says (`send_metrics`), and prints no banner: the banner's
+// update check asks the npm registry for wrangler's latest release, and keeps
+// the answer in the temp directory.
 // The lockfile decides which wrangler runs, and the build names it here.
 // The banner's other line, a warning that Node is older than wrangler
 // supports, is not lost: wrangler's bin refuses that Node before it starts.
@@ -100,7 +101,7 @@ console.log(`emit-workerd-code: wrangler ${wranglerVersion} bundles ${WORKERD_EN
 const built = spawnSync(process.execPath, [wrangler, "deploy", "--dry-run", "--outdir", DIR, WORKERD_ENTRY], {
   cwd: ROOT,
   stdio: ["ignore", "inherit", "inherit"],
-  env: { WRANGLER_SEND_METRICS: "false", WRANGLER_HIDE_BANNER: "true", ...process.env },
+  env: { WRANGLER_HIDE_BANNER: "true", ...process.env },
 });
 if (built.error) die(`wrangler could not be run: ${built.error.message}`);
 if (built.status !== 0) die(`wrangler exited ${built.status ?? built.signal} building ${WORKERD_ENTRY}`);
