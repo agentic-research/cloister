@@ -680,7 +680,8 @@ func (u *VaultProxyServiceInjectionUnion) UnmarshalJSON(data []byte) error {
 }
 
 type VaultProxyService struct {
-	Name               string                          `json:"name"`
+	Name string `json:"name"`
+	// The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it.
 	UpstreamBaseUrl    string                          `json:"upstreamBaseUrl"`
 	DefaultAllowedSubs []string                        `json:"defaultAllowedSubs"`
 	RateLimitPerMinute uint32                          `json:"rateLimitPerMinute"`

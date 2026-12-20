@@ -148,37 +148,126 @@ describe("service name validation", () => {
   });
 });
 
-// ── SSRF prevention ────────────────────────────────────────────────────────
+// ── What an upstream base is ───────────────────────────────────────────────
+//
+// One rule, `upstreamBaseRefusal` (vault/src/inject.ts), says what a
+// credential may be sent to. The declaration's reader holds a declared base to
+// it and the vault a base a credential is stored for (ADR-0082, amended
+// 2026-12-20).
 
-describe("upstream URL validation", () => {
-  it("rejects non-https upstream URLs", async () => {
-    const { validateUpstreamUrl } = await getVault();
-    expect(validateUpstreamUrl("http://api.example.com")).toBe(false);
-    expect(validateUpstreamUrl("ftp://api.example.com")).toBe(false);
-    expect(validateUpstreamUrl("file:///etc/passwd")).toBe(false);
+describe("an upstream base", () => {
+  const refusal = async (base: unknown) => (await import("../inject")).upstreamBaseRefusal(base);
+
+  it("is an https:// URL: every other scheme is refused, http:// among them", async () => {
+    for (const base of [
+      "http://api.example.com",
+      "ftp://api.example.com",
+      "file:///etc/passwd",
+      "javascript:alert(1)",
+      "data:text/html,<script>",
+    ]) {
+      expect(await refusal(base), base).toBe("must be an https:// URL, since a credential is sent to it");
+    }
   });
 
-  it("rejects localhost/internal upstream URLs", async () => {
-    const { validateUpstreamUrl } = await getVault();
-    expect(validateUpstreamUrl("https://localhost/api")).toBe(false);
-    expect(validateUpstreamUrl("https://127.0.0.1/api")).toBe(false);
-    expect(validateUpstreamUrl("https://[::1]/api")).toBe(false);
-    expect(validateUpstreamUrl("https://169.254.169.254/latest/meta-data")).toBe(false);
-    expect(validateUpstreamUrl("https://metadata.google.internal/")).toBe(false);
+  it("holds no username and no password, and the refusal does not repeat them", async () => {
+    for (const base of ["https://admin:sesame@api.example.com/", "https://admin@api.example.com/"]) {
+      const why = await refusal(base);
+      expect(why, base).toBe("must not hold a username or a password");
+    }
+    // Whatever the reason, the message holds neither. Written with no scheme,
+    // what comes before the first colon is read as one, so the refusal names
+    // no scheme: it would be the username, or a key written in its place.
+    for (const base of [
+      "https://admin:sesame@",
+      "http://admin:sesame@api.example.com",
+      "https://admin:sesame@API.example.com",
+      "admin:sesame@api.example.com",
+      "sesame:@api.example.com",
+      "sesame:x-oauth-basic@api.example.com/v1",
+    ]) {
+      const why = await refusal(base);
+      expect(why, base).not.toBeNull();
+      expect(why, base).not.toContain("sesame");
+      expect(why, base).not.toContain("admin");
+    }
   });
 
-  it("rejects private network upstream URLs", async () => {
-    const { validateUpstreamUrl } = await getVault();
-    expect(validateUpstreamUrl("https://10.0.0.1/api")).toBe(false);
-    expect(validateUpstreamUrl("https://172.16.0.1/api")).toBe(false);
-    expect(validateUpstreamUrl("https://192.168.1.1/api")).toBe(false);
+  it("has no query and no fragment, an empty one included", async () => {
+    for (const base of [
+      "https://api.example.com/v1?token=x",
+      "https://api.example.com/v1#section",
+      // `new URL()` reads each of these as having no query and no fragment,
+      // and a path appended to one would be read as a query or dropped.
+      "https://api.example.com/v1?",
+      "https://api.example.com/v1#",
+    ]) {
+      expect(await refusal(base), base).toMatch(/^must not have a query string or fragment/);
+    }
   });
 
-  it("accepts valid public HTTPS upstream URLs", async () => {
-    const { validateUpstreamUrl } = await getVault();
-    expect(validateUpstreamUrl("https://services.nvd.nist.gov/rest/json/cves/2.0")).toBe(true);
-    expect(validateUpstreamUrl("https://api.github.com/repos")).toBe(true);
-    expect(validateUpstreamUrl("https://api.example.com/v1/data")).toBe(true);
+  it("is written as a URL parser writes it, and the refusal says how", async () => {
+    for (const [base, written] of [
+      ["https://API.example.com", "https://api.example.com"],
+      ["https://api.example.com:443/v1", "https://api.example.com/v1"],
+      ["https://api.example.com/v1/../v2", "https://api.example.com/v2"],
+      ["https://api.example.com/a b", "https://api.example.com/a%20b"],
+      [" https://api.example.com", "https://api.example.com"],
+      ["https:\\\\api.example.com\\v1", "https://api.example.com/v1"],
+      ["https://[0:0:0:0:0:0:0:1]/api", "https://[::1]/api"],
+      // An address with parts left out, as one number, in hexadecimal, in
+      // octal, and an IPv4 address written in IPv6: a parser writes each one
+      // way, so a base is never one of these.
+      ["https://127.1/steal", "https://127.0.0.1/steal"],
+      ["https://2130706433", "https://127.0.0.1"],
+      ["https://0x7f.0.0.1", "https://127.0.0.1"],
+      ["https://0177.0.0.1", "https://127.0.0.1"],
+      ["https://[::ffff:127.0.0.1]/steal", "https://[::ffff:7f00:1]/steal"],
+      ["https://[0:0:0:0:0:ffff:127.0.0.1]/steal", "https://[::ffff:7f00:1]/steal"],
+    ]) {
+      expect(await refusal(base), base).toBe(`is not written as a URL parser writes it: write ${JSON.stringify(written)}`);
+      // And what it says to write is admitted.
+      expect(await refusal(written), written).toBeNull();
+    }
+  });
+
+  it("is a non-empty string that parses", async () => {
+    for (const base of ["", undefined, null, 42]) {
+      expect(await refusal(base), String(base)).toBe("must be a non-empty string");
+    }
+    expect(await refusal("definitely-not-a-url")).toBe("is not a valid URL");
+  });
+
+  it("is admitted with or without a path, and with or without trailing slashes", async () => {
+    for (const base of [
+      "https://services.nvd.nist.gov/rest/json/cves/2.0",
+      "https://api.github.com",
+      "https://api.github.com/",
+      "https://api.example.com/v1/",
+      "https://api.example.com:8443/v1",
+    ]) {
+      expect(await refusal(base), base).toBeNull();
+    }
+  });
+
+  // The rule reads how a base is written, never which addresses its host
+  // names. A name is looked up where the request is made, so that is held
+  // there, on what the name resolves to: under workerd the service the
+  // gateway's requests go to allows public addresses only
+  // (lint:bundle-isolation Inv 22), and
+  // lint/test/workerd-outbound-addresses.test.mjs watches it dial none of
+  // these.
+  it("says nothing of which addresses the host names", async () => {
+    for (const base of [
+      "https://localhost/api",
+      "https://127.0.0.1/api",
+      "https://[::1]/api",
+      "https://169.254.169.254/latest/meta-data",
+      "https://metadata.google.internal/",
+      "https://10.0.0.1/api",
+    ]) {
+      expect(await refusal(base), base).toBeNull();
+    }
   });
 });
 

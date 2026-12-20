@@ -8,6 +8,8 @@
 // Identity: verified via notme shared SDK (bridge certs or DPoP tokens).
 // Storage: injected interface (DO SQLite in prod, in-memory in tests).
 
+import { upstreamBaseRefusal } from "./inject.js";
+
 /**
  * A stored credential for a named service: the secret itself, and the
  * upstream it may be sent to (ADR-0082 §3). How the secret is presented
@@ -70,56 +72,6 @@ export function validateServiceName(name: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name);
 }
 
-/**
- * Validate an upstream URL — must be HTTPS to a public domain name.
- *
- * ALLOWLIST approach (not blocklist). Only accepts:
- *   - HTTPS protocol
- *   - No userinfo (username/password in URL)
- *   - Domain names only (no IP addresses, no IPv6, no localhost)
- *
- * This eliminates entire classes of SSRF bypass:
- *   - IPv4-mapped IPv6 (::ffff:169.254.169.254)
- *   - Hex/octal IP representations
- *   - DNS rebinding is mitigated by CF Workers' fetch() which blocks
- *     private IPs at the network level regardless of DNS resolution
- */
-export function validateUpstreamUrl(url: string): boolean {
-  let parsed: URL;
-  try {
-    parsed = new URL(url);
-  } catch {
-    return false;
-  }
-
-  if (parsed.protocol !== "https:") return false;
-
-  // Block credentials in URL (userinfo)
-  if (parsed.username || parsed.password) return false;
-
-  const host = parsed.hostname.toLowerCase();
-
-  // Must be a domain name — reject everything else.
-  // Domain names: letters, digits, hyphens, dots. No brackets, no colons.
-  // This rejects all IP addresses (v4 and v6), localhost, and special names.
-
-  // Reject IPv6 (contains brackets or colons)
-  if (host.includes("[") || host.includes("]") || host.includes(":")) return false;
-
-  // Reject if hostname is all digits and dots (IPv4 address)
-  if (/^[\d.]+$/.test(host)) return false;
-
-  // Reject localhost and other special hostnames
-  if (host === "localhost" || host.endsWith(".localhost")) return false;
-  if (host.endsWith(".internal")) return false;  // metadata.google.internal etc.
-
-  // Must look like a domain: has at least one dot, only valid DNS chars
-  if (!host.includes(".")) return false;
-  if (!/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(host)) return false;
-
-  return true;
-}
-
 // ── Credential-payload size caps (cloister-21b5eb / dos-friend F4) ──────────
 //
 // Tight by design: a real credential is one secret well under 1 KiB. These
@@ -149,12 +101,21 @@ export const CREDENTIAL_LIMITS = {
  * matches what the encryption layer will actually serialize. A secret or
  * username holding a CR, LF or NUL is refused: credential-isolation/v1
  * forbids one in a stored credential, since a header strategy cannot carry it.
+ *
+ * The upstream a credential is stored for is held to what a declaration may
+ * name (`upstreamBaseRefusal`, ./inject.ts). The vault sends a credential
+ * only to the declared base that equals the one stored beside it (ADR-0082
+ * §2), so a credential stored for a base no declaration can name would never
+ * be sent, and is refused here, when it is stored.
  */
 export function validateCredentialPayload(
-  cred: { credential: string; username?: string; allowedSubs: string[] },
+  cred: { upstream: string; credential: string; username?: string; allowedSubs: string[] },
 ): { ok: true } | { ok: false; reason: string } {
   const subs = cred.allowedSubs ?? [];
   const enc = new TextEncoder();
+
+  const refusal = upstreamBaseRefusal(cred.upstream);
+  if (refusal !== null) return { ok: false, reason: `upstream ${refusal}` };
 
   if (typeof cred.credential !== "string" || cred.credential.length === 0) {
     return { ok: false, reason: "credential must be a non-empty string" };

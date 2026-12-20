@@ -532,7 +532,7 @@
       "type": "object",
       "properties": {
         "name": { "type": "string" },
-        "upstreamBaseUrl": { "type": "string" },
+        "upstreamBaseUrl": { "type": "string", "description": "The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it." },
         "defaultAllowedSubs": { "type": "array", "items": { "type": "string" } },
         "rateLimitPerMinute": { "type": "integer", "minimum": 0 },
         "injection": {

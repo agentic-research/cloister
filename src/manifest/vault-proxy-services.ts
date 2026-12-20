@@ -12,6 +12,7 @@
 
 import type { VaultProxyServiceConfig, VaultProxyInjection } from "./types.js";
 import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.js";
+import { upstreamBaseRefusal } from "../../vault/src/inject.js";
 
 /**
  * Build a Map-backed service registry from the manifest's
@@ -46,8 +47,10 @@ export function buildServiceRegistry(
  *     list is still meaningful (deny-all, safe-closed).
  *   - `name` MUST be non-empty (empty makes the service unreachable
  *     since the URL parser keys on the path segment).
- *   - `upstreamBaseUrl` MUST be non-empty + parseable as a URL
- *     (missing/invalid crashes later at `.replace()` or `new Request()`).
+ *   - `upstreamBaseUrl` MUST be an upstream base: an `https://` URL, as
+ *     `upstreamBaseRefusal` says (missing or invalid would crash later at
+ *     `.replace()` or `new Request()`, and `http://` would send a
+ *     credential in clear text).
  *   - `rateLimitPerMinute` MUST be a non-negative finite integer.
  *   - Injection-union payload strings (`headerNamed.name`,
  *     `queryParam.name`, `bodyField.path`) MUST be non-empty —
@@ -71,35 +74,18 @@ function toRouteVaultProxyService(
     );
   }
 
-  // ── upstreamBaseUrl: http/https only, no query/fragment ───────────
-  // (Copilot #6 #11 #16). `new URL()` accepts ftp:/data:/mailto:/etc;
-  // proxy fetches must be HTTP. AND: query/fragment can't be present
-  // because proxyToUpstream composes upstream URL as
-  // `baseUrl.replace(/\/+$/, "") + req.upstreamPath` — a base like
-  // `https://api.test/v1?token=x` would yield
-  // `https://api.test/v1?token=x/path` which misroutes traffic.
-  const upstreamBaseUrl = typeof cfg.upstreamBaseUrl === "string" ? cfg.upstreamBaseUrl : "";
-  if (upstreamBaseUrl === "") {
-    throw new TypeError(
-      `manifest: vaultProxyService "${name}".upstreamBaseUrl must be a non-empty string`,
-    );
+  // ── upstreamBaseUrl: what a credential may be sent to ─────────────
+  // One rule says what an upstream base is, and the vault holds a base a
+  // credential is stored for to the same one (`upstreamBaseRefusal`,
+  // vault/src/inject.ts; ADR-0082, amended 2026-12-20): an `https://` URL
+  // with no username or password, no query and no fragment, written as a
+  // URL parser writes it. Until then this admitted `http://`, which would
+  // have sent a stored credential in clear text.
+  const refusal = upstreamBaseRefusal(cfg.upstreamBaseUrl);
+  if (refusal !== null) {
+    throw new TypeError(`manifest: vaultProxyService "${name}".upstreamBaseUrl ${refusal}`);
   }
-  let parsedUrl: URL;
-  try { parsedUrl = new URL(upstreamBaseUrl); } catch {
-    throw new TypeError(
-      `manifest: vaultProxyService "${name}".upstreamBaseUrl is not a valid URL: ${upstreamBaseUrl}`,
-    );
-  }
-  if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
-    throw new TypeError(
-      `manifest: vaultProxyService "${name}".upstreamBaseUrl must use http: or https: (got ${parsedUrl.protocol})`,
-    );
-  }
-  if (parsedUrl.search !== "" || parsedUrl.hash !== "") {
-    throw new TypeError(
-      `manifest: vaultProxyService "${name}".upstreamBaseUrl must not have a query string or fragment — they don't compose with the appended upstream path`,
-    );
-  }
+  const upstreamBaseUrl = cfg.upstreamBaseUrl;
 
   // ── rateLimitPerMinute: non-negative integer ─────────────────────
   if (

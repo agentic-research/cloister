@@ -346,6 +346,14 @@ test("a vault proxy service of each injection reaches the gateway as declared", 
 for (const [what, from, to, message] of [
   ["a service name declared twice", 'name = "internal-basic"', 'name = "openai"', /"openai" is declared more than once/],
   ["an upstreamBaseUrl that is not a URL", '"https://internal.test"', '"definitely-not-a-url"', /internal-basic[\s\S]*is not a valid URL|is not a valid URL[\s\S]*internal-basic/],
+  // What an upstream base is, is the vault's rule (`upstreamBaseRefusal`,
+  // vault/src/inject.ts), and the declaration is held to it where it is
+  // written: a credential is not sent in clear text, and a base is written
+  // one way.
+  ["an upstreamBaseUrl that is not https://", '"https://internal.test"', '"http://internal.test"', /internal-basic[\s\S]*must be an https:\/\/ URL/],
+  ["an upstreamBaseUrl that holds a password", '"https://internal.test"', '"https://operator:sesame@internal.test"', /internal-basic[\s\S]*must not hold a username or a password/],
+  ["an upstreamBaseUrl with a query", '"https://internal.test"', '"https://internal.test?"', /internal-basic[\s\S]*must not have a query string or fragment/],
+  ["an upstreamBaseUrl a URL parser writes otherwise", '"https://internal.test"', '"https://INTERNAL.test:443"', /internal-basic[\s\S]*is not written as a URL parser writes it: write "https:\/\/internal\.test"/],
   ["an empty headerNamed name", 'name = "x-api-key"', 'name = ""', /headerNamed\.name must be a non-empty string/],
 ]) {
   test(`${what} is refused`, async (t) => {

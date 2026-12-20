@@ -1500,7 +1500,15 @@ struct VaultProxyService {
   name @0 :Text;
 
   # Upstream base URL; the route appends `<rest>` from the inbound path.
-  upstreamBaseUrl @1 :Text;
+  #
+  # A credential is sent to it, so what it may be is one rule
+  # (`upstreamBaseRefusal`, vault/src/inject.ts): https, no username or
+  # password, no query or fragment, and written as a URL parser writes it,
+  # so that the base a credential was stored for and the base declared here
+  # are compared as text. `cloister cluster generate` refuses any other, and
+  # so does the gateway when it starts. The rule reads no address: where a
+  # request may go is the gateway's way out (ADR-0082, amended 2026-12-20).
+  upstreamBaseUrl @1 :Text $Traits.doc("The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it.");
 
   # Glob list of `peerFp` values authorized to use this service.
   # Empty list = deny-all.

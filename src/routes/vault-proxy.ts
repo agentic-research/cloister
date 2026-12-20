@@ -15,6 +15,7 @@ import {
   InjectionRefused,
   injectCredential,
   outboundRequest,
+  upstreamUrl,
   type Injection,
 } from "../../vault/src/inject.js";
 import type { VerifiedLease } from "../routes/lease-middleware.js";
@@ -487,14 +488,27 @@ async function proxyToUpstream(
  * sets its own). Streams the response through. The route wraps this in
  * `forwardWithReceipt`, so the call is still on the receipt chain — this is
  * **audit, not custody**: cloister observes + records but holds no credential.
+ *
+ * The upstream's URL is written by the function the custody path's is
+ * (`upstreamUrl`, ADR-0082 as amended 2026-12-20): the declared base, then the
+ * path and the query the caller sent. This function once wrote its own and
+ * left the query out, so a call that carried one reached the upstream as
+ * another request. A path or a query that could name another host is refused
+ * there, and nothing is requested.
  */
-export function passthroughToUpstream(
+export async function passthroughToUpstream(
   cfg: VaultProxyService,
   upstreamPath: string,
   request: Request,
   upstream: UpstreamFetcher,
 ): Promise<Response> {
-  const baseUrl = cfg.upstreamBaseUrl.replace(/\/+$/, "") + upstreamPath;
+  let url: string;
+  try {
+    url = upstreamUrl(cfg.upstreamBaseUrl, upstreamPath, new URL(request.url).search);
+  } catch (e) {
+    if (!(e instanceof InjectionRefused)) throw e;
+    return errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message }));
+  }
   const headers = new Headers(request.headers);
   for (const key of Array.from(headers.keys())) {
     const k = key.toLowerCase();
@@ -524,7 +538,7 @@ export function passthroughToUpstream(
     signal: request.signal,
   };
   if (methodCanHaveBody(request.method)) init.body = request.body;
-  return upstream.fetch(new Request(baseUrl, init));
+  return upstream.fetch(new Request(url, init));
 }
 
 function methodCanHaveBody(method: string): boolean {

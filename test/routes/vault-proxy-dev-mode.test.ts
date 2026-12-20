@@ -22,7 +22,11 @@ import {
 } from "../../src/routes/vault-proxy-route.js";
 import { devCaBundle } from "../../src/storage/ca-bundle-source.js";
 import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.js";
-import type { UpstreamFetcher, VaultProxyService } from "../../src/routes/vault-proxy.js";
+import {
+  passthroughToUpstream,
+  type UpstreamFetcher,
+  type VaultProxyService,
+} from "../../src/routes/vault-proxy.js";
 import type { Env } from "../../src/types.js";
 import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.js";
 import {
@@ -192,5 +196,144 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
     expect(seen.xApiKey).toBeNull();           // nothing injected — audit, not custody
     expect(seen.signetSig).toBeNull();         // lease headers NOT leaked upstream
     expect(seen.harnessAuth).toBeNull();       // side-channel consumed
+  });
+
+  // The passthrough once wrote the upstream's URL itself and left the query
+  // out, so `/v1/messages?beta=true` reached the upstream as `/v1/messages`:
+  // another request than the one the harness made, and the one the receipt
+  // says was forwarded. It is written by `upstreamUrl` now, as the custody
+  // path's is (ADR-0082, amended 2026-12-20).
+  it("sends the upstream the path and the query the caller sent", async () => {
+    const cases: Array<[sent: string, upstream: string]> = [
+      ["/v1/messages?beta=true", "https://api.anthropic.com/v1/messages?beta=true"],
+      ["/v1/messages?a=1&a=2&b=%2F%3F%23&c", "https://api.anthropic.com/v1/messages?a=1&a=2&b=%2F%3F%23&c"],
+      ["/v1/messages", "https://api.anthropic.com/v1/messages"],
+      ["/v1/models/x%2Fy?limit=5", "https://api.anthropic.com/v1/models/x%2Fy?limit=5"],
+    ];
+    for (const [sent, expected] of cases) {
+      const url = `https://cloister.test/vault/proxy/anthropic${sent}`;
+      const body = JSON.stringify({ model: "claude-sonnet-5", messages: [] });
+      const headers = await signLeaseHeaders({ method: "POST", url, body, identity: DEV_IDENTITY });
+
+      const requested: string[] = [];
+      const upstream: UpstreamFetcher = {
+        fetch: async (r) => { requested.push(r.url); return new Response("ok", { status: 200 }); },
+      };
+      const route = new VaultProxyRoute({
+        credentials: new InMemoryCredentialStore(),
+        services: (n) => (n === "anthropic" ? anthropicService() : null),
+        upstream,
+      });
+
+      const res = await route.handle(
+        new Request(url, { method: "POST", headers: new Headers(Object.entries(headers)), body }),
+        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic" }) as unknown as Env,
+      );
+
+      expect(res.status, sent).toBe(200);
+      expect(requested, sent).toEqual([expected]);
+    }
+  });
+
+  // What a caller chooses is the path and the query, never the host: every
+  // request the passthrough makes is to the declared base's origin, whatever
+  // the caller's path. The route parses the path from the request's URL, so
+  // these are the paths a caller can make it hold. Each is given with the
+  // request it becomes, or null where the URL as a parser reads it names no
+  // service and nothing is requested.
+  it("requests the declared upstream's origin, whatever path the caller sends", async () => {
+    const hostile: Array<[sent: string, upstream: string | null]> = [
+      ["/@evil.example/x", "https://api.anthropic.com/@evil.example/x"],
+      ["//evil.example/x", "https://api.anthropic.com//evil.example/x"],
+      // A parser folds `..` into the segment before it, the service's name.
+      ["/..//evil.example", null],
+      // It reads a backslash as a slash in an https:// URL.
+      ["/\\\\evil.example/x", "https://api.anthropic.com///evil.example/x"],
+      ["/https://evil.example/x", "https://api.anthropic.com/https://evil.example/x"],
+      ["/x?next=https://evil.example/", "https://api.anthropic.com/x?next=https://evil.example/"],
+      ["/.evil.example", "https://api.anthropic.com/.evil.example"],
+      ["/:8443/x", "https://api.anthropic.com/:8443/x"],
+    ];
+    for (const [sent, expected] of hostile) {
+      const url = `https://cloister.test/vault/proxy/anthropic${sent}`;
+      // The URL the server observes is the one a URL parser writes, and it is
+      // what the lease signs.
+      const observed = new Request(url).url;
+      const headers = await signLeaseHeaders({ method: "GET", url: observed, body: "", identity: DEV_IDENTITY });
+
+      const requested: string[] = [];
+      const upstream: UpstreamFetcher = {
+        fetch: async (r) => { requested.push(r.url); return new Response("ok", { status: 200 }); },
+      };
+      const route = new VaultProxyRoute({
+        credentials: new InMemoryCredentialStore(),
+        services: (n) => (n === "anthropic" ? anthropicService() : null),
+        upstream,
+      });
+
+      const res = await route.handle(
+        new Request(url, { method: "GET", headers: new Headers(Object.entries(headers)) }),
+        devEnv({ DEV_PASSTHROUGH_SERVICES: "anthropic" }) as unknown as Env,
+      );
+
+      if (expected === null) {
+        expect(res.status, sent).toBe(404);
+        expect(requested, sent).toEqual([]);
+        continue;
+      }
+      expect(res.status, sent).toBe(200);
+      expect(requested, sent).toEqual([expected]);
+      expect(new URL(requested[0]!).origin, sent).toBe("https://api.anthropic.com");
+    }
+  });
+
+  it("refuses a path that does not begin with /, and requests nothing", async () => {
+    let called = false;
+    const upstream: UpstreamFetcher = {
+      fetch: async () => { called = true; return new Response("no", { status: 200 }); },
+    };
+    const cfg: VaultProxyService = { ...anthropicService(), injection: { kind: "passthrough" } };
+    for (const path of ["@evil.example/x", ".evil.example", ":8443/x", "evil.example"]) {
+      const res = await passthroughToUpstream(
+        cfg,
+        path,
+        new Request("https://cloister.test/vault/proxy/anthropic/x"),
+        upstream,
+      );
+      expect(res.status, path).toBe(400);
+      expect(await res.json(), path).toEqual({
+        error:  "bad_request",
+        reason: "the upstream path is neither empty nor begins with /",
+      });
+    }
+    expect(called).toBe(false);
+  });
+
+  // A declared base may have a path of its own, and a request is made at the
+  // base or beneath it. The route's parse of the request resolves a `..`
+  // before a path reaches the passthrough, so this calls it as no route can:
+  // `upstreamUrl` asks a URL parser where the URL is, and the passthrough
+  // answers its refusal.
+  it("refuses a path that climbs out of the declared base, and requests nothing", async () => {
+    const requested: string[] = [];
+    const upstream: UpstreamFetcher = {
+      fetch: async (req) => { requested.push(req.url); return new Response("ok", { status: 200 }); },
+    };
+    const cfg: VaultProxyService = {
+      ...anthropicService(),
+      upstreamBaseUrl: "https://api.anthropic.com/v1",
+      injection:       { kind: "passthrough" },
+    };
+    const call = (path: string) =>
+      passthroughToUpstream(cfg, path, new Request("https://cloister.test/vault/proxy/anthropic/x"), upstream);
+    for (const path of ["/../admin", "/%2e%2e/admin", "/x/../../admin"]) {
+      const res = await call(path);
+      expect(res.status, path).toBe(400);
+      expect(await res.json(), path).toEqual({ error: "bad_request", reason: "the upstream path leaves the declared base" });
+    }
+    expect(requested).toEqual([]);
+    // Beneath the base, the request is made.
+    expect((await call("/messages")).status).toBe(200);
+    expect(requested).toEqual(["https://api.anthropic.com/v1/messages"]);
   });
 });

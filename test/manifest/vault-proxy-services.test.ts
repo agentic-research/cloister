@@ -189,8 +189,12 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     ])).toThrow(/must be a single URL path segment/);
   });
 
-  it("Copilot #11 — rejects non-http/https URL schemes", () => {
+  // An upstream base is an https:// URL (ADR-0082, amended 2026-12-20). This
+  // reader admitted http:// until then, and a credential declared for one
+  // would have been sent in clear text.
+  it("Copilot #11 — rejects every scheme but https, http among them", () => {
     const schemes = [
+      "http://x.test",
       "ftp://x.test",
       "data:text/plain;base64,SGk=",
       "mailto:test@example.com",
@@ -201,7 +205,34 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
         { name: "svc", upstreamBaseUrl: url,
           defaultAllowedSubs: [], rateLimitPerMinute: 60,
           injection: { authorizationBearer: null } },
-      ])).toThrow(/must use http: or https:/);
+      ]), url).toThrow(/vaultProxyService "svc"\.upstreamBaseUrl must be an https:\/\/ URL/);
+    }
+  });
+
+  // The rule is the vault's own, `upstreamBaseRefusal` (vault/src/inject.ts),
+  // which vault/src/__tests__/vault-security.test.ts tests case by case. Here:
+  // the reader applies it, names the service, and does not repeat the base.
+  it("holds a declared base to what the vault says an upstream base is", () => {
+    const refused = (upstreamBaseUrl: string): string => {
+      try {
+        buildServiceRegistry([
+          { name: "svc", upstreamBaseUrl,
+            defaultAllowedSubs: [], rateLimitPerMinute: 60,
+            injection: { authorizationBearer: null } },
+        ]);
+      } catch (e) {
+        expect(e).toBeInstanceOf(TypeError);
+        return (e as Error).message;
+      }
+      throw new Error(`the reader admitted ${upstreamBaseUrl}`);
+    };
+    expect(refused("https://admin:sesame@api.test/v1"))
+      .toBe('manifest: vaultProxyService "svc".upstreamBaseUrl must not hold a username or a password');
+    expect(refused("https://api.test/v1?")).toMatch(/must not have a query string or fragment/);
+    expect(refused("https://API.test/v1"))
+      .toBe('manifest: vaultProxyService "svc".upstreamBaseUrl is not written as a URL parser writes it: write "https://api.test/v1"');
+    for (const base of ["https://admin:sesame@", "http://admin:sesame@api.test", "https://admin:sesame@API.test"]) {
+      expect(refused(base), base).not.toContain("sesame");
     }
   });
 

@@ -88,9 +88,11 @@ jobs:
         # schema-bridge (`capnp compile`, in the zod and JSON Schema drift
         # checks) and evaluates config.capnp (`capnp eval`, in
         # lint:bundle-isolation and the rails that read a workerd config).
-        # `strace` — two test files run workerd under it (ADR-0013).
+        # `strace` — three test files run workerd under it (ADR-0013).
         # lint/test/workerd-network-calls.test.mjs holds that a Worker with
-        # no network makes workerd dial nothing, and
+        # no network makes workerd dial nothing,
+        # lint/test/workerd-outbound-addresses.test.mjs that the gateway's
+        # way out dials no address that is not public, and
         # lint/test/workerd-outbound-tls.test.mjs reads which files workerd
         # asks for the certificates it trusts. Each skips where strace cannot
         # watch a child; the Lint step sets CLOISTER_STRACE_REQUIRED=1, so

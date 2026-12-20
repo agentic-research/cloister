@@ -20,36 +20,47 @@ required by Apache 2.0 §4(c) and the divergence plan tracked in
 | File | Responsibility |
 |------|----------------|
 | `NOTICE` | Apache 2.0 §4(c) attribution + lift provenance + the AGPL re-licensing decision. |
-| `src/vault.ts` | CRUD + access logic: get/store/delete credentials, `checkAccess` sub-glob matcher, request building, error envelopes. Storage-agnostic (takes a `VaultStorage`). |
+| `src/vault.ts` | The stored record and the storage interface (`VaultStorage`), the checks a credential passes before it is stored (`validateCredentialPayload`), the `allowedSubs` matcher (`checkAccess`), the constant-shape error body, and the strip of an upstream's response headers. |
+| `src/inject.ts` | The one credential injection ([ADR-0082](../docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)): the upstream request, computed from the declared strategy, the stored secret and the caller's request. Also what an upstream base is (`upstreamBaseRefusal`) and the one function that writes an upstream's URL (`upstreamUrl`). No platform types and no I/O. |
 | `src/crypto.ts` | AES-256-GCM envelope encryption. KEK (key-encryption-key) wraps a per-credential DEK (data-encryption-key). Pure Web Crypto — no npm deps. |
-| `src/handler.ts` | HTTP request handler: routes `GET /:service`, `PUT /:service`, `DELETE /:service`, `GET /admin/services` to the right vault op with identity + admin gating. |
+| `src/handler.ts` | The denial audit: the structured record logged when the vault refuses a call. The request handler that came with the library went with ADR-0082. |
 | `src/kek-source.ts` | Pluggable KEK resolution. Accepts URL-driven sources: `env://NAME`, `http(s)://helper/...`, `keychain://`, `apple-password://`, `keyring://`, `op://`, `secret-tool://`. See ADR-0014; the helper-backed schemes resolve via the `leyline-sign-helper` Rust binary (ADR-0019). |
-| `src/__tests__/` | Vitest suites — vault.test (core CRUD + access), encryption.test (crypto primitives), vault-security.test (privilege boundary), vault-adversarial.test (active-attack scenarios), kek-source.test (URL dispatch). |
+| `src/kek-scope.ts` | Whose KEK a credential is sealed under: one derived per tenant from the cluster's, one a service declares, or one per peer (ADR-0030 §A3). |
+| `src/rate-bucket.ts` | The token bucket behind the Durable Object's rate budget, as pure functions over a state the Durable Object stores. |
+| `src/__tests__/` | Vitest suites — vault.test (storage + access), encryption.test (crypto primitives), vault-security.test (privilege boundary, the upstream rule), vault-adversarial.test (active-attack scenarios), kek-source.test (URL dispatch), kek-scope.test, rate-bucket.test, denial-audit.test. |
 
 ## How it's wired in
 
 ```mermaid
 flowchart LR
-    REQ["Worker request<br/>(through cloister edge)"]
+    RT["vault proxy route<br/>(src/routes/vault-proxy-route.ts)"]
     DO["CredentialVault DO<br/>(src/vault-store.ts)"]
-    HND["vault/src/handler.ts<br/>(handleRequest)"]
+    VLT["vault/src/vault.ts<br/>(payload checks, allowedSubs)"]
+    INJ["vault/src/inject.ts<br/>(the one injection)"]
     CRY["vault/src/crypto.ts<br/>(seal / unseal)"]
     KEK["vault/src/kek-source.ts<br/>(KEK URL → bytes)"]
     SQL[("DO SQLite<br/>(VaultStorage impl)")]
-    UP[("upstream API<br/>(headers injected)")]
+    UP[("upstream API")]
 
-    REQ --> DO --> HND
-    HND --> CRY
-    CRY --> KEK
-    HND --> SQL
-    HND -->|proxy| UP
+    RT -->|"the declared service,<br/>the caller's request"| DO
+    DO --> VLT
+    DO --> KEK
+    DO --> CRY
+    DO --> SQL
+    DO --> INJ
+    DO -->|"fetch"| UP
 ```
 
+The route passes the Durable Object what the declaration says of the
+service: its injection, its upstream base and the path it parsed. The
+Durable Object checks the caller, unseals the credential, and applies the
+injection, and only to the upstream the credential was stored for
+(ADR-0082 §2).
+
 The library never opens its own network sockets or files. The DO
-provides storage; the `leyline-sign-helper` Rust binary
-(`rs/crates/sign/`, ADR-0019) or an env binding provides the KEK
-material. The legacy `scripts/kek-helper.mjs` JS sidecar is retained
-only for golden-vector parity during the migration window.
+provides storage and makes the request; the `leyline-sign-helper` Rust
+binary (LLO's `rs/ll-open/sign/`, ADR-0019) or an env binding provides the
+KEK material.
 
 ## Decisions
 
@@ -68,5 +79,5 @@ only for golden-vector parity during the migration window.
   enforcement at the V8-isolate boundary.
 - **Threat boundary** — credential exfiltration scenarios are catalogued
   in [`docs/security/threat-model.md`](../docs/security/threat-model.md)
-  (§11 row V.1 + §13.6 + §16.1). Multi-bundle isolation invariants
-  are exercised by `test/vault/multi-tenant-isolation.test.ts`.
+  (§11 rows V.1 and W.1 to W.7, §13.6, §16.1). Multi-bundle isolation
+  invariants are exercised by `test/vault/multi-tenant-isolation.test.ts`.

@@ -108,9 +108,105 @@ export function upstreamBase(base: string): string {
   return base.replace(/\/+$/, "");
 }
 
-/** Whether two upstream bases name the same upstream. */
+/**
+ * Whether two upstream bases name the same upstream. The comparison is of
+ * the bases as written, which is sound because a base is written one way
+ * (`upstreamBaseRefusal`).
+ */
 export function sameUpstream(a: string, b: string): boolean {
   return upstreamBase(a) === upstreamBase(b);
+}
+
+/**
+ * Why `base` cannot be an upstream base, or null when it can (ADR-0082,
+ * amended 2026-12-20).
+ *
+ * An upstream base is an `https://` URL with no username or password, no
+ * query and no fragment, written as a URL parser writes it.
+ *
+ *   - `https://`: a credential is sent there, so it goes over TLS or not at
+ *     all.
+ *   - No username or password: that is a credential written where nothing
+ *     seals it, and a second way for one to reach an upstream beside the
+ *     injection.
+ *   - No `?` and no `#`: the URL of a call is this base with the call's path
+ *     and query appended (`upstreamUrl`), and after either one the path
+ *     would be read as a query or dropped as a fragment.
+ *   - As a parser writes it: the URL is built from the base as written, and
+ *     two bases are compared as written (`sameUpstream`). A base in another
+ *     spelling, such as a host in capitals, a default port or a `..`
+ *     segment, would be requested at one URL and compared as another.
+ *
+ * It says nothing of which addresses the host names. A name is looked up
+ * where the request is made, so that is held there: under workerd, the
+ * service the gateway's requests go to allows public addresses only
+ * (lint:bundle-isolation Inv 22), applied to what the name resolves to, and
+ * lint/test/workerd-outbound-addresses.test.mjs asks workerd for the ones
+ * that are not. On Cloudflare the request is made on Cloudflare's network,
+ * by its rules.
+ *
+ * The declaration's reader holds a declared base to this, and the vault a
+ * base a credential is stored for, so the two cannot differ on what a base
+ * is. A message repeats nothing of a base until it is known to be an
+ * `https://` URL with no username and no password: one written with a
+ * password, or with no scheme before one, would put it in a log.
+ */
+export function upstreamBaseRefusal(base: unknown): string | null {
+  if (typeof base !== "string" || base === "") return "must be a non-empty string";
+  let url: URL;
+  try {
+    url = new URL(base);
+  } catch {
+    return "is not a valid URL";
+  }
+  if (url.protocol !== "https:") return "must be an https:// URL, since a credential is sent to it";
+  if (url.username !== "" || url.password !== "") return "must not hold a username or a password";
+  if (base.includes("?") || base.includes("#")) {
+    return "must not have a query string or fragment — they don't compose with the appended upstream path";
+  }
+  const written = `${url.origin}${url.pathname}`;
+  if (upstreamBase(base) !== upstreamBase(written)) {
+    return `is not written as a URL parser writes it: write ${JSON.stringify(upstreamBase(written))}`;
+  }
+  return null;
+}
+
+/**
+ * The URL a call is made at: the upstream base, then the path and the query
+ * the route parsed, as the caller sent them. Every request the gateway makes
+ * to an upstream is at a URL built here, with a credential injected or with
+ * none (the audit passthrough).
+ *
+ * A caller chooses the path and the query, and nothing else: the path is
+ * empty or begins with `/`, the query is empty or begins with `?`, and the
+ * request is made at the base or beneath it. The last is asked of a URL
+ * parser, since a parser is what reads the URL when the request is made: it
+ * resolves a `..` segment however the segment is spelled, so a path that
+ * climbs out of the base's own path is refused here and no spelling of one
+ * is listed. The route's parse resolves those before a path reaches this.
+ * Refusing here holds it of every caller of this function, and not by each
+ * one's care.
+ */
+export function upstreamUrl(base: string, upstreamPath: string, search: string): string {
+  if (upstreamPath !== "" && !upstreamPath.startsWith("/")) {
+    throw new InjectionRefused("the upstream path is neither empty nor begins with /");
+  }
+  if (search !== "" && !search.startsWith("?")) {
+    throw new InjectionRefused("the query is neither empty nor begins with ?");
+  }
+  const declared = upstreamBase(base);
+  const url = `${declared}${upstreamPath}${search}`;
+  let made: URL;
+  try {
+    made = new URL(url);
+  } catch {
+    throw new InjectionRefused("the upstream URL is not one a URL parser reads");
+  }
+  const at = `${made.origin}${made.pathname}`;
+  if (at !== declared && !at.startsWith(`${declared}/`)) {
+    throw new InjectionRefused("the upstream path leaves the declared base");
+  }
+  return url;
 }
 
 /** Compute the upstream request (ADR-0082 §1). */
@@ -140,7 +236,7 @@ export function injectCredential(input: {
     for (let i = headers.length - 1; i >= 0; i--) if (headers[i][0] === lower) headers.splice(i, 1);
     headers.push([lower, value]);
   };
-  let url = `${upstreamBase(input.upstreamBase)}${request.upstreamPath}${request.search}`;
+  let url = upstreamUrl(input.upstreamBase, request.upstreamPath, request.search);
   const method = request.method;
 
   switch (injection.kind) {

@@ -31,12 +31,14 @@
 // answered for all of them. Where a beacon goes is what the other file shows,
 // with a Worker that records what it is handed.
 //
-// What this does not watch is a Worker sent to a `network` service. workerd
-// looks a hostname up before it applies that service's allow list, and
-// watched this way it was seen to send the name to the host's resolver for a
-// service that allows nothing (ADR-0013, the 2026-12-06 amendment on dates).
-// A test of that would have every run ask a resolver, and these need no
-// network beyond loopback.
+// What this does not watch is a Worker sent to a `network` service and asked
+// for a hostname. workerd looks a hostname up before it applies that
+// service's allow list, and watched this way it was seen to send the name to
+// the host's resolver for a service that allows nothing (ADR-0013, the
+// 2026-12-06 amendment on dates). A test of that would have every run ask a
+// resolver, and these need no network beyond loopback. Asked for an address,
+// such a Worker is watched in lint/test/workerd-outbound-addresses.test.mjs:
+// the gateway's own way out, which allows public addresses.
 //
 // strace is Linux's, and a container may forbid it. Where workerd's system
 // calls cannot be watched, the tests are skipped with the reason. CI sets

@@ -56,6 +56,10 @@ const PROJECT_FILES = [
   "gen",
   "dev",
   "src",
+  // What an upstream base is, is the vault's rule, and the declaration's
+  // reader in src/ holds cluster.toml's vault proxy services to it
+  // (vault/src/inject.ts; ADR-0082, amended 2026-12-20).
+  "vault",
 ];
 
 function makeFreshProject() {
