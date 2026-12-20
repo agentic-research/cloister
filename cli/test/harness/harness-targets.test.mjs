@@ -285,8 +285,26 @@ test("rail: cli/lib/harness/* is scanned — the harness logic lives there now",
 
 test("rail: the shipped scan covers every source file in cli/lib/harness", () => {
   const scanned = new Set(scannedFiles(ROOT));
-  for (const f of ["launch.mjs", "targets.mjs"]) {
+  for (const f of ["launch.mjs", "skills.mjs", "targets.mjs"]) {
     assert.ok(scanned.has(`cli/lib/harness/${f}`), `cli/lib/harness/${f} is scanned`);
+  }
+});
+
+test("rail: the commands that are the doors to the harness path are scanned", (t) => {
+  // `cloister skills` read one provider's state directory whatever harness
+  // the cluster declared, in a file the rail did not read.
+  const root = railFixture(t, {
+    "cli/commands/skills.mjs": "const dir = process.env.CLAUDE_CONFIG_DIR;\n",
+    "cli/commands/run.mjs": 'const bin = "codex";\n',
+    "cli/commands/another.mjs": 'const service = "anthropic";\n',
+  });
+  assert.deepEqual(findViolations(root).map((h) => `${h.file}:${h.line}`), [
+    "cli/commands/run.mjs:1",
+    "cli/commands/skills.mjs:1",
+  ]);
+  const scanned = new Set(scannedFiles(ROOT));
+  for (const f of ["run.mjs", "skills.mjs"]) {
+    assert.ok(scanned.has(`cli/commands/${f}`), `cli/commands/${f} is scanned`);
   }
 });
 

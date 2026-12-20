@@ -29,6 +29,19 @@
 // skills you have not pinned yet is bookkeeping; changing a pin that already
 // exists is the thing worth a second keystroke.
 //
+// ── Which directory it reads ───────────────────────────────────────────────
+//
+// The one a run reads: `skills` in the state directory of the harness a run
+// would launch, as cluster.toml declares it (`harnessStateDir`,
+// ../lib/harness/targets.mjs). `--harness` names another declared target, and
+// `--state-dir` any directory. It read `~/.claude/skills` whatever was
+// declared, so for any other harness it surveyed a directory no run of that
+// harness reads. What state a declared skill is in comes from the function a
+// run asks (`readSkills`, ../lib/harness/skills.mjs; ADR-0061, amended
+// 2026-12-20), and so does which states a run refuses (`skillRefusal`), which
+// is what `list` exits 1 on. A skill that cannot be read is a row that says
+// so: it ended this command in the filesystem's error, whichever skill it was.
+//
 // ── How it reads and writes cluster.toml ───────────────────────────────────
 //
 // It reads the declaration with the parser every command reads it with, so a
@@ -42,8 +55,7 @@
 // declared yet. It refuses a file in another form, which it would rewrite
 // beyond its skills.
 
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
-import { homedir } from "node:os";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve, join, isAbsolute } from "node:path";
 import { stringify as stringifyToml } from "smol-toml";
 import { helpFor } from "../help.mjs";
@@ -51,22 +63,12 @@ import { writeGeneratedFile } from "../lib/atomic-write.mjs";
 import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
-import { digestSkillDir } from "../lib/harness/launch.mjs";
+import { readSkillDigest, readSkills, skillRefusal, skillsDirOf } from "../lib/harness/skills.mjs";
+import { harnessStateDir, targetNamed, UsageError } from "../lib/harness/targets.mjs";
 import { createOutputContext } from "../lib/output.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 
 export class SkillsUsageError extends Error {}
-
-/**
- * The skills a parsed cluster declares (ADR-0061). The parser refuses a name
- * declared twice, so each name has one pin.
- *
- * @param {{gateway?: {skills?: {name: string, digest: string}[]}}} cluster
- * @returns {Map<string,string>} name → digest ("" when declared-but-unpinned)
- */
-export function declaredSkills(cluster) {
-  return new Map((cluster.gateway?.skills ?? []).map((skill) => [skill.name, skill.digest]));
-}
 
 /** Names in one order wherever this command writes them, whatever the locale. */
 function byName(left, right) {
@@ -85,76 +87,73 @@ export function renderSkillBlocks(entries) {
 }
 
 /**
+ * A row of the survey: a declared skill, in the state the function a run asks
+ * gives it (`readSkills`), or a skill in the directory that no row declares,
+ * whose state here is `undeclared`. `digest` is what the directory holds now
+ * ("" when the skill is ABSENT or cannot be read), and `pin` is what
+ * cluster.toml declares ("" when it declares none). `unreadable` is there
+ * when something in the skill cannot be read, declared or not: what, and why.
+ *
+ * CHANGED is the state to look at before doing anything: declared, pinned,
+ * and the bytes no longer match. Re-pinning it by reflex is how a change
+ * nobody reviewed becomes one that looks deliberate.
+ *
+ * @typedef {{name: string, state: "pinned" | "unpinned" | "CHANGED" | "UNREADABLE" | "ABSENT" | "undeclared", digest: string, pin: string, unreadable?: string}} SurveyRow
+ */
+
+/**
  * Survey a skills directory against a cluster's declarations: a row for each
- * skill in the directory, and one for each declared skill that is not there,
- * which a run refuses to start without (ADR-0061).
+ * declared skill, among them each that is not in the directory, which a run
+ * refuses to start without (ADR-0061), and a row for each skill in the
+ * directory that is not declared, with the digest `pin` would pin it to. It
+ * throws for nothing the directory holds: a skill that cannot be read is a
+ * row that says so.
  *
  * @param {string} skillsDir
- * @param {Map<string,string>} declared  name → pin, from declaredSkills
- * @returns {{name:string, digest:string, pin:string, declared:boolean, pinned:boolean, changed:boolean, absent:boolean}[]}
- *   `digest` is what the directory holds now ("" when it is absent); `pin` is
- *   what cluster.toml declares ("" when it declares none).
+ * @param {readonly {name: string, digest: string}[]} declared  the `[[gateway.skills]]` rows
+ * @param {import("../lib/harness/skills.mjs").SkillIo} [io]
+ * @returns {SurveyRow[]} in name order
  */
-export function surveySkills(skillsDir, declared, deps = {}) {
-  const rd = deps.readdirSync ?? readdirSync;
-  const st = deps.statSync ?? statSync;
-  const present = (deps.exists ?? existsSync)(skillsDir)
-    ? rd(skillsDir).filter((n) => {
-      try { return st(join(skillsDir, n)).isDirectory(); } catch { return false; }
-    })
-    : [];
-  const rows = present.map((name) => {
-    const digest = digestSkillDir(join(skillsDir, name));
-    const pin = declared.get(name);
-    return {
-      name,
-      digest,
-      pin: pin ?? "",
-      declared: pin !== undefined,
-      pinned: Boolean(pin),
-      // `changed` is the interesting state: declared, pinned, and the bytes
-      // no longer match. That is the one an operator must look at rather
-      // than re-pin reflexively.
-      changed: Boolean(pin) && pin !== digest,
-      absent: false,
-    };
-  });
-  for (const [name, pin] of declared) {
-    if (present.includes(name)) continue;
-    rows.push({ name, digest: "", pin, declared: true, pinned: Boolean(pin), changed: false, absent: true });
-  }
-  return rows.sort(byName);
+export function surveySkills(skillsDir, declared, io = {}) {
+  const read = readSkills(skillsDir, declared, io);
+  return [
+    ...read.declared,
+    ...read.undeclared.map((name) => {
+      const { digest, unreadable } = readSkillDigest(join(skillsDir, name), io);
+      return {
+        name,
+        state: /** @type {const} */ ("undeclared"),
+        digest,
+        pin: "",
+        ...(unreadable ? { unreadable } : {}),
+      };
+    }),
+  ].sort(byName);
 }
 
 const SKILL_STATE_ORDER = new Map([
   ["CHANGED", 0],
-  ["ABSENT", 1],
-  ["unpinned", 2],
-  ["undeclared", 3],
-  ["pinned", 4],
+  ["UNREADABLE", 1],
+  ["ABSENT", 2],
+  ["unpinned", 3],
+  ["undeclared", 4],
+  ["pinned", 5],
 ]);
-
-export function classifySkill(skill) {
-  if (skill.changed) return "CHANGED";
-  if (skill.absent) return "ABSENT";
-  if (!skill.declared) return "undeclared";
-  return skill.pinned ? "pinned" : "unpinned";
-}
 
 export function sortSkillsForDisplay(survey) {
   return [...survey].sort((left, right) => {
-    const stateDelta = SKILL_STATE_ORDER.get(classifySkill(left))
-      - SKILL_STATE_ORDER.get(classifySkill(right));
+    const stateDelta = SKILL_STATE_ORDER.get(left.state) - SKILL_STATE_ORDER.get(right.state);
     return stateDelta || left.name.localeCompare(right.name);
   });
 }
 
 function skillSummary(survey, skillsDir) {
-  const counts = { pinned: 0, unpinned: 0, undeclared: 0, CHANGED: 0, ABSENT: 0 };
-  for (const skill of survey) counts[classifySkill(skill)] += 1;
+  const counts = { pinned: 0, unpinned: 0, undeclared: 0, CHANGED: 0, UNREADABLE: 0, ABSENT: 0 };
+  for (const skill of survey) counts[skill.state] += 1;
   return `${survey.length - counts.ABSENT} skill(s) in ${skillsDir}: ` +
     `${counts.pinned} pinned, ${counts.unpinned} unpinned, ` +
     `${counts.undeclared} undeclared, ${counts.CHANGED} CHANGED` +
+    (counts.UNREADABLE ? `, ${counts.UNREADABLE} UNREADABLE` : "") +
     (counts.ABSENT ? `; ${counts.ABSENT} declared and ABSENT` : "");
 }
 
@@ -168,16 +167,18 @@ export function renderSkillsList(survey, { output, skillsDir }) {
 
   const stateStyle = {
     CHANGED: output.style.red.bold,
+    UNREADABLE: output.style.red.bold,
     ABSENT: output.style.red.bold,
     unpinned: output.style.yellow,
     undeclared: output.style.dim,
     pinned: output.style.green,
   };
   for (const skill of ordered) {
-    const state = classifySkill(skill);
+    const state = skill.state;
     const padding = " ".repeat(11 - state.length);
     // An absent skill has no digest of its own; its row shows its pin, if any.
-    const digest = skill.absent ? skill.pin : skill.digest;
+    // Neither has one that cannot be read, declared or not, and its row says so.
+    const digest = skill.unreadable ? "cannot be read" : state === "ABSENT" ? skill.pin : skill.digest;
     output.log(
       `  ${stateStyle[state](state)}${padding} ` +
       (digest ? `${skill.name.padEnd(34)} ${output.style.dim(digest)}` : skill.name),
@@ -186,19 +187,33 @@ export function renderSkillsList(survey, { output, skillsDir }) {
   output.log("");
   output.log(summary);
 
-  const changed = ordered.filter((skill) => classifySkill(skill) === "CHANGED");
+  const unreadable = ordered.filter((skill) => skill.unreadable);
+  if (unreadable.length) {
+    output.log("");
+    output.log("Cannot be read, so there is no digest to verify or to pin:");
+    for (const skill of unreadable) output.log(`  ${skill.name}: ${skill.unreadable}`);
+  }
+  if (ordered.some((skill) => skill.state === "UNREADABLE")) {
+    output.log("");
+    output.log("UNREADABLE means cluster.toml declares a skill that cannot be read.");
+    output.log("A run refuses to start until it can be, or until its row is removed.");
+  }
+
+  const changed = ordered.filter((skill) => skill.state === "CHANGED");
   if (changed.length) {
     output.log("");
     output.log("CHANGED means the bytes moved under an existing pin. Review before re-pinning —");
     output.log("re-pinning is how an unreviewed change becomes one that looks deliberate.");
   }
-  const absent = ordered.filter((skill) => classifySkill(skill) === "ABSENT");
+  const absent = ordered.filter((skill) => skill.state === "ABSENT");
   if (absent.length) {
     output.log("");
     output.log(`ABSENT means cluster.toml declares a skill that is not in ${skillsDir}.`);
     output.log("A run refuses to start until it is there, or until its row is removed.");
   }
-  return changed.length || absent.length ? 1 : 0;
+  // The exit code says whether a run would start on these skills, by the one
+  // statement of which states refuse one (`skillRefusal`).
+  return ordered.some((skill) => skillRefusal(skill, skillsDir) !== null) ? 1 : 0;
 }
 
 /**
@@ -232,11 +247,11 @@ const SUBCOMMANDS = ["list", "pin"];
  * skill names and none of `pin`'s switches.
  *
  * @param {string[]} argv
- * @returns {{sub: "list" | "pin" | null, dir: string, stateDir: string | null, write: boolean, force: boolean, names: string[]}}
+ * @returns {{sub: "list" | "pin" | null, dir: string, harness: string | null, stateDir: string | null, write: boolean, force: boolean, names: string[]}}
  */
 export function parseArgs(argv) {
   const [sub, ...rest] = argv;
-  if (sub === undefined) return { sub: null, dir: ".", stateDir: null, write: false, force: false, names: [] };
+  if (sub === undefined) return { sub: null, dir: ".", harness: null, stateDir: null, write: false, force: false, names: [] };
   if (!SUBCOMMANDS.includes(sub)) throw new SkillsUsageError(`unknown skills command ${JSON.stringify(sub)}`);
   let flags;
   try {
@@ -248,6 +263,7 @@ export function parseArgs(argv) {
   return {
     sub,
     dir: flags.dir ?? ".",
+    harness: flags.harness ?? null,
     stateDir: flags.stateDir ?? null,
     write: flags.write === true,
     force: flags.force === true,
@@ -299,13 +315,36 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     errLog(`cloister skills: ${tomlPath}: ${error.message}`);
     return 2;
   }
-  const skillsDir = args.stateDir
-    ? resolve(args.stateDir, "skills")
-    : join(homedir(), ".claude", "skills");
+  // The directory a run reads: the declared harness's, unless one is named.
+  let stateDir;
+  if (args.stateDir) {
+    if (args.harness) {
+      errLog("cloister skills: --harness and --state-dir each name the directory to read; give one");
+      return 2;
+    }
+    stateDir = resolve(args.stateDir);
+  } else {
+    const targets = cluster.gateway?.harnessTargets ?? [];
+    if (targets.length === 0) {
+      errLog(
+        `cloister skills: ${tomlPath} declares no harness, so it names no skills directory a run reads. ` +
+        "Add a [[gateway.harnessTargets]] row, or name a harness's state directory with --state-dir.",
+      );
+      return 2;
+    }
+    try {
+      stateDir = harnessStateDir(targetNamed(targets, args.harness, deps.env ?? process.env), deps.homedir?.());
+    } catch (error) {
+      if (!(error instanceof UsageError)) throw error;
+      errLog(`cloister skills: ${error.message}`);
+      return 2;
+    }
+  }
+  const skillsDir = skillsDirOf(stateDir);
 
-  const survey = surveySkills(skillsDir, declaredSkills(cluster));
+  const survey = surveySkills(skillsDir, cluster.gateway?.skills ?? []);
   // Only a skill in the directory has bytes to pin.
-  const found = survey.filter((skill) => !skill.absent);
+  const found = survey.filter((skill) => skill.state !== "ABSENT");
   if (found.length === 0 && (args.sub === "pin" || survey.length === 0)) {
     log(`cloister skills: no skills found in ${skillsDir}`);
     return 0;
@@ -328,19 +367,33 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   const selected = args.names.length
     ? args.names.map((name) => foundByName.get(name))
     : found;
-  const changed = selected.filter((skill) => skill.changed);
+  // A skill that cannot be read has no digest to pin. It is named with what
+  // could not be read, its row stays as it is, and the rest are pinned.
+  const unreadable = selected.filter((skill) => skill.unreadable);
+  const readable = selected.filter((skill) => !skill.unreadable);
+  const reportUnreadable = () => {
+    errLog(
+      `cloister skills: ${unreadable.length} skill(s) cannot be read, so there is no digest to pin ` +
+      `(${unreadable.map((s) => s.name).join(", ")}). Each is left as it is:`,
+    );
+    for (const skill of unreadable) errLog(`  ${skill.name}: ${skill.unreadable}`);
+  };
+  const changed = readable.filter((skill) => skill.state === "CHANGED");
   // A pin that holds stays as it is, with or without --force: re-pinning a
   // skill to the digest it already has changes nothing.
-  const toPin = selected.filter((skill) => !skill.pinned || (args.force && skill.changed));
+  const toPin = readable.filter((skill) => skill.pin === "" || (args.force && skill.state === "CHANGED"));
   if (toPin.length === 0) {
-    log(args.names.length
-      ? "cloister skills: the selected skill(s) are already pinned; nothing to do."
-      : "cloister skills: everything is already pinned; nothing to do.");
-    if (changed.length && !args.force) {
-      errLog(`  …but ${changed.length} pinned skill(s) CHANGED. Review, then re-pin with --force.`);
-      return 1;
+    if (readable.length) {
+      log(args.names.length
+        ? "cloister skills: the selected skill(s) are already pinned; nothing to do."
+        : "cloister skills: everything is already pinned; nothing to do.");
     }
-    return 0;
+    const leftChanged = changed.length > 0 && !args.force;
+    if (leftChanged) {
+      errLog(`  …but ${changed.length} pinned skill(s) CHANGED. Review, then re-pin with --force.`);
+    }
+    if (unreadable.length) reportUnreadable();
+    return leftChanged || unreadable.length ? 1 : 0;
   }
   if (changed.length && !args.force) {
     errLog(
@@ -349,9 +402,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       `review the change, then pass --force. Skills you have NOT pinned yet are unaffected.`,
     );
   }
+  if (unreadable.length) reportUnreadable();
 
-  const adds = toPin.filter((skill) => !skill.declared);
-  const sets = toPin.filter((skill) => skill.declared);
+  const adds = toPin.filter((skill) => skill.state === "undeclared");
+  const sets = toPin.filter((skill) => skill.state !== "undeclared");
   if (!args.write) {
     log(renderPins({ adds, sets, tomlPath }));
     return 0;

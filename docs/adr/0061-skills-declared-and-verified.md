@@ -11,6 +11,115 @@ relates_to:
 
 # ADR-0061 — Skills are declared and digest-verified, not discovered
 
+Amended 2026-12-20, below: one function reads the state of a declared skill,
+and a run, its dry run and `cloister skills` ask it. A skill that cannot be
+read is a state, which a run refuses by name.
+
+## Amendment 2026-12-20 — one reader of a skill's state, and a dry run that reads the declaration
+
+**Three commands said what state a declared skill was in, and two of them
+could differ from the run.** The Decision below has a run verify each
+declared skill before it mints anything. Two more commands tell an operator
+about skills before a run does:
+
+- **`cloister run --dry-run` read no declaration.** It printed the same
+  boundary whatever was asked: a harness nobody had named, as
+  "(declared default)"; a harness no target declares, with exit 0; the
+  kernel's denials for a run with `--no-sandbox`, which confines nothing. It
+  said nothing of the state directory a run grants read-write, and nothing of
+  the declared skills. So a dry run printed a boundary and exited 0, and the
+  run it described refused to start for a skill that was not there.
+- **`cloister skills list` and `pin` kept a second classification**, and
+  read `~/.claude/skills` whatever harness the cluster declared. For any other
+  harness they surveyed a directory no run of it reads.
+- **A skill that could not be read was nobody's case.** A link to nothing
+  inside a skill, which an editor leaves beside a file while it is open, ended
+  a run with the filesystem's error and no skill named. It ended
+  `cloister skills list` and `pin` the same way, listing nothing, whichever
+  skill it was in, declared or not. A pipe in one was a read that did not
+  return.
+
+### Decision
+
+**One function reads the state of each declared skill: `readSkills`
+(`cli/lib/harness/skills.mjs`).** A declared skill is `pinned`, `unpinned`,
+`CHANGED`, `UNREADABLE` or `ABSENT`, and the function also names the skills in
+the directory that no row declares. A run, the dry run and `cloister skills`
+ask it. Which states refuse a run is stated once, beside it (`skillRefusal`):
+`CHANGED`, `UNREADABLE` and `ABSENT`. A run throws what that function returns,
+`cloister skills list` exits 1 when it returns anything, and the dry run
+reports the state and says a run refuses to start.
+
+**A skill is directories and files, and the reader answers for anything else
+a directory can hold.** The digest follows links, as it did: it is of the
+bytes each path leads to. A skill with something in it that has no such bytes
+is `UNREADABLE`, with the path and the reason: a link to nothing, a file the
+user cannot open, a pipe or a device, which is refused before it is opened,
+and a link back to a directory that holds it, which is known at the link by
+the directory's device and inode, as `find -L` and fts(3) know a loop. It has
+no digest, so nothing is held to its pin and `cloister skills pin` pins the
+other skills and names it. An undeclared skill that cannot be read says so on
+its row in `cloister skills list` and changes no exit code: a run verifies the
+skills that are declared. One digest changes: a link to a device that read as
+empty (`/dev/null`) was digested as an empty file, and is `UNREADABLE` now.
+
+**One function gives the directory: `harnessStateDir`
+(`cli/lib/harness/targets.mjs`)**, the `stateDir` the target declares, under
+the home directory, with `skills` inside it. `cloister skills` takes its
+default from the harness a run launches by default. `--harness` names another
+declared harness and `--state-dir` any directory. A cluster that declares no
+harness names no directory, and the command says so instead of reading one
+provider's.
+
+**The dry run reads the declaration with the function a run reads it with**
+(`describeRun`, `cli/lib/harness/launch.mjs`). So it refuses what a run
+refuses of the command and of `cluster.toml`, in the same words and with exit
+2: a file the parser refuses, a harness no target declares, a target whose
+service is not declared, `--audit` for a target that declares no audit mode, a
+relative `--harness-bin`. For a run with `--no-sandbox` it says what that run
+does: cloister and its shim start, no harness is launched, nothing is held, and
+no skill is verified, since a run verifies skills only when it starts the
+harness.
+
+**What the dry run finds on the machine it reports, and exits 0.** It checks
+none of the other things a run needs of the machine (`.env.local`, a key, the
+confinement helper, the harness's executable), so its exit code never said
+that a run would start, and it does not start saying so for skills alone.
+`cloister skills list` is the command whose exit code says whether the skills
+are as declared. `cloister install` runs the dry run as its check of the
+installed command, on a machine that may hold no skill yet.
+
+### What holds it
+
+- `cli/test/harness/skills-delivery.test.mjs`: the five states, a directory
+  that is not there, a skill behind a link, each thing that makes a skill
+  `UNREADABLE` (a pipe and a loop of links in a process of their own, so a
+  reader that opened one fails the test and does not hang the run), and that a
+  run refuses exactly the states `skillRefusal` names, in its words.
+- `cli/test/harness/describe-run.test.mjs`: the description refuses what
+  `resolvePlan` refuses of the declaration, word for word, and names the state
+  directory `resolvePlan` grants.
+- `cli/test/harness/cli-run.test.mjs`: what the dry run prints for each state
+  and for `--no-sandbox`, its exit codes, and that it gives each declared
+  skill the state `cloister skills list` gives it.
+- `cli/test/harness/cli-skills.test.mjs`: the directory follows the declared
+  harness, whatever a harness usually calls it, and what `list` and `pin` do
+  with a skill that cannot be read, declared or not.
+- `lint:harness-target-literals` now reads the two commands.
+
+### What this leaves
+
+- A target's `stateDirEnv` names the variable a harness reads to move its
+  state directory. Nothing reads it: a run grants and verifies the declared
+  `stateDir` whatever that variable holds in the operator's environment, and
+  hands the variable on. Whether a run sets it, strips it or follows it needs
+  a harness to try it against.
+- The checkout's `cluster.toml` declares a skill, so a run on a machine that
+  does not hold it refuses, as the Decision below says it must. The dry run
+  now says so before the run does.
+- A skill is read whole, however large it is and by however many paths its
+  links reach the same files. Nothing bounds that but the directory.
+
 ## Context
 
 `cloister run` confines a harness, and confinement is inherited by everything it

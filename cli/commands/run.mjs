@@ -61,8 +61,9 @@ import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { renderCommandHelp } from "../surface.mjs";
 import { fileURLToPath } from "node:url";
 import {
-  launch, validateWorkdirSet, LaunchUsageError, PreconditionError,
+  describeRun, launch, validateWorkdirSet, LaunchUsageError, PreconditionError,
 } from "../lib/harness/launch.mjs";
+import { skillRefusal } from "../lib/harness/skills.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -157,6 +158,77 @@ export function validateRepos(repos) {
   }
 }
 
+/**
+ * What a dry run prints: the boundary a run of this command would have, read
+ * from the declaration a run reads (`describeRun`, ../lib/harness/launch.mjs).
+ *
+ * Every line is what a run would do. It printed the same lines whatever was
+ * asked: the kernel's denials for a run with `--no-sandbox`, which confines
+ * nothing, a harness nobody had named as "(declared default)", and no word of
+ * the state directory a run grants read-write or of the declared skills,
+ * which a run refuses to start without (ADR-0061, amended 2026-12-20).
+ *
+ * The states of the skills are the ones `cloister skills list` prints, from
+ * the function it reads them with.
+ *
+ * @param {Awaited<ReturnType<typeof describeRun>>} described
+ * @param {string[]} repos  the validated `--repo` set, in the order given
+ * @returns {string[]}
+ */
+export function dryRunLines(described, repos) {
+  const lines = [
+    "cloister run — DRY RUN, nothing minted or launched",
+    `  harness:      ${described.target.name}`,
+  ];
+  const confined = described.confined;
+  if (!confined) {
+    // What `--no-sandbox` does: cloister and its shim start, and the harness
+    // is the operator's to start, held to nothing.
+    lines.push(
+      "  confinement:  NONE — --no-sandbox",
+      "  launches:     cloister and its shim, and no harness: a run prints what to",
+      "                export, and the harness you then start has your user's whole",
+      "                filesystem and network",
+      "  --repo:       holds nothing: no path is denied and no connection refused",
+      "  skills:       not verified: a run verifies them when it starts the harness",
+    );
+    return lines;
+  }
+  repos.forEach((repo, index) => {
+    // Naming the primary explicitly: it is the cwd, so it is what a relative
+    // path inside the harness resolves against. Ordering is not cosmetic.
+    lines.push(`  workspace:    ${repo}   rw${index === 0 && repos.length > 1 ? "   (primary — harness cwd)" : ""}`);
+  });
+  lines.push(
+    `  state:        ${confined.stateDir}   rw   (the harness's own state)`,
+    `                ${confined.configFile}   rw   (its config file)`,
+    "  read-only:    the harness's install tree, system and tool directories, your",
+    "                git configuration",
+    "  confinement:  nono (kernel: Seatbelt/Landlock)",
+    "  egress:       127.0.0.1 only (cloister); outbound network kernel-denied",
+    "  denied:       every other path, including ~/.ssh and other repos",
+    "  attested:     the confinement SHAPE — symbolic paths, so the digest is",
+    "                identical whichever repos you pass, and DIFFERENT for how",
+    `                many (${repos.length} writable root${repos.length === 1 ? "" : "s"} + state)`,
+    `  skills:       ${confined.skillsDir}`,
+  );
+  const { declared, undeclared } = confined.skills;
+  if (declared.length === 0) lines.push("                none declared ([[gateway.skills]])");
+  for (const skill of declared) lines.push(`                ${skill.state.padEnd(10)} ${skill.name}`);
+  if (undeclared.length) {
+    lines.push(`                ${undeclared.length} more in the directory, declared by no [[gateway.skills]] row`);
+  }
+  const refused = declared.filter((skill) => skillRefusal(skill, confined.skillsDir) !== null);
+  if (refused.length) {
+    lines.push(
+      "",
+      `A run refuses to start: ${refused.map((skill) => `${skill.name} is ${skill.state}`).join(", ")} ` +
+      "(ADR-0061). `cloister skills list` says what each state needs.",
+    );
+  }
+  return lines;
+}
+
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
@@ -188,22 +260,38 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     throw e;
   }
 
+  // Absolute for the same reason --repo is: there is no $PATH inside the
+  // sandbox, so a bare name cannot resolve there and would fail at exec time
+  // rather than here. Before the dry run, which refuses what a run refuses of
+  // the command.
+  if (args.harnessBin && !isAbsolute(args.harnessBin)) {
+    errLog(
+      `cloister run: --harness-bin must be absolute, got ${JSON.stringify(args.harnessBin)}. ` +
+      `There is no $PATH inside the sandbox for a bare name to resolve against.`,
+    );
+    return 2;
+  }
+
   if (args.dryRun) {
     // Everything a person needs to decide "is that the boundary I meant?" —
-    // and nothing minted, written, or launched to find out.
-    log(`cloister run — DRY RUN, nothing minted or launched`);
-    log(`  harness:      ${args.harness ?? "(declared default)"}`);
-    repos.forEach((r, i) => {
-      // Naming the primary explicitly: it is the cwd, so it is what a relative
-      // path inside the harness resolves against. Ordering is not cosmetic.
-      log(`  workspace:    ${r}   rw${i === 0 && repos.length > 1 ? "   (primary — harness cwd)" : ""}`);
-    });
-    log(`  confinement:  ${args.sandbox ? "nono (kernel: Seatbelt/Landlock)" : "NONE — --no-sandbox"}`);
-    log(`  egress:       127.0.0.1 only (cloister); outbound network kernel-denied`);
-    log(`  denied:       every other path, including ~/.ssh and other repos`);
-    log(`  attested:     the confinement SHAPE — symbolic paths, so the digest is`);
-    log(`                identical whichever repos you pass, and DIFFERENT for how`);
-    log(`                many (${repos.length} writable root${repos.length === 1 ? "" : "s"} + state)`);
+    // and nothing minted, written, or launched to find out. It fails on what
+    // is wrong with the command or the declaration, as a run does, and
+    // reports what it finds on the machine: it exits 0 with a skill ABSENT,
+    // and says a run refuses to start. `cloister skills list` is the command
+    // whose exit code says whether the skills are as declared.
+    let described;
+    try {
+      described = await (deps.describeRun ?? describeRun)({
+        root: ROOT,
+        targetName: args.harness,
+        confined: args.sandbox,
+        wantsAudit: args.passthrough.includes("--audit"),
+      }, { ...deps.launchDeps });
+    } catch (e) {
+      if (e instanceof LaunchUsageError) { errLog(`cloister run: ${e.message}`); return 2; }
+      throw e;
+    }
+    for (const line of dryRunLines(described, repos)) log(line);
     return 0;
   }
 
@@ -212,17 +300,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       `cloister run: --no-sandbox disables kernel confinement. The harness will ` +
       `have your full user's filesystem and network access. Debugging only.`,
     );
-  }
-
-  // Absolute for the same reason --repo is: there is no $PATH inside the
-  // sandbox, so a bare name cannot resolve there and would fail at exec time
-  // rather than here.
-  if (args.harnessBin && !isAbsolute(args.harnessBin)) {
-    errLog(
-      `cloister run: --harness-bin must be absolute, got ${JSON.stringify(args.harnessBin)}. ` +
-      `There is no $PATH inside the sandbox for a bare name to resolve against.`,
-    );
-    return 2;
   }
 
   // The LaunchRequest is built from the flags this file already parsed. No

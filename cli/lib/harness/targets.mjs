@@ -20,6 +20,8 @@
 // defect this substrate keeps finding.
 
 import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
 
 import { parseTomlToCluster } from "../cluster/toml-to-cluster.mjs";
 
@@ -139,6 +141,44 @@ export function resolveTarget(targets, argv, env = process.env) {
     );
   }
   return target;
+}
+
+/**
+ * The declared target of a name, or the default one when none is given
+ * (`HARNESS_TARGET`, else the default target). `resolveTarget` reads a
+ * command line; a caller that has parsed its own holds the name.
+ *
+ * @param {readonly HarnessTarget[]} targets
+ * @param {string|null} name
+ * @param {Record<string, string|undefined>} [env]
+ */
+export function targetNamed(targets, name, env = process.env) {
+  return resolveTarget(targets, name ? ["--target", name] : [], env);
+}
+
+/**
+ * Where a target's harness keeps its state: the directory the target declares,
+ * under the home directory. A confined run is granted it read-write, and the
+ * harness's skills are the `skills` directory inside it, so a run, its dry
+ * run and `cloister skills` all take it from here.
+ *
+ * @param {HarnessTarget} target
+ * @param {string} [home]
+ */
+export function harnessStateDir(target, home = homedir()) {
+  return join(home, target.stateDir);
+}
+
+/**
+ * The harness's config file: a sibling of its state directory, not a file
+ * inside it (`~/.claude` and `~/.claude.json` are two paths). Derived as the
+ * harness derives it, so a target that renames its state directory keeps the
+ * two paired.
+ *
+ * @param {string} stateDir
+ */
+export function harnessConfigFile(stateDir) {
+  return `${stateDir}.json`;
 }
 
 /**

@@ -476,6 +476,16 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   request to an upstream is made with (`upstreamUrl`). Neither reads an
   address: where a request may go is the gateway's way out, which Inv 22
   holds and `lint/test/workerd-outbound-addresses.test.mjs` watches.
+- **A declared skill's state is read in one place: `readSkills`
+  (`cli/lib/harness/skills.mjs`)** (ADR-0061). A run, `cloister run --dry-run`
+  and `cloister skills` ask it, and take the directory from the declared
+  harness (`harnessStateDir`, `cli/lib/harness/targets.mjs`). Which states
+  refuse a run is stated once beside it (`skillRefusal`): ABSENT, CHANGED and
+  UNREADABLE, the state of a skill holding anything but directories and files
+  it can read. The dry run reads the declaration with the function a run reads
+  it with (`describeRun`), so it refuses what a run refuses of it. Don't
+  classify a skill, decide what a state refuses, or name a harness's
+  directory, anywhere else.
 - **A placement runs a bundle's image by digest, through one resolution in
   `cli/lib/oci-artifact.mjs`** (ADR-0083). `bundleImageSource` decides which
   image: the operator's, else a producer's, else the one its inputs name.
