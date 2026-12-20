@@ -46,7 +46,12 @@ async function testOutbound(request: Request): Promise<Response> {
   });
 }
 
-const workerConfig = {
+/**
+ * The Worker the tests run against: its code, its configuration, and a stub
+ * for each binding a test cannot reach. The benches run against it too
+ * (vitest.bench.config.ts), so what they measure is the Worker under test.
+ */
+export const workerConfig = {
   // The symlink points at the real Wrangler config from a test-only directory.
   // Wrangler resolves .dev.vars beside the configured path, so this keeps an
   // operator's live harness credentials out of the test Worker without a

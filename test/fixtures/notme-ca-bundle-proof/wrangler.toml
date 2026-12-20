@@ -3,3 +3,6 @@ main = "src/index.ts"
 compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Wrangler sends no usage metrics when it runs this fixture
+# (lint/test/wrangler-metrics.test.mjs says why).
+send_metrics = false
