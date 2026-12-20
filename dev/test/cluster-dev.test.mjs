@@ -11,12 +11,16 @@
 // `cloister cluster generate` does, and the plan names each such row of the
 // gateway's host with the variable compose reads it from, and holds no value.
 //
+// How a run ends: the launcher's header says, and the tests below start
+// programs that end as each case needs. Each program ends by itself within
+// thirty seconds, so a test that fails leaves nothing running for long.
+//
 // Run with:
 //   node --import tsx --test dev/test/cluster-dev.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -25,6 +29,7 @@ import { fileURLToPath } from "node:url";
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
 import { GATEWAY_ARGS, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { STOP_SIGNALS } from "../../cli/lib/cluster/up.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LAUNCHER = join(ROOT, "dev/cluster-dev.mjs");
@@ -39,9 +44,10 @@ const binVariable = (bundle) => `CLUSTER_DEV_BIN_${bundle.toUpperCase().replace(
  * A cluster whose gateway's host is not named as this repository's is, with
  * `rows` as its env rows and `placed` as what its compose placement calls a
  * secret, by the row that reads it, and one bundle that names no Worker,
- * with `toolRows`.
+ * with `toolRows` and `toolArgs`. `others` names further bundles like it.
+ * The gateway's host is hypervisor-tier, and the rest are cluster-tier.
  */
-function clusterToml({ rows = [], placed = [], toolRows = [] } = {}) {
+function clusterToml({ rows = [], placed = [], toolRows = [], toolArgs = ["--flag"], others = [] } = {}) {
   const env = (list) => list.map(([name, value]) => `\n[[bundles.external.env]]\nname = "${name}"\n${value}\n`).join("");
   const placement = placed.length === 0
     ? ""
@@ -76,9 +82,19 @@ name = "tool"
 tier = "cluster"
 
 [bundles.external]
-args = ["--flag"]
+args = ${JSON.stringify(toolArgs)}
 image = "tool:test"
-${env(toolRows)}`;
+${env(toolRows)}${others.map((name) => `
+[[bundles]]
+description = "${name}"
+kind = "external"
+name = "${name}"
+tier = "cluster"
+
+[bundles.external]
+args = []
+image = "${name}:test"
+`).join("")}`;
 }
 
 /**
@@ -101,24 +117,138 @@ async function checkout(t, toml, names = []) {
 }
 
 /**
- * Start the launcher in `dir`, in a shell that holds `shell` and no binary on
- * its PATH. The run's directories are the checkout's.
+ * The environment the launcher is started in: `shell`, and no binary on its
+ * PATH, so a bundle is run only where a test names its binary. The run's
+ * directories are the checkout's.
  */
+const launcherEnv = (dir, shell) => ({
+  ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
+  PATH: join(dir, "no-binaries"),
+  CLUSTER_DEV_RUN_DIR: join(dir, "run"),
+  CLUSTER_DEV_DO_DIR: join(dir, "do"),
+  ...shell,
+});
+
+/** Start the launcher in `dir`, in a shell that holds `shell`, and wait for its end. */
 function launch(dir, shell) {
   const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LAUNCHER], {
     cwd: dir,
-    env: {
-      ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),
-      PATH: join(dir, "no-binaries"),
-      CLUSTER_DEV_RUN_DIR: join(dir, "run"),
-      CLUSTER_DEV_DO_DIR: join(dir, "do"),
-      ...shell,
-    },
+    env: launcherEnv(dir, shell),
     encoding: "utf8",
     timeout: 120_000,
+    // A plan can hold a long argument.
+    maxBuffer: 64 * 1024 * 1024,
   });
   assert.equal(r.error, undefined, `the launcher did not run to its end: ${r.error}`);
   return r;
+}
+
+/**
+ * Start the launcher in `dir` and leave it running, at the head of a process
+ * group of its own, as a shell starts a job: a signal sent to that group is
+ * what a terminal sends. `seen` resolves once the launcher has printed each
+ * of its texts, and `over` with how the launcher ended.
+ */
+function start(t, dir, shell) {
+  const child = spawn(process.execPath, ["--import", TSX_LOADER, LAUNCHER], {
+    cwd: dir,
+    env: launcherEnv(dir, shell),
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  const running = () => child.exitCode === null && child.signalCode === null;
+  // A test that fails leaves no launcher running.
+  t.after(() => { if (running()) child.kill("SIGKILL"); });
+  const out = { stdout: "", stderr: "" };
+  const watchers = new Set();
+  const changed = () => { for (const watch of [...watchers]) watch(); };
+  for (const stream of ["stdout", "stderr"]) {
+    child[stream].setEncoding("utf8");
+    child[stream].on("data", (text) => { out[stream] += text; changed(); });
+  }
+  const over = new Promise((resolve, reject) => {
+    child.on("error", reject);
+    child.on("close", (status, signal) => { resolve({ status, signal, ...out }); changed(); });
+  });
+  const seen = (...texts) => new Promise((resolve, reject) => {
+    const watch = () => {
+      const printed = out.stdout + out.stderr;
+      if (texts.every((text) => printed.includes(text))) {
+        watchers.delete(watch);
+        resolve();
+      } else if (!running()) {
+        watchers.delete(watch);
+        reject(new Error(`the launcher ended before it printed ${JSON.stringify(texts)}:\n${printed}`));
+      }
+    };
+    watchers.add(watch);
+    watch();
+  });
+  return { child, out, over, seen };
+}
+
+/** An executable in `dir` that runs `lines` under sh. */
+function program(dir, name, lines) {
+  const path = join(dir, name);
+  writeFileSync(path, `#!/bin/sh\n${lines.join("\n")}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
+
+/** A program that says `words` on stderr and exits with `status`. */
+const exits = (status, words = "last words") => [`echo "${words}" >&2`, `exit ${status}`];
+
+/**
+ * A program that serves until it is stopped, for thirty seconds at most. It
+ * says which signal stopped it, stops what it started, and exits with a
+ * status no test expects of a run. SIGUSR1 has it say it is still serving.
+ * Once it serves it makes the file `ready`, where one is named.
+ */
+const serves = (ready = "") => [
+  // A signal can arrive before the sleep is started, and then `$!` names nothing.
+  ...["TERM", "INT", "HUP", "QUIT"].map((signal) => `trap 'echo "stopped by ${signal}"; kill $! 2>/dev/null; exit 7' ${signal}`),
+  `trap 'echo "still serving" >&2' USR1`,
+  "/bin/sleep 30 &",
+  "sleeper=$!",
+  ...(ready === "" ? [] : [`: > "${ready}"`]),
+  'echo "serving as $$"',
+  // A trapped signal ends `wait`, so it is asked again until the sleep has ended.
+  'while kill -0 "$sleeper" 2>/dev/null; do wait "$sleeper"; done',
+];
+const SERVES = serves();
+
+/**
+ * A program that waits for the file `ready`, for thirty seconds at most,
+ * then ends as `exits(status)` does: a test that has one program end while
+ * another serves cannot have it end first.
+ */
+const exitsOnce = (ready, status) => ["i=0", `while [ ! -e "${ready}" ] && [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done`, ...exits(status)];
+
+/** The id a serving program printed, by the launcher's prefix for its bundle. */
+function servingAs(stdout, bundle) {
+  const line = printedBy(stdout, bundle).find((text) => text.startsWith("serving as "));
+  assert.ok(line, `"${bundle}" did not say what it is serving as:\n${stdout}`);
+  return Number(line.slice("serving as ".length));
+}
+
+/**
+ * Whether process `id` still runs. A zombie has ended, and is listed until
+ * its parent reaps it.
+ */
+function stillRuns(id) {
+  const r = spawnSync("ps", ["-o", "stat=", "-p", String(id)], { encoding: "utf8" });
+  assert.equal(r.error, undefined, `ps did not run: ${r.error}`);
+  const state = r.stdout.trim();
+  return state !== "" && !state.startsWith("Z");
+}
+
+/** Wait until `probe` holds. A kill is delivered after the call that sends it returns. */
+async function until(probe, what) {
+  const deadline = Date.now() + 10_000;
+  while (!probe()) {
+    assert.ok(Date.now() < deadline, what);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
 }
 
 /** What a started process printed, by the launcher's prefix for its bundle. */
@@ -263,4 +393,176 @@ test("a dry run plans every external bundle of this repository's cluster, and it
   const planned = r.stdout.split("\n").filter((line) => line.startsWith("  ✓ ")).map((line) => line.slice(4).split(" ")[0]);
   assert.deepEqual(planned, external);
   assert.equal(r.stdout.includes("undefined"), false, r.stdout);
+});
+
+// ── How a run ends ────────────────────────────────────────────────────────
+
+test("a run is over when every process has ended: RUN_DIR is removed, and the exit status is the highest one of them ended with", async (t) => {
+  const { dir } = await checkout(t, clusterToml({ others: ["other"] }));
+  // The gateway's host has no binary here, so it is not run.
+  const r = launch(dir, { [binVariable("tool")]: program(dir, "fails", exits(3)), [binVariable("other")]: program(dir, "succeeds", exits(0, "nothing to say")) });
+  assert.equal(r.status, 3, r.stderr);
+  const said = r.stderr.split("\n");
+  // What a process wrote last is printed before the run says how it ended.
+  assert.ok(said.indexOf("[tool]               last words") !== -1, r.stderr);
+  assert.ok(said.indexOf("[tool]               last words") < said.indexOf("[tool]               terminated (exit 3)"), r.stderr);
+  assert.ok(said.includes("[other]              terminated (exit 0)"), r.stderr);
+  // Nothing was stopped: each ended by itself.
+  assert.equal(r.stderr.includes("shutting down"), false, r.stderr);
+  assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+  // What the Durable Objects hold outlives a run.
+  assert.equal(existsSync(join(dir, "do")), true);
+});
+
+test("a cluster-tier bundle's end stops nothing, a stop signal stops the rest, and a process the launcher stopped gives the run no status", { timeout: 60_000 }, async (t) => {
+  const { dir } = await checkout(t, clusterToml());
+  const run = start(t, dir, { [binVariable("front")]: program(dir, "serves", SERVES), [binVariable("tool")]: program(dir, "fails", exits(3)) });
+  await run.seen("[tool]               terminated (exit 3)", "[front]              serving as ");
+  assert.equal(existsSync(join(dir, "run")), true);
+  // The gateway's host is asked whether it still serves, after the other
+  // bundle's end was printed. Its answer comes on the stream that end was
+  // printed on, and so does the launcher's word that it is stopping.
+  process.kill(servingAs(run.out.stdout, "front"), "SIGUSR1");
+  await run.seen("[front]              still serving");
+  run.child.kill("SIGTERM");
+  const r = await run.over;
+  const said = r.stderr.split("\n");
+  const [ended, serving, stopping] = ["[tool]               terminated (exit 3)", "[front]              still serving", "cluster-dev: shutting down"].map((line) => said.indexOf(line));
+  assert.ok(ended !== -1 && ended < serving && serving < stopping, r.stderr);
+  assert.equal(said.filter((line) => line === "cluster-dev: shutting down").length, 1, r.stderr);
+  assert.ok(printedBy(r.stdout, "front").includes("stopped by TERM"), r.stdout);
+  // The host exited with 7 when it was stopped, which is not the run's status.
+  assert.equal(r.status, 3, r.stderr);
+  assert.equal(r.signal, null);
+  assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+});
+
+test("the end of a hypervisor-tier bundle's process stops the run, by the tier cluster.toml declares and not by a name", async (t) => {
+  const { dir } = await checkout(t, clusterToml());
+  // The gateway's host ends once the other bundle serves.
+  const serving = join(dir, "tool-serves");
+  const r = launch(dir, { [binVariable("front")]: program(dir, "fails", exitsOnce(serving, 4)), [binVariable("tool")]: program(dir, "serves", serves(serving)) });
+  assert.equal(r.status, 4, r.stderr);
+  const said = r.stderr.split("\n");
+  assert.ok(said.includes("[front]              terminated (exit 4)"), r.stderr);
+  assert.ok(said.includes('cluster-dev: hypervisor-tier bundle "front" ended — tearing down'), r.stderr);
+  assert.ok(printedBy(r.stdout, "tool").includes("stopped by TERM"), r.stdout);
+  assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+});
+
+test("a signal sent to the launcher's process group, as a terminal sends one, reaches the launcher alone, and it stops each bundle's group", { timeout: 120_000 }, async (t) => {
+  for (const signal of STOP_SIGNALS) {
+    const { dir } = await checkout(t, clusterToml());
+    // What the host starts is in its group: it says so when it is stopped.
+    const started = program(dir, "started", [`trap 'echo "started program stopped by TERM"; kill $! 2>/dev/null; exit 0' TERM`, "/bin/sleep 30 &", 'echo "started program serving"', "wait $!"]);
+    const host = program(dir, "host", [`"${started}" &`, ...SERVES]);
+    const run = start(t, dir, { [binVariable("front")]: host, [binVariable("tool")]: program(dir, "serves", SERVES) });
+    await run.seen("[front]              serving as ", "[front]              started program serving", "[tool]               serving as ");
+    process.kill(-run.child.pid, signal);
+    const r = await run.over;
+    assert.equal(r.status, 0, `${signal}: ${r.stderr}`);
+    assert.equal(r.signal, null, signal);
+    const stopped = (bundle) => printedBy(r.stdout, bundle).filter((line) => line.includes("stopped by")).sort();
+    assert.deepEqual(stopped("front"), ["started program stopped by TERM", "stopped by TERM"], `${signal}: ${r.stdout}`);
+    assert.deepEqual(stopped("tool"), ["stopped by TERM"], `${signal}: ${r.stdout}`);
+    assert.equal(existsSync(join(dir, "run")), false, `${signal}: RUN_DIR was left`);
+  }
+});
+
+test("a process that does not stop is killed with its group when the grace period is over, and one that has exited leaving its output open is named and left", { timeout: 60_000 }, async (t) => {
+  const { dir } = await checkout(t, clusterToml({ others: ["other"] }));
+  // Ignores the signal that asks it to stop, and so does what it starts.
+  const stubborn = program(dir, "stubborn", ["trap '' TERM", "/bin/sleep 30 &", 'echo "serving as $$ with $!"', "wait $!"]);
+  // Exits at once, and what it started holds its output.
+  const leaves = program(dir, "leaves", ["/bin/sleep 30 &", 'echo "left $!"', "exit 0"]);
+  const run = start(t, dir, { [binVariable("tool")]: stubborn, [binVariable("other")]: leaves });
+  await run.seen("[tool]               serving as ", "[other]              left ");
+  const ids = (bundle, pattern) => printedBy(run.out.stdout, bundle).map((line) => pattern.exec(line)).find(Boolean).slice(1).map(Number);
+  const [leader, started] = ids("tool", /^serving as (\d+) with (\d+)$/);
+  const [left] = ids("other", /^left (\d+)$/);
+  t.after(() => { if (stillRuns(left)) process.kill(left, "SIGKILL"); });
+  const asked = Date.now();
+  run.child.kill("SIGTERM");
+  const r = await run.over;
+  // The grace period was given.
+  assert.ok(Date.now() - asked >= 4000, `the run ended ${Date.now() - asked}ms after it was asked to stop`);
+  const said = r.stderr.split("\n");
+  assert.ok(said.includes("cluster-dev: tool didn't exit in 5s — SIGKILL"), r.stderr);
+  assert.ok(said.includes("cluster-dev: other has exited, and its output is still open: something it started is still running, and is left running"), r.stderr);
+  // A process the launcher killed gives the run no status.
+  assert.equal(r.status, 0, r.stderr);
+  assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+  await until(() => !stillRuns(leader) && !stillRuns(started), "the process that did not stop, or what it started, still runs");
+  // What the exited process left is not this launcher's to signal.
+  assert.equal(stillRuns(left), true);
+});
+
+test("a process that cannot be started is said so, counts as 1, and stops the run when its bundle is hypervisor-tier", async (t) => {
+  // An event: no such file.
+  {
+    const { dir } = await checkout(t, clusterToml({ others: ["other"] }));
+    const missing = join(dir, "missing");
+    const r = launch(dir, { [binVariable("tool")]: missing, [binVariable("other")]: program(dir, "succeeds", exits(0)) });
+    assert.equal(r.status, 1, r.stderr);
+    const said = r.stderr.split("\n");
+    assert.ok(said.includes(`[tool]               could not be started: spawn ${missing} ENOENT`), r.stderr);
+    // The run went on without it, and the launcher did not fail.
+    assert.ok(said.includes("[other]              terminated (exit 0)"), r.stderr);
+    assert.equal(r.stderr.includes("shutting down"), false, r.stderr);
+    assert.equal(r.stderr.includes("    at "), false, r.stderr);
+    assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+  }
+  // A throw: an argument list the kernel refuses as too long.
+  {
+    const { dir } = await checkout(t, clusterToml({ toolArgs: ["x".repeat(2 * 1024 * 1024)], others: ["other"] }));
+    const r = launch(dir, { [binVariable("tool")]: program(dir, "unreached", exits(0)), [binVariable("other")]: program(dir, "succeeds", exits(0)) });
+    assert.equal(r.status, 1, r.stderr);
+    const said = r.stderr.split("\n");
+    assert.ok(said.includes("[tool]               could not be started: spawn E2BIG"), r.stderr);
+    // The bundle after it was started all the same.
+    assert.ok(said.includes("[other]              terminated (exit 0)"), r.stderr);
+    assert.equal(r.stderr.includes("    at "), false, r.stderr);
+    assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+  }
+  // The gateway's host: without the platform there is no run. The other
+  // bundle is stopped as it starts, when a shell that starts a program can
+  // lose the signal, so it is one that starts nothing. It ends while the run
+  // is stopping, and gives it no status.
+  {
+    const { dir } = await checkout(t, clusterToml());
+    const missing = join(dir, "missing");
+    const r = launch(dir, { [binVariable("front")]: missing, [binVariable("tool")]: program(dir, "fails", exits(3)) });
+    assert.equal(r.status, 1, r.stderr);
+    const said = r.stderr.split("\n");
+    assert.ok(said.includes(`[front]              could not be started: spawn ${missing} ENOENT`), r.stderr);
+    assert.ok(said.includes('cluster-dev: hypervisor-tier bundle "front" ended — tearing down'), r.stderr);
+    assert.ok(said.includes("cluster-dev: shutting down"), r.stderr);
+    assert.equal(r.stderr.includes("SIGKILL"), false, r.stderr);
+    assert.equal(r.stderr.includes("left running"), false, r.stderr);
+    assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+  }
+});
+
+test("a process a signal ends counts as 128 plus the signal's number", async (t) => {
+  const { dir } = await checkout(t, clusterToml({ others: ["other"] }));
+  const r = launch(dir, { [binVariable("tool")]: program(dir, "killed", ["kill -KILL $$"]), [binVariable("other")]: program(dir, "fails", exits(3)) });
+  assert.ok(r.stderr.split("\n").includes("[tool]               terminated (signal SIGKILL)"), r.stderr);
+  assert.equal(r.status, 128 + 9, r.stderr);
+  assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
+});
+
+test("an error of the launcher's own stops what it started, and the run fails", { timeout: 60_000 }, async (t) => {
+  const { dir } = await checkout(t, clusterToml());
+  // Says a line ten times a second, for thirty seconds at most.
+  const ticks = program(dir, "ticks", [`trap 'echo "stopped by TERM" >&2; exit 0' TERM`, "i=0", "while [ $i -lt 300 ]; do echo tick; /bin/sleep 0.1; i=$((i+1)); done"]);
+  const run = start(t, dir, { [binVariable("tool")]: ticks });
+  await run.seen("[tool]               tick");
+  // The launcher's output is closed under it, so its next write fails.
+  run.child.stdout.destroy();
+  const r = await run.over;
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /^cluster-dev: Error: write EPIPE$/m);
+  assert.ok(r.stderr.split("\n").includes("cluster-dev: shutting down"), r.stderr);
+  assert.ok(r.stderr.split("\n").includes("[tool]               stopped by TERM"), r.stderr);
+  assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
 });
