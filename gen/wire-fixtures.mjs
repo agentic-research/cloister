@@ -2,11 +2,15 @@
 /**
  * Generate reference wire-format fixtures via the capnp CLI.
  *
- * For each named const in `wire/cross-check-fixtures.capnp`, runs
- *   `capnp eval --no-standard-import wire/cross-check-fixtures.capnp <name> -b`
- * from the repository's root, and embeds the resulting bytes as a Uint8Array
- * literal in
+ * `wire/cross-check-fixtures.capnp` declares one list, `fixtures`, and capnp
+ * is its reader. From the repository's root this asks it for the list,
+ *   `capnp eval --no-standard-import wire/cross-check-fixtures.capnp fixtures -o json`
+ * and for each fixture's bytes,
+ *   `capnp eval --no-standard-import wire/cross-check-fixtures.capnp 'fixtures.all[<i>].<member>' -b`
+ * and embeds them as Uint8Array literals in
  *   `test/wire/fixtures/canonical.ts`
+ * each under its fixture's name. So no list of fixtures is written here: one
+ * the capnp file lists is generated, and one it does not list is not.
  *
  * The fixtures import the schema beside them, `wire/cloister.capnp`, by a
  * relative path, and capnp is given no import path. So they are evaluated
@@ -27,9 +31,9 @@
  * Drift gate: `task wire:fixtures:check` (`node gen/wire-fixtures.mjs --check`),
  * in `task lint`: the committed file is what the capnp file evaluates to.
  *
- * Note: this script DOES NOT round-trip our encoder back through capnp.
- * That is Direction 2 of the cross-check (our encode → capnp decode) and
- * is a separate Taskfile entry — see `task wire:verify-roundtrip`.
+ * Direction 2 of the cross-check (our encode → capnp decode) reads the same
+ * list through `listFixtures` and `fixtureBytes`:
+ * `dev/test/wire-roundtrip.test.mjs`.
  */
 
 import { execFileSync } from "node:child_process";
@@ -42,23 +46,74 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const FIXTURES_FILE = "wire/cross-check-fixtures.capnp";
 export const OUTPUT = "test/wire/fixtures/canonical.ts";
 
-// Logical fixtures — paired with the capnp const names declared in
-// cross-check-fixtures.capnp. The TS variable names are the same as the
-// capnp const names; tests reference them by name.
-const FIXTURES = [
-  "manifestCanonical",
-  "manifestZeroSequence",
-  "toolCallBasic",
-  "toolCallEmpty",
-  "toolCallWithArgs",
-  "toolResultEmpty",
-  "toolResultErrorEmpty",
-  "toolResultText",
-  "toolResultResource",
-  "toolResultBinary",
-  "toolResultMixed",
-  "toolResultErrorWithText",
-];
+/** The const that lists the fixtures, and the field of it that holds them. */
+const LIST = "fixtures";
+const ELEMENTS = "all";
+
+/** What `capnp eval` writes for `args`, run in `root` against its schema. */
+function capnpEval(root, args, encoding) {
+  return execFileSync(
+    "capnp",
+    ["eval", "--no-standard-import", FIXTURES_FILE, ...args],
+    // PWD is the directory capnp runs in, which it checks.
+    { cwd: root, env: { ...process.env, PWD: root }, encoding, stdio: ["ignore", "pipe", "pipe"] },
+  );
+}
+
+/**
+ * What capnp takes as a const's name: a lowercase letter, then letters and
+ * digits. A fixture's name is text in the list, where each was once a const,
+ * so the rule capnp held it to is held here. It is written into `OUTPUT` as
+ * the name of an export.
+ */
+const NAME = /^[a-z][A-Za-z0-9]*$/;
+
+/**
+ * The fixtures the capnp file under `root` lists, in its order, as capnp
+ * reads them: each one's name, the member of `Fixture`'s union that holds its
+ * value (so its wire type), and the path capnp evaluates its value at.
+ *
+ * No two share a name: the names are one module's exports.
+ *
+ * @returns {{name: string, member: string, path: string}[]}
+ */
+export function listFixtures(root = ROOT) {
+  const listed = JSON.parse(capnpEval(root, [LIST, "-o", "json"], "utf8"))[ELEMENTS] ?? [];
+  if (listed.length === 0) throw new Error(`${FIXTURES_FILE} lists no fixture: \`${LIST}.${ELEMENTS}\` is empty`);
+  const seen = new Map();
+  return listed.map((element, index) => {
+    const at = `${LIST}.${ELEMENTS}[${index}]`;
+    const { name, ...value } = element;
+    if (name === undefined) throw new Error(`${FIXTURES_FILE}: ${at} has no name`);
+    if (!NAME.test(name)) {
+      throw new Error(`${FIXTURES_FILE}: ${at} is named ${JSON.stringify(name)}. A fixture's name is a lowercase letter, then letters and digits, as a const's is`);
+    }
+    if (seen.has(name)) throw new Error(`${FIXTURES_FILE}: ${seen.get(name)} and ${at} are both named "${name}"`);
+    seen.set(name, at);
+    // A union has one member set, and capnp writes it whatever its value.
+    const members = Object.keys(value);
+    if (members.length !== 1) {
+      throw new Error(`${FIXTURES_FILE}: ${at} ("${name}") holds ${members.length} values (${members.join(", ")}), where a fixture holds one`);
+    }
+    return { name, member: members[0], path: `${at}.${members[0]}` };
+  });
+}
+
+/** The bytes capnp evaluates `fixture` to: one message, its value the root. */
+export function fixtureBytes(fixture, root = ROOT) {
+  return capnpEval(root, [fixture.path, "-b"], null);
+}
+
+/** `fixture`'s export: its bytes as a Uint8Array literal, under its name. */
+function exportOf(fixture, bytes) {
+  // 16 bytes per line for readability.
+  const chunks = [];
+  for (let i = 0; i < bytes.length; i += 16) {
+    const slice = bytes.subarray(i, Math.min(i + 16, bytes.length));
+    chunks.push("  " + [...slice].map(b => "0x" + b.toString(16).padStart(2, "0")).join(", "));
+  }
+  return [`export const ${fixture.name} = new Uint8Array([`, chunks.join(",\n") + ",", "]);", ""].join("\n");
+}
 
 /** The fixtures module, as capnp evaluates the fixtures under `root`. */
 export function render(root = ROOT) {
@@ -68,30 +123,12 @@ export function render(root = ROOT) {
   out.push(` * Source: ${FIXTURES_FILE}`);
   out.push(" * Regenerate with: `task wire:fixtures`");
   out.push(" *");
-  out.push(" * Each export is the byte sequence produced by `capnp eval -b` for the");
-  out.push(" * named const in cross-check-fixtures.capnp. Used by Phase 2D-codec.D");
+  out.push(" * Each export is the byte sequence `capnp eval -b` writes for the fixture");
+  out.push(" * of that name in cross-check-fixtures.capnp. Used by Phase 2D-codec.D");
   out.push(" * substrate-equivalence tests (cloister-5183bc).");
   out.push(" */");
   out.push("");
-
-  for (const name of FIXTURES) {
-    const bytes = execFileSync(
-      "capnp",
-      ["eval", "--no-standard-import", FIXTURES_FILE, name, "-b"],
-      // raw Buffer. PWD is the directory capnp runs in, which it checks.
-      { cwd: root, env: { ...process.env, PWD: root }, encoding: null, stdio: ["ignore", "pipe", "pipe"] },
-    );
-    // Format as Uint8Array literal — 16 bytes per line for readability.
-    const chunks = [];
-    for (let i = 0; i < bytes.length; i += 16) {
-      const slice = bytes.subarray(i, Math.min(i + 16, bytes.length));
-      chunks.push("  " + [...slice].map(b => "0x" + b.toString(16).padStart(2, "0")).join(", "));
-    }
-    out.push(`export const ${name} = new Uint8Array([`);
-    out.push(chunks.join(",\n") + ",");
-    out.push("]);");
-    out.push("");
-  }
+  for (const fixture of listFixtures(root)) out.push(exportOf(fixture, fixtureBytes(fixture, root)));
   return out.join("\n");
 }
 
@@ -126,7 +163,7 @@ function main(argv = process.argv.slice(2)) {
     return 1;
   }
   if (check) process.stdout.write(`gen-wire-fixtures: OK — ${OUTPUT} matches ${FIXTURES_FILE}\n`);
-  else process.stdout.write(`gen-wire-fixtures: ${differed ? "wrote" : "already current:"} ${OUTPUT} (${FIXTURES.length} fixtures)\n`);
+  else process.stdout.write(`gen-wire-fixtures: ${differed ? "wrote" : "already current:"} ${OUTPUT}\n`);
   return 0;
 }
 

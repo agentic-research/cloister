@@ -71,8 +71,8 @@ flowchart TB
 
 - `test/wire/cross-check.test.ts` — capnp CLI → our decoder
   (Direction 1).
-- `dev/verify-wire-roundtrip.mjs` — our encoder → capnp CLI → our
-  decoder (Direction 2).
+- `dev/test/wire-roundtrip.test.mjs` — our encoder → capnp CLI → our
+  decoder (Direction 2), over the same fixtures.
 - `clients/go/cloister-schema/` — the Go-side decoder, exercised by
   `mache` against the same fixtures.
 

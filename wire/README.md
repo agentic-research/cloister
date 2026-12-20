@@ -10,9 +10,11 @@ equivalence test fixtures.
   `ToolCall`, `ToolResult`, `Content`, `BinaryContent`. Schema is
   shared with the leyline-net definition that cloister-companion
   emits on its backend face.
-- `cross-check-fixtures.capnp` — named const fixtures (canonical and
-  edge cases) used to prove byte-level interop between our hand-rolled
-  codec and the official capnp CLI.
+- `cross-check-fixtures.capnp` — the fixtures, one list of named values
+  (canonical and edge cases), used to prove byte-level interop between our
+  hand-rolled codec and the official capnp CLI. capnp reads the list to
+  the generator and to the roundtrip test, so a fixture is added there and
+  nowhere else.
 
 ## What's actually used at runtime
 
@@ -36,14 +38,14 @@ emit the same struct on its backend face.
 ```mermaid
 flowchart LR
     SCHEMA["wire/cloister.capnp<br/>(schema — this dir)"]
-    FIXTURES["wire/cross-check-fixtures.capnp<br/>(named const fixtures — this dir)"]
+    FIXTURES["wire/cross-check-fixtures.capnp<br/>(one list of named fixtures — this dir)"]
     CODEC["src/wire/codec.ts<br/>(hand-rolled WireBuilder/<br/>WireReader)"]
     M["src/wire/manifest.ts"]
     TC["src/wire/tool-call.ts"]
     TR["src/wire/tool-result.ts"]
-    GEN["gen/wire-fixtures.mjs<br/>capnp eval -b"]
-    VERIFY["dev/verify-wire-roundtrip.mjs<br/>our → capnp → our"]
-    CANON["test/wire/fixtures/canonical.ts<br/>(byte fixtures, gitignored)"]
+    GEN["gen/wire-fixtures.mjs<br/>capnp eval: the list, then each one's bytes"]
+    VERIFY["dev/test/wire-roundtrip.test.mjs<br/>our → capnp → our"]
+    CANON["test/wire/fixtures/canonical.ts<br/>(byte fixtures, generated and committed)"]
 
     SCHEMA -.->|"implemented by"| CODEC
     CODEC --> M
@@ -51,6 +53,7 @@ flowchart LR
     CODEC --> TR
     FIXTURES --> GEN
     GEN --> CANON
+    GEN -->|"the list"| VERIFY
     SCHEMA --> VERIFY
     M --> VERIFY
     TC --> VERIFY
@@ -76,7 +79,7 @@ Documented in `cloister.capnp:34-46` and ADR-0005:
   with zero npm deps and exact byte control.
 - Substrate equivalence is proven both directions:
   - **Direction 1** (capnp emits, we decode): `test/wire/cross-check.test.ts`
-  - **Direction 2** (we emit, capnp decodes): `dev/verify-wire-roundtrip.mjs`
+  - **Direction 2** (we emit, capnp decodes): `dev/test/wire-roundtrip.test.mjs`
 
 ## When to edit
 
@@ -91,5 +94,5 @@ before reordering ordinals.
   + the 2026-04-30 amendment that downgraded cloister↔companion to IPC
 - **The hand-rolled codec choice** — `wire/cloister.capnp:34-46`,
   cross-checked 2026-05-09 (the npm registry survey there is dated)
-- **The 12 fixtures and what each represents** — header of
-  `cross-check-fixtures.capnp`
+- **The fixtures and what each represents** — `cross-check-fixtures.capnp`,
+  where each is written

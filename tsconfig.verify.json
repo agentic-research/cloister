@@ -1,9 +1,9 @@
 {
-  // Standalone tsconfig for the substrate-equivalence verify script
-  // (Phase 2D-codec.E, cloister-5183bc). Compiles src/wire/*.ts to
-  // dist-verify/wire/*.js so the verify script (which uses Node's
-  // shell-out to capnp CLI) can import the codec without needing
-  // node-strip-types' .ts↔.js resolution gymnastics.
+  // Standalone tsconfig for the scripts that run the wire codec on a plain
+  // Node (Phase 2D-codec.E, cloister-5183bc): the stub companion and its
+  // smoke (dev/stub-companion.mjs, dev/smoke-leyline-stub.mjs). Compiles
+  // src/wire/*.ts to dist-verify/src/wire/*.js so they can import the codec
+  // without needing node-strip-types' .ts↔.js resolution gymnastics.
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "DOM"],

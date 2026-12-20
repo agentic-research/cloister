@@ -10,7 +10,7 @@
  *
  * Different layer than the existing smoke tests:
  *   - `test/wire/cross-check.test.ts`     — capnp CLI → our decoder
- *   - `task wire:verify-roundtrip`        — our encoder → capnp CLI → our decoder
+ *   - `dev/test/wire-roundtrip.test.mjs`  — our encoder → capnp CLI → our decoder
  *   - `task smoke` (e2e-smoke.sh)         — full wrangler+leyline daemon path
  *   - `task smoke:leyline-stub` (this)    — production codec → real HTTP socket → stub-companion → real HTTP → production codec
  *
