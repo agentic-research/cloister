@@ -28,6 +28,20 @@ packageImportMethod: hardlink
 # locked dependency declares, and runs an install outside it.
 engineStrict: true
 
+# pnpm installs a version once it has been public for a day
+# (`minimumReleaseAge`, in minutes). pnpm 12 waits a day by default, but holds
+# its default loosely: where only a younger version satisfies a range, it
+# installs that version and writes it into `minimumReleaseAgeExclude` here. A
+# frozen install, as CI makes, refuses a locked version younger than the
+# cutoff unless that list names it, so an entry pnpm wrote, committed with the
+# lockfile, lets the version through. A cutoff stated here is held strictly
+# (`minimumReleaseAgeStrict` defaults to true once one is): pnpm refuses the
+# younger version, with ERR_PNPM_NO_MATURE_MATCHING_VERSION in CI, and asks
+# first elsewhere. lint/test/pnpm-release-age.test.mjs refuses an entry in
+# that list, and runs the pinned pnpm with this file against a registry of
+# its own.
+minimumReleaseAge: 1440
+
 # One workerd (ADR-0001, amended 2026-12-06). miniflare depends on an exact
 # workerd, and wrangler and @cloudflare/vitest-pool-workers on an exact
 # miniflare, so package.json names all three exactly and they move together:
