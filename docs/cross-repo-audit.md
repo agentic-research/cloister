@@ -1,33 +1,46 @@
-# Cross-repo overlap audit — cloister / signet / notme / ley-line
+# Cross-repo overlap audit: cloister, signet, notme, ley-line
 
-**Filed:** 2026-05-18  ·  **Bead:** [cloister-182ba2](../README.md#beads)
-·  **Status:** Findings + recommended actions; no work has been
-done against any of the items here yet.
+**Filed:** 2026-05-18 · **Reviewed:** 2026-12-20 · **Bead:** `cloister-81eba4`
 
-This document enumerates surfaces that overlap between cloister and
-its sibling repos in the ART workspace (`~/remotes/art/`). The intent
-is to be the source-of-truth for "what needs cross-repo coordination"
-so future evolve cycles can reference this instead of re-discovering
-the same overlaps each time a fresh session opens.
+This page is a dated record, not a ledger. It holds two readings of the
+surfaces cloister shares with its sibling repositories: what a walk of
+them found on 2026-05-18, and what each tree showed when the findings
+were read again on 2026-12-20. Nothing keeps it current after that date.
+A finding's state today is in the bead or the ADR its row names, and in
+the trees.
 
-The five findings below are ordered by **coordination cost** — items
-near the top need an architectural decision before any single repo
-can move forward, items near the bottom are mechanical cleanup that
-just hasn't been scheduled yet.
+The review read each sibling's default branch, and cloister at the
+commit that added the review:
 
-| # | Surface | Repos touched | Recommended action | Tracking |
-|---|---------|---------------|---------------------|----------|
-| 1 | Capability identifier scheme | cloister + signet + notme | **ADR-0028** in cloister; reconcile to a single scheme | cloister-2f021f, blocks cloister-963a5c |
-| 2 | `rs/crates/sign/` trust-root crate | cloister + signet + ley-line + ley-line-open | Promote one crate, mark the others as either thin wrappers or DELETE-ON-MERGE | cloister-12b062 |
-| 3 | `vault/` substrate duplication | cloister + notme | notme/vault/ is legacy — delete on schedule | notme-9af5dd |
-| 4 | `interlace-spec/0.1.0/` consumer fanout | cloister (owner) + notme + signet | Version-pin consumers; declare the spec ABI-stable | (no bead yet — file one) |
-| 5 | Schema-bridge tool | cloister (owner) + notme (lifted copy) | Either extract to ART-shared crate, OR notme consumes via git submodule / git subtree | (no bead yet — file one) |
+| Repository | Commit read | Committed |
+|---|---|---|
+| ley-line-open | `484eff7` | 2026-12-03 |
+| notme | `4d84b70` | 2026-08-07 |
+| signet | `6442262` | 2026-11-04 |
+| ley-line | not read | |
 
-Sections below give the evidence + the recommendation for each.
+The audit ordered its five findings by coordination cost: the first
+needed an architectural decision before any one repository could move,
+and the last were cleanup nobody had scheduled. The sixth was found at
+the review.
+
+| # | Surface | Found 2026-05-18 | At the review, 2026-12-20 | Where its state is kept |
+|---|---------|------------------|---------------------------|-------------------------|
+| 1 | Capability identifier scheme | Three schemes, and no document saying which names what | **Open.** ADR-0028 says which names what and is still Proposed. Neither notme nor signet cites it | [ADR-0028](adr/0028-capability-scheme.md) |
+| 2 | The `leyline-sign` crate | Four copies | **Closed.** One crate, ley-line-open's. cloister's and signet's forks are deleted | [ADR-0045](adr/0045-leyline-sign-lift-to-llo.md), `signet-d583bd` |
+| 3 | `vault/` | Two copies | **Closed.** notme's is deleted | `notme-9af5dd` |
+| 4 | `interlace-spec/` and its consumers | No pin, and no list of consumers | **Open**, as found | no bead |
+| 5 | The schema-bridge tool | cloister's tool, and a copy lifted into notme | **Open in notme.** cloister's tool moved to ley-line-open. notme keeps its copy | `notme-ea5c65` |
+| 6 | `manifest/identity.capnp` | Not looked at | **Open.** cloister's copy of notme's schema is kept equal to it by hand | no bead |
+
+Each section below gives the audit's text as it was filed, then what the
+review read.
 
 ---
 
-## 1. Capability identifier scheme drift — needs ADR-0028
+## 1. Capability identifier scheme
+
+### Found on 2026-05-18
 
 Three independent schemes for "name a capability" coexist today:
 
@@ -75,7 +88,35 @@ names is honest. The ADR should publish the mapping table so any
 future implementer can translate. Blocker for `cloister-2f021f`
 (WIMSE vs SPIFFE) and `cloister-963a5c` (Sigstore workflow).
 
-## 2. `rs/crates/sign/` trust-root crate — duplicated four ways
+### At the review, 2026-12-20
+
+ADR-0028 was drafted the day the audit was filed and takes outcome (a):
+three lanes, one concern each. It is still Proposed
+([`docs/adr/INDEX.md`](adr/INDEX.md)). Its implementation arc has five
+steps, and the first was landing the ADR. Of the other four:
+
+- **The mapping document exists** (step 2). It is ley-line-open's,
+  `leyline-schema-spec/_capability-mapping.md`: the `cloister-spec/` tree
+  the ADR places it in was deleted here when ley-line-open took the
+  substrate specs. It is a draft dated 2026-05-18.
+- **The lint exists** (step 4). `lint:capability-scheme`, in `task lint`,
+  refuses a `provides` or `requires` value that is not
+  `cloister/<name>/v<n>`. No input in this repository's `cluster.toml`
+  or in a recipe's declares either yet.
+- **No sibling points at the mapping** (step 3). Neither notme nor
+  signet names ADR-0028 or the mapping document. Each still writes its
+  own lane, as the ADR expects: signet `urn:signet:cap:`
+  (`pkg/oidc/cloudflare.go`), notme `wimse://` (`schema/identity.capnp`).
+- **It has not been promoted** (step 5). The ADR makes that wait on the
+  lint and on one sibling adopting the mapping.
+
+The ADR names `cloister-224917` as its tracking bead, and the audit
+named `cloister-2f021f` and `cloister-963a5c`. None of the three is in
+`.beads/beads.jsonl`.
+
+## 2. The `leyline-sign` crate
+
+### Found on 2026-05-18
 
 The crate that does Ed25519 CMS/PKCS#7 signing + cert verification
 exists in **four repositories**, with three different identities:
@@ -120,7 +161,32 @@ hosts the helper binary, which is the value-add. Tracked by
 `cloister-12b062` (P1, OPEN). Decision needs license reconciliation
 first.
 
-## 3. `vault/` substrate duplication
+### At the review, 2026-12-20
+
+One crate is left, by none of the audit's three outcomes: the crate went
+to ley-line-open, and cloister's and signet's forks were deleted.
+
+- **ley-line-open** holds it at `rs/ll-open/sign/`: `leyline-sign`,
+  AGPL-3.0-or-later, with the helper binary and the `host` module that
+  only cloister's fork had.
+- **cloister** deleted `rs/crates/sign/`
+  ([ADR-0045](adr/0045-leyline-sign-lift-to-llo.md), its follow-up of
+  2026-07-09). `rs/crates/` holds `cas` and `host-runtime`. cloister
+  builds the helper from ley-line-open's crate at its pinned revision
+  (`task rs:sign:helper`), and the Worker imports ley-line-open's
+  published `leyline_sign.wasm` by digest.
+- **signet** dropped its `rs/crates/sign/` fork under `signet-d583bd`
+  and has no Rust source.
+- **ley-line** was not read. `cloister-59c60e`, filed 2026-06-24, says it
+  uses ley-line-open's crate through a symlink.
+
+`cloister-12b062`, which the audit named, is not in `.beads/beads.jsonl`.
+`cloister-59c60e` is, and is still open: it describes the fork ADR-0045
+deleted.
+
+## 3. `vault/`
+
+### Found on 2026-05-18
 
 Two `vault/` directories exist:
 
@@ -137,7 +203,14 @@ between sessions — it's a notme-side delete + reference rewrite. The
 finding here is just "this is still on the books," not "this needs
 new design."
 
-## 4. `interlace-spec/0.1.0/` consumer fanout
+### At the review, 2026-12-20
+
+notme's default branch tracks no `vault/` directory, and `notme-9af5dd`
+is done. cloister's `vault/` is the one implementation.
+
+## 4. `interlace-spec/` and its consumers
+
+### Found on 2026-05-18
 
 `interlace-spec/` is canonical inside cloister at the repo root.
 Cross-repo consumers include:
@@ -171,7 +244,35 @@ consumers from drifting.
 
 No bead exists for either step yet. File when scheduling.
 
-## 5. Schema-bridge tool — already lifted into notme
+### At the review, 2026-12-20
+
+Neither step has been taken, and no bead tracks either.
+
+cloister holds two versions. `interlace-spec/0.1.0/` is frozen: its
+README states what a 0.1.x change may add (§7), `VECTORS.sha256` pins its
+test vectors, and the `interlace-spec-drift` workflow fails a vector
+change that comes with no change to the README. `interlace-spec/0.2.0-draft/`
+is a draft with no `VECTORS.sha256`, and no rail checks a citation into
+either version (`cloister-9d0960`, open). There is no
+`interlace-spec/README.md` and no `CONSUMERS.md`.
+
+The consumers the review found, none of which pins a version:
+
+- **notme** keeps a copy of
+  `interlace-spec/0.2.0-draft/test-vectors/receipt-canonical-bytes.json`
+  at `worker/src/__tests__/vectors/`. The two files were byte-identical
+  at the review. Each repository's tests read its own copy, and nothing
+  compares the two. notme's `schema/identity.capnp` does not name the
+  spec.
+- **signet** cites `cloister/interlace-spec/0.1.0/README.md` §1.1 in
+  `docs/spiffe-vocabulary-map.md`.
+- **ley-line-open** cites `interlace-spec/0.1.0/README.md` for its
+  JSON-as-carrier convention (`docs/TABLE_CONTRACT.md`,
+  `rs/ll-core/schema-spec/LAYOUT.md`).
+
+## 5. The schema-bridge tool
+
+### Found on 2026-05-18
 
 `notme/packages/schema-bridge/NOTICE` line 3:
 
@@ -207,6 +308,43 @@ they're both "ART-shared infrastructure that several repos want."
 No bead exists yet. File one alongside the `leyline-sign` decision
 so the answer is consistent.
 
+### At the review, 2026-12-20
+
+cloister no longer holds the tool, so the overlap is between
+ley-line-open's crate and notme's copy.
+
+- **ley-line-open** holds it at `rs/ll-open/schema-bridge`:
+  `leyline-schema-bridge`, lifted from cloister under
+  [ADR-0036](adr/0036-schema-bridge-multi-output.md)'s second phase.
+- **cloister** has no `tools/schema-bridge/`. It fetches ley-line-open's
+  released plugins by digest (`schema-bridge.lock.json`,
+  `gen/fetch-schema-bridge.mjs`), and `lint:upstream-pins` holds that
+  version to the other ley-line-open pins.
+- **notme** still tracks `packages/schema-bridge/`, the copy the audit
+  found, relicensed Apache-2.0 by its author. Its own design note,
+  `docs/design/018-goal-zero-promotion.md`, lists it among the surfaces
+  with no consumer, and `notme-ea5c65` (open) is the decision on what
+  becomes of them.
+
+## 6. `manifest/identity.capnp`
+
+### Found at the review, 2026-12-20
+
+`manifest/identity.capnp` is cloister's copy of notme's
+`schema/identity.capnp`. Its header says notme's stays authoritative and
+that the copy is synced by hand. At the review the two were equal apart
+from that header.
+
+`identity:zod:check-drift` (in `task lint`) and `identity:go:check-drift`
+(in the `generated-drift` workflow) hold the files generated from the
+copy to the copy. Nothing holds the copy to notme's. A file vendored
+from ley-line-open is compared with the pinned release in CI
+(`gen/vendor-llo-spec.mjs --check`, the `llo-checked` job), and this one
+has no such check. notme's design note 018 lists the same gap from its
+side: "no drift today; sync gate is manual".
+
+No bead tracks it.
+
 ---
 
 ## What this audit is NOT
@@ -221,14 +359,12 @@ so the answer is consistent.
   second pass focused on (e.g.) the `Taskfile.yml`s, the
   `wrangler.toml`s, the cargo workspace shapes would surface more.
 
-## Update protocol
+The review of 2026-12-20 was not a second walk either. It read the five
+findings against the trees, and came across the sixth while doing so.
 
-When a finding here is closed (or escalates to its own ADR), strike
-the row and add the resolution citation:
+## How this page is kept
 
-```
-| 1 | ~~Capability identifier scheme~~ | — | **Resolved** by [ADR-0028](adr/0028-…) | — |
-```
-
-This document is the live ledger. If you find a sixth overlap,
-append it as `## 6.` with the same shape.
+It is not updated as a finding moves. Close the finding's bead, or amend
+its ADR, and the state is recorded where git dates it. If the overlaps
+are walked again, add that reading to each section under its own date,
+and leave the earlier readings as they are.
