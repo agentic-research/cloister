@@ -22,13 +22,14 @@ task bench:lease         # surface: lease pipeline
 task bench:dispatch      # surface: tools/call dispatch
 task bench:trust-store   # surface: TrustStore contention
 task bench:disclosure    # surface: disclosure endpoint
+task bench:registry      # surface: OCI registry push and pull
 task bench:cold-start    # surface: cold-start cluster boot (external probe)
 task bench:all           # all of the above sequentially
 ```
 
-Inner-loop benches use `vitest.bench.config.ts`, which mirrors
-`vitest.config.ts` (same workerd pool, same wrangler.toml) but scopes
-to `test/perf/**`. The cold-start bench lives outside vitest because
+Inner-loop benches use `vitest.bench.config.ts`, which runs the Worker
+the tests run against (the worker config `vitest.config.ts` exports) and
+scopes to `test/perf/**`. The cold-start bench lives outside vitest because
 it spawns wrangler as a child process.
 
 ## Methodology gotchas
