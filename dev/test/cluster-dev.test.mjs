@@ -311,7 +311,15 @@ test("the plan names each secret row of the gateway's host with the variable com
 test("a process is given its bundle's declared rows over this shell's environment, and no secret (ADR-0074 §4)", async (t) => {
   const names = ["LEVEL", "KEY", "PLACED", "GATEWAY_KEY", "CLOISTER_DO_STORAGE_DIR", "DECLARED", "OVER", "SHELL_ONLY"];
   const { dir, standIn } = await checkout(t, clusterToml(SECRET_ROWS), names);
-  const r = launch(dir, { ...SHELL, [binVariable("front")]: standIn, [binVariable("tool")]: standIn });
+  // The gateway's host is hypervisor-tier, so its end stops the run, and a
+  // process the run stops prints no more. It ends once the other bundle's
+  // process has printed what it holds.
+  const printed = join(dir, "tool-printed");
+  const r = launch(dir, {
+    ...SHELL,
+    [binVariable("front")]: program(dir, "front-stand-in", [`"${standIn}" "$@"`, ...waitsFor(printed)]),
+    [binVariable("tool")]: program(dir, "tool-stand-in", [`"${standIn}" "$@"`, `: > "${printed}"`]),
+  });
   assert.equal(r.status, 0, r.stderr);
   // The gateway's host: each literal it declares, in its process and as a var
   // of `wrangler dev`. A row that reads a secret is not set, under its own
