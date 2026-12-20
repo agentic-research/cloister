@@ -57,14 +57,20 @@ const work = sandbox("gateway-code-");
 after(() => rmSync(work, { recursive: true, force: true }));
 
 /**
- * The build's environment: the test's, less any banner setting of the
- * shell's, so the build's own is what runs, and with a temp directory of the
- * build's alone.
+ * The build's environment: the test's, less any banner or metrics setting of
+ * the shell's, so the build's own is what runs, and with a temp directory, a
+ * home and a config directory of the build's alone. wrangler keeps its state
+ * in the config directory (`WRANGLER_STATE`), or in the home's `.wrangler`
+ * when there is one.
  */
 const TEMP = join(work, "tmp");
-mkdirSync(TEMP);
-const ENV = { ...process.env, WRANGLER_SEND_METRICS: "false", TMPDIR: TEMP };
+const HOME = join(work, "home");
+const CONFIG = join(work, "config");
+const WRANGLER_STATE = join(CONFIG, ".wrangler");
+for (const directory of [TEMP, HOME, CONFIG]) mkdirSync(directory);
+const ENV = { ...process.env, TMPDIR: TEMP, HOME, XDG_CONFIG_HOME: CONFIG };
 delete ENV.WRANGLER_HIDE_BANNER;
+delete ENV.WRANGLER_SEND_METRICS;
 
 /** Run the build from `cwd` into `dir`. */
 const build = (dir, cwd = REPO) => spawnSync(process.execPath, [SCRIPT, dir], { cwd, encoding: "utf8", env: ENV });
@@ -152,7 +158,7 @@ test("the build writes the Worker wrangler bundles and code.capnp beside it, whi
   assert.match(ran.stdout, /emit-workerd-code: wrote .*code\.capnp/);
 });
 
-test("the build names the wrangler it runs, which prints no banner and asks the npm registry nothing", { timeout: 180_000 }, () => {
+test("the build names the wrangler it runs, which prints no banner, asks the npm registry nothing, and sends no usage metrics", { timeout: 180_000 }, () => {
   const { ran } = builtCode();
   const { version } = createRequire(join(REPO, "package.json"))("wrangler/package.json");
   assert.ok(ran.stdout.includes(`emit-workerd-code: wrangler ${version} bundles src/index.ts\n`), ran.stdout);
@@ -160,6 +166,12 @@ test("the build names the wrangler it runs, which prints no banner and asks the 
   // The banner's update check keeps what the registry answered in the temp
   // directory, as update-check/wrangler-latest.json.
   assert.deepEqual(readdirSync(TEMP), [], "the build left something in its temp directory");
+  // wrangler records a device id in metrics.json, whether or not it sends
+  // metrics. When nothing has said whether it may, it records there that it
+  // may, and sends them. wrangler.toml says it may not (`send_metrics`).
+  const metrics = JSON.parse(readFileSync(join(WRANGLER_STATE, "metrics.json"), "utf8"));
+  assert.equal(typeof metrics.deviceId, "string", "wrangler kept no metrics state where the test reads it");
+  assert.equal("permission" in metrics, false, "wrangler recorded that it may send usage metrics");
 });
 
 test("the build refuses, before wrangler runs, a directory that holds files, a missing template, and one it cannot read", () => {
