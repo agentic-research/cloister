@@ -95,9 +95,11 @@ describe("tools/call dispatch bench (cloister-e4daae surface 1)", () => {
       makeStubBackend("mache_", macheNames),
     ]);
 
-    // Reusable env stub. `INTERLACE_ROOT_PUBKEY` UNSET → lease step is
-    // skipped (deployment-binding granularity, not per-request bypass).
-    const env = {} as Env;
+    // Reusable env stub, with the lease gate off: CLOISTER_MODE=dev and no
+    // authority is the one way it is off (ADR-0053), and the test suite's
+    // default (vitest.config.ts). An env with no authority and no dev mode
+    // enforces, and fails closed. The lease pipeline has its own bench.
+    const env = { CLOISTER_MODE: "dev" } as Env;
 
     const body = JSON.stringify({
       jsonrpc: "2.0",
@@ -194,8 +196,8 @@ describe("tools/call dispatch bench (cloister-e4daae surface 1)", () => {
     // ── Full-request bench (via SELF.fetch — includes worker HTTP) ──
     // Drives the same dispatcher but through the workerd HTTP stack +
     // manifest-instantiated routes. Difference vs direct gives an
-    // estimate of worker-routing overhead. (Note: this path includes
-    // the lease step's "binding-not-set" early return.)
+    // estimate of worker-routing overhead. (Note: this path resolves the
+    // lease gate, which the worker config turns off as above.)
     for (let i = 0; i < WARMUP; i++) {
       const res = await SELF.fetch("http://localhost/mcp", {
         method: "POST",
