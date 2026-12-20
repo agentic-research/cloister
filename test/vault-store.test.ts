@@ -120,6 +120,42 @@ describe("CredentialVault DO — wiring + smoke", () => {
     // Idempotent: second delete reports false.
     expect(await stub.deleteCredential(SUBJECT_FP_A, "test-api-3")).toBe(false);
   });
+
+  // What an upstream may be is one rule (`upstreamBaseRefusal`,
+  // vault/src/inject.ts), which the declaration's reader holds a declared
+  // base to as well. A credential is not stored for an upstream no
+  // declaration can name (ADR-0082, amended 2026-12-20).
+  //
+  // The call is made inside the Durable Object and its throw caught there:
+  // one that crosses the stub is counted as an error of the run even when
+  // the test expects it (the note on `assertSubjectFp` below).
+  it("putCredential refuses an upstream the rule does not admit, and stores nothing", async () => {
+    const stub = vaultStub();
+    type Putting = { putCredential: ReturnType<typeof vaultStub>["putCredential"] };
+    const refused: Array<[upstream: string, why: string]> = [
+      ["http://api.test.example", "vault: rejected credential — upstream must be an https:// URL, since a credential is sent to it"],
+      ["https://operator:sesame@api.test.example", "vault: rejected credential — upstream must not hold a username or a password"],
+      ["https://api.test.example?", "vault: rejected credential — upstream must not have a query string or fragment — they don't compose with the appended upstream path"],
+      ["https://API.test.example", 'vault: rejected credential — upstream is not written as a URL parser writes it: write "https://api.test.example"'],
+      ["", "vault: rejected credential — upstream must be a non-empty string"],
+    ];
+    for (const [upstream, why] of refused) {
+      const thrown = await runInDurableObject(stub, async (inst) => {
+        try {
+          await (inst as unknown as Putting).putCredential(SUBJECT_FP_A, "test-api-refused", {
+            upstream,
+            credential: "never-stored",
+            allowedSubs: ["*"],
+          });
+          return null;
+        } catch (e) {
+          return e instanceof Error ? e.message : String(e);
+        }
+      });
+      expect(thrown, upstream).toBe(why);
+      expect(await stub.getCredentialMetadata(SUBJECT_FP_A, "test-api-refused"), upstream).toBeNull();
+    }
+  });
 });
 
 describe("CredentialVault DO — proxyRequest identity gate", () => {
@@ -229,6 +265,38 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
     const h1 = [...r1.headers.entries()].sort();
     const h2 = [...r2.headers.entries()].sort();
     expect(h1).toEqual(h2);
+  });
+});
+
+describe("CredentialVault DO — a refused injection", () => {
+  // The injection refuses a request it will not make (`InjectionRefused`,
+  // vault/src/inject.ts), and the Durable Object answers that as a 400 that
+  // says why, before it requests anything. The case here is a path that
+  // climbs out of the base the credential was stored for (ADR-0082, amended
+  // 2026-12-20). No route can send one, since its parse of the request
+  // resolves a `..`, so the Durable Object is called as a route would call it.
+  it("answers 400 with the reason, and neither the credential nor a request to the upstream", async () => {
+    const stub = vaultStub();
+    await stub.putCredential(SUBJECT_FP_A, "based-svc", {
+      upstream:    "https://api.test.example/v1",
+      credential:  "BASED-SECRET-DO-NOT-LEAK",
+      allowedSubs: ["bundle:based:*"],
+    });
+    for (const upstreamPath of ["/../admin", "/%2e%2e/admin"]) {
+      const response = await stub.proxyRequest(
+        SUBJECT_FP_A,
+        "based-svc",
+        "bundle:based:caller",
+        new Request("https://anything.invalid/", { method: "GET" }),
+        { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath },
+      );
+      // A request made would not answer this: `api.test.example` resolves
+      // to nothing, and a failed request is not a 400 with this body.
+      expect(response.status, upstreamPath).toBe(400);
+      expect(await response.text(), upstreamPath).toBe(
+        JSON.stringify({ error: "bad_request", reason: "the upstream path leaves the declared base" }),
+      );
+    }
   });
 });
 

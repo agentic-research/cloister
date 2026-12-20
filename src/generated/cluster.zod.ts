@@ -798,6 +798,7 @@ export interface InterlacePolicy {
 export const VaultProxyServiceSchema: z.ZodType<VaultProxyService> = z.lazy(() =>
   z.object({
     name: z.string().default(""),
+    /** The upstream's base URL, to which the request's path is appended: an https:// URL with no username, password, query or fragment, in the form a URL parser writes it. */
     upstreamBaseUrl: z.string().default(""),
     defaultAllowedSubs: z.array(z.string()).readonly().default([]),
     rateLimitPerMinute: z.number().int().nonnegative().default(0),

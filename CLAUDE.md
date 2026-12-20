@@ -469,7 +469,13 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   injection vectors run through the Durable Object in
   `test/routes/credential-isolation-conformance.test.ts`. Don't add a second
   injection path; the egress boundary that will share this one is the north
-  star ADR-0082 names.
+  star ADR-0082 names. What an upstream base is, is one rule in that file
+  (`upstreamBaseRefusal`: https, no username or password, no query or
+  fragment, written as a URL parser writes it), held where a base is declared
+  and where a credential is stored, and one function there writes every URL a
+  request to an upstream is made with (`upstreamUrl`). Neither reads an
+  address: where a request may go is the gateway's way out, which Inv 22
+  holds and `lint/test/workerd-outbound-addresses.test.mjs` watches.
 - **A placement runs a bundle's image by digest, through one resolution in
   `cli/lib/oci-artifact.mjs`** (ADR-0083). `bundleImageSource` decides which
   image: the operator's, else a producer's, else the one its inputs name.

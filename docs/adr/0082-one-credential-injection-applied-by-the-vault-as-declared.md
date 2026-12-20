@@ -26,6 +26,159 @@ in exactly one place, and that is solved properly now, with an egress boundary
 (the north star, below) as where it goes next. The design in Decision is the
 implementer's.
 
+Amended 2026-12-20, below: what an upstream base is, and one function that
+writes an upstream's URL.
+
+## Amendment 2026-12-20 — what an upstream base is, is one rule, and one function writes an upstream's URL
+
+**A function said which upstreams a credential may be sent to, two test
+files ran it, and nothing called it.** §2 below holds a credential to the
+upstream it was stored for. It does not say what an upstream may be. Reading
+the code for that, once [ADR-0013](0013-slice-grant-enforcement.md)'s
+amendment of this date had given the gateway TLS under workerd, found three
+things:
+
+- **The check was dead.** `validateUpstreamUrl` (`vault/src/vault.ts`)
+  refused an upstream that was not `https://`, one that held a username or a
+  password, and one whose host was an address, `localhost`, a name ending
+  `.internal`, or a name with no dot. `vault-security.test.ts` and
+  `vault-adversarial.test.ts` ran it over lists of URLs. No code that
+  declares, stores or requests an upstream called it. It came with the vault
+  library (`vault/NOTICE`), and §4 below deleted the handler that came with
+  it.
+- **The declaration admitted `http://`.** The declaration's reader
+  (`src/manifest/vault-proxy-services.ts`) took `http:` or `https:`, with any
+  host, and a username and a password. Before ADR-0013's amendment the
+  gateway could ask for no `https://` URL under workerd, so `http://` was the
+  one scheme that worked there. Every declaration this repository ships
+  writes `https://`.
+- **A second function wrote an upstream's URL, and left the query out.** The
+  audit passthrough ([ADR-0040](0040-harness-in-cloister.md)) built its own
+  from the base and the path. A call for `/v1/messages?beta=true` reached the
+  upstream as `/v1/messages`. The same call with a vaulted key kept its query
+  (§1).
+
+### Decision
+
+**What an upstream base is, is one rule: `upstreamBaseRefusal`
+(`vault/src/inject.ts`).** An upstream base is an `https://` URL with no
+username or password, no query and no fragment, written as a URL parser
+writes it.
+
+- *`https://`.* A credential is sent there, so it goes over TLS or not at
+  all. Under workerd the server is then held to a certificate the place
+  trusts (ADR-0013, amended this date).
+- *No username or password.* That is a credential written where nothing
+  seals it, and a second way for one to reach an upstream beside the
+  injection.
+- *No query and no fragment.* The URL of a call is the base with the call's
+  path and query appended. After a `?` the path would be read as part of a
+  query, and after a `#` it would be dropped. The reader refused both
+  already, except a `?` or a `#` with nothing after it.
+- *As a parser writes it.* The URL is built from the base as written, and
+  two bases are compared as written (§2, `sameUpstream`). A base in another
+  spelling, such as a host in capitals, a default port or a `..` segment,
+  would be requested at one URL and compared as another. The refusal says
+  how to write it.
+
+**The rule is applied where a base is declared and where one is stored.**
+The declaration's reader holds `upstreamBaseUrl` to it, so `cloister cluster
+generate` refuses the declaration, and the gateway refuses to start on one
+written by hand. The vault holds the upstream a credential is stored for to
+it (`validateCredentialPayload`, which `putCredential` runs), so no
+credential is stored for an upstream no declaration can name. A refusal
+repeats nothing of a base until the base is known to be an `https://` URL
+with no username and no password: one written with a password, or with no
+scheme before one, would put it in a log. So a refusal names no scheme, and
+only the last part's says how to write the base.
+
+**The rule does not read which addresses a host names, and the function
+that read hosts is deleted.** What `validateUpstreamUrl` refused beyond the
+rule was hosts, by their spelling. A spelling does not say what a name
+resolves to, and the function's own comment left names to the platform:
+"DNS rebinding is mitigated by CF Workers' fetch() which blocks private IPs
+at the network level". Which addresses a request may reach is decided where
+the request is made, on the address it is made to, after any lookup:
+
+- *Under workerd*, what the gateway requests with no binding goes to
+  `internet`, which allows public addresses and no other, and Inv 22 holds
+  every rendered config to that (ADR-0013, amended this date).
+  `lint/test/workerd-outbound-addresses.test.mjs` asks the pinned workerd,
+  through that service as the config writes it, for each address the deleted
+  tests listed and for a name that resolves to a local one. Every way of
+  asking fails, and workerd dials nothing.
+- *On Cloudflare* the request is made on Cloudflare's network, by its rules.
+  Nothing in this repository runs there, and this ADR says nothing of it.
+
+So the rule admits an upstream at a private address, and under workerd no
+request reaches one.
+
+**One function writes an upstream's URL: `upstreamUrl`
+(`vault/src/inject.ts`).** It is §1's first bullet: the base with trailing
+slashes trimmed, the parsed path, and the caller's query byte for byte. The
+injection calls it and so does the audit passthrough, which now sends the
+query the caller sent. It refuses a path that is neither empty nor begins
+with `/`, a query that is neither empty nor begins with `?`, and a URL that
+is not at the base or beneath it. The last is asked of a URL parser, since a
+parser is what reads the URL when the request is made: it resolves a `..`
+segment however the segment is spelled (`%2e%2e`, a backslash before it, a
+tab inside it), so no spelling of one is listed. A caller therefore chooses
+the path and the query of a request, beneath the declared base, and never
+its host. Before, the host held by each caller's care, and the base's own
+path by the route's parse of the request, which resolves `..` before a path
+reaches either caller.
+
+### Each case the deleted tests listed
+
+| What `validateUpstreamUrl` refused | What holds it now |
+|---|---|
+| a scheme other than `https://` | the rule, where a base is declared and where one is stored |
+| a username or a password | the rule |
+| an address that is not public, however written: loopback and its shorthands, the private ranges, link-local (a cloud's metadata address), each as an IPv4 address written in IPv6 | workerd, at the dial (Inv 22, `lint/test/workerd-outbound-addresses.test.mjs`). A host written as a shorthand is refused by the rule too, which says how a parser writes it |
+| `localhost`, a name ending `.internal`, a name with no dot | workerd, on the addresses the name resolves to. The test asks for `localhost`, the one name every machine resolves to a local address |
+| a public address written as a literal | nothing: the rule admits it. The operator declares it, and TLS holds the server to a certificate for that address |
+
+### What holds it
+
+- `vault/src/__tests__/vault-security.test.ts` ("an upstream base") holds
+  each part of the rule, that a refusal repeats neither a username nor a
+  password, written with a scheme or without one, and that the rule says
+  nothing of addresses.
+- `test/manifest/vault-proxy-services.test.ts` holds the reader to the rule's
+  words, and `cli/test/cluster/emit-gateway.test.mjs` has `cloister cluster
+  generate` refuse a declaration for each part.
+- `test/vault-store.test.ts` has the vault's Durable Object refuse to store a
+  credential for an upstream the rule does not admit, and store nothing. It
+  also has it answer a path that climbs out of the base with a 400 that says
+  why.
+- `vault/src/__tests__/vault-adversarial.test.ts` runs hostile paths and
+  queries through `upstreamUrl` and through the injection: the request is
+  made at the base or beneath it, a path that climbs out of the base is
+  refused however its `..` is spelled, and a path or query without its first
+  character is refused.
+- `test/routes/vault-proxy-dev-mode.test.ts` holds the passthrough: the
+  upstream is sent the path and the query the caller sent, at the declared
+  origin whatever the path, and a path that climbs out of the base is
+  refused with nothing requested.
+- `lint/test/workerd-outbound-addresses.test.mjs` holds the addresses. Two of
+  its three tests watch workerd's system calls, which CI requires.
+
+### What is still open
+
+- **Cloudflare.** Which addresses a Worker's request may reach there is
+  Cloudflare's to say, and no test here asks it.
+- **An upstream of a deployment's own.** One at a private address has no
+  declared way to be reached under workerd, as one signed by a private
+  authority has none to be trusted (ADR-0013, "What is still open"). Inv 22
+  refuses a wider allow list. Either is a field of the declaration, and a
+  decision of its own.
+- **The rest of the vault library.** `vault/src/vault.ts` still exports
+  functions that only its own tests call (`storeCredential`,
+  `getCredential`, `deleteCredential`, `listServices`,
+  `validateServiceName`): the Durable Object and the route do each
+  themselves. Whether they stay is the divergence plan's
+  (`cloister-9ad9eb`).
+
 ## Context
 
 ADR-0024 makes cloister an implementation of `cloister/credential-isolation/v1`:

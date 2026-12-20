@@ -85,6 +85,11 @@ struct VaultProxyService {
   # Upstream base URL — credential is injected into requests against
   # this URL. The `<rest>` path segment from the inbound URL is
   # appended verbatim.
+  #
+  # The reader holds it to one rule (`upstreamBaseRefusal`,
+  # vault/src/inject.ts): https, no username or password, no query or
+  # fragment, written as a URL parser writes it (ADR-0082, amended
+  # 2026-12-20).
   upstreamBaseUrl @1 :Text;
 
   # Glob list of `peerFp` values authorized to use this service. Empty

@@ -218,6 +218,8 @@ export const GUARANTEES = Object.freeze([
         test("test/routes/credential-isolation-conformance.test.ts", "credential-isolation/v1 injection vectors, through the vault's Durable Object > covers every injection vector LLO publishes"),
         test("test/routes/vault-proxy-do-backed.test.ts", "VaultProxyRoute per-peer credential scoping (composite-PK seam) > the route hands the vault the service's declaration: its strategy and the parsed path reach the upstream"),
         test("test/routes/vault-proxy-do-backed.test.ts", "VaultProxyRoute per-peer credential scoping (composite-PK seam) > a credential is only sent to the upstream it was stored for"),
+        test("test/manifest/vault-proxy-services.test.ts", "buildServiceRegistry — pure-module conversion (cloister-8f57f0) > holds a declared base to what the vault says an upstream base is"),
+        test("test/vault-store.test.ts", "CredentialVault DO — wiring + smoke > putCredential refuses an upstream the rule does not admit, and stores nothing"),
         test("lint/test/bundle-isolation.test.mjs", "Inv 2 — non-vault bundle with VAULT_KEK_SOURCE is rejected"),
       ],
     },

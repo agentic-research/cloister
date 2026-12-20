@@ -138,111 +138,179 @@ describe("ATTACK: service name injection", () => {
 // ATTACK 4: SSRF via upstream URL manipulation
 // Attacker's goal: make the vault fetch from an internal service
 // (metadata endpoint, localhost, private network)
+//
+// This block used to test a check of how a URL's host is spelled
+// (`validateUpstreamUrl`), which nothing called. What holds the goal off is
+// three things, and none reads a host's spelling:
+//
+//   - the vault requests the declared base and no other: an upstream stored
+//     beside a credential is compared with it and never requested (ADR-0082
+//     §2; test/routes/vault-proxy-do-backed.test.ts, "a credential is only
+//     sent to the upstream it was stored for");
+//   - a caller chooses the path and the query of a request, never its host
+//     (the tests here);
+//   - which addresses a host may name is held where the request is made, on
+//     what the name resolves to. Under workerd the service the gateway's
+//     requests go to allows public addresses only (lint:bundle-isolation
+//     Inv 22), and lint/test/workerd-outbound-addresses.test.mjs watches
+//     workerd dial none of the addresses this block listed: loopback and
+//     its shorthands, the private ranges, the metadata address, each as an
+//     IPv4 address written in IPv6, and a name that resolves to one.
 // ═══════════════════════════════════════════════════════════════════════════
 
 describe("ATTACK: SSRF via upstream URL", () => {
-  it("blocks cloud metadata endpoints", async () => {
-    const { validateUpstreamUrl } = await getVault();
+  const BASES = [
+    "https://api.example.com",
+    "https://api.example.com/",
+    "https://api.example.com/v1",
+    "https://api.example.com:8443/v1/",
+  ];
+  // What `parseVaultProxyPath` can hand on: nothing, or a path from its first
+  // slash. Each of these would name another host if it could reach one.
+  const PATHS = [
+    "",
+    "/",
+    "//evil.example/x",
+    "/@evil.example",
+    "/x@evil.example:443/",
+    "/\\evil.example",
+    "/.evil.example",
+    "/%2f%2fevil.example",
+    "/..//evil.example",
+    "/https://evil.example/",
+  ];
+  // What `new URL(request.url).search` can be: nothing, or a query from its `?`.
+  const SEARCHES = ["", "?", "?@evil.example", "?x=//evil.example", "?x=https://evil.example/"];
 
-    const metadataUrls = [
-      "https://169.254.169.254/latest/meta-data/",
-      "https://169.254.169.254/latest/api/token",
-      "https://metadata.google.internal/computeMetadata/v1/",
-      "https://169.254.169.254/metadata/instance",
-    ];
+  // The base's own path, as a parser writes it, without its trailing slashes.
+  const basePath = (base: string) => new URL(base).pathname.replace(/\/+$/, "");
+  // Whether a request to `url` is made at `base` or beneath it: the same
+  // origin, and the base's path or a path under it.
+  const beneath = (url: string, base: string) => {
+    const made = new URL(url);
+    const under = basePath(base);
+    return made.origin === new URL(base).origin && (made.pathname === under || made.pathname.startsWith(`${under}/`));
+  };
+  // The one path above with a `..` segment. It climbs out of a base that has
+  // a path of its own, and a base with none has nothing above it.
+  const CLIMBS = "/..//evil.example";
+  const leaves = (base: string, path: string) => path === CLIMBS && basePath(base) !== "";
 
-    for (const url of metadataUrls) {
-      expect(validateUpstreamUrl(url)).toBe(false);
+  it("a caller's path and query never change the host a request goes to, nor take it out of the declared base", async () => {
+    const { upstreamBaseRefusal, upstreamUrl, InjectionRefused } = await import("../inject");
+    for (const base of BASES) {
+      expect(upstreamBaseRefusal(base), base).toBeNull();
+      for (const path of PATHS) {
+        for (const search of SEARCHES) {
+          if (leaves(base, path)) {
+            expect(() => upstreamUrl(base, path, search), `${base} ${path}`).toThrow(InjectionRefused);
+            continue;
+          }
+          const url = upstreamUrl(base, path, search);
+          expect(beneath(url, base), url).toBe(true);
+        }
+      }
     }
   });
 
-  it("blocks localhost with various representations", async () => {
-    const { validateUpstreamUrl } = await getVault();
-
-    const localhostVariants = [
-      "https://localhost/steal",
-      "https://127.0.0.1/steal",
-      "https://[::1]/steal",
-      "https://0.0.0.0/steal",
-      "https://127.1/steal",          // shorthand
-      "https://127.0.0.255/steal",    // still loopback
-    ];
-
-    for (const url of localhostVariants) {
-      expect(validateUpstreamUrl(url)).toBe(false);
+  it("nor does a credential injected into the query", async () => {
+    const { injectCredential, InjectionRefused } = await import("../inject");
+    for (const base of BASES) {
+      for (const path of PATHS) {
+        for (const search of SEARCHES) {
+          const inject = () => injectCredential({
+            injection: { kind: "queryParam", name: "@evil.example/?key" },
+            credential: "@evil.example/#",
+            username: "svc",
+            upstreamBase: base,
+            request: { method: "GET", upstreamPath: path, search, headers: [] },
+          });
+          if (leaves(base, path)) {
+            expect(inject, `${base} ${path}`).toThrow(InjectionRefused);
+            continue;
+          }
+          const out = inject();
+          expect(beneath(out.url, base), out.url).toBe(true);
+        }
+      }
     }
   });
 
-  it("blocks private RFC1918 ranges", async () => {
-    const { validateUpstreamUrl } = await getVault();
+  it("a path that climbs out of the declared base is refused, however its `..` is spelled", async () => {
+    const { upstreamUrl, InjectionRefused } = await import("../inject");
+    const base = "https://api.example.com/v1";
+    // A URL parser reads each of these as a `..` segment, or as two.
+    for (const path of [
+      "/..",
+      "/../admin",
+      "/x/../../admin",
+      "/%2e%2e/admin",
+      "/.%2E/admin",
+      "/%2E./admin",
+      // It reads a backslash as a slash in an https:// URL,
+      "/..\\admin",
+      // and drops a tab or a line break wherever one is.
+      "/.\t./admin",
+      "/.\n./admin",
+    ]) {
+      expect(() => upstreamUrl(base, path, ""), JSON.stringify(path)).toThrow(new InjectionRefused("the upstream path leaves the declared base"));
+    }
+    // What stays beneath the base is requested as the caller sent it.
+    for (const path of [
+      "/x/../y",
+      "/./x",
+      // Not a `..` segment: the parser does not decode a slash.
+      "/..%2fadmin",
+      "/...",
+      "/..x",
+    ]) {
+      expect(upstreamUrl(base, path, "?a=1"), JSON.stringify(path)).toBe(`${base}${path}?a=1`);
+      expect(beneath(`${base}${path}`, base), JSON.stringify(path)).toBe(true);
+    }
+    // A base with no path has nothing above it.
+    expect(upstreamUrl("https://api.example.com", "/../admin", "")).toBe("https://api.example.com/../admin");
+    expect(new URL("https://api.example.com/../admin").href).toBe("https://api.example.com/admin");
+  });
 
-    const privateIps = [
-      "https://10.0.0.1/api",
-      "https://10.255.255.255/api",
-      "https://172.16.0.1/api",
-      "https://172.31.255.255/api",
-      "https://192.168.0.1/api",
-      "https://192.168.255.255/api",
-    ];
-
-    for (const url of privateIps) {
-      expect(validateUpstreamUrl(url)).toBe(false);
+  it("a path or a query that could is refused before a URL is built from it", async () => {
+    const { upstreamUrl, injectCredential, InjectionRefused } = await import("../inject");
+    // With no slash before it, each of these would be read as part of the host.
+    for (const path of ["@evil.example/", ".evil.example/", ":8443/", "evil.example"]) {
+      expect(() => upstreamUrl("https://api.example.com", path, ""), path).toThrow(InjectionRefused);
+      expect(() => injectCredential({
+        injection: { kind: "authorizationBearer" },
+        credential: "secret",
+        username: "svc",
+        upstreamBase: "https://api.example.com",
+        request: { method: "GET", upstreamPath: path, search: "", headers: [] },
+      }), path).toThrow(InjectionRefused);
+    }
+    for (const search of ["@evil.example/", "x=1", "#"]) {
+      expect(() => upstreamUrl("https://api.example.com", "", search), search).toThrow(InjectionRefused);
     }
   });
 
   it("blocks non-HTTPS (downgrade attack)", async () => {
-    const { validateUpstreamUrl } = await getVault();
-
-    expect(validateUpstreamUrl("http://api.example.com/data")).toBe(false);
-    expect(validateUpstreamUrl("ftp://api.example.com/data")).toBe(false);
-    expect(validateUpstreamUrl("javascript:alert(1)")).toBe(false);
-    expect(validateUpstreamUrl("data:text/html,<script>")).toBe(false);
-  });
-
-  it("blocks URLs with credentials in userinfo", async () => {
-    const { validateUpstreamUrl } = await getVault();
-
-    expect(validateUpstreamUrl("https://admin:password@api.example.com/")).toBe(false);
-    expect(validateUpstreamUrl("https://user@api.example.com/")).toBe(false);
-  });
-
-  it("blocks IPv4-mapped IPv6 addresses (SSRF bypass)", async () => {
-    const { validateUpstreamUrl } = await getVault();
-
-    // These resolve to internal IPs at the network level but bypass string regex
-    const ipv6Bypasses = [
-      "https://[::ffff:169.254.169.254]/latest/meta-data",  // metadata via IPv4-mapped IPv6
-      "https://[::ffff:127.0.0.1]/steal",                    // localhost via IPv4-mapped
-      "https://[::ffff:10.0.0.1]/internal",                  // RFC1918 via IPv4-mapped
-      "https://[::ffff:192.168.1.1]/internal",               // RFC1918 via IPv4-mapped
-      "https://[::ffff:172.16.0.1]/internal",                // RFC1918 via IPv4-mapped
-      "https://[0:0:0:0:0:ffff:127.0.0.1]/steal",           // expanded form
-      "https://[::ffff:a9fe:a9fe]/metadata",                 // hex form of 169.254.169.254
-      "https://[::ffff:7f00:1]/steal",                       // hex form of 127.0.0.1
-    ];
-
-    for (const url of ipv6Bypasses) {
-      expect(validateUpstreamUrl(url)).toBe(false);
+    const { upstreamBaseRefusal } = await import("../inject");
+    for (const base of ["http://api.example.com/data", "ftp://api.example.com/data", "javascript:alert(1)", "data:text/html,<script>"]) {
+      expect(upstreamBaseRefusal(base), base).toBe("must be an https:// URL, since a credential is sent to it");
     }
   });
 
-  it("blocks all IPv6 addresses (allowlist approach)", async () => {
-    const { validateUpstreamUrl } = await getVault();
-
-    // Any bracketed IPv6 should be rejected — we only allow domain names
-    expect(validateUpstreamUrl("https://[::1]/api")).toBe(false);
-    expect(validateUpstreamUrl("https://[fe80::1]/api")).toBe(false);
-    expect(validateUpstreamUrl("https://[2001:db8::1]/api")).toBe(false);
-    expect(validateUpstreamUrl("https://[::ffff:8.8.8.8]/api")).toBe(false);  // even public IPs in IPv6 form
+  it("blocks URLs with credentials in userinfo", async () => {
+    const { upstreamBaseRefusal } = await import("../inject");
+    expect(upstreamBaseRefusal("https://admin:password@api.example.com/")).toBe("must not hold a username or a password");
+    expect(upstreamBaseRefusal("https://user@api.example.com/")).toBe("must not hold a username or a password");
   });
 
-  it("blocks raw IP addresses (only domain names allowed)", async () => {
-    const { validateUpstreamUrl } = await getVault();
-
-    // Even public IPs should be rejected — domains only
-    expect(validateUpstreamUrl("https://8.8.8.8/api")).toBe(false);
-    expect(validateUpstreamUrl("https://1.1.1.1/api")).toBe(false);
-    expect(validateUpstreamUrl("https://203.0.113.1/api")).toBe(false);
+  it("a credential is not stored for an upstream no declaration can name", async () => {
+    const { validateCredentialPayload } = await getVault();
+    for (const upstream of ["http://api.example.com", "https://admin:password@api.example.com/", "https://api.example.com/v1?key=x", "https://API.example.com", ""]) {
+      const v = validateCredentialPayload({ upstream, credential: "k", allowedSubs: ["*"] });
+      expect(v.ok, upstream).toBe(false);
+      if (!v.ok) expect(v.reason, upstream).toMatch(/^upstream /);
+    }
+    expect(validateCredentialPayload({ upstream: "https://api.example.com/v1", credential: "k", allowedSubs: ["*"] })).toEqual({ ok: true });
   });
 });
 
@@ -258,7 +326,7 @@ describe("ATTACK: header injection via stored credential", () => {
   it("a credential holding CR or LF is refused when stored", async () => {
     const { validateCredentialPayload } = await getVault();
     for (const credential of ["legit-key\r\nX-Injected: evil-value", "a\nb", "a\rb", "a\u0000b"]) {
-      const v = validateCredentialPayload({ credential, allowedSubs: ["*"] });
+      const v = validateCredentialPayload({ upstream: "https://api.example.com", credential, allowedSubs: ["*"] });
       expect(v.ok).toBe(false);
       if (!v.ok) expect(v.reason).toMatch(/CR, LF or NUL/);
     }
@@ -350,7 +418,7 @@ describe("ATTACK: credential-payload DoS", () => {
   it("rejects an oversized secret", async () => {
     const { validateCredentialPayload, CREDENTIAL_LIMITS } = await getVault();
     const oversized = "x".repeat(CREDENTIAL_LIMITS.MAX_CREDENTIAL_BYTES + 1);
-    const v = validateCredentialPayload({ credential: oversized, allowedSubs: [] });
+    const v = validateCredentialPayload({ upstream: "https://api.example.com", credential: oversized, allowedSubs: [] });
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.reason).toMatch(/credential too long/);
   });
@@ -358,6 +426,7 @@ describe("ATTACK: credential-payload DoS", () => {
   it("rejects an oversized username", async () => {
     const { validateCredentialPayload, CREDENTIAL_LIMITS } = await getVault();
     const v = validateCredentialPayload({
+      upstream: "https://api.example.com",
       credential: "k",
       username: "u".repeat(CREDENTIAL_LIMITS.MAX_USERNAME_BYTES + 1),
       allowedSubs: [],
@@ -368,7 +437,7 @@ describe("ATTACK: credential-payload DoS", () => {
 
   it("rejects an empty secret", async () => {
     const { validateCredentialPayload } = await getVault();
-    const v = validateCredentialPayload({ credential: "", allowedSubs: [] });
+    const v = validateCredentialPayload({ upstream: "https://api.example.com", credential: "", allowedSubs: [] });
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.reason).toMatch(/non-empty/);
   });
@@ -379,7 +448,7 @@ describe("ATTACK: credential-payload DoS", () => {
       { length: CREDENTIAL_LIMITS.MAX_ALLOWED_SUBS_COUNT + 1 },
       (_, i) => `repo:x/y${i}:*`,
     );
-    const v = validateCredentialPayload({ credential: "k", allowedSubs: subs });
+    const v = validateCredentialPayload({ upstream: "https://api.example.com", credential: "k", allowedSubs: subs });
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.reason).toMatch(/too many allowedSubs/);
   });
@@ -394,7 +463,7 @@ describe("ATTACK: credential-payload DoS", () => {
     const { validateCredentialPayload, CREDENTIAL_LIMITS } = await getVault();
     // 💀 is 4 bytes in UTF-8. ceil(MAX/4)+1 chars exceeds the cap.
     const chars = Math.ceil(CREDENTIAL_LIMITS.MAX_CREDENTIAL_BYTES / 4) + 1;
-    const v = validateCredentialPayload({ credential: "💀".repeat(chars), allowedSubs: [] });
+    const v = validateCredentialPayload({ upstream: "https://api.example.com", credential: "💀".repeat(chars), allowedSubs: [] });
     expect(v.ok).toBe(false);
     if (!v.ok) expect(v.reason).toMatch(/credential too long/);
   });
