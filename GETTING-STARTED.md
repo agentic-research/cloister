@@ -46,7 +46,7 @@ fallback in committed config). The file stays out of git.
 Run the test suite to confirm everything compiles:
 
 ```sh
-task lint            # tsc + worker tests + plugin tests (fast — ≤2s)
+task lint            # the gate: tsc, the worker tests, every rail and their tests (minutes)
 task verify          # lint + the stub-companion smoke + the Rust audit (slower, CI gate)
 ```
 
@@ -58,12 +58,13 @@ Tests don't read `.env.local` — `vitest.config.ts` wires its own
 held to the capnp CLI there, in both directions. `verify` adds:
 - `smoke:leyline-stub` — production codec ↔ real HTTP socket ↔ stub-companion (spawns Node)
 
-If you don't have `task`:
+Without `task` you can run three parts of the gate, and not the rails,
+which Task runs:
 
 ```sh
 pnpm exec tsc --noEmit
-pnpm exec vitest run                    # workerd integration tests
-node --test hooks/test/*.test.mjs       # CC plugin tests
+pnpm exec vitest run                    # the worker tests, in workerd
+node bin/cloister.mjs dev test --dir .  # every Node test: the CLI, the rails' own, the generators'
 ```
 
 ## 3. Run a coding tool inside cloister

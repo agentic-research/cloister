@@ -173,7 +173,7 @@ tasks:
         echo "OK — cloister.zod.ts matches the schema-bridge codegen output"
 
   cluster:go:
-    desc: "Regenerate pkg/cluster/cluster.go via schema-bridge (Go emitter). Run after cluster.capnp schema edits; `cluster:go:check-drift` (in the cloister-schema-go workflow) fails if you forget. Requires `capnp` CLI + `gofmt`."
+    desc: "Regenerate pkg/cluster/cluster.go via schema-bridge (Go emitter). Run after cluster.capnp schema edits; `cluster:go:check-drift` (in the generated-drift workflow) fails if you forget. Requires `capnp` CLI + `gofmt`."
     deps: [schema-bridge:build]
     cmds:
       - |
@@ -194,7 +194,7 @@ tasks:
         gofmt -s "$TMPDIR/cluster.go" > pkg/cluster/cluster.go
 
   cluster:go:check-drift:
-    desc: "Drift check — regenerate pkg/cluster/cluster.go into a temp file (gofmt'd) and diff against the committed copy. Fails if schema-bridge's Go output diverges from what's checked in. Runs in the cloister-schema-go workflow, which is where the Go toolchain lives — NOT in `task lint`/`verify`, whose CI jobs have no Go. Requires `capnp` + `gofmt`."
+    desc: "Drift check — regenerate pkg/cluster/cluster.go into a temp file (gofmt'd) and diff against the committed copy. Fails if schema-bridge's Go output diverges from what's checked in. Runs in the generated-drift workflow, which installs Go — NOT in `task lint`/`verify`, which run without one. Requires `capnp` + `gofmt`."
     deps: [schema-bridge:build]
     cmds:
       - |
@@ -228,7 +228,7 @@ tasks:
   # vendored go.capnp to capnp's import path (identity.capnp imports
   # it for $Go.* annotations).
   identity:zod:
-    desc: "Regenerate src/generated/identity.zod.ts via schema-bridge. NOT a verify gate yet; run manually after manifest/identity.capnp updates."
+    desc: "Regenerate src/generated/identity.zod.ts via schema-bridge. Run after manifest/identity.capnp edits; `identity:zod:check-drift` (in `task lint`) fails if you forget."
     deps: [schema-bridge:build]
     cmds:
       - |
@@ -265,7 +265,7 @@ tasks:
         echo "OK — identity.zod.ts matches the schema-bridge codegen output"
 
   identity:go:
-    desc: "Regenerate pkg/identity/identity.go via schema-bridge (Go emitter). NOT a verify gate yet."
+    desc: "Regenerate pkg/identity/identity.go via schema-bridge (Go emitter). Run after manifest/identity.capnp edits; `identity:go:check-drift` (in the generated-drift workflow) fails if you forget."
     deps: [schema-bridge:build]
     cmds:
       - |

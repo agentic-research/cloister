@@ -33,7 +33,8 @@
  * directory runs from, and gen/cluster-ts.mjs writes this repository's
  * src/generated/cluster.ts with `renderClusterTs`.
  *
- * Per docs/plans/bidi-toml-pipeline.md Phase 3.
+ * Phase 3 of ADR-0025's plan, which is archived as shipped:
+ * docs/plans/archive/2026-05-17-bidi-toml-pipeline-shipped.md.
  */
 
 import { parse as parseToml } from "smol-toml";

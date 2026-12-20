@@ -147,12 +147,12 @@ jobs:
         run: |
           if ! task cluster:go:check-drift; then
             echo "::error::pkg/cluster/cluster.go has drift; regenerate locally + commit:" >&2
-            echo "::error::  task cluster:go --force && git add pkg/ && git commit" >&2
+            echo "::error::  task cluster:go && git add pkg/ && git commit" >&2
             exit 1
           fi
           if ! task identity:go:check-drift; then
             echo "::error::pkg/identity/identity.go has drift; regenerate locally + commit:" >&2
-            echo "::error::  task identity:go --force && git add pkg/ && git commit" >&2
+            echo "::error::  task identity:go && git add pkg/ && git commit" >&2
             exit 1
           fi
 

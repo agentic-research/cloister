@@ -24,7 +24,8 @@
  * a `cluster.ts`. That file is generated from cluster.toml and held to it
  * (ADR-0087), so there is none to export from (ADR-0025, amended 2026-12-19).
  *
- * Per docs/plans/bidi-toml-pipeline.md Phase 4.
+ * Phase 4 of ADR-0025's plan, which is archived as shipped:
+ * docs/plans/archive/2026-05-17-bidi-toml-pipeline-shipped.md.
  */
 
 import { stringify as stringifyToml } from "smol-toml";
