@@ -26,25 +26,32 @@ import collisions from "../fixtures/llo-credential-isolation-v1/test-vectors/inj
 import { parseVaultProxyPath } from "../../src/routes/vault-proxy";
 import type { DeclaredService, Injection } from "../../vault/src/inject";
 
+/**
+ * One vector, as TypeScript reads the vendored file: a key that one vector of
+ * a file states and another does not (a strategy's parameter, a header) is
+ * optional in both, so each map's values may be undefined to the checker.
+ * None is at run time, and the helpers below refuse one that is.
+ */
 interface InjectionVector {
   name: string;
   strategy: string;
   inputs: {
     credential: string;
     upstream_base: string;
-    strategy_params: Record<string, string>;
+    /** Each strategy's own parameters; a vector states only its strategy's. */
+    strategy_params: Record<string, string | undefined>;
     skill_request: {
       method?: string;
       upstream_path: string;
       query: string;
-      headers: Record<string, string>;
+      headers: Record<string, string | undefined>;
       body: string;
     };
   };
   expected_upstream_request: {
     method: string;
     url: string;
-    headers: Record<string, string>;
+    headers: Record<string, string | undefined>;
     body: string;
   };
 }
@@ -82,15 +89,21 @@ const CALLER = "conformance:caller";
  */
 const TRANSPORT_HEADERS = new Set(["host", "content-length", "cf-worker"]);
 
+/** A parameter the vector's strategy needs, refused by name when the vector states none. */
+function strategyParam(v: InjectionVector, name: string): string {
+  const value = v.inputs.strategy_params[name];
+  if (value === undefined) throw new Error(`vector ${v.name}: strategy ${v.strategy} needs ${name}, and the vector states none`);
+  return value;
+}
+
 /** The service's declared injection, from a vector's strategy and parameters. */
 function declaredInjection(v: InjectionVector): Injection {
-  const params = v.inputs.strategy_params;
   switch (v.strategy) {
     case "authorizationBearer": return { kind: "authorizationBearer" };
     case "authorizationBasic": return { kind: "authorizationBasic" };
-    case "headerNamed": return { kind: "headerNamed", name: params.header_name };
-    case "queryParam": return { kind: "queryParam", name: params.param_name };
-    case "bodyField": return { kind: "bodyField", path: params.json_path };
+    case "headerNamed": return { kind: "headerNamed", name: strategyParam(v, "header_name") };
+    case "queryParam": return { kind: "queryParam", name: strategyParam(v, "param_name") };
+    case "bodyField": return { kind: "bodyField", path: strategyParam(v, "json_path") };
     default: throw new Error(`vector ${v.name}: unknown strategy ${v.strategy}`);
   }
 }
@@ -98,6 +111,14 @@ function declaredInjection(v: InjectionVector): Injection {
 /** The method a vector's caller uses: stated, or GET when it sends no body. */
 function callerMethod(v: InjectionVector): string {
   return v.inputs.skill_request.method ?? (v.inputs.skill_request.body === "" ? "GET" : "POST");
+}
+
+/** A vector's header map as entries, refused by name where a header has no value. */
+function headerEntries(v: InjectionVector, headers: Record<string, string | undefined>): Array<[string, string]> {
+  return Object.entries(headers).map(([name, value]): [string, string] => {
+    if (value === undefined) throw new Error(`vector ${v.name}: header ${name} has no value`);
+    return [name, value];
+  });
 }
 
 /** A vector's headers as the upstream sees them: lowercase names, sorted. */
@@ -125,7 +146,7 @@ async function runThroughVault(v: InjectionVector, index: number): Promise<Echoe
   const method = callerMethod(v);
   const request = new Request(url, {
     method,
-    headers: skill.headers,
+    headers: headerEntries(v, skill.headers),
     ...(method !== "GET" && method !== "HEAD" ? { body: skill.body } : {}),
   });
   const parsed = parseVaultProxyPath(new URL(url).pathname);
@@ -157,7 +178,7 @@ describe("credential-isolation/v1 injection vectors, through the vault's Durable
       const expected = v.expected_upstream_request;
       expect(sent.method).toBe(expected.method);
       expect(sent.url).toBe(expected.url);
-      expect(headerSet(sent.headers)).toEqual(headerSet(Object.entries(expected.headers)));
+      expect(headerSet(sent.headers)).toEqual(headerSet(headerEntries(v, expected.headers)));
       expect(sent.body).toBe(expected.body);
     });
   });

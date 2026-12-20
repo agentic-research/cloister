@@ -244,7 +244,8 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
   });
 
   it("a very long upstream error is cut, not passed on whole", async () => {
-    const error = await failingWith([{ type: "text", text: "x".repeat(5000) }], { isError: true }).catch((e) => e);
+    const error = await failingWith([{ type: "text", text: "x".repeat(5000) }], { isError: true })
+      .then(() => { throw new Error("the tool call succeeded"); }, (e: { code: number; message: string }) => e);
     expect(error.code).toBe(-32000);
     expect(error.message.length).toBeLessThan(2100);
     expect(error.message.endsWith("(truncated)")).toBe(true);

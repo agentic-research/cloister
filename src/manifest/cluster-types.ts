@@ -549,8 +549,8 @@ export interface PlacementPort {
 
 /** cloister/confinement/v1 §1 ConfinementManifest — see manifest/cluster.capnp. */
 export interface Confinement {
-  fs: { allow: Array<{ path: string; mode: string }> };
-  network: { allowHosts: string[] };
+  fs: { allow: ReadonlyArray<{ path: string; mode: string }> };
+  network: { allowHosts: readonly string[] };
   port: { bind: number; address: string };
   credentialSource: string;
 }
@@ -800,12 +800,31 @@ export type RouteKind =
   | { ociRegistry:             null }
   | { wellKnownMcpRegistry:    null }
   | { caBundle:                null }
-  | { vaultProxy:              VaultProxySpec };
+  | { vaultProxy:              VaultProxySpec }
+  | { tenantDispatch:          TenantDispatchSpec };
 
 /** Per-route config for the `vaultProxy` Route.kind. */
 export interface VaultProxySpec {
   /** Logical bundle name passed to `env.VAULT_STORE.idFromName(...)`. */
   bundleIdName: string;
+}
+
+/**
+ * Per-route config for the `tenantDispatch` Route.kind (ADR-0030 §A2). The
+ * same routing table as `TenantDispatchSpec` in src/manifest/types.ts, the
+ * gateway's mirror, where each row's fields are described: `cloister cluster
+ * generate` writes it into gateway/gateway.json unchanged.
+ */
+export interface TenantDispatchSpec {
+  tenants: readonly TenantDispatchRow[];
+}
+
+/** One tenant's row: its name, how a request is matched to it, and the binding it is sent to. */
+export interface TenantDispatchRow {
+  name:       string;
+  mode:       string;
+  matchValue: string;
+  binding:    string;
 }
 
 /** Per-route config for the `mcp` Route.kind. */

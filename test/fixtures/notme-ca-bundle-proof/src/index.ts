@@ -12,7 +12,7 @@ import { bundleCanonical } from "../../../../src/storage/bundle-canonical.js";
 import {
   MASTER_PUBKEY_B64_STD,
   MASTER_PUBKEY_B64 as MASTER_PUBKEY_B64_URL,
-} from "../../wire/fixtures/cert-chain.js";
+} from "../../../wire/fixtures/cert-chain.js";
 
 // Well-known test seed = raw bytes 0x01..0x20, the private half of the master
 // keypair whose public half is imported above. NOT a real secret; paired with

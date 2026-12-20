@@ -579,8 +579,8 @@ describe("2026-07-28 result shape and removed methods", () => {
     const res = await post(rpc("nonexistent/method"), true);
     const body = (await res.json()) as JsonRpcResponse;
     expect(body.error).toBeDefined();
-    expect((body as Record<string, unknown>).resultType).toBeUndefined();
-    expect((body.error as Record<string, unknown>).resultType).toBeUndefined();
+    expect(body).not.toHaveProperty("resultType");
+    expect(body.error).not.toHaveProperty("resultType");
   });
 });
 

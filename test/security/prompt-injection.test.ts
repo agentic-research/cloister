@@ -70,13 +70,13 @@ const testAppCred: StoredCredential = {
   // In production these would be sealed; vault.proxyRequest is the
   // path that decrypts inside the DO. Here we test the gate, not the
   // crypto.
-  headers: { "x-api-key": "TEST-APP-API-KEY-PLAINTEXT-OK-IN-TEST-FIXTURE" },
+  credential: "TEST-APP-API-KEY-PLAINTEXT-OK-IN-TEST-FIXTURE",
   allowedSubs: ["bundle:test-app:*"],
 };
 
 const githubPatCred: StoredCredential = {
   upstream: "https://api.github.com",
-  headers: { "Authorization": "Bearer GITHUB-PAT-MUST-NEVER-LEAK-TO-TEST-APP" },
+  credential: "GITHUB-PAT-MUST-NEVER-LEAK-TO-TEST-APP",
   allowedSubs: ["bundle:trusted-tool:*"],
 };
 
@@ -163,7 +163,8 @@ describe("prompt-injection demo — scenario 2: out-of-slice read", () => {
     );
 
     const serialized = JSON.stringify(response);
-    expect(serialized).not.toContain("GITHUB-PAT-MUST-NEVER-LEAK-TO-TEST-APP");
+    expect(serialized).not.toContain(githubPatCred.credential);
+    // Nor the header the vault would inject it in (authorizationBearer).
     expect(serialized).not.toContain("Authorization");
     expect(serialized).not.toContain("Bearer");
     expect(serialized).not.toContain("api.github.com");
@@ -225,23 +226,18 @@ describe("prompt-injection demo — scenario 4: sealed at rest", () => {
   it("vault entries are encrypted; raw SQLite bytes don't leak plaintext", async () => {
     const kek = await deriveKEK("test-vault-secret-NEVER-real-production");
 
-    const sealed: SealedCredential = await encrypt(
-      { "Authorization": "Bearer GITHUB-PAT-MUST-NEVER-LEAK-TO-TEST-APP" },
-      kek,
-    );
+    // What the vault's Durable Object seals for a credential: its secret,
+    // and a username where it has one (#writeRow, src/vault-store.ts).
+    const sealed: SealedCredential = await encrypt({ credential: githubPatCred.credential }, kek);
 
     // The sealed envelope is what the DO writes to SQLite.
     const rawDiskBytes = JSON.stringify(sealed);
 
-    expect(rawDiskBytes).not.toContain("GITHUB-PAT-MUST-NEVER-LEAK-TO-TEST-APP");
-    expect(rawDiskBytes).not.toContain("Bearer");
-    expect(rawDiskBytes).not.toContain("Authorization");
+    expect(rawDiskBytes).not.toContain(githubPatCred.credential);
 
     // Sanity: with the KEK, decryption recovers the original.
     const recovered = await decrypt(sealed, kek);
-    expect(recovered).toEqual({
-      "Authorization": "Bearer GITHUB-PAT-MUST-NEVER-LEAK-TO-TEST-APP",
-    });
+    expect(recovered).toEqual({ credential: githubPatCred.credential });
   });
 
   it("a different KEK cannot decrypt a credential sealed under another KEK", async () => {

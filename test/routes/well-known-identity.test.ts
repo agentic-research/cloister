@@ -206,11 +206,11 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
     // base64-standard (the binding format), serve via the route's JWKS,
     // then verify a known signature using Web Crypto + the published JWK.
     const kp = await crypto.subtle.generateKey(
-      { name: "Ed25519" } as unknown as AlgorithmIdentifier,
+      { name: "Ed25519" },
       true,
       ["sign", "verify"],
     ) as CryptoKeyPair;
-    const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+    const rawPub = new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer);
     const pubB64Std = b64Encode(rawPub);
 
     const route = new WellKnownIdentityBridgeRoute(makeManifest());
@@ -226,7 +226,7 @@ describe("WellKnownIdentityBridgeRoute — JWKS", () => {
     const verifier = await crypto.subtle.importKey(
       "jwk",
       jwk as unknown as JsonWebKey,
-      { name: "Ed25519" } as unknown as AlgorithmIdentifier,
+      { name: "Ed25519" },
       false,
       ["verify"],
     );
@@ -394,11 +394,11 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     // with that private key — mimicking notme's /internal/sign-jwt
     // contract end-to-end without needing the real notme worker.
     const kp = await crypto.subtle.generateKey(
-      { name: "Ed25519" } as unknown as AlgorithmIdentifier,
+      { name: "Ed25519" },
       true,
       ["sign", "verify"],
     ) as CryptoKeyPair;
-    const rawPub = new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+    const rawPub = new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer);
     const pubB64Std = b64Encode(rawPub);
 
     // Contract: the NOTME_JWT RPC entrypoint (notme ADR-015 / PR #62), NOT
@@ -464,7 +464,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     const verifier = await crypto.subtle.importKey(
       "jwk",
       keys[0]!,
-      { name: "Ed25519" } as unknown as AlgorithmIdentifier,
+      { name: "Ed25519" },
       false,
       ["verify"],
     );

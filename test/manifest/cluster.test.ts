@@ -1,43 +1,52 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import { validateCluster, type Bundle, type Cluster } from "../../src/manifest/cluster-types.js";
+import { BundleSchema, ClusterSchema, ConnectionTargetSchema } from "../../src/generated/cluster.zod.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
+//
+// Each fixture states what its test is about and takes every other field's
+// default from the schema (cluster.capnp, projected to src/generated/
+// cluster.zod.ts), where a default is declared once. The projection gives a
+// field that holds a struct no default, so a fixture names each such struct,
+// empty, and the parse fills in its fields: the empty confinement of a bundle
+// that declares none, as toml-to-cluster writes it, is one.
 
 function bundle(name: string, over: Partial<Bundle> = {}): Bundle {
   const tier = over.tier ?? "cluster";
   return {
-    name,
-    description: `${name} test bundle`,
+    ...BundleSchema.parse({
+      name,
+      description: `${name} test bundle`,
+      // tier=hypervisor requires a non-empty rationale (validateCluster
+      // enforces this per math-friend ADR-0018 review gap 1). Default to
+      // a placeholder when the test promotes a bundle to hypervisor;
+      // tests that want to exercise the empty-rationale rejection
+      // override `hypervisorRationale: ""` explicitly via `over`.
+      hypervisorRationale: tier === "hypervisor" ? "test hypervisor rationale" : "",
+      confinement: { fs: {}, network: {}, port: {} },
+      kind: { external: { image: `${name}:test`, ipcSocket: `/run/cloister-uds/${name}.sock` } },
+    }),
+    // Set after the parse, which refuses a tier the schema does not define,
+    // so a test's tier reaches validateCluster as the test wrote it.
     tier,
-    workerdServiceName: "",
-    holdsCredential: [],
-    // tier=hypervisor requires a non-empty rationale (validateCluster
-    // enforces this per math-friend ADR-0018 review gap 1). Default to
-    // a placeholder when the test promotes a bundle to hypervisor;
-    // tests that want to exercise the empty-rationale rejection
-    // override `hypervisorRationale: ""` explicitly via `over`.
-    hypervisorRationale: tier === "hypervisor" ? "test hypervisor rationale" : "",
-    kind: { external: {
-      image: `${name}:test`,
-      ipcSocket: `/run/cloister-uds/${name}.sock`,
-      httpPort: 0,
-      args: [],
-      env: [],
-    }},
     ...over,
   };
 }
 
 function cluster(over: Partial<Cluster> = {}): Cluster {
   return {
-    metadata: { name: "test-cluster", version: "0.0.1" },
-    bundles:  [],
-    wires:    [],
-    storage:  { doStoragePath: "" },
+    ...ClusterSchema.parse({
+      metadata: { name: "test-cluster", version: "0.0.1" },
+      gateway:  { metadata: {}, actor: {}, policy: {} },
+      inspect:  {},
+    }),
     ...over,
   };
 }
+
+/** A connection's target: `bundle`'s port named `mcp`, under compose. */
+const toBundle = (bundle: string) => ConnectionTargetSchema.parse({ env: "compose", bundle, port: "mcp" });
 
 // ── happy path ───────────────────────────────────────────────────────────
 
@@ -54,8 +63,8 @@ describe("validateCluster — happy path", () => {
         bundle("rosary"),
       ],
       connections: [
-        { from: "cloister-router", name: "mache-bundle", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "mache", port: "mcp" }] },
-        { from: "cloister-router", name: "rosary-bundle", appProtocol: "art.http", minStrength: "", targets: [{ env: "compose", bundle: "rosary", port: "mcp" }] },
+        { from: "cloister-router", name: "mache-bundle", appProtocol: "art.http", minStrength: "", targets: [toBundle("mache")] },
+        { from: "cloister-router", name: "rosary-bundle", appProtocol: "art.http", minStrength: "", targets: [toBundle("rosary")] },
       ],
     }))).not.toThrow();
   });

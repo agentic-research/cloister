@@ -17,10 +17,17 @@
 import { describe, expect, it } from "vitest";
 import { VaultDoCredentialStore } from "../../src/routes/vault-do-credential-store.js";
 import type { Env } from "../../src/types.js";
+import type { DeclaredService } from "../../vault/src/inject.js";
 
 const TEST_PEER_FP = "sha256:test-peer-d1";
 const TEST_SERVICE = "openai";
 const TEST_CALLER  = "skill/openai/chat";
+// What the declaration says of the service, which the store hands the vault.
+const TEST_DECLARED: DeclaredService = {
+  injection: { kind: "authorizationBearer" },
+  upstreamBaseUrl: "https://api.openai.example",
+  upstreamPath: "/v1/chat/completions",
+};
 
 // ── Test doubles for the vault DO namespace + stub ──────────────────────
 
@@ -29,6 +36,7 @@ interface ProxyRequestCall {
   service:          string;
   callerSub:        string;
   incomingRequest:  Request;
+  declared:         DeclaredService;
 }
 
 interface FakeStubBehavior {
@@ -55,8 +63,9 @@ function fakeNamespace(behavior: FakeStubBehavior): {
           service: string,
           callerSub: string,
           incomingRequest: Request,
+          declared: DeclaredService,
         ): Promise<Response> {
-          calls.push({ subjectFp, service, callerSub, incomingRequest });
+          calls.push({ subjectFp, service, callerSub, incomingRequest, declared });
           if (behavior.throwWith) throw behavior.throwWith;
           return behavior.respondWith ?? new Response("ok", { status: 200 });
         },
@@ -85,7 +94,7 @@ describe("VaultDoCredentialStore.forward — delegation", () => {
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
     const incoming = new Request("https://x.example/foo", { method: "POST", body: "hello" });
-    await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, incoming);
+    await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, incoming, TEST_DECLARED);
 
     expect(idNamesSeen).toEqual(["router"]);
     expect(calls.length).toBe(1);
@@ -93,6 +102,7 @@ describe("VaultDoCredentialStore.forward — delegation", () => {
     expect(calls[0].service).toBe(TEST_SERVICE);
     expect(calls[0].callerSub).toBe(TEST_CALLER);
     expect(calls[0].incomingRequest).toBe(incoming);
+    expect(calls[0].declared).toBe(TEST_DECLARED);
   });
 
   it("returns the vault-DO Response faithfully (200 + body)", async () => {
@@ -102,7 +112,7 @@ describe("VaultDoCredentialStore.forward — delegation", () => {
     });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     expect(res.status).toBe(200);
     expect(res.headers.get("x-foo")).toBe("bar");
     expect(await res.text()).toBe(upstreamBody);
@@ -115,7 +125,7 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     const { ns } = fakeNamespace({ respondWith: new Response(body, { status: 404 }) });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     expect(res.status).toBe(404);
     expect(await res.text()).toBe(body);
   });
@@ -129,7 +139,7 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("7");
   });
@@ -138,7 +148,7 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     const { ns } = fakeNamespace({ throwWith: new Error("DO RPC: connection reset by peer") });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     expect(res.status).toBe(502);
     const body = await res.json() as { error: string; message?: string };
     expect(body.error).toBe("upstream_unavailable");
@@ -153,7 +163,7 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     const orig = console.error;
     console.error = (line: string) => { errs.push(line); };
     try {
-      await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+      await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     } finally {
       console.error = orig;
     }
@@ -188,8 +198,8 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
       const { ns: nsB } = fakeNamespace({ throwWith: new Error("RPC down") });
       const storeA = new VaultDoCredentialStore({ env: envWith(nsA), bundleIdName: "router" });
       const storeB = new VaultDoCredentialStore({ env: envWith(nsB), bundleIdName: "notme" });
-      await storeA.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
-      await storeB.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+      await storeA.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+      await storeB.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     } finally {
       console.error = orig;
     }
@@ -203,7 +213,7 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     const orig2 = console.error;
     console.error = (line: string) => { errs2.push(line); };
     try {
-      await storeAprime.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+      await storeAprime.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     } finally {
       console.error = orig2;
     }
@@ -222,7 +232,7 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     const orig = console.error;
     console.error = (line: string) => { errs.push(line); };
     try {
-      await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+      await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     } finally {
       console.error = orig;
     }
@@ -240,7 +250,7 @@ describe("VaultDoCredentialStore.forward — failure propagation", () => {
     const orig = console.error;
     console.error = (line: string) => { errs.push(line); };
     try {
-      await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+      await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     } finally {
       console.error = orig;
     }
@@ -260,8 +270,8 @@ describe("VaultDoCredentialStore — per-bundle isolation seam", () => {
     const storeA = new VaultDoCredentialStore({ env: envWith(nsA), bundleIdName: "router" });
     const storeB = new VaultDoCredentialStore({ env: envWith(nsB), bundleIdName: "notme" });
 
-    await storeA.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
-    await storeB.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+    await storeA.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    await storeB.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
 
     expect(namesA).toEqual(["router"]);
     expect(namesB).toEqual(["notme"]);
@@ -271,7 +281,7 @@ describe("VaultDoCredentialStore — per-bundle isolation seam", () => {
 describe("VaultDoCredentialStore — missing binding", () => {
   it("returns 503 from forward when env.VAULT_STORE is unset (defensive: composition should not build this in that case)", async () => {
     const store = new VaultDoCredentialStore({ env: envWith(undefined), bundleIdName: "router" });
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"));
+    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
     expect(res.status).toBe(503);
     const body = await res.json() as { error: string };
     expect(body.error).toBe("vault_unavailable");
