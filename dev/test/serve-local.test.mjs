@@ -44,7 +44,7 @@ import { GATEWAY_TEMPLATE } from "../../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS } from "../../cli/lib/cluster/workerd-bindings.mjs";
-import { evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
+import { TRUSTED_CERTIFICATES, evalGatewayConfig } from "../../lint/lib/workerd-config.mjs";
 import { compatibilityDate, get, sandbox, startWorkerd, stopWorkerd } from "../../lint/lib/workerd-run.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -309,7 +309,7 @@ function composeValues(cluster, env) {
   return Object.fromEntries(environment.map((entry) => [entry.slice(0, entry.indexOf("=")), entry.slice(entry.indexOf("=") + 1)]).filter(([name]) => names.has(name)));
 }
 
-test("workerd's environment is what a placement writes for the gateway's host: each literal it declares, each secret from the variable compose reads it from, and the authorities, and nothing else of the shell's (ADR-0090 §5, ADR-0074 §4)", async () => {
+test("workerd's environment is what a placement writes for the gateway's host: each literal it declares, each secret from the variable compose reads it from, and the authorities, and no variable of the shell's that workerd reads for itself (ADR-0090 §5, ADR-0074 §4)", async () => {
   const cluster = await withValues(
     [
       ["LEVEL", 'value = "debug"'],
@@ -320,9 +320,8 @@ test("workerd's environment is what a placement writes for the gateway's host: e
     ],
     [["PLACED", "PLACED_VARIABLE"]],
   );
-  // workerd reads variables of its own, which no placement sets: the first
-  // turns every autogate on for every Worker in the process (ADR-0013), the
-  // second names the certificates it trusts.
+  // workerd reads variables of its own, which no placement sets: this one
+  // turns every autogate on for every Worker in the process (ADR-0013).
   const shell = {
     LEVEL: "from the shell",
     EMPTY: "from the shell",
@@ -333,7 +332,6 @@ test("workerd's environment is what a placement writes for the gateway's host: e
     PLACED_VARIABLE: "the placed variable",
     "placed-key": "the secret's own name",
     WORKERD_ALL_AUTOGATES: "",
-    SSL_CERT_FILE: "/elsewhere/certificates.pem",
     PATH: "/usr/bin",
     [GATEWAY_BINDINGS.authorities]: "from the shell",
   };
@@ -352,6 +350,24 @@ test("workerd's environment is what a placement writes for the gateway's host: e
   assert.deepEqual(serveEnvironment(cluster, only, { TCP: "127.0.0.1:9000" }), { LEVEL: "debug", EMPTY: "", KEY: "k", PLACED: "p", AGAIN: "k", [GATEWAY_BINDINGS.authorities]: '{"TCP":"127.0.0.1:9000"}' });
   // A cluster with no gateway's host declares no value.
   assert.deepEqual(serveEnvironment({ bundles: [] }, shell), { [GATEWAY_BINDINGS.authorities]: "{}" });
+});
+
+test("a run on this host hands workerd where the host keeps the certificates it trusts: the shell's SSL_CERT_FILE and SSL_CERT_DIR, each as it is, and neither when it is unset or empty (ADR-0013, amended 2026-12-20)", async () => {
+  const { fileVariable, directoryVariable } = TRUSTED_CERTIFICATES;
+  assert.deepEqual([fileVariable, directoryVariable], ["SSL_CERT_FILE", "SSL_CERT_DIR"]);
+  const cluster = await withValues([["LEVEL", 'value = "debug"']]);
+  const placed = { LEVEL: "debug", [GATEWAY_BINDINGS.authorities]: "{}" };
+  const environment = (shell) => serveEnvironment(cluster, shell);
+  assert.deepEqual(environment({}), placed);
+  assert.deepEqual(environment({ [fileVariable]: "/elsewhere/certificates.pem" }), { ...placed, [fileVariable]: "/elsewhere/certificates.pem" });
+  assert.deepEqual(environment({ [directoryVariable]: "/elsewhere/certificates" }), { ...placed, [directoryVariable]: "/elsewhere/certificates" });
+  const both = { [fileVariable]: "bundle.pem", [directoryVariable]: "/a:/b" };
+  assert.deepEqual(environment({ ...both, PATH: "/usr/bin", WORKERD_ALL_AUTOGATES: "" }), { ...placed, ...both }, "each is passed as the shell holds it, and no other variable with them");
+  // An empty one names no file and no directory, so workerd is left the
+  // ones built into it.
+  assert.deepEqual(environment({ [fileVariable]: "", [directoryVariable]: "" }), placed);
+  // A cluster with no gateway's host is handed them too: they are the host's.
+  assert.deepEqual(serveEnvironment({ bundles: [] }, both), { ...both, [GATEWAY_BINDINGS.authorities]: "{}" });
 });
 
 test("a run on this host stops while a secret's variable is unset or empty, as compose does, and names each one (ADR-0074 §4)", async () => {

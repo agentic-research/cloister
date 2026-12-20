@@ -17,6 +17,8 @@ import { fileURLToPath } from "node:url";
 
 import {
   IMPLICIT_SERVICE,
+  IMPLICIT_SERVICE_TEXT,
+  IMPLICIT_TLS,
   defaultGlobalOutbound,
   evalWorkerdConfig,
   evalWorkerdValue,
@@ -134,6 +136,25 @@ test("the schema's default global outbound is the service workerd defines itself
     schemaComments().includes(`If you do not define any service called "${IMPLICIT_SERVICE}", one is defined implicitly, representing the ability to access public internet servers.`),
     "the pinned workerd schema no longer says, in these words, that it defines this service itself. Read what it says now, and bring IMPLICIT_SERVICE and Inv 1's message to it",
   );
+});
+
+test("the schema writes the service workerd defines itself out, and IMPLICIT_SERVICE_TEXT is that definition", () => {
+  // Inv 22 holds a config's "internet" to this text. It is prose in the
+  // schema, a comment on Config.services, with a comment of its own inside.
+  const note = "# Allows connections to publicly-routable addresses only.";
+  const written = `( name = "${IMPLICIT_SERVICE}", network = ( allow = ["public"],   ${note} tlsOptions = (trustBrowserCas = true) ) )`;
+  assert.ok(
+    schemaComments().includes(`An explicit definition would look like: ${written} The "${IMPLICIT_SERVICE}" service backs the global \`fetch()\` function in a Worker`),
+    "the pinned workerd schema no longer writes its own service out in these words. Read what it says now, and bring IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS, config.capnp's service and Inv 22 to it",
+  );
+  const definition = written.replace(note, () => "");
+  assert.deepEqual(evalWorkerdValue(ROOT, "Service", IMPLICIT_SERVICE_TEXT), evalWorkerdValue(ROOT, "Service", definition));
+  // The TLS options are the definition's, and nothing beside what they set
+  // differs from options that set nothing.
+  const service = evalWorkerdValue(ROOT, "Service", IMPLICIT_SERVICE_TEXT);
+  assert.deepEqual(service.network.tlsOptions, evalWorkerdValue(ROOT, "TlsOptions", IMPLICIT_TLS));
+  assert.deepEqual(fieldsSetOutside(service.network.tlsOptions, unsetValue(ROOT, "TlsOptions"), []), ["trustBrowserCas"]);
+  assert.deepEqual(networkAllow(service), ["public"]);
 });
 
 test("the schema says a network service looks a hostname up before it applies its allow list", () => {

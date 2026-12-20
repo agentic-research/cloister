@@ -69,7 +69,8 @@
 //           as code, nor is the kind the schema keeps for an obsolete one.
 //           The kinds are not listed either: a kind or a field of a module
 //           that a later workerd adds is refused when set.
-//           tier=hypervisor is exempt.
+//           tier=hypervisor is exempt, and Inv 22 holds where its own
+//           global fetch() goes.
 //
 //   Inv 2 — Vault / credential bindings only on declared tenants.
 //           The allow-list is read from `cluster.toml` bundles[].
@@ -116,7 +117,8 @@
 // Hypervisor-tier bundles get a pass on Inv 1, 2, 4 and 17 because they
 // are the bundles ADR-0011's three-criterion test puts in charge of
 // mediating trust. Inv 5 binds them — every hypervisor-to-hypervisor
-// edge must be in the declared graph.
+// edge must be in the declared graph. Inv 22 binds them too: what one
+// requests without a binding goes to one service, which is read.
 //
 // Inv 16 (one name per connection, bound; ADR-0075 §13, §14, §17) binds every
 // Worker, hypervisor-tier included. A Worker's connections are bound by
@@ -152,6 +154,20 @@
 // gateway's host as variables only the values its config takes (ADR-0090
 // §5), and the config takes only what the gateway's code reads
 // (lint:binding-parity), so no declaration sets it.
+//
+// Inv 22 holds where a hypervisor-tier Worker's requests go when they name no
+// binding, which Inv 1 leaves to the Worker (ADR-0013, amended 2026-12-20).
+// The gateway asks for URLs of its own, the upstream a credential was stored
+// for among them (ADR-0082), and workerd sends each to the service the
+// Worker's `globalOutbound` names. That is "internet", or the no-network
+// Worker, and the config declares "internet" once, as workerd's schema writes
+// the service it defines itself: public addresses, and `tlsOptions =
+// (trustBrowserCas = true)`. It is compared whole, evaluated, so the service
+// sets nothing else: no private address, no authority of the config's own, no
+// client certificate, no older protocol version, no cipher list. Until then
+// the config declared it with no `tlsOptions`, and a network service without
+// them has no TLS: every https:// URL the gateway asked for failed before it
+// was dialled. lint/test/workerd-outbound-tls.test.mjs runs workerd both ways.
 //
 // ── Scope: structural, not semantic ───────────────────────────────────────
 //
@@ -229,6 +245,7 @@ import { dateProblems, flagsAt } from "./lib/workerd-flags.mjs";
 import { WORKERD_VERSION } from "./lib/workerd-run.mjs";
 import {
   IMPLICIT_SERVICE,
+  IMPLICIT_SERVICE_TEXT,
   defaultGlobalOutbound,
   evalCheckoutConfig,
   evalGatewayConfig,
@@ -679,6 +696,111 @@ function checkInvariant21(config, unset, violations) {
     );
   }
   return set.length;
+}
+
+/**
+ * The paths at which two evaluated values differ: a field one holds and the
+ * other does not, or holds otherwise. A list is compared whole.
+ *
+ * @param {any} a
+ * @param {any} b
+ * @param {string} [at] the path of the two values
+ * @returns {string[]}
+ */
+function differingPaths(a, b, at = "") {
+  const isRecord = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
+  if (!isRecord(a) || !isRecord(b)) return isDeepStrictEqual(a, b) ? [] : [at];
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])]
+    .sort()
+    .flatMap((key) => differingPaths(a[key], b[key], at === "" ? key : `${at}.${key}`));
+}
+
+/**
+ * Inv 22 — what a hypervisor-tier Worker requests without a binding goes to
+ * one service, and that service is read (ADR-0013, amended 2026-12-20).
+ *
+ * Inv 1 holds a cluster-tier Worker's global outbound to the no-network
+ * Worker and exempts the hypervisor tier: the gateway asks for URLs of its
+ * own, the upstream a credential was stored for among them (ADR-0082). Until
+ * this invariant nothing read where those went.
+ *
+ * (a) The config declares "internet" once, as workerd's schema writes the
+ *     service it defines itself (IMPLICIT_SERVICE_TEXT): public addresses,
+ *     over TLS that trusts the authorities of the place workerd runs in. The
+ *     two are compared evaluated and whole, so the service sets nothing
+ *     else, whatever a later workerd lets a network service set.
+ * (b) A hypervisor-tier Worker's global outbound is that service, named with
+ *     no entrypoint and no props, or the no-network Worker. So what (a)
+ *     reads is what the Worker's fetch() reaches.
+ *
+ * The service is declared, and not left to workerd, which defines the same
+ * one for a config that declares none: what the gateway reaches is then
+ * written in the file its host serves.
+ *
+ * @param {object} config gateway/config.capnp, evaluated
+ * @param {{wsvc: {name: string, worker: object}, tier: string}[]} walked each
+ *   Worker of the config that is a bundle's, with its tier
+ * @param {object} template config.capnp as written, evaluated: what it
+ *   declares is changed there
+ * @param {object} internet IMPLICIT_SERVICE_TEXT, evaluated
+ * @param {object} plainly the designator that names that service and nothing
+ *   more, evaluated
+ * @param {{name: string, worker: object}} noNetwork the no-network Worker's
+ *   service entry, evaluated
+ * @returns {number} the hypervisor-tier Workers whose global outbound it held
+ */
+function checkInvariant22(config, walked, template, internet, plainly, noNetwork, violations) {
+  const cite = "(Inv 22, ADR-0013 as amended 2026-12-20)";
+  const declared = (config.services ?? []).filter((s) => s.name === IMPLICIT_SERVICE);
+  const byHand = (template.services ?? []).filter((s) => s.name === IMPLICIT_SERVICE);
+  // The render copies config.capnp's services as written, so that is where
+  // one is changed. A rendered file that differs from a template that is
+  // right is not what cluster.toml renders.
+  const remedy = byHand.length === 1 && isDeepStrictEqual(byHand[0], internet)
+    ? `config.capnp declares it so, and ${GATEWAY_CONFIG_FILE} is not what cluster.toml renders from it: run \`cloister cluster generate\`.`
+    : `The render copies config.capnp's services as written: declare it there, once, as workerd's schema writes the service it ` +
+      `defines itself, ${IMPLICIT_SERVICE_TEXT}.`;
+  if (declared.length !== 1) {
+    violations.push(
+      `lint-bundle-isolation: ${GATEWAY_CONFIG_FILE} declares ${declared.length === 0 ? "no service" : `${declared.length} services`} ` +
+      `named "${IMPLICIT_SERVICE}" ${cite}. ` +
+      (declared.length === 0
+        ? `workerd defines one itself for a config that declares none, so what the gateway reaches without a binding would be ` +
+          `for the workerd that runs the file to say, and not for the file. `
+        : "") +
+      remedy,
+    );
+  } else if (!isDeepStrictEqual(declared[0], internet)) {
+    violations.push(
+      `lint-bundle-isolation: ${GATEWAY_CONFIG_FILE} declares service "${IMPLICIT_SERVICE}" as ${JSON.stringify(declared[0])}, which is ` +
+      `not the service workerd defines itself: the two differ at ${differingPaths(declared[0], internet).join(", ")} ${cite}. ` +
+      `What a hypervisor-tier Worker requests without a binding goes there, the upstream a credential was stored for included ` +
+      `(ADR-0082), so it is held to public addresses, to TLS that trusts the authorities of the place workerd runs in, and to ` +
+      `nothing else. ` +
+      (declared[0].network !== undefined && declared[0].network.tlsOptions === undefined
+        ? `A network service that sets no tlsOptions has no TLS: every https:// URL asked of it fails before it is dialled ` +
+          `(lint/test/workerd-outbound-tls.test.mjs). `
+        : "") +
+      remedy,
+    );
+  }
+  let held = 0;
+  for (const { wsvc, tier } of walked) {
+    if (tier !== "hypervisor") continue;
+    const gob = globalOutboundOf(wsvc);
+    if (isDeepStrictEqual(gob, plainly) || isDeepStrictEqual(gob, noNetwork.worker.globalOutbound)) {
+      held += 1;
+      continue;
+    }
+    violations.push(
+      `lint-bundle-isolation: Worker "${wsvc.name}" (tier=hypervisor) sends what it requests without a binding to ` +
+      `${JSON.stringify(gob)} ${cite}. Inv 1 leaves a hypervisor-tier Worker's global outbound to the Worker, and this invariant ` +
+      `holds it to a service that is read: set globalOutbound = "${IMPLICIT_SERVICE}", with no entrypoint and no props, which the ` +
+      `config declares as workerd's schema writes the service it defines itself, or "${noNetwork.name}" for a Worker that asks ` +
+      `for no URL of its own. A peer is reached through a service binding bound to a connection.`,
+    );
+  }
+  return held;
 }
 
 // ── Walk: per-Worker analysis ────────────────────────────────────────────
@@ -2320,7 +2442,7 @@ function clusterDirectories() {
  * the lines that say what it held.
  *
  * @param {{label: string, root: string, source: string, load: () => Promise<object>, lockfile: string}} directory
- * @param {{template: () => object, noNetwork: object, defaultOutbound: string, unset: object, flagsAt: (date: string) => Promise<object>}} shared
+ * @param {{template: () => object, noNetwork: object, defaultOutbound: string, internet: object, internetOutbound: object, unset: object, flagsAt: (date: string) => Promise<object>}} shared
  */
 async function checkDirectory(directory, shared) {
   const violations = [];
@@ -2378,7 +2500,7 @@ async function checkDirectory(directory, shared) {
     checkInvariant19(cluster, null, null, null, violations);
     held.push(
       `no bundle names its own Worker "${GATEWAY_WORKER}", so none runs the gateway, cluster.toml renders no ` +
-        `${GATEWAY_CONFIG_FILE}, and no Worker is read for Inv 1, 2, 4, 5, 12, 16-18 and 20. No edge stays inside a ` +
+        `${GATEWAY_CONFIG_FILE}, and no Worker is read for Inv 1, 2, 4, 5, 12, 16-18, 20 and 22. No edge stays inside a ` +
         `host, which Inv 19 would refuse here (ADR-0090 §2)`,
     );
     return result();
@@ -2462,6 +2584,7 @@ async function checkDirectory(directory, shared) {
   const claimedWorkers = checkInvariant18(cluster, host, template, config, violations);
   const insideHeld = checkInvariant19(cluster, host, template, config, violations);
   const disksHeld = checkInvariant20(cluster, host, template, config, violations);
+  const outboundsHeld = checkInvariant22(config, walked, template, shared.internet, shared.internetOutbound, shared.noNetwork, violations);
 
   const workerCount = bundleWorkers.length;
   held.unshift(`${workerCount} workerd Worker(s) in ${GATEWAY_CONFIG_FILE}, the config "${host}" serves`);
@@ -2484,6 +2607,9 @@ async function checkDirectory(directory, shared) {
       (disksHeld === 0
         ? `for Inv 20 (ADR-0078 §4)`
         : `where "${host}" is given the state it declares, ${JSON.stringify(stateName(bundles.find((b) => b.name === host)))}, for Inv 20 (ADR-0078 §4)`),
+    `${outboundsHeld} hypervisor-tier Worker(s), each sending what it requests without a binding to "${IMPLICIT_SERVICE}" or to the no-network Worker, and ` +
+      `"${IMPLICIT_SERVICE}" declared once, as workerd's schema writes the service it defines itself: public addresses, over TLS that trusts the ` +
+      `authorities of the place it runs in, for Inv 22 (ADR-0013, amended 2026-12-20)`,
   );
   // Workers this rail does not see: each is in the config of another bundle's
   // workerd, which nothing renders (ADR-0089, "Not decided here").
@@ -2497,9 +2623,10 @@ async function checkDirectory(directory, shared) {
 async function main() {
   // What every directory's checks read alike, each read once: workerd's
   // schema says what a Worker that sets nothing is, and where one's global
-  // fetch() goes; the emitter's no-network Worker, as capnp prints it; the
-  // template every directory's config is rendered from; and what the pinned
-  // workerd turns on at each date it is asked about.
+  // fetch() goes; the emitter's no-network Worker and the service workerd
+  // defines itself, as capnp prints them; the template every directory's
+  // config is rendered from; and what the pinned workerd turns on at each
+  // date it is asked about.
   let shared;
   try {
     let template;
@@ -2507,6 +2634,10 @@ async function main() {
     shared = {
       defaultOutbound: defaultGlobalOutbound(REPO).name,
       noNetwork: evalWorkerdValue(REPO, "Service", noNetworkServiceValue()),
+      // The service workerd defines itself, as its schema writes it, and the
+      // designator that names it and nothing more (Inv 22).
+      internet: evalWorkerdValue(REPO, "Service", IMPLICIT_SERVICE_TEXT),
+      internetOutbound: evalWorkerdValue(REPO, "ServiceDesignator", JSON.stringify(IMPLICIT_SERVICE)),
       unset: unsetValue(REPO, "Worker"),
       unsetModule: unsetValue(REPO, "Worker.Module"),
       unsetConfig: unsetValue(REPO, "Config"),
@@ -2564,7 +2695,7 @@ async function main() {
     const indent = directory.label === "" ? "  " : "    ";
     for (const line of held) console.log(`${indent}${line}`);
   }
-  console.log(`  violation-level invariants 1–9, 11–13 and 15–21 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets)`);
+  console.log(`  violation-level invariants 1–9, 11–13 and 15–22 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets + a hypervisor-tier Worker's way out the service workerd defines itself, declared as its schema writes it)`);
 }
 
 // Run only as a script: a test reads CREDENTIAL_SOURCE_SCHEMES from this

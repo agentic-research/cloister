@@ -734,9 +734,14 @@ environment it runs in, or the `.env` file beside the compose file, and
 refuses to start without it. The file's header names each variable, and the
 file holds no value
 ([ADR-0074](adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md) §4).
-`task serve:local` gives workerd each literal, each secret from that
-variable of its shell, and nothing else of the shell's environment. It stops
-while the variable is unset or empty, as compose does.
+`task serve:local` gives workerd each literal and each secret from that
+variable of its shell. It stops while the variable is unset or empty, as
+compose does. Of the shell's other variables it hands on two,
+`SSL_CERT_FILE` and `SSL_CERT_DIR`, by which a host says where it keeps the
+certificates it trusts: workerd checks an `https://` upstream against the
+certificates of the place it runs in, and the image names its own file by
+the first
+([ADR-0013](adr/0013-slice-grant-enforcement.md), amended 2026-12-20).
 
 **Environment of the signing helper.** `leyline-sign-helper` is a separate
 host process that holds the master signing key (ADR-0019). These variables

@@ -618,6 +618,8 @@ config takes from no binding ([ADR-0090](0090-the-gateway-runs-what-its-cluster-
 §5), so an env row named WORKERD_ALL_AUTOGATES is refused, and
 `lint:binding-parity` refuses a binding that no code reads. The image sets
 `CLOISTER_DATA` and nothing else (`apko.yaml`).
+*(2026-12-20: and `SSL_CERT_FILE`, which names the file its certificates are
+in. See the amendment of that date.)*
 
 ### What holds it
 
@@ -646,6 +648,8 @@ config takes from no binding ([ADR-0090](0090-the-gateway-runs-what-its-cluster-
   tuning variables of the libraries it carries. No placement writes one of
   them, and now neither does that run. The time zone and the certificates
   it finds without them are the host's files, as the image's are its own.
+  *(2026-12-20: that run now hands on `SSL_CERT_FILE` and `SSL_CERT_DIR`,
+  and the image sets the first. See the amendment of that date.)*
 
 ### What is still open
 
@@ -659,6 +663,144 @@ config takes from no binding ([ADR-0090](0090-the-gateway-runs-what-its-cluster-
   another system asks.
 - **What a Worker can import.** Unchanged from the amendment above.
 - **What a `text` binding says.** Unchanged from the 2026-12-05 amendment.
+
+## Amendment 2026-12-20 — the gateway's own way out is workerd's `internet`, declared whole, and each place says where its certificates are
+
+**The gateway could ask for no `https://` URL under workerd, and no rail
+read the service it asks through.** The amendments above hold a
+cluster-tier Worker to no network. A hypervisor-tier Worker is exempt from
+that, and what it requests with no binding goes to the service `internet`.
+`config.capnp` declared that service by its addresses alone,
+`network = ( allow = ["public"] )`. On the pinned workerd that is a service
+with no TLS, so every `https://` URL the gateway asked for failed before
+anything was dialled. The gateway asks for one when the vault sends a
+credential to the upstream it was stored for
+([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
+
+Two runs of the gateway serve this config: the image, and
+`task serve:local`. Cloudflare runs the Worker on its own network, and
+wrangler, which the dev launcher and the worker tests run it under, writes
+a config of its own.
+
+### What workerd does
+
+Four things about the pinned workerd. `lint/test/workerd-outbound-tls.test.mjs`
+runs (1), (3) and (4), and `lint/test/workerd-config.test.mjs` holds (2) to
+the schema's text.
+
+1. **A `network` service that sets no `tlsOptions` has no TLS.** A Worker's
+   request for an `https://` URL through it throws, and the server sees no
+   connection. Its request for an `http://` URL is answered.
+2. **The service workerd defines itself has them.** The schema, on
+   `Config.services`:
+
+   ```capnp
+   # If you do not define any service called "internet", one is defined implicitly, representing
+   # the ability to access public internet servers. An explicit definition would look like:
+   #
+   #     ( name = "internet",
+   #       network = (
+   #         allow = ["public"],   # Allows connections to publicly-routable addresses only.
+   #         tlsOptions = (trustBrowserCas = true)
+   #       )
+   #     )
+   ```
+
+   A config that declares a service of that name replaces workerd's own,
+   whole. Declaring the addresses dropped the `tlsOptions`.
+3. **With `trustBrowserCas`, a server is answered when a certificate the
+   place trusts signed its own.** When none did, workerd dials the server
+   and sends it no request.
+4. **Where those certificates are, the schema does not say.** Its words are
+   "the CAs that browsers normally trust". Watched under strace, workerd
+   reads one file, `/etc/ssl/cert.pem`, and asks one directory,
+   `/etc/ssl/certs`, for a file named by a hash of the subject it is looking
+   for. In its environment, `SSL_CERT_FILE` names a file in the first one's
+   place and `SSL_CERT_DIR` a directory in the second's: given one, workerd
+   does not ask for what it replaces. `workerd serve` has no flag for
+   either, and the config's own field, `trustedCertificates`, adds
+   certificates the config carries.
+
+### Decision
+
+**The gateway's config declares `internet` once, as the schema writes the
+service workerd defines itself.** `config.capnp` writes it, the render
+copies it, and Inv 22 holds each rendered config to it: the service,
+evaluated, equals the schema's definition, evaluated. A difference is
+refused at the path where the two differ, so the rail lists no field. That
+refuses a wider allow list, a `deny` list, an allow list left to the
+schema's default, TLS options that trust no authority, a certificate the
+config carries, a client certificate, another protocol version, a cipher
+list, and any field a later workerd adds. A config that declares no
+`internet` is refused too. workerd would define one, and what the gateway
+reaches would then be for the workerd that runs the file to say, and not
+for the file.
+
+**A hypervisor-tier Worker's global outbound is `internet`, named plainly,
+or the no-network Worker.** Inv 22 reads it for every hypervisor-tier
+Worker in a rendered config. Named plainly is the designator with no
+entrypoint and no props: the request goes to the service as declared.
+Another network service, an address, or a Worker of the config's is
+refused. A peer is reached through a binding bound to a connection
+([ADR-0075](0075-one-graph.md) §13).
+
+**Each place says where its certificates are.** workerd checks a server
+against the certificates of the place it runs in. No config carries them,
+and they are renewed with the place.
+
+- *The image* lists `ca-certificates-bundle`, and names that package's file
+  by `SSL_CERT_FILE` in its own environment (`apko.yaml`). The amendment
+  above says the image sets `CLOISTER_DATA` and nothing else; it now sets
+  this too. It is the image's statement of where its file is, and not a
+  value a placement writes.
+- *A placement* writes neither variable. `placedEnvRows` is unchanged, and
+  the render still refuses an env row that no binding reads.
+- *`task serve:local`* hands workerd the shell's `SSL_CERT_FILE` and
+  `SSL_CERT_DIR`, each when it is set and not empty, and still nothing else
+  of the shell's. A host that keeps its certificates elsewhere than the
+  built-in paths says so by these two, to every program that reads them.
+  The 2026-12-10 note above had the run leave them out. With no TLS in the
+  config, they changed nothing then.
+
+### What holds it
+
+- **Inv 22** (`lint/bundle-isolation.mjs`) holds the first two decisions on
+  every cluster directory's rendered config, and says how many
+  hypervisor-tier Workers it read.
+- `lint/test/bundle-isolation.test.mjs` has the rail refuse each difference
+  above at its path, a config with no `internet` and one with two, a
+  rendered file that differs from a right template, and each other global
+  outbound. It holds the shipped tree.
+- `lint/test/workerd-config.test.mjs` holds the definition the rail
+  compares with to the schema's own text.
+- `lint/test/workerd-outbound-tls.test.mjs` runs (1) and (3) on servers
+  whose certificates are made for the run (`lint/lib/x509.mjs`; no key is
+  committed), and watches (4) where workerd's system calls can be watched,
+  which CI requires. It holds `apko.yaml` to naming a file by
+  `SSL_CERT_FILE` and listing the bundle's package, and the package's own
+  test (`melange.yaml`) to asking for that file.
+- `dev/test/serve-local.test.mjs` holds what the run hands on to the two
+  variables.
+
+### What is still open
+
+- **Nothing builds the image in CI.** That `ca-certificates-bundle` puts a
+  file where `apko.yaml` names one is what the package's test checks, and
+  no job runs `melange test`. No test asks a built image for an `https://`
+  URL. The exit is a job that builds the image and runs it.
+- **An authority of a deployment's own.** A deployment whose upstream is
+  signed by a private authority has no declared way to trust it.
+  `tlsOptions.trustedCertificates` is the config's way, and Inv 22 refuses
+  it until the declaration can name the certificates and the render writes
+  them: a schema field, and a decision of its own.
+- **Which public address.** Inv 22 holds the service's shape. `allow =
+  ["public"]` is every public address, so which upstream a request goes to
+  is held where the request is made: the vault sends a credential to the
+  upstream it was stored for (ADR-0082), and the boundary that ADR names as
+  its north star is not built.
+- **What `goodDefault` is.** The service's `minVersion` is the schema's
+  default, which names no version. The oldest protocol version workerd
+  accepts is the pinned workerd's to say.
 
 ## Context
 

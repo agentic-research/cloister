@@ -54,7 +54,7 @@ import { clusterGraph } from "../../lib/cluster/graph.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../../lib/cluster/toml-to-cluster.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER } from "../../lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, capnpString, noNetworkServiceValue } from "../../lib/cluster/workerd-no-network.mjs";
-import { evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
+import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, evalCheckoutConfig, evalConstant, evalGatewayConfig, evalWorkerdConfig, evalWorkerdValue } from "../../../lint/lib/workerd-config.mjs";
 import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, get, getJson, sandbox, startWorkerd, stopWorkerd, target } from "../../../lint/lib/workerd-run.mjs";
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
@@ -584,6 +584,11 @@ test("a connection the gateway's binding cannot carry is refused with the rule's
 // Its module is text the template writes, a constant of the image like the
 // rest of the template (ADR-0090 §1); the gateway's is the build's.
 //
+// The host's own Worker is hypervisor-tier and names no global outbound, so
+// what it requests with no binding goes to the service "internet". A template
+// declares that service once, as workerd's schema writes the one it defines
+// itself (Inv 22, ADR-0013 as amended 2026-12-20).
+//
 // The hosted Worker answers with what became of each thing it asked of the
 // host and port it is asked about, with no binding.
 const TOOL_MODULE = `${OUTBOUND_PROBE}
@@ -602,6 +607,7 @@ const config :Workerd.Config = (
     ( name = "${GATEWAY_WORKER}", worker = .gatewayWorker ),
     ( name = "tool", worker = .toolWorker ),
     ${SERVICES_MARKER}
+    ${IMPLICIT_SERVICE_TEXT},
     ( name = "do-storage",
       disk = (
         path = "/data",
@@ -851,6 +857,11 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
     // And its date as one that turns on only flags that have been read: the date this run's Workers are written on.
     assert.ok(
       rail.stdout.includes(`\n  1 compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1\n`),
+      rail.stdout,
+    );
+    // And the host's own Worker's way out to the service the template declares for it.
+    assert.ok(
+      rail.stdout.includes(`\n  1 hypervisor-tier Worker(s), each sending what it requests without a binding to "${IMPLICIT_SERVICE}" or to the no-network Worker, and "${IMPLICIT_SERVICE}" declared once, `),
       rail.stdout,
     );
     // And held the host's socket to its port, and its port to the socket.

@@ -134,7 +134,7 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 
 ### Substrate-property lint invariants (lint:bundle-isolation)
 
-`lint/bundle-isolation.mjs` runs twenty-one invariants per `task lint`:
+`lint/bundle-isolation.mjs` runs twenty-two invariants per `task lint`:
 
 | Inv | What | ADR |
 |---|---|---|
@@ -159,12 +159,14 @@ The `lint` is the inner-loop gate. Run it before every commit. It needs Task
 | 19 | An edge inside a host is held by its binding: `config.capnp` names a Worker the host runs for another bundle once, as its service (the bindings to it are generated from declared connections, and its name anywhere else is refused, with no list of the fields that designate a service); every socket serves the host's own Worker, at a port the host declares, and every listener the host declares (a port row, its `ipcSocket`, its `httpPort`) is a socket the config serves; and an edge inside a host whose config the rail does not read is refused | ADR-0089 §4, amended 2026-12-05 and 2026-12-09 |
 | 20 | What the config's workerd writes to disk is kept across runs: every writable `disk` service lies at or beneath `/data`, where every placement gives a bundle the state it declares, and the bundle whose workerd it is declares `state`. `lint/test/image-state.test.mjs` holds the Durable Object store to `/data` itself and the image's `/data` to its user | ADR-0078 §4 |
 | 21 | What workerd applies to every Worker in its process is read: the config sets `services` and `sockets`, which the other invariants read, and leaves every other field of workerd's `Config` as the schema has it unset (`v8Flags`, `extensions`, `autogates`, the logging fields, and any field a later workerd adds), whatever the tier of the Workers it runs. `lint/test/workerd-start.test.mjs` watches an autogate the config names turn on for every Worker, and WORKERD_ALL_AUTOGATES turn every gate on by being in workerd's environment, which the render refuses as a value no binding reads (ADR-0090 §5) | ADR-0013, amended 2026-12-09 |
+| 22 | What a hypervisor-tier Worker requests with no binding goes to one service, which is read: its `globalOutbound` is `internet`, named with no entrypoint and no props, or the no-network Worker, and the config declares `internet` once, as workerd's schema writes the service it defines itself (public addresses, and `tlsOptions = (trustBrowserCas = true)`). The two are compared whole, evaluated, so the service sets nothing else, with no list of its fields. A network service that sets no `tlsOptions` has no TLS, and `trustBrowserCas` trusts the certificates of the place workerd runs in: one file and one directory built into it, each replaced by the one `SSL_CERT_FILE` or `SSL_CERT_DIR` names. `lint/test/workerd-outbound-tls.test.mjs` runs each and watches the files workerd asks for; the image names its file by the first (`apko.yaml`), and `task serve:local` hands on both from the shell | ADR-0013, amended 2026-12-20 |
 
 The rail runs over this repository's cluster and each recipe's, and reads
 the config each one's `cluster.toml` renders, `gateway/config.capnp`, evaluated
 with a `code.capnp` written from the template (ADR-0090 §8). It reads the
-template, `config.capnp`, only for what a person writes there: Inv 16 (a) and
-Inv 19's names of a Worker a host runs for another bundle. It joins a Worker in
+template, `config.capnp`, only for what a person writes there: Inv 16 (a),
+Inv 19's names of a Worker a host runs for another bundle, and Inv 22's
+`internet`, to say which of the two files is to change. It joins a Worker in
 the rendered config to a bundle by host and name (`hostOf`,
 `cli/lib/cluster/hosts.mjs`), never by name alone: a Worker's name is private
 to its host. It holds the host link by the parser's own rule first, and

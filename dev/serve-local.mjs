@@ -44,7 +44,8 @@
 //   `--directory-path=do-storage=<path>`, and must exist.
 //
 // And in workerd's environment, what a placement writes for the gateway's
-// host and nothing else of this shell's (`serveEnvironment`):
+// host, where this host keeps the certificates it trusts, and nothing else
+// of this shell's (`serveEnvironment`):
 //
 // - The gateway's configuration values (ADR-0090 §5). The config takes each
 //   one cloister-router declares in cluster.toml from the environment, and
@@ -61,11 +62,22 @@
 //   from the config this run serves (`gatewayServiceBindings`), so the
 //   template's `KEK_HELPER` and the inputs that run in no bundle are named
 //   too. The gateway refuses to start without it.
+// - Where the certificates the gateway trusts are, when this host says so:
+//   SSL_CERT_FILE and SSL_CERT_DIR, each as this shell holds it, when it is
+//   set and not empty. The gateway asks for an https:// URL through
+//   config.capnp's "internet", which checks the server's certificate against
+//   the ones the place workerd runs in trusts (ADR-0013, amended
+//   2026-12-20). workerd reads those from a file and a directory built into
+//   it, or from the ones these two variables name (TRUSTED_CERTIFICATES,
+//   lint/lib/workerd-config.mjs), and has no flag for either. The image
+//   names its file by the first (apko.yaml). A host that keeps its
+//   certificates elsewhere says so by the same two, to every program that
+//   reads them, and this run hands that on.
 //
-// workerd reads variables of its own, which no placement sets:
+// workerd reads other variables of its own, which no placement sets:
 // WORKERD_ALL_AUTOGATES turns every autogate on for every Worker in the
-// process (ADR-0013, Inv 21), and SSL_CERT_FILE names the certificates it
-// trusts. So every other variable of this shell's is left out.
+// process (ADR-0013, Inv 21). So every other variable of this shell's is
+// left out.
 //
 // dev/test/serve-local.test.mjs holds the names to the external services of
 // the root's gateway/config.capnp, and runs workerd on a rendered config
@@ -97,6 +109,7 @@ import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { addressFlags, authorityOf, hostBindings } from "../cli/lib/cluster/worker-connections.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { TRUSTED_CERTIFICATES } from "../lint/lib/workerd-config.mjs";
 
 /**
  * Where each peer of the gateway that cluster.toml gives no TCP address on
@@ -215,14 +228,19 @@ export function hostStore(env = process.env) {
 
 /**
  * workerd's environment for a run on this host: what a placement writes for
- * the gateway's host, and nothing else of `env`. Each configuration value the
+ * the gateway's host, where the host keeps the certificates it trusts, and
+ * nothing else of `env`. Each configuration value the
  * host declares as a literal is set to it, as a placement sets it
  * (ADR-0090 §5). One it declares as a secret is the value of the variable
  * compose reads it from (`secretVariables`, ADR-0074 §4): `env`'s variable of
  * the name the compose env gives the secret, whatever the row is called. And
  * the authority of each address the run gives (`hostRunAuthorities`) is
- * GATEWAY_BINDINGS.authorities (ADR-0075 §18). workerd reads variables of its
- * own, which no placement sets, so `env`'s are left out.
+ * GATEWAY_BINDINGS.authorities (ADR-0075 §18). The file and the directory
+ * workerd reads the certificates it trusts from are the host's to name: each
+ * of TRUSTED_CERTIFICATES's two variables is passed as `env` holds it, when
+ * it is set and not empty (ADR-0013, amended 2026-12-20). workerd reads other
+ * variables of its own, which no placement sets, so the rest of `env` is
+ * left out.
  *
  * Throws when `env` lacks a secret's variable, or holds it empty, naming each
  * one: compose refuses to start then, and a gateway started without a key it
@@ -238,6 +256,12 @@ export function serveEnvironment(cluster, env = process.env, authorities = {}) {
   const host = gatewayHost(cluster);
   /** @type {Record<string, string>} */
   const out = {};
+  // Where the host keeps its certificates, before what a placement writes:
+  // a declared value of either name would be the placement's.
+  for (const variable of [TRUSTED_CERTIFICATES.fileVariable, TRUSTED_CERTIFICATES.directoryVariable]) {
+    const value = env[variable];
+    if (value !== undefined && value !== "") out[variable] = value;
+  }
   const secrets = secretVariables(host === null ? [] : [host]);
   const byRow = new Map([...secrets.values()].map((s) => [s.row, s]));
   const lacking = new Set();

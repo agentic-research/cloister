@@ -61,7 +61,11 @@ gateway only when `cloister-router` declares it in `cluster.toml` (ADR-0090
 §5). A literal is given as written. A secret is the value of the variable
 compose reads it from, in the shell that runs the task, and the run stops
 while that variable is unset or empty (ADR-0074 §4). Nothing else of the
-shell's environment is given.
+shell's environment is given, but for `SSL_CERT_FILE` and `SSL_CERT_DIR`,
+each when it is set and not empty: they say where this host keeps the
+certificates the gateway checks an `https://` upstream against, in place of
+the file and the directory workerd has built in (`/etc/ssl/cert.pem`,
+`/etc/ssl/certs`; ADR-0013, amended 2026-12-20).
 
 `task cluster:dev` runs the gateway through `wrangler dev`, so the rule
 above it applies there: it passes each literal `cloister-router` declares as

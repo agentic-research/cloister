@@ -11,13 +11,14 @@
 //
 // And it can run workerd under strace, where there is one, so a test can say
 // that workerd dialled nothing: not the Worker's requests, and nothing of its
-// own.
+// own. Or which files it opened.
 
 import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, realpathSync } from "node:fs";
+import { accessSync, constants, existsSync, mkdtempSync, realpathSync } from "node:fs";
 import { createServer, request } from "node:http";
 import { createRequire } from "node:module";
+import { delimiter, join } from "node:path";
 
 import { NO_NETWORK_BODY, NO_NETWORK_STATUS } from "../../cli/lib/cluster/workerd-no-network.mjs";
 
@@ -82,6 +83,32 @@ export async function getJson(socketPath, path) {
 /** The system calls by which a process dials an address or sends to one. */
 const DIALS = "connect,sendto,sendmsg,sendmmsg";
 
+/**
+ * strace's class of the system calls that take a file's name: every open is
+ * among them, by whichever call the architecture has for one.
+ */
+export const FILE_CALLS = "%file";
+
+/**
+ * The strace on this process's PATH, by its path. A traced workerd may be
+ * given an environment of its own (`env`), which is strace's too and may hold
+ * no PATH to find it by.
+ */
+function strace() {
+  for (const dir of (process.env.PATH ?? "").split(delimiter)) {
+    if (dir === "") continue;
+    const candidate = join(dir, "strace");
+    try {
+      accessSync(candidate, constants.X_OK);
+      return candidate;
+    } catch {
+      // Not in this directory.
+    }
+  }
+  // None on PATH: the name, so that what could not be run is said by the run.
+  return "strace";
+}
+
 let untraceable;
 
 /**
@@ -93,10 +120,29 @@ let untraceable;
 export function cannotTrace() {
   if (untraceable !== undefined) return untraceable;
   if (process.platform !== "linux") return (untraceable = `it takes Linux's strace, and this is ${process.platform}`);
-  const tried = spawnSync("strace", ["-qq", "-e", `trace=${DIALS}`, "-o", "/dev/null", process.execPath, "-e", "0"], { encoding: "utf8" });
+  const tried = spawnSync(strace(), ["-qq", "-e", `trace=${DIALS}`, "-o", "/dev/null", process.execPath, "-e", "0"], { encoding: "utf8" });
   if (tried.error) return (untraceable = `strace did not start (${tried.error.message})`);
   if (tried.status !== 0) return (untraceable = `strace could not trace a child here: ${tried.stderr.trim()}`);
   return (untraceable = null);
+}
+
+/**
+ * How a test that watches workerd's system calls is run. Where they cannot
+ * be watched (`cannotTrace`), `skip` is the reason, for the test's options.
+ * With CLOISTER_STRACE_REQUIRED=1, which CI sets, `skip` is false there too,
+ * and `assertWatched()` throws: the test runs, and fails on its first line.
+ *
+ * @returns {{skip: string | false, assertWatched: () => void}}
+ */
+export function watchGate() {
+  const reason = cannotTrace();
+  const required = process.env.CLOISTER_STRACE_REQUIRED === "1";
+  return {
+    skip: reason !== null && !required ? `workerd's system calls cannot be watched here: ${reason}` : false,
+    assertWatched() {
+      if (reason !== null) throw new Error(`CLOISTER_STRACE_REQUIRED=1, and workerd's system calls cannot be watched here: ${reason}`);
+    },
+  };
 }
 
 /**
@@ -112,6 +158,8 @@ export function cannotTrace() {
  * The file is whole once `stopWorkerd` has returned. A workerd that dialled
  * nothing leaves it empty: workerd reads and writes the sockets it accepts
  * with none of those calls. `cannotTrace()` says whether this machine can.
+ * `calls` names other calls to write down, as strace's `-e trace=` reads
+ * them (FILE_CALLS, for the files workerd opens).
  *
  * With `env`, workerd's environment is that and nothing else, as a
  * placement gives one: a binding taken `fromEnvironment` reads it. Without
@@ -119,15 +167,15 @@ export function cannotTrace() {
  *
  * @param {string[]} args workerd's arguments: `serve`, the config, flags
  * @param {string[]} sockets the unix sockets the config (or a `--socket-addr`) has it listen on
- * @param {{path?: string, binary?: string, trace?: string, env?: Record<string, string>}} [options] the path asked for; the binary, when not the pinned one; the file strace writes to; workerd's environment
+ * @param {{path?: string, binary?: string, trace?: string, calls?: string, env?: Record<string, string>}} [options] the path asked for; the binary, when not the pinned one; the file strace writes to, and the calls it writes down; workerd's environment
  * @returns {Promise<{child: import("node:child_process").ChildProcess, exited: Promise<{code: number | null, signal: string | null}>, output: () => string, signal: (name: string) => void}>}
  */
-export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD, trace, env } = {}) {
+export async function startWorkerd(args, sockets, { path = "/", binary = WORKERD, trace, calls = DIALS, env } = {}) {
   // Traced, workerd is strace's child, and the two get a process group of
   // their own. A signal to the group reaches workerd itself; strace sees it
   // exit, finishes the file and exits after it.
   const child = trace
-    ? spawn("strace", ["-f", "-qq", "-e", `trace=${DIALS}`, "-e", "signal=none", "-o", trace, binary, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true, env })
+    ? spawn(strace(), ["-f", "-qq", "-e", `trace=${calls}`, "-e", "signal=none", "-o", trace, binary, ...args], { stdio: ["ignore", "pipe", "pipe"], detached: true, env })
     : spawn(binary, args, { stdio: ["ignore", "pipe", "pipe"], env });
   const signal = (name) => (trace ? process.kill(-child.pid, name) : child.kill(name));
   let output = "";

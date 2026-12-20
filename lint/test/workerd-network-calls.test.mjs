@@ -58,21 +58,18 @@ import {
   REACHED,
   arrivalsOf,
   beforeNavigator,
-  cannotTrace,
   compatibilityDate,
   getJson,
   sandbox,
   startWorkerd,
   stopWorkerd,
   target,
+  watchGate,
 } from "../lib/workerd-run.mjs";
 
-const REQUIRED = process.env.CLOISTER_STRACE_REQUIRED === "1";
-const untraceable = cannotTrace();
 // Skipped only where the watch is not required. Where it is, each test runs
 // and fails on its first line.
-const skip = untraceable !== null && !REQUIRED ? `workerd's system calls cannot be watched here: ${untraceable}` : false;
-const assertWatched = () => assert.equal(untraceable, null, `CLOISTER_STRACE_REQUIRED=1, and workerd's system calls cannot be watched here: ${untraceable}`);
+const { skip, assertWatched } = watchGate();
 
 // GET /?host=<h>&port=<n>&tag=<t> answers with what became of each thing this
 // Worker asked of <h>:<n> with no binding, each under /<t>.
