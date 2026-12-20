@@ -238,14 +238,19 @@ function servingAs(stdout, bundle) {
   return Number(line.slice("serving as ".length));
 }
 
+/** Process `id`'s state as `ps` prints it, or "" when no process has the id. */
+function stateOf(id) {
+  const r = spawnSync("ps", ["-o", "stat=", "-p", String(id)], { encoding: "utf8" });
+  assert.equal(r.error, undefined, `ps did not run: ${r.error}`);
+  return r.stdout.trim();
+}
+
 /**
  * Whether process `id` still runs. A zombie has ended, and is listed until
  * its parent reaps it.
  */
 function stillRuns(id) {
-  const r = spawnSync("ps", ["-o", "stat=", "-p", String(id)], { encoding: "utf8" });
-  assert.equal(r.error, undefined, `ps did not run: ${r.error}`);
-  const state = r.stdout.trim();
+  const state = stateOf(id);
   return state !== "" && !state.startsWith("Z");
 }
 
@@ -530,13 +535,18 @@ test("a process that does not stop is killed with its group when the grace perio
   // Ignores the signal that asks it to stop, and so does what it starts.
   const stubborn = program(dir, "stubborn", ["trap '' TERM", "/bin/sleep 30 &", 'echo "serving as $$ with $!"', "wait $!"]);
   // Exits at once, and what it started holds its output.
-  const leaves = program(dir, "leaves", ["/bin/sleep 30 &", 'echo "left $!"', "printf 'and a last line, with no newline'", "exit 0"]);
+  const leaves = program(dir, "leaves", ["/bin/sleep 30 &", 'echo "left $! as $$"', "printf 'and a last line, with no newline'", "exit 0"]);
   const run = start(t, dir, { [binVariable("tool")]: stubborn, [binVariable("other")]: leaves });
   await run.seen("[tool]               serving as ", "[other]              left ");
   const ids = (bundle, pattern) => printedBy(run.out.stdout, bundle).map((line) => pattern.exec(line)).find(Boolean).slice(1).map(Number);
   const [leader, started] = ids("tool", /^serving as (\d+) with (\d+)$/);
-  const [left] = ids("other", /^left (\d+)$/);
+  const [left, exited] = ids("other", /^left (\d+) as (\d+)$/);
   t.after(() => { if (stillRuns(left)) process.kill(left, "SIGKILL"); });
+  // The launcher learns that a process has exited when it reaps it, and until
+  // then the process's group is the launcher's to stop, with what it left in
+  // it (`signalGroup`). So the run is stopped once the launcher has reaped
+  // it: a reaped process is no longer listed, and a zombie is.
+  await until(() => stateOf(exited) === "", "the launcher did not reap the process that exited");
   const asked = Date.now();
   run.child.kill("SIGTERM");
   const r = await run.over;
