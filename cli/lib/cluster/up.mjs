@@ -43,6 +43,7 @@ import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platform.mjs";
 import { hostRuntimeEnv, resolveHostRuntime } from "../runtime/compatibility-client.mjs";
+import { STOP_SIGNALS } from "../stop-signals.mjs";
 import { MAX_UNIX_SOCKET_PATH } from "./connections.mjs";
 import { describeEdge, edgePorts, openEdgeListeners } from "./edge-relay.mjs";
 
@@ -134,9 +135,6 @@ export function makeChannelDir(makeTemp = mkdtempSync, realpath = realpathSync) 
 export function bindPaths(plan) {
   return (plan.confinement?.unixSocket?.allow ?? []).filter((g) => g.mode === "bind").map((g) => g.path);
 }
-
-/** Signals that stop the cluster (never kill `up` and orphan its runs). */
-export const STOP_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]);
 
 /**
  * Bring the env up and supervise it until a stop request or a run ends on its

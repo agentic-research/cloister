@@ -208,7 +208,9 @@ export const COMMANDS = [
     detail:
       "Finds every *.test.mjs file under cli/test, lint/test, gen/test and dev/test, plus the nono harness checks, " +
       "sorts them, and runs them once. Adding a test does not require editing " +
-      "the Taskfile or another filename list.",
+      "the Taskfile or another filename list. The tests run in a process group of their own. " +
+      "A signal that asks the run to stop (SIGINT, which is Ctrl-C, SIGTERM, SIGHUP or SIGQUIT) kills " +
+      "that group, removes the run's temp directories, and ends the run with 128 plus the signal's number.",
     flags: [
       { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
     ],
