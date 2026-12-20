@@ -41,6 +41,15 @@ environment:
   # service entry. It is the gateway's declared state, which every placement
   # mounts here (ADR-0078 §4).
   CLOISTER_DATA: /data
+  # The certificates the gateway trusts when it asks for an https:// URL
+  # (config.capnp's "internet"; ADR-0013, amended 2026-12-20). workerd reads
+  # them from /etc/ssl/cert.pem, unless this names a file, which it then
+  # reads in that one's place (lint/test/workerd-outbound-tls.test.mjs
+  # watches both). This names the file ca-certificates-bundle is listed
+  # above for, so the image says where its certificates are, whatever else
+  # the package links to them. melange.yaml's test asks for the same file,
+  # and that test holds the two to each other.
+  SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt
 
 paths:
   - path: /data

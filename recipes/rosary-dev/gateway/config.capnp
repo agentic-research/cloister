@@ -24,23 +24,36 @@ const config :Workerd.Config = (
       worker = .cloisterWorker,
     ),
 
-    # Internet egress — used by Workers as `globalOutbound` for any
-    # outbound fetch() that does NOT route through a named service
-    # binding. It is also where workerd sends a Worker that sets no
-    # `globalOutbound`: the schema's default names this service. Per
-    # ADR-0013 a cluster-tier bundle's Worker is not sent here at all:
-    # Inv 1 holds its `globalOutbound` to the no-network Worker
-    # (cli/lib/cluster/workerd-no-network.mjs). For the gateway this
-    # entry stays public-only (the workerd SSRF default) so the only way
-    # to reach an in-cluster upstream is through an explicit
-    # ExternalServer + Service binding declared below. Loopback /
-    # private-network egress is intentionally absent
-    # — earlier shared-netns deployments needed `127.0.0.0/8` here to
-    # reach localhost upstreams; cloister-b65a20 replaced that with
-    # named-service routing so the ACL can stay tight.
+    # Internet egress: where the gateway's fetch() goes when it names no
+    # service binding. This is the service workerd defines for a config that
+    # declares none, written out as workerd's schema writes it (workerd.capnp,
+    # on `Config.services`), and Inv 22 holds it to that and nothing more
+    # (ADR-0013, amended 2026-12-20).
+    #
+    # `allow = ["public"]` is publicly routable addresses only, so the only
+    # way to an in-cluster upstream is a binding to an external service
+    # declared below. Loopback and private addresses are absent on purpose:
+    # earlier shared-netns deployments needed `127.0.0.0/8` here to reach
+    # localhost upstreams, and cloister-b65a20 replaced that with named
+    # services.
+    #
+    # `tlsOptions` is what gives the service TLS. A network service that sets
+    # none fails every https:// URL before it dials, as this one did until
+    # 2026-12-20, and the gateway sends a credential to the upstream it was
+    # stored for over https (ADR-0082). `trustBrowserCas` checks the server's
+    # certificate against the authorities of the place workerd runs in: the
+    # image's certificate bundle, or the host's under `task serve:local`.
+    # lint/test/workerd-outbound-tls.test.mjs runs each case.
+    #
+    # It is also where workerd sends a Worker that sets no `globalOutbound`:
+    # the schema's default names this service. Per ADR-0013 a cluster-tier
+    # bundle's Worker is not sent here at all: Inv 1 holds its
+    # `globalOutbound` to the no-network Worker
+    # (cli/lib/cluster/workerd-no-network.mjs).
     ( name = "internet",
       network = (
         allow = ["public"],
+        tlsOptions = ( trustBrowserCas = true ),
       ),
     ),
 
@@ -291,7 +304,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:92121fb2d6b1b28c8d02236bf7364931c8be8dffbea533e6a5aa695f7311739d" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:9a67046d99961d215dd8a63a225cb80c4915975756fa3fe5ada847f957155e91" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway

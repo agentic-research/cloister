@@ -174,6 +174,13 @@ empty, and name it
 `task serve:local` reads the shell alone: the `.env` file is compose's own,
 so export what it holds.
 
+The gateway checks an `https://` upstream against the certificates this host
+trusts. workerd reads them from `/etc/ssl/cert.pem` and `/etc/ssl/certs`. A
+host that keeps them elsewhere names the file in `SSL_CERT_FILE` or the
+directory in `SSL_CERT_DIR`, and `task serve:local` hands those two on from
+the shell
+([ADR-0013](docs/adr/0013-slice-grant-enforcement.md), amended 2026-12-20).
+
 **Where DO SQLite lands:** Path B writes to `/data/do` by default (the OCI
 image keeps its store at `/data`, the gateway's declared state, per
 [ADR-0078 §4](docs/adr/0078-needs-are-declared-once-every-placement-provides-them.md)).

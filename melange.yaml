@@ -140,6 +140,12 @@ test:
         /usr/bin/workerd --version
         test -f /usr/share/cloister/index.js
         test -f /usr/share/cloister/code.capnp
+        # The certificates workerd trusts in the image are in the file
+        # apko.yaml's SSL_CERT_FILE names. The runtime dependency
+        # ca-certificates-bundle is what puts it there, and this says
+        # whether it did (lint/test/workerd-outbound-tls.test.mjs holds this
+        # line to apko.yaml's).
+        test -s /etc/ssl/certs/ca-certificates.crt
 
 update:
   enabled: true
