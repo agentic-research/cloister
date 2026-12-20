@@ -50,8 +50,13 @@ serves its own routes (this is the substrate-as-shell pattern; ADR-0030
 - **Path-prefix routing** (§13.7.6(b)): `curl https://router/t/bob/foo`
   is dispatched to bob's workerd with `/foo` (prefix stripped).
 - **SNI routing**: `curl --resolve alice.cluster.example:8787:127.0.0.1
-  https://alice.cluster.example/anything` reaches alice's workerd
-  unchanged.
+  https://alice.cluster.example/anything` reaches alice's workerd with
+  its path and query as sent.
+- **What a tenant reads as its host**: in both modes the router addresses
+  the request to the authority it dials the tenant at, so a tenant reads
+  that as `Host`, not the name the client called
+  ([ADR-0075](../../docs/adr/0075-one-graph.md) §18). Here each tenant is
+  served on a unix socket, so it reads `localhost`.
 - **Unwired-binding throttle** (`cloister-9339c0` / §13.7.6(d)):
   repeated probes against a tenant whose binding the operator declared
   but didn't wire emit AT MOST ONE structured log line per binding,

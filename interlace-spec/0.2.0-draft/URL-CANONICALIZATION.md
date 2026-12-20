@@ -787,6 +787,15 @@ Receipts (RECEIPTS.md) inherit the canonical bytes via
 `request_hash = SHA-256(canonicalRequestBytesV2(...))`. The receipts
 implementation lands in the same 0.2.0 cutover.
 
+Cloister's own tenant dispatch is one of the proxies of §2. Its router
+sends a tenant the caller's path and query addressed to the authority it
+dials the tenant at, so the host and the scheme are rewritten (§2.2,
+§2.6), and in path-prefix mode it strips the row's `matchValue` first
+(§2.1). A tenant that verifies leases therefore declares as its `prefix`
+whatever a proxy in front of the router strips, followed by that
+`matchValue`. See
+[cloister's threat model](../../docs/security/threat-model.md), §13.7.9.
+
 ## 9. Open questions
 
 1. **`prefix` discovery race during P's first contact.** P needs A's
@@ -843,6 +852,20 @@ implementation lands in the same 0.2.0 cutover.
    POST-over-HTTP only. If v0.3.0 adds a WebSocket binding, the URL
    the client connects to is significant for routing and `Origin`
    binding. Defer.
+
+8. **What names the recipient.** With the host out of the signed
+   bytes, nothing in them names A. Two recipients that trust one
+   master and serve the same path-suffix verify the same envelope
+   until the cert expires, each against its own `seen_nonces` ledger,
+   so one that receives an envelope can send it on to the other. Under
+   0.1.0 the signed URL's host told them apart wherever it reached A
+   unrewritten. Two tenants behind one cloister router are such a pair
+   ([cloister's threat model](../../docs/security/threat-model.md),
+   §13.7.9). Candidates: the recipient named in the cert's scope, which
+   cloister plans per tenant
+   ([ADR-0034](../../docs/adr/0034-multi-tenant-access-spec.md)), or a
+   recipient field in the canonical bytes, taken from the `index.json`
+   P already fetches for the prefix. Needs an answer before the freeze.
 
 ## 10. References
 
