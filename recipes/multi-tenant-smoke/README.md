@@ -50,8 +50,11 @@ serves its own routes (this is the substrate-as-shell pattern; ADR-0030
 - **Path-prefix routing** (§13.7.6(b)): `curl https://router/t/bob/foo`
   is dispatched to bob's workerd with `/foo` (prefix stripped).
 - **SNI routing**: `curl --resolve alice.cluster.example:8787:127.0.0.1
-  https://alice.cluster.example/anything` reaches alice's workerd with
-  its path and query as sent.
+  http://alice.cluster.example:8787/anything` reaches alice's workerd with
+  its path and query as sent. The router listens for plain HTTP on 8787
+  and matches the name the request's URL carries, so this is the request
+  a local run answers; a proxy that terminates TLS in front of it sends
+  the same name on.
 - **What a tenant reads as its host**: in both modes the router addresses
   the request to the authority it dials the tenant at, so a tenant reads
   that as `Host`, not the name the client called

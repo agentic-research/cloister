@@ -405,7 +405,7 @@ function main(argv) {
   if (!dry) {
     process.stdout.write(
       "\n  Next: task cluster:resolve && task cluster:emit cluster:ts\n" +
-      "        then task lint && task rs:test --force\n",
+      "        then task lint && task rs:test\n",
     );
   }
   return 0;
