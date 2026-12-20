@@ -182,23 +182,22 @@ const cloisterWorker :Workerd.Worker = (
     ),
 
     # CredentialVault KEK URL — picks where the vault DO resolves its
-    # KEK from. MUST be a non-empty URL spec per ADR-0014 v2
-    # (amendment 2026-05-12, cloister-125199). Empty throws at vault-DO
-    # construction time with an actionable error pointing at
-    # `task dev:bootstrap` (cloister-12e706).
+    # KEK from (ADR-0014). MUST be a non-empty URL spec per ADR-0014 v2
+    # (amendment 2026-05-12, cloister-125199). Empty throws when the
+    # vault first needs its key, saying where to set it.
     #
-    # Supported schemes:
-    #   - keychain://name             (macOS, via trust-anchor-helper)
-    #   - secret-tool://name          (Linux libsecret, via helper)
-    #   - file:///path/to/file        (CI, ephemeral file)
-    #   - env://VAR?recipient=<URL>   (age-encrypted carrier; recipient
-    #                                  resolved via another scheme —
-    #                                  never plaintext)
-    #   - http(s)://helper/...        (any HTTP-reachable secret service)
+    # Schemes (vault/src/kek-source.ts):
+    #   - env://NAME    the variable NAME. The gateway's host declares
+    #                   this literal and NAME as a secret, and the render
+    #                   binds NAME (ADR-0090 §5, amended 2026-12-20)
+    #   - keychain://, secret-tool://, op://, apple-password://,
+    #     keyring://, http(s)://
+    #                   asked of the key helper bound as KEK_HELPER
+    #                   (HELPER_SCHEMES)
     #
-    # The legacy `env://VAR=<plaintext>` carrier is gone. Plaintext key
-    # material is not representable in committed config. The
-    # VAULT_KEK_SECRET text binding from v1 has been deleted.
+    # file:// is refused (ADR-0014, amended 2026-12-09). The v1
+    # VAULT_KEK_SECRET text binding has been deleted: no binding of a
+    # fixed name holds the key.
     #
     # A configuration value, so it is taken from the environment, as the
     # bindings below are.
@@ -299,7 +298,7 @@ const cloisterWorker :Workerd.Worker = (
     # with and of the one the image's code was built with. The gateway reads
     # all three when it starts.
     ( name = "CLOISTER_GATEWAY", json = embed "gateway.json" ),
-    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:9a67046d99961d215dd8a63a225cb80c4915975756fa3fe5ada847f957155e91" ),
+    ( name = "CLOISTER_TEMPLATE_RENDERED", text = "sha256:aca621e256aff1bb5c2b7b080ee2df84146a39787a9ce59ed89dcd8218dea41f" ),
     ( name = "CLOISTER_TEMPLATE_BUILT", text = Code.templateDigest ),
     # The authority the host dials each binding at, which every placement
     # sets in the host's environment from the addresses it gives. The gateway

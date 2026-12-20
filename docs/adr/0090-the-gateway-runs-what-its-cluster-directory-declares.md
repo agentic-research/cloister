@@ -7,6 +7,7 @@ tracking-bead: cloister-ca2582
 relates_to:
   - 0004-capnp-manifest.md
   - 0013-slice-grant-enforcement.md
+  - 0014-pluggable-kek-source.md
   - 0017-emit-workerd-config-generator.md
   - 0031-cloister-capnp-as-build-artifact.md
   - 0074-the-graph-is-derived-cluster-toml-holds-intent.md
@@ -304,6 +305,39 @@ name read in `src/` that neither path declares, except dev mode's
 (`CLOISTER_MODE` and `DEV_*`, as `lint:no-dev-mode` reads them), which only a
 dev run supplies.
 
+**Amended 2026-12-20: the vault's key.** The vault reads its key from where
+`VAULT_KEK_SOURCE` says ([ADR-0014](0014-pluggable-kek-source.md)): for
+`env://NAME`, the variable `NAME`, and for the other schemes, the key helper
+bound as `KEK_HELPER`. Under workerd it could read neither. The render kept a
+value row only where the template or the declaration takes its name, and
+neither takes `NAME`, which a deployment chooses, so a row of that name was
+refused as a value no binding reads, and the spec named a binding no config
+held. Only `task serve:local` gives `KEK_HELPER` an address. Under compose,
+and wherever the image runs, the vault had no key source it could read.
+
+The render binds `NAME` on the gateway's Worker, `( name = "NAME",
+fromEnvironment = "NAME" )`, when the host declares `VAULT_KEK_SOURCE` as the
+literal `env://NAME`, read as the vault reads it, trimmed
+(`keySourceVariable`, `cli/lib/cluster/gateway-config.mjs`). The host
+declares `NAME` as a secret, which each placement gives as it gives any
+secret of the host's (compose from its environment, `task serve:local` from
+the shell). The render refuses a name the vault refuses or no env row can
+have, a name the config binds as something else (the template, the render
+itself, a connection, an input, or the text the declaration names), a host
+that declares no row of that name, and a row of it written as a literal,
+which would put the key in `cluster.toml` and in what is rendered from it. A
+key source declared as a secret names its variable in no file, nor does one
+of the helper's schemes, so the render binds none for them; the refusal of a
+secret row nothing takes says how to name it as the key.
+
+`lint:binding-parity` holds the binding on the workerd path as the variable
+the host's key source names (§8, amended 2026-12-20), Inv 2 requires the host
+to list it in `holdsCredential`, and `dev/test/serve-local.test.mjs` runs
+workerd on a config rendered for such a host, with the vault's own code
+bundled from this checkout: the key the shell holds reaches the vault, and
+the render reads each of a list of key sources as the vault does. The
+helper's schemes still reach no helper under compose or the image.
+
 ### 6. A config rendered for other code is refused at start
 
 The config takes the code's Durable Object namespaces from the image, and
@@ -471,6 +505,14 @@ under workerd is one: the declaration names it for Cloudflare alone. Each
 binding on the root's two paths, and on each recipe's workerd path, is read
 or named.
 
+**Amended 2026-12-20.** One binding the workerd path declares is read by a
+name no file of the code holds: the variable the gateway host's key source
+names, which the render binds (§5, amended 2026-12-20) and the vault reads
+by the name the spec gives (`ConfiguredName`). The rail reads each cluster
+directory's `cluster.toml` for it (`keyVariables`) and holds it as that, a
+text, on workerd alone. On Cloudflare the key is a secret, which no file
+holds, so a `[vars]` entry of its name is still refused.
+
 ## Not decided here
 
 - **A Worker that a host runs for another bundle** has no code in any image
@@ -530,6 +572,6 @@ or named.
 | §1 the image carries code, §2 `gateway/config.capnp`, §3's two entries, §4 compose, §6 | built (slice 2). The build writes `code.capnp` beside the modules wrangler bundles (`gen/emit-workerd-code.mjs`, through `codeCapnp` in `cli/lib/cluster/gateway-config.mjs`), and the image recipe installs the three under `/usr/share/cloister`. `gen/test/emit-workerd-code.test.mjs` runs the recipe's stage step and serves this repository's `gateway/` with what it installs, by the image's command; no CI job builds the image itself. That command is `GATEWAY_ARGS` (`cli/lib/cluster/gateway-host.mjs`), which `apko.yaml` and every gateway host's `args` are held to. `cloister cluster generate` renders `gateway/config.capnp` (`renderGatewayConfig`) for a cluster that runs the gateway's Worker in a bundle, and `--check`, `recipes:check` and `cluster up` compare it as they compare the compose file. The workerd entry, `src/index.ts`, reads the declaration from `CLOISTER_GATEWAY` once the two digests agree (`renderedDeclaration`, `src/gateway.ts`); the Cloudflare entry, `src/cloudflare.ts`, imports `gateway/gateway.json`. The compose lowering mounts `gateway/` read-only at `/etc/cloister`, and so does `task image:run`; `task serve:local` serves `gateway/config.capnp` from the checkout, with the code `task build:local` builds. The parser refuses a gateway host that its placements do not give the directory (`assertGatewayHost`), and `hostStartProblem` reads `-I<dir>` only joined to its flag. `lint:binding-parity` counted the three bindings the render writes as declared on the workerd path alone, until it read the rendered config (§8). `recipes/multi-tenant-smoke`'s tenants stop at start, as Consequences says |
 | §4 Kubernetes and Knative | not built. The gateway's host declares state, which the Kubernetes lowering does not give yet ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4, where a claim mounted at `/data` is that engineering), so the parser refuses the placement before the ConfigMap would matter. The ConfigMap is built with the claim |
 | §4 microVM | not built. It waits on the gateway running as a guest; until then the parser refuses a microVM placement of the gateway's host |
-| §5 configuration values | built (slice 3). Under compose a secret of the gateway's host is taken from compose's environment (ADR-0074 §4, amendment of 2026-12-09), and a microVM refuses one (§5, "As built"). `renderGatewayConfig` keeps a binding the template takes `fromEnvironment` when the gateway's host declares the value (`gatewayValueRows`, `cli/lib/cluster/hosts.mjs`) and binds it to the empty text otherwise, and `templateEnvironment` names them. Since §8's third amendment the actor's public key is not one of them: the render binds the text the declaration names for it the same way. Every placement sets the host's value rows through `placedEnvRows`: compose writes a literal, `task cluster:dev` passes one as `--var`, and `task serve:local` gives one to workerd with nothing else of the shell's environment, and a secret from the variable compose reads it from (ADR-0074 §4, amendment of 2026-12-19). `gen/test/emit-workerd-code.test.mjs` runs the image's workerd on three configs: a declared value it is given is read, a declared value its process lacks reads as unset, and the committed config, which declares none, reads none whatever the process has |
+| §5 configuration values | built (slice 3). Under compose a secret of the gateway's host is taken from compose's environment (ADR-0074 §4, amendment of 2026-12-09), and a microVM refuses one (§5, "As built"). `renderGatewayConfig` keeps a binding the template takes `fromEnvironment` when the gateway's host declares the value (`gatewayValueRows`, `cli/lib/cluster/hosts.mjs`) and binds it to the empty text otherwise, and `templateEnvironment` names them. Since §8's third amendment the actor's public key is not one of them: the render binds the text the declaration names for it the same way. Every placement sets the host's value rows through `placedEnvRows`: compose writes a literal, `task cluster:dev` passes one as `--var`, and `task serve:local` gives one to workerd with nothing else of the shell's environment, and a secret from the variable compose reads it from (ADR-0074 §4, amendment of 2026-12-19). `gen/test/emit-workerd-code.test.mjs` runs the image's workerd on three configs: a declared value it is given is read, a declared value its process lacks reads as unset, and the committed config, which declares none, reads none whatever the process has. Since 2026-12-20 the render binds the variable a literal `env://` key source of the host's names, a secret of the host's (§5, amended 2026-12-20), and `dev/test/serve-local.test.mjs` reads a key through it with the vault's own code |
 | §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. Since the amendment of 2026-12-09 it reads what the code reads by type, with each read's kind, which each path must declare (`lint/lib/env-reads.mjs`), and refuses a value of `CoreEnv` or `Env` that loses their properties anywhere but `bindingNamed`. Since its second amendment it holds each name a cluster directory's declaration gives on each path that binds it, as its kind, and refuses a name that reaches a reader from anywhere but the declaration. Since its third it refuses a binding a path declares that no code reads and the declaration names for no field of that path (`unreadBindingViolations`), and the render refuses an `httpProxy` route. The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge") |
 | The notes in ADR-0004, ADR-0017, ADR-0031 and ADR-0089 | written with this ADR |

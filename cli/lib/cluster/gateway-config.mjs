@@ -21,13 +21,15 @@
 // external service (workerd-bindings.mjs, ADR-0075 §14); a socket for each
 // port the host declares, serving its own Worker; each configuration value
 // the host gives, bound to its environment (§5), and so the text binding the
-// declaration names for the actor's public key (§8); and the digest of the
-// template it was rendered with. The gateway compares the two digests when it
-// starts and refuses to start when they differ (§6): a binding the code reads
-// comes from the template, and so does a Durable Object namespace a binding
-// names. It binds one value no cluster declares, too: CLOISTER_AUTHORITIES,
-// the authority the host dials each binding at, which every placement sets in
-// the host's environment from the addresses it gives (ADR-0075 §18).
+// declaration names for the actor's public key (§8), and the variable the
+// host's key source names, the vault's key (§5, amended 2026-12-20); and the
+// digest of the template it was rendered with. The gateway compares the two
+// digests when it starts and refuses to start when they differ (§6): a
+// binding the code reads comes from the template, and so does a Durable
+// Object namespace a binding names. It binds one value no cluster declares,
+// too: CLOISTER_AUTHORITIES, the authority the host dials each binding at,
+// which every placement sets in the host's environment from the addresses it
+// gives (ADR-0075 §18).
 //
 // Both read the template as text (capnp-text.mjs), at places it marks, so
 // neither needs a capnp compiler. Their tests evaluate what they write.
@@ -36,6 +38,7 @@ import { createHash } from "node:crypto";
 
 import { CODE, COMMENT, STRING, enclosingStruct, lex, lineOf, lineStart, listStructs, markerLines, plainString, structFields } from "./capnp-text.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_IMPORT_PATH, GATEWAY_MOUNT, GATEWAY_WORKER, gatewayHost } from "./gateway-host.mjs";
+import { envSource } from "./connections.mjs";
 import { BINDING_PROTOCOLS, gatewayValueRows } from "./hosts.mjs";
 import { bindingNameProblem } from "./worker-connections.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER, configConnections, emitConnectionBindings, inputBindings } from "./workerd-bindings.mjs";
@@ -364,6 +367,48 @@ function declaredTextNames(declaration) {
   return [{ field: "actor.pubkeyBinding", name }];
 }
 
+/**
+ * The binding the vault reads its key source from (ADR-0014): a URL spec,
+ * which `kekSourceSpec` reads (src/vault-store.ts), and which the template
+ * takes from the environment (§5). lint/test/binding-parity.test.mjs holds
+ * the name to the code's read.
+ */
+export const KEY_SOURCE_BINDING = "VAULT_KEK_SOURCE";
+
+/** The scheme of a key source that names a variable (`buildKekSource`, vault/src/kek-source.ts). */
+const VARIABLE_SCHEME = "env://";
+
+/**
+ * The variable the vault reads its key from, when the gateway's host declares
+ * its key source as a literal that names one, `env://NAME` (ADR-0014): NAME,
+ * read as the vault reads it, from the spec trimmed (`kekSourceSpec`,
+ * src/vault-store.ts). The render binds it from the host's environment
+ * (ADR-0090 §5, amended 2026-12-20). Null when the host declares no key
+ * source, a secret one, or one of another scheme: no file says which
+ * variable those name, so the render binds none.
+ *
+ * Throws for a literal whose name the vault refuses (`EnvKekSource`: empty,
+ * or a character that is not a letter, digit or "_"), and for one no env row
+ * can have: under workerd it names nothing the render could bind.
+ *
+ * @param {object | null} host the gateway's host (`gatewayHost`)
+ * @returns {string | null}
+ */
+export function keySourceVariable(host) {
+  const row = gatewayValueRows(host).find((r) => r?.name === KEY_SOURCE_BINDING);
+  if (row === undefined || envSource(row) !== "value" || typeof row.value !== "string") return null;
+  const spec = row.value.trim();
+  if (!spec.startsWith(VARIABLE_SCHEME)) return null;
+  const name = spec.slice(VARIABLE_SCHEME.length);
+  const where = `bundle "${host.name}" declares ${KEY_SOURCE_BINDING} as ${JSON.stringify(row.value)}, a key source the vault reads from the variable it names (ADR-0014)`;
+  if (name === "" || /[^A-Za-z0-9_]/.test(name)) {
+    throw new Error(`${where}, and the vault refuses ${name === "" ? "an empty name" : JSON.stringify(name)}: a name is letters, digits and "_" (vault/src/kek-source.ts)`);
+  }
+  const problem = bindingNameProblem(name);
+  if (problem !== null) throw new Error(`${where}, and no env row can be named ${JSON.stringify(name)}: ${problem}`);
+  return name;
+}
+
 /** The indentation of the line `offset` is on. */
 function indentAt(src, offset) {
   const start = lineStart(src, offset);
@@ -397,6 +442,11 @@ function headerEnd(src, kind) {
  * when it does not, as the template's are. It writes none for a name the
  * template binds as a text, whose binding stands.
  *
+ * The variable a literal `env://NAME` key source of the host's names
+ * (`keySourceVariable`) is the vault's key, which a deployment names (§5,
+ * amended 2026-12-20). The render writes it as a binding of its own, taken
+ * from the environment, and the host declares it as a secret.
+ *
  * Throws, by name: for a cluster no bundle of which runs the gateway; for a
  * template whose built Worker is not the gateway's, that embeds a file
  * anywhere but in that Worker's modules (a path in the rendered config is
@@ -404,9 +454,12 @@ function headerEnd(src, kind) {
  * render writes the list, so one written there would serve nothing), or that
  * takes a value from the environment other than as `environmentBindings`
  * reads one; for a configuration value of the host's that neither the
- * template nor the declaration takes; for a name the declaration gives a text
- * that the config binds as something else (the template, a connection, an
- * input, or the render itself); for an `httpProxy` route, whose URL var a
+ * template, the declaration nor its key source takes; for a name the
+ * declaration gives a text that the config binds as something else (the
+ * template, a connection, an input, or the render itself); for a key source
+ * whose variable the vault refuses, that the config binds as something else,
+ * that the host does not declare, or declares as a literal, which would write
+ * the key into cluster.toml; for an `httpProxy` route, whose URL var a
  * workerd config cannot hold (§5); for a port its socket cannot serve; and
  * for a connection the bindings cannot carry (emitConnectionBindings).
  *
@@ -485,17 +538,23 @@ export function renderGatewayConfig(template, cluster, declaration) {
   }
 
   // §8: a text the declaration names is bound here, as a value of the
-  // configuration is, unless the template binds it as a text already.
+  // configuration is, unless the template binds it as a text already. So is
+  // the variable the host's key source names (§5, amended 2026-12-20).
+  const keyVariable = keySourceVariable(host);
   const written = [];
-  if (textNames.length > 0) {
-    const bound = templateBindings(template, kind, built.fields.bindings);
-    const generated = new Map([
+  let bound = [];
+  let generated = new Map();
+  if (textNames.length > 0 || keyVariable !== null) {
+    bound = templateBindings(template, kind, built.fields.bindings);
+    generated = new Map([
       ...Object.values(GATEWAY_BINDINGS).map((name) => [name, "a binding the render writes (ADR-0090 §2, §6)"]),
       ...configConnections(cluster, [built.worker])
         .filter((r) => r.worker === built.worker)
         .map((r) => [r.name, `the binding of connection "${r.connection}", a service (ADR-0075 §14)`]),
       ...inputBindings(cluster, [built.worker]).map((r) => [r.name, `the binding of ${r.inputs.length === 1 ? "input" : "inputs"} ${r.inputs.map((i) => `"${i}"`).join(", ")}, a service (ADR-0075 §17)`]),
     ]);
+  }
+  if (textNames.length > 0) {
     for (const { field, name } of textNames) {
       const where = `gateway.json names "${name}" as ${field}, which the gateway's Worker reads as a text`;
       const other = bound.find((b) => b.name === name && b.member !== "text" && b.member !== "fromEnvironment");
@@ -509,17 +568,51 @@ export function renderGatewayConfig(template, cluster, declaration) {
     }
   }
 
+  // §5, amended 2026-12-20: the vault's key is the variable a literal env://
+  // key source names. It is a secret of the host's, bound as a value is, and
+  // a binding of its own.
+  const rows = gatewayValueRows(host);
+  if (keyVariable !== null) {
+    const where = `bundle "${host.name}" declares ${KEY_SOURCE_BINDING} as "env://${keyVariable}", so the vault reads its key from the variable "${keyVariable}"`;
+    const inTemplate = bound.find((b) => b.name === keyVariable);
+    const declared = textNames.find((t) => t.name === keyVariable);
+    const taken =
+      generated.get(keyVariable) ??
+      (inTemplate === undefined ? undefined : `a binding config.capnp writes as ${inTemplate.member}`) ??
+      (declared === undefined ? undefined : `the text gateway.json names as ${declared.field}`);
+    if (taken !== undefined) {
+      throw new Error(`${where}, and "${keyVariable}" is ${taken}. The key is a binding of its own: name another variable (ADR-0014, ADR-0090 §5)`);
+    }
+    const row = rows.find((r) => r.name === keyVariable);
+    if (row === undefined) {
+      throw new Error(
+        `${where}, and it declares no env row of that name, so the vault would read no key. Declare the row as a secret, ` +
+          `\`name = "${keyVariable}"\` with \`secret\` naming the secret that holds the key, which the placement sets (ADR-0014, ADR-0074 §4, ADR-0090 §5)`,
+      );
+    }
+    if (envSource(row) !== "secret") {
+      throw new Error(
+        `${where}, and it declares "${keyVariable}" as a literal, so the key would be written in cluster.toml and in what is ` +
+          `rendered from it. Declare the row as a secret, which the placement sets from its store (ADR-0014, amendment of 2026-05-12; ADR-0074 §4)`,
+      );
+    }
+  }
+
   // §5: a configuration value is the host's, and only a declared one is read.
   const environment = environmentBindings(template, kind, built.fields.bindings);
-  const given = new Set(gatewayValueRows(host).map((row) => row.name));
+  const given = new Set(rows.map((row) => row.name));
   for (const name of given) {
-    if (environment.some((b) => b.name === name) || written.some((w) => w.name === name)) continue;
+    if (environment.some((b) => b.name === name) || written.some((w) => w.name === name) || name === keyVariable) continue;
     const takes = [...environment.map((b) => b.name), ...written.map((w) => w.name)];
+    const secret = envSource(rows.find((r) => r.name === name)) === "secret";
     throw new Error(
       `bundle "${host.name}" runs the gateway, and its env row "${name}" is bound to no connection, so it is a value of ` +
         `the gateway's configuration, and neither config.capnp nor gateway.json takes one of that name from its environment` +
         (takes.length === 0 ? "" : `: they take ${takes.map((n) => `"${n}"`).join(", ")}`) +
-        `. A Worker reads a variable only through a binding (ADR-0090 §5, §8)`,
+        `. A Worker reads a variable only through a binding (ADR-0090 §5, §8)` +
+        (secret && keyVariable === null && environment.some((b) => b.name === KEY_SOURCE_BINDING)
+          ? `. If "${name}" holds the vault's key, declare ${KEY_SOURCE_BINDING} as the literal "env://${name}": the render binds the variable a literal key source names (ADR-0014, ADR-0090 §5)`
+          : ""),
     );
   }
 
@@ -549,6 +642,12 @@ export function renderGatewayConfig(template, cluster, declaration) {
         `# when "${host.name}" declares the value, which the placement sets in its`,
         `# environment, and is the empty text when it does not.${written.length === 0 ? "" : " So is a text"}`,
         ...(written.length === 0 ? [] : [`# binding gateway.json names, the actor's public key (§8).`]),
+        ...(keyVariable === null
+          ? []
+          : [
+              `# The vault's key is the variable "${host.name}"'s ${KEY_SOURCE_BINDING} names,`,
+              `# a secret the placement sets, taken \`fromEnvironment\` too (ADR-0014, §5).`,
+            ]),
         ``,
         ``,
       ].join("\n"),
@@ -588,6 +687,13 @@ export function renderGatewayConfig(template, cluster, declaration) {
           `${bindingIndent}# ${given.has(name) ? `"${host.name}" declares its value, which the placement sets (§5).` : `"${host.name}" declares no value of that name, so it is empty (§5).`}`,
           `${bindingIndent}( name = ${capnpString(name)}, ${given.has(name) ? `fromEnvironment = ${capnpString(name)}` : 'text = ""'} ),`,
         ]),
+        ...(keyVariable === null
+          ? []
+          : [
+              `${bindingIndent}# The vault's key: "${host.name}" declares ${KEY_SOURCE_BINDING} as "env://${keyVariable}",`,
+              `${bindingIndent}# and "${keyVariable}" as a secret, which the placement sets (ADR-0014, ADR-0090 §5).`,
+              `${bindingIndent}( name = ${capnpString(keyVariable)}, fromEnvironment = ${capnpString(keyVariable)} ),`,
+            ]),
         ``,
       ].join("\n"),
     },

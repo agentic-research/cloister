@@ -1435,6 +1435,79 @@ test("Inv 2 (gap 2) — custom credential binding name is enforceable via manife
   }
 });
 
+// The vault's key: the gateway's Worker takes its key source from its host's
+// environment, as config.capnp's does, and the host declares the key source
+// as the literal env://VAULT_KEK and VAULT_KEK as a secret. The render binds
+// VAULT_KEK on the Worker (ADR-0014, ADR-0090 §5, amended 2026-12-20).
+const KEY_SOURCE_ENV = { name: "VAULT_KEK_SOURCE", capnp: 'fromEnvironment = "VAULT_KEK_SOURCE"' };
+const keyRows = (spec = "env://VAULT_KEK") => [{ name: "VAULT_KEK_SOURCE", value: spec }, { name: "VAULT_KEK", secret: "cloister-kek" }];
+const keyed = (holdsCredential, spec) => ({ ...GATEWAY, holdsCredential, env: keyRows(spec) });
+
+test("Inv 2 — the variable the gateway host's key source names is a credential binding, which the host lists", () => {
+  const run = (bundles) => {
+    const scenario = makeScenario({
+      clusterTs: clusterTs({ bundles }),
+      configCapnp: configCapnp({ workers: [{ name: GATEWAY_WORKER, bindings: [KEY_SOURCE_ENV] }] }),
+    });
+    try {
+      return runLint(scenario.workDir, scenario.clusterTsPath);
+    } finally {
+      scenario.cleanup();
+    }
+  };
+  const listed = run([keyed(["VAULT_KEK_SOURCE", "VAULT_KEK"])]);
+  assert.equal(listed.status, 0, `expected clean lint, got status=${listed.status}\nstderr:${listed.stderr}\nstdout:${listed.stdout}`);
+  assert.match(listed.stdout, /"VAULT_KEK", the variable "cloister-router"'s VAULT_KEK_SOURCE names, a credential binding "cloister-router" lists, for Inv 2 \(ADR-0014\)/);
+  const unlisted = run([keyed(["VAULT_KEK_SOURCE"])]);
+  assert.equal(unlisted.status, 1, `expected violation, got status=${unlisted.status}\nstderr:${unlisted.stderr}`);
+  assert.match(
+    unlisted.stderr,
+    /bundle "cloister-router" runs the gateway, and its VAULT_KEK_SOURCE names "VAULT_KEK", the variable the vault reads its key from, which the render binds on its Worker \(ADR-0014, ADR-0090 §5\)\. "VAULT_KEK" is a credential binding: add it to the bundle's holdsCredential list in cluster\.toml \(Inv 2, ADR-0013\)\./,
+  );
+  // A host that names no key variable is told so.
+  const none = run([{ ...GATEWAY, holdsCredential: ["VAULT_KEK_SOURCE"], env: [{ name: "VAULT_KEK_SOURCE", value: "keychain://cloister/kek" }] }]);
+  assert.equal(none.status, 0, `expected clean lint, got status=${none.status}\nstderr:${none.stderr}`);
+  assert.match(none.stdout, /no variable named by "cloister-router"'s VAULT_KEK_SOURCE, so no key binding to hold for Inv 2/);
+});
+
+test("Inv 2 — once the gateway's host lists its key variable, another bundle's Worker that binds it is refused", () => {
+  const scenario = makeScenario({
+    clusterTs: clusterTs({
+      bundles: [keyed(["VAULT_KEK_SOURCE", "VAULT_KEK"]), { name: "rogue", tier: "cluster", workerdServiceName: "rogue", host: GATEWAY.name }],
+    }),
+    configCapnp: configCapnp({
+      workers: [
+        { name: GATEWAY_WORKER, bindings: [KEY_SOURCE_ENV] },
+        { name: "rogue", bindings: [{ name: "VAULT_KEK", text: "copied" }], globalOutbound: NO_NETWORK.name },
+      ],
+    }),
+  });
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /Worker "rogue" \(bundle "rogue"\) has binding "VAULT_KEK" but is not on the credential-binding allow-list \(allowed: cloister-router\) — Inv 2, ADR-0013/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
+test("Inv 2 — a key source whose variable the vault refuses is refused, though a config rendered before it was declared is there", () => {
+  // The config was rendered from a declaration whose key source the vault
+  // reads; cluster.toml now declares one it refuses, which renders nothing.
+  const scenario = makeScenario({
+    clusterTs: clusterTs({ bundles: [keyed(["VAULT_KEK_SOURCE", "VAULT_KEK"], "env://VAULT-KEK")] }),
+    renderedFromTs: clusterTs({ bundles: [keyed(["VAULT_KEK_SOURCE", "VAULT_KEK"])] }),
+    configCapnp: configCapnp({ workers: [{ name: GATEWAY_WORKER, bindings: [KEY_SOURCE_ENV] }] }),
+  });
+  try {
+    const r = runLint(scenario.workDir, scenario.clusterTsPath);
+    assert.equal(r.status, 1, `expected violation, got status=${r.status}\nstderr:${r.stderr}`);
+    assert.match(r.stderr, /bundle "cloister-router" declares VAULT_KEK_SOURCE as "env:\/\/VAULT-KEK", a key source the vault reads from the variable it names \(ADR-0014\), and the vault refuses "VAULT-KEK": a name is letters, digits and "_" \(vault\/src\/kek-source\.ts\) \(Inv 2\)/);
+  } finally {
+    scenario.cleanup();
+  }
+});
+
 test("Inv 3 (gap 1) — tier=hypervisor without hypervisorRationale is rejected", () => {
   // Per math-friend gap 1: tier=hypervisor inherits Inv 1/2/4 exemptions
   // so promotion must be explicitly justified. The fixture builder

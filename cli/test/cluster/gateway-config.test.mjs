@@ -42,8 +42,10 @@ import {
   CODE_IMPORT,
   GATEWAY_BINDINGS,
   GATEWAY_CONFIG_FILE,
+  KEY_SOURCE_BINDING,
   WORKER_MODULE,
   codeCapnp,
+  keySourceVariable,
   renderGatewayConfig,
   templateCode,
   templateDigest,
@@ -527,6 +529,99 @@ test("a text the declaration names that the config binds as something else, or c
     ["a declaration that is a list", BASE, [], /it was given an array/],
   ];
   for (const [label, template, declaration, message] of cases) assert.throws(() => renderGatewayConfig(template, cluster, declaration), message, label);
+});
+
+// ── The vault's key (ADR-0014, §5, amended 2026-12-20) ─────────────────────
+
+/** `BASE` with the gateway's Worker taking its key source from its environment, as config.capnp's does. */
+const KEY_BASE = base(
+  `  bindings = [\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`,
+  `  bindings = [\n    ( name = "${KEY_SOURCE_BINDING}", fromEnvironment = "${KEY_SOURCE_BINDING}" ),\n    ${BINDINGS_MARKER} ${GATEWAY_WORKER}`,
+);
+
+/** The rows of a host whose key source names the variable VAULT_KEK, a secret of the host's. */
+const KEY_ROWS = Object.freeze([
+  [KEY_SOURCE_BINDING, 'value = "env://VAULT_KEK"'],
+  ["VAULT_KEK", 'secret = "gateway-kek"'],
+]);
+
+/** The gateway host of the cluster `toml` parses to. */
+const hostOf = async (toml) => (await parseTomlToCluster(toml)).bundles.find((b) => b.name === "gateway");
+
+test("the variable a literal env:// key source names is bound from the host's environment, as the secret it declares (§5, amended 2026-12-20)", async () => {
+  // config.capnp takes the key source from the environment, as the test's template does.
+  assert.ok(templateEnvironment(TEMPLATE).includes(KEY_SOURCE_BINDING));
+  const dir = sandbox("gateway-key-");
+  try {
+    writeCode(join(dir, "code"), KEY_BASE);
+    const text = renderGatewayConfig(KEY_BASE, await parseTomlToCluster(withRows(...KEY_ROWS)), NO_NAMES);
+    const bindings = evalWorkerdConfig(writeRendered(dir, text), REPO, [join(dir, "code")]).services.find((s) => s.name === GATEWAY_WORKER).worker.bindings;
+    assert.deepEqual(bindings.filter((b) => b.name === KEY_SOURCE_BINDING), [{ name: KEY_SOURCE_BINDING, fromEnvironment: KEY_SOURCE_BINDING }]);
+    assert.deepEqual(bindings.filter((b) => b.name === "VAULT_KEK"), [{ name: "VAULT_KEK", fromEnvironment: "VAULT_KEK" }]);
+    // The config's header says whose key it is, and where it comes from.
+    assert.match(text, /# The vault's key is the variable "gateway"'s VAULT_KEK_SOURCE names,\n# a secret the placement sets/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+  // The name is read as the vault reads it: from the spec trimmed (kekSourceSpec, src/vault-store.ts).
+  assert.equal(keySourceVariable(await hostOf(withRows([KEY_SOURCE_BINDING, 'value = "  env://VAULT_KEK\\n"']))), "VAULT_KEK");
+  // No file says which variable a secret key source names, and the helper's
+  // schemes name none: the render binds no variable for them.
+  const none = [
+    ["no key source", GATEWAY_CLUSTER],
+    ["a secret key source", withRows([KEY_SOURCE_BINDING, 'secret = "kek-source"'])],
+    ["a helper's key source", withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'])],
+    ["ENV://, which the vault does not read as env://", withRows([KEY_SOURCE_BINDING, 'value = "ENV://VAULT_KEK"'])],
+  ];
+  for (const [label, toml] of none) {
+    assert.equal(keySourceVariable(await hostOf(toml)), null, label);
+    const text = renderGatewayConfig(KEY_BASE, await parseTomlToCluster(toml), NO_NAMES);
+    assert.doesNotMatch(text, /The vault's key/, label);
+  }
+  // A cluster no bundle of which runs the gateway has no key source.
+  assert.equal(keySourceVariable(null), null);
+});
+
+test("a key source whose variable the render cannot bind is refused, naming why (§5, amended 2026-12-20)", async () => {
+  const source = (spec) => [KEY_SOURCE_BINDING, `value = ${JSON.stringify(spec)}`];
+  const secret = (name) => [name, 'secret = "gateway-kek"'];
+  const cases = [
+    ["an empty name", [source("env://")], NO_NAMES, /bundle "gateway" declares VAULT_KEK_SOURCE as "env:\/\/", a key source the vault reads from the variable it names \(ADR-0014\), and the vault refuses an empty name: a name is letters, digits and "_" \(vault\/src\/kek-source\.ts\)/],
+    ["a name the vault refuses", [source("env://VAULT-KEK")], NO_NAMES, /and the vault refuses "VAULT-KEK": a name is letters, digits and "_"/],
+    ["a name no env row can have", [source("env://1KEK")], NO_NAMES, /and no env row can be named "1KEK": character "1" at 0 is not a letter, digit or underscore \(a name starts with a letter or underscore\)/],
+    ["a connection's binding", [source("env://PEER")], NO_NAMES, /so the vault reads its key from the variable "PEER", and "PEER" is the binding of connection "peer", a service \(ADR-0075 §14\)\. The key is a binding of its own: name another variable \(ADR-0014, ADR-0090 §5\)/],
+    // The parser refuses a row of this name (assertWorkerHosts), so the key source names it alone.
+    ["a binding the render writes", [source(`env://${GATEWAY_BINDINGS.declaration}`)], NO_NAMES, /and "CLOISTER_GATEWAY" is a binding the render writes \(ADR-0090 §2, §6\)\. The key is a binding of its own/],
+    ["the key source's own binding", [source(`env://${KEY_SOURCE_BINDING}`)], NO_NAMES, /and "VAULT_KEK_SOURCE" is a binding config\.capnp writes as fromEnvironment\. The key is a binding of its own/],
+    ["the text the declaration names", [source("env://ACTOR_KEY"), secret("ACTOR_KEY")], NAMES_KEY, /and "ACTOR_KEY" is the text gateway\.json names as actor\.pubkeyBinding\. The key is a binding of its own/],
+    ["no row of the variable", [source("env://VAULT_KEK")], NO_NAMES, /so the vault reads its key from the variable "VAULT_KEK", and it declares no env row of that name, so the vault would read no key\. Declare the row as a secret, `name = "VAULT_KEK"` with `secret` naming the secret that holds the key/],
+    ["the variable written in cluster.toml", [source("env://VAULT_KEK"), ["VAULT_KEK", 'value = "not-a-key"']], NO_NAMES, /and it declares "VAULT_KEK" as a literal, so the key would be written in cluster\.toml and in what is rendered from it\. Declare the row as a secret, which the placement sets from its store/],
+  ];
+  for (const [label, rows, declaration, message] of cases) {
+    const cluster = await parseTomlToCluster(withRows(...rows));
+    assert.throws(() => renderGatewayConfig(KEY_BASE, cluster, declaration), message, label);
+  }
+  // keySourceVariable refuses what the vault or a binding cannot name, as the render does.
+  const refused = await hostOf(withRows(source("env://VAULT-KEK")));
+  assert.throws(() => keySourceVariable(refused), /the vault refuses "VAULT-KEK"/);
+});
+
+test("a secret of the host's that no binding reads is refused, and the refusal says how to make it the vault's key when the template reads a key source", async () => {
+  const kek = ["VAULT_KEK", 'secret = "gateway-kek"'];
+  const hint = /\. If "VAULT_KEK" holds the vault's key, declare VAULT_KEK_SOURCE as the literal "env:\/\/VAULT_KEK": the render binds the variable a literal key source names \(ADR-0014, ADR-0090 §5\)/;
+  const alone = await parseTomlToCluster(withRows(kek));
+  assert.throws(() => renderGatewayConfig(KEY_BASE, alone, NO_NAMES), hint);
+  // A key source of another scheme names no variable, and the hint still stands.
+  const helper = await parseTomlToCluster(withRows([KEY_SOURCE_BINDING, 'value = "keychain://cloister/kek"'], kek));
+  assert.throws(() => renderGatewayConfig(KEY_BASE, helper, NO_NAMES), hint);
+  // No hint for a literal, which is no key, for a template that reads no key
+  // source, or for a host whose key source names another variable.
+  const unread = (row) => (e) => new RegExp(`env row "${row}" is bound to no connection`).test(e.message) && !/holds the vault's key/.test(e.message);
+  const literal = await parseTomlToCluster(withRows(["VAULT_KEK", 'value = "not-a-key"']));
+  assert.throws(() => renderGatewayConfig(KEY_BASE, literal, NO_NAMES), unread("VAULT_KEK"));
+  assert.throws(() => renderGatewayConfig(BASE, alone, NO_NAMES), unread("VAULT_KEK"));
+  const other = await parseTomlToCluster(withRows(...KEY_ROWS, ["SPARE", 'secret = "spare"']));
+  assert.throws(() => renderGatewayConfig(KEY_BASE, other, NO_NAMES), unread("SPARE"));
 });
 
 test("an httpProxy route is refused: it reaches its upstream by a URL var, which a workerd config cannot hold (§5)", async () => {
