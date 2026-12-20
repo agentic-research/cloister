@@ -30,6 +30,8 @@ test("the image runs the real first-time install and installed confinement binar
   assert.match(dockerfile, /cloister skills list/);
   assert.match(dockerfile, /cloister cluster generate --check/);
   assert.match(dockerfile, /cloister run .*--dry-run/);
+  // The dry run reads the declared skills as a run does, in the clean image.
+  assert.match(dockerfile, /grep -q "A run refuses to start: /);
   assert.match(dockerfile, /CLOISTER_REQUIRE_CONFINEMENT=1/);
 });
 

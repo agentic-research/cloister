@@ -259,6 +259,8 @@ export class PreconditionError extends Error {
  * @property {(child: unknown) => void} [killProcessGroup]
  * @property {(ports: number[]) => void} [assertPortsFree]
  * @property {Record<string,string|undefined>} [env]
+ * @property {() => string} [homedir]  The home directory a target's state
+ *                                     directory is under.
  * @property {typeof import("./targets.mjs").loadHarnessConfig} [loadHarnessConfig]
  * @property {Function} [resolveNativeHelper]
  * @property {Function} [startLocalRouter]

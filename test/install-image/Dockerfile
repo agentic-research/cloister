@@ -68,8 +68,9 @@ RUN task install
 
 # The checkout's cluster.toml declares the pr-board skill, which a clean image
 # does not hold: `skills list` reports it ABSENT and exits 1, as a run refuses
-# to start until the skill is there (ADR-0061). cli/test/install.test.mjs
-# expects the same of a fresh install.
+# to start until the skill is there (ADR-0061). The dry run reads the same
+# state with the same function, says a run refuses to start, and exits 0.
+# cli/test/install.test.mjs expects the same of a fresh install.
 RUN node --input-type=module -e \
     'await Promise.all(["chalk", "smol-toml", "tsx"].map((name) => import(name)))' \
   && cloister --help \
@@ -77,7 +78,9 @@ RUN node --input-type=module -e \
        printf '%s\n' "$skills"; test "$status" -eq 1; } \
   && printf '%s\n' "$skills" | grep -q "declared and ABSENT" \
   && cloister cluster generate --check --dir /workspace \
-  && cloister run --harness claude-code --repo /workspace --dry-run --color never
+  && dry=$(cloister run --harness claude-code --repo /workspace --dry-run --color never) \
+  && printf '%s\n' "$dry" \
+  && printf '%s\n' "$dry" | grep -q "A run refuses to start: pr-board is ABSENT"
 
 # A clean install is not proven by help text alone: execute the installed Rust
 # binary and require a real Linux confinement boundary. Unsupported kernels are

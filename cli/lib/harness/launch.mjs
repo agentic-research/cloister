@@ -39,10 +39,9 @@
 
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
 import {
-  writeFileSync, rmSync, existsSync, readdirSync, readFileSync, statSync, realpathSync,
+  writeFileSync, rmSync, existsSync, readFileSync, realpathSync,
   lstatSync, mkdirSync, accessSync, constants,
 } from "node:fs";
-import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { resolve, join, dirname } from "node:path";
 import { parse as parseToml } from "smol-toml";
@@ -56,10 +55,13 @@ import {
   RuntimeProviderError,
 } from "../runtime/provider-record.mjs";
 
+import { readSkills, skillRefusal, skillsDirOf } from "./skills.mjs";
 import {
+  harnessConfigFile,
+  harnessStateDir,
   loadHarnessConfig,
-  resolveTarget,
   serviceFor,
+  targetNamed,
   UsageError,
 } from "./targets.mjs";
 import { LaunchUsageError, PreconditionError } from "./types.mjs";
@@ -235,40 +237,6 @@ export function validateWorkdirSet(dirs, label) {
 }
 
 /**
- * Canonical digest of a skill directory: a sorted walk of relative paths, each
- * path's bytes folded in after the path itself.
- *
- * Sorted so the digest does not depend on readdir order, and the PATH is folded
- * in alongside the bytes so renaming a file changes the digest — hashing
- * contents alone would let `evil.sh` be renamed to `setup.sh` invisibly.
- *
- * @param {string} dir
- * @param {{readdirSync?: Function, readFileSync?: Function, statSync?: Function}} [io]
- */
-export function digestSkillDir(dir, io = {}) {
-  const rd = io.readdirSync ?? readdirSync;
-  const rf = io.readFileSync ?? readFileSync;
-  const st = io.statSync ?? statSync;
-  /** @type {string[]} */
-  const files = [];
-  const walk = (/** @type {string} */ rel) => {
-    for (const entry of rd(join(dir, rel))) {
-      const r = rel ? `${rel}/${entry}` : entry;
-      if (st(join(dir, r)).isDirectory()) walk(r);
-      else files.push(r);
-    }
-  };
-  walk("");
-  const h = createHash("sha256");
-  for (const rel of files.sort()) {
-    h.update(rel);
-    h.update("\0");
-    h.update(rf(join(dir, rel)));
-  }
-  return `sha256:${h.digest("hex")}`;
-}
-
-/**
  * Resolve the relocated skills store and the per-run scratch directory.
  *
  * Both implement "relocate, don't narrow" (see buildPolicy). Neither MOVES an
@@ -291,7 +259,7 @@ export function resolveRelocations(stateDir, root, deps = {}) {
   const lstat = deps.lstatSync ?? lstatSync;
   const real = deps.realpathSync ?? realpathSync;
 
-  const skillsPath = join(stateDir, "skills");
+  const skillsPath = skillsDirOf(stateDir);
   let skillStore = null;
   let adopted = false;
   if (exists(skillsPath)) {
@@ -319,12 +287,15 @@ export function resolveRelocations(stateDir, root, deps = {}) {
  * of WHICH skills ran, which is the one an operator has to answer to a
  * colleague.
  *
- * Three outcomes, all of them loud:
+ * Five outcomes, all of them loud:
  *
  *   pinned + matching    verified, named in the receipt
  *   pinned + mismatched  the run REFUSES — content changed under a pin
  *   declared, no digest  admitted UNPINNED, and says so every run with the
  *                        digest to paste, so pinning is one copy away
+ *   declared, not there  the run REFUSES — it would not be the declared one
+ *   declared, unreadable the run REFUSES — what cannot be read has no digest
+ *                        to verify
  *
  * An undeclared directory is reported, not honoured silently: the operator
  * should know their harness can see content the manifest never admitted.
@@ -341,55 +312,34 @@ export function resolveRelocations(stateDir, root, deps = {}) {
  * @returns {{name: string, digest: string, pinned: boolean}[]}
  */
 export function verifySkills(plan, log, deps = {}) {
+  if (!plan.sandbox) throw new LaunchUsageError("verifySkills needs a resolved sandbox");
   const declared = plan.skills ?? [];
   const exists = deps.exists ?? existsSync;
-  const rd = deps.readdirSync ?? readdirSync;
-  const skillsDir = join(plan.sandbox?.stateDir ?? "", "skills");
+  const skillsDir = skillsDirOf(plan.sandbox.stateDir);
 
   if (declared.length === 0 && !exists(skillsDir)) return [];
-  void exists;
 
-  // Listing is best-effort; DECLARED skills are not. If the directory cannot be
-  // read — absent, or an injected `exists` that disagrees with the real fs —
-  // `present` is empty and every declared skill then fails its own
-  // "declared but absent" check below, loudly and by name. So an unreadable
-  // directory degrades to a precise refusal rather than a stack trace, without
-  // weakening anything: nothing is treated as verified that was not read.
-  let present = [];
-  try {
-    present = rd(skillsDir).filter((/** @type {string} */ n) => {
-      try { return (deps.statSync ?? statSync)(join(skillsDir, n)).isDirectory(); } catch { return false; }
-    });
-  } catch { /* lint-allow-silent: absent or unreadable ⇒ nothing present; declared skills still refuse below */ }
-
+  // What state each declared skill is in is read by one function, which
+  // `cloister run --dry-run` and `cloister skills list` ask too (`readSkills`,
+  // ./skills.mjs; ADR-0061, amended 2026-12-20). What a state means for a run
+  // is `skillRefusal`'s to say: ABSENT, UNREADABLE and CHANGED refuse it, by
+  // name.
+  //
+  // A directory that cannot be listed holds nothing that function reads, so
+  // every declared skill is then ABSENT and refuses below, by name, rather
+  // than with a stack trace. Nothing is treated as verified that was not read.
+  const read = readSkills(skillsDir, declared, deps);
   const verified = [];
-  for (const decl of declared) {
-    if (!present.includes(decl.name)) {
-      throw new PreconditionError(
-        `skill ${JSON.stringify(decl.name)} is declared in cluster.toml but absent from ` +
-        `${skillsDir}. A declared skill that is not there means the run would not be the ` +
-        `one the manifest describes (ADR-0061).`, 1,
-      );
+  for (const skill of read.declared) {
+    const refusal = skillRefusal(skill, skillsDir);
+    if (refusal !== null) throw new PreconditionError(refusal, 1);
+    if (skill.state === "unpinned") {
+      log(`cloister — skill ${skill.name}: UNPINNED. Pin it with  digest = "${skill.digest}"`);
     }
-    const actual = digestSkillDir(join(skillsDir, decl.name), deps);
-    if (!decl.digest) {
-      log(`cloister — skill ${decl.name}: UNPINNED. Pin it with  digest = "${actual}"`);
-      verified.push({ name: decl.name, digest: actual, pinned: false });
-      continue;
-    }
-    if (actual !== decl.digest) {
-      throw new PreconditionError(
-        `skill ${JSON.stringify(decl.name)} does not match its pin.\n` +
-        `  declared: ${decl.digest}\n` +
-        `  actual:   ${actual}\n` +
-        `Its contents changed under a pin. Re-pin deliberately if that was you ` +
-        `(ADR-0061); refusing the run rather than loading unreviewed content.`, 1,
-      );
-    }
-    verified.push({ name: decl.name, digest: actual, pinned: true });
+    verified.push({ name: skill.name, digest: skill.digest, pinned: skill.state === "pinned" });
   }
 
-  const undeclared = present.filter((/** @type {string} */ n) => !declared.some((/** @type {{name:string}} */ d) => d.name === n));
+  const undeclared = read.undeclared;
   // ── the receipt ─────────────────────────────────────────────────────────
   //
   // The FULL picture goes to a file; stdout gets one line. A real machine has
@@ -438,7 +388,6 @@ export function verifySkills(plan, log, deps = {}) {
 export async function resolvePlan(request, deps = {}) {
   const run = deps.execFileSync ?? execFileSync;
   const exists = deps.exists ?? existsSync;
-  const readHarnessConfig = deps.loadHarnessConfig ?? loadHarnessConfig;
   const { root, setupOnly } = request;
 
   // --setup-only never starts the local router, so it does not need .env.local.
@@ -455,18 +404,7 @@ export async function resolvePlan(request, deps = {}) {
   // literals (lint:harness-target-literals enforces it). Cross-checked against
   // cluster.toml's vaultProxyServices before anything is minted, so a
   // disagreement is a named error here rather than a provider 401 later.
-  let target, service;
-  /** @type {readonly import("./targets.mjs").SkillDeclaration[]} */
-  let skills = [];
-  try {
-    const cfg = await readHarnessConfig(resolve(root, "cluster.toml"));
-    target = resolveTargetByName(cfg.targets, request.targetName);
-    service = serviceFor(target, cfg.services);
-    skills = cfg.skills ?? [];
-  } catch (err) {
-    if (err instanceof UsageError) throw new LaunchUsageError(err.message);
-    throw err;
-  }
+  const { target, service, skills } = await readDeclared(request, deps);
 
   const auth = resolveAuth(target, request);
 
@@ -476,6 +414,7 @@ export async function resolvePlan(request, deps = {}) {
       run,
       exists,
       env: deps.env ?? process.env,
+      home: (deps.homedir ?? homedir)(),
       resolveNativeHelper: deps.resolveNativeHelper ?? resolveNativeHelper,
     });
   }
@@ -502,11 +441,65 @@ export async function resolvePlan(request, deps = {}) {
 }
 
 /**
- * resolveTarget takes argv; this takes the already-parsed name. One vocabulary.
- * @param {readonly import("./targets.mjs").HarnessTarget[]} targets @param {string|null} name
+ * What the declaration says of a run: the target it names, the vault service
+ * that target authenticates through, and the declared skills. A run and its
+ * dry run both read it here, so a dry run refuses what a run refuses of the
+ * declaration, in the same words.
+ *
+ * @param {Pick<import("./types.mjs").LaunchRequest, "root" | "targetName">} request
+ * @param {LaunchDeps} deps
  */
-function resolveTargetByName(targets, name) {
-  return resolveTarget(targets, name ? ["--target", name] : []);
+async function readDeclared(request, deps) {
+  const readHarnessConfig = deps.loadHarnessConfig ?? loadHarnessConfig;
+  try {
+    const cfg = await readHarnessConfig(resolve(request.root, "cluster.toml"));
+    const target = targetNamed(cfg.targets, request.targetName, deps.env ?? process.env);
+    return { target, service: serviceFor(target, cfg.services), skills: cfg.skills ?? [] };
+  } catch (err) {
+    if (err instanceof UsageError) throw new LaunchUsageError(err.message);
+    throw err;
+  }
+}
+
+/**
+ * What a run of `request` would launch and admit, said without running it
+ * (ADR-0061, amended 2026-12-20): the declared target, and for a confined run
+ * the state directory it is granted and the state of each declared skill in
+ * it, read by the function a run reads it with (`readSkills`, ./skills.mjs).
+ *
+ * It reads the declaration as a run does, so it refuses what a run refuses of
+ * it: a file the parser refuses, a harness no target declares, a target whose
+ * service is not declared, `--audit` on a target that declares no audit mode.
+ * It mints nothing, writes nothing and starts nothing. It checks nothing a
+ * run needs of the machine (`.env.local`, a key, the confinement helper, the
+ * harness's executable): `resolvePlan` checks those when a run is asked for.
+ *
+ * A run verifies skills only when it is confined, since only then does
+ * cloister start the harness, so `confined` is null for a run that is not.
+ *
+ * @param {Pick<import("./types.mjs").LaunchRequest, "root" | "targetName"> & {confined: boolean, wantsAudit?: boolean}} request
+ * @param {LaunchDeps & import("./skills.mjs").SkillIo} [deps]
+ * @returns {Promise<{
+ *   target: import("./targets.mjs").HarnessTarget,
+ *   confined: null | {stateDir: string, configFile: string, skillsDir: string,
+ *     skills: ReturnType<typeof readSkills>},
+ * }>}
+ */
+export async function describeRun(request, deps = {}) {
+  const { target, skills } = await readDeclared(request, deps);
+  refuseUndeclaredAudit(target, request.wantsAudit);
+  if (!request.confined) return { target, confined: null };
+  const stateDir = harnessStateDir(target, (deps.homedir ?? homedir)());
+  const skillsDir = skillsDirOf(stateDir);
+  return {
+    target,
+    confined: {
+      stateDir,
+      configFile: harnessConfigFile(stateDir),
+      skillsDir,
+      skills: readSkills(skillsDir, skills, deps),
+    },
+  };
 }
 
 /**
@@ -537,6 +530,23 @@ export function envStripFor(target, auth) {
 }
 
 /**
+ * `--audit` asked of a target that declares no audit mode. It is a refusal of
+ * the command against the declaration, whatever the machine holds, so a dry
+ * run makes it too (`describeRun`).
+ *
+ * @param {any} target
+ * @param {boolean | undefined} wantsAudit
+ */
+function refuseUndeclaredAudit(target, wantsAudit) {
+  if (wantsAudit && !target.authModes.includes("audit")) {
+    throw new LaunchUsageError(
+      `target ${JSON.stringify(target.name)} does not support --audit ` +
+      `(declared modes: ${target.authModes.join(", ")}).`,
+    );
+  }
+}
+
+/**
  * AUDIT: no key to vault — forward the harness's OWN auth + receipt (ADR-0040
  * amendment). CUSTODY: vault the key + inject it.
  *
@@ -553,13 +563,8 @@ export function envStripFor(target, auth) {
  * @returns {import("./types.mjs").AuthPlan}
  */
 function resolveAuth(target, request) {
+  refuseUndeclaredAudit(target, request.wantsAudit);
   const supportsAudit = target.authModes.includes("audit");
-  if (request.wantsAudit && !supportsAudit) {
-    throw new LaunchUsageError(
-      `target ${JSON.stringify(target.name)} does not support --audit ` +
-      `(declared modes: ${target.authModes.join(", ")}).`,
-    );
-  }
   const apiKey = request.credentialEnv?.[target.apiKeyEnv] || null;
   if (supportsAudit && (request.wantsAudit || !apiKey)) return { mode: "audit" };
   if (!apiKey) {
@@ -581,10 +586,10 @@ function resolveAuth(target, request) {
  * @param {any} target
  * @param {string} root
  * @param {{run: Function, exists: (p: string) => boolean,
- *          env: Record<string,string|undefined>, resolveNativeHelper: Function}} io
+ *          env: Record<string,string|undefined>, home: string, resolveNativeHelper: Function}} io
  * @returns {import("./types.mjs").SandboxPlan}
  */
-function resolveSandbox(requested, target, root, { run, exists, env, resolveNativeHelper }) {
+function resolveSandbox(requested, target, root, { run, exists, env, home, resolveNativeHelper }) {
   // The CONFINEMENT SHAPE is checked first, before the installed helper is read
   // and before the executable is resolved. Both of those are slower and neither
   // is the security boundary — and when the executable check ran first, a
@@ -627,8 +632,7 @@ function resolveSandbox(requested, target, root, { run, exists, env, resolveNati
     }
   }
 
-  const home = homedir();
-  const stateDir = requested.stateDir ?? join(home, target.stateDir);
+  const stateDir = requested.stateDir ?? harnessStateDir(target, home);
   // "Relocate, don't narrow" — see buildPolicy. Adopts an existing symlink;
   // never moves an operator's files.
   const { skillStore, scratchDir } = resolveRelocations(stateDir, root, { exists });
@@ -653,9 +657,8 @@ function resolveSandbox(requested, target, root, { run, exists, env, resolveNati
     installDir,
     skillStore,
     scratchDir,
-    // `<stateDir>.json` — the sibling config file. Same derivation the harness
-    // itself uses, so a target that renames its state dir keeps them paired.
-    configFile: `${requested.stateDir ?? join(home, target.stateDir)}.json`,
+    // The sibling config file, which a dry run names too.
+    configFile: harnessConfigFile(stateDir),
     stateDir,
     harnessBin,
     harnessArgs: requested.harnessArgs ?? [],

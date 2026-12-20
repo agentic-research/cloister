@@ -25,6 +25,7 @@ import { join, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { installCliLink, uninstallCliLink } from "../commands/install.mjs";
+import { DEFAULT_TARGET, harnessStateDir, loadHarnessConfig } from "../lib/harness/targets.mjs";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -170,12 +171,16 @@ test("uninstall removes only this checkout's symlink and keeps runtime files", (
   }
 });
 
-test("task install bootstraps dependencies before exposing a usable CLI", () => {
+test("task install bootstraps dependencies before exposing a usable CLI", async () => {
   const root = makeFreshProject();
   const binDir = join(root, ".install", "bin");
   const libexecDir = join(root, ".install", "libexec");
   const shimDir = join(root, "shim");
   const toolLog = join(root, "tool.log");
+  // The installed command reads the skills of the harness it would launch
+  // from the home directory, so the fresh machine has one of its own.
+  const home = join(root, "home");
+  mkdirSync(home);
   makePnpmShim(root, shimDir);
   makeCargoShim(shimDir);
 
@@ -190,6 +195,7 @@ test("task install bootstraps dependencies before exposing a usable CLI", () => 
       cwd: REPO_ROOT,
       env: {
         ...process.env,
+        HOME: home,
         CLOISTER_BIN_DIR: binDir,
         CLOISTER_LIBEXEC_DIR: libexecDir,
         // This test is about the bootstrap, not the microVM tier: point the
@@ -229,20 +235,33 @@ test("task install bootstraps dependencies before exposing a usable CLI", () => 
     ].join("\n"));
 
     // The project is this checkout's tracked files, so its cluster.toml
-    // declares the pr-board skill, and its state directory holds no skill:
+    // declares the pr-board skill, and the fresh machine holds no skill:
     // `skills list` reports pr-board ABSENT and exits 1, as a run refuses to
-    // start until the skill is there (ADR-0061).
+    // start until the skill is there (ADR-0061). The dry run reports the
+    // same state, read by the same function, and exits 0: it is install's
+    // check that the installed command runs, on a machine with no skill yet.
+    const declared = await loadHarnessConfig(join(root, "cluster.toml"));
+    assert.ok(declared.skills.length > 0, "the checkout declares a skill, which the checks below read as ABSENT");
+    const skillsDir = join(harnessStateDir(declared.targets.find((target) => target.name === DEFAULT_TARGET), home), "skills");
+    const absent = declared.skills.map((skill) => `${"ABSENT".padEnd(10)} ${skill.name}`);
     const smoke = [
       { args: ["--help"], stdout: /cloister/i },
       { args: ["skills", "list", "--dir", root, "--state-dir", join(root, ".state")], status: 1, stdout: /declared and ABSENT/ },
+      // With no directory named, the one a run reads: the declared harness's.
+      { args: ["skills", "list", "--dir", root], status: 1, stdout: /declared and ABSENT/, includes: [`0 skill(s) in ${skillsDir}:`] },
       { args: ["cluster", "generate", "--check", "--dir", root], stdout: /all projections match/ },
-      { args: ["run", "--dry-run", "--repo", root], stdout: /DRY RUN/ },
+      {
+        args: ["run", "--dry-run", "--repo", root],
+        stdout: /DRY RUN/,
+        includes: [`  skills:       ${skillsDir}`, ...absent, "A run refuses to start:"],
+      },
     ];
     for (const check of smoke) {
       const cli = spawnSync(join(binDir, "cloister"), check.args, {
         cwd: root,
         env: {
           ...process.env,
+          HOME: home,
           CLOISTER_BIN_DIR: binDir,
           CLOISTER_LIBEXEC_DIR: libexecDir,
           PATH: `${shimDir}:${process.env.PATH}`,
@@ -256,6 +275,9 @@ test("task install bootstraps dependencies before exposing a usable CLI", () => 
         `installed CLI failed: ${check.args.join(" ")}\nstdout:\n${cli.stdout}\nstderr:\n${cli.stderr}`,
       );
       assert.match(cli.stdout, check.stdout);
+      for (const text of check.includes ?? []) {
+        assert.ok(cli.stdout.includes(text), `${check.args.join(" ")} says ${JSON.stringify(text)}:\n${cli.stdout}`);
+      }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });

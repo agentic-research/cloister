@@ -36,11 +36,17 @@ export const DECLARATION_FILE = "cluster.toml ([[gateway.harnessTargets]] + [[ga
  * where a literal would actually bite. `cli/lib/harness` is a DIRECTORY on
  * purpose: the harness logic moved there from dev/harness-dev.mjs, and a
  * rail that enumerates files goes blind to the next one added beside them.
+ *
+ * The two commands are the doors to that path. `cloister skills` read one
+ * provider's state directory by name, whatever harness was declared, and
+ * nothing here read the file (ADR-0061, amended 2026-12-20).
  */
 export const SCANNED = [
   "dev/harness-dev.mjs",
   "src/harness-shim/index.ts",
   "cli/lib/harness",
+  "cli/commands/run.mjs",
+  "cli/commands/skills.mjs",
 ];
 
 /** Source extensions read inside a scanned directory. */

@@ -152,7 +152,7 @@ export const COMMANDS = [
         summary: "a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: they would make the attested shape claim more roots than the confinement has" },
       { flag: "--harness", value: "<name>", summary: "harness to launch (default: the declared default target)" },
       { flag: "--target", value: "<name>", summary: "deprecated spelling of --harness; accepted during migration and warns once" },
-      { flag: "--dry-run", summary: "print what would be confined; mint nothing, launch nothing" },
+      { flag: "--dry-run", summary: "print what a run would be held to and the state of each declared skill, read from the declaration a run reads; mint nothing, launch nothing. Exits 0 when a declared skill is ABSENT, CHANGED or UNREADABLE, and says a run refuses to start" },
       { flag: "--setup-only", summary: "mint the identity and write .dev.vars, do not launch" },
       { flag: "--audit", summary: "forward harness auth and emit a receipt; no key vaulted" },
       { flag: "--harness-bin", value: "<abs>", summary: "absolute path to the harness executable. Required under confinement when the target declares no entryPoint, because there is no $PATH inside the sandbox — and the path is machine-local, so it belongs on the invocation rather than in a shared manifest" },
@@ -249,25 +249,31 @@ export const COMMANDS = [
   },
   {
     name: "skills list",
-    usage: "cloister skills list [--dir <cluster>] [--state-dir <path>]",
-    summary: "Show which skills are pinned, unpinned, undeclared, CHANGED, or ABSENT",
+    usage: "cloister skills list [--dir <cluster>] [--harness <name> | --state-dir <path>]",
+    summary: "Show which skills are pinned, unpinned, undeclared, CHANGED, UNREADABLE, or ABSENT",
     detail:
-      "Surveys the harness skills directory against a cluster's " +
-      "`[[gateway.skills]]` declarations. Exits non-zero when a PINNED skill's " +
-      "bytes no longer match, or when a declared skill is ABSENT from the " +
-      "directory, which a run refuses to start without — those are the states " +
+      "Surveys a harness's skills directory against a cluster's " +
+      "`[[gateway.skills]]` declarations: the directory a run of that harness " +
+      "reads, `skills` in the state directory its `[[gateway.harnessTargets]]` " +
+      "row declares. Exits non-zero when a run would refuse to start on a " +
+      "declared skill: a PINNED skill's bytes no longer match (CHANGED), " +
+      "something in it cannot be read, so it has no digest to verify " +
+      "(UNREADABLE), or it is ABSENT from the directory. Those are the states " +
       "worth acting on, and an exit code makes them usable from a script. " +
-      "Results are grouped by what needs attention: CHANGED, ABSENT, unpinned, " +
-      "undeclared, then pinned. The text labels remain when color is off.",
+      "Results are grouped by what needs attention: CHANGED, UNREADABLE, " +
+      "ABSENT, unpinned, undeclared, then pinned. An undeclared skill that " +
+      "cannot be read says so on its row, and changes no exit code: a run " +
+      "verifies declared skills. The text labels remain when color is off.",
     flags: [
       { flag: "--dir", value: "<cluster>", summary: "cluster directory holding cluster.toml (default: the current directory)" },
-      { flag: "--state-dir", value: "<path>", summary: "harness state dir; skills are read from <path>/skills (default: ~/.claude)" },
+      { flag: "--harness", value: "<name>", summary: "the declared harness whose skills directory is read (default: the one a run launches by default)" },
+      { flag: "--state-dir", value: "<path>", summary: "a harness state directory to read instead of a declared harness's; skills are read from <path>/skills" },
     ],
     seeAlso: "docs/adr/0061-skills-declared-and-verified.md",
   },
   {
     name: "skills pin",
-    usage: "cloister skills pin [<name>...] [--dir <cluster>] [--state-dir <path>] [--write] [--force]",
+    usage: "cloister skills pin [<name>...] [--dir <cluster>] [--harness <name> | --state-dir <path>] [--write] [--force]",
     summary: "Emit [[gateway.skills]] declarations with current digests",
     detail:
       "Prints the declarations to paste into cluster.toml. Pinning is an act of " +
@@ -283,13 +289,17 @@ export const COMMANDS = [
       "refuses a file not already in that form. Skills already pinned are left " +
       "alone; re-pinning one whose bytes CHANGED needs `--force`, because " +
       "adopting an unpinned skill is bookkeeping while changing an existing pin " +
-      "is a decision. A re-pin sets the digest on the skill's own row.",
+      "is a decision. A re-pin sets the digest on the skill's own row. A skill " +
+      "with something in it that cannot be read has no digest to pin: it is " +
+      "named with what could not be read and left as it is, and the rest are " +
+      "pinned.",
     arguments: [
       { name: "<name>", repeatable: true, summary: "a discovered skill to pin; with none, every discovered skill is selected" },
     ],
     flags: [
       { flag: "--dir", value: "<cluster>", summary: "cluster directory holding cluster.toml (default: the current directory)" },
-      { flag: "--state-dir", value: "<path>", summary: "harness state dir; skills are read from <path>/skills (default: ~/.claude)" },
+      { flag: "--harness", value: "<name>", summary: "the declared harness whose skills directory is read (default: the one a run launches by default)" },
+      { flag: "--state-dir", value: "<path>", summary: "a harness state directory to read instead of a declared harness's; skills are read from <path>/skills" },
       { flag: "--write", summary: "write the pins into cluster.toml instead of printing them" },
       { flag: "--force", summary: "also re-pin skills whose bytes changed under an existing pin" },
     ],

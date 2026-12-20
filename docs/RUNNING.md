@@ -169,8 +169,23 @@ cloister runtime install
 cloister run --harness claude-code --repo /abs/repo --dry-run
 ```
 
-Prints the boundary — workspaces, egress, what is denied — and mints nothing,
-writes nothing, launches nothing.
+Prints what a run of that command would be held to, read from the declaration
+a run reads: the harness, the workspaces and the harness's state directory
+(both read-write), the egress, what is denied, and the state of each skill
+`cluster.toml` declares. It mints nothing, writes nothing, launches nothing.
+
+It refuses what a run refuses of the command and of `cluster.toml`, with exit
+2: a harness no `[[gateway.harnessTargets]]` row declares, `--audit` for a
+harness that declares no audit mode, a file the parser refuses. What it finds
+on the machine it reports, and exits 0. When a declared skill is ABSENT,
+CHANGED or UNREADABLE it says a run refuses to start; `cloister skills list`
+is the command that exits 1 on those. It checks nothing else a run needs of
+the machine
+(`.env.local`, a key, the confinement helper, the harness's executable), so a
+dry run that exits 0 has not shown that a run starts.
+
+With `--no-sandbox` it says what that run does: cloister and its shim start,
+no harness is launched, nothing is held, and no skill is verified.
 
 ```sh
 cloister run --harness claude-code --repo /abs/repo --setup-only
@@ -183,9 +198,10 @@ are useful for checking your setup before a demo.
 
 ## Skills
 
-Skills reach the harness through `~/.claude/skills`, which is inside the granted
-state dir. They are **declared and digest-verified** (ADR-0061), and a run
-reports what it saw:
+Skills reach the harness through the `skills` directory of its state directory,
+which a run grants read-write: `~/.claude/skills` for Claude Code, by the
+`stateDir` its `[[gateway.harnessTargets]]` row declares. They are **declared
+and digest-verified** (ADR-0061), and a run reports what it saw:
 
 ```
 harness:dev — skills: 56 UNDECLARED · <root>/.harness-skills.json
@@ -196,12 +212,25 @@ undeclared — goes to the receipt file, because a wall of names on every run is
 how a real warning becomes scrollback.
 
 ```sh
-cloister skills list                 # pinned / unpinned / undeclared / CHANGED / ABSENT
+cloister skills list                 # pinned / unpinned / undeclared / CHANGED / UNREADABLE / ABSENT
 cloister skills pin                  # prints declarations to paste
 cloister skills pin pr-board         # prints only pr-board's declaration
 cloister skills pin pr-board --write # writes only that skill's pin into cluster.toml
 cloister cluster generate            # refreshes outputs from cluster.toml
 ```
+
+`cloister skills` reads the directory a run reads: the one of the harness a run
+launches by default. `--harness <name>` reads another declared harness's, and
+`--state-dir <path>` reads `<path>/skills` whatever is declared. The states it
+prints are the ones a run and `cloister run --dry-run` act on, read by one
+function.
+
+A run refuses to start on three of them. ABSENT: the skill is declared and not
+in the directory. CHANGED: its bytes are not the ones its row pins. UNREADABLE:
+something in it cannot be read, so it has no digest to verify, and
+`skills list` says what and why. The usual one is a link to nothing, which an
+editor leaves beside a file while it is open; a skill is directories and
+files, so a pipe or a device in one is refused too.
 
 `pin` prints by default and does not edit your manifest. Pinning says *"I have
 looked at these bytes and I vouch for them"*, and a command that rewrote the
@@ -239,7 +268,8 @@ through Cloister.
 
 ### What the current records mean
 
-The dry run describes the boundary Cloister intends to apply. A real run also
+The dry run describes the boundary Cloister intends to apply, and the state of
+each declared skill as it finds it. A real run also
 writes `.harness-skills.json`, which records the skills loaded at launch and
 their fingerprints. Cloister does not yet record every attempted file,
 environment-variable, process, or network access. Denials are still enforced

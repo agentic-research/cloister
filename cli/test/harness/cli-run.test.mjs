@@ -24,11 +24,19 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { parseArgs, validateRepo, validateRepos, main, RunUsageError } from "../../commands/run.mjs";
+import { surveySkills } from "../../commands/skills.mjs";
+import { digestSkillDir } from "../../lib/harness/skills.mjs";
+import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+/** The checkout's own declaration, which `cloister run` reads. */
+const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
 
 function scratchDir(t) {
   const d = mkdtempSync(join(tmpdir(), "cli-run-"));
@@ -219,17 +227,196 @@ test("--help and --dry-run never spawn anything", async (t) => {
   assert.equal(await main(["--help"], { spawn: fakeSpawn, log: () => {} }), 0);
   assert.equal(spawned, false, "--help must mint nothing and launch nothing");
 
-  assert.equal(await main(["--repo", d, "--dry-run"], { spawn: fakeSpawn, log: () => {} }), 0);
+  const home = scratchDir(t);
+  const launch = () => assert.fail("--dry-run launches nothing");
+  assert.equal(await main(["--repo", d, "--dry-run"], {
+    spawn: fakeSpawn, launch, log: () => {}, launchDeps: { homedir: () => home },
+  }), 0);
   assert.equal(spawned, false, "--dry-run must be answerable without launching");
 });
 
+// ── the dry run says what a run would do ──────────────────────────────────
+//
+// It reads the declaration a run reads and the skills as a run reads them
+// (`describeRun`; ADR-0061, amended 2026-12-20). It printed the same lines
+// whatever was asked: a harness nobody named as "(declared default)", the
+// kernel's denials for a run with --no-sandbox, and no word of the declared
+// skills, which a run refuses to start without.
+
+/**
+ * A dry run in a home directory and against a declaration of the test's own:
+ * the shipped harness targets, with `skills` declared and `held` in the
+ * default harness's skills directory. `skills` may be a function of each held
+ * skill's digest. Each skill in `broken` is held with a link to nothing in
+ * it, so it cannot be read.
+ */
+async function dryRun(t, argv, { skills = [], held = [], broken = [], launchDeps = {} } = {}) {
+  const repo = scratchDir(t);
+  const home = scratchDir(t);
+  const target = SHIPPED.targets.find((row) => row.name === DEFAULT_TARGET);
+  const skillsDir = join(home, target.stateDir, "skills");
+  for (const name of [...held, ...broken]) {
+    mkdirSync(join(skillsDir, name), { recursive: true });
+    writeFileSync(join(skillsDir, name, "SKILL.md"), name);
+  }
+  for (const name of broken) symlinkSync("nowhere", join(skillsDir, name, "gone.md"));
+  const declared = typeof skills === "function" ? skills((name) => digestSkillDir(join(skillsDir, name))) : skills;
+  const out = [];
+  const err = [];
+  const code = await main(["--repo", repo, "--dry-run", ...argv], {
+    log: (line) => out.push(line),
+    errLog: (line) => err.push(line),
+    launch: () => assert.fail("a dry run launches nothing"),
+    launchDeps: {
+      homedir: () => home,
+      env: {},
+      loadHarnessConfig: async () => ({ ...SHIPPED, skills: declared }),
+      writeFileSync: () => assert.fail("a dry run writes nothing"),
+      execFileSync: () => assert.fail("a dry run starts nothing"),
+      ...launchDeps,
+    },
+  });
+  return { code, out: out.join("\n"), err: err.join("\n"), repo, home, target, skillsDir, declared };
+}
+
+const NO_SUCH_PIN = `sha256:${"0".repeat(64)}`;
+
 test("--dry-run states the boundary, including what is DENIED", async (t) => {
-  const d = scratchDir(t);
-  let out = "";
-  await main(["--repo", d, "--dry-run"], { spawn: () => {}, log: (m) => { out += `${m}\n`; } });
-  assert.match(out, new RegExp(d.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")), "must name the workspace");
-  assert.match(out, /denied/i, "stating only what is ALLOWED is how people misread a sandbox");
-  assert.match(out, /127\.0\.0\.1/, "must say cloister is the only egress");
+  const run = await dryRun(t, []);
+  assert.equal(run.code, 0, run.err);
+  assert.ok(run.out.includes(`  workspace:    ${run.repo}   rw`), "must name the workspace");
+  assert.match(run.out, /denied/i, "stating only what is ALLOWED is how people misread a sandbox");
+  assert.match(run.out, /127\.0\.0\.1/, "must say cloister is the only egress");
+});
+
+test("--dry-run names the harness the declaration resolves and the state directory a run grants", async (t) => {
+  const byDefault = await dryRun(t, []);
+  assert.ok(byDefault.out.includes(`  harness:      ${DEFAULT_TARGET}\n`), byDefault.out);
+  const stateDir = join(byDefault.home, byDefault.target.stateDir);
+  assert.ok(byDefault.out.includes(`  state:        ${stateDir}   rw   (the harness's own state)\n`), byDefault.out);
+  assert.ok(byDefault.out.includes(`                ${stateDir}.json   rw   (its config file)\n`), byDefault.out);
+  assert.doesNotMatch(byDefault.out, /declared default/);
+
+  // Another declared harness, by its flag or by the variable a run reads.
+  const other = SHIPPED.targets.find((row) => row.name !== DEFAULT_TARGET);
+  for (const run of [
+    await dryRun(t, ["--harness", other.name]),
+    await dryRun(t, [], { launchDeps: { env: { HARNESS_TARGET: other.name } } }),
+  ]) {
+    assert.equal(run.code, 0, run.err);
+    assert.ok(run.out.includes(`  harness:      ${other.name}\n`), run.out);
+    assert.ok(run.out.includes(`  skills:       ${join(run.home, other.stateDir, "skills")}`), run.out);
+  }
+});
+
+test("--dry-run gives each declared skill the state `cloister skills list` gives it", async (t) => {
+  const run = await dryRun(t, [], {
+    held: ["held", "loose", "moved", "extra-1", "extra-2"],
+    // What cannot be read is a state too, declared or not, so the dry run
+    // says what a run would do with it.
+    broken: ["sealed", "extra-3"],
+    skills: (digest) => [
+      { name: "held", digest: digest("held") },
+      { name: "loose", digest: "" },
+      { name: "moved", digest: NO_SUCH_PIN },
+      { name: "sealed", digest: NO_SUCH_PIN },
+      { name: "gone", digest: NO_SUCH_PIN },
+    ],
+  });
+  assert.equal(run.code, 0, "a dry run reports the machine; it fails on the command and the declaration");
+  assert.ok(run.out.includes(`  skills:       ${run.skillsDir}`), run.out);
+  const survey = surveySkills(run.skillsDir, run.declared);
+  for (const row of survey.filter((skill) => skill.state !== "undeclared")) {
+    assert.ok(run.out.includes(`                ${row.state.padEnd(10)} ${row.name}\n`), `${row.name} is ${row.state}:\n${run.out}`);
+  }
+  assert.deepEqual(
+    survey.map((row) => `${row.name}=${row.state}`),
+    [
+      "extra-1=undeclared", "extra-2=undeclared", "extra-3=undeclared", "gone=ABSENT", "held=pinned",
+      "loose=unpinned", "moved=CHANGED", "sealed=UNREADABLE",
+    ],
+  );
+  assert.ok(run.out.includes("3 more in the directory, declared by no [[gateway.skills]] row"), run.out);
+  // What a run would do with them, in the order declared.
+  assert.ok(
+    run.out.includes("A run refuses to start: moved is CHANGED, sealed is UNREADABLE, gone is ABSENT (ADR-0061)."),
+    run.out,
+  );
+});
+
+test("--dry-run says nothing of a refusal when every declared skill is as declared", async (t) => {
+  const run = await dryRun(t, [], {
+    held: ["held", "loose"],
+    skills: (digest) => [{ name: "held", digest: digest("held") }, { name: "loose", digest: "" }],
+  });
+  assert.equal(run.code, 0, run.err);
+  assert.match(run.out, /pinned\s+held\n/);
+  assert.match(run.out, /unpinned\s+loose/);
+  assert.doesNotMatch(run.out, /refuses/);
+  assert.doesNotMatch(run.out, /more in the directory/);
+
+  const none = await dryRun(t, []);
+  assert.ok(none.out.includes("none declared ([[gateway.skills]])"), none.out);
+  assert.doesNotMatch(none.out, /refuses/);
+});
+
+test("--dry-run --no-sandbox says nothing is held, and reads no skill", async (t) => {
+  const run = await dryRun(t, ["--no-sandbox"], {
+    skills: [{ name: "gone", digest: NO_SUCH_PIN }],
+    launchDeps: { readdirSync: () => assert.fail("an unconfined run verifies no skill") },
+  });
+  assert.equal(run.code, 0, run.err);
+  assert.match(run.out, /confinement:\s+NONE — --no-sandbox/);
+  assert.match(run.out, /no path is denied and no connection refused/);
+  assert.match(run.out, /skills:\s+not verified/);
+  // Nothing a confined run's kernel does is claimed for this one.
+  assert.doesNotMatch(run.out, /kernel-denied|attested|workspace:|refuses to start/);
+  assert.equal(run.err, "", "the warning is a run's; a dry run starts nothing to warn of");
+});
+
+test("--dry-run refuses what a run refuses of the command and the declaration", async (t) => {
+  const custodyOnly = SHIPPED.targets.find((row) => !row.authModes.includes("audit"));
+  assert.ok(custodyOnly, "the shipped declaration has a target with no audit mode");
+  for (const [argv, refusal, options] of [
+    [["--harness", "nope"], /^cloister run: unknown harness target "nope" \(declared: /],
+    [["--harness", custodyOnly.name, "--audit"], /^cloister run: target .* does not support --audit/],
+    [["--harness-bin", "relative/bin"], /^cloister run: --harness-bin must be absolute/],
+    [[], /^cloister run: harness target .* names service "gone-service", which no \[\[gateway\.vaultProxyServices\]\]/, {
+      launchDeps: {
+        loadHarnessConfig: async () => ({
+          ...SHIPPED,
+          targets: SHIPPED.targets.map((row) => ({ ...row, service: "gone-service" })),
+        }),
+      },
+    }],
+  ]) {
+    const run = await dryRun(t, argv, options);
+    assert.equal(run.code, 2, `${argv.join(" ")}: ${run.out}`);
+    assert.match(run.err, refusal);
+    assert.equal(run.out, "", "a refused dry run describes no boundary");
+  }
+});
+
+test("--dry-run reads the checkout's own declaration when none is injected", async (t) => {
+  // The door as it ships: `cloister install` runs this as its confined-run
+  // check. Only the home directory is the test's.
+  const repo = scratchDir(t);
+  const home = scratchDir(t);
+  const out = [];
+  const code = await main(["--repo", repo, "--dry-run"], {
+    log: (line) => out.push(line),
+    errLog: (line) => assert.fail(line),
+    launch: () => assert.fail("a dry run launches nothing"),
+    launchDeps: { homedir: () => home, env: {} },
+  });
+  assert.equal(code, 0);
+  const said = out.join("\n");
+  assert.ok(said.includes(`  harness:      ${DEFAULT_TARGET}\n`), said);
+  // An empty home holds no skill, so each one the checkout declares is ABSENT.
+  for (const skill of SHIPPED.skills) {
+    assert.ok(said.includes(`                ${"ABSENT".padEnd(10)} ${skill.name}`), said);
+  }
+  assert.equal(said.includes("A run refuses to start:"), SHIPPED.skills.length > 0);
 });
 
 test("--help exits 0 BEFORE --repo validation", async () => {

@@ -245,7 +245,8 @@ cloister run --harness claude-code --repo /abs/path/to/repo
 That command can read and write the repository you name. Everything else is
 blocked: other repositories, SSH keys, cloud credentials, the open internet.
 
-Add `--dry-run` to see what would be allowed without starting anything.
+Add `--dry-run` to see what would be allowed, and whether each declared skill
+is where a run needs it, without starting anything.
 
 It works with Claude Code, Codex, and anything else that speaks MCP.
 
