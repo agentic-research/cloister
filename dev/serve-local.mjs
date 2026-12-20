@@ -49,8 +49,11 @@
 // - The gateway's configuration values (ADR-0090 §5). The config takes each
 //   one cloister-router declares in cluster.toml from the environment, and
 //   binds every other to the empty text. A placement sets a declared literal,
-//   and so does this run. A declared secret is read from this shell's
-//   variable of its row's name, where a run on this host keeps it.
+//   and so does this run. A declared secret is the value of the variable
+//   compose reads it from (`secretVariables`, ADR-0074 §4): the one the
+//   secret names, in this shell. So one variable holds a secret however the
+//   compose env is run, and this run stops, naming it, while it is unset or
+//   empty, as compose does.
 // - The authority of each address this run gives (ADR-0075 §18), which the
 //   gateway names in every request through the binding that reaches it:
 //   CLOISTER_AUTHORITIES, a JSON object from the binding's name to the
@@ -85,6 +88,7 @@ import { createRequire } from "node:module";
 import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { secretVariableLines, secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
 import { envSource, hostTarget } from "../cli/lib/cluster/connections.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, gatewayServiceBindings } from "../cli/lib/cluster/gateway-config.mjs";
 import { gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
@@ -213,27 +217,50 @@ export function hostStore(env = process.env) {
  * workerd's environment for a run on this host: what a placement writes for
  * the gateway's host, and nothing else of `env`. Each configuration value the
  * host declares as a literal is set to it, as a placement sets it
- * (ADR-0090 §5); one it declares as a secret is `env`'s variable of the row's
- * name, and absent when `env` has none; and the authority of each address the
- * run gives (`hostRunAuthorities`) is GATEWAY_BINDINGS.authorities
- * (ADR-0075 §18). workerd reads variables of its own, which no placement
- * sets, so `env`'s are left out.
+ * (ADR-0090 §5). One it declares as a secret is the value of the variable
+ * compose reads it from (`secretVariables`, ADR-0074 §4): `env`'s variable of
+ * the name the compose env gives the secret, whatever the row is called. And
+ * the authority of each address the run gives (`hostRunAuthorities`) is
+ * GATEWAY_BINDINGS.authorities (ADR-0075 §18). workerd reads variables of its
+ * own, which no placement sets, so `env`'s are left out.
+ *
+ * Throws when `env` lacks a secret's variable, or holds it empty, naming each
+ * one: compose refuses to start then, and a gateway started without a key it
+ * declares is not the one declared. Throws for a secret row no variable can
+ * be named for, as `cloister cluster generate` does (`secretVariables`).
  *
  * @param {object} cluster a parsed cluster
  * @param {Record<string, string | undefined>} env
  * @param {Readonly<Record<string, string>>} authorities binding name → authority
- * @returns {Record<string, string | undefined>}
+ * @returns {Record<string, string>}
  */
 export function serveEnvironment(cluster, env = process.env, authorities = {}) {
   const host = gatewayHost(cluster);
-  /** @type {Record<string, string | undefined>} */
+  /** @type {Record<string, string>} */
   const out = {};
+  const secrets = secretVariables(host === null ? [] : [host]);
+  const byRow = new Map([...secrets.values()].map((s) => [s.row, s]));
+  const lacking = new Set();
   for (const row of host === null ? [] : gatewayValueRows(host)) {
-    if (envSource(row) === "secret") {
-      if (env[row.name] !== undefined) out[row.name] = env[row.name];
-    } else {
+    if (envSource(row) !== "secret") {
       out[row.name] = row.value;
+      continue;
     }
+    const secret = byRow.get(row.name);
+    if (!secret) throw new Error(`bundle "${host.name}" env "${row.name}" takes its value from secret "${row.secret}", and no variable was named for it`);
+    const value = env[secret.variable];
+    if (value === undefined || value === "") lacking.add(secret.variable);
+    else out[row.name] = value;
+  }
+  if (lacking.size > 0) {
+    const lines = secretVariableLines(secrets).filter((l) => lacking.has(l.variable));
+    const one = lines.length === 1;
+    throw new Error(
+      `${one ? "a secret" : `${lines.length} secrets`} the gateway's host reads ${one ? "has" : "have"} no value in this shell: ` +
+        `${one ? "its variable is" : "their variables are"} unset or empty. A secret is read from the variable compose reads it from, ` +
+        "and compose refuses to start without it too (ADR-0074 §4):\n" +
+        lines.map((l) => `  ${l.text}`).join("\n"),
+    );
   }
   out[GATEWAY_BINDINGS.authorities] = JSON.stringify(authorities);
   return out;
@@ -293,18 +320,19 @@ async function main(argv) {
     process.exit(1);
   }
   const cluster = await parseTomlToCluster(readFileSync("cluster.toml", "utf8"));
-  let addresses, authorities, extra;
+  let addresses, environment, extra;
   try {
     const { moved, rest } = takeAddresses(argv);
     addresses = { ...hostRunAddresses(cluster), ...moved };
-    authorities = hostRunAuthorities(gatewayServiceBindings(readFileSync(GATEWAY_TEMPLATE, "utf8"), cluster), addresses);
+    const authorities = hostRunAuthorities(gatewayServiceBindings(readFileSync(GATEWAY_TEMPLATE, "utf8"), cluster), addresses);
+    environment = serveEnvironment(cluster, process.env, authorities);
     extra = rest;
   } catch (e) {
     console.error(`serve:local: ${e.message}`);
     process.exit(1);
   }
   const workerd = workerdBinary();
-  const child = spawn(workerd, serveArgs({ store, addresses, extra }), { stdio: "inherit", env: serveEnvironment(cluster, process.env, authorities) });
+  const child = spawn(workerd, serveArgs({ store, addresses, extra }), { stdio: "inherit", env: environment });
   for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
   child.on("error", (e) => {
     console.error(`serve:local: could not start ${workerd}: ${e.message}`);

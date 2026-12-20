@@ -31,13 +31,13 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse as parseToml } from "smol-toml";
 import { linkedImages, ociPins, parseImageRef, resolveBundleImage } from "../oci-artifact.mjs";
 import { PUBLISH_ADDRESS, connectionEdgeOf, edgePortsOf, networkExposure, publishedPort, networkPlan, networksFor } from "./http-networks.mjs";
-import { composeView } from "./compose-placement.mjs";
-import { DEFAULT_SECRET_KEY, STRENGTHS, envSource, listenAddresses, secretIn, secretKeyOf, startOf, tenantInstances } from "./connections.mjs";
-import { hostNameOf, inputHosts, placedEnvRows, runsGateway } from "./hosts.mjs";
+import { composeView, secretVariableLines, secretVariables } from "./compose-placement.mjs";
+import { STRENGTHS, envSource, listenAddresses, startOf, tenantInstances } from "./connections.mjs";
+import { hostNameOf, inputHosts, placedEnvRows } from "./hosts.mjs";
 import { hostStart } from "./worker-connections.mjs";
 import { bindPath, bundleServices, connectionSocketExposure, socketMountsFor, socketPlan } from "./socket-dirs.mjs";
 import { WORKSPACE_PATH, WORKSPACE_VARIABLE, workspaceAccess } from "./workspace.mjs";
-import { ComposeMap, Interpolation, Required, composeText, isVariableName, joined, quoted } from "./compose-file.mjs";
+import { ComposeMap, Interpolation, Required, composeText, joined, quoted } from "./compose-file.mjs";
 import { STATE_PATH } from "./state.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_MOUNT, gatewayHost } from "./gateway-host.mjs";
 import { composeStateMount } from "./compose-state.mjs";
@@ -104,89 +104,32 @@ const SECRET_MESSAGE = "set it to the secret this file's header names";
 
 /**
  * The secret rows of the bundles compose runs, each as the variable of
- * compose's environment that holds its value (ADR-0074 §4, amendment of
- * 2026-12-09).
- *
- * A secret reaches only the gateway's host. Its configuration holds the
- * platform's own keys, which its config takes from its environment (ADR-0090
- * §5). Any other bundle holds no credential: the vault injects one on the way
- * out (ADR-0081 §2, ADR-0082). So any other bundle's secret row is refused,
- * by name.
- *
- * The variable is what the compose placement calls the secret (`secretIn`):
- * the row's own name for it, or the one a `[[bundles.placements.secrets]]`
- * row gives. The row is written `NAME=${variable:?…}`, so the file holds the
- * variable's name and never its value, and compose refuses to start while
- * the variable is unset or empty. A variable holds one value, with no key or
- * version. So a row that reads a key or version other than the default has
- * its variable named by a placement row, and one variable is read for one
- * secret at one key.
+ * compose's environment that holds its value, or a refusal by name
+ * (`secretVariables`, ADR-0074 §4). The row is written `NAME=${variable:?…}`,
+ * so the file holds the variable's name and never its value, and compose
+ * refuses to start while the variable is unset or empty.
  *
  * @returns {Map<string, {variable: string, secret: string, key: string, bundle: string, row: string}>}
  *   keyed `bundle\0row`
  */
 function composeSecrets(cluster, env) {
-  const out = new Map();
-  const byVariable = new Map();
-  const named = `a [[bundles.placements.secrets]] row on its compose placement for env "${env}" names the variable`;
-  for (const b of cluster.bundles) {
-    if (!("external" in b.kind)) continue;
-    for (const row of placedEnvRows(b)) {
-      if (envSource(row) !== "secret") continue;
-      const where = `emit-compose: bundle "${b.name}" env "${row.name}"`;
-      if (!runsGateway(b)) {
-        throw new Error(
-          `${where} takes its value from secret "${row.secret}". Under compose a secret reaches only the gateway's host, ` +
-            "whose configuration holds the platform's own keys (ADR-0090 §5). Any other bundle holds no credential: " +
-            "the vault injects one on its way out (ADR-0081 §2, ADR-0082). A value that is not a credential is a literal",
-        );
-      }
-      const { secret: variable, placed } = secretIn(row, b, env);
-      const key = secretKeyOf(row);
-      if (key !== DEFAULT_SECRET_KEY && !placed.secret) {
-        throw new Error(
-          `${where} reads key "${key}" of secret "${row.secret}". Compose takes a secret from a variable of the environment ` +
-            `it runs in, which holds one value, with no key or version, so ${named} that holds that key's value`,
-        );
-      }
-      if (!isVariableName(variable)) {
-        throw new Error(
-          `${where} reads secret "${variable}", which compose takes from a variable of the environment it runs in, ` +
-            `and "${variable}" is not a variable's name (letters, digits and "_", not starting with a digit)` +
-            (placed.secret ? "" : `. If the variable has another name, ${named}`),
-        );
-      }
-      const entry = { variable, secret: row.secret, key, bundle: b.name, row: row.name };
-      const first = byVariable.get(variable);
-      if (first && (first.secret !== entry.secret || first.key !== entry.key)) {
-        const read = (e) => `secret "${e.secret}" at key "${e.key}" (bundle "${e.bundle}" env "${e.row}")`;
-        throw new Error(
-          `emit-compose: variable "${variable}" is read for ${read(first)} and for ${read(entry)}, and a variable holds one value. ` +
-            "A [[bundles.placements.secrets]] row names another variable for one of them",
-        );
-      }
-      if (!first) byVariable.set(variable, entry);
-      out.set(`${b.name}\u0000${row.name}`, entry);
-    }
+  try {
+    return secretVariables(cluster.bundles, env);
+  } catch (error) {
+    throw new Error(`emit-compose: ${error.message}`, { cause: error });
   }
-  return out;
 }
 
 /** The header lines naming each variable compose takes a secret from, and what reads it. */
 function secretsHeader(secrets) {
-  const byVariable = new Map();
-  for (const s of secrets.values()) {
-    if (!byVariable.has(s.variable)) byVariable.set(s.variable, { ...s, readers: [] });
-    byVariable.get(s.variable).readers.push(`env ${s.row} of "${s.bundle}"`);
-  }
-  if (byVariable.size === 0) return [];
+  const lines = secretVariableLines(secrets);
+  if (lines.length === 0) return [];
   return [
     "",
     "Secrets. Compose takes each from the environment it runs in, or the .env file",
     "beside this one, and refuses to start while one is unset or empty. This file",
     "names each and holds no value (ADR-0074 §4):",
-    ...[...byVariable.values()].map((v) =>
-      `  ${v.variable}: secret ${JSON.stringify(v.secret)}${v.key === DEFAULT_SECRET_KEY ? "" : ` at key ${JSON.stringify(v.key)}`}, read as ${v.readers.join(", ")}`),
+    ...lines.map((l) => `  ${l.text}`),
   ];
 }
 

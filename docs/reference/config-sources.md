@@ -56,8 +56,16 @@ Serves `gateway/config.capnp`, which `task cluster:toml` renders from
 `dist/cloister` (ADR-0090 §1, §2); `.dev.vars` is not involved. Each external service's
 address is given at launch, on workerd's command line (`dev/serve-local.mjs`,
 ADR-0075 §14), and the authority of each in `CLOISTER_AUTHORITIES`, without
-which the gateway stops at start (§18). Secrets are injected at launch (e.g. `cluster-dev.mjs` passes
-`--var INTERLACE_ROOT_PUBKEY:…`).
+which the gateway stops at start (§18). A configuration value reaches the
+gateway only when `cloister-router` declares it in `cluster.toml` (ADR-0090
+§5). A literal is given as written. A secret is the value of the variable
+compose reads it from, in the shell that runs the task, and the run stops
+while that variable is unset or empty (ADR-0074 §4). Nothing else of the
+shell's environment is given.
+
+`task cluster:dev` runs the gateway through `wrangler dev`, so the rule
+above it applies there: it passes each literal `cloister-router` declares as
+`--var`, and a secret is read from `.dev.vars`, under the env row's name.
 
 ### Cloudflare (prod)
 

@@ -149,8 +149,9 @@ values of one deployment. The gateway reads one only when `cloister-router`
 declares it in `cluster.toml`, as an env row of the binding's name bound to
 no connection
 ([ADR-0090 §5](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)).
-A literal row is the value. A secret row is read from this shell's variable
-of the row's name, which `task serve:local` passes to workerd:
+A literal row is the value. A secret row is read from the variable its
+secret names, in this shell, and `task serve:local` gives it to workerd under
+the row's name:
 
 ```toml
 [[bundles.external.env]]
@@ -164,11 +165,14 @@ secret = "RECEIPT_SIGNING_KEY"
 
 Run `task cluster:toml` after the edit, then export `RECEIPT_SIGNING_KEY`
 before `task serve:local`. A value the router does not declare is empty,
-whatever the shell has, and one it declares that the shell lacks is unset.
-Compose reads a secret from the variable the secret names, here the same
-one, in its environment or the `.env` file beside `cluster.compose.yaml`,
-and refuses to start without it
+whatever the shell has. Compose reads a secret from the same variable, the
+one the secret names (or the one a `[[bundles.placements.secrets]]` row of
+the compose placement gives it), in its environment or the `.env` file
+beside `cluster.compose.yaml`. Both refuse to start while it is unset or
+empty, and name it
 ([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
+`task serve:local` reads the shell alone: the `.env` file is compose's own,
+so export what it holds.
 
 **Where DO SQLite lands:** Path B writes to `/data/do` by default (the OCI
 image keeps its store at `/data`, the gateway's declared state, per
@@ -235,6 +239,13 @@ aren't built. See
 CLUSTER_DEV_DRY_RUN=1 task cluster:dev   # preview the launch plan
 task cluster:dev                          # spawn it
 ```
+
+Each process gets its bundle's env rows over this shell's environment. The
+launcher gives no secret: it runs cloister-router through `wrangler dev`,
+which reads one from `.dev.vars`, under the env row's name, and the plan
+names each such row. A secret row on any other bundle stops the run, as it
+stops `task cluster:toml`
+([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 
 All three paths bind cloister-router on `:8787`. Storage paths differ
 slightly (`wrangler` uses `.wrangler/state/...`, `workerd` uses
