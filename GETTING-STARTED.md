@@ -824,17 +824,16 @@ full migration shape.
   where the apko image keeps the DO SQLite files (ADR-0078 §4). A volume
   mounted at `/data/do`, as before ADR-0078 §4, fails to start: the
   image makes that path a file
-- run the `leyline-sign-helper` (`task helper:start` or the systemd /
-  launchd unit at LLO's `rs/ll-open/sign/supervisor/`) with
-  `LEYLINE_SIGN_CALLER_TOKENS` populated + `--require-auth` (templates
-  pass the flag; ADR-0019 + threat-model §15)
+- give the vault its key (below): where the image runs, only an
+  `env://` key source reaches it, since only `task serve:local` gives
+  the key helper an address
 - terminate TLS at a reverse proxy (cloister speaks HTTP at the
   workerd boundary; TLS is upstream of the substrate)
 
 ### Vault KEK — never in committed config
 
 The credential vault DO derives its envelope-encryption KEK from a
-secret resolved at boot. Per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md)
+secret it resolves when it first needs it. Per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md)
 (amendment 2026-05-12, `cloister-125199`), `VAULT_KEK_SOURCE` MUST be
 a non-empty URL spec — empty/unset throws when the vault first needs its
 key. The legacy `VAULT_KEK_SECRET` plaintext text binding has been deleted.
@@ -846,33 +845,59 @@ That's it — no Keychain setup needed, no sidecar to run. The future
 v2b amendment will tighten `env://` to require an age-encrypted carrier;
 for now plain hex bytes in `.env.local` is the dev path.
 
-For **self-host / production**, the vault DO supports these schemes:
+The vault reads these schemes:
 
 | Scheme | Where the KEK lives |
 |---|---|
 | `env://NAME` (today) | the binding `NAME`: a Worker secret on Cloudflare, and where workerd runs, a secret of the gateway's host that the render binds (below). v2b will require age-encrypted carrier. |
-| `keychain://service-name` | macOS Keychain — via the `leyline-sign-helper` Rust binary (LLO's `rs/ll-open/sign/`, ADR-0019). |
-| `secret-tool://service-name` | Linux libsecret (Secret Service) — same `keyring` crate backend as `keychain://`. |
-| `keyring://service/account` | Explicit-form keyring URI (both halves in the URI). Use when `KEYCHAIN_ACCOUNT` is not the right account selector. |
-| `op://vault/item/field` | 1Password — via the `op` CLI. Requires `LEYLINE_SIGN_OP_BIN` env var pointing to an absolute path of the `op` binary (e.g. `/opt/1Password/bin/op`). |
-| `apple-password://server/account` | Apple Passwords — via macOS `security` CLI. Requires `LEYLINE_SIGN_SECURITY_BIN` (typically `/usr/bin/security`). macOS-only. |
-| `http(s)://helper/...` | any HTTP-reachable helper bound as `KEK_HELPER` (legacy / off-host helpers) |
+| `keychain://service-name` | macOS Keychain, read by the key helper (below). The account is `cloister` unless the helper's `KEYCHAIN_ACCOUNT` names another. |
+| `secret-tool://service-name` | Linux libsecret (Secret Service), read by the key helper through the same `keyring` crate as `keychain://`, with the same account. |
+| `keyring://service/account` | the OS keyring, read by the key helper, with both halves in the URI. |
+| `op://vault/item/field` | 1Password, read by a key helper built with `host-extras`, which `task rs:sign:helper` does not build. It requires `LEYLINE_SIGN_OP_BIN`, the absolute path of the `op` binary (e.g. `/opt/1Password/bin/op`). |
+| `apple-password://server/account` | Apple Passwords on macOS, read by a key helper built with `host-extras`. It requires `LEYLINE_SIGN_SECURITY_BIN` (typically `/usr/bin/security`). |
+| `http(s)://…` | asked of whatever is bound as `KEK_HELPER`, as every scheme but `env://` is. `leyline-sign-helper` reads none of these, so it takes a helper of your own that answers `GET /resolve` for the URL. |
 
 A `file://` spec is refused: it read a disk bound as `KEK_DISK`, and no
 deployment binds one (ADR-0014, amended 2026-12-09).
 
-> **Migration complete (2026-05-18 — Phase F):** the legacy
-> `scripts/kek-helper.mjs` JS sidecar is superseded by the
-> `leyline-sign-helper` Rust binary per
-> [ADR-0019](docs/adr/0019-sign-only-helper-protocol.md). The Rust
-> helper performs Ed25519 signing host-side and returns only
-> signatures, never key bytes — closing the heap-isolation gap
-> [ADR-0018](docs/adr/0018-notme-co-location.md) requires. Tracking
-> beads `cloister-99165e` (binary build) + `cloister-993bef` (kek-helper
-> migration) shipped via PR #1 and PR #2; Phase F (script deletion)
-> landed 2026-05-18.
+#### The key helper
 
-The macOS-Keychain self-host flow:
+Every scheme but `env://` is read by the key helper, ley-line-open's
+`leyline-sign-helper` ([ADR-0019](docs/adr/0019-sign-only-helper-protocol.md)),
+which replaced the JS sidecar `scripts/kek-helper.mjs` (`cloister-99165e`,
+`cloister-993bef`). The vault asks it `GET /resolve?url=<spec>` through
+its `KEK_HELPER` binding. `task rs:sign:helper` builds it from the
+revision `rs/crates/cas/Cargo.toml` pins, and what each scheme reads is
+that revision's `rs/ll-open/sign/src/host/keystore.rs`. Its `POST /sign`
+signs with a key it never returns, the heap isolation
+[ADR-0018](docs/adr/0018-notme-co-location.md) requires. `GET /resolve`
+returns a key's bytes, which is how the vault gets its own, so the helper
+answers it only for what its allow-list names. Three things hold today:
+
+- **Only `task serve:local` gives `KEK_HELPER` an address**, the helper's
+  `127.0.0.1:8786`. `task dev` (wrangler dev) binds no `KEK_HELPER`, and
+  compose and the image give it none, so a helper scheme reaches the vault
+  under `task serve:local` alone.
+- **`/resolve` refuses a URL (403) until the helper's
+  `LEYLINE_SIGN_RESOLVE_ALLOW` names it**: a comma-separated list of
+  prefixes, each matched from the start of the URL. The helper refuses to
+  start when an entry contains `master`, `signing`, `-sk` or `_sk`, in any
+  case. It reads the entry, not what the entry would match, so name the
+  vault's item whole: `keychain://com.cloister/` would let `/resolve`
+  return every item under it, a signing key's included.
+- **The vault sends no caller token.** When `LEYLINE_SIGN_CALLER_TOKENS`
+  is set, the helper answers a request without one with 401, and
+  `--require-auth` refuses to start without them. So the vault can use the
+  helper only when it runs with no tokens, and then any process on the
+  machine can ask it for the key on its allow-list
+  ([threat model](docs/security/threat-model.md) row 15.2). How the vault
+  would authenticate to the helper is not decided.
+
+No supervisor unit ships: `task helper:start` runs the helper in the
+foreground, and the launchd and systemd units ADR-0019 asks for are in
+neither repository.
+
+The macOS-Keychain flow:
 
 ```sh
 # 1. Stash a high-entropy KEK in your login keychain (one-time setup).
@@ -880,60 +905,53 @@ security add-generic-password \
   -a cloister -s com.cloister/kek \
   -w "$(openssl rand -hex 32)"
 
-# 2. Start the leyline-sign-helper Rust binary (separate process —
-#    workerd is a sandboxed V8 isolate with no `child_process`).
-task helper:start    # binds 127.0.0.1:8786 by default
-
-# 3. Tell cloister to use it. config.capnp binds KEK_HELPER, and
-#    `task serve:local` gives it the helper's address (127.0.0.1:8786);
-#    wrangler.toml binds none. Set:
-export VAULT_KEK_SOURCE="keychain://com.cloister/kek"
-
-# 4. Launch.
-task dev
+# 2. Start the helper (a separate process: workerd is a sandboxed V8
+#    isolate with no child_process), allowing /resolve that item alone.
+#    It runs with no caller tokens, since the vault sends none (above).
+export LEYLINE_SIGN_RESOLVE_ALLOW="keychain://com.cloister/kek"
+task helper:start    # binds 127.0.0.1:8786
 ```
 
-The helper refuses to bind to anything but loopback and enforces
-bearer-token auth via `LEYLINE_SIGN_CALLER_TOKENS`; under
-`--require-auth` (production-default) it refuses to start without
-tokens configured. **Don't expose the helper remotely.**
+Then declare the key source on the gateway's host in `cluster.toml`,
+among that bundle's other `[[bundles.external.env]]` rows (TOML adds the
+row to the last `[[bundles]]` table above it):
 
-Since `cloister-2a0faa` (2026-05-13) the helper supports up to six
-keystore schemes, split across two Cargo features per the inline
-adversarial cycle (threat-model §17.1):
+```toml
+[[bundles.external.env]]
+name = "VAULT_KEK_SOURCE"
+value = "keychain://com.cloister/kek"
+```
 
-- **Default `host` feature** (`task rs:sign:helper` default build):
-  `keychain://`, `secret-tool://`, `keyring://service/account`,
-  `file://`. Direct `keyring = "3"` crate dep; no `nono`; no sigstore
-  / aws-lc-rs / landlock closure. `cargo tree --features
-  leyline-sign/host` ≈ 245 lines.
-- **Opt-in `host-extras` feature** (`cargo build --features
-  host,host-extras`): additionally enables `op://vault/item/field` and
-  `apple-password://server/account`. Pulls in `nono = "0.54"` for URI
-  validators; the subprocess dispatch stays cloister-side with
-  absolute-path pinning + `env_clear` allow-list. Operators MUST pin
-  `LEYLINE_SIGN_OP_BIN` / `LEYLINE_SIGN_SECURITY_BIN` to absolute
-  paths; the shim refuses unset/missing paths with a structured 404 to
-  avoid PATH-hijack vectors. `cargo tree --features "leyline-sign/host
-  leyline-sign/host-extras"` ≈ 559 lines.
+and, in another shell, render the config and serve it:
 
-`file://` stays in cloister's own reader (binary-safe + multi-CRLF
-trim per the legacy `kek-helper.mjs` golden vector preserved for
-parity) under both features.
+```sh
+task cluster:toml
+task build:local serve:local
+```
 
-The helper additionally supports a per-caller URL allow-list for
-`POST /sign` via `LEYLINE_SIGN_SIGN_ALLOW=<caller>=<prefix>[,<prefix>...][;...]`.
-See ADR-0019 §"Normative requirements" #14 for the grammar + worked
-examples. Production deploys should pass `--require-sign-allow`.
+The spec is written as a literal because it names the item, not the key.
+`export VAULT_KEK_SOURCE` would not reach the gateway: `task serve:local`
+gives workerd the rows its host declares (ADR-0090 §5).
 
-**Round-trip dogfood check** (proves Keychain → helper → bytes works
-end-to-end on your machine):
+The helper's default `host` build reads `keychain://`, `secret-tool://`,
+`keyring://` and `file://`. A build with `host-extras` adds `op://` and
+`apple-password://`, and brings `nono` into the helper's dependencies for
+their URI checks (threat-model row 17.1). The vault refuses a `file://`
+spec before it asks the helper (above).
+
+The helper's `POST /sign` also takes a per-caller URL allow-list,
+`LEYLINE_SIGN_SIGN_ALLOW=<caller>=<prefix>[,<prefix>...][;...]`. See
+ADR-0019 §"Normative requirements" #14 for the grammar + worked
+examples, and pass `--require-sign-allow` to refuse to start without one.
+
+**Round-trip check** (proves Keychain → helper → bytes works on your
+machine):
 
 ```sh
 NAME="cloister-kek-test-$(date +%s)"
 KEK_HEX="$(openssl rand -hex 32)"
 security add-generic-password -a cloister -s "$NAME" -w "$KEK_HEX"
-task helper:start > /tmp/leyline-sign-helper.log 2>&1 &
+LEYLINE_SIGN_RESOLVE_ALLOW="keychain://$NAME" task helper:start > /tmp/leyline-sign-helper.log 2>&1 &
 sleep 1
 RESOLVED="$(curl -s "http://127.0.0.1:8786/resolve?url=keychain://$NAME")"
 [ "$RESOLVED" = "$KEK_HEX" ] && echo "OK: round-trip $RESOLVED" || echo "FAIL"
@@ -941,18 +959,21 @@ kill %1 2>/dev/null
 security delete-generic-password -a cloister -s "$NAME"
 ```
 
-Validated end-to-end on macOS 2026-05-11 (cloister-268a01) against the
-JS sidecar, and re-validated 2026-05-13 against the Rust helper
-(cloister-2a0faa). If you see `FAIL`, check
-`/tmp/leyline-sign-helper.log` — usually means the helper didn't bind
-(port in use) or the `security` CLI isn't on PATH.
+The check was run on macOS on 2026-05-11 (cloister-268a01) against the JS
+sidecar and on 2026-05-13 (cloister-2a0faa) against the Rust helper.
+`/resolve` has refused what its allow-list does not name since
+`cloister-7aaab1`, so the check now sets `LEYLINE_SIGN_RESOLVE_ALLOW`; no
+run of it since that line was added is recorded here. If you see `FAIL`,
+check `/tmp/leyline-sign-helper.log`: usually the helper didn't bind (port
+in use), or the item is not on its allow-list.
 
 For OCI / Cloudflare deployments where "Keychain" isn't a thing,
 use `env://NAME` — the keychain backends are explicitly for bare-metal
 self-host. On Cloudflare, `NAME` is a Worker secret
 (`wrangler secret put NAME`). Where the gateway's image runs (compose,
 `task serve:local`), its host declares the key source as a literal and
-`NAME` as a secret in `cluster.toml`, and lists `NAME` in its
+`NAME` as a secret in `cluster.toml`, among its other
+`[[bundles.external.env]]` rows, and lists `NAME` in its
 `holdsCredential`:
 
 ```toml

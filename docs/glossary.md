@@ -74,8 +74,8 @@ The cloister-side host signing daemon specified by
 [ADR-0019: Sign-only trust-anchor-helper protocol](adr/0019-sign-only-helper-protocol.md).
 Properties:
 
-- Listens on `127.0.0.1:8786` (loopback HTTP, no TLS — supervisor-
-  scoped, never exposed off-host).
+- Listens on `127.0.0.1:8786` (loopback HTTP, no TLS — never exposed
+  off-host).
 - Owns the master signing key via OS keystore (`keychain://` on macOS,
   `secret-tool://` / `keyring://` on Linux, `file://` for headless).
   Optional `op://` and `apple-password://` schemes gated behind the
@@ -83,9 +83,12 @@ Properties:
 - Speaks the ADR-0019 phantom-token contract: caller hands the helper
   a key reference + payload; helper returns a signature without ever
   exposing the master secret to the caller's address space.
-- Lifecycle managed by supervisor units in LLO's
-  `rs/ll-open/sign/supervisor/` (launchd on macOS, systemd-user on
-  Linux).
+- Also answers `GET /resolve`, which returns the bytes of a key its
+  allow-list (`LEYLINE_SIGN_RESOLVE_ALLOW`) names: how the vault reads
+  its key ([GETTING-STARTED](../GETTING-STARTED.md#the-key-helper)).
+- No supervisor unit ships: `task helper:start` runs it in the
+  foreground. ADR-0019 asks for a launchd unit on macOS and a systemd
+  user unit on Linux, which neither repository has.
 
 **Not to be confused with:** `signet-sign` (sibling Rust library
 crate, different repo, no daemon, no UDS) — see below.

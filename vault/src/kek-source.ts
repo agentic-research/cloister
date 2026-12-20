@@ -4,7 +4,7 @@
 // Pluggable KEK (key-encryption-key) source for the credential vault.
 //
 // Background: the vault DO derives an AES-GCM KEK from a secret string
-// at construction time. Historically that secret came from
+// when it first needs it. Historically that secret came from
 // `env.VAULT_KEK_SECRET` — a plaintext workerd binding. That's a footgun
 // for "I'm running my own cloister on macOS" because the secret has to
 // live somewhere on disk (config.capnp, wrangler.toml, dotenv, etc.).
@@ -12,27 +12,22 @@
 // This module introduces a URL-driven indirection so the same DO can
 // resolve the secret from:
 //
-//   env://NAME              — plaintext from env binding NAME (legacy default)
-//   http(s)://helper/...    — a generic HTTP service binding (sidecar)
-//   keychain://service-name — sugar for the leyline-sign-helper macOS Keychain backend
-//                              (via /usr/bin/security)
-//   secret-tool://attr/value — sugar for the leyline-sign-helper Linux
-//                              libsecret backend (via libsecret-tool)
-//   op://VAULT/ITEM         — sugar for the 1Password CLI backend
-//   apple-password://NAME   — sugar for the macOS Keychain Services API
-//                              (distinct from keychain:// which uses the
-//                              `security` CLI; this one uses the lower-
-//                              level Security framework via the helper)
-//   keyring://NAME          — sugar for the cross-platform keyring backend
-//                              (Linux/Win)
+//   env://NAME      — the text bound as NAME, which src/vault-store.ts reads
+//                     through `bindingText`. Under workerd the render binds it
+//                     (ADR-0090 §5, amended 2026-12-20).
+//   HELPER_SCHEMES  — asked of the key helper bound as KEK_HELPER, which reads
+//                     the key and returns it.
 //
-// Workerd is a sandboxed V8 isolate — no fs, no child_process. So all
-// the keystore-backed schemes are implemented by the leyline-sign-helper
-// Rust binary (rs/crates/sign/, ADR-0019) that cloister talks to over
-// a service binding (KEK_HELPER). The helper exposes a single
-// `GET /resolve?url=<encoded spec>` endpoint that dispatches on the
-// scheme internally. Adding a new scheme is a 2-line change here +
-// implementation in the helper. See ADR-0014 for the design rationale.
+// Workerd is a sandboxed V8 isolate — no fs, no child_process. So the
+// keystore-backed schemes are read by the key helper, ley-line-open's
+// leyline-sign-helper (ADR-0019), which cloister talks to over a service
+// binding (KEK_HELPER). The helper exposes `GET /resolve?url=<encoded spec>`,
+// which dispatches on the scheme. What each scheme reads is the helper's
+// (ley-line-open:rs/ll-open/sign/src/host/keystore.rs, at the revision
+// rs/crates/cas/Cargo.toml pins), and it reads no http(s):// URL, which a
+// helper of the operator's own answers. Adding a new scheme is a 2-line
+// change here + implementation in the helper. See ADR-0014 for the design
+// rationale.
 //
 // `file:///path` read the secret from a workerd disk service bound as
 // KEK_DISK. It is refused by name now (ADR-0014, amended 2026-12-09): the
