@@ -3,6 +3,12 @@ main = "src/cloudflare.ts"
 compatibility_date = "2025-01-01"
 compatibility_flags = ["nodejs_compat"]
 
+# Wrangler sends no usage metrics for this project, whichever task runs it on
+# this file. Unstated, and with no choice recorded in the user's own Wrangler
+# config, it sends them, and records there that it may. WRANGLER_SEND_METRICS,
+# where it is set, decides over this.
+send_metrics = false
+
 # ── WebAssembly modules ───────────────────────────────────────────────────
 # Bundles `.wasm` files imported via TS into the Worker as
 # `WebAssembly.Module` objects. leyline_sign.wasm (CMS/PKCS#7 + Ed25519

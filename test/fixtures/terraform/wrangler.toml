@@ -2,6 +2,8 @@
 name = "cloister"
 main = "src/index.ts"
 compatibility_date = "2026-01-01"
+# Every wrangler.toml here says so (lint/test/wrangler-metrics.test.mjs).
+send_metrics = false
 
 [[services]]
 binding = "MACHE_MCP"

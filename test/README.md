@@ -103,9 +103,11 @@ refuted by test, not just by inspection. See `cloister-df79a5`.
 | `tools-call-dispatch.test.ts` | `task bench:dispatch` | `tools/call` dispatch overhead, per backend kind. |
 | `trust-store-contention.test.ts` | `task bench:trust-store` | TrustStore singleton-DO RPC contention under N concurrent peers. |
 | `disclosure-endpoint.test.ts` | `task bench:disclosure` | JSONL throughput on chain replay. |
+| `oci-registry.test.ts` | `task bench:registry` | OCI registry push and pull: monolithic and chunked uploads, manifest PUT and GET, blob GET, at three sizes. |
 
 These are **excluded from `task lint` / `task test`**. They run under
-`vitest.bench.config.ts`. Result writeups live in
+`vitest.bench.config.ts`, against the Worker the tests run against: it takes
+its worker config from `vitest.config.ts`. Result writeups live in
 [`docs/perf/`](../docs/perf/).
 
 ## How the suite maps to claims
