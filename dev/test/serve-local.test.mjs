@@ -13,6 +13,12 @@
 // dev/serve-local.mjs does, with the authority of each in workerd's
 // environment (ADR-0075 §18).
 //
+// The last test reads the vault's key there, with the vault's own code: a
+// host that declares its key source as the literal env://NAME, and NAME as a
+// secret, gives the vault the key the run's shell holds, and the render reads
+// each key source as the vault does (ADR-0014; ADR-0090 §5, amended
+// 2026-12-20).
+//
 // Run with:
 //   node --import tsx --test dev/test/serve-local.test.mjs
 
@@ -22,6 +28,8 @@ import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "nod
 import { createServer } from "node:http";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { build } from "esbuild";
 
 import {
   BUILD_IMPORT_PATH,
@@ -38,7 +46,17 @@ import {
 } from "../serve-local.mjs";
 import { readCompose } from "../../cli/lib/cluster/compose-file.mjs";
 import { emitCompose } from "../../cli/lib/cluster/emit-compose.mjs";
-import { CODE_IMPORT, GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, WORKER_MODULE, codeCapnp, gatewayServiceBindings, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
+import {
+  CODE_IMPORT,
+  GATEWAY_BINDINGS,
+  GATEWAY_CONFIG_FILE,
+  KEY_SOURCE_BINDING,
+  WORKER_MODULE,
+  codeCapnp,
+  gatewayServiceBindings,
+  keySourceVariable,
+  renderGatewayConfig,
+} from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_ARGS, GATEWAY_CONFIG, GATEWAY_IMPORT_PATH, GATEWAY_WORKER, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
 import { GATEWAY_TEMPLATE } from "../../cli/lib/cluster/generate.mjs";
 import { gatewayValueRows } from "../../cli/lib/cluster/hosts.mjs";
@@ -407,19 +425,20 @@ test("a run on this host stops while a secret's variable is unset or empty, as c
  * A directory as a run on this host has it: the code the build writes, under
  * code/ (code/cloister/code.capnp, beside the Worker's module and a wasm
  * module, the smallest valid one, which workerd compiles); the config the
- * render writes for `peers`, under etc/, beside the declaration it embeds;
- * and the store's directory. Returns the paths serveArgs takes.
+ * render writes for `peers`, or for `cluster` when it is given, under etc/,
+ * beside the declaration it embeds; and the store's directory. `template` and
+ * `worker` are the fixture's unless given. Returns the paths serveArgs takes.
  */
-async function hostRun(dir, peers) {
+async function hostRun(dir, peers, { template = TEMPLATE, worker = WORKER, cluster } = {}) {
   const code = join(dir, "code", ...CODE_IMPORT.split("/").filter((part) => part !== ""));
   mkdirSync(dirname(code), { recursive: true });
-  writeFileSync(join(dirname(code), WORKER_MODULE.file), WORKER);
+  writeFileSync(join(dirname(code), WORKER_MODULE.file), worker);
   writeFileSync(join(dirname(code), "empty.wasm"), Buffer.from([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]));
-  writeFileSync(code, codeCapnp(TEMPLATE, ["empty.wasm"]));
+  writeFileSync(code, codeCapnp(template, ["empty.wasm"]));
   mkdirSync(join(dir, "etc"));
   const config = join(dir, "etc", "config.capnp");
   // The declaration the config embeds is the empty one, which names no binding.
-  writeFileSync(config, renderGatewayConfig(TEMPLATE, await parseTomlToCluster(clusterToml(peers)), {}));
+  writeFileSync(config, renderGatewayConfig(template, cluster ?? (await parseTomlToCluster(clusterToml(peers))), {}));
   writeFileSync(join(dir, "etc", "gateway.json"), "{}\n");
   mkdirSync(join(dir, "do"));
   return { config, importPath: join(dir, "code"), store: join(dir, "do") };
@@ -494,6 +513,139 @@ test("a flag naming a service the rendered config does not define stops workerd 
       /workerd exited \(\{"code":1,"signal":null\}\) before it served:[\s\S]*did not define any external service named "SOCK"/,
     );
   } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ── The vault's key (ADR-0014; ADR-0090 §5, amended 2026-12-20) ────────────
+
+/** `TEMPLATE` with the gateway's Worker taking its key source from its host's environment, as config.capnp's does. */
+const KEY_TEMPLATE = (() => {
+  const store = '    ( name = "STORE", durableObjectNamespace = "Store" ),\n';
+  assert.equal(TEMPLATE.split(store).length, 2, "the fixture's template binds STORE once");
+  return TEMPLATE.replace(store, () => `${store}    ( name = "${KEY_SOURCE_BINDING}", fromEnvironment = "${KEY_SOURCE_BINDING}" ),\n`);
+})();
+
+/**
+ * A Worker that reads the vault's key with the vault's own code, bundled from
+ * this checkout: `kekSourceSpec` and `kekSourceEnv` (src/vault-store.ts), and
+ * `buildKekSource` (vault/src/kek-source.ts). GET /key answers with the key,
+ * or with what reading it threw. GET /spec?value=V answers with how the vault
+ * reads a key source of value V: the variable it reads the key from, what it
+ * refused, or what reading threw (a helper's scheme, with no helper bound).
+ */
+async function vaultKeyWorker() {
+  const entry = `
+import { kekSourceEnv, kekSourceSpec } from ${JSON.stringify(join(ROOT, "src", "vault-store.ts"))};
+import { buildKekSource } from ${JSON.stringify(join(ROOT, "vault", "src", "kek-source.ts"))};
+
+export class Store {
+  async fetch() {
+    return new Response("stored");
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === "/key") {
+      try {
+        return new Response(await buildKekSource(kekSourceSpec(env), kekSourceEnv(env)).resolve());
+      } catch (e) {
+        return new Response("threw: " + e.message, { status: 500 });
+      }
+    }
+    let named = null;
+    let source;
+    try {
+      const spec = kekSourceSpec({ ${KEY_SOURCE_BINDING}: url.searchParams.get("value") });
+      source = buildKekSource(spec, { text: (name) => ((named = name), "read"), helperUrl: (path) => "http://localhost" + path });
+    } catch (e) {
+      return Response.json({ refused: e.message });
+    }
+    try {
+      await source.resolve();
+    } catch (e) {
+      return Response.json({ threw: e.message });
+    }
+    return Response.json({ named });
+  },
+};
+`;
+  const out = await build({
+    stdin: { contents: entry, resolveDir: ROOT, loader: "js" },
+    bundle: true,
+    format: "esm",
+    platform: "neutral",
+    external: ["cloudflare:*"],
+    write: false,
+    logLevel: "silent",
+  });
+  return out.outputFiles[0].text;
+}
+
+/**
+ * Key sources the render and the vault each read: the vault's own name, one
+ * each reads after trimming, names the vault refuses, one no env row can
+ * have, and schemes that name no variable.
+ */
+const KEY_SOURCES = [
+  "env://VAULT_KEK",
+  "  env://VAULT_KEK\n",
+  "\tenv://vault_kek ",
+  "env://",
+  "env://VAULT-KEK",
+  "env://A B",
+  "env://1KEK",
+  "env:/VAULT_KEK",
+  "ENV://VAULT_KEK",
+  "keychain://cloister/kek",
+  "https://helper/kek",
+  "file:///etc/kek",
+  "   ",
+];
+
+test("workerd, serving a config rendered for a host whose key source names a variable, gives the vault the key the run's shell holds, and the render reads each key source as the vault does", { timeout: 60_000 }, async () => {
+  const binary = workerdBinary();
+  const dir = sandbox("serve-local-key-");
+  let workerd;
+  try {
+    const cluster = await withValues([[KEY_SOURCE_BINDING, 'value = " env://VAULT_KEK "'], ["VAULT_KEK", 'secret = "VAULT_KEK"']]);
+    const run = await hostRun(dir, [], { template: KEY_TEMPLATE, worker: await vaultKeyWorker(), cluster });
+    const gateway = join(dir, "gateway.sock");
+    // The key is the value of the variable the secret is read from, here
+    // the row's own name, as compose reads it from the same shell.
+    const shell = { VAULT_KEK: "the key this shell holds" };
+    assert.deepEqual(composeValues(cluster, shell), { [KEY_SOURCE_BINDING]: " env://VAULT_KEK ", VAULT_KEK: "the key this shell holds" });
+    workerd = await startWorkerd(serveArgs({ ...run, addresses: {}, extra: [`--socket-addr=http=unix:${gateway}`] }), [gateway], { binary, env: serveEnvironment(cluster, shell) });
+    assert.deepEqual(await get(gateway, "/key"), { status: 200, body: "the key this shell holds" });
+
+    // The render binds the variable the vault would read, refuses a key
+    // source the vault would refuse or that names a variable no row can be,
+    // and binds none for any other.
+    for (const value of KEY_SOURCES) {
+      const answer = await get(gateway, `/spec?value=${encodeURIComponent(value)}`);
+      assert.equal(answer.status, 200, answer.body);
+      const vault = JSON.parse(answer.body);
+      const host = gatewayHost(await withValues([[KEY_SOURCE_BINDING, `value = ${JSON.stringify(value)}`]]));
+      let render;
+      try {
+        render = { named: keySourceVariable(host) };
+      } catch (e) {
+        render = { refused: e.message };
+      }
+      const label = `${JSON.stringify(value)}: the vault reads ${answer.body}, the render ${JSON.stringify(render)}`;
+      if (typeof vault.named === "string") {
+        // A name no env row can have is refused, never left unbound.
+        assert.ok(render.named === vault.named || /no env row can be named/.test(render.refused ?? ""), label);
+      } else if (/env:\/\/ var name/.test(vault.refused ?? "")) {
+        assert.match(render.refused ?? "", /the vault refuses/, label);
+      } else {
+        assert.equal(render.named, null, label);
+      }
+    }
+  } finally {
+    if (workerd) await stopWorkerd(workerd);
     rmSync(dir, { recursive: true, force: true });
   }
 });

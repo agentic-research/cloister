@@ -147,7 +147,7 @@ import {
   encrypt,
   type SealedCredential,
 } from "../vault/src/crypto.js";
-import { buildKekSource, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.js";
+import { buildKekSource, HELPER_SCHEMES, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.js";
 import { buildKekScopeSource } from "../vault/src/kek-scope.js";
 import { RATE_LIMITS, refillBucket, tryConsume } from "../vault/src/rate-bucket.js";
 import { errorResponse } from "./routes/vault-proxy.js";
@@ -767,8 +767,8 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     if (pinnedSpec === undefined) {
       // First call: write the pin. Don't throw — this is the
       // bootstrap path. Spec emptiness still fails in
-      // #resolveKekSource (KekSourceUnset) downstream, with a
-      // dedicated error message; this method is silent on bootstrap.
+      // #resolveKekSource downstream, with a dedicated error
+      // message; this method is silent on bootstrap.
       this.ctx.storage.sql.exec(
         "INSERT INTO vault_state (key, value) VALUES ('kek_source', ?)",
         currentSpec,
@@ -813,15 +813,17 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
    *
    * Per ADR-0014 v2 (amendment 2026-05-12 / cloister-125199):
    * `VAULT_KEK_SOURCE` MUST be a non-empty URL spec. The legacy
-   * `VAULT_KEK_SECRET` plaintext fallback has been removed — there is
-   * no path that reads a key value directly from a `text` binding
-   * anymore. Dev contributors run `cloister dev bootstrap`, which writes
-   * `env://DEV_VAULT_KEK` and a generated key into `.env.local`;
-   * production sets `VAULT_KEK_SOURCE` via
-   * `wrangler secret put` pointing at a `kms://` or `http(s)://`
-   * helper.
+   * `VAULT_KEK_SECRET` fallback, a binding of a fixed name holding the
+   * key, has been removed: the key is read from where the spec says.
+   * Dev contributors run `cloister dev bootstrap`, which writes
+   * `env://DEV_VAULT_KEK` and a generated key into `.env.local` for
+   * `wrangler dev`. Under workerd the gateway's host declares the spec in
+   * cluster.toml, and the variable an `env://` spec names as a secret,
+   * which the render binds (ADR-0090 §5, amended 2026-12-20). On
+   * Cloudflare it is the deployment's VAULT_KEK_SOURCE, which
+   * wrangler.toml declares.
    *
-   * Empty / unset throws `KekSourceUnset` with an actionable message.
+   * Empty / unset throws, with a message that says where to set it.
    *
    * ## Tenant-scoped KEK (ADR-0030 §A3 — opt-in via `VAULT_KEK_TENANT_SCOPED=1`)
    *
@@ -849,25 +851,15 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
    */
   #resolveKekSource(): KekSource {
     const env = this.env;
-    // The text an env:// spec names, read by the name the spec gives, and the
-    // helper, read by its own and addressed where the host dials it
-    // (ADR-0075 §18). The spec is a configuration value, and a deployment's
-    // secret, so no path's file holds the name it gives (ADR-0090 §8, amended
-    // 2026-12-09).
-    const kekEnv: KekSourceEnv = {
-      text: (name: ConfiguredName) => bindingText(env, name),
-      helper: env.KEK_HELPER,
-      helperUrl: (path) => addressed(env, "KEK_HELPER", path),
-    };
+    const kekEnv = kekSourceEnv(env);
     const explicit = kekSourceSpec(env);
     if (explicit.length === 0) {
       throw new Error(
-        "vault: VAULT_KEK_SOURCE is unset — per ADR-0014 v2, the vault DO " +
-          "requires an explicit URL spec (env:// with age carrier, " +
-          "keychain://, secret-tool://, or http(s)://helper). " +
-          "Dev setup: run `cloister dev bootstrap`. " +
-          "Production: `wrangler secret put VAULT_KEK_SOURCE` pointing at " +
-          "your keystore / KMS / helper endpoint.",
+        "vault: VAULT_KEK_SOURCE is unset, so the vault has no key (ADR-0014). It names where the key is: " +
+          `env://NAME, the variable NAME, or a key the helper bound as KEK_HELPER resolves (${HELPER_SCHEMES.join(", ")}). ` +
+          "Under workerd it is a configuration value of the gateway's host, declared in cluster.toml (ADR-0090 §5); " +
+          "under wrangler dev, `cloister dev bootstrap` writes one into .env.local; on Cloudflare it is the " +
+          "deployment's VAULT_KEK_SOURCE, which wrangler.toml declares.",
       );
     }
     const tenantScoped = kekTenantScoped(env);
@@ -969,6 +961,25 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
  */
 export function kekSourceSpec(env: Pick<Env, "VAULT_KEK_SOURCE">): string {
   return typeof env.VAULT_KEK_SOURCE === "string" ? env.VAULT_KEK_SOURCE.trim() : "";
+}
+
+/**
+ * What the vault reads its key from (vault/src/kek-source.ts): the text an
+ * env:// spec names, read by the name the spec gives, and the helper, read by
+ * its own and addressed where the host dials it (ADR-0075 §18). The spec is a
+ * configuration value, and a deployment's secret, so no path's file holds the
+ * name it gives (ADR-0090 §8, amended 2026-12-09). Under workerd the render
+ * binds the variable a literal env:// spec of the gateway's host names
+ * (`keySourceVariable`, cli/lib/cluster/gateway-config.mjs; ADR-0090 §5,
+ * amended 2026-12-20), and dev/test/serve-local.test.mjs reads a key through
+ * this function and `kekSourceSpec` on the config it renders.
+ */
+export function kekSourceEnv(env: Env): KekSourceEnv {
+  return {
+    text: (name: ConfiguredName) => bindingText(env, name),
+    helper: env.KEK_HELPER,
+    helperUrl: (path) => addressed(env, "KEK_HELPER", path),
+  };
 }
 
 /**

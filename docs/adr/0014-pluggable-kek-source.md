@@ -10,6 +10,47 @@ relates_to:
   - 0013-slice-grant-enforcement.md
 ---
 
+## Amendment 2026-12-20 — under workerd, `env://NAME` names a variable the render binds
+
+The amendment of 2026-12-09 below says `env://` takes the value from the
+gateway host's environment (ADR-0090 §5), which each placement sets. That was
+so under `wrangler dev`, and nowhere workerd runs. A Worker reads a variable
+only through a binding, and the render kept a value row of the gateway's host
+only where the template or the gateway's declaration takes its name. Neither
+takes the name an `env://` spec gives, which a deployment chooses, so the
+render refused a row of that name, and the vault read no key. The helper's
+schemes reached nothing either: only `task serve:local` gives `KEK_HELPER` an
+address. Under compose, and wherever the gateway's image runs, no key source
+the vault reads could be given.
+
+The render now binds the variable (ADR-0090 §5, amended 2026-12-20). The
+gateway's host declares the key source as a literal and its variable as a
+secret, and lists the variable in `holdsCredential`, which Inv 2 requires:
+
+```toml
+[[bundles.external.env]]
+name = "VAULT_KEK_SOURCE"
+value = "env://VAULT_KEK"
+
+[[bundles.external.env]]
+name = "VAULT_KEK"
+secret = "VAULT_KEK"
+```
+
+Each placement gives the secret from its store: compose from the variable of
+the environment it runs in that the compose file names, and `task serve:local`
+from the shell's (ADR-0074 §4). The render refuses a name the vault refuses,
+a name the config binds as something else, a host that declares no row of
+that name, and a row written as a literal, which would put the key in
+`cluster.toml` (the v2 amendment's "no plaintext key material in committed
+config"). A key source declared as a secret names its variable in no file,
+so nothing binds a variable for it; the refusal of the unread row says to
+declare the source as a literal.
+
+The key is still plaintext in the gateway's environment, as v2a has it. What
+the helper's schemes need under a placement, an address for `KEK_HELPER` and
+a way for the vault to authenticate to the helper, is not decided here.
+
 ## Amendment 2026-12-09 — `file://` is refused: no deployment path binds `KEK_DISK`
 
 `file:///path` read the key through `KEK_DISK`, a workerd `disk` service the
@@ -32,6 +73,7 @@ reads.
   schemes give: `env://` takes the value from the gateway host's environment
   (ADR-0090 §5), which each placement sets (ADR-0074 §4), and the helper
   schemes read a keystore the key never leaves the host through (ADR-0019).
+  (Under workerd, not until 2026-12-20: see the amendment above.)
 - What none of them gives is a key delivered to the gateway as a file, which
   keeps it out of the process's environment. A `file://` source returns with
   a placement that gives a bundle a secret as a file, decided where ADR-0074

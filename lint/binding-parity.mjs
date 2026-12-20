@@ -67,7 +67,10 @@
 // code reads by name, or one the directory's declaration names in a field
 // whose type names that path. Any other is refused. Nothing reads it, so a
 // value a deployment gives it changes nothing, and the name a reader takes is
-// another.
+// another. One more is read: on workerd, the variable the gateway's host
+// names as the vault's key, in a literal `env://NAME` key source, which the
+// render binds and the vault reads by the name the source gives
+// (`keySourceVariable`, ADR-0090 §5, amended 2026-12-20).
 //
 // Exit 0 clean, 1 on violations, 2 when a path or the code cannot be read.
 
@@ -77,8 +80,9 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
-import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
-import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../cli/lib/cluster/gateway-host.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
+import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { recipeNames } from "../gen/recipes.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, NAME_TYPES, envReads } from "./lib/env-reads.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
@@ -327,9 +331,33 @@ export function declaredNameViolations(root, directories, declaredNames) {
 }
 
 /**
+ * The variable each cluster directory's gateway host names as the vault's
+ * key, by directory: NAME, where the host declares its key source as the
+ * literal `env://NAME` (`keySourceVariable`). The render binds it on the
+ * workerd path, and the vault reads it by the name the key source gives
+ * (`ConfiguredName`), so the code reads no binding of its name (ADR-0090 §5,
+ * amended 2026-12-20). A directory whose host names none is left out.
+ *
+ * @param {string} root
+ * @param {ReturnType<typeof clusterDirectories>} directories
+ * @returns {Promise<Map<string, string>>}
+ */
+export async function keyVariables(root, directories) {
+  const out = new Map();
+  for (const { directory, paths } of directories) {
+    if (!paths.some((p) => p.path === "workerd")) continue;
+    const cluster = await parseTomlToCluster(readFileSync(resolve(root, inDirectory(directory, "cluster.toml")), "utf8"));
+    const name = keySourceVariable(gatewayHost(cluster));
+    if (name !== null) out.set(directory, name);
+  }
+  return out;
+}
+
+/**
  * Each binding each cluster directory's paths declare that no code reads by
- * name and the directory's declaration names in no field whose type names
- * that path (ADR-0090 §8, amended a third time). A name a field gives for
+ * name, the directory's declaration names in no field whose type names that
+ * path (ADR-0090 §8, amended a third time), and, on workerd, is not the text
+ * the vault reads its key from (`keyVariables`). A name a field gives for
  * another path alone is no reason to declare it on this one: a backend's URL
  * var bound under workerd is refused there.
  *
@@ -337,10 +365,11 @@ export function declaredNameViolations(root, directories, declaredNames) {
  * @param {ReturnType<typeof clusterDirectories>} directories
  * @param {ReadonlyMap<string, unknown>} reads the names the code reads by name (`envReads`)
  * @param {(value: unknown, file: string) => import("./lib/env-reads.mjs").DeclaredName[]} declaredNames
+ * @param {ReadonlyMap<string, string>} [keys] the vault's key variable of each directory (`keyVariables`)
  * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
  *   binding on each path's file that is read by name or named
  */
-export function unreadBindingViolations(root, directories, reads, declaredNames) {
+export function unreadBindingViolations(root, directories, reads, declaredNames, keys = new Map()) {
   const violations = [];
   let held = 0;
   for (const { directory, paths } of directories) {
@@ -348,7 +377,8 @@ export function unreadBindingViolations(root, directories, reads, declaredNames)
     for (const path of paths) {
       const named = new Set((declared?.given ?? []).filter((g) => g.name !== "" && g.paths.includes(path.path)).map((g) => g.name));
       for (const name of [...path.bindings.keys()].sort()) {
-        if (reads.has(name) || named.has(name)) {
+        const key = path.path === "workerd" && keys.get(directory) === name && path.bindings.get(name) === "text";
+        if (reads.has(name) || named.has(name) || key) {
           held += 1;
           continue;
         }
@@ -424,11 +454,14 @@ export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
   return out;
 }
 
-function main() {
+async function main() {
   let violations;
+  let keys;
   try {
     const { reads, declaredNames } = envReads(ROOT);
-    violations = [...findViolations(), ...unreadBindingViolations(ROOT, clusterDirectories(ROOT), reads, declaredNames).violations];
+    const directories = clusterDirectories(ROOT);
+    keys = await keyVariables(ROOT, directories);
+    violations = [...findViolations(), ...unreadBindingViolations(ROOT, directories, reads, declaredNames, keys).violations];
   } catch (e) {
     // A config capnp would not evaluate says why on its stderr.
     const stderr = e.stderr?.toString?.() ?? "";
@@ -440,14 +473,14 @@ function main() {
     const devMode = [...reads.keys()].filter(isDevModeName);
     const directories = clusterDirectories(ROOT);
     const { held } = declaredNameViolations(ROOT, directories, declaredNames);
-    const unread = unreadBindingViolations(ROOT, directories, reads, declaredNames);
+    const unread = unreadBindingViolations(ROOT, directories, reads, declaredNames, keys);
     console.log("lint-binding-parity: clean ✓");
     console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name resolve on both deployment paths, as the kind they are read as, or carry a declared asymmetry`);
     console.log(`  ${Object.keys(DECLARED_ASYMMETRY).length} declared asymmetr(ies), each read and declared on one path`);
     console.log(`  ${devMode.length} name(s) of dev mode read and declared on neither path, which only a dev run supplies`);
     console.log(`  ${erasures.length} place(s) a value of CoreEnv or Env loses their properties, each in ${COMPUTED_READER.name}`);
     console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it, as the kind it is read as`);
-    console.log(`  ${unread.held} binding(s) those directories' paths declare, each read by name or named by its directory's declaration for that path`);
+    console.log(`  ${unread.held} binding(s) those directories' paths declare, each read by name, named by its directory's declaration for that path, or the variable its gateway's key source names (${keys.size})`);
     console.log(`  ${configured.length} read(s) of a name a configuration value gives (${NAME_TYPES.configured}), each in ${CONFIGURED_READS.join(", ")}`);
     return 0;
   }
@@ -474,5 +507,5 @@ function main() {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  process.exit(main());
+  process.exit(await main());
 }

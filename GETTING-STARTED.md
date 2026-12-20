@@ -836,10 +836,11 @@ full migration shape.
 The credential vault DO derives its envelope-encryption KEK from a
 secret resolved at boot. Per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md)
 (amendment 2026-05-12, `cloister-125199`), `VAULT_KEK_SOURCE` MUST be
-a non-empty URL spec — empty/unset throws at vault-DO construction.
-The legacy `VAULT_KEK_SECRET` plaintext text binding has been deleted.
+a non-empty URL spec — empty/unset throws when the vault first needs its
+key. The legacy `VAULT_KEK_SECRET` plaintext text binding has been deleted.
 
-For **local dev**: `task dev:bootstrap` writes a per-user KEK to
+For **local dev** under `task dev` (wrangler dev): `task dev:bootstrap`
+writes a per-user KEK to
 `.env.local` (gitignored) with `VAULT_KEK_SOURCE=env://DEV_VAULT_KEK`.
 That's it — no Keychain setup needed, no sidecar to run. The future
 v2b amendment will tighten `env://` to require an age-encrypted carrier;
@@ -849,7 +850,7 @@ For **self-host / production**, the vault DO supports these schemes:
 
 | Scheme | Where the KEK lives |
 |---|---|
-| `env://NAME` (today) | a workerd text/secret binding. v2b will require age-encrypted carrier. |
+| `env://NAME` (today) | the binding `NAME`: a Worker secret on Cloudflare, and where workerd runs, a secret of the gateway's host that the render binds (below). v2b will require age-encrypted carrier. |
 | `keychain://service-name` | macOS Keychain — via the `leyline-sign-helper` Rust binary (LLO's `rs/ll-open/sign/`, ADR-0019). |
 | `secret-tool://service-name` | Linux libsecret (Secret Service) — same `keyring` crate backend as `keychain://`. |
 | `keyring://service/account` | Explicit-form keyring URI (both halves in the URI). Use when `KEYCHAIN_ACCOUNT` is not the right account selector. |
@@ -947,10 +948,30 @@ JS sidecar, and re-validated 2026-05-13 against the Rust helper
 (port in use) or the `security` CLI isn't on PATH.
 
 For OCI / Cloudflare deployments where "Keychain" isn't a thing,
-use `env://NAME` populated via `wrangler secret put` (for CF Workers)
-or a docker secret mounted into the container env (for the apko
-image) — the file/keychain backends are explicitly for bare-metal
-self-host. The legacy plaintext `VAULT_KEK_SECRET` text binding is
+use `env://NAME` — the keychain backends are explicitly for bare-metal
+self-host. On Cloudflare, `NAME` is a Worker secret
+(`wrangler secret put NAME`). Where the gateway's image runs (compose,
+`task serve:local`), its host declares the key source as a literal and
+`NAME` as a secret in `cluster.toml`, and lists `NAME` in its
+`holdsCredential`:
+
+```toml
+[[bundles.external.env]]
+name = "VAULT_KEK_SOURCE"
+value = "env://VAULT_KEK"
+
+[[bundles.external.env]]
+name = "VAULT_KEK"
+secret = "VAULT_KEK"
+```
+
+`cloister cluster generate` binds `VAULT_KEK` on the gateway's Worker,
+and refuses the row written as a literal, which would put the key in
+`cluster.toml`. Compose then refuses to start until `VAULT_KEK` is set in
+the environment it runs in, and `task serve:local` until it is set in its
+shell ([ADR-0014](docs/adr/0014-pluggable-kek-source.md), amended
+2026-12-20; [ADR-0090](docs/adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md) §5).
+The legacy plaintext `VAULT_KEK_SECRET` text binding is
 gone per ADR-0014 v2; production paths use the URL-spec resolver
 end-to-end.
 

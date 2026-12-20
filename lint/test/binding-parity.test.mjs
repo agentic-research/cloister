@@ -23,10 +23,11 @@ import {
   findViolations,
   DECLARED_ASYMMETRY,
   isDevModeName,
+  keyVariables,
   unreadBindingViolations,
 } from "../binding-parity.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, envReads } from "../lib/env-reads.mjs";
-import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 
@@ -55,7 +56,8 @@ const EMPTY_DECLARATION = Object.freeze({ types: "export interface Gateway {}\n"
  * `declaration.value`. config.capnp is this repository's template after
  * `template`, and gateway/config.capnp is what `cloister cluster generate`
  * renders (renderGatewayConfig) from the template after `renderFrom` (by
- * default the one written), then `rendered`. `files` are written last, by
+ * default the one written) and `cluster`, the cluster.toml written beside it
+ * (by default this repository's), then `rendered`. `files` are written last, by
  * path. `render: false` writes no gateway/, `reader: false` no
  * `bindingNamed`, `nameTypes: false` none of the name types, and
  * `declaration: null` no src/manifest/types.ts. Its node_modules is this
@@ -64,7 +66,7 @@ const EMPTY_DECLARATION = Object.freeze({ types: "export interface Gateway {}\n"
  */
 async function checkout({
   env = {}, code, wrangler = "", template = (t) => t, renderFrom = template, rendered = (t) => t, render = true, reader = true,
-  readerName = "string", nameTypes = true, declaration = EMPTY_DECLARATION, files = {},
+  readerName = "string", nameTypes = true, declaration = EMPTY_DECLARATION, files = {}, cluster: clusterToml = readFileSync(resolve(ROOT, "cluster.toml"), "utf8"),
 } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), "binding-parity-"));
   symlinkSync(resolve(ROOT, "node_modules"), resolve(dir, "node_modules"));
@@ -110,7 +112,8 @@ async function checkout({
   const original = readFileSync(resolve(ROOT, "config.capnp"), "utf8");
   writeFileSync(resolve(dir, "config.capnp"), template(original));
   if (render) {
-    const cluster = await parseTomlToCluster(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
+    const cluster = await parseTomlToCluster(clusterToml);
+    writeFileSync(resolve(dir, "cluster.toml"), clusterToml);
     const value = declaration?.value ?? {};
     mkdirSync(resolve(dir, GATEWAY_DIRECTORY));
     writeFileSync(resolve(dir, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), `${JSON.stringify(value)}\n`);
@@ -601,6 +604,56 @@ test("a binding no code reads and no declaration names for its path is refused o
       `LLO_MCP_URL in ${GATEWAY_CONFIG_FILE}: ${problem("workerd")}`,
       `GHOST_VAR in wrangler.toml: ${problem("cloudflare")}`,
     ]);
+  });
+});
+
+// ── The vault's key (ADR-0014; ADR-0090 §5, amended 2026-12-20) ────────────
+
+test("the key source the render's rule reads is the one the code reads, as a text, and the key is read by the name it gives", () => {
+  const { reads, configured } = envReads(ROOT);
+  assert.equal(reads.get(KEY_SOURCE_BINDING)?.kind, "text");
+  assert.ok(reads.get(KEY_SOURCE_BINDING).at.every((at) => at.startsWith("src/vault-store.ts:")), reads.get(KEY_SOURCE_BINDING).at.join(", "));
+  assert.ok(configured.length > 0 && configured.every((at) => at.startsWith("src/vault-store.ts:")), configured.join(", "));
+});
+
+/** The root cluster.toml with its gateway host's key source naming VAULT_KEK, a secret of the host's. */
+const withKey = (text) => replaceOnce(
+  text,
+  '[[bundles.external.env]]\nconnection = "companion"\nname = "COMPANION"\n',
+  '[[bundles.external.env]]\nconnection = "companion"\nname = "COMPANION"\n\n' +
+    `[[bundles.external.env]]\nname = "${KEY_SOURCE_BINDING}"\nvalue = "env://VAULT_KEK"\n\n` +
+    '[[bundles.external.env]]\nname = "VAULT_KEK"\nsecret = "cloister-kek"\n',
+);
+
+test("the variable the gateway's key source names is held on the workerd path, which binds it, and on no other", async () => {
+  const { reads, declaredNames } = envReads(ROOT);
+  const declaration = { ...EMPTY_DECLARATION, value: JSON.parse(readFileSync(resolve(ROOT, GATEWAY_DIRECTORY, GATEWAY_FILES.declaration), "utf8")) };
+  const wrangler = readFileSync(resolve(ROOT, "wrangler.toml"), "utf8");
+  const cluster = withKey(readFileSync(resolve(ROOT, "cluster.toml"), "utf8"));
+  const problem = (path) => `is a binding the ${path} path declares, which no code reads by name and gateway/gateway.json names in no field that path binds, ` +
+    "so nothing reads it: a value given to it changes nothing. Remove it, or name it where its reader takes it";
+  // The shipped tree's directories name no key variable.
+  assert.deepEqual([...(await keyVariables(ROOT, clusterDirectories(ROOT)))], []);
+  await inCheckout({ wrangler, declaration, cluster }, async (dir) => {
+    const directories = clusterDirectories(dir);
+    const keys = await keyVariables(dir, directories);
+    assert.deepEqual([...keys], [[".", "VAULT_KEK"]]);
+    // The render binds it on the workerd path, as a text taken from the environment.
+    assert.equal(directories[0].paths.find((p) => p.path === "workerd").bindings.get("VAULT_KEK"), "text");
+    // Held with the key variables, and refused without them: no code reads it by name.
+    assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames, keys).violations), []);
+    assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames).violations), [`VAULT_KEK in ${GATEWAY_CONFIG_FILE}: ${problem("workerd")}`]);
+  });
+  // wrangler.toml's [vars] are written in a committed file, so a key there is
+  // still refused: on Cloudflare the key is a secret, which no file holds.
+  await inCheckout({ wrangler: replaceOnce(wrangler, "\n[vars]\n", '\n[vars]\nVAULT_KEK = ""\n'), declaration, cluster }, async (dir) => {
+    const directories = clusterDirectories(dir);
+    assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames, await keyVariables(dir, directories)).violations), [`VAULT_KEK in wrangler.toml: ${problem("cloudflare")}`]);
+  });
+  // A binding of the key's name the config writes as another kind than a text is not the key.
+  await inCheckout({ wrangler, declaration, cluster, rendered: (t) => replaceOnce(t, '( name = "VAULT_KEK", fromEnvironment = "VAULT_KEK" )', '( name = "VAULT_KEK", json = "{}" )') }, async (dir) => {
+    const directories = clusterDirectories(dir);
+    assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames, await keyVariables(dir, directories)).violations), [`VAULT_KEK in ${GATEWAY_CONFIG_FILE}: ${problem("workerd")}`]);
   });
 });
 

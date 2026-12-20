@@ -77,7 +77,10 @@
 //           holdsCredential (per math-friend gap 2). NO hand-edited JS
 //           table — bindings that grant credential material live in
 //           the manifest, audited as part of the same review that
-//           tier-promotes a bundle.
+//           tier-promotes a bundle. The variable the gateway host's key
+//           source names, which the render binds on its Worker as the
+//           vault's key, is one: the host lists it (ADR-0014, ADR-0090
+//           §5, amended 2026-12-20).
 //
 //   Inv 3 — Every bundle in cluster.toml MUST declare a tier AND, if
 //           tier=hypervisor, a non-empty hypervisorRationale per math-
@@ -231,7 +234,7 @@ import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
 import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
-import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { lockedGeneratedBackends } from "../cli/lib/cluster/emit-gateway.mjs";
 import { renderGateway } from "../cli/lib/cluster/generate.mjs";
@@ -1101,6 +1104,32 @@ function checkInvariant2(workerSvc, bundleName, credentialAllowList, violations)
       );
     }
   }
+}
+
+// The vault's key is the variable a literal `env://NAME` key source of the
+// gateway's host names, which the render binds on the host's Worker from its
+// environment (keySourceVariable, ADR-0014, ADR-0090 §5, amended 2026-12-20).
+// It is a credential binding, which the declaration states by name as it
+// states the key source and the helper: the host lists it in holdsCredential,
+// and the allow-list then keeps it off every other bundle's Worker. Returns
+// the name, or null when the host's key source names none.
+function checkInvariant2Key(host, violations) {
+  let name;
+  try {
+    name = keySourceVariable(host);
+  } catch (e) {
+    violations.push(`lint-bundle-isolation: ${e.message} (Inv 2)`);
+    return null;
+  }
+  if (name === null) return null;
+  if (!(host.holdsCredential ?? []).includes(name)) {
+    violations.push(
+      `lint-bundle-isolation: bundle "${host.name}" runs the gateway, and its ${KEY_SOURCE_BINDING} names "${name}", the ` +
+        `variable the vault reads its key from, which the render binds on its Worker (ADR-0014, ADR-0090 §5). "${name}" is ` +
+        `a credential binding: add it to the bundle's holdsCredential list in cluster.toml (Inv 2, ADR-0013).`,
+    );
+  }
+  return name;
 }
 
 function checkInvariant3(cluster, violations) {
@@ -2553,6 +2582,7 @@ async function checkDirectory(directory, shared) {
   const { rows, inputRows } = checkInvariant16Declared(cluster, template, config, names, shared.noNetwork, violations);
   const services = config.services ?? [];
   const credentialAllowList = buildCredentialAllowList(cluster);
+  const keyVariable = checkInvariant2Key(gateway, violations);
   // The no-network Worker is no bundle's: it is the service the rail holds
   // every other cluster-tier Worker's global outbound to. Any other service
   // of its name is walked as the Worker it is.
@@ -2594,6 +2624,9 @@ async function checkDirectory(directory, shared) {
       `${workersIn(config).length} Worker(s) its process runs, for Inv 21`,
     `${flagsByDate.size} compatibility date(s) of cluster-tier Worker(s), each turning on only flags that have been read, by what workerd ${WORKERD_VERSION} said when asked, for Inv 1`,
     `${clusterBindingsRead} binding(s) of cluster-tier Worker(s), each of a kind an invariant reads, for Inv 17`,
+    keyVariable === null
+      ? `no variable named by "${host}"'s ${KEY_SOURCE_BINDING}, so no key binding to hold for Inv 2`
+      : `"${keyVariable}", the variable "${host}"'s ${KEY_SOURCE_BINDING} names, a credential binding "${host}" lists, for Inv 2 (ADR-0014)`,
     `${workersIn(config).reduce((n, w) => n + bindingsOf(w).filter((b) => b.durableObjectNamespace).length, 0)} durableObjectNamespace binding(s) checked for Inv 12 (cloister-f9d473)`,
     `${rows.length} connection binding(s) generated onto a Worker, none declared by hand, ${inputRows.length} binding(s) of inputs that run in no bundle generated the same way, and ` +
       `${(cluster.inputs ?? []).filter((i) => i.serviceBinding).length} input serviceBinding(s) bound, once, for Inv 16 (ADR-0075 §13, §14, §17)`,

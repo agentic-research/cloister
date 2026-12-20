@@ -63,9 +63,12 @@ export type BindingName<K extends BindingKind = BindingKind, P extends Deploymen
 /**
  * A binding's name that a configuration value gives: the variable an `env://`
  * key spec names (vault/src/kek-source.ts). It is `string` to TypeScript. The
- * configuration value is a deployment's secret, so no path's file holds the
+ * configuration value is a deployment's, so no file of the code holds the
  * name, and lint:binding-parity admits it only in the files it lists
- * (ADR-0090 §8, amended 2026-12-09).
+ * (ADR-0090 §8, amended 2026-12-09). Under workerd the gateway's host
+ * declares the spec as a literal in cluster.toml, and the render binds the
+ * variable it names, which the rail holds on that path alone (ADR-0090 §5
+ * and §8, amended 2026-12-20).
  */
 export type ConfiguredName = string;
 
@@ -314,7 +317,7 @@ export interface CoreEnv {
   /// sidecar, macOS), `secret-tool://name` (Linux libsecret, future),
   /// `http(s)://...` (generic helper). `file://` is refused: no deployment
   /// path binds the disk it read (ADR-0014, amended 2026-12-09).
-  /// Empty/unset throws at vault-DO construction.
+  /// Empty/unset throws when the vault first needs its key.
   /// See ADR-0014 + `vault/src/kek-source.ts`.
   VAULT_KEK_SOURCE?: string | null;
   /// "1" derives the vault's KEK per tenant (ADR-0030 §A3); anything else,
