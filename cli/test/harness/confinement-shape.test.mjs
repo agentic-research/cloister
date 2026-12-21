@@ -10,12 +10,14 @@
 //      for a run confined to five — the manifest would be attesting a boundary
 //      it no longer describes, and nothing would say so.
 //
-// And since cloister-d2ba07, the third thing a reader would otherwise take on
-// faith: the document cloister emits actually CONFORMS to confinement/v1. It did
-// not — `credentialSource: "vault://<service>"` used a scheme §5 does not close
-// over, so a conforming runner refused it at parse. Asserting the digest matches
-// LLO's canonical vector never noticed, because that vector is LLO's document,
-// not one this builder produced.
+// The third thing a reader would otherwise take on faith, that the document
+// cloister emits CONFORMS to confinement/v1, is held by ADR-0067's L1
+// (dev/test/artifact-conformance.test.mjs), which validates each emitted
+// document whole against the pinned schema. It once did not conform:
+// cloister-d2ba07's `credentialSource: "vault://<service>"` used a scheme §5 does
+// not close over, and cloister-bd6399's bare `workspace` paths were not absolute
+// (§2). Asserting the digest matches LLO's canonical vector never noticed,
+// because that vector is LLO's document, not one this builder produced.
 //
 // Property 2 is the one that only became falsifiable when --repo learned to
 // repeat. Property 1 is older and is asserted here because the multi-root change
@@ -34,7 +36,6 @@ import {
   confinementManifest, resolveCompanionWorkers, assertPortsFree, killProcessGroup, envStripFor,
 } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
-import { CREDENTIAL_SOURCE_SCHEMES } from "../../../lint/bundle-isolation.mjs";
 
 // NOT a provider name. The confinement shape is provider-independent — that is
 // the property, and hardcoding one harness's service here would both assert
@@ -74,32 +75,6 @@ test("the one-root manifest is exactly the two dimensions the harness declares",
     // fixed ahead of it. ADR-0067's L1 found it by validating the whole emitted
     // document rather than one dimension at a time.
   });
-});
-
-test("the emitted document conforms to §5 — no invented credential scheme", () => {
-  // The rail that would have caught cloister-d2ba07 at the builder. Inv 11 now
-  // checks the operator-declared facet in cluster.capnp; this checks the one
-  // cloister generates, which no operator declares and Inv 11 therefore never
-  // sees. Both are needed — the bug lived in the half Inv 11 does not read.
-  //
-  // Written as "absent, or a §5 scheme" rather than "absent", so re-introducing
-  // the field for a real keystore binding stays possible and stays checked.
-  //
-  // The scheme set is IMPORTED, not spelled again. It was written out here in a
-  // first draft while Inv 11 already exported the same six strings — two hand
-  // copies of a closed enumeration, in the same session, hours apart. That is
-  // the failure mode CLAUDE.md names ("a field list that mirrors the schema is a
-  // bug waiting to happen") reproduced by the person quoting it.
-  for (const n of [1, 3]) {
-    const source = confinementManifest(n).credentialSource;
-    if (source === undefined) continue;
-    const scheme = CREDENTIAL_SOURCE_SCHEMES.find((s) => source.startsWith(s));
-    assert.ok(
-      scheme && source.length > scheme.length,
-      `credentialSource ${JSON.stringify(source)} is not a §5 scheme with a non-empty ` +
-        `remainder — a conforming runner refuses the document at parse`,
-    );
-  }
 });
 
 test("WHICH repo you confine is absent from the manifest entirely", () => {
@@ -454,90 +429,6 @@ test("the real wrangler.toml resolves one process per distinct service", () => {
     readFileSync(new URL("../../../wrangler.toml", import.meta.url), "utf8"), {});
   assert.equal(new Set(workers.map((w) => w.service)).size, workers.length,
     "one entry per distinct service");
-});
-
-// ── the emitted document, checked against LLO's SCHEMA (cloister-bd6399) ──
-//
-// Two refusals have now been found by running cloister's document through a
-// conforming runner rather than by any check here: `credentialSource:
-// "vault://…"` (§5, cloister-d2ba07) and bare `workspace` paths (§2, this bead).
-// The second was hiding behind the first — fixing §5 let the parse get far
-// enough to reach §2.
-//
-// That is what per-dimension checks buy: one refusal at a time, in the order a
-// parser happens to hit them. So this drives the constraints FROM
-// `confinement.schema.json` instead of restating them. `AbsolutePath.pattern`
-// is read, not copied — if LLO tightens it, this tightens with it, and a
-// dimension cloister has not thought about is still covered.
-//
-// Read from the vendored copy of the pinned release's schema
-// (test/fixtures/llo-confinement-v1, written by gen/vendor-llo-spec.mjs and
-// checked against LLO itself in CI's llo-checked job), so it runs everywhere.
-// It used to read a sibling LLO checkout and skip without one, which is every
-// CI run.
-
-const SCHEMA_PATH = resolve(ROOT, "test/fixtures/llo-confinement-v1/confinement.schema.json");
-
-test("the emitted document satisfies the constraints LLO's schema declares", () => {
-  const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
-  const manifest = confinementManifest(3);
-
-  // version — read the `const`, do not spell it here.
-  assert.equal(manifest.version, schema.properties.version.const);
-
-  // fs.allow paths — apply the schema's own AbsolutePath regex. This is the
-  // check that would have caught bare `workspace`, and it catches `..` and
-  // relative prefixes cloister has never emitted but could.
-  const absolute = new RegExp(schema.$defs.AbsolutePath.pattern);
-  const modes = schema.$defs.FsEntry.oneOf
-    .find((b) => b.type === "object")?.properties.mode.enum;
-  for (const entry of manifest.fs.allow) {
-    const path = typeof entry === "string" ? entry : entry.path;
-    assert.match(path, absolute, `fs.allow ${JSON.stringify(path)} violates §2 AbsolutePath`);
-    if (typeof entry !== "string") {
-      assert.ok(modes.includes(entry.mode), `mode ${JSON.stringify(entry.mode)} is not in the schema enum`);
-    }
-  }
-
-  // No key cloister emits may be outside the schema's declared properties —
-  // the additionalProperties:false half, which is how an invented dimension
-  // (rather than an invented value) would show up.
-  for (const key of Object.keys(manifest)) {
-    assert.ok(key in schema.properties, `emitted key ${JSON.stringify(key)} is not in confinement/v1`);
-  }
-});
-
-test("Inv 11's hand-held §5 scheme list has not diverged from the schema", () => {
-  // Inv 11 must run WITHOUT a sibling checkout, so it cannot read the schema and
-  // the six strings are hand-held there of necessity. That is the same shape as
-  // `cluster-types.ts` vs the generated zod: one justified hand copy, plus a
-  // check that it does not silently disagree. The risk was never the duplication
-  // — it is divergence.
-  const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
-  const pattern = new RegExp(schema.$defs.CredentialSource.pattern);
-  for (const scheme of CREDENTIAL_SOURCE_SCHEMES) {
-    assert.match(`${scheme}x`, pattern, `Inv 11 allows ${scheme} but the schema does not`);
-  }
-  // …and the other direction: a scheme the schema names must be in Inv 11's
-  // list, or the rail under-catches. Derived from the pattern's alternation
-  // rather than restated, so a scheme added upstream shows up here.
-  const fromSchema = /\(([^)]+)\)/.exec(schema.$defs.CredentialSource.pattern)?.[1].split("|") ?? [];
-  assert.ok(fromSchema.length > 0, "the schema pattern must name its schemes");
-  for (const name of fromSchema) {
-    assert.ok(
-      CREDENTIAL_SOURCE_SCHEMES.includes(`${name}://`),
-      `the schema names ${name}:// and Inv 11 does not — the rail would under-catch`,
-    );
-  }
-});
-
-test("the schema-driven check is not vacuous — it rejects what it should", () => {
-  // The check is only worth having if the old document would have failed it.
-  const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
-  const absolute = new RegExp(schema.$defs.AbsolutePath.pattern);
-  assert.doesNotMatch("workspace", absolute, "the pre-bd6399 path must be refused by §2");
-  assert.doesNotMatch("/run/../etc", absolute, "a traversing path must be refused");
-  assert.match("/run/cloister/workspace/", absolute, "the shipped symbolic root must pass");
 });
 
 // ── ADR-0064 / cloister-67f767: env_strip is a function of the MODE ───────
