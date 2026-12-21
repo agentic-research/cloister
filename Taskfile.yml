@@ -89,7 +89,7 @@ tasks:
 
   verify:strict:
     desc: "Strict-only gates run after `lint`: stub smoke, Rust audit/host-extras, and generated drift checks."
-    deps: [smoke:leyline-stub, rs:verify, harness:sandbox:build, test:harness-binary, cluster:toml:roundtrip]
+    deps: [smoke:leyline-stub, rs:verify, harness:sandbox:build, harness:sandbox:test, test:harness-binary, cluster:toml:roundtrip]
 
   ci:
     desc: "Run the strict local CI gate once. `task verify` runs `task lint` first, then the strict-only extras, matching the main-push CI superset without running lint twice. Per cloister-8e40ad, `task lint` invokes `test:node`, which drives cluster.toml and cluster.lock.toml through `cloister cluster generate` and asserts the gateway declaration it writes and what it refuses (cli/test/cluster/emit-gateway.test.mjs, ADR-0090). Adding a new validator or schema invariant means adding a case there — never re-implementing the check in CI YAML."

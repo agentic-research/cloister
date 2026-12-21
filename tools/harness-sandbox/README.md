@@ -108,6 +108,16 @@ exist for the denial to mean anything). The decoy deliberately does NOT
 live under `os.tmpdir()`: nono default-allows the temp dirs, so a decoy
 there would prove nothing.
 
+`test/cloister-harness-binary.test.mjs` (`task test:harness-binary`) drives
+the built binary, the artifact that ships, rather than the nono CLI.
+
+The crate's own tests run with `task harness:sandbox:test`, in
+`verify:strict`: the commitment check (a manifest that matches the
+certificate's digest runs; a widened one, a certificate that commits no
+digest and one signed by another master are refused), and the §7
+canonicalizer, held to every case of LLO's confinement/v1 vectors, vendored in
+`test/fixtures/llo-confinement-v1` by `gen/vendor-llo-spec.mjs`.
+
 ## History: the hand-rolled Seatbelt profile
 
 The first iteration of this directory was a hand-written deny-default

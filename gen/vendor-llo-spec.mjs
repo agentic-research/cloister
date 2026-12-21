@@ -51,9 +51,18 @@ const SPEC_ROOT = "rs/ll-core/schema-spec";
  */
 export const LLO_SPECS = Object.freeze([
   {
+    // The schema, and the vectors and digest pin §9 holds a canonicalizer to:
+    // cloister's two (cli/lib/harness/confinement-canonical.mjs and the
+    // harness runner's) are each tested against every case.
     spec: "confinement/v1",
     into: "test/fixtures/llo-confinement-v1",
-    files: ["confinement.schema.json"],
+    files: [
+      "CONFINEMENT_DIGESTS.blake3",
+      "confinement.schema.json",
+      "test-vectors/manifest-canonical.json",
+      "test-vectors/manifest-guest-port.json",
+      "test-vectors/manifest-port-list.json",
+    ],
   },
   {
     spec: "execution/v1",
