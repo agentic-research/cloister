@@ -72,6 +72,18 @@
 // render binds and the vault reads by the name the source gives
 // (`keySourceVariable`, ADR-0090 §5, amended 2026-12-20).
 //
+// A Durable Object binding binds one class (`namespaceClassViolations`, ADR-0090
+// §8, amended 2026-12-21, a second time). Each path names it by the name the
+// module that path runs exports it under: wrangler.toml's `main`, and on
+// workerd WORKER_ENTRY, which the image's build bundles into the gateway's
+// Worker's first module. The rail follows that name through the module's
+// exports to the class's declaration, so two names are one class only where
+// they reach one declaration. Where the code's type writes the class
+// (`DurableObjectNamespace<TrustStore>`), each path binds that class: the
+// code's stubs are typed by it, and lint:vault-id-source reads a namespace of
+// another class than the vault's as no way to the vault. Where it writes none,
+// the paths of a directory that all declare the binding bind one class.
+//
 // Exit 0 clean, 1 on violations, 2 when a path or the code cannot be read.
 
 import { readFileSync, existsSync } from "node:fs";
@@ -80,7 +92,7 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
 
-import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, WORKER_ENTRY, WORKER_MODULE, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { recipeNames } from "../gen/recipes.mjs";
@@ -175,6 +187,29 @@ const inDirectory = (directory, file) => (directory === "." ? file : `${director
  * @returns {Map<string, string>} each binding's name, and its kind
  */
 export function bindingsOnWorkerd(root = ROOT, directory = ".") {
+  return workerdPath(root, directory).bindings;
+}
+
+/**
+ * Where a path's Durable Object binding names its class: the name the module
+ * that path runs exports the class under; that module, a path in the
+ * checkout, or null with the reason the rail cannot say which it is; the
+ * Worker that defines the class, where the binding names another (workerd's
+ * `serviceName`, wrangler's `script_name`); and the file, and the scope in
+ * it, that declares the binding.
+ *
+ * @typedef {{ name: string | null, entry: string | null, noEntry: string | null, elsewhere: string | null, where: string }} NamedClass
+ */
+
+/**
+ * The workerd path of the cluster directory `directory`: each binding's kind
+ * (`bindingsOnWorkerd`), and the class each Durable Object binding names. The
+ * gateway's Worker exports a class from its first module, and the image's
+ * build bundles that module, WORKER_MODULE, from WORKER_ENTRY.
+ *
+ * @returns {{ bindings: Map<string, string>, classes: Map<string, NamedClass[]> }}
+ */
+function workerdPath(root, directory) {
   const name = inDirectory(directory, GATEWAY_CONFIG_FILE);
   const file = resolve(root, name);
   if (!existsSync(file)) {
@@ -187,12 +222,29 @@ export function bindingsOnWorkerd(root = ROOT, directory = ".") {
   if (gateway.length !== 1) {
     throw new Error(`lint-binding-parity: ${name} declares ${gateway.length} Worker services named "${GATEWAY_WORKER}", the gateway's, and the rail reads the bindings of one`);
   }
+  const { bindings: declared = [], modules = [] } = gateway[0].worker;
+  const [first] = modules;
+  const runs = first?.name === WORKER_MODULE.name && typeof first.esModule === "string";
+  const noEntry = runs
+    ? null
+    : `the gateway's Worker in ${name} runs ${first === undefined ? "no module" : `the module "${first.name}"`} first, ` +
+      `not the ES module "${WORKER_MODULE.name}", which the image's build bundles from ${WORKER_ENTRY}`;
   const bindings = new Map();
-  for (const binding of gateway[0].worker.bindings ?? []) {
+  const classes = new Map();
+  for (const binding of declared) {
     const member = Object.keys(binding).find((key) => key !== "name") ?? "nothing";
     bindings.set(binding.name, Object.hasOwn(WORKERD_KINDS, member) ? WORKERD_KINDS[member] : member);
+    if (member !== "durableObjectNamespace") continue;
+    const { className, serviceName } = binding.durableObjectNamespace ?? {};
+    classes.set(binding.name, [{
+      name: typeof className === "string" ? className : null,
+      entry: runs ? WORKER_ENTRY : null,
+      noEntry,
+      elsewhere: typeof serviceName === "string" ? serviceName : null,
+      where: name,
+    }]);
   }
-  return bindings;
+  return { bindings, classes };
 }
 
 /**
@@ -218,23 +270,48 @@ export function bindingsOnWorkerd(root = ROOT, directory = ".") {
  * @returns {Map<string, string>} each binding's name, and its kind
  */
 export function bindingsInWrangler(root = ROOT) {
+  return wranglerPath(root).bindings;
+}
+
+/**
+ * The Cloudflare path: each binding's kind (`bindingsInWrangler`), and the
+ * class each Durable Object binding names, in each scope that declares it. A
+ * scope's class is one its `main` exports, and an [env.*] scope that names no
+ * `main` takes the top's, as wrangler does.
+ *
+ * @returns {{ bindings: Map<string, string>, classes: Map<string, NamedClass[]> }}
+ */
+function wranglerPath(root) {
   const doc = parseToml(readFileSync(resolve(root, "wrangler.toml"), "utf8"));
   const bindings = new Map();
+  const classes = new Map();
   const add = (name, kind) => {
     if (typeof name !== "string") return;
     const before = bindings.get(name);
     if (before !== undefined && before !== kind) throw new Error(`lint-binding-parity: wrangler.toml declares ${name} as ${before} and as ${kind}`);
     bindings.set(name, kind);
   };
-  const addFrom = (scope) => {
+  const addFrom = (scope, where, main) => {
     if (!scope || typeof scope !== "object") return;
     for (const [name, value] of Object.entries(scope.vars ?? {})) add(name, typeof value === "string" ? "text" : "json");
-    for (const row of scope.durable_objects?.bindings ?? []) add(row?.name, "namespace");
+    for (const row of scope.durable_objects?.bindings ?? []) {
+      add(row?.name, "namespace");
+      if (typeof row?.name !== "string") continue;
+      const entry = typeof main === "string" ? main : null;
+      const named = classes.get(row.name) ?? classes.set(row.name, []).get(row.name);
+      named.push({
+        name: typeof row.class_name === "string" ? row.class_name : null,
+        entry,
+        noEntry: entry === null ? `${where} names no \`main\`, the module that exports it` : null,
+        elsewhere: typeof row.script_name === "string" ? row.script_name : null,
+        where,
+      });
+    }
     for (const row of scope.services ?? []) add(row?.binding, "service");
   };
-  addFrom(doc);
-  for (const envScope of Object.values(doc.env ?? {})) addFrom(envScope);
-  return bindings;
+  addFrom(doc, "wrangler.toml", doc.main);
+  for (const [name, envScope] of Object.entries(doc.env ?? {})) addFrom(envScope, `wrangler.toml [env.${name}]`, envScope?.main ?? doc.main);
+  return { bindings, classes };
 }
 
 /**
@@ -245,14 +322,14 @@ export function bindingsInWrangler(root = ROOT) {
  * does for a cluster whose gateway runs in a bundle. A recipe ships no
  * wrangler.toml, so no Cloudflare path.
  *
- * @returns {{ directory: string, paths: { path: string, file: string, bindings: Map<string, string> }[] }[]}
+ * @returns {{ directory: string, paths: { path: string, file: string, bindings: Map<string, string>, classes: Map<string, NamedClass[]> }[] }[]}
  */
 export function clusterDirectories(root = ROOT) {
   const own = {
     directory: ".",
     paths: [
-      { path: "workerd", file: PATH_FILES.workerd, bindings: bindingsOnWorkerd(root) },
-      { path: "cloudflare", file: PATH_FILES.cloudflare, bindings: bindingsInWrangler(root) },
+      { path: "workerd", file: PATH_FILES.workerd, ...workerdPath(root, ".") },
+      { path: "cloudflare", file: PATH_FILES.cloudflare, ...wranglerPath(root) },
     ],
   };
   const recipes = resolve(root, "recipes");
@@ -262,7 +339,7 @@ export function clusterDirectories(root = ROOT) {
     ...recipeNames(recipes).map((name) => {
       const directory = `recipes/${name}`;
       const file = inDirectory(directory, PATH_FILES.workerd);
-      return { directory, paths: existsSync(resolve(root, file)) ? [{ path: "workerd", file, bindings: bindingsOnWorkerd(root, directory) }] : [] };
+      return { directory, paths: existsSync(resolve(root, file)) ? [{ path: "workerd", file, ...workerdPath(root, directory) }] : [] };
     }),
   ];
 }
@@ -394,6 +471,98 @@ export function unreadBindingViolations(root, directories, reads, declaredNames,
   return { violations, held };
 }
 
+/** Where a name is read, as a violation says it: its first read, and how many more there are. */
+const readAt = (at) => `read at ${at[0]}${at.length > 1 ? ` and ${at.length - 1} more` : ""}`;
+
+/** The class a binding binds, as a violation names it: the class, where it is declared, and the name its module exports it under, where that is another. */
+const boundClass = (bound) =>
+  `the class ${bound.class.name} (${bound.class.at})${bound.name === bound.class.name ? "" : `, which ${bound.entry} exports as ${bound.name}`}`;
+
+/**
+ * The class `named` names, followed to its declaration (`exportedClass`), or
+ * why the rail cannot follow it: it names none, or a class of another Worker,
+ * or its path's module is not known, or that module exports no class of that
+ * name.
+ *
+ * @param {NamedClass} named
+ * @param {ReturnType<typeof envReads>["exportedClass"]} exportedClass
+ */
+function followClass(named, exportedClass) {
+  if (named.name === null) return { problem: "is a Durable Object binding that names no class" };
+  if (named.elsewhere !== null) {
+    return { problem: `binds the class ${named.name} of the Worker ${named.elsewhere}, which the rail does not read: it follows a class through the module this Worker runs` };
+  }
+  if (named.entry === null) return { problem: `binds the class ${named.name}, and ${named.noEntry}` };
+  const followed = exportedClass(named.entry, named.name);
+  return followed.problem === undefined ? followed : { problem: `binds the class ${named.name}, and ${followed.problem}` };
+}
+
+/**
+ * Each Durable Object binding that binds another class than it should (ADR-0090
+ * §8, amended 2026-12-21, a second time). A path names a binding's class by the
+ * name the module it runs exports the class under (NamedClass), which the rail
+ * follows to the class's declaration, so two names are one class only where
+ * they reach one declaration.
+ *
+ * Where the code's type writes the class (`DurableObjectNamespace<TrustStore>`),
+ * each path that declares the binding binds that class, in every cluster
+ * directory: the code's stubs are typed by it, and lint:vault-id-source reads a
+ * namespace of another class than the vault's as no way to the vault. A type
+ * that writes no one class is refused, since there is no class to hold a path
+ * to. Where the type writes none, or no code reads the binding by name (a
+ * durableObject backend's, which its declaration names), a binding every path
+ * of a directory declares binds one class on all of them. A class the rail
+ * compares and cannot follow is refused.
+ *
+ * @param {ReturnType<typeof clusterDirectories>} directories
+ * @param {ReturnType<typeof envReads>["reads"]} reads
+ * @param {ReturnType<typeof envReads>["exportedClass"]} exportedClass
+ * @returns {{ violations: { name: string, problem: string }[], held: number }} `held` counts each
+ *   binding on each path, and in each scope of it, whose class is the one it should be
+ */
+export function namespaceClassViolations(directories, reads, exportedClass) {
+  const violations = [];
+  let held = 0;
+  for (const [name, { kind, class: written, at }] of [...reads].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (kind !== "namespace" || written === null || written.id !== null) continue;
+    violations.push({
+      name,
+      problem: `${readAt(at)} as a Durable Object namespace of \`${written.name}\`, which is no class: ` +
+        "a binding's type writes the class each path binds, or none",
+    });
+  }
+  for (const { paths } of directories) {
+    for (const name of [...new Set(paths.flatMap((path) => [...path.classes.keys()]))].sort()) {
+      const read = reads.get(name);
+      const written = read?.kind === "namespace" ? read.class : null;
+      if (written === null ? !(paths.length > 1 && paths.every((path) => path.classes.has(name))) : written.id === null) continue;
+      const named = paths.flatMap((path) => path.classes.get(name) ?? []);
+      const bound = [];
+      for (const each of named) {
+        const followed = followClass(each, exportedClass);
+        if (followed.problem !== undefined) violations.push({ name: `${name} in ${each.where}`, problem: followed.problem });
+        else bound.push({ ...each, class: followed.class });
+      }
+      if (written !== null) {
+        for (const each of bound) {
+          if (each.class.id === written.id) {
+            held += 1;
+            continue;
+          }
+          violations.push({
+            name: `${name} in ${each.where}`,
+            problem: `binds ${boundClass(each)}, and the code reads it as a namespace of the class ${written.name} (${written.at}), ${readAt(read.at)}`,
+          });
+        }
+      } else if (bound.length === named.length) {
+        if (new Set(bound.map((each) => each.class.id)).size === 1) held += bound.length;
+        else violations.push({ name, problem: `binds ${bound.map((each) => `${boundClass(each)} in ${each.where}`).join(", and ")}: a binding binds one class on every path` });
+      }
+    }
+  }
+  return { violations, held };
+}
+
 /**
  * Every violation in the checkout at `root`, whose one-sided bindings are
  * `asymmetry`'s keys, but for a binding nothing reads, which
@@ -405,7 +574,7 @@ export function unreadBindingViolations(root, directories, reads, declaredNames,
  *   name a declaration gives, the declaration and the place in it
  */
 export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
-  const { reads, erasures, names, declaredNames } = envReads(root);
+  const { reads, erasures, names, declaredNames, exportedClass } = envReads(root);
   const directories = clusterDirectories(root);
   const own = directories.find((d) => d.directory === ".");
   const paths = [...own.paths].reverse();
@@ -419,7 +588,7 @@ export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
     });
   }
   for (const [name, { kind, at }] of [...reads].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
-    const where = `read at ${at[0]}${at.length > 1 ? ` and ${at.length - 1} more` : ""}`;
+    const where = readAt(at);
     const declared = paths.filter(({ bindings }) => bindings.has(name));
     const as = (path) => `declared as ${path.bindings.get(name)} in ${path.file}`;
     if (Object.hasOwn(asymmetry, name)) {
@@ -452,6 +621,7 @@ export function findViolations(root = ROOT, asymmetry = DECLARED_ASYMMETRY) {
   }
   for (const { at, problem } of names) out.push({ name: at, problem });
   out.push(...declaredNameViolations(root, directories, declaredNames).violations);
+  out.push(...namespaceClassViolations(directories, reads, exportedClass).violations);
   return out;
 }
 
@@ -470,11 +640,12 @@ async function main() {
     return 2;
   }
   if (violations.length === 0) {
-    const { reads, erasures, configured, declaredNames } = envReads(ROOT);
+    const { reads, erasures, configured, declaredNames, exportedClass } = envReads(ROOT);
     const devMode = [...reads.keys()].filter(isDevModeName);
     const directories = clusterDirectories(ROOT);
     const { held } = declaredNameViolations(ROOT, directories, declaredNames);
     const unread = unreadBindingViolations(ROOT, directories, reads, declaredNames, keys);
+    const classes = namespaceClassViolations(directories, reads, exportedClass);
     console.log("lint-binding-parity: clean ✓");
     console.log(`  ${reads.size - devMode.length} binding(s) the code reads by name resolve on both deployment paths, as the kind they are read as, or carry a declared asymmetry`);
     console.log(`  ${Object.keys(DECLARED_ASYMMETRY).length} declared asymmetr(ies), each read and declared on one path`);
@@ -482,6 +653,7 @@ async function main() {
     console.log(`  ${erasures.length} place(s) a value of CoreEnv or Env loses their properties, each in ${COMPUTED_READER.name}`);
     console.log(`  ${held} binding(s) the declarations of ${directories.length} cluster director(ies) name, each declared on each path that binds it, as the kind it is read as`);
     console.log(`  ${unread.held} binding(s) those directories' paths declare, each read by name, named by its directory's declaration for that path, or the variable its gateway's key source names (${keys.size})`);
+    console.log(`  ${classes.held} Durable Object binding(s) on those paths, each binding the class the code's type writes, or one class on every path where it writes none`);
     console.log(`  ${configured.length} read(s) of a name a configuration value gives (${NAME_TYPES.configured}), each in ${CONFIGURED_READS.join(", ")}`);
     return 0;
   }
@@ -504,6 +676,10 @@ async function main() {
   console.error(`  \`cloister cluster resolve\`), and declare it on that path as above.`);
   console.error(`\n  A binding nothing reads, by name or by a name its declaration gives for`);
   console.error(`  that path, is removed from the path that declares it (ADR-0090 §8).`);
+  console.error(`\n  A Durable Object binding binds the class its type writes, on every path,`);
+  console.error(`  or one class on every path where its type writes none: the class the`);
+  console.error(`  module each path runs exports under the name it gives (wrangler.toml's`);
+  console.error(`  \`main\`, ${WORKER_ENTRY} on workerd).`);
   return 1;
 }
 
