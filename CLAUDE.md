@@ -314,9 +314,11 @@ it is for, with its tests in that directory's `test/`:
 | `dev/` | Local launchers, smoke tests, benchmarks, git hooks |
 
 `cli/` never imports from `lint/`, `gen/` or `dev/` (`cli/test/` may), and it
-writes each import as a literal: `cli/test/cli-boundary.test.mjs` reads a
-module's imports with TypeScript's parser (`lint/lib/script-imports.mjs`) and
-refuses one whose specifier is computed, which no rail can follow. Code both
+writes each import as a literal: `cli/test/cli-boundary.test.mjs` reads every
+script git tracks under `bin/` and `cli/`, whatever its ending, `cli/test/`
+aside, with TypeScript's parser (`lint/lib/script-imports.mjs`), and refuses an
+import whose specifier is computed, which no rail can follow, and a call that
+starts Task by its name. Code both
 sides need lives in `cli/` and the script imports it, as
 `gen/fetch-schema-bridge.mjs` does `cli/lib/runtime/llo-release.mjs`. A file in
 those three that only re-exports `cli/` code is refused

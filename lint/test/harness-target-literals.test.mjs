@@ -12,7 +12,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { codeText, findViolations, PROVIDER_PATTERNS, SCANNED, scannedFiles } from "../harness-target-literals.mjs";
+import { findViolations, PROVIDER_PATTERNS, SCANNED, scannedFiles } from "../harness-target-literals.mjs";
 import { isScript, SCRIPT_PATHSPECS } from "../lib/scripts.mjs";
 import { trackedFiles } from "../lib/tracked-files.mjs";
 import { repository } from "./fixtures/repository.mjs";
@@ -127,13 +127,6 @@ test("a harness's name written as a template is caught, as it is in either quote
     findViolations(root).map((hit) => `${hit.line} ${hit.pattern}`),
     ["1 `claude`", "2 `codex`", '3 "codex"', "4 'claude'"],
   );
-});
-
-test("codeText keeps each token and each line's end, and blanks the rest", () => {
-  const text = 'const a = "x"; // b\n/* c\n */ let d = `e${f}`;\n';
-  const code = codeText("cli/lib/harness/launch.mjs", text);
-  assert.equal(code.length, text.length);
-  assert.deepEqual(code.split("\n").map((line) => line.trimEnd()), ['const a = "x";', "", "    let d = `e${f}`;", ""]);
 });
 
 // ── What it reads ─────────────────────────────────────────────────────────

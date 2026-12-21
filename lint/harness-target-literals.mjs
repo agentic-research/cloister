@@ -22,7 +22,7 @@
 //
 // What it reads is what git tracks under each scanned path, every script there
 // whatever its ending (`trackedScripts`, lint/lib/scripts.mjs), and it reads each
-// as TypeScript's parser does (`parseScript`): a pattern is matched against the
+// as TypeScript's parser does (`codeText`): a pattern is matched against the
 // script's tokens, so a comment, which is none, is never read.
 //
 // Exit 0 clean, 1 on violations.
@@ -30,10 +30,9 @@
 import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-import { parseScript, trackedScripts } from "./lib/scripts.mjs";
+import { codeText, trackedScripts } from "./lib/scripts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -119,40 +118,6 @@ export function findViolations(root = ROOT) {
     });
   }
   return hits;
-}
-
-/**
- * The text of the script `file`, each character that is no part of a token
- * blanked; a line ends where it ended, so line numbers hold.
- *
- * What is a token is the parser's to say, not a scan of the text's: the `//`
- * in `"https://api.anthropic.com"` is part of a string, and a scan that read
- * it as a comment let exactly the literal this rail exists for pass clean
- * (cloister-742e19). The tokens are the leaves of the tree the parser builds,
- * and what lies between them is whitespace and comments. A JSDoc comment the
- * parser keeps as a node of its own is a comment all the same.
- *
- * @param {string} file
- * @param {string} text
- * @returns {string}
- */
-export function codeText(file, text) {
-  const source = parseScript(file, text);
-  const kept = new Uint8Array(text.length);
-  const visit = (node) => {
-    if (ts.isJSDoc(node)) return;
-    const children = node.getChildren(source);
-    if (children.length === 0) {
-      const start = node.getStart(source);
-      if (start < node.end) kept.fill(1, start, node.end);
-      return;
-    }
-    for (const child of children) visit(child);
-  };
-  visit(source);
-  let code = "";
-  for (let at = 0; at < text.length; at += 1) code += kept[at] === 1 || text[at] === "\n" ? text[at] : " ";
-  return code;
 }
 
 function main() {
