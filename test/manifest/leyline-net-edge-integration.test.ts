@@ -116,7 +116,9 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
     expect(new TextDecoder().decode(tc.argumentsJson)).toBe('{"query":"foo","repo":"bar"}');
   });
 
-  it("tools/call: isError=true from upstream → JSON-RPC error -32000", async () => {
+  // MCP has the model read a tool's own failure, so the edge writes it as the
+  // tool's result, `isError` set, and not as a JSON-RPC error.
+  it("tools/call: isError=true from upstream → the tool's result, isError set", async () => {
     const upstream = encodeToolResult({
       content: [{ kind: "text", text: '{"error":"bead not found: xyz"}' }],
       isError: true,
@@ -130,8 +132,8 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
       envWith("http://x/"),
     );
     const body = (await res.json()) as JsonRpcResponse;
-    expect(body.error).toEqual({ code: -32000, message: "bead not found: xyz" });
-    expect(body.result).toBeUndefined();
+    expect(body.error).toBeUndefined();
+    expect(body.result).toEqual({ content: [{ type: "text", text: '{"error":"bead not found: xyz"}' }], isError: true });
   });
 
   it("tools/call: companion HTTP 502 → JSON-RPC error -32603 with status snippet", async () => {

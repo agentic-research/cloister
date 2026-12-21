@@ -24,34 +24,38 @@ function companion(respond: () => Response | Promise<Response>): { send: Compani
 
 const CALL: CompanionCall = { upstreamId: "upstream", toolName: "tool_one", args: {} };
 
+/** The bytes of a resource item: the UTF-8 JSON of a resource's contents (wire/cloister.capnp). */
+const resourceBytes = (contents: unknown): Uint8Array => new TextEncoder().encode(JSON.stringify(contents));
+
 describe("callThroughCompanion", () => {
-  it("reads a result of one empty text as null", async () => {
-    const { send } = companion(() => answer({ content: [{ kind: "text", text: "" }], isError: false }));
-    await expect(callThroughCompanion(send, CALL)).resolves.toBeNull();
-  });
-
-  it("returns a result of one item that is not text as its content", async () => {
+  it("returns each item as the MCP content block it stands for", async () => {
     const { send } = companion(() => answer({
-      content: [{ kind: "binary", binary: { data: new Uint8Array([1, 2, 3]), mimeType: "image/png" } }],
+      content: [
+        { kind: "text", text: '{"head":"abc"}' },
+        { kind: "binary", binary: { data: new Uint8Array([1, 2, 3]), mimeType: "image/png" } },
+        { kind: "resource", resource: resourceBytes({ uri: "file:///notes/a.md", mimeType: "text/markdown", text: "héllo" }) },
+        { kind: "resource", resource: resourceBytes({ uri: "file:///b.bin", blob: "AQID" }) },
+      ],
       isError: false,
     }));
-    await expect(callThroughCompanion(send, CALL)).resolves.toEqual([
-      { type: "image", data: "AQID", mimeType: "image/png" },
-    ]);
+    await expect(callThroughCompanion(send, CALL)).resolves.toEqual({
+      content: [
+        { type: "text", text: '{"head":"abc"}' },
+        { type: "image", data: "AQID", mimeType: "image/png" },
+        { type: "resource", resource: { uri: "file:///notes/a.md", mimeType: "text/markdown", text: "héllo" } },
+        { type: "resource", resource: { uri: "file:///b.bin", blob: "AQID" } },
+      ],
+    });
   });
 
-  it("writes a resource's bytes in base64 beside the text they decode to", async () => {
-    const { send } = companion(() => answer({
-      content: [{ kind: "text", text: "first" }, { kind: "resource", resource: new TextEncoder().encode("héllo") }],
-      isError: false,
-    }));
-    await expect(callThroughCompanion(send, CALL)).resolves.toEqual([
-      { type: "text", text: "first" },
-      { type: "resource", text: "héllo", bytes: "aMOpbGxv" },
-    ]);
+  it("keeps a text as the tool wrote it, JSON or prose", async () => {
+    for (const text of ["", "no JSON here", '{"n": 12345678901234567890}', "null"]) {
+      const { send } = companion(() => answer({ content: [{ kind: "text", text }], isError: false }));
+      await expect(callThroughCompanion(send, CALL)).resolves.toEqual({ content: [{ type: "text", text }] });
+    }
   });
 
-  it("takes an error's message from its first text item, past an item that is not text", async () => {
+  it("passes the tool's own failure on as its result, every item kept", async () => {
     const { send } = companion(() => answer({
       content: [
         { kind: "binary", binary: { data: new Uint8Array([0]), mimeType: "image/png" } },
@@ -59,11 +63,24 @@ describe("callThroughCompanion", () => {
       ],
       isError: true,
     }));
-    await expect(callThroughCompanion(send, CALL)).rejects.toMatchObject({
-      name: "JsonRpcInvocationError",
-      code: -32000,
-      message: "start the daemon first",
+    await expect(callThroughCompanion(send, CALL)).resolves.toEqual({
+      content: [
+        { type: "image", data: "AA==", mimeType: "image/png" },
+        { type: "text", text: "start the daemon first" },
+      ],
+      isError: true,
     });
+  });
+
+  it("refuses a resource item that is not the UTF-8 JSON of a resource's contents", async () => {
+    for (const bytes of [new Uint8Array([0xff, 0xfe]), new TextEncoder().encode("hi")]) {
+      const { send } = companion(() => answer({ content: [{ kind: "resource", resource: bytes }], isError: false }));
+      await expect(callThroughCompanion(send, CALL)).rejects.toMatchObject({
+        name: "JsonRpcInvocationError",
+        code: -32603,
+        message: expect.stringContaining("companion's resource item is not the UTF-8 JSON of a resource's contents"),
+      });
+    }
   });
 
   it("passes on 200 characters of a refusing companion's body", async () => {
@@ -97,11 +114,12 @@ const ANSWERS: { name: string; respond: () => Response | Promise<Response> }[] =
       content: [
         { kind: "text", text: "first" },
         { kind: "binary", binary: { data: new Uint8Array([9, 8]), mimeType: "image/png" } },
-        { kind: "resource", resource: new Uint8Array([104, 105]) },
+        { kind: "resource", resource: resourceBytes({ uri: "file:///a", text: "hi" }) },
       ],
       isError: false,
     }),
   },
+  { name: "a resource item that is not JSON", respond: () => answer({ content: [{ kind: "resource", resource: new Uint8Array([104, 105]) }], isError: false }) },
   { name: "an error with a JSON error", respond: () => answer({ content: [{ kind: "text", text: '{"error":"nope"}' }], isError: true }) },
   { name: "an error in prose", respond: () => answer({ content: [{ kind: "text", text: "nope" }], isError: true }) },
   { name: "an error with no text", respond: () => answer({ content: [], isError: true }) },

@@ -32,7 +32,7 @@ import type { EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../backends.ts";
+import { JsonRpcInvocationError, valueResult, writtenToolResult, type ToolBackend } from "../backends.ts";
 import { pickAllowedOrigin } from "../cors.ts";
 import { logEvent } from "../obs/log.ts";
 import {
@@ -655,9 +655,7 @@ export class McpEdgeRoute implements EdgeRoute {
           },
           nowMs,
         });
-        return okResponse(req.id, {
-          content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-        });
+        return okResponse(req.id, writtenToolResult(valueResult(result)));
       } catch (e) {
         if (e instanceof JsonRpcInvocationError) return errResponse(req.id, e.code, e.message);
         return errResponse(req.id, -32603, e instanceof Error ? e.message : String(e));
@@ -671,10 +669,12 @@ export class McpEdgeRoute implements EdgeRoute {
     // (cloister-65a30f). Anonymous-mode tests get the sentinel key.
     const peerFp = lease?.peerFp ?? ANONYMOUS_PEER;
     try {
-      const result = await backend.invoke(name, args, env, peerFp);
-      return okResponse(req.id, {
-        content: [{ type: "text", text: JSON.stringify(result, null, 2) }],
-      });
+      // The backend's result is written as it is: an upstream's whole, with
+      // every content block, `structuredContent` and `isError`, and a value
+      // cloister composes as one JSON text (`valueResult`). The edge holds it
+      // to MCP's schema first, so cloister never writes a result MCP does not
+      // define (`writtenToolResult`).
+      return okResponse(req.id, writtenToolResult(await backend.invoke(name, args, env, peerFp)));
     } catch (e) {
       if (e instanceof JsonRpcInvocationError) return errResponse(req.id, e.code, e.message);
       return errResponse(req.id, -32603, e instanceof Error ? e.message : String(e));

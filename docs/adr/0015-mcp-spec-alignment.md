@@ -337,3 +337,67 @@ Skip the test fixture. Fix the bug. Write tests after.
   or integration-test-style (real workerd serving on a port)**.
   Phase 0 uses fetch-injected to fit vitest-pool-workers; a future
   bead may add an integration variant once the contract is stable.
+
+## Amendment 2026-12-21 — a tool's result reaches the client whole
+
+The edge wrote every tool's result as one text. An `mcpProxy` or
+`serviceBinding` backend read the first content block, parsed it as JSON when
+it parsed (`toolTextValue`), and the edge wrote that value back as JSON. Every
+other block was dropped: an image, an embedded resource, a resource link, a
+second text, and `structuredContent`. A plain sentence came back quoted, as a
+JSON string. A companion's several items came back as the JSON of a list
+inside one text, a resource among them in a shape MCP does not define. A
+tool's own failure (`isError: true`) became a JSON-RPC error, `-32000`, with
+its text, or the `error` of the JSON its text held, and the proxy also took a
+body holding `ok: false` or an `error` for one. MCP has a tool report its
+failure inside the result, `isError` set, and not as a protocol error, so that
+the model reads it and can correct itself (`CallToolResult.isError`,
+2026-07-28).
+
+So a backend returns MCP's `CallToolResult` (`ToolBackend.invoke`,
+`src/backends.ts`), and the edge writes it whole:
+
+- **An MCP upstream's result is forwarded as the upstream wrote it**
+  (`upstreamToolResult`): every content block, `structuredContent`,
+  `isError`, and a field a later revision adds. It is held to MCP's own schema
+  for `CallToolResult` first: `src/generated/mcp/protocol.2026-07-28.json`,
+  vendored from the ley-line-open release cloister pins
+  (`rs/ll-core/mcp-protocol-schema`, whose build pins its digest). A result
+  the schema does not admit is refused with `-32603`, naming where it fails;
+  cloister does not repair one. A `resultType` other than `complete` is
+  refused: cloister carries no interim result, so it does not pass one on as
+  final. The `_meta` keys MCP reserves describe the upstream's response to
+  cloister, such as its `serverInfo`, so they are dropped and the edge writes
+  its own. A key MCP does not reserve is the upstream's and is kept.
+- **A companion's result** (`leylineNet`, `udsForward`) becomes the blocks its
+  items are (`callThroughCompanion`, `src/manifest/backends/companion.ts`): a
+  text is a text, a binary item is an image (its bytes in base64, with its MIME
+  type), and `isError` is carried. A resource item is an embedded resource
+  whose `resource` is the item's bytes read as UTF-8 JSON: MCP's resource
+  contents, a URI with its text or its base64 blob. The frame already carries
+  a call's arguments as JSON bytes (`argumentsJson`). ley-line-open's
+  `leyline-net/v1` writes the item as opaque bytes forwarded verbatim, but
+  MCP has no form for bytes with no URI, so this is the one reading that
+  re-emits the item without a translation. Bytes that are not UTF-8 JSON are
+  refused, not guessed at, and the schema refuses JSON that is not a
+  resource's contents.
+- **A value cloister composes** (a Durable Object's, the bead-create
+  orchestrator's) is one text, its JSON (`valueResult`), as before.
+- **The edge holds every result to the schema before it writes one**
+  (`writtenToolResult`, `src/routes/mcp.ts`), so a result a backend builds is
+  held as an upstream's is. On the sessionless surface the edge then adds
+  `resultType` and its own `serverInfo`, as before.
+- **A tool's failure is its result.** `isError` and the upstream's blocks
+  reach the client as written. A JSON-RPC error from an upstream is its
+  refusal of the call and is passed on as before. ley-line-open's daemon sets
+  `isError` from an op's `ok: false`, which every error envelope it writes
+  holds, so an LLO op that fails reaches the client the same way
+  (`dev/e2e-smoke.sh`'s `lsp_hover` of a file outside the source tree).
+- **The bead-create orchestrator reads rsry's result the same way**
+  (`createBeadViaRsry`). An `isError` from `rsry_bead_create` stops the
+  handoff before any attestation is written, with rsry's own text, bounded
+  (`boundedUpstreamText`). The bead row is rsry's `structuredContent` when it
+  sends one, else the JSON of its one text block; anything else is refused.
+
+What a tool declares in `tools/list` (its `title`, `annotations`,
+`outputSchema` and `icons`) is not changed here.

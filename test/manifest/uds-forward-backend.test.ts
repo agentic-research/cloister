@@ -169,28 +169,18 @@ describe("UdsForwardToolBackend — configuration", () => {
 // ── Success paths ─────────────────────────────────────────────────────────
 
 describe("UdsForwardToolBackend — success paths", () => {
-  it("single-text result: returns parsed JSON when text is valid JSON", async () => {
-    const upstream = encodeToolResult({
-      content: [{ kind: "text", text: '{"ok":true,"count":3}' }],
-      isError: false,
-    });
-    const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
-    const b = new UdsForwardToolBackend(BASE_SPEC, "mache_", fetcher);
-    const result = await b.invoke("mache_overview", {}, envWith("http://x/"));
-    expect(result).toEqual({ ok: true, count: 3 });
+  // The result is the tool's, as MCP writes it: a text is passed on as the
+  // tool wrote it, JSON or prose, and nothing is parsed or re-serialized.
+  it("single-text result: returns the text as the tool wrote it", async () => {
+    for (const text of ['{"ok":true,"count":3}', "free-form prose"]) {
+      const upstream = encodeToolResult({ content: [{ kind: "text", text }], isError: false });
+      const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
+      const b = new UdsForwardToolBackend(BASE_SPEC, "mache_", fetcher);
+      expect(await b.invoke("mache_overview", {}, envWith("http://x/"))).toEqual({ content: [{ type: "text", text }] });
+    }
   });
 
-  it("single-text result: returns raw text when text is not JSON", async () => {
-    const upstream = encodeToolResult({
-      content: [{ kind: "text", text: "free-form prose" }],
-      isError: false,
-    });
-    const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
-    const b = new UdsForwardToolBackend(BASE_SPEC, "mache_", fetcher);
-    expect(await b.invoke("mache_overview", {}, envWith("http://x/"))).toBe("free-form prose");
-  });
-
-  it("multi-content result: returns array verbatim with binary base64-encoded", async () => {
+  it("multi-content result: returns every item, binary as an image in base64", async () => {
     const upstream = encodeToolResult({
       content: [
         { kind: "text", text: "first" },
@@ -200,31 +190,33 @@ describe("UdsForwardToolBackend — success paths", () => {
     });
     const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
     const b = new UdsForwardToolBackend(BASE_SPEC, "mache_", fetcher);
-    const result = await b.invoke("mache_overview", {}, envWith("http://x/")) as Array<Record<string, unknown>>;
-    expect(result).toHaveLength(2);
-    expect(result[0]).toEqual({ type: "text", text: "first" });
-    expect(result[1].type).toBe("image");
-    expect(result[1].data).toBe("AQID"); // base64 of [1,2,3]
+    expect(await b.invoke("mache_overview", {}, envWith("http://x/"))).toEqual({
+      content: [
+        { type: "text", text: "first" },
+        { type: "image", data: "AQID", mimeType: "application/octet-stream" },
+      ],
+    });
   });
-});
 
-// ── Error paths ───────────────────────────────────────────────────────────
-
-describe("UdsForwardToolBackend — error paths", () => {
-  it("isError=true: throws -32000 with the upstream's error message", async () => {
+  // MCP has the model read a tool's own failure, so it is the tool's result,
+  // with `isError` set, not a protocol error.
+  it("isError=true: returns the failure as the tool's result", async () => {
     const upstream = encodeToolResult({
       content: [{ kind: "text", text: '{"error":"socket connect refused"}' }],
       isError: true,
     });
     const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
     const b = new UdsForwardToolBackend(BASE_SPEC, "mache_", fetcher);
-    await expect(b.invoke("mache_overview", {}, envWith("http://x/"))).rejects.toMatchObject({
-      name: "JsonRpcInvocationError",
-      code: -32000,
-      message: "socket connect refused",
+    expect(await b.invoke("mache_overview", {}, envWith("http://x/"))).toEqual({
+      content: [{ type: "text", text: '{"error":"socket connect refused"}' }],
+      isError: true,
     });
   });
+});
 
+// ── Error paths ───────────────────────────────────────────────────────────
+
+describe("UdsForwardToolBackend — error paths", () => {
   it("companion HTTP non-2xx (e.g. UDS dial failed in companion): -32603 with status", async () => {
     const { fetcher } = captureFetch(() =>
       new Response("uds proxy to /run/cloister-uds/mache.sock failed: ENOENT", { status: 502 }),

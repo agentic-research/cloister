@@ -44,7 +44,7 @@
  */
 
 import type { Env, McpTool } from "../../types.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, type CallToolResult, type ToolBackend } from "../../backends.ts";
 import type { UdsForwardBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
 import { callThroughCompanion, companionSender, companionUnconfigured } from "./companion.ts";
@@ -80,7 +80,7 @@ export class UdsForwardToolBackend implements ToolBackend {
     toolName: string,
     args: Record<string, unknown>,
     env: Env,
-  ): Promise<unknown> {
+  ): Promise<CallToolResult> {
     // COMPANION_URL: the companion's URL, the Cloudflare path's way to it, one
     // per cluster (see the file header). Under workerd the `COMPANION` binding
     // is used first (`companion.ts`, ADR-0075 §13).

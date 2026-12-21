@@ -284,11 +284,14 @@ STATUS=$(post_mcp "$CLST_PORT" \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"status","arguments":{}}}')
 # MCP wraps the inner op response in {result: {content: [{type, text}]}}.
 # `text` is itself stringified JSON for our ops; double-parse to read fields.
+# A tool's own failure is a result too, with isError set (MCP CallToolResult).
 PHASE=$(echo "$STATUS" | python3 -c "
 import json, sys
 r = json.load(sys.stdin)
 if 'result' not in r:
     print('MISSING'); sys.exit(0)
+if r['result'].get('isError'):
+    print('TOOL_ERROR'); sys.exit(0)
 text = r['result'].get('content', [{}])[0].get('text', '{}')
 try:
     inner = json.loads(text)
@@ -300,12 +303,14 @@ if [[ "$PHASE" == "ready" ]]; then pass "status reports phase: ready"
 else fail "status phase = '$PHASE' (raw: $STATUS)"; fi
 
 echo
-echo "── tools/call lsp_hover on empty db (error mapping) ──────────"
+echo "── tools/call lsp_hover on empty db (the tool's own failure) ──────────"
+# MCP has the model read a tool's own failure, so it is the tool's result with
+# isError set, passed on as LLO wrote it, not a JSON-RPC error.
 LSP=$(post_mcp "$CLST_PORT" \
   '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lsp_hover","arguments":{"file":"/tmp/no.rs","line":1,"col":1}}}')
-ERR_CODE=$(echo "$LSP" | python3 -c "import json,sys; r=json.load(sys.stdin); print(r.get('error',{}).get('code',''))")
-if [[ "$ERR_CODE" == "-32000" ]]; then pass "lsp_hover → JSON-RPC -32000 (LLO inner error)"
-else fail "lsp_hover did not propagate isError (got: $LSP)"; fi
+IS_ERROR=$(echo "$LSP" | python3 -c "import json,sys; r=json.load(sys.stdin); print('yes' if r.get('result',{}).get('isError') is True else 'no')")
+if [[ "$IS_ERROR" == "yes" ]]; then pass "lsp_hover → a result with isError (LLO's own failure)"
+else fail "lsp_hover did not pass isError on (got: $LSP)"; fi
 
 echo
 echo "── PostToolUse-shaped reparse on a single file ──────────────────────"
@@ -323,6 +328,8 @@ COLD=$(post_mcp "$CLST_PORT" \
 COLD_OK=$(echo "$COLD" | python3 -c "
 import json, sys
 r = json.load(sys.stdin)
+if r.get('result', {}).get('isError'):
+    print('tool_error'); sys.exit(0)
 text = r.get('result', {}).get('content', [{}])[0].get('text', '{}')
 try:
     inner = json.loads(text)
@@ -348,6 +355,8 @@ import json, sys
 r = json.load(sys.stdin)
 if 'result' not in r:
     print('NO_RESULT'); sys.exit(0)
+if r['result'].get('isError'):
+    print('TOOL_ERROR'); sys.exit(0)
 text = r['result'].get('content', [{}])[0].get('text', '{}')
 try:
     inner = json.loads(text)
@@ -373,6 +382,8 @@ import json, sys
 r = json.load(sys.stdin)
 if 'error' in r:
     print('ERROR:' + json.dumps(r['error']))
+elif 'result' in r and r['result'].get('isError'):
+    print('TOOL_ERROR:' + json.dumps(r['result']['content']))
 elif 'result' in r and r['result'].get('content'):
     text = r['result']['content'][0].get('text', '')
     print('OK' if text else 'EMPTY')

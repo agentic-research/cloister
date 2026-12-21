@@ -215,12 +215,16 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
     const result = await b.invoke("mache_get_overview", { repo: "x" }, envWith("http://stub/"));
     const callBody = calls.find(c => (c.body as { method: string }).method === "tools/call")!;
     expect(((callBody.body as { params: { name: string } }).params.name)).toBe("get_overview");
-    expect(result).toEqual({ wireName: "get_overview", args: { repo: "x" } });
+    expect(result).toEqual({
+      content: [{ type: "text", text: JSON.stringify({ wireName: "get_overview", args: { repo: "x" } }) }],
+    });
   });
 
   // An upstream's own sentence is usually the remedy. mache answers a client
-  // that declared no roots with "start mache with an explicit --path"; the
-  // caller used to get "tool mache_list_directory failed" in its place.
+  // that declared no roots with "start mache with an explicit --path". MCP has
+  // the model read a tool's own failure so it can correct itself, so it is the
+  // tool's result, `isError` set, every block as the upstream wrote it: not a
+  // protocol error, and not cut.
   const failingWith = (content: unknown, extra: Record<string, unknown> = {}) => {
     const spec: HttpForwardBackend = { urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_" };
     const { fetcher } = mockFetch((_method, body) => {
@@ -230,25 +234,16 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
     return new McpProxyToolBackend(spec, "mache_", fetcher).invoke("mache_get_overview", {}, envWith("http://stub/"));
   };
 
-  it("a tool error in plain text reaches the caller as the upstream wrote it", async () => {
+  it("a tool's own failure is its result, as the upstream wrote it", async () => {
     const said = "workspace root unavailable (the MCP client returned no roots). Start mache with an explicit --path";
-    await expect(failingWith([{ type: "text", text: said }], { isError: true })).rejects.toMatchObject({ code: -32000, message: said });
-  });
-
-  it("a tool error as JSON { error } still reaches the caller as that string", async () => {
-    await expect(failingWith([{ type: "text", text: JSON.stringify({ error: "db is empty" }) }], { isError: true })).rejects.toMatchObject({ code: -32000, message: "db is empty" });
-  });
-
-  it("a tool error with no text falls back to naming the tool", async () => {
-    await expect(failingWith([{ type: "text", text: "" }], { isError: true })).rejects.toMatchObject({ code: -32000, message: "tool mache_get_overview failed" });
-  });
-
-  it("a very long upstream error is cut, not passed on whole", async () => {
-    const error = await failingWith([{ type: "text", text: "x".repeat(5000) }], { isError: true })
-      .then(() => { throw new Error("the tool call succeeded"); }, (e: { code: number; message: string }) => e);
-    expect(error.code).toBe(-32000);
-    expect(error.message.length).toBeLessThan(2100);
-    expect(error.message.endsWith("(truncated)")).toBe(true);
+    for (const content of [
+      [{ type: "text", text: said }],
+      [{ type: "text", text: JSON.stringify({ error: "db is empty" }) }],
+      [{ type: "text", text: "" }],
+      [{ type: "text", text: "x".repeat(5000) }, { type: "image", data: "AQID", mimeType: "image/png" }],
+    ]) {
+      await expect(failingWith(content, { isError: true })).resolves.toEqual({ content, isError: true });
+    }
   });
 
   it("handles() returns true for prefixed names even before refreshTools runs", () => {
@@ -352,7 +347,7 @@ describe("McpProxyToolBackend — requiresSession", () => {
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
 
     const result = await b.invoke("mache_x", {}, envWith("http://stub/mcp"));
-    expect(result).toEqual({ ok: true });
+    expect(result).toEqual({ content: [{ type: "text", text: '{"ok":true}' }] });
     expect(initializeCount).toBe(2);  // old session + reset → new session
     expect(toolsCallCount).toBe(2);   // failed call + retry
   });

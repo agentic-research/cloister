@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
 import { McpEdgeRoute } from "../src/routes/mcp.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../src/backends.ts";
+import { JsonRpcInvocationError, valueResult, type CallToolResult, type ToolBackend } from "../src/backends.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
@@ -13,6 +13,12 @@ const tool = (name: string): McpTool => ({
 });
 
 type Behavior = (name: string, args: Record<string, unknown>) => Promise<unknown> | unknown;
+
+/** A behavior's answer that is a tool's result as it stands, not a value to write as one. */
+class ToolResult {
+  readonly result: CallToolResult;
+  constructor(result: CallToolResult) { this.result = result; }
+}
 
 class FakeBackend implements ToolBackend {
   invocations: Array<{ name: string; args: Record<string, unknown> }> = [];
@@ -26,9 +32,11 @@ class FakeBackend implements ToolBackend {
   }
   tools()                          { return this.toolDefs; }
   handles(name: string)            { return name.startsWith(this.prefix); }
-  async invoke(name: string, args: Record<string, unknown>): Promise<unknown> {
+  /** The behavior's value as a tool's result, as the Durable Object backend writes one; a behavior that returns a result is passed on as it is. */
+  async invoke(name: string, args: Record<string, unknown>): Promise<CallToolResult> {
     this.invocations.push({ name, args });
-    return await this.behavior(name, args);
+    const value = await this.behavior(name, args);
+    return value instanceof ToolResult ? value.result : valueResult(value);
   }
 }
 
@@ -588,6 +596,50 @@ describe("2026-07-28 result shape and removed methods", () => {
   });
 });
 
+
+// ── A tool's result, written whole (MCP CallToolResult) ────────────────────
+//
+// The edge writes a backend's result as it is: every content block, the
+// structured result and the tool's own failure, which MCP has the model read.
+// It adds only what describes cloister's own response on the sessionless
+// revision, and refuses a result MCP does not define rather than write one.
+describe("a tool's result is written whole", () => {
+  const WHOLE: CallToolResult = {
+    content: [
+      { type: "text", text: "prose, not JSON" },
+      { type: "image", data: "AQID", mimeType: "image/png" },
+      { type: "resource", resource: { uri: "file:///notes/a.md", text: "# a" } },
+    ],
+    structuredContent: { n: 1 },
+    isError: true,
+    _meta: { "com.example/trace": "t1" },
+  };
+  const CALL = { jsonrpc: "2.0", method: "tools/call", params: { name: "a_x", arguments: {} }, id: 1 };
+  const backend = (result: CallToolResult) =>
+    new FakeBackend("a_", [tool("a_x")], async () => new ToolResult(structuredClone(result)));
+
+  it("writes the backend's result as it is on the legacy revision", async () => {
+    const res = await postMcp(new McpEdgeRoute([backend(WHOLE)]), CALL);
+    expect(res.error).toBeUndefined();
+    expect(res.result).toEqual(WHOLE);
+  });
+
+  it("adds only resultType and cloister's serverInfo on the sessionless revision", async () => {
+    const { body } = await postSessionless(new McpEdgeRoute([backend(WHOLE)]), CALL, "2026-07-28");
+    expect(body.result).toEqual({
+      ...WHOLE,
+      resultType: "complete",
+      _meta: { ...WHOLE._meta, "io.modelcontextprotocol/serverInfo": { name: "cloister", version: "0.1.0" } },
+    });
+  });
+
+  it("refuses a result MCP does not define as an internal error, writing none of it", async () => {
+    const res = await postMcp(new McpEdgeRoute([backend({ content: [{ type: "text" }] })]), CALL);
+    expect(res.result).toBeUndefined();
+    expect(res.error?.code).toBe(-32603);
+    expect(res.error?.message).toContain("the tool's result is not one MCP defines: content.0");
+  });
+});
 
 // ── CacheableResult on tools/list (SEP-2549 / cloister-db6ac8) ─────────────
 //

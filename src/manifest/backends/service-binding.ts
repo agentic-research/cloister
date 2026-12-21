@@ -2,8 +2,9 @@
  * Generic service-binding ToolBackend — for MCP tools whose upstream is
  * another workerd Worker exposed via a Fetcher binding.
  *
- * Same wire shape as McpProxyToolBackend (POST tools/call JSON-RPC, unwrap
- * MCP content), but the upstream is a workerd `Fetcher`, so the call goes
+ * Same wire shape as McpProxyToolBackend (POST tools/call JSON-RPC, and the
+ * upstream's result forwarded whole, `upstreamToolResult`), but the upstream
+ * is a workerd `Fetcher`, so the call goes
  * through the service-binding RPC path with no network hop. The request is
  * addressed to `/mcp` at the binding (`addressed`): workerd sends its URL's
  * authority as its `Host`, so it names the authority the gateway's host dials
@@ -12,14 +13,9 @@
 
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint } from "../../core-env.ts";
-import { JsonRpcInvocationError, toolTextValue, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, upstreamToolResult, type CallToolResult, type ToolBackend } from "../../backends.ts";
 import type { ServiceBindingBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
-
-interface UpstreamMcpResult {
-  content: Array<{ type: string; text?: string }>;
-  isError?: boolean;
-}
 
 export class ServiceBindingToolBackend implements ToolBackend {
   private readonly spec: ServiceBindingBackend;
@@ -39,7 +35,7 @@ export class ServiceBindingToolBackend implements ToolBackend {
     toolName: string,
     args: Record<string, unknown>,
     env: Env,
-  ): Promise<unknown> {
+  ): Promise<CallToolResult> {
     const fetcher = bindingEndpoint(env, this.spec.binding);
     if (!fetcher) {
       throw new JsonRpcInvocationError(
@@ -82,11 +78,6 @@ export class ServiceBindingToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(body.error.code, body.error.message);
     }
 
-    const result = body.result as UpstreamMcpResult | undefined;
-    if (!result || !Array.isArray(result.content) || result.content.length === 0) {
-      throw new JsonRpcInvocationError(-32603, "upstream returned no MCP content");
-    }
-
-    return toolTextValue(result.content[0]!.text ?? "");
+    return upstreamToolResult(body.result);
   }
 }
