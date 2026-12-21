@@ -22,20 +22,14 @@
 //   With no files, every tracked markdown file is checked.
 // Exits non-zero on any error; logs file:line context.
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { trackedFiles } from "./lib/tracked-files.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const IDENT = "[A-Za-z_][A-Za-z0-9_-]*";
-
-/** Every tracked markdown file, relative to the repository root. */
-export function trackedMarkdown(root = ROOT) {
-  return execFileSync("git", ["ls-files", "-z", "--", "*.md"], { cwd: root, encoding: "utf8" })
-    .split("\0")
-    .filter(Boolean);
-}
 
 /** The mermaid blocks of one markdown text: `{ line, lines }`, `line` 1-based. */
 export function mermaidBlocks(text) {
@@ -87,7 +81,7 @@ export async function lintMarkdown(text) {
 }
 
 async function main(argv) {
-  const files = argv.length ? argv : trackedMarkdown();
+  const files = argv.length ? argv : trackedFiles(ROOT, "*.md");
   let total = 0;
   let diagrams = 0;
   let withDiagrams = 0;

@@ -5,8 +5,8 @@
 // Contract tests for lint/doc-links.mjs — the drift gate that
 // catches the PR-#94 class of bug where a doc page deletion leaves
 // dangling [foo](foo.md) references in sibling pages. Tests synthesize
-// a tmpdir, populate it with markdown files, and point
-// LINT_DOC_LINKS_REPO_ROOT at it.
+// a tmpdir, populate it with markdown files, track them in a git index
+// (the rail reads what git tracks), and point LINT_DOC_LINKS_REPO_ROOT at it.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -20,14 +20,27 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const LINT_SCRIPT = resolve(REPO_ROOT, "lint/doc-links.mjs");
 
-function makeRepo(files) {
-  const dir = mkdtempSync(resolve(tmpdir(), "doc-links-lint-"));
-  mkdirSync(join(dir, "docs"), { recursive: true });
+function write(dir, files) {
   for (const [relPath, body] of Object.entries(files)) {
     const full = join(dir, relPath);
     mkdirSync(dirname(full), { recursive: true });
     writeFileSync(full, body);
   }
+}
+
+function git(dir, ...args) {
+  const r = spawnSync("git", ["-c", "init.defaultBranch=main", ...args], { cwd: dir, encoding: "utf8" });
+  assert.equal(r.status, 0, `git ${args.join(" ")}: ${r.stderr}`);
+}
+
+/** A checkout holding `files`, each tracked, and `untracked`, which are not. */
+function makeRepo(files, untracked = {}) {
+  const dir = mkdtempSync(resolve(tmpdir(), "doc-links-lint-"));
+  mkdirSync(join(dir, "docs"), { recursive: true });
+  write(dir, files);
+  git(dir, "init", "-q");
+  git(dir, "add", "-A");
+  write(dir, untracked);
   return {
     dir,
     cleanup: () => { try { rmSync(dir, { recursive: true, force: true }); } catch {} },
@@ -127,6 +140,47 @@ test("multiple broken links across files → all reported, exit 1", () => {
     assert.match(r.stderr, /missing-c\.md/);
   } finally {
     repo.cleanup();
+  }
+});
+
+test("every tracked markdown file is read, wherever it lies", () => {
+  const repo = makeRepo({
+    "README.md":      "# repo\n",
+    "wire/README.md": "# wire\nSee [the spec](spec.md).\n",
+    "recipes/one/README.md": "# one\nBack to [the root](../../README.md).\n",
+  });
+  try {
+    const r = runLint(repo.dir);
+    assert.equal(r.status, 1, `expected exit 1, got ${r.status}\nstdout: ${r.stdout}`);
+    assert.match(r.stderr, /1 broken link\(s\) across 3 markdown file/);
+    assert.match(r.stderr, /wire\/README\.md → spec\.md/);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("a markdown file git does not track is not read", () => {
+  const repo = makeRepo(
+    { "README.md": "# repo\n" },
+    { "docs/draft.md": "# draft\nSee [nothing](nothing.md).\n" },
+  );
+  try {
+    const r = runLint(repo.dir);
+    assert.equal(r.status, 0, `expected exit 0, got ${r.status}\nstderr: ${r.stderr}`);
+    assert.match(r.stdout, /1 markdown file\(s\) checked/);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("a directory that is no checkout is a toolchain error", () => {
+  const dir = mkdtempSync(resolve(tmpdir(), "doc-links-lint-"));
+  try {
+    const r = runLint(dir);
+    assert.equal(r.status, 2, `expected exit 2, got ${r.status}\nstderr: ${r.stderr}`);
+    assert.match(r.stderr, /cannot list the tracked markdown files/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

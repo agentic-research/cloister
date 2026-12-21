@@ -11,14 +11,15 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
-import { lintMarkdown, mermaidBlocks, trackedMarkdown } from "../mermaid.mjs";
+import { trackedFiles } from "../lib/tracked-files.mjs";
+import { lintMarkdown, mermaidBlocks } from "../mermaid.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const doc = (...lines) => ["# t", "", "```mermaid", ...lines, "```", ""].join("\n");
 
 test("every diagram in a tracked markdown file passes", async () => {
   let diagrams = 0;
-  for (const file of trackedMarkdown(ROOT)) {
+  for (const file of trackedFiles(ROOT, "*.md")) {
     const text = readFileSync(resolve(ROOT, file), "utf8");
     diagrams += mermaidBlocks(text).length;
     assert.deepEqual(await lintMarkdown(text), [], file);

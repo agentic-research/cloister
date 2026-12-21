@@ -106,7 +106,7 @@ Today cloister has TWO bead substrates:
 - `rsry_*` tools → rosary bundle → bd's Dolt at `.beads/dolt/cloister/`
   (this page). Travels with the repo via `bd dolt push/pull`.
 
-Per [ADR-0033 D5](../adr/0033-bd-substrate-binding.md#d5--cloisters-own-beads-bead_store-do-vs-rsrybd-doltcoexist-decide-later): coexist intentionally. Operators choose per repo
+Per [ADR-0033 D5](../adr/0033-bd-substrate-binding.md#d5--cloisters-own-beads-bead_store-do-vs-rsrybd-dolt--coexist-decide-later): coexist intentionally. Operators choose per repo
 which is canonical for new beads. Migration of BeadStore DO contents
 to bd-managed Dolt is a separate ADR (BeadStore RPC carries
 trust-mediation semantics per ADR-0012 that the bd backend doesn't

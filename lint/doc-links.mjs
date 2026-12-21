@@ -11,17 +11,20 @@
 //
 // ── Scope ────────────────────────────────────────────────────────────────
 //
-//   - Walks `docs/**/*.md` + repo-root canonical docs (README, CHANGELOG,
-//     CLAUDE, AGENTS, GETTING-STARTED) + `changes/*.md`, the entries
-//     CHANGELOG.md does not hold yet (lint/changelog-fragments.mjs).
+//   - Reads every tracked markdown file (lib/tracked-files.mjs), which is
+//     what a reader of the repository can open: the docs, each directory's
+//     README, the recipes and the specs alike.
 //   - Extracts `[label](url)` links. Skips code-block content (``` fenced +
 //     `` inline) so doc snippets showing example markdown don't false-flag.
 //   - Resolves each relative URL against `path.dirname(file)`. An entry
-//     under `changes/` is resolved against the repository's root: it is
-//     written as CHANGELOG.md will hold it, and that is where its links are
-//     followed from once it is folded in.
-//   - Out of scope: http(s)://, mailto:, anchor-only (`#section`), URIs
-//     with the protocol-relative `//` form.
+//     under `changes/`, which CHANGELOG.md does not hold yet
+//     (lint/changelog-fragments.mjs), is resolved against the repository's
+//     root: it is written as CHANGELOG.md will hold it, and that is where its
+//     links are followed from once it is folded in.
+//   - Out of scope: http(s)://, mailto:, URIs with the protocol-relative
+//     `//` form, and a fragment (`#section`, alone or after a path). GitHub
+//     gives a heading its id from the heading as it renders it, so reading
+//     one needs a Markdown parser, and this tree declares none.
 //
 // ── Run ──────────────────────────────────────────────────────────────────
 //
@@ -29,29 +32,15 @@
 //
 // Exit 0 = no broken links / Exit 1 = drift / Exit 2 = toolchain error.
 
-import { readFileSync, readdirSync, existsSync, statSync } from "node:fs";
+import { readFileSync, existsSync, statSync } from "node:fs";
 import { dirname, resolve as resolvePath, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { CHANGES_DIR, CHANGES_README } from "./changelog-fragments.mjs";
+import { trackedFiles } from "./lib/tracked-files.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = process.env.LINT_DOC_LINKS_REPO_ROOT ?? resolvePath(HERE, "..");
-
-const TOP_LEVEL_DOCS = ["README.md", "CHANGELOG.md", "CLAUDE.md", "AGENTS.md", "GETTING-STARTED.md"];
-const DOCS_DIR = "docs";
-
-function walk(dir, files = []) {
-  let entries;
-  try { entries = readdirSync(dir, { withFileTypes: true }); }
-  catch { return files; }
-  for (const e of entries) {
-    const p = join(dir, e.name);
-    if (e.isDirectory()) walk(p, files);
-    else if (e.name.endsWith(".md")) files.push(p);
-  }
-  return files;
-}
 
 // Strip fenced (```…```) and inline (`…`) code blocks. Doc snippets
 // showing example markdown like `[ADR-0028](adr/0028-…)` (with ellipsis
@@ -106,22 +95,20 @@ function main() {
     process.exit(2);
   }
 
-  const targets = [];
-  for (const name of TOP_LEVEL_DOCS) {
-    const p = join(REPO_ROOT, name);
-    if (existsSync(p)) targets.push(p);
+  let targets;
+  try {
+    targets = trackedFiles(REPO_ROOT, "*.md");
+  } catch (err) {
+    console.error(`lint-doc-links: cannot list the tracked markdown files of ${REPO_ROOT}: ${err.message}`);
+    process.exit(2);
   }
-  targets.push(...walk(join(REPO_ROOT, DOCS_DIR)));
 
   const broken = [];
   for (const file of targets) {
-    broken.push(...checkFile(file, REPO_ROOT));
-  }
-  // The directory's README is read where it lies; an entry, where it will.
-  const readme = join(REPO_ROOT, CHANGES_README);
-  for (const file of walk(join(REPO_ROOT, CHANGES_DIR))) {
-    targets.push(file);
-    broken.push(...checkFile(file, REPO_ROOT, file === readme ? dirname(file) : REPO_ROOT));
+    const absPath = join(REPO_ROOT, file);
+    // An entry is read where it will lie; the directory's README, where it lies.
+    const entry = file.startsWith(`${CHANGES_DIR}/`) && file !== CHANGES_README;
+    broken.push(...checkFile(absPath, REPO_ROOT, entry ? REPO_ROOT : dirname(absPath)));
   }
 
   if (broken.length > 0) {

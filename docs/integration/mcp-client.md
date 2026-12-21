@@ -27,7 +27,7 @@ This doc covers:
 }
 ```
 
-Start cloister with `task dev` (Path A in [GETTING-STARTED.md §3](../../GETTING-STARTED.md#3-run-cloister-locally)),
+Start cloister with `task dev` (Path A in [GETTING-STARTED.md §4](../../GETTING-STARTED.md#4-run-cloister-locally)),
 restart your client, and `bead_*`, `lsp_*`, `mache_*`, `reparse`, `enrich`,
 `status` should appear in its tool list.
 
@@ -87,7 +87,7 @@ curl -s -X POST http://localhost:8787/mcp \
 
 You should see `bead_create`, `bead_search`, `lsp_hover`, `mache_get_overview`,
 `rsry_status`, … If the list is empty, the upstream backends are unwired (see
-[GETTING-STARTED.md §5](../../GETTING-STARTED.md#5-wire-upstreams-only-what-you-need)).
+[GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need)).
 
 ## Auth: when leases are on
 
@@ -113,7 +113,7 @@ For local dev, leave `INTERLACE_ROOT_PUBKEY` unset and skip auth entirely.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `connection refused` on `/mcp` | Cloister isn't running, or it's bound to a different port | `task dev` (port 8787) or `task cluster:up`; check `lsof -i :8787` |
-| `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §5](../../GETTING-STARTED.md#5-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
+| `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
 | 401 / lease-required | `INTERLACE_ROOT_PUBKEY` is set on the deployment, but the client didn't send `X-Interlace-Lease` | Either unset the env (dev) or wire notme to mint leases (prod) |
 | 503 on `/identity/*` | notme isn't listening where the run reaches it | `cd ../notme/worker && wrangler dev --port 8788` (GETTING-STARTED.md §6b), the address `task serve:local` gives `cloister.NOTME`; run standalone, only `/identity/*` fails |
 | Tool calls hang | Backend (mache, ley-line-open) is unreachable | Check the specific `*_MCP_URL` env — `curl $URL` should return a response |
