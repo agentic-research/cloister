@@ -10,7 +10,7 @@
 // means a merge was resolved by hand and not finished, and the text around it
 // may be from either side.
 //
-// Flagged, at the start of a line in any tracked non-binary file:
+// Flagged, at the start of a line in any tracked file git merges as text:
 //   "<<<<<<< "   "||||||| "   ">>>>>>> "   and a line that is exactly "=======".
 // The separator must be alone on the line, so a setext heading underline of a
 // different length, or "=======" inside prose, is not a hit.
@@ -45,9 +45,17 @@ export function findMarkers(text) {
   return hits;
 }
 
-/** A NUL in the first 8 KiB means binary — the same heuristic git uses. */
+/**
+ * How many leading bytes git reads to decide a file is binary
+ * (`buffer_is_binary`, which its text merge asks of each side). A NUL there,
+ * and git merges the file as binary, writing no marker into it; a NUL further
+ * on, and it merges the file as text.
+ */
+const GIT_BINARY_PREFIX = 8000;
+
+/** Whether git merges a file of these bytes as binary, and so writes no marker into it. */
 export function isBinary(buf) {
-  return buf.subarray(0, 8192).includes(0);
+  return buf.subarray(0, GIT_BINARY_PREFIX).includes(0);
 }
 
 /** Every tracked file, via git, relative to `root`. */
