@@ -5,7 +5,7 @@
 // dependencies, invokes the real root Taskfile, and then executes the CLI
 // through the installed symlink.
 
-import { readFlatTaskfiles } from "../../lint/lib/taskfiles.mjs";
+import { taskGraph } from "../../lint/lib/taskfiles.mjs";
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import {
@@ -123,20 +123,22 @@ chmodSync(path, 0o755);
 }
 
 test("Task install is only an alias for the first-party installer", () => {
-  // lint-allow-rawparse: command ownership is a literal Taskfile property; a
-  // YAML parser would discard the shell/block shape this regression checks.
-  const taskfile = readFlatTaskfiles(REPO_ROOT);
-  const block = taskfile.match(/^  install:\n([\s\S]*?)(?=^  [\w:-]+:|^\S)/m)?.[1] ?? "";
-  assert.match(block, /cmds:\n\s+- node bin\/cloister\.mjs install\n/);
-  assert.doesNotMatch(block, /deps:|ln -s|pnpm|cargo/);
-
-  const uninstall = taskfile.match(/^  uninstall:\n([\s\S]*?)(?=^  [\w:-]+:|^\S)/m)?.[1] ?? "";
-  assert.match(uninstall, /cmds:\n\s+- node bin\/cloister\.mjs uninstall\n/);
-  assert.doesNotMatch(uninstall, /rm |unlink|readlink/);
-
-  const runtime = taskfile.match(/^  runtime:build:\n([\s\S]*?)(?=^  [\w:-]+:|^\S)/m)?.[1] ?? "";
-  assert.match(runtime, /cmds:\n\s+- node bin\/cloister\.mjs runtime install\n/);
-  assert.doesNotMatch(runtime, /rs:host-runtime:build|cargo|rs\/target/);
+  // An alias runs the CLI's command and nothing else: no dependency, no other
+  // command (a symlink, pnpm or cargo of its own), and no status check.
+  const graph = taskGraph(REPO_ROOT);
+  for (const [name, command] of [
+    ["install", "node bin/cloister.mjs install"],
+    ["uninstall", "node bin/cloister.mjs uninstall"],
+    ["runtime:build", "node bin/cloister.mjs runtime install"],
+  ]) {
+    const task = graph.get(name);
+    assert.ok(task, `a Taskfile must declare ${name}`);
+    assert.deepEqual(
+      { deps: task.deps, calls: task.calls, cmds: task.cmds, status: task.status },
+      { deps: [], calls: [], cmds: [command], status: [] },
+      `${name} is only an alias for \`${command}\``,
+    );
+  }
 });
 
 test("uninstall removes only this checkout's symlink and keeps runtime files", () => {

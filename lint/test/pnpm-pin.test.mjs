@@ -101,6 +101,8 @@ test("no other tracked file writes a pnpm version", () => {
       throw error;
     }
     if (isBinary(bytes)) continue;
+    // lint-allow-rawparse: every tracked file is read, whatever its format, for a version written anywhere in it, a
+    // comment as much as a value.
     bytes
       .toString("utf8")
       .split("\n")

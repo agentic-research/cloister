@@ -294,7 +294,7 @@ test("`cloister cluster up` without --env goes through the resolution", async ()
     const { spawn, seen } = fakeCompose(0);
     const code = await main(["up", "--dir", root, "-d"], { spawn, exec: e.exec, composeCmd: ["docker", "compose"], log: () => {}, errLog: () => {}, env: {} });
     assert.equal(code, 0);
-    assert.match(seen.overrideText, new RegExp(`image: cloister:sha256-${hex("a")}`));
+    assert.equal(parseYaml(seen.overrideText).services.router.image, `cloister:sha256-${hex("a")}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
@@ -328,7 +328,7 @@ test("a pin cluster.lock.toml has moved since the compose file was written is re
   const root = await clusterDir("ghcr.io/acme/router:1", { files: { "cluster.lock.toml": pinning("ghcr.io/acme/router:1", ID_A) } });
   try {
     const file = join(root, "cluster.compose.yaml");
-    assert.match(readFileSync(file, "utf8"), new RegExp(`image: ghcr\\.io/acme/router:1@${ID_A}\\n`));
+    assert.equal(parseYaml(readFileSync(file, "utf8")).services.router.image, `ghcr.io/acme/router:1@${ID_A}`);
     assert.equal(await composeDrift({ root, file, env: {} }), null);
     writeFileSync(join(root, "cluster.lock.toml"), pinning("ghcr.io/acme/router:1", ID_B));
     assert.equal(
@@ -348,7 +348,14 @@ test("a compose file edited by hand is refused, so up starts only what cluster.t
   const root = await clusterDir();
   try {
     const file = join(root, "cluster.compose.yaml");
-    writeFileSync(file, readFileSync(file, "utf8").replace("    pull_policy: never\n", "    pull_policy: never\n    privileged: true\n"));
+    const written = readFileSync(file, "utf8");
+    // lint-allow-rawparse: a hand edit is an edit of the file's bytes, and the drift check compares bytes, so the
+    // test makes one: a parse and a write would change the rest of the file too. The assertion below fails on an
+    // edit that matched nothing.
+    const edited = written.replace("    pull_policy: never\n", "    pull_policy: never\n    privileged: true\n");
+    assert.notEqual(edited, written);
+    assert.equal(parseYaml(edited).services.router.privileged, true);
+    writeFileSync(file, edited);
     const refused = await upIn(root);
     assert.equal(refused.code, 1);
     assert.equal(refused.started, false);
@@ -365,7 +372,7 @@ test("a declared state is kept where this machine's CLOISTER_DO_BIND says, so th
   const root = await clusterDir("cloister:0.1.0", { extra: state });
   try {
     const file = join(root, "cluster.compose.yaml");
-    assert.match(readFileSync(file, "utf8"), /\n {6}- cloister-do:\/data\n/);
+    assert.deepEqual(parseYaml(readFileSync(file, "utf8")).services.router.volumes, ["cloister-do:/data"]);
     assert.equal(await composeDrift({ root, file, env: {} }), null);
     assert.equal(
       await composeDrift({ root, file, env: { CLOISTER_DO_BIND: "/srv/cloister" } }),
@@ -373,7 +380,7 @@ test("a declared state is kept where this machine's CLOISTER_DO_BIND says, so th
     );
     // Generated under the bind root, the same file is refused on a machine that sets none.
     await generateClusterArtifacts({ root, env: { CLOISTER_DO_BIND: "/srv/cloister" }, warn: () => {} });
-    assert.match(readFileSync(file, "utf8"), /\n {6}- \/srv\/cloister\/cloister-do:\/data\n/);
+    assert.deepEqual(parseYaml(readFileSync(file, "utf8")).services.router.volumes, ["/srv/cloister/cloister-do:/data"]);
     assert.equal(await composeDrift({ root, file, env: { CLOISTER_DO_BIND: "/srv/cloister" } }), null);
     assert.equal(
       await composeDrift({ root, file, env: {} }),

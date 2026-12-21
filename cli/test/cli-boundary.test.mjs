@@ -12,7 +12,7 @@
 // read neither as an import of gen/.
 
 import { moduleName, readImports } from "../../lint/lib/script-imports.mjs";
-import { readFlatTaskfiles } from "../../lint/lib/taskfiles.mjs";
+import { taskGraph } from "../../lint/lib/taskfiles.mjs";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
@@ -43,20 +43,6 @@ const OPERATOR_TASKS = [
   "runtime:storage:status",
 ];
 
-function taskBody(taskfile, name) {
-  const lines = taskfile.split("\n");
-  const start = lines.findIndex((line) => line === `  ${name}:`);
-  assert.notEqual(start, -1, `Taskfile has no ${name} task`);
-  let end = lines.length;
-  for (let index = start + 1; index < lines.length; index++) {
-    if (/^  [a-zA-Z0-9:_-]+:$/.test(lines[index])) {
-      end = index;
-      break;
-    }
-  }
-  return lines.slice(start + 1, end).join("\n");
-}
-
 function withoutComments(source) {
   return source
     .replace(/\/\*[\s\S]*?\*\//g, "")
@@ -79,12 +65,18 @@ function sourceFiles(directory) {
 }
 
 test("operator Taskfile commands are aliases to the first-party CLI", () => {
-  const taskfile = readFlatTaskfiles(ROOT);
+  const graph = taskGraph(ROOT);
   const failures = [];
   for (const name of OPERATOR_TASKS) {
-    const body = taskBody(taskfile, name);
-    if (!body.includes("bin/cloister.mjs")) failures.push(`${name}: does not invoke bin/cloister.mjs`);
-    if (/\b(?:lint|gen|dev|tools)\//.test(body)) failures.push(`${name}: invokes repository implementation code`);
+    const task = graph.get(name);
+    if (!task) {
+      failures.push(`${name}: no Taskfile declares it`);
+      continue;
+    }
+    if (!task.cmds.some((cmd) => cmd.includes("bin/cloister.mjs"))) failures.push(`${name}: does not invoke bin/cloister.mjs`);
+    if ([...task.cmds, ...task.status].some((cmd) => /\b(?:lint|gen|dev|tools)\//.test(cmd))) {
+      failures.push(`${name}: invokes repository implementation code`);
+    }
   }
   assert.deepEqual(failures, []);
 });

@@ -107,6 +107,11 @@ function observeCloister() {
   // lint actually fails on drift rather than merely passing today.
   const path =
     process.env.DONE_RUNNER_FILE ?? resolve(REPO_ROOT, RECORDED.cloister.source);
+  if (!path.endsWith(".mjs")) {
+    throw new ToolchainError(
+      `DONE_RUNNER_FILE names ${path}, which is no copy of ${RECORDED.cloister.source}: that is a script, and its name ends in .mjs`,
+    );
+  }
   const text = read(path);
 
   const guard = text.match(

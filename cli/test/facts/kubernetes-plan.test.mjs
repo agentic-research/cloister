@@ -24,6 +24,7 @@ import { draftCluster } from "../../lib/facts/draft.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
 import { buildReport, sectionsOf } from "../../lib/facts/report.mjs";
 import { validateMapping } from "../../lib/facts/validate.mjs";
+import { admittedFrom } from "../fixtures/parsed.mjs";
 
 const here = (rel) => fileURLToPath(new URL(rel, import.meta.url));
 const plan = () => JSON.parse(readFileSync(here("../../../test/fixtures/terraform/kubernetes-plan.show.json"), "utf8"));
@@ -150,7 +151,7 @@ test("the plan drafts, and the draft lowers to a second placement and passes clu
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
     assert.deepEqual(checked.references.filter((r) => r.to).map((r) => [r.bundle, r.to]).sort(), [["caller", "server"], ["probe", "server"]]);
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
-    assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]).sort(), ["caller", "probe"]);
+    assert.deepEqual(admittedFrom(policy).sort(), ["caller", "probe"]);
 
     // The environment the plan describes names no manifest: it is described
     // by the plan. The commands that work from a manifest say so by name, and

@@ -92,6 +92,11 @@ async function main(argv) {
   let diagrams = 0;
   let withDiagrams = 0;
   for (const file of files) {
+    if (!file.endsWith(".md")) {
+      console.error(`\n${file}: is not a markdown file, and the rail reads the mermaid blocks of one`);
+      total += 1;
+      continue;
+    }
     const text = readFileSync(resolve(ROOT, file), "utf8");
     const count = mermaidBlocks(text).length;
     if (count === 0) continue;

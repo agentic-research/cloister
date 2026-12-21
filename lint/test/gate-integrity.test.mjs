@@ -27,13 +27,15 @@
 // requiresSession; the properties catch the next one.
 
 import { test } from "node:test";
-import { flatTaskfiles, readFlatTaskfiles, taskGraph } from "../lib/taskfiles.mjs";
+import { flatTaskfiles, taskGraph, tasksRun } from "../lib/taskfiles.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
+import { parse as parseYaml } from "yaml";
 import { discoverNodeTests } from "../../cli/lib/dev/test-runner.mjs";
+import { bindingsInWrangler, bindingsOnWorkerd } from "../binding-parity.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -102,12 +104,11 @@ test("PROPERTY: discovered tests are sorted, unique, and present", () => {
 });
 
 test("PROPERTY: Taskfile delegates the script suite to one first-party command", () => {
-  // lint-allow-rawparse: this assertion is deliberately about the command a
-  // contributor sees and Task executes, not Task's parsed data model.
-  const taskfile = readFlatTaskfiles(ROOT);
-  const block = taskfile.match(/\n  test:node:\n([\s\S]*?)(?=\n  [\w:-]+:\n)/)?.[1] ?? "";
-  assert.match(block, /node bin\/cloister\.mjs dev test/);
-  assert.doesNotMatch(block, /\.test\.mjs/);
+  // The commands Task runs for test:node, as Task reads them.
+  const task = taskGraph(ROOT).get("test:node");
+  assert.ok(task, "a Taskfile must declare test:node");
+  assert.ok(task.cmds.some((cmd) => cmd.includes("node bin/cloister.mjs dev test")), "test:node runs `cloister dev test`");
+  for (const cmd of task.cmds) assert.doesNotMatch(cmd, /\.test\.mjs/, "test:node names no test file of its own");
 });
 
 // ── 61c638: declared surface never contradicts resolved surface ───────────
@@ -312,13 +313,13 @@ test("PROPERTY: the root cluster.toml can answer the identity routes it declares
   const fp = cluster.gateway?.actor?.fingerprint;
   if (typeof fp === "string" && fp.length > 0) return;
 
-  const wrangler = readFileSync(resolve(ROOT, "wrangler.toml"), "utf8");
-  const capnp = readFileSync(resolve(ROOT, "config.capnp"), "utf8");
+  // Read as lint:binding-parity reads each path: wrangler.toml parsed, and the
+  // gateway's Worker in the config its host serves, evaluated.
   assert.ok(
-    wrangler.includes("INTERLACE_ACTOR_FP") && capnp.includes("INTERLACE_ACTOR_FP"),
+    bindingsInWrangler(ROOT).has("INTERLACE_ACTOR_FP") && bindingsOnWorkerd(ROOT).has("INTERLACE_ACTOR_FP"),
     `cluster.toml declares ${declared.join(", ")} with no fingerprint, so the ` +
     `INTERLACE_ACTOR_FP fallback must be declared on BOTH deployment paths ` +
-    `(wrangler.toml + config.capnp) or those routes can never answer`,
+    `(wrangler.toml + gateway/config.capnp) or those routes can never answer`,
   );
 });
 
@@ -415,23 +416,20 @@ const OPT_IN_CHECKS = {
       "dep of runtime:run, which is where it is load-bearing (cloister-66f1ce).",
     gatedBy: null,
   },
+  "demo:images:check": {
+    reason:
+      "rebuilds the microVM demo images from a clean export of HEAD with melange and apko " +
+      "(and a container runtime on macOS) and requires the lock's pins, so `task lint` " +
+      "must not require it, as with image:check. It runs nowhere: when this property read " +
+      "the Taskfiles as text it saw only the flat ones, and the demo's tasks are a " +
+      "namespaced include, so nothing said so until it read Task's own graph.",
+    gatedBy: null,
+  },
 };
 
-/** Task names defined at the top level of the Taskfile. */
-function taskNames(src) {
-  return new Set([...src.matchAll(/^ {2}([a-z][\w:-]*):\s*$/gm)].map((m) => m[1]));
-}
-
-/** Every task named inside any deps array, inline or block form. */
-function dependedOn(src) {
-  const out = new Set();
-  for (const m of src.matchAll(/deps:\s*\[([^\]]*)\]/g)) {
-    for (const x of m[1].split(",")) if (x.trim()) out.add(x.trim());
-  }
-  for (const m of src.matchAll(/deps:\s*\n((?:\s+- .*\n)+)/g)) {
-    for (const l of m[1].trim().split("\n")) out.add(l.trim().replace(/^-\s*/, ""));
-  }
-  return out;
+/** Every task some task depends on or calls, by the name Task runs it by. */
+function invokedByTasks(graph) {
+  return new Set([...graph.values()].flatMap((task) => [...task.deps, ...task.calls]));
 }
 
 /**
@@ -450,26 +448,37 @@ function invokedByCi(root) {
   const out = new Set();
   for (const f of readdirSync(dir)) {
     if (!/\.ya?ml$/.test(f)) continue;
-    const src = readFileSync(resolve(dir, f), "utf8");
-    // `task <name>` in a run: block. Comments are excluded deliberately —
-    // a task NAMED in a comment is exactly the unbacked citation this file
-    // exists to reject.
-    for (const line of src.split("\n")) {
-      const code = line.replace(/^\s*#.*$/, "");
-      for (const m of code.matchAll(/\btask\s+([a-z][\w:-]*)/g)) out.add(m[1]);
+    for (const name of invokedByWorkflow(resolve(dir, f))) out.add(name);
+  }
+  return out;
+}
+
+/**
+ * Every task one workflow's steps run: `task <name>` in a step's `run`
+ * script. Comments are excluded deliberately — a task NAMED in a comment is
+ * exactly the unbacked citation this file exists to reject. The parser drops
+ * the workflow's own, and a script's are its lines that start with `#`.
+ */
+function invokedByWorkflow(file) {
+  const out = new Set();
+  for (const job of Object.values(parseYaml(readFileSync(file, "utf8"))?.jobs ?? {})) {
+    for (const step of job?.steps ?? []) {
+      if (typeof step?.run !== "string") continue;
+      for (const line of step.run.split("\n")) {
+        if (line.trimStart().startsWith("#")) continue;
+        for (const m of line.matchAll(/\btask\s+([a-z][\w:-]*)/g)) out.add(m[1]);
+      }
     }
   }
   return out;
 }
 
 test("PROPERTY: every check-shaped task is invoked by a gate, or declared opt-in with a reason", () => {
-  // lint-allow-rawparse: reads Taskfile TEXT because the question is which
-  // names appear in a deps array literally — a YAML parse would answer the
-  // same, but this must keep working if deps move between inline and block
-  // form, or into an included Taskfile.
-  const src = readFlatTaskfiles(ROOT);
-  const names = taskNames(src);
-  const deps = dependedOn(src);
+  // Task's own graph, flat and namespaced includes alike, so a dependency
+  // written inline or as a list, or a call from a command, all count.
+  const graph = taskGraph(ROOT);
+  const names = new Set(graph.keys());
+  const deps = invokedByTasks(graph);
 
   const checkShaped = [...names].filter(
     (n) =>
@@ -495,9 +504,9 @@ test("PROPERTY: every check-shaped task is invoked by a gate, or declared opt-in
 });
 
 test("PROPERTY: no declared opt-in is stale, and each states a reason", () => {
-  const src = readFlatTaskfiles(ROOT);
-  const names = taskNames(src);
-  const deps = dependedOn(src);
+  const graph = taskGraph(ROOT);
+  const names = new Set(graph.keys());
+  const deps = invokedByTasks(graph);
 
   forAll(
     Object.keys(OPT_IN_CHECKS),
@@ -523,14 +532,15 @@ test("PROPERTY: an opt-in that cites a gate is cited correctly", () => {
   // `gatedBy: null` is a real answer meaning "gated nowhere, deliberately", and
   // it is checked too: the reason must then say why running nowhere is
   // acceptable, not merely that a toolchain is missing.
+  const graph = taskGraph(ROOT);
   forAll(
     Object.entries(OPT_IN_CHECKS).filter(([, e]) => e.gatedBy !== null),
     ([n, e]) => `${n} claims it is gated by ${e.gatedBy}, but that file does not invoke it`,
     ([n, e]) => {
       const p = resolve(ROOT, e.gatedBy);
-      if (!existsSync(p)) return false;
-      // The workflow must name the task, or invoke a task that depends on it.
-      return readFileSync(p, "utf8").includes(n);
+      if (!existsSync(p) || !/\.ya?ml$/.test(p)) return false;
+      // The workflow must run the task, or a task that runs it.
+      return [...invokedByWorkflow(p)].some((invoked) => tasksRun(graph, invoked).has(n));
     },
   );
 
@@ -624,9 +634,9 @@ test("no file in lint/, gen/ or dev/ forwards to cli/", () => {
   assert.deepEqual(forwarders, []);
 });
 
-// The Taskfile is split: lint/, gen/, dev/, cli/ and src/ own their tasks. The rails above
-// read every flat include, so this pins that the split is the one they read:
-// the three directories are included flat, and the root stays an index.
+// The Taskfile is split: lint/, gen/, dev/, cli/ and src/ own their tasks, each
+// included flat so its tasks keep their names. This pins that split: the
+// directories are included flat, and the root stays an index.
 test("each directory's Taskfile is included flat", () => {
   const files = flatTaskfiles(ROOT);
   assert.deepEqual(files, ["Taskfile.yml", "lint/Taskfile.yml", "gen/Taskfile.yml", "dev/Taskfile.yml", "cli/Taskfile.yml", "src/Taskfile.yml", "tools/harness-sandbox/Taskfile.yml"]);

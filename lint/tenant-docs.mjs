@@ -63,6 +63,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { parse as parseYaml } from "yaml";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
 const REPO = process.cwd();
@@ -126,12 +127,10 @@ async function declaredRoutes() {
   }
 }
 
-// ── Compose YAML — extract the `services:` map keys ──────────────────────
+// ── Compose YAML — the names of its services ─────────────────────────────
 //
-// We don't depend on a YAML library; the compose file is auto-generated
-// by cli/lib/cluster/emit-compose.mjs with a stable two-space indent. Service
-// names are the only thing this lint needs. Volumes / environment /
-// labels are not inspected here.
+// Read with the yaml package's parser. Service names are the only thing this
+// lint needs. Volumes / environment / labels are not inspected here.
 function readComposeServices() {
   const path = resolve(REPO, "cluster.compose.yaml");
   if (!existsSync(path)) {
@@ -139,21 +138,7 @@ function readComposeServices() {
       `cluster.compose.yaml missing at ${path} — run \`task cluster:emit\` first`,
     );
   }
-  const text = readFileSync(path, "utf8");
-  const lines = text.split("\n");
-  const services = [];
-  let inServices = false;
-  for (const line of lines) {
-    if (/^services:\s*$/.test(line)) { inServices = true; continue; }
-    if (inServices) {
-      // Top-level key terminates the services block.
-      if (/^[a-zA-Z]/.test(line)) { inServices = false; continue; }
-      // Service entries: two-space indent + `name:`.
-      const m = /^ {2}([a-z][a-z0-9-]*):\s*$/.exec(line);
-      if (m) services.push(m[1]);
-    }
-  }
-  return services;
+  return Object.keys(parseYaml(readFileSync(path, "utf8"))?.services ?? {});
 }
 
 // ── Name → expected doc path ─────────────────────────────────────────────

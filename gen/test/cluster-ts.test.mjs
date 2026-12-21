@@ -10,6 +10,8 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+
 import { OUTPUT, generate, render } from "../cluster-ts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -40,9 +42,10 @@ test("a missing or stale src/generated/cluster.ts is reported, --check writes no
 
 test("a cluster.toml the parser refuses is reported by its path, and nothing is written", async (t) => {
   const root = scratch(t);
-  // lint-allow-rawparse: deliberately constructs a cluster.toml the parser
-  // refuses, by appending an undeclared key. Being refused is the test.
-  writeFileSync(join(root, "cluster.toml"), `${readFileSync(join(ROOT, "cluster.toml"), "utf8")}\n[inputs.probe]\nref = "x"\nurlBindingg = "TYPO"\n`);
+  // A key the schema does not declare, which cloister's parser refuses.
+  const declaration = parseToml(readFileSync(join(ROOT, "cluster.toml"), "utf8"));
+  declaration.inputs = { ...declaration.inputs, probe: { ref: "x", urlBindingg: "TYPO" } };
+  writeFileSync(join(root, "cluster.toml"), stringifyToml(declaration));
   await assert.rejects(generate({ root }), (error) => {
     assert.ok(error.message.startsWith(`${join(root, "cluster.toml")}: `), error.message);
     assert.match(error.message, /unknown field "urlBindingg"/);

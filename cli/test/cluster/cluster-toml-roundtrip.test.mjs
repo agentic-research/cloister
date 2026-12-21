@@ -16,7 +16,7 @@
 // compatibility wrappers under scripts/ are covered only where preserving an
 // older repository workflow is itself the contract.
 
-import { readFlatTaskfiles } from "../../../lint/lib/taskfiles.mjs";
+import { taskGraph } from "../../../lint/lib/taskfiles.mjs";
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { parse as parseToml } from "smol-toml";
@@ -874,53 +874,40 @@ test("cloister-fe891f: chained workflow canonicalizes non-canonical operator-edi
 test("Taskfile cluster:toml delegates the whole transaction to the product CLI", () => {
   // The CLI transaction now owns both directions and every projection. Task is
   // only an alias, so there cannot be a second shell-authored generation order.
-  // lint-allow-rawparse: extracts a task block WITH its comments and indentation.
-  // A YAML parser discards exactly the formatting this assertion is about.
-  const taskfile = readFlatTaskfiles(REPO_ROOT);
-
-  // Extract the cluster:toml: block (up to the next top-level entry).
-  // Match from `  cluster:toml:` (indented) through the next blank line
-  // followed by a non-indented or differently-indented key.
-  const blockMatch = taskfile.match(/^  cluster:toml:\n([\s\S]*?)(?=^  [\w:-]+:|^\S)/m);
-  assert.ok(blockMatch, "Taskfile must contain a cluster:toml: entry");
-  const block = blockMatch[1];
-
-  assert.match(
-    block,
-    /node bin\/cloister\.mjs cluster generate --dir \./,
+  const task = taskGraph(REPO_ROOT).get("cluster:toml");
+  assert.ok(task, "a Taskfile must declare cluster:toml");
+  assert.ok(
+    task.cmds.some((cmd) => /node bin\/cloister\.mjs cluster generate --dir \./.test(cmd)),
     "cluster:toml must delegate to cloister cluster generate",
   );
-  assert.doesNotMatch(
-    block,
-    /toml-to-cluster\.mjs|cluster-to-toml\.mjs|emit-gateway\.mjs|emit-compose\.mjs/,
-    "Task must not recreate the CLI's generation pipeline",
-  );
+  for (const cmd of task.cmds) {
+    assert.doesNotMatch(
+      cmd,
+      /toml-to-cluster\.mjs|cluster-to-toml\.mjs|emit-gateway\.mjs|emit-compose\.mjs/,
+      "Task must not recreate the CLI's generation pipeline",
+    );
+  }
 });
 
 test("Taskfile cluster drift gates delegate to the CLI's no-write check", () => {
-  // lint-allow-rawparse: this asserts the literal command ownership and cannot
-  // be expressed through a YAML parser, which intentionally discards layout.
-  const taskfile = readFlatTaskfiles(REPO_ROOT);
-
+  const graph = taskGraph(REPO_ROOT);
   for (const taskName of [
     "cluster:toml:roundtrip",
     "cluster:emit:check-drift",
   ]) {
-    const escapedName = taskName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const blockMatch = taskfile.match(
-      new RegExp(`^  ${escapedName}:\\n([\\s\\S]*?)(?=^  [\\w:-]+:|^\\S)`, "m"),
-    );
-    assert.ok(blockMatch, `Taskfile must contain a ${taskName}: entry`);
-    assert.match(
-      blockMatch[1],
-      /node bin\/cloister\.mjs cluster generate --check --dir \./,
+    const task = graph.get(taskName);
+    assert.ok(task, `a Taskfile must declare ${taskName}`);
+    assert.ok(
+      task.cmds.some((cmd) => /node bin\/cloister\.mjs cluster generate --check --dir \./.test(cmd)),
       `${taskName} must delegate to cloister cluster generate --check`,
     );
-    assert.doesNotMatch(
-      blockMatch[1],
-      /(?:toml-to-cluster|cluster-to-toml|emit-gateway|emit-compose)\.mjs/,
-      `${taskName} must not recreate a projection check outside the CLI`,
-    );
+    for (const cmd of task.cmds) {
+      assert.doesNotMatch(
+        cmd,
+        /(?:toml-to-cluster|cluster-to-toml|emit-gateway|emit-compose)\.mjs/,
+        `${taskName} must not recreate a projection check outside the CLI`,
+      );
+    }
   }
 });
 
@@ -2134,8 +2121,7 @@ test("gateway.actor.fingerprint: empty opts out, malformed is rejected", async (
 // declared key list from the generated InputSpec schema.
 
 test("an unknown [inputs.*] key fails instead of being silently erased", async () => {
-  // lint-allow-rawparse: deliberately constructs MALFORMED toml by appending an
-  // undeclared key. A parser would reject it — being rejected is the test.
+  // An undeclared key, appended: being rejected is the test.
   const malformed = readFileSync(resolve(REPO_ROOT, "cluster.toml"), "utf8") +
     `\n[inputs.probe]\nref = "x"\nurlBindingg = "TYPO"\n`;
   await assert.rejects(

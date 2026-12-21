@@ -32,6 +32,7 @@ import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { carryRootfsFromPreviousLock } from "../../lib/cluster/resolve-inputs.mjs";
 import { carryDerived, LEGACY_ROOTFS_KEYS, ROOTFS_KEY } from "../../lib/cluster/lockfile.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
+import { bundleIn, editToml } from "../fixtures/parsed.mjs";
 
 // `cloister runtime import <argv>`, through the runtime group's main: the
 // command line is parsed from the declaration (cli/surface.mjs) there.
@@ -70,11 +71,15 @@ function built(lock, bundle) {
 // The demo with dolt's image named by an input that runs in it instead
 // (ADR-0038): dolt declares no image, so the lock pins it as [inputs.dolt.oci],
 // by the image's name in a registry.
-const INPUT_TOML = DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', "") +
-  '\n[inputs.dolt]\nref = "file:///dolt/server.json"\n';
-assert.ok(!("image" in parseToml(INPUT_TOML).bundles.find((b) => b.name === "dolt").external), "fixture edit applied");
+const INPUT_TOML = editToml(DEMO_TOML, (doc) => {
+  delete bundleIn(doc, "dolt").external.image;
+  (doc.inputs ??= {}).dolt = { ref: "file:///dolt/server.json" };
+});
 const INPUT_CLUSTER = await parseTomlToCluster(INPUT_TOML);
 const INPUT_ID = "ghcr.io/example/dolt";
+
+// The demo with dolt's image named `ref`.
+const withDolt = (ref) => editToml(DEMO_TOML, (doc) => { bundleIn(doc, "dolt").external.image = ref; });
 
 // smol-toml gives array-of-table rows a null prototype; compare plain copies.
 const plain = (value) => JSON.parse(JSON.stringify(value));
@@ -121,10 +126,7 @@ test("start order: a connection's target starts before its source", async () => 
 
 test("start order is deterministic and independent of declaration order", async () => {
   // Declare orders first: dolt must still start first.
-  const i = DEMO_TOML.indexOf("[[bundles]]\nname = \"orders\"");
-  const j = DEMO_TOML.indexOf("[[connections]]");
-  const doltStart = DEMO_TOML.indexOf("[[bundles]]\nname = \"dolt\"");
-  const swapped = DEMO_TOML.slice(0, doltStart) + DEMO_TOML.slice(i, j) + DEMO_TOML.slice(doltStart, i) + DEMO_TOML.slice(j);
+  const swapped = editToml(DEMO_TOML, (doc) => doc.bundles.reverse());
   const cluster = await parseTomlToCluster(swapped);
   assert.equal(cluster.bundles[0].name, "orders");
   assert.deepEqual(startOrder(cluster, "local").order, ["dolt", "orders"]);
@@ -150,32 +152,21 @@ port = "grpc"
 });
 
 test("kubernetes-placed and unplaced bundles are skipped, each with its reason", async () => {
-  const toml = DEMO_TOML.replace(
-    '[[connections]]',
-    `[[bundles]]
-name = "web"
-kind = "external"
-tier = "cluster"
-
-[bundles.external]
-image = "x/web"
-
-[[bundles.placements]]
-env = "local"
-kind = "kubernetes"
-manifest = "web.yaml"
-
-[[bundles]]
-name = "batch"
-kind = "external"
-tier = "cluster"
-
-[bundles.external]
-executionMode = "process"
-executionModeRationale = "test"
-
-[[connections]]`,
-  );
+  const toml = editToml(DEMO_TOML, (doc) => doc.bundles.push(
+    {
+      name: "web",
+      kind: "external",
+      tier: "cluster",
+      external: { image: "x/web" },
+      placements: [{ env: "local", kind: "kubernetes", manifest: "web.yaml" }],
+    },
+    {
+      name: "batch",
+      kind: "external",
+      tier: "cluster",
+      external: { executionMode: "process", executionModeRationale: "test" },
+    },
+  ));
   const { order, skipped } = startOrder(await parseTomlToCluster(toml), "local");
   assert.deepEqual(order, ["dolt", "orders"]);
   assert.deepEqual(skipped, [
@@ -439,7 +430,6 @@ test("runtime import --bundle derives --image from the lock, imports, and record
       { platform: ARM, digest: RFS("b"), image: IMG("a") },
     ]);
     // Idempotent: a second import leaves the lock untouched and says so.
-    // lint-allow-rawparse: byte comparison for idempotency, no matching.
     const before = readFileSync(join(dir, "cluster.lock.toml"), "utf8");
     const second = capture();
     await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/layouts/dolt"], {
@@ -798,11 +788,10 @@ test("a hand-edited row symlinks is refused before it is echoed into a command",
 // these tests. Neither bundle declares an image: an operator's image decides
 // before a producer's (ADR-0083 §1).
 
-const PRODUCER_TOML = DEMO_TOML
-  .replace('image = "dolt-grpc-demo/dolt"\n', "")
-  .replace('image = "dolt-grpc-demo/orders"\n', "") +
-  '\n[inputs.producer]\nref = "file:///producer/server.json"\n';
-assert.ok(parseToml(PRODUCER_TOML).bundles.every((b) => !("image" in b.external)), "fixture edit applied");
+const PRODUCER_TOML = editToml(DEMO_TOML, (doc) => {
+  for (const bundle of doc.bundles) delete bundle.external.image;
+  (doc.inputs ??= {}).producer = { ref: "file:///producer/server.json" };
+});
 
 function producerLock({ dolt, orders } = {}) {
   const entry = (bundle, c, rows) =>
@@ -1001,8 +990,7 @@ test("runtime import --bundle with no --layout pulls an input's pinned identifie
 
 test("runtime import --bundle with no --layout pulls an operator's image by registry/repository@digest, and records on its [[images]] row", async () => {
   const REF = "ghcr.io/example/dolt:1.86.1";
-  const toml = DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', () => `image = "${REF}"\n`);
-  assert.equal(parseToml(toml).bundles.find((b) => b.name === "dolt").external.image, REF, "fixture edit applied");
+  const toml = withDolt(REF);
   const dir = mkdtempSync(join(tmpdir(), "cloister-import-"));
   try {
     writeFileSync(join(dir, "cluster.toml"), toml);
@@ -1157,7 +1145,6 @@ test("runtime import on one platform keeps the other platform's row; a pin chang
 test("runtime import records nothing when the importer reports no platform", async () => {
   const dir = importFixture({ digest: IMG("a") });
   try {
-    // lint-allow-rawparse: byte comparison, no matching.
     const before = readFileSync(join(dir, "cluster.lock.toml"), "utf8");
     const { out, deps } = capture();
     const code = await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/l"], {
@@ -1306,13 +1293,13 @@ test("a busy edge port stops up before any bundle starts", async () => {
 // ── a bridged edge is lowered but not run (cloister-55424e) ───────────────
 
 test("cluster up refuses a microvm → kubernetes edge by name, exit 1, and starts nothing", async () => {
-  const toml = DEMO_TOML
-    .replace('expose = "edge"     # published on host 127.0.0.1 by `cluster up` (ADR-0069 §2)\n\n[[bundles]]\nname = "orders"',
-      'expose = "cluster"\n\n[[bundles.placements]]\nenv = "local"\nkind = "kubernetes"\nmanifest = "dolt.yaml"\n\n[[bundles]]\nname = "orders"')
+  const toml = editToml(DEMO_TOML, (doc) => {
+    const dolt = bundleIn(doc, "dolt");
+    dolt.ports.find((port) => port.name === "mysql").expose = "cluster";
+    dolt.placements = [{ env: "local", kind: "kubernetes", manifest: "dolt.yaml" }];
     // A bridged edge is "none" (ADR-0070 §3), so the connection asks for no minimum.
-    .replace('minStrength = "capability"\n', "");
-  assert.ok(toml.includes('manifest = "dolt.yaml"'), "fixture edit applied");
-  assert.ok(!toml.includes("minStrength"), "fixture edit applied");
+    delete doc.connections.find((connection) => connection.name === "orders-db").minStrength;
+  });
   const root = mkdtempSync(join(tmpdir(), "cloister-up-test-"));
   try {
     writeFileSync(join(root, "cluster.toml"), toml);
@@ -1341,12 +1328,10 @@ test("cluster up refuses a microvm → kubernetes edge by name, exit 1, and star
 // ── which lock row pins the image a bundle runs (ADR-0083, amended 2026-12-09) ──
 
 const pinOf = (pin) => ({ kind: pin.kind, image: pin.image, table: pin.table, rows: pin.rows, digest: pin.oci?.digest ?? null });
-const withDolt = (ref) => DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', () => `image = "${ref}"\n`);
 
 test("lockedPin: an operator's image that names a registry is pinned by its [[images]] row", async () => {
   const REF = "ghcr.io/example/dolt:1.86.1";
   const cluster = await parseTomlToCluster(withDolt(REF));
-  assert.equal(cluster.bundles.find((b) => b.name === "dolt").kind.external.image, REF, "fixture edit applied");
   const pin = lockedPin({ images: [{ ref: REF, digest: IMG("a") }] }, "dolt", cluster);
   assert.deepEqual(pinOf(pin), {
     kind: "images", image: "ghcr.io/example/dolt", table: `[[images]] (ref "${REF}")`, rows: `[[images.rootfs]] (ref "${REF}")`, digest: IMG("a"),
@@ -1426,7 +1411,7 @@ test("lockedPin: the inputs that run in a bundle name one image, recorded on the
   const refused = lockedPin(two, "dolt", cluster);
   assert.equal(refused.oci, null);
   assert.match(refused.why, /^bundle "dolt" has no image to run: it declares no \[bundles\.external\] image, and the inputs that run in it name 2 images \(.+\), and a bundle runs one: declare its image \(ADR-0038, ADR-0089 §5\)$/);
-  const bare = await parseTomlToCluster(DEMO_TOML.replace('image = "dolt-grpc-demo/dolt"\n', ""));
+  const bare = await parseTomlToCluster(editToml(DEMO_TOML, (doc) => { delete bundleIn(doc, "dolt").external.image; }));
   assert.equal(lockedPin({}, "dolt", bare).why,
     'bundle "dolt" has no image to run: it declares no [bundles.external] image, and no input that runs in it has an image pinned in cluster.lock.toml. Declare its image, or run `cloister cluster resolve` (ADR-0083 §1)');
 });

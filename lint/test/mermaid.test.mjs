@@ -5,6 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,4 +51,13 @@ test("a correct diagram is not reported", async () => {
 test("the task checks every tracked file, not a named few", () => {
   const { tasks } = parse(readFileSync(resolve(ROOT, "lint/Taskfile.yml"), "utf8"));
   assert.deepEqual(tasks["mermaid:lint"].cmds, ["node lint/mermaid.mjs"]);
+});
+
+test("a file named on its command line that is not markdown is refused, not read as markdown", () => {
+  const run = spawnSync(process.execPath, [resolve(ROOT, "lint/mermaid.mjs"), "package.json"], {
+    cwd: ROOT,
+    encoding: "utf8",
+  });
+  assert.equal(run.status, 1, run.stderr);
+  assert.match(run.stderr, /package\.json: is not a markdown file/);
 });

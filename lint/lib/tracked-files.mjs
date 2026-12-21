@@ -6,9 +6,13 @@
 
 import { execFileSync } from "node:child_process";
 
-/** Every tracked file, relative to `root`, optionally narrowed by git pathspecs. */
+/**
+ * Every tracked file, relative to `root`, optionally narrowed by git
+ * pathspecs. `--` ends git's options either way, and with no pathspec after
+ * it git lists every file.
+ */
 export function trackedFiles(root, ...pathspecs) {
-  const args = ["ls-files", "-z", ...(pathspecs.length > 0 ? ["--", ...pathspecs] : [])];
+  const args = ["ls-files", "-z", "--", ...pathspecs];
   return execFileSync("git", args, { cwd: root, encoding: "utf8" })
     .split("\0")
     .filter(Boolean);

@@ -1,155 +1,257 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// lint:structured-parse — do not hand-match a format that has a parser.
+// lint:structured-parse — a file in a format with a parser is parsed, not
+// matched by hand (cloister-2fb46a, cloister-ca2582).
 //
 // ── The bug this is made of ───────────────────────────────────────────────
 //
-// `lint-binding-parity` originally extracted wrangler.toml bindings with a
-// line-anchored `name = "X"` regex. It silently missed every Durable Object
-// binding, because wrangler declares them as INLINE tables:
+// `lint-binding-parity` once read wrangler.toml's bindings with a
+// line-anchored `name = "X"` pattern. It missed every Durable Object binding,
+// because wrangler declares them as inline tables:
 //
 //     bindings = [ { name = "BEAD_STORE", class_name = "BeadStore" }, ... ]
 //
 // The rail then reported four violations that did not exist. That direction
-// is the cheap one — a phantom finding gets investigated. The expensive
-// direction is the same mistake in the other polarity: a pattern that
-// under-matches reports CLEAN, and a phantom pass gets trusted.
+// is the cheap one: a phantom finding gets investigated. The same mistake the
+// other way round is the expensive one: a pattern that matches too little
+// reports clean, and a phantom pass gets trusted. TOML, JSON and YAML have
+// parsers in this tree, so a reader of one uses its parser.
 //
-// TOML has a parser. JSON has a parser. Use them.
+// ── What it reads ─────────────────────────────────────────────────────────
 //
-// ── What this flags, and what it deliberately does not ────────────────────
+// Every tracked script, with TypeScript's parser, as one program:
+// lib/read-flow.mjs follows each file a script reads to each place its text
+// is matched, the way a taint analysis follows a value (Semgrep's taint mode,
+// CodeQL's data flow), and says what the program says of the file's name:
+// the endings it may have, and whether it may be a name the program does not
+// say. Its header says what it follows, and what it does not.
 //
-// Flagged: reading a `.toml` / `.json` / `.yaml` file and applying regex or
-// string surgery to the raw text, when a parser for that format is already a
-// dependency. There is no reason to hand-match a format the tree can already
-// parse correctly.
+// A match is refused when the file may be in a format with a parser here
+// (PARSERS): its name ends in a parser's ending, or what the program says of
+// its end is part of one (a name known only to end in "ml" may be YAML). A
+// file system may compare names without case, so endings are compared
+// without it. `.capnp` has no JavaScript parser (`capnp eval` reads it,
+// lib/workerd-config.mjs), and `.jsonl` is read line by line, which is how it
+// is parsed.
 //
-// NOT flagged:
-//   - `.capnp` — JS has no parser for it. `capnp eval` parses it
-//     (lint/lib/workerd-config.mjs), and every rail that reads a workerd
-//     config evaluates it. Its text is matched only where no capnp compiler
-//     runs: the render reads the marker comments in config.capnp, the
-//     template, because the image is built with none, and states the shape
-//     it assumes (cli/lib/cluster/workerd-bindings.mjs).
-//   - `.md`, `.ts`, `.mjs`, logs, and prose — regex is the right tool for
-//     unstructured text. `lint-spec-citation` scans markdown with regex and
-//     is correct to.
-//   - Regex in general. This rule is about FORMATS WITH PARSERS, not about
-//     regex being bad.
+// A match on the text of a file whose name the program does not say is
+// refused as well: the rail cannot say the file has no parser, so the program
+// names it, or a marker says why it reads text. A program names a file by a
+// string or a path made from one, by a condition on its name (`endsWith`,
+// `===`, `extname`, a list's `includes`, a `case`, a pattern anchored at its
+// end), or by what lists it (`git ls-files` with pathspecs, `globSync` with a
+// pattern).
 //
-// Escape hatch, same convention as `lint-allow-silent` / `lint-allow-unresolved`:
+// Followed so, a reason for an exemption is a property of the code, not of
+// how near two lines are: what this rail read before, a read with a matching
+// call within twelve lines of it, refused a read whose text was hashed beside
+// an unrelated `.slice(`, passed a text matched thirteen lines down, and
+// never read a file another function listed.
 //
-//     lint-allow-rawparse: <why a parser will not do here>
+// ── The escape hatch ──────────────────────────────────────────────────────
 //
-// Exit 0 clean, 1 on violations.
+// A comment that starts with `lint-allow-rawparse:` and says why a parser
+// will not do exempts each match whose read, or whose matching call, is on
+// its line or one of the ALLOW_LOOKBACK lines below it, with no nearer marker
+// between: the same convention as `lint-allow-silent`. A marker that exempts
+// nothing is refused, so one does not outlive the code it was for, and so is
+// one that gives no reason.
+//
+// Exit 0 clean, 1 on problems.
 
-import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
-import { resolve, dirname, relative, join } from "node:path";
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+import { readFlow } from "./lib/read-flow.mjs";
+import { trackedFiles } from "./lib/tracked-files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const PATHSPECS = ["*.mjs", "*.cjs", "*.js", "*.jsx", "*.ts", "*.mts", "*.cts", "*.tsx"];
 
 export const ALLOW_MARKER = "lint-allow-rawparse:";
 
-/** Lines above a read that may carry its allow marker + reason. */
+/** Lines below a marker whose read or matching call it exempts, besides its own. */
 export const ALLOW_LOOKBACK = 5;
 
-/** Formats a parser already exists for in this tree. */
-export const PARSEABLE = /\.(toml|json|ya?ml)\b/;
+/** The formats this tree has a parser for, by the ending of a file's name. */
+export const PARSERS = [
+  { ending: ".toml", format: "TOML", parser: "smol-toml's parse" },
+  { ending: ".json", format: "JSON", parser: "JSON.parse" },
+  { ending: ".yaml", format: "YAML", parser: "the yaml package's parse, or parseAllDocuments for a file of several" },
+  { ending: ".yml", format: "YAML", parser: "the yaml package's parse, or parseAllDocuments for a file of several" },
+];
 
-/**
- * Reads whose result is handed straight to a parser — the correct shape.
- * `parseTomlToCluster` is this tree's parser of cluster.toml
- * (cli/lib/cluster/toml-to-cluster.mjs): smol-toml, then the schema. Named,
- * a read handed to it is parsed whatever code follows it; unnamed, the rail
- * read one followed within its window by another value's `.slice(` as hand-
- * matched, and passed the same call elsewhere.
- */
-const PARSED_WRAP = /(?:parseTomlToCluster|parseToml|TOML\.parse|JSON\.parse|parse|load)\s*\(\s*readFileSync/;
-
-/** Regex or string-surgery operations applied to text. */
-const RAW_OPS = /\.(?:match|matchAll|split|indexOf|substring|slice)\s*\(|new RegExp\b/;
-
-const SKIP_DIR = new Set(["node_modules", "generated", ".git", "archive"]);
-
-/**
- * This rail's own test file, skipped by name.
- *
- * Its fixtures are SYNTHETIC violations written as template-literal strings —
- * the ones that prove the rail bites. Scanning them flags the proof rather
- * than the problem. Narrow and explicit: only this file, only because its
- * string contents are deliberately-wrong code samples.
- */
-const SELF_TEST = "lint/test/structured-parse.test.mjs";
-
-function walk(dir, out = []) {
-  if (!existsSync(dir)) return out;
-  for (const entry of readdirSync(dir)) {
-    if (SKIP_DIR.has(entry)) continue;
-    const full = join(dir, entry);
-    const st = statSync(full);
-    if (st.isDirectory()) walk(full, out);
-    else if (/\.(mjs|ts)$/.test(entry)) out.push(full);
-  }
-  return out;
+/** The parser for a file name, or null when its format has none here. */
+export function parserFor(name) {
+  const lower = name.toLowerCase();
+  return PARSERS.find((p) => lower.endsWith(p.ending)) ?? null;
 }
 
 /**
- * A violation is a readFileSync of a parseable format whose result is NOT
- * handed to a parser, in a file that also does raw text operations.
- *
- * Line-scoped deliberately: a file may legitimately parse one format and
- * pattern-match another (lint-binding-parity does exactly that — TOML through
- * a parser, `env.X` in TypeScript by pattern). Flagging the file would punish
- * the correct case, which is how a rule starts getting weakened.
+ * The formats with a parser a file whose name ends in `ending` is in: each it
+ * surely is in, and, when none, each it may be in, whose ending ends in it.
  */
-export function findViolations(root = ROOT, dirs = ["lint", "gen", "dev", "src"]) {
+export function formatsOf(ending) {
+  const lower = ending.toLowerCase();
+  const surely = PARSERS.filter((p) => lower.endsWith(p.ending));
+  return { surely, maybe: surely.length > 0 ? [] : PARSERS.filter((p) => p.ending.endsWith(lower)) };
+}
+
+/** Every tracked script the rail reads, relative to `root`. */
+export function scripts(root = ROOT) {
+  return trackedFiles(root, ...PATHSPECS);
+}
+
+/** Whether a marker on `markerLine` exempts what is on `line`. */
+const exempts = (markerLine, line) => markerLine <= line && line - markerLine <= ALLOW_LOOKBACK;
+
+/**
+ * Each marker in a parsed script. Comments are trivia beside tokens, so each
+ * token's leading and trailing comments are read, by the parser's own
+ * reckoning of where tokens are.
+ */
+function markersIn(source) {
+  const text = source.text;
+  const comments = new Map();
+  const gather = (node) => {
+    for (const range of [...(ts.getLeadingCommentRanges(text, node.pos) ?? []), ...(ts.getTrailingCommentRanges(text, node.end) ?? [])]) {
+      comments.set(range.pos, range);
+    }
+    for (const child of node.getChildren(source)) gather(child);
+  };
+  gather(source);
+  const list = [];
+  for (const range of [...comments.values()].sort((a, b) => a.pos - b.pos)) {
+    const raw = text.slice(range.pos, range.end);
+    const body = (range.kind === ts.SyntaxKind.SingleLineCommentTrivia ? raw.slice(2) : raw.slice(2, -2)).replace(/^[\s*]+/, "");
+    if (!body.startsWith(ALLOW_MARKER)) continue;
+    const at = source.getLineAndCharacterOfPosition(range.pos);
+    list.push({ line: at.line + 1, column: at.character + 1, text: raw.split("\n")[0].trim().slice(0, 100), reason: body.slice(ALLOW_MARKER.length).trim() });
+  }
+  return list;
+}
+
+const quoted = (names) => [...names].sort().map((name) => JSON.stringify(name)).join(" or ");
+const formatNames = (formats) => [...new Set(formats.map((p) => p.format))];
+const formatList = (formats) => {
+  const names = formatNames(formats);
+  return names.length === 1 ? names[0] : `${names.slice(0, -1).join(", ")} or ${names[names.length - 1]}`;
+};
+const parserList = (formats) => [...new Map(formats.map((p) => [p.format, p])).values()].map((p) => `${p.format}'s is ${p.parser}`).join("; ");
+
+/**
+ * Each refusal across a set of scripts: a match no marker exempts, and a
+ * marker that exempts nothing or gives no reason. Its kind says which: a
+ * match on a file in a format with a parser (`format`), on one whose name may
+ * be (`maybe`), on one whose name the program does not say (`unnamed`), a
+ * marker that exempts nothing (`unused-marker`) and one with no reason
+ * (`bare-marker`); `formats` names the formats of the first two.
+ *
+ * @param {Map<string, string>} files
+ * @param {ReturnType<typeof readFlow>} [flow]  what lib/read-flow.mjs says of `files`, when the caller has it
+ * @returns {{file: string, line: number, column: number, text: string, kind: string, formats: string[], reason: string}[]}
+ */
+export function refusals(files, flow = readFlow(files)) {
+  const { matches, sources } = flow;
+  const markers = new Map([...sources].map(([path, source]) => [path, markersIn(source)]));
   const out = [];
-  for (const dir of dirs) {
-    for (const abs of walk(resolve(root, dir))) {
-      if (abs.endsWith(SELF_TEST)) continue;
-      const lines = readFileSync(abs, "utf8").split("\n");
-      lines.forEach((text, i) => {
-        if (!/readFileSync\s*\(/.test(text)) return;
-        if (!PARSEABLE.test(text)) return;
-        if (PARSED_WRAP.test(text)) return;                    // parsed — correct
-        // Look back a few lines: a reasoned marker sits ABOVE its explanation,
-        // and a one-line lookback would reject exactly the well-documented
-        // exemptions this convention is meant to encourage.
-        const preceding = lines.slice(Math.max(0, i - ALLOW_LOOKBACK), i + 1).join("\n");
-        const allowed = preceding.includes(ALLOW_MARKER);
-        if (allowed) return;
-        // Only a problem if the raw text is then operated on. A read that is
-        // returned, hashed, or written elsewhere is not hand-parsing.
-        const window = lines.slice(i, i + 12).join("\n");
-        if (!RAW_OPS.test(window)) return;
-        out.push({ file: relative(root, abs), line: i + 1, text: text.trim() });
+  const used = new Set();
+  // The marker that exempts what is on a line: the nearest on it or above it, within its lines.
+  const nearest = (file, line) => (markers.get(file) ?? []).filter((m) => exempts(m.line, line)).at(-1);
+  const exempted = (match) => {
+    const exempting = [nearest(match.sinkFile, match.sinkLine), nearest(match.readFile, match.readLine)].filter(Boolean);
+    for (const marker of exempting) used.add(marker);
+    return exempting.length > 0;
+  };
+  const readAt = (match) => (match.readFile === match.sinkFile ? `line ${match.readLine}` : `${match.readFile}:${match.readLine}`);
+  const escape = `say why a parser will not do in a comment that starts "${ALLOW_MARKER}" on the read's line or the match's, or up to ${ALLOW_LOOKBACK} lines above`;
+  for (const match of matches) {
+    const surely = new Map();
+    const maybe = new Map();
+    for (const name of match.names) {
+      const formats = formatsOf(name);
+      if (formats.surely.length > 0) surely.set(name, formats.surely);
+      else if (formats.maybe.length > 0) maybe.set(name, formats.maybe);
+    }
+    if (surely.size === 0 && maybe.size === 0 && !match.open) continue;
+    if (exempted(match)) continue;
+    const at = { file: match.sinkFile, line: match.sinkLine, column: match.sinkColumn, text: match.sinkText };
+    if (surely.size > 0) {
+      const formats = [...surely.values()].flat();
+      out.push({
+        ...at, kind: "format", formats: formatNames(formats),
+        reason: `${match.op} matches the text of a file whose name ends in ${quoted(surely.keys())}, read at ${readAt(match)}. ` +
+          `${formatList(formats)} has a parser here (${parserList(formats)}): parse it, or ${escape}`,
+      });
+    } else if (maybe.size > 0) {
+      const formats = [...maybe.values()].flat();
+      out.push({
+        ...at, kind: "maybe", formats: formatNames(formats),
+        reason: `${match.op} matches the text of a file whose name ends in ${quoted(maybe.keys())}, read at ${readAt(match)}, so it may be ` +
+          `${formatList(formats)}, which has a parser here (${parserList(formats)}): name the file by its ending, parse it, or ${escape}`,
+      });
+    } else {
+      out.push({
+        ...at, kind: "unnamed", formats: [],
+        reason: `${match.op} matches the text of a file read at ${readAt(match)} whose name this program does not say, so the rail ` +
+          `cannot say it has no parser: name the file, or select it by its name's ending (endsWith, ===, extname, a pattern ` +
+          `anchored at its end), which the rail reads, or ${escape}`,
       });
     }
   }
-  return out;
+  for (const [file, list] of markers) {
+    for (const marker of list) {
+      const at = { file, line: marker.line, column: marker.column, text: marker.text, formats: [] };
+      if (marker.reason === "") {
+        out.push({ ...at, kind: "bare-marker", reason: `a marker says why a parser will not do: give the reason after "${ALLOW_MARKER}"` });
+      } else if (!used.has(marker)) {
+        out.push({
+          ...at,
+          kind: "unused-marker",
+          reason: `this marker exempts nothing: no read of a file this rail reads as text, or match of one, is on its line or the ` +
+            `${ALLOW_LOOKBACK} below it. Remove it, or move it above the read or the match it is for`,
+        });
+      }
+    }
+  }
+  return out.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column);
 }
 
-function main() {
-  const violations = findViolations();
-  if (violations.length === 0) {
-    console.log("lint-structured-parse: clean ✓");
-    console.log("  no parseable format is being hand-matched");
-    return 0;
-  }
-  console.error(`lint-structured-parse: ${violations.length} hand-parsed structured file(s)\n`);
-  for (const v of violations) {
-    console.error(`  ${v.file}:${v.line}`);
-    console.error(`    ${v.text}`);
-  }
-  console.error(`\n  This format has a parser. Hand-matching it silently misses shapes the`);
-  console.error(`  format allows — inline tables, nested arrays, quoting — and the failure`);
-  console.error(`  is invisible: an under-matching pattern reports CLEAN.`);
-  console.error(`  Use the parser, or add "${ALLOW_MARKER} <reason>" if one genuinely will not do.`);
-  return 1;
+/** Each refusal in one script read alone. */
+export function refusedIn(path, text) {
+  return refusals(new Map([[path, text]])).map(({ file, ...refusal }) => refusal);
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
-  process.exit(main());
+/** Every tracked script under `root`, as the set `refusals` reads. */
+export function program(root = ROOT) {
+  const files = new Map();
+  for (const file of scripts(root)) {
+    try {
+      files.set(file, readFileSync(resolve(root, file), "utf8"));
+    } catch (error) {
+      // A tracked path deleted in the working tree holds no read; anything
+      // else is reported.
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+  return files;
+}
+
+/** Every refusal across the tracked tree: [{file, line, column, text, reason}]. */
+export function problems(root = ROOT) {
+  return refusals(program(root));
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const files = program();
+  const found = refusals(files);
+  if (found.length > 0) {
+    console.error(`lint-structured-parse: ${found.length} problem(s):`);
+    for (const p of found) console.error(`  ${p.file}:${p.line}:${p.column}: ${p.text}\n    ${p.reason}`);
+    process.exit(1);
+  }
+  console.log(`lint-structured-parse: every file that ${files.size} tracked scripts read and match is named, and parsed where it has a parser, or matched where a marker says why ✓`);
 }

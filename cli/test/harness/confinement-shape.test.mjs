@@ -199,8 +199,6 @@ test("every door's roots go through ONE validator — no per-door copy", async (
   // HARNESS_WORKDIRS='["/a","/a/b"]' sailed through — same defect, other door,
   // and every CLI test still green. A rule about the attested shape cannot live
   // at one entry point.
-  //
-  // lint-allow-rawparse: "is this logic written twice" is a textual property.
   const { readFileSync } = await import("node:fs");
   const cliRun = readFileSync(resolve(ROOT, "cli/commands/run.mjs"), "utf8");
   const bin = readFileSync(resolve(ROOT, "dev/harness-dev.mjs"), "utf8");

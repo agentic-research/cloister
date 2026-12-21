@@ -2404,6 +2404,7 @@ function checkInvariant15(cluster, violations) {
   const lines = new Map();
   const lineCount = (file) => {
     if (!lines.has(file)) {
+      // lint-allow-rawparse: a citation names a line, which a file of any format has; this counts them.
       const text = readFileSync(resolve(SOURCE_REPO, file), "utf8");
       lines.set(file, text.split("\n").length - (text.endsWith("\n") ? 1 : 0));
     }

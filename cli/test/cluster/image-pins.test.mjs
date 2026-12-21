@@ -20,6 +20,7 @@ import { ResolutionFailedError, operatorImagesToPin, resolveClusterInputs } from
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { lowerDir } from "../../commands/cluster.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { bundleIn, editToml, headerOf, objectsIn } from "../fixtures/parsed.mjs";
 
 const DIGEST = `sha256:${"e".repeat(64)}`;
 const quiet = { log: () => {}, errLog: () => {} };
@@ -163,6 +164,13 @@ test("an operator image the registry does not resolve is refused by name, and no
   });
 });
 
+// The header a written YAML file starts with, its lines joined (headerOf).
+const header = (yaml) => headerOf(yaml).join("\n");
+// The image the one workload of a lowered manifest runs.
+const workloadImage = (yaml) => objectsIn(yaml).find((o) => o.spec?.template).spec.template.spec.containers[0].image;
+// The image a compose file runs for `service`.
+const serviceImage = (yaml, service) => objectsIn(yaml)[0].services[service].image;
+
 function composeCluster(image) {
   return {
     metadata: { name: "test", version: "0.0.1" },
@@ -190,12 +198,12 @@ function composeCluster(image) {
 test("compose runs the lock's digest for an operator image, and its header names an image it cannot pin", () => {
   const images = lockedImages({ images: [{ ref: "ghcr.io/acme/router:1.4", digest: DIGEST }] });
   const pinned = emitCompose(composeCluster("ghcr.io/acme/router:1.4"), new Map(), { images, warn: () => {} });
-  assert.match(pinned, new RegExp(`\\n    image: ghcr\\.io/acme/router:1\\.4@${DIGEST}\\n`));
-  assert.doesNotMatch(pinned, /Not pinned by digest/);
+  assert.equal(serviceImage(pinned, "cloister-router"), `ghcr.io/acme/router:1.4@${DIGEST}`);
+  assert.doesNotMatch(header(pinned), /Not pinned by digest/);
 
   const local = emitCompose(composeCluster("cloister:0.1"), new Map(), { images, warn: () => {} });
-  assert.match(local, /\n {4}image: cloister:0\.1\n/);
-  assert.match(local, /# Not pinned by digest, so each runs whatever its tag names when compose starts it \(ADR-0083\):\n# {3}- cloister:0\.1 \(cloister-router\)\n/);
+  assert.equal(serviceImage(local, "cloister-router"), "cloister:0.1");
+  assert.match(header(local), /^Not pinned by digest, so each runs whatever its tag names when compose starts it \(ADR-0083\):\n {2}- cloister:0\.1 \(cloister-router\)$/m);
 });
 
 const LOWER_TOML = `
@@ -222,27 +230,28 @@ test("a lowered Kubernetes workload runs the lock's digest, and says whether its
   await inDir({ "cluster.toml": LOWER_TOML, "cluster.lock.toml": lock }, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
-    assert.match(manifest, new RegExp(`image: example\\.com/orders:1@${DIGEST}`));
-    assert.match(manifest, /# Its image runs by the digest cluster\.lock\.toml pins \(ADR-0083\)\./);
+    assert.equal(workloadImage(manifest), `example.com/orders:1@${DIGEST}`);
+    assert.match(header(manifest), /^Its image runs by the digest cluster\.lock\.toml pins \(ADR-0083\)\./m);
   });
   await inDir({ "cluster.toml": LOWER_TOML }, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
-    assert.match(manifest, /image: example\.com\/orders:1\n/);
-    assert.match(manifest, /# Its image example\.com\/orders:1 is not pinned by digest/);
+    assert.equal(workloadImage(manifest), "example.com/orders:1");
+    assert.match(header(manifest), /^Its image example\.com\/orders:1 is not pinned by digest/m);
   });
 });
 
 test("a declaration's own digest is used as written, by every placement", async () => {
   assert.equal(pinnedImage(`ghcr.io/acme/db@${DIGEST}`), `ghcr.io/acme/db@${DIGEST}`);
   const out = emitCompose(composeCluster(`ghcr.io/acme/db@${DIGEST}`), new Map(), { warn: () => {} });
-  assert.match(out, new RegExp(`\\n    image: ghcr\\.io/acme/db@${DIGEST}\\n`));
-  assert.doesNotMatch(out, /Not pinned by digest/);
-  await inDir({ "cluster.toml": LOWER_TOML.replace("example.com/orders:1", () => `example.com/orders@${DIGEST}`) }, async (dir) => {
+  assert.equal(serviceImage(out, "cloister-router"), `ghcr.io/acme/db@${DIGEST}`);
+  assert.doesNotMatch(header(out), /Not pinned by digest/);
+  const digestWritten = editToml(LOWER_TOML, (doc) => { bundleIn(doc, "orders").external.image = `example.com/orders@${DIGEST}`; });
+  await inDir({ "cluster.toml": digestWritten }, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
-    assert.match(manifest, new RegExp(`image: example\\.com/orders@${DIGEST}\\n`));
-    assert.match(manifest, /# Its image runs by the digest cluster\.toml writes \(ADR-0083\)\./);
+    assert.equal(workloadImage(manifest), `example.com/orders@${DIGEST}`);
+    assert.match(header(manifest), /^Its image runs by the digest cluster\.toml writes \(ADR-0083\)\./m);
   });
 });
 
@@ -274,8 +283,8 @@ image = "cloister:0.1.0"
     await resolveClusterInputs({ root: dir, fetchImpl: registry(DIGEST).fetchImpl, env: {}, ...quiet });
     await generateClusterArtifacts({ root: dir, env: {}, warn: () => {} });
     const compose = readFileSync(join(dir, "cluster.compose.yaml"), "utf8");
-    assert.match(compose, new RegExp(`\\n    image: ghcr\\.io/acme/api:1\\.4@${DIGEST}\\n`));
-    assert.match(compose, /# Not pinned by digest[^\n]*\n# {3}- cloister:0\.1\.0 \(local\)\n# `cloister cluster resolve`/);
+    assert.equal(serviceImage(compose, "api"), `ghcr.io/acme/api:1.4@${DIGEST}`);
+    assert.match(header(compose), /^Not pinned by digest[^\n]*\n {2}- cloister:0\.1\.0 \(local\)\n`cloister cluster resolve`/m);
     // And the drift check agrees with what generate wrote.
     const check = await generateClusterArtifacts({ root: dir, env: {}, check: true, warn: () => {} });
     assert.deepEqual(check.changed, []);

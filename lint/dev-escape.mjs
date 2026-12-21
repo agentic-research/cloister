@@ -28,64 +28,31 @@
 //   [inputs.llo]
 //   from = "file:///abs/path"       ← the ADR-0026 dev escape. Never committed.
 //
-// So this rail is scoped to `[inputs.*]` sections only. Section tracking is a
-// plain line scan (no regex, per the operator's standing rule).
+// So this rail reads the `from` of an input only, and reads it with smol-toml's
+// parser. It was a line scan of `[inputs.*]` sections, which missed the same
+// `from` written as a dotted key (`llo.from = ...` under `[inputs]`) or in an
+// inline table (`llo = { from = ... }`), both of which every TOML reader,
+// cloister's own included, reads as the input's `from`.
 
 import { readdirSync, readFileSync, lstatSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "smol-toml";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 
-/** Strip a matching pair of surrounding quotes, if present. */
-function stripQuotes(v) {
-  if (v.length >= 2) {
-    const q = v[0];
-    if ((q === '"' || q === "'") && v[v.length - 1] === q) return v.slice(1, -1);
-  }
-  return v;
-}
-
-/**
- * Take the value of a TOML `key = value` right-hand side: the quoted string if
- * quoted, otherwise the bareword up to a trailing `#` comment.
- */
-function tomlValue(rhs) {
-  const t = rhs.trim();
-  if (t.startsWith('"') || t.startsWith("'")) {
-    const q = t[0];
-    const close = t.indexOf(q, 1);
-    return close > 0 ? t.slice(1, close) : "";
-  }
-  const hash = t.indexOf("#");
-  return (hash >= 0 ? t.slice(0, hash) : t).trim();
-}
-
 /**
  * Find committed dev-escape violations in one cluster.toml's text: a non-empty
- * `from` inside an `[inputs.*]` section. Pure — exported for tests. `rel` is the
- * repo-relative POSIX path (for messages).
+ * `from` on an input, however the TOML writes it. Pure — exported for tests.
+ * `rel` is the repo-relative POSIX path (for messages), and each violation
+ * names its input.
  */
 export function findDevEscapes(rel, text) {
   const violations = [];
-  const lines = text.split("\n");
-  let inInputsSection = false;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i].trim();
-    if (line === "" || line.startsWith("#")) continue;
-    // Section header. `[inputs.llo]` is in scope; `[[connections]]`, `[gateway]` etc.
-    // are not. Note `[[inputs]]` (array-of-tables form) counts too.
-    if (line.startsWith("[")) {
-      inInputsSection = line.startsWith("[inputs.") || line.startsWith("[[inputs");
-      continue;
-    }
-    if (!inInputsSection) continue;
-    const eq = line.indexOf("=");
-    if (eq < 0) continue;
-    if (line.slice(0, eq).trim() !== "from") continue;
-    const value = stripQuotes(tomlValue(line.slice(eq + 1)));
-    if (value !== "") violations.push({ rel, line: i + 1, value });
+  for (const [input, spec] of Object.entries(parse(text).inputs ?? {})) {
+    const value = spec?.from;
+    if (value !== undefined && value !== "") violations.push({ rel, input, value });
   }
   return violations;
 }
@@ -129,12 +96,12 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (violations.length > 0) {
     console.error("lint-dev-escape: FAIL — a committed cluster.toml carries an [inputs.*] `from` dev-escape (ADR-0026):");
     for (const v of violations) {
-      console.error(`  ✘ ${v.rel}:${v.line}  from = ${JSON.stringify(v.value)}`);
+      console.error(`  ✘ ${v.rel}  [inputs.${v.input}] from = ${JSON.stringify(v.value)}`);
     }
     console.error("\n  `from` is the dev-loop escape hatch and WINS over `ref`, so committing it");
     console.error("  silently overrides the durable content-addressed ref for everyone who checks");
     console.error("  the tree out — and an absolute path resolves on exactly one machine.");
-    console.error("  Fix: delete the `from` line (the `ref` already resolves), or keep it in a");
+    console.error("  Fix: delete the `from` key (the `ref` already resolves), or keep it in a");
     console.error("  local uncommitted overlay. See manifest/cluster.capnp `from @4` + ADR-0026.");
     process.exit(1);
   }

@@ -30,6 +30,7 @@ import { COMPUTED_READER, CONFIGURED_READS, envReads } from "../lib/env-reads.mj
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -38,6 +39,11 @@ function replaceOnce(text, from, to) {
   assert.equal(text.split(from).length, 2, `the text holds ${JSON.stringify(from)} once`);
   return text.replace(from, () => to);
 }
+
+/** wrangler.toml `text` that also declares each of `names` in [vars]. */
+const addingVars = (text, ...names) => editToml(text, (doc) => {
+  doc.vars = { ...doc.vars, ...Object.fromEntries(names.map((name) => [name, ""])) };
+});
 
 /** wrangler.toml declaring each of `names` in [vars], as text. */
 const vars = (...names) => `[vars]\n${names.map((name) => `${name} = ""\n`).join("")}`;
@@ -595,7 +601,7 @@ test("a binding no code reads and no declaration names for its path is refused o
   // declaration names for Cloudflare alone, declared under workerd too.
   const bindUrl = (text) => replaceOnce(text, '    ( name = "RECEIPT_EPOCH",', '    ( name = "LLO_MCP_URL",\n      text = "",\n    ),\n    ( name = "RECEIPT_EPOCH",');
   await inCheckout({
-    wrangler: replaceOnce(wrangler, "\n[vars]\n", '\n[vars]\nGHOST_VAR = ""\n'),
+    wrangler: addingVars(wrangler, "GHOST_VAR"),
     template: (text) => bindUrl(declareGhost(text)),
     declaration,
   }, (dir) => {
@@ -617,13 +623,12 @@ test("the key source the render's rule reads is the one the code reads, as a tex
 });
 
 /** The root cluster.toml with its gateway host's key source naming VAULT_KEK, a secret of the host's. */
-const withKey = (text) => replaceOnce(
-  text,
-  '[[bundles.external.env]]\nconnection = "companion"\nname = "COMPANION"\n',
-  '[[bundles.external.env]]\nconnection = "companion"\nname = "COMPANION"\n\n' +
-    `[[bundles.external.env]]\nname = "${KEY_SOURCE_BINDING}"\nvalue = "env://VAULT_KEK"\n\n` +
-    '[[bundles.external.env]]\nname = "VAULT_KEK"\nsecret = "cloister-kek"\n',
-);
+const withKey = (text) => editToml(text, (doc) => {
+  bundleIn(doc, "cloister-router").external.env.push(
+    { name: KEY_SOURCE_BINDING, value: "env://VAULT_KEK" },
+    { name: "VAULT_KEK", secret: "cloister-kek" },
+  );
+});
 
 test("the variable the gateway's key source names is held on the workerd path, which binds it, and on no other", async () => {
   const { reads, declaredNames } = envReads(ROOT);
@@ -646,7 +651,7 @@ test("the variable the gateway's key source names is held on the workerd path, w
   });
   // wrangler.toml's [vars] are written in a committed file, so a key there is
   // still refused: on Cloudflare the key is a secret, which no file holds.
-  await inCheckout({ wrangler: replaceOnce(wrangler, "\n[vars]\n", '\n[vars]\nVAULT_KEK = ""\n'), declaration, cluster }, async (dir) => {
+  await inCheckout({ wrangler: addingVars(wrangler, "VAULT_KEK"), declaration, cluster }, async (dir) => {
     const directories = clusterDirectories(dir);
     assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames, await keyVariables(dir, directories)).violations), [`VAULT_KEK in wrangler.toml: ${problem("cloudflare")}`]);
   });

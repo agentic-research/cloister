@@ -17,6 +17,7 @@ import { lockedManifestProblems } from "../../lib/cluster/emit-k8s.mjs";
 import { containerImages } from "../../lib/cluster/manifest-addresses.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { lowerDir, main } from "../../commands/cluster.mjs";
+import { headerOf, objectsIn } from "../fixtures/parsed.mjs";
 
 const hex = (c) => c.repeat(64);
 const A = `sha256:${hex("a")}`;
@@ -192,16 +193,16 @@ test("a bundle whose image its input names is lowered by the lock's digest, and 
   await inDir({ "cluster.toml": NAMED_BY_INPUT, "cluster.lock.toml": INPUT_LOCK }, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");
-    assert.match(manifest, new RegExp(`\\n +image: example\\.com/orders@${A}\\n`));
+    assert.equal(objectsIn(manifest).find((o) => o.spec?.template).spec.template.spec.containers[0].image, `example.com/orders@${A}`);
     // cluster.toml does not declare it, so the header does not say it does.
-    assert.ok(manifest.includes(
-      "#\n" +
-        "# Its image is the one the inputs that run in it name: cluster.lock.toml records it\n" +
-        "# at [inputs.orders.oci] (ADR-0038, ADR-0089 §5).\n" +
-        "# Its image runs by the digest cluster.lock.toml pins (ADR-0083).\n" +
-        "#\n" +
-        "# `cloister cluster k8s` admits only its declared callers: none.\n",
-    ), manifest);
+    assert.ok(headerOf(manifest).join("\n").includes([
+      "",
+      "Its image is the one the inputs that run in it name: cluster.lock.toml records it",
+      "at [inputs.orders.oci] (ADR-0038, ADR-0089 §5).",
+      "Its image runs by the digest cluster.lock.toml pins (ADR-0083).",
+      "",
+      "`cloister cluster k8s` admits only its declared callers: none.",
+    ].join("\n")), manifest);
     const out = join(dir, "out");
     assert.equal(await main(["k8s", "--out", out, "--dir", dir, "--locked"], quiet), 0);
 

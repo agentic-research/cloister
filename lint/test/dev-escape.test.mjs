@@ -17,8 +17,21 @@ test("flags a non-empty from inside an [inputs.*] section", () => {
   ].join("\n");
   const v = findDevEscapes("recipes/x/cluster.toml", toml);
   assert.equal(v.length, 1);
-  assert.equal(v[0].line, 3);
+  assert.equal(v[0].input, "llo");
   assert.ok(v[0].value.startsWith("file:///"));
+});
+
+test("flags the same from written as a dotted key or in an inline table", () => {
+  // A line scan of `[inputs.*]` sections read neither: both are the input's
+  // `from` to every TOML reader.
+  const dotted = ["[inputs]", 'llo.ref = "x"', 'llo.from = "file:///abs/server.json"'].join("\n");
+  assert.deepEqual(findDevEscapes("cluster.toml", dotted), [
+    { rel: "cluster.toml", input: "llo", value: "file:///abs/server.json" },
+  ]);
+  const inline = ["[inputs]", 'llo = { ref = "x", from = "file:///abs/server.json" }'].join("\n");
+  assert.deepEqual(findDevEscapes("cluster.toml", inline), [
+    { rel: "cluster.toml", input: "llo", value: "file:///abs/server.json" },
+  ]);
 });
 
 test("does NOT flag [[connections]] from — that is a bundle name, not a dev escape", () => {

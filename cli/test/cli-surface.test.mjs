@@ -84,9 +84,6 @@ test("the harness launcher reads every declared env name THROUGH the shared cons
   // So the property tightened: not "the literal appears somewhere" but "the
   // door reads it from the one declaration". A literal reintroduced alongside
   // the constant would pass the old check and fail this one.
-  //
-  // lint-allow-rawparse: the property IS "does this file reference the shared
-  // constant", so reading its text is the property, not a shortcut.
   const consumer = readFileSync(resolve(ROOT, "dev/harness-dev.mjs"), "utf8");
   const unread = Object.keys(HARNESS_ENV)
     .filter((k) => k !== "sandboxProvider")
@@ -119,8 +116,6 @@ test("cloister run does NOT re-launch the harness bin — one orchestration, two
   // LaunchRequest silently degrades back into env-var strings and the tests
   // that assert on the request would keep passing while the real path went
   // through a serializer nothing checks.
-  //
-  // lint-allow-rawparse: "does this file spawn that file" is a textual property.
   //
   // Comment lines are stripped first. The header of cli-run.mjs NAMES
   // harness-dev.mjs while explaining why it no longer spawns it — a rail that

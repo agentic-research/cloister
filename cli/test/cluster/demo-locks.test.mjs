@@ -26,6 +26,7 @@ import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { lockedPin, rootfsRows } from "../../lib/runtime/rootfs-lock.mjs";
 import { isSha256Digest } from "../../lib/oci-artifact.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { objectIn, objectsIn } from "../fixtures/parsed.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({
@@ -87,12 +88,11 @@ test("the published dolt pin is the digest build.sh pulls and k8s/dolt.yaml runs
   const dolt = lockedPin(lock, "dolt", cluster);
   assert.equal(dolt.kind, "images", "the published image names its registry, so [[images]] pins it");
   const pin = dolt.oci.digest;
-  // lint-allow-rawparse: shell and k8s YAML carry the digest as plain text; this asserts it appears verbatim.
   const buildSh = readFileSync(join(DEMO, "microvm-published/build.sh"), "utf8");
-  // lint-allow-rawparse: same — a verbatim-presence check, no structure read.
-  const k8s = readFileSync(join(DEMO, "k8s/dolt.yaml"), "utf8");
   assert.ok(buildSh.includes(`DOLT_DIGEST=${pin}`), "build.sh pulls the pinned digest");
-  assert.ok(k8s.includes(pin), "k8s/dolt.yaml runs the pinned digest");
+  const deployment = objectIn(objectsIn(readFileSync(join(DEMO, "k8s/dolt.yaml"), "utf8")), "Deployment", "dolt");
+  const images = deployment.spec.template.spec.containers.map((container) => container.image);
+  assert.ok(images.some((image) => image.endsWith(`@${pin}`)), `k8s/dolt.yaml runs the pinned digest: ${images.join(", ")}`);
 });
 
 // ── the image's entrypoint is the plan's ─────────────────────────────────

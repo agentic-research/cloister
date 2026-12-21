@@ -74,7 +74,7 @@ tasks:
       - node lint/upstream-pins.mjs
 
   lint:structured-parse:
-    desc: "Do not hand-match a format that has a parser (cloister-2fb46a). Born from a real bug: lint-binding-parity regexed wrangler.toml, missed every inline-table DO binding, and reported four violations that did not exist. Flags .toml/.json/.yaml read-then-regex; .capnp is exempt (no parser without a capnp toolchain) as is prose. Escape hatch: lint-allow-rawparse: <reason>."
+    desc: "A file in a format with a parser here (TOML, JSON, YAML) is parsed, not matched by hand (cloister-2fb46a, cloister-ca2582). Born from a real bug: lint-binding-parity regexed wrangler.toml, missed every inline-table DO binding, and reported four violations that did not exist. Reads every tracked script with TypeScript's parser as one program, follows each file a script reads to each place its text is matched (lint/lib/read-flow.mjs), and refuses a match on a file whose name may end in a parser's ending, or whose name the program does not say. Escape hatch: a comment lint-allow-rawparse: <reason> on the read's or the match's line or up to five lines above; one that exempts nothing, or gives no reason, is refused."
     cmds:
       - node lint/structured-parse.mjs
 

@@ -25,6 +25,7 @@ import { addressNotes, KUBECTL_READS, lockedManifestProblems, lowerK8s, nodePort
 import { manifestFiles, placementManifests } from "../../lib/cluster/connections.mjs";
 import { emitK8sDir, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { EXIT_FINDINGS } from "../../lib/fail-on.mjs";
+import { named, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 
 // ── the cluster: `web` calls `api`, both placed kubernetes ────────────────
 
@@ -559,7 +560,9 @@ test("`cluster lower` writes `manifest` and never an extra file, which `cluster 
     assert.deepEqual(await lowerDir({ root, env: "local" }), { written: ["api.yaml", "web.yaml"], kept: [] });
     assert.deepEqual(readdirSync(root).sort(), ["api.yaml", "cluster.toml", "web.yaml"]);
     // What lowering wrote reads the Secret the env row names.
-    assert.match(readFileSync(join(root, "web.yaml"), "utf8"), /secretKeyRef:\n\s+name: web-env\n\s+key: api-url\n/);
+    const lowered = objectIn(objectsIn(readFileSync(join(root, "web.yaml"), "utf8")), "Deployment", "web");
+    const apiUrl = named(named(lowered.spec.template.spec.containers, "web", "containers").env, "API_URL", "env rows");
+    assert.deepEqual(apiUrl.valueFrom, { secretKeyRef: { name: "web-env", key: "api-url" } });
 
     assert.equal(await k8s(), 1);
     assert.match(err.at(-1), /^cloister cluster k8s: bundle "web" manifest web-env\.yaml cannot be read: ENOENT: no such file or directory, open '.*web-env\.yaml'$/);

@@ -220,6 +220,7 @@ function writeCargo(pins, commit, version, dry) {
   let touched = 0;
   for (const rel of new Set(pins.map((p) => p.file))) {
     const abs = resolve(ROOT, rel);
+    // lint-allow-rawparse: the write keeps the manifest's comments, which a parse and stringify drops, and replaces only the literals the pins were parsed to.
     const lines = readFileSync(abs, "utf8").split("\n");
     let changed = false;
     for (let i = 0; i < lines.length; i++) {
@@ -266,6 +267,7 @@ function writeLocks(workspaces, dry) {
 /** cluster.toml `[inputs.llo]`: the ref's sha and the version, in-table only. */
 function writeInput(commit, version, dry) {
   const abs = resolve(ROOT, "cluster.toml");
+  // lint-allow-rawparse: the write keeps cluster.toml's comments, which a parse and stringify drops, and replaces only the literals parsed below.
   const raw = readFileSync(abs, "utf8");
   // Parsed for the CURRENT values — this is what removes the need for a pattern.
   const doc = TOML.parse(raw);
