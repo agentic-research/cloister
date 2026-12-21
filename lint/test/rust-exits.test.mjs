@@ -6,31 +6,14 @@
 // Run with: node --test lint/test/rust-exits.test.mjs
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { BUDGET_ADR, RUST_EXITS, isRustFile, rustBudget, rustProblems, treeOf } from "../rust-exits.mjs";
+import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-
-function fixture(files, run) {
-  const dir = mkdtempSync(join(tmpdir(), "cloister-rust-exits-"));
-  try {
-    execFileSync("git", ["init", "-q"], { cwd: dir });
-    for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), text);
-    }
-    execFileSync("git", ["add", "."], { cwd: dir });
-    return run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
 
 const EXITS = { "rs/": "The workspace (ADR-0084).", "rs/crates/a/": "LLO ships it (ley-line-open#1)." };
 const TREE = {
@@ -57,42 +40,37 @@ test("Rust files are source, Cargo manifests and locks, and toolchain configurat
   assert.equal(treeOf("tools/x/src/main.rs", EXITS), null);
 });
 
-test("a fixture that keeps to its list passes", () => {
-  fixture(TREE, (dir) => assert.deepEqual(rustProblems(dir, { exits: EXITS, budget: 10 }).problems, []));
+test("a fixture that keeps to its list passes", (t) => {
+  assert.deepEqual(rustProblems(repository(t, TREE), { exits: EXITS, budget: 10 }).problems, []);
 });
 
-test("Rust outside every listed tree is refused", () => {
-  fixture({ ...TREE, "tools/new/src/main.rs": "fn main() {}\n" }, (dir) => {
-    const { problems } = rustProblems(dir, { exits: EXITS, budget: 10 });
-    assert.deepEqual(problems, ["tools/new/src/main.rs is Rust in no tree RUST_EXITS lists. Cloister keeps no new Rust (ADR-0084)"]);
-  });
+test("Rust outside every listed tree is refused", (t) => {
+  const dir = repository(t, { ...TREE, "tools/new/src/main.rs": "fn main() {}\n" });
+  const { problems } = rustProblems(dir, { exits: EXITS, budget: 10 });
+  assert.deepEqual(problems, ["tools/new/src/main.rs is Rust in no tree RUST_EXITS lists. Cloister keeps no new Rust (ADR-0084)"]);
 });
 
-test("a new crate inside a listed workspace is refused, though the workspace is listed", () => {
-  fixture({ ...TREE, "rs/crates/b/Cargo.toml": "[package]\n", "rs/crates/b/src/lib.rs": "pub fn b() {}\n" }, (dir) => {
-    const { problems } = rustProblems(dir, { exits: EXITS, budget: 10 });
-    assert.equal(problems.length, 1, problems.join("\n"));
-    assert.match(problems[0], /^rs\/crates\/b\/Cargo\.toml is a crate RUST_EXITS does not list\. A new Rust crate is an amendment to ADR-0084/);
-  });
+test("a new crate inside a listed workspace is refused, though the workspace is listed", (t) => {
+  const dir = repository(t, { ...TREE, "rs/crates/b/Cargo.toml": "[package]\n", "rs/crates/b/src/lib.rs": "pub fn b() {}\n" });
+  const { problems } = rustProblems(dir, { exits: EXITS, budget: 10 });
+  assert.equal(problems.length, 1, problems.join("\n"));
+  assert.match(problems[0], /^rs\/crates\/b\/Cargo\.toml is a crate RUST_EXITS does not list\. A new Rust crate is an amendment to ADR-0084/);
 });
 
-test("an entry whose tree is gone is refused, so the list only shrinks", () => {
-  fixture(TREE, (dir) => {
-    const { problems } = rustProblems(dir, { exits: { ...EXITS, "tools/gone/": "LLO has it (ADR-0084)." }, budget: 10 });
-    assert.deepEqual(problems, ["RUST_EXITS lists tools/gone/, which holds no tracked Rust; remove it (the list only shrinks)"]);
-  });
+test("an entry whose tree is gone is refused, so the list only shrinks", (t) => {
+  const dir = repository(t, TREE);
+  const { problems } = rustProblems(dir, { exits: { ...EXITS, "tools/gone/": "LLO has it (ADR-0084)." }, budget: 10 });
+  assert.deepEqual(problems, ["RUST_EXITS lists tools/gone/, which holds no tracked Rust; remove it (the list only shrinks)"]);
 });
 
-test("an entry that names no exit is refused", () => {
-  fixture(TREE, (dir) => {
-    const { problems } = rustProblems(dir, { exits: { ...EXITS, "rs/crates/a/": "We will move it someday." }, budget: 10 });
-    assert.deepEqual(problems, ["RUST_EXITS's entry for rs/crates/a/ names no exit: a bead, an issue in a named repository (repo#N) or an ADR"]);
-  });
+test("an entry that names no exit is refused", (t) => {
+  const dir = repository(t, TREE);
+  const { problems } = rustProblems(dir, { exits: { ...EXITS, "rs/crates/a/": "We will move it someday." }, budget: 10 });
+  assert.deepEqual(problems, ["RUST_EXITS's entry for rs/crates/a/ names no exit: a bead, an issue in a named repository (repo#N) or an ADR"]);
 });
 
-test("Rust over the ceiling is refused", () => {
-  fixture({ ...TREE, "rs/crates/a/src/more.rs": "fn b() {}\nfn c() {}\n" }, (dir) => {
-    const { problems } = rustProblems(dir, { exits: EXITS, budget: 2 });
-    assert.deepEqual(problems, [`cloister has 3 lines of Rust, over ADR-0084's ceiling of 2. Shrink it, or raise rust-budget in ${BUDGET_ADR} and say why`]);
-  });
+test("Rust over the ceiling is refused", (t) => {
+  const dir = repository(t, { ...TREE, "rs/crates/a/src/more.rs": "fn b() {}\nfn c() {}\n" });
+  const { problems } = rustProblems(dir, { exits: EXITS, budget: 2 });
+  assert.deepEqual(problems, [`cloister has 3 lines of Rust, over ADR-0084's ceiling of 2. Shrink it, or raise rust-budget in ${BUDGET_ADR} and say why`]);
 });
