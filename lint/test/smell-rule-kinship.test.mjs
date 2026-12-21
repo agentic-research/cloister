@@ -22,6 +22,8 @@ import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { RECORDED, locateMache } from "../smell-rule-kinship.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const LINT_SCRIPT = resolve(REPO_ROOT, "lint/smell-rule-kinship.mjs");
@@ -31,6 +33,7 @@ const LINT_SCRIPT = resolve(REPO_ROOT, "lint/smell-rule-kinship.mjs");
 // Trimmed to the shapes the lint parses. Drift cases below edit these.
 
 const CLOISTER_SOURCE = `
+function loadRuleFile(parsed, name) {
   if (parsed.severity !== undefined && parsed.severity !== "block" && parsed.severity !== "warn") {
     throw new ToolchainError(
       \`rule file \${name}: severity must be "block" or "warn"\`,
@@ -41,6 +44,7 @@ const CLOISTER_SOURCE = `
     severity:    parsed.severity ?? "block",      // fail-secure default
     run:         parsed.run,
   };
+}
 `;
 
 const MACHE_SOURCE = `
@@ -62,16 +66,17 @@ func (r *SmellRule) Effective() Severity {
 }
 `;
 
-function makeSandbox({ cloister = CLOISTER_SOURCE, mache = MACHE_SOURCE } = {}) {
+function makeSandbox({ cloister = CLOISTER_SOURCE, mache = MACHE_SOURCE, runnerName = "done-runner.mjs" } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), "kinship-lint-"));
-  const cloisterFile = resolve(dir, "done-runner.mjs");
+  const cloisterFile = resolve(dir, runnerName);
   writeFileSync(cloisterFile, cloister);
 
   let macheRoot = null;
   if (mache !== null) {
     macheRoot = resolve(dir, "mache");
-    mkdirSync(resolve(macheRoot, "cmd"), { recursive: true });
-    writeFileSync(resolve(macheRoot, "cmd", "smell_rules.go"), mache);
+    const source = resolve(macheRoot, RECORDED.mache.source);
+    mkdirSync(dirname(source), { recursive: true });
+    writeFileSync(source, mache);
   } else {
     // An existing directory that is demonstrably not a mache checkout —
     // exercises the unobservable-half branch.
@@ -82,11 +87,7 @@ function makeSandbox({ cloister = CLOISTER_SOURCE, mache = MACHE_SOURCE } = {}) 
   return {
     cloisterFile,
     macheRoot,
-    cleanup: () => {
-      try {
-        rmSync(dir, { recursive: true, force: true });
-      } catch {}
-    },
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
 }
 
@@ -138,9 +139,34 @@ test("mache unreachable → exit 0 but reported UNKNOWN with a reason, not verif
     assert.equal(r.status, 0, `expected pass; stderr:\n${r.stderr}`);
     assert.match(r.stdout, /mache.*UNKNOWN/);
     assert.doesNotMatch(r.stdout, /mache.*verified/);
-    assert.match(r.stdout, /has no cmd\/smell_rules\.go/);
+    assert.ok(r.stdout.includes(`has no ${RECORDED.mache.source}`), r.stdout);
     assert.match(r.stdout, /never\n?\s*satisfied/);
   });
+});
+
+test("a checkout beside this one that lacks the recorded source is named as one, not as no checkout", () => {
+  // mache moved the file the record names, and the lint said there was no
+  // mache checkout beside one that was there.
+  const dir = mkdtempSync(resolve(tmpdir(), "kinship-lint-"));
+  try {
+    const repoRoot = resolve(dir, "cloister");
+    mkdirSync(repoRoot);
+    assert.deepEqual(locateMache({ env: {}, repoRoot }), {
+      root: null,
+      why: `no MACHE_REPO set and no mache checkout at ${resolve(dir, "mache")}`,
+    });
+    mkdirSync(resolve(dir, "mache"));
+    assert.deepEqual(locateMache({ env: {}, repoRoot }), {
+      root: null,
+      why: `no MACHE_REPO set, and ${resolve(dir, "mache")} has no ${RECORDED.mache.source}`,
+    });
+    const source = resolve(dir, "mache", RECORDED.mache.source);
+    mkdirSync(dirname(source), { recursive: true });
+    writeFileSync(source, MACHE_SOURCE);
+    assert.deepEqual(locateMache({ env: {}, repoRoot }), { root: resolve(dir, "mache"), why: null });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 // ── Drift on the cloister half ───────────────────────────────────────────
@@ -165,6 +191,71 @@ test("cloister flips its default from block to warn → exit 1", () => {
   withSandbox({ cloister: drifted }, (r) => {
     assert.equal(r.status, 1, `expected drift exit 1; stdout:\n${r.stdout}`);
     assert.match(r.stderr, /default severity: recorded "block", live source has "warn"/);
+  });
+});
+
+// ── The cloister half is read from the script's syntax tree ──────────────
+
+test("a guard in a comment is no guard: the one in the code is read", () => {
+  // A scan of the text took the first match, and an older guard left in a
+  // comment above the live one was read as the runner's vocabulary.
+  const commented = `// was: if (parsed.severity !== undefined && parsed.severity !== "error") {\n${CLOISTER_SOURCE}`;
+  withSandbox({ cloister: commented }, (r) => {
+    assert.equal(r.status, 0, `expected pass; stderr:\n${r.stderr}`);
+    assert.match(r.stdout, /cloister.*block \| warn.*verified/);
+  });
+});
+
+test("the guard and the default read through line breaks, comments and parentheses", () => {
+  const reflowed = `
+function loadRuleFile(parsed) {
+  if (
+    parsed.severity !== undefined && // a rule may leave it out (it blocks)
+    (parsed.severity !== "block") &&
+    parsed.severity !== "warn"
+  ) {
+    throw new ToolchainError("severity");
+  }
+  return { "severity": (parsed.severity ?? "block") };
+}
+`;
+  withSandbox({ cloister: reflowed }, (r) => {
+    assert.equal(r.status, 0, `expected pass; stderr:\n${r.stderr}`);
+    assert.match(r.stdout, /cloister.*block \| warn.*verified/);
+  });
+});
+
+test("cloister source stating its guard twice → exit 2: which one the runner means is not the lint's to guess", () => {
+  const twice = `${CLOISTER_SOURCE}\nfunction again(parsed) {\n  if (parsed.severity !== undefined && parsed.severity !== "block") throw new Error("again");\n}\n`;
+  withSandbox({ cloister: twice }, (r) => {
+    assert.equal(r.status, 2, `expected toolchain exit 2; stdout:\n${r.stdout}`);
+    assert.match(r.stderr, /2 reject guards found/);
+  });
+});
+
+test("cloister source stating its default twice → exit 2", () => {
+  const twice = `${CLOISTER_SOURCE}\nconst again = (parsed) => ({ severity: parsed.severity ?? "warn" });\n`;
+  withSandbox({ cloister: twice }, (r) => {
+    assert.equal(r.status, 2, `expected toolchain exit 2; stdout:\n${r.stdout}`);
+    assert.match(r.stderr, /2 defaults found/);
+  });
+});
+
+test("a guard that compares anything but a string after its `!== undefined` → exit 2", () => {
+  const widened = CLOISTER_SOURCE.replace(
+    'parsed.severity !== "warn")',
+    'parsed.severity !== "warn" && !isKnown(parsed.severity))',
+  );
+  withSandbox({ cloister: widened }, (r) => {
+    assert.equal(r.status, 2, `expected toolchain exit 2; stdout:\n${r.stdout}`);
+    assert.match(r.stderr, /reject guard holds more than/);
+  });
+});
+
+test("DONE_RUNNER_FILE naming no script → exit 2, not a crash", () => {
+  withSandbox({ runnerName: "done-runner.json" }, (r) => {
+    assert.equal(r.status, 2, `expected toolchain exit 2; stderr:\n${r.stderr}`);
+    assert.match(r.stderr, /no copy of dev\/done-runner\.mjs/);
   });
 });
 
