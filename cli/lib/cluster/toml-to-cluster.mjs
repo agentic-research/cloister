@@ -29,7 +29,8 @@
  *       ▼
  *   the projections
  *
- * Exports `parseTomlToCluster` and `renderClusterTs`, and has no script
+ * Exports `parseTomlToCluster`, its read before the checks of what a cluster
+ * declares (`readClusterShape`), and `renderClusterTs`, and has no script
  * entry. `cloister cluster generate` (generate.mjs) writes what a cluster
  * directory runs from, and gen/cluster-ts.mjs writes this repository's
  * src/generated/cluster.ts with `renderClusterTs`.
@@ -74,6 +75,24 @@ import { capnpShape, isTable } from "./toml-shape.mjs";
  * @returns {Promise<object>} validated Cluster
  */
 export async function parseTomlToCluster(tomlString) {
+  const validated = await readClusterShape(tomlString);
+  return checkCluster(validated);
+}
+
+/**
+ * Read a cluster.toml into the Cluster its text describes, before any check
+ * of what the cluster declares: every key is one the published schema
+ * defines, each union and each struct a file leaves out is read as capnp
+ * reads it, and each value is held to its field's type, with a field the file
+ * leaves out at its default. parseTomlToCluster runs it, then checks the
+ * declaration, so a Cluster the parser returns is one this returns. The
+ * writer is held to it: what clusterToToml writes for a Cluster this returns
+ * reads back as that Cluster (cli/test/cluster/roundtrip-every-key.test.mjs).
+ *
+ * @param {string} tomlString
+ * @returns {Promise<object>} the Cluster, as ClusterSchema parses it
+ */
+export async function readClusterShape(tomlString) {
   // 1. Parse TOML → raw JS.
   let raw;
   try {
@@ -111,13 +130,15 @@ export async function parseTomlToCluster(tomlString) {
 
   // 3. Schema validate via zod (single source of truth, per ADR-0025).
   const { ClusterSchema } = await loadClusterSchema();
-  let validated;
   try {
-    validated = ClusterSchema.parse(shaped);
+    return ClusterSchema.parse(shaped);
   } catch (e) {
     throw new Error(`cluster schema validation failed:\n${formatZodError(e)}`);
   }
+}
 
+/** Check what a Cluster `readClusterShape` read declares, and return it. */
+async function checkCluster(validated) {
   // 4. Semantic checks the schema can't express:
   //    4z. Operator-required fields.
   //        capnp has NO required fields — every field carries a default, and
