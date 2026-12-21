@@ -287,6 +287,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/output.mjs": "feature/cli",
   "cli/lib/output-format.mjs": "feature/cli",
   "cli/lib/operator-consent.mjs": "feature/cli",
+  "cli/lib/git-env.mjs": "feature/cli",
 
   // ── composition roots ──────────────────────────────────────────────────
   // The gateway's two entries, and what both export and run (ADR-0090).

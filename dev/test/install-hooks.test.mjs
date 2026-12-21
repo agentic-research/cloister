@@ -13,8 +13,8 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync,
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { withoutRepositoryVariables } from "../../cli/lib/git-env.mjs";
 import { HOOKS, hooksDir, installedHook, installHooks, main } from "../install-hooks.mjs";
-import { gitEnv } from "../tree-stamp.mjs";
 
 /** A hook that records the checkout it ran in, by `label`, and refuses the push. */
 function standIn(label) {
@@ -33,7 +33,7 @@ function fixture(t) {
   const worktree = join(dir, "worktree");
   const record = join(dir, "record");
   const env = {
-    ...gitEnv(),
+    ...withoutRepositoryVariables(),
     GIT_AUTHOR_NAME: "t",
     GIT_AUTHOR_EMAIL: "t@example.invalid",
     GIT_COMMITTER_NAME: "t",

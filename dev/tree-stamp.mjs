@@ -38,22 +38,12 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
+import { withoutRepositoryVariables } from "../cli/lib/git-env.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-
-/**
- * The environment git is run with: this process's, without git's own
- * variables. Inside a git hook git exports GIT_DIR and GIT_INDEX_FILE, and
- * with those set the working directory no longer chooses the repository
- * (cloister-10804d, as `withoutGitEnv` in cli/commands/inspect.mjs). Every
- * GIT_ variable is dropped, so nothing here tracks git's list.
- */
-export function gitEnv(env = process.env) {
-  return Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("GIT_")));
-}
 
 /** The root of the checkout `dir` is in. */
 export function checkoutRoot(dir = process.cwd()) {
-  return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, encoding: "utf8", env: gitEnv() }).trim();
+  return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: dir, encoding: "utf8", env: withoutRepositoryVariables() }).trim();
 }
 
 /** Each part with its length before it, so no two lists of parts hash alike. */
@@ -77,7 +67,7 @@ function put(hash, ...parts) {
 export function treeDigest(root, env = process.env, runtime = process) {
   const listed = execFileSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], {
     cwd: root,
-    env: gitEnv(),
+    env: withoutRepositoryVariables(),
     maxBuffer: 1 << 30,
   });
   const paths = new Map();

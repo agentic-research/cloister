@@ -14,8 +14,8 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { withoutRepositoryVariables } from "../../cli/lib/git-env.mjs";
 import { taskGraph } from "../../lint/lib/taskfiles.mjs";
-import { gitEnv } from "../tree-stamp.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -73,7 +73,7 @@ test("the gate is given no variable that names a repository, so git run in a fix
   const stubs = join(dir, "bin");
   const record = join(dir, "record");
   for (const d of [repo, stubs, record]) mkdirSync(d);
-  const clean = gitEnv();
+  const clean = withoutRepositoryVariables();
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: clean, encoding: "utf8" }).split("\n").filter(Boolean);
 
   // The checkout being pushed: the pnpm package.json names, and one file in its index.

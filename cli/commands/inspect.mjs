@@ -19,6 +19,7 @@ import { buildReport, renderReport } from "../lib/facts/report.mjs";
 import { importWrangler } from "../lib/facts/wrangler.mjs";
 import { EXIT_FINDINGS, FailOnError, failingCounts, parseFailOn } from "../lib/fail-on.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
+import { withoutRepositoryVariables } from "../lib/git-env.mjs";
 import { helpFor } from "../help.mjs";
 
 export class InspectUsageError extends Error {}
@@ -127,27 +128,18 @@ function failOnKinds(text) {
 /**
  * True when git tracks `file`. A rendered state or plan prints every secret
  * it holds in plain text, so a tracked copy is a leak already made or about to
- * be. Not being in a repository, or git being absent, is not tracked.
+ * be. Not being in a repository, or git being absent, is not tracked. Git is
+ * run without the variables that locate a repository (cli/lib/git-env.mjs):
+ * inside a git hook they would answer for the hook's repository, not the
+ * file's, and a tracked document could be reported untracked (cloister-10804d).
  */
 export function isGitTracked(file, spawn = spawnSync, env = process.env) {
   const result = spawn("git", ["ls-files", "--error-unmatch", "--", basename(file)], {
     cwd: dirname(file),
     stdio: "ignore",
-    env: withoutGitEnv(env),
+    env: withoutRepositoryVariables(env),
   });
   return result.status === 0;
-}
-
-/**
- * `env` without git's own variables. Inside a git hook, git exports GIT_DIR
- * and GIT_INDEX_FILE, and with those set `cwd` no longer chooses the
- * repository: the question would be answered for the hook's repository, not
- * the file's, and a tracked document could be reported untracked
- * (cloister-10804d). Every `GIT_*` variable is dropped rather than a listed
- * few, so nothing here has to track git's list.
- */
-export function withoutGitEnv(env = process.env) {
-  return Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("GIT_")));
 }
 
 export async function main(argv = process.argv.slice(2), deps = {}) {
