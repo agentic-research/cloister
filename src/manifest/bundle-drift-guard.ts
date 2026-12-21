@@ -23,11 +23,12 @@
 //     other type of the two, so a union member the hand side lacks fails here,
 //     as the hand `RouteKind` without the schema's `tenantDispatch` did.
 //
-// lint/test/type-duplication.test.mjs compares the two files' field names, in
-// every type they share, the ones this file holds one way included.
+// lint/test/type-duplication.test.mjs compares the field names the two
+// Cluster types hold, at every depth, the ones this file holds one way
+// included, and those of the types the two files name differently.
 //
 // Until schema-bridge learns to carry capnp `# comments` through as
-// JSDoc (cloister-204ac9 followup), this file is the seam that fails
+// JSDoc (ley-line-open-d554a0), this file is the seam that fails
 // fast under `task lint`'s tsc pass if either definition drifts.
 //
 // Per cloister-204ac9. Zero runtime cost: nothing imports this file, and
