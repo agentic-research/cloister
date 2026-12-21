@@ -828,8 +828,8 @@ export async function gateAndVerify(
   },
   opts: { denyWhenOff?: boolean } = {},
 ): Promise<GateVerdict> {
-  const refuse = (code: LeaseErrorCode, message: string): GateVerdict => {
-    recordRefusal(verify, code, message);
+  const refuse = (code: LeaseErrorCode, message: string, caught?: { readonly err: unknown }): GateVerdict => {
+    recordRefusal(verify, code, message, caught);
     return { kind: "reject", code, message };
   };
 
@@ -841,7 +841,7 @@ export async function gateAndVerify(
   try {
     bundle = await resolveCABundle(env, nowMs);
   } catch (err) {
-    if (err instanceof CaUnavailableError) return refuse(ERR_CA_UNAVAILABLE, "CA bundle unavailable");
+    if (err instanceof CaUnavailableError) return refuse(ERR_CA_UNAVAILABLE, "CA bundle unavailable", { err });
     throw err;
   }
 
@@ -856,12 +856,16 @@ export async function gateAndVerify(
  * the verifier gave. The reasons name what was checked (the header's shape,
  * clock skew, the certificate's epoch, validity window and scope, the request
  * signature, a replay); none carries the certificate, signature, nonce,
- * timestamp header or body, and none is a credential.
+ * timestamp header or body, and none is a credential. A refusal for want of a
+ * CA bundle also carries what made it unavailable, the `CaUnavailableError`,
+ * as `err` (ADR-0085, amended 2026-12-21): it names the anchor's binding, or
+ * why notme's bundle was refused, with what a fetch threw as its cause.
  */
 function recordRefusal(
   verify: { req: Request; method: string; params: unknown; requestedScope?: string },
   code: LeaseErrorCode,
   reason: string,
+  caught?: { readonly err: unknown },
 ): void {
   logEvent("warn", {
     target:  "lease_gate",
@@ -872,5 +876,6 @@ function recordRefusal(
     route:   new URL(verify.req.url).pathname,
     method:  verify.method,
     scope:   verify.requestedScope ?? deriveRequestScope(verify.method, verify.params),
+    ...caught,
   });
 }

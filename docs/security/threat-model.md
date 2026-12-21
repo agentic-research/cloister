@@ -228,7 +228,8 @@ between active and prev — is a non-issue because both are public.
 `gateAndVerify`, the one door every lease-gated route uses (ADR-0053),
 records each refusal once, as a structured `lease_gate` event. The event
 carries the code, the reason, the route's path, the method and the scope
-asked for.
+asked for. A refusal for want of a CA bundle also carries the error that made
+the bundle unavailable, as `err` (ADR-0085, amended 2026-12-21).
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
