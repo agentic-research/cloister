@@ -4,16 +4,15 @@
 // (ADR-0009 Phase 1 / cloister-be0607).
 //
 // Same pattern as `src/manifest/types.ts` (which mirrors
-// `manifest/cloister.capnp`). The TS types are hand-written, kept in
-// sync with the capnp schema by convention + the manifest-validator
-// tests. The build pipeline emits a typed `cluster` const into
-// `src/generated/cluster.ts` that the deployment emitters consume.
+// `manifest/cloister.capnp`). The types are written by hand because they
+// carry the schema's comments, which its generated projection,
+// `src/generated/cluster.zod.ts`, does not (ley-line-open-d554a0).
+// `lint/test/type-duplication.test.mjs` holds their field names to the
+// projection's, and `src/manifest/bundle-drift-guard.ts` their types.
 //
-// Three deployment emitters live downstream of this:
-//
-//   cli/lib/cluster/emit-compose.mjs  → docker-compose.yaml
-//   scripts/emit-pod.mjs      → k8s Pod manifest
-//   scripts/emit-dev.mjs      → task dev:all launcher (mac native)
+// `src/generated/cluster.ts`, which `gen/cluster-ts.mjs` renders from
+// cluster.toml, is typed by `Cluster` here, and `validateCluster` checks what
+// the schema cannot state.
 
 /** Top-level cluster value — one per deployment. */
 export interface Cluster {

@@ -226,7 +226,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:structured-parse` | a file in a format with a parser here (TOML, JSON, YAML) is parsed, not matched by hand. Every tracked script is read with TypeScript's parser as one program, and `lint/lib/read-flow.mjs` follows each file a script reads to each place its text is matched, as a taint analysis does, through variables, lists, objects, maps, functions and modules, and says what the program says of the file's name: a string, a path made from one, and the endings a condition, a pattern (`lint/lib/name-patterns.mjs`), a pathspec or a glob gives it. A match is refused on a file whose name may end in a parser's ending, and on one whose name the program does not say. A comment that starts `lint-allow-rawparse:` exempts the match below it where a parser will not do (a comment the parser drops, bytes compared as bytes, a file named outside the program), and one that exempts nothing is refused. A test reads a file it wrote through `cli/test/fixtures/parsed.mjs`, which keeps a YAML file's comments as the parser does | `cloister-2fb46a` / `cloister-ca2582` |
 | gate-integrity properties | every test file runs; every recipe is instantiable; an explicit declaration is never contradicted; no task lists `sources:`, a task is skipped only by the tree stamp (`dev/tree-stamp.mjs`), and one that takes arguments runs every time it is asked | `846228` / `70df69` / `61c638` / `cloister-ca2582` |
 | no temp left (`cli/lib/dev/test-runner.mjs`) | a run of the Node tests leaves nothing in the temp directory: the run gives the tests a TMPDIR of its own, and fails, naming each entry, when one is left there. A test removes what it makes. A cache the toolchain keeps there is the run's link to the shell's, not a test's: tsx's, and Node's compile cache, which npm, `tsc` and a pnpm 10 turn on. That TMPDIR's path is as long as sun_path (108 bytes), so no unix socket can be bound beneath it on any machine: a test that binds one makes its directory under `/tmp`, as `cluster up` does (`makeChannelDir`), and removes it all the same. The run reports anything made beside its TMPDIR, where macOS binds a socket whose path is too long. A run that is asked to stop (`STOP_SIGNALS`, `cli/lib/stop-signals.mjs`) kills its tests, which run in a process group of their own, removes its directories and exits with the signal's status, so only a run killed outright leaves them | `cloister-ca2582` |
-| `type-duplication` | `cluster-types.ts` never diverges from generated `cluster.zod.ts` (both mirror `cluster.capnp`): the rail compares their field names, and `src/manifest/bundle-drift-guard.ts` their types, which the gate's tsc evaluates: a `Bundle` is the same type in both, and every `Cluster` the schema parses is one the hand types describe | `cloister-204ac9` |
+| `type-duplication` | `cluster-types.ts` never diverges from generated `cluster.zod.ts` (both mirror `cluster.capnp`): the rail compares the field names each file's `Cluster` holds, at every depth, read with TypeScript's checker, which pairs types by where a `Cluster` holds them, so it compares the ones the two files name differently too; and `src/manifest/bundle-drift-guard.ts` compares their types, which the gate's tsc evaluates: a `Bundle` is the same type in both, and every `Cluster` the schema parses is one the hand types describe | `cloister-204ac9` |
 | `lint:spec-citation` | every `leyline-schema-spec/...` citation resolves to a real file in LLO | `cloister-e83a33` |
 | `llo-checked` (CI job) | every vendored LLO spec file is the pinned release's (`gen/vendor-llo-spec.mjs --check` against a fresh clone at the tag), and `lint:spec-citation` / `lint:sibling-bead-refs` run with `CLOISTER_LLO_REQUIRED=1`, so they fail rather than skip without a checkout | `cloister-ca2582` |
 | `lint:sibling-bead-refs` | no sibling-repo ADR decides a cloister bead we still hold OPEN | `cloister-4c057a` |
@@ -250,21 +250,24 @@ against the real tree, not just fixtures.
 ## Two hand-mirrored type surfaces, and why they still exist
 
 `src/manifest/types.ts` mirrors `manifest/cloister.capnp`; `src/manifest/cluster-types.ts`
-mirrors `manifest/cluster.capnp`. The latter duplicates 29 types that
-`src/generated/cluster.zod.ts` already generates from the same schema.
+mirrors `manifest/cluster.capnp`, and most of its types are also generated
+from that schema into `src/generated/cluster.zod.ts`.
 
-**Do not "consolidate" it by deleting the hand copies yet.** `cluster.capnp`
-carries 727 comment lines; the generated file carries 6. schema-bridge receives
-the doc comments (capnp's `schema.capnp` declares `docComment`, and
-`capnp compile` populates it) and discards them, so the hand file's 137 comment
-lines are the only documented version in TypeScript. Deleting it trades
-duplication for lost documentation. Tracked upstream as
-`ley-line-open-d554a0`; when comments are projected, re-export instead.
+**Do not "consolidate" it by deleting the hand copies yet.** schema-bridge
+carries a field's `$Traits.doc` line into the generated file (below), but none
+of the schema's `#` comments, which say why. capnp's `schema.capnp` declares
+`docComment` and `capnp compile` fills it in, so the comments reach
+schema-bridge, which drops them. The hand file is the only TypeScript that
+says why, so deleting it trades duplication for lost documentation. Tracked
+upstream as `ley-line-open-d554a0`; when comments are projected, re-export
+instead.
 
 Until then `lint`'s `type-duplication` rail asserts the two do not DIVERGE —
-the real risk being silent disagreement, not duplication itself. It reads
-field names; `src/manifest/bundle-drift-guard.ts` holds the types, the
-generated `Cluster` assignable to the hand one.
+the real risk being silent disagreement, not duplication itself. It reads the
+field names each file's `Cluster` holds, at every depth, with TypeScript's
+checker, so it compares a type the two files name differently too;
+`src/manifest/bundle-drift-guard.ts` holds the types, the generated `Cluster`
+assignable to the hand one.
 
 A one-line description that SHOULD reach generated files is written as
 `$Traits.doc("...")` on the struct or field in `cluster.capnp` (the vocabulary
@@ -438,7 +441,7 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   No input declares a lattice yet; the gate is wired so the first one is checked.
 - **A field list that mirrors the schema is a bug waiting to happen.**
   `cluster.capnp` is projected to a strict zod schema (`src/generated/
-  cluster.zod.ts`, 41 schemas, `.strict()`), and consumers read the field list
+  cluster.zod.ts`, every object `.strict()`), and consumers read the field list
   from *that* rather than enumerating it. `[[generated_backends]]` rows are
   declared as `struct GeneratedBackend`; `toml-to-cluster` and `resolve-inputs`
   derive their `[inputs.*]` keys from `InputSpecSchema`. Hand-enumerating is
