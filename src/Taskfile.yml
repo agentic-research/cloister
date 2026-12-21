@@ -7,6 +7,9 @@ version: "3.55"
 tasks:
   worker:wasm:
     desc: "Provide each wasm module the Worker imports, through `cloister dev wasm`: LLO's leyline_sign.wasm, fetched and checked against its pinned digest, and cloister_cas.wasm, built for wasm32 by cargo, which rebuilds only what changed. `cloister dev serve` provides them through the same function (ensureWorkerArtifacts, cli/lib/dev/worker-artifacts.mjs), whose test holds its list to src/'s imports. Every task that bundles the Worker depends on this one, so it has what it imports wherever it runs (lint/test/worker-wasm.test.mjs)."
+    # The gate starts more than one task that depends on this one (`test` and
+    # `test:node`). Task runs it once, and each waits for that run to end.
+    run: once
     cmds:
       - node bin/cloister.mjs dev wasm --dir .
 

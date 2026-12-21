@@ -14,3 +14,9 @@
   tsx a second time. The tasks stay, to run one suite.
 - `cli/test/generated-typescript.test.mjs` no longer looks for an import of
   tsx, which nothing installs.
+- `test:node` runs `worker:wasm`. One of its tests runs the image's build,
+  which bundles the Worker's wasm modules, so on a checkout that had none yet
+  it raced the gate's other run of `worker:wasm` and the build failed.
+  `worker:wasm` runs once per `task` run, and every task that depends on it
+  waits for that run. `lint/test/worker-wasm.test.mjs` reads `test:node` as a
+  task that bundles the Worker.

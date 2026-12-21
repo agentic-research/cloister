@@ -33,11 +33,13 @@ import { taskGraph, tasksRun } from "../lib/taskfiles.mjs";
 const ROOT = resolve(fileURLToPath(new URL("../..", import.meta.url)));
 const MODULES = WORKER_WASM.map((m) => m.path).sort();
 
-// Tasks that bundle the Worker inside a script or the image build, so no
-// command of theirs names wrangler or vitest. `dev` and `harness:dev` are not
-// here: they run the CLI, which provides the modules itself
-// (ensureWorkerArtifacts).
-const BUNDLES_INSIDE = ["apk", "bench:cold-start", "build:local", "smoke"];
+// Tasks that bundle the Worker inside a script, a test or the image build, so
+// no command of theirs names wrangler or vitest. `test:node` runs
+// gen/test/emit-workerd-code.test.mjs, which runs the image's build. Without
+// worker:wasm it raced the gate's other run of it, and on a checkout with no
+// wasm modules yet the build failed. `dev` and `harness:dev` are not here: they
+// run the CLI, which provides the modules itself (ensureWorkerArtifacts).
+const BUNDLES_INSIDE = ["apk", "bench:cold-start", "build:local", "smoke", "test:node"];
 
 /** Whether a command runs wrangler or vitest, as a word of its own. */
 const runsBundler = (cmd) => cmd.split(/\s+/).some((word) => word === "wrangler" || word === "vitest");
