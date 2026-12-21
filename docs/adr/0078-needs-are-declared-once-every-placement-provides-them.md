@@ -2,9 +2,10 @@
 title: "ADR-0078: A bundle's needs are declared once, and every placement provides each one or refuses"
 status: Accepted (2026-11-21)
 date: 2026-11-21
-tags: [placement, microvm, compose, workspace, state, listener, isolation, no-exemptions, fail-closed]
+tags: [placement, microvm, compose, workspace, state, listener, tenancy, isolation, no-exemptions, fail-closed]
 tracking-bead: cloister-ca2582
 relates_to:
+  - 0034-multi-tenant-access-spec.md
   - 0050-fs-mediation-approach.md
   - 0062-process-mode-is-an-exemption-not-a-posture.md
   - 0063-execution-v1-is-llo-owned-and-three-structs.md
@@ -26,6 +27,9 @@ Amended 2026-12-08 (§4): state a bundle keeps across runs is the second.
 
 Amended 2026-12-10 (§5): where a listener listens is its placement's to say,
 and a bundle's `args` name it.
+
+Amended 2026-12-21 (§6): a bundle that runs once per tenant is placed only
+where each tenant is given an instance of its own.
 
 ## Context
 
@@ -65,6 +69,7 @@ A bundle states what it needs, whatever runs it:
 | an outbound channel | `[[connections]]` (ADR-0069) |
 | the operator's workspace | `[bundles.external] workspace` (§3, new) |
 | state kept across runs | `[bundles.external] state` (§4, 2026-12-08) |
+| an instance per tenant | `perTenant = true` (§6, 2026-12-21) |
 | configuration | `[[bundles.external.env]]` |
 
 `confinement` grants are not needs. They are one tier's enforcement
@@ -249,6 +254,28 @@ Two alternatives were rejected:
 Held by `cli/test/cluster/listen-addresses.test.mjs`, and by each
 placement's own tests of the start it writes.
 
+### 6. Amendment (2026-12-21): an instance per tenant is a need
+
+`perTenant = true` says a bundle runs once per tenant: each tenant that
+reaches it is given an instance of its own, so no tenant reaches another's
+(ADR-0034). Until this amendment only compose read it. Every other placement
+started the bundle once, every tenant reached that one instance, and nothing
+refused: the boundary the bundle declared was dropped without a word.
+
+Every placement gives each tenant an instance of its own, or refuses by name
+(§2):
+
+| Placement | Gives each tenant an instance by |
+|---|---|
+| compose | a service per tenant that reaches the bundle, `<bundle>-<tenant>` (`tenantInstances`). Each binds its socket, if it serves one, in a directory of its own (ADR-0075 §12), and keeps a state of its own if the bundle declares one (§4 above). |
+| microvm | nothing yet: `cluster up` starts one guest per bundle. Refused when cluster.toml is parsed, including the placement that `executionMode = "microvm"` gives a bundle with no placement row. A guest per tenant, each with a channel directory of its own, is the engineering. |
+| kubernetes, knative, cloudRun | nothing yet: each runs the bundle as one workload, behind one address. Refused when cluster.toml is parsed. A workload per tenant, each admitting only the callers whose connection names its tenant, is the engineering. |
+
+A launch plan starts one instance, whatever places the bundle, so
+`runtime plan` refuses a `perTenant` bundle too.
+
+Held by `cli/test/cluster/per-tenant-placements.test.mjs`.
+
 ## Consequences
 
 - mache declares `workspace = "write"` and `--path /work`, and its listener
@@ -264,7 +291,8 @@ placement's own tests of the start it writes.
      `guestState`;
   4. outbound access, through the broker (ley-line-open-e2c5ce);
   5. the gateway reaching a microVM bundle, by a host-side join or with the
-     gateway itself in a microVM.
+     gateway itself in a microVM;
+  6. a guest per tenant, for a `perTenant` bundle (§6).
 - The remaining `process` exemptions are read against this list, not
   re-justified.
 

@@ -999,6 +999,58 @@ export function boundRowNames(c, bundles) {
 }
 
 /**
+ * The placements that give each tenant of a `perTenant` bundle an instance of
+ * its own (ADR-0078 §6): compose writes a service per tenant that reaches it
+ * (`tenantInstances`). Every other placement runs a bundle once, and so does
+ * a launch plan.
+ */
+export const TENANT_PLACEMENTS = Object.freeze(["compose"]);
+
+/**
+ * Why a `perTenant` bundle is refused where it would run once (ADR-0078 §6).
+ * `runs` says what runs it once, as a clause: `its "kubernetes" placement
+ * for env "prod" runs it once`.
+ */
+export function perTenantRefusal(name, runs) {
+  return (
+    `bundle ${JSON.stringify(name)} is perTenant, and ${runs}, so every tenant would reach one instance. ` +
+    `Only ${TENANT_PLACEMENTS.map((k) => `"${k}"`).join(" and ")} runs a bundle once per tenant (ADR-0078 §6)`
+  );
+}
+
+/**
+ * A bundle that runs once per tenant is placed only where each tenant is
+ * given an instance of its own (ADR-0078 §6). Any other placement starts one
+ * instance, which every tenant reaches: the boundary the bundle declares
+ * would be dropped, and nothing would say so. Such a placement is refused by
+ * name; what ends the refusal is the placement running an instance per
+ * tenant.
+ *
+ * The placement of every env is read, the implicit one included: with no
+ * placement row, a bundle whose executionMode is "microvm" is placed
+ * "microvm" in every env (`placementFor`).
+ *
+ * @param {Array} bundles checkable bundles, with `perTenant` (see `checkableBundle`)
+ */
+export function assertTenantPlacements(bundles) {
+  for (const b of bundles) {
+    if (!b.perTenant) continue;
+    const rows = b.placements ?? [];
+    const implicit = rows.length === 0 ? placementFor(b, COMPOSE_ENV) : null;
+    if (implicit !== null && !TENANT_PLACEMENTS.includes(implicit)) {
+      throw new Error(perTenantRefusal(
+        b.name,
+        `executionMode = "${b.executionMode}" with no placement row places it "${implicit}" in every env, which runs it once`,
+      ));
+    }
+    for (const p of rows) {
+      if (TENANT_PLACEMENTS.includes(p.kind)) continue;
+      throw new Error(perTenantRefusal(b.name, `its "${p.kind}" placement for env "${p.env}" runs it once`));
+    }
+  }
+}
+
+/**
  * The tenant instances a `perTenant` bundle fans out to: every
  * `tenantDispatch` row whose binding is the name of an env row bound to a
  * connection that reaches the bundle in `env`, in dispatch-table order. Empty

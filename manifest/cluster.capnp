@@ -241,22 +241,17 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # only on the promotion path.
   hypervisorRationale @7 :Text $Traits.doc("Why this bundle is hypervisor tier. Required when tier is 'hypervisor'.");
 
-  # ── perTenant (ADR-0034 / cloister-cedcf3 Phase 1, foundational) ─────
+  # ── perTenant (ADR-0034 / cloister-cedcf3, ADR-0078 §6) ──────────────
   #
-  # When true, the emit-compose pipeline produces one bundle instance
-  # PER tenant declared in the `tenantDispatch` route table, instead of
-  # a single cluster-wide bundle. Each tenant gets its own container
-  # with tenant-suffixed service name + tenant-scoped storage paths
-  # (e.g. `BEADS_DIR=/data/<tenant>/beads` for the rosary bundle).
+  # When true, the bundle runs once per tenant: each tenant a
+  # `tenantDispatch` row reaches it for is given an instance of its own,
+  # `<bundle>-<tenant>` (ADR-0075 §12). Compose is the placement that does
+  # so (`tenantInstances`). Every other placement runs a bundle once, so the
+  # parser refuses a perTenant bundle placed there, and a launch plan
+  # refuses one (ADR-0078 §6).
   #
-  # Default: false. A `perTenant=true` bundle WITHOUT a `tenantDispatch`
-  # route declared in `routes[]` is a lint error (Inv 7 extension —
-  # tracked under cloister-cedcf3 Phase 2).
-  #
-  # Phase 1 (this field): operator can declare it; emit-compose
-  # consumption is deferred to Phase 2. The schema is forward-compatible
-  # — recipes can land with the field set, and the runtime ignores it
-  # until emit-compose grows the awareness.
+  # Default: false. Lint Inv 8 and Inv 9 refuse a perTenant bundle that
+  # no `tenantDispatch` route reaches.
   #
   # Append-only ordinal per ADR-0004.
   perTenant @8 :Bool $Traits.doc("When true, one instance of the bundle is produced per tenant. Requires a tenantDispatch route.");
