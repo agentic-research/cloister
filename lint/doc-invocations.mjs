@@ -43,7 +43,6 @@
 // right. A command whose entry declares no flags has its words checked and its
 // flags not; the report counts them, so that number can be watched going down.
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -55,6 +54,7 @@ import { FlagsError, parseFlags } from "../cli/lib/flags.mjs";
 import { COMMANDS, GLOBAL_OPTIONS, commandFor } from "../cli/surface.mjs";
 import { isDatedRecord } from "./lib/dated-records.mjs";
 import { listedTasks } from "./lib/task-list.mjs";
+import { trackedFiles } from "./lib/tracked-files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_FENCES = new Set(["sh", "bash", "shell", "console"]);
@@ -64,9 +64,7 @@ const SHARED = "recipes/_shared";
 
 /** The markdown files whose invocations are held to the CLI. */
 export function gatedDocs(root = ROOT) {
-  return execFileSync("git", ["ls-files", "-z", "--", "*.md"], { cwd: root, encoding: "utf8" })
-    .split("\0")
-    .filter(Boolean)
+  return trackedFiles(root, "*.md")
     // A dated record (an ADR, the CHANGELOG, a plan) may quote a surface that
     // has since changed.
     .filter((f) => !isDatedRecord(f));
