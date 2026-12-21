@@ -83,6 +83,7 @@ import {
   findAttestationByContent as findAttestationByContentHelper,
   lastAttestationForPeer as lastAttestationForPeerHelper,
   listAttestationsForPeer as listAttestationsForPeerHelper,
+  type ApplyAttestationArgs,
   type ApplyAttestationResult,
   type PeerAttestation,
 } from "./storage/peer-attestations.js";
@@ -199,6 +200,16 @@ function checkAndConsumeFault(key: FaultKey): boolean {
     return true;
   }
   return false;
+}
+
+/**
+ * The cluster's one TrustStore (ADR-0012), reached by the one name every
+ * caller uses. Env types the namespace by this class, so the stub's methods
+ * are the class's own: a caller cannot name a method it lacks or pass it the
+ * wrong arguments.
+ */
+export function trustStoreStub(env: Env): DurableObjectStub<TrustStore> {
+  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
 }
 
 export class TrustStore extends DurableObject<Env> {
@@ -509,17 +520,7 @@ export class TrustStore extends DurableObject<Env> {
    * Returns the new (seq, row) pair on success. Throws
    * AttestationIntegrityError if prev_self_ref is wrong.
    */
-  async applyAttestation(args: {
-    peerFingerprint: string;
-    contentHash:     string;
-    contentType:     string;
-    scope:           string;
-    cert:            Uint8Array;
-    sig:             Uint8Array;
-    prevSelfRef:     string | null;
-    prevPeerRef:     string | null;
-    nowMs:           number;
-  }): Promise<ApplyAttestationResult> {
+  async applyAttestation(args: ApplyAttestationArgs): Promise<ApplyAttestationResult> {
     // TEST-ONLY fault-injection seam (cloister-fff647). The check is
     // inert in production: `globalThis.__cloisterTestFaults` is
     // `undefined` outside of cross-DO-recovery tests. See the
@@ -612,6 +613,10 @@ export class TrustStore extends DurableObject<Env> {
    *   returned boolean is a substrate-internal hint; the moment it
    *   leaks into a wire-visible distinction it becomes the oracle
    *   we're trying to suppress.
+   *
+   *   Calling it on every reject path is REQUIRED for §9.4 timing
+   *   equality across cases; calling it on the happy path is also fine
+   *   (the boolean says whether to fetch and emit).
    */
   peerHasChain(peerFp: string): boolean {
     // NB: the two tables use different column names for the same

@@ -42,19 +42,8 @@ const baseAttestation = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 
-interface TrustStoreRpc {
-  applyAttestation(args: ReturnType<typeof baseAttestation>): Promise<unknown>;
-  enqueuePendingAttestation(args: {
-    peerFp: string; contentHash: string; scope: string;
-    cert: Uint8Array; sig: Uint8Array; nowMs: number;
-  }): Promise<unknown>;
-  recordPendingFailedAttempt(
-    peerFp: string, contentHash: string, nowMs: number,
-  ): Promise<unknown>;
-}
-
 function trustStub() {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & TrustStoreRpc;
+  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
 }
 
 // Each test resets the singleton's tables so the disclosure read

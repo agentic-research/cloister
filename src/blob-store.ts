@@ -83,6 +83,17 @@ function checkAndConsumeFault(key: FaultKey): boolean {
  */
 export const BLOB_PUT_FAULT_DIGEST = "__fault:blobStorePut" as Digest;
 
+/**
+ * The cluster's one BlobStore (ADR-0012, cloister-960f68), reached by the
+ * one name every caller uses, and typed by this class. Env cannot type
+ * BLOB_STORE so: this class is a feature's, and the workerd driver that
+ * declares Env imports no feature (lint/layers.mjs). So the stub is typed
+ * here, once, by the class, and its methods are the class's own.
+ */
+export function blobStoreStub(env: Env): DurableObjectStub<BlobStore> {
+  return env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as DurableObjectStub<BlobStore>;
+}
+
 export class BlobStore extends DurableObject<Env> {
   private readonly inner: WorkerdBlobStore;
 

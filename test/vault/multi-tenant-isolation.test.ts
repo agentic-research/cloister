@@ -51,31 +51,9 @@ const SUBJECT_FP_BUNDLE_B =
 const BUNDLE_A_ID_NAME = "bundle-a-vault";
 const BUNDLE_B_ID_NAME = "bundle-b-vault";
 
-interface VaultStub extends DurableObjectStub {
-  putCredential(subjectFp: string, service: string, cred: {
-    upstream: string;
-    credential: string;
-    username?: string;
-    allowedSubs: string[];
-  }): Promise<void>;
-  getCredentialMetadata(subjectFp: string, service: string): Promise<{
-    upstream: string;
-    allowedSubs: string[];
-  } | null>;
-  listServices(subjectFp: string): Promise<string[]>;
-  deleteCredential(subjectFp: string, service: string): Promise<boolean>;
-  proxyRequest(
-    subjectFp: string,
-    service: string,
-    callerSub: string,
-    req: Request,
-    declared: DeclaredService,
-  ): Promise<Response>;
-}
-
-function stubForIdName(idName: string): VaultStub {
+function stubForIdName(idName: string) {
   const ns = env.VAULT_STORE!;
-  return ns.get(ns.idFromName(idName)) as VaultStub;
+  return ns.get(ns.idFromName(idName));
 }
 
 // ── Binding layer: distinct DO IDs per bundle ────────────────────────────

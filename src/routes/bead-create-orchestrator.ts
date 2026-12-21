@@ -66,9 +66,9 @@ import type { Env, JsonRpcRequest, JsonRpcResponse, Bead, BeadPriority, BeadStat
 import { addressed } from "../core-env.js";
 import { JsonRpcInvocationError } from "../backends.js";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.js";
-import type { ApplyAttestationResult, PeerAttestation } from "../storage/peer-attestations.js";
 import type { Digest } from "../storage/types.js";
-import { BLOB_PUT_FAULT_DIGEST } from "../blob-store.js";
+import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.js";
+import { trustStoreStub } from "../trust-store.js";
 import {
   MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH, OriginBoundsError,
   declaredOrigin, serializeOrigins, unionOrigins,
@@ -99,61 +99,6 @@ export interface BeadCreateContext {
   scope:  string;
   certDer: Uint8Array;
   sig:    Uint8Array;
-}
-
-/** TrustStore RPC surface used by the orchestrator. */
-interface TrustStoreRpc {
-  lastAttestationForPeer(peerFp: string): Promise<PeerAttestation | null>;
-  applyAttestation(args: {
-    peerFingerprint: string;
-    contentHash:     string;
-    contentType:     string;
-    scope:           string;
-    cert:            Uint8Array;
-    sig:             Uint8Array;
-    prevSelfRef:     string | null;
-    prevPeerRef:     string | null;
-    nowMs:           number;
-    /**
-     * Bead row id this attestation audits (cloister-c8b907 sub-bead 1).
-     * After BeadStore-DO deprecation the §13.4 chain reconstitutes via
-     * the bead_id link. Today's orchestrator passes it (we already have
-     * the id from step 1); future state-boundary writes against non-bead
-     * state may leave it undefined.
-     */
-    beadId?:         string;
-    /**
-     * Serialized origin set for the attested content (ADR-0065 phase 1).
-     *
-     * On the ATTESTATION, deliberately not in the bead's canonical bytes. Two
-     * consequences, both wanted: `content_hash` is unchanged, so every bead
-     * written before this field still digests identically; and two peers may
-     * claim different provenance for byte-identical content, which produces two
-     * attestations rather than one — the correct outcome, since the §13.4 audit
-     * should record both claims and who made each.
-     *
-     * Undefined means the row makes no provenance claim and derives origin-unknown.
-     */
-    origins?:        string;
-  }): Promise<ApplyAttestationResult>;
-  enqueuePendingAttestation(args: {
-    peerFp:      string;
-    contentHash: string;
-    scope:       string;
-    cert:        Uint8Array;
-    sig:         Uint8Array;
-    nowMs:       number;
-  }): Promise<{ enqueued: boolean }>;
-}
-
-/** BlobStore RPC surface used by the orchestrator. */
-interface BlobStoreRpc {
-  put(bytes: Uint8Array): Promise<Digest>;
-}
-
-/** BeadStore stub surface — JSON-RPC over `fetch`. */
-interface BeadStoreFetch {
-  fetch(req: Request): Promise<Response>;
 }
 
 /**
@@ -288,7 +233,7 @@ export async function runBeadCreateOrchestrator(args: {
   env:        Env;
   context:    BeadCreateContext;
   nowMs:      number;
-}): Promise<{ id: string; title: string; state: BeadState; content_hash: string }> {
+}): Promise<{ id: string; title: string; state: BeadState; content_hash: Digest }> {
   const a = args.toolArgs;
   const repo = String(a.repo ?? "");
   const origins = buildContentOrigins(a, args.context.peerFp);
@@ -423,16 +368,6 @@ export async function runBeadCreateOrchestrator(args: {
   };
 }
 
-// ── DO stub helpers ──────────────────────────────────────────────────────
-
-function blobStoreStub(env: Env): DurableObjectStub & BlobStoreRpc {
-  return env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as DurableObjectStub & BlobStoreRpc;
-}
-
-function trustStoreStub(env: Env): DurableObjectStub & TrustStoreRpc {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & TrustStoreRpc;
-}
-
 // ── cloister-decf0d: BEAD_STORAGE_BACKEND dispatch (sub-bead 2 of c8b907) ─
 
 /**
@@ -498,9 +433,7 @@ async function createBeadViaBeadStoreDO(
   repo:   string,
   params: Record<string, unknown>,
 ): Promise<{ id: string; title: string; state: BeadState }> {
-  const beadStoreStub = (env.BEAD_STORE.get(
-    env.BEAD_STORE.idFromName(repo),
-  ) as unknown) as BeadStoreFetch;
+  const beadStoreStub = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repo));
   const innerReq: JsonRpcRequest = {
     jsonrpc: "2.0",
     method:  "bead_create",

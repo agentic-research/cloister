@@ -24,7 +24,7 @@ import { describe, expect, it } from "vitest";
 import fixtures from "../fixtures/llo-credential-isolation-v1/test-vectors/injection-fixtures.json";
 import collisions from "../fixtures/llo-credential-isolation-v1/test-vectors/injection-collision.json";
 import { parseVaultProxyPath } from "../../src/routes/vault-proxy";
-import type { DeclaredService, Injection } from "../../vault/src/inject";
+import type { Injection } from "../../vault/src/inject";
 
 /**
  * One vector, as TypeScript reads the vendored file: a key that one vector of
@@ -61,21 +61,6 @@ interface Echoed {
   url: string;
   headers: Array<[string, string]>;
   body: string;
-}
-
-interface VaultRpc {
-  putCredential(
-    subjectFp: string,
-    service: string,
-    cred: { upstream: string; credential: string; username?: string; allowedSubs: string[] },
-  ): Promise<void>;
-  proxyRequest(
-    subjectFp: string,
-    service: string,
-    callerSub: string,
-    request: Request,
-    declared: DeclaredService,
-  ): Promise<Response>;
 }
 
 const SUBJECT_FP = "c".repeat(64);
@@ -131,7 +116,7 @@ function headerSet(headers: Iterable<[string, string]>): Array<[string, string]>
 
 async function runThroughVault(v: InjectionVector, index: number): Promise<Echoed> {
   const service = `conformance-${index}`;
-  const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("conformance")) as unknown as VaultRpc;
+  const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("conformance"));
   const params = v.inputs.strategy_params;
   await vault.putCredential(SUBJECT_FP, service, {
     upstream: v.inputs.upstream_base,

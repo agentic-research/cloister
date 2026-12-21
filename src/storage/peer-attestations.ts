@@ -183,6 +183,57 @@ export function attestationsForBead(
 }
 
 /**
+ * What one attestation row is written from: the same type here and on the
+ * TrustStore's RPC method (`TrustStore.applyAttestation`), which passes it
+ * through, so a caller of the stub and the row it writes cannot disagree.
+ */
+export interface ApplyAttestationArgs {
+  peerFingerprint: string;
+  /** sha256 hex of the canonical bead bytes (via BlobStore). */
+  contentHash:     string;
+  contentType:     string;
+  scope:           string;
+  /** Cert DER from the verified lease envelope. */
+  cert:            Uint8Array;
+  /** Ed25519 sig over (canonical bead bytes || prev_self_ref). */
+  sig:             Uint8Array;
+  /** Caller's claim about the peer's previous chain head. */
+  prevSelfRef:     string | null;
+  /** Cross-chain ref to the peer-side counterpart, or null at genesis. */
+  prevPeerRef:     string | null;
+  /** Server-side timestamp (Unix ms). */
+  nowMs:           number;
+  /**
+   * Optional bead_id linking this attestation to a specific bead row
+   * (cloister-c8b907 sub-bead 1). The bead-create orchestrator
+   * (`src/routes/bead-create-orchestrator.ts`) passes the id step 2 returns
+   * for the row it wrote. After BeadStore-DO deprecation the §13.4 chain
+   * reconstitutes via this link: the bead row in rsry/bd lacks
+   * content_hash, and the join recovers it from the attestation row.
+   * Future state-boundary writes against non-bead state leave this null.
+   */
+  beadId?:         string | null;
+  /**
+   * Serialized origin set for the attested content (ADR-0065 phase 1).
+   * Built by the bead-create orchestrator via `src/wire/origin.ts`;
+   * null/undefined for writes that make no provenance claim, which derive
+   * origin-unknown.
+   *
+   * On the ATTESTATION, deliberately not in the bead's canonical bytes. Two
+   * consequences, both wanted: `content_hash` is unchanged, so every bead
+   * written before this field still digests identically; and two peers may
+   * claim different provenance for byte-identical content, which produces
+   * two attestations rather than one — the correct outcome, since the §13.4
+   * audit should record both claims and who made each.
+   *
+   * Stored verbatim — this layer does not derive confidence from it, because
+   * `deriveConfidence` is the only thing that may, and it needs the
+   * EVALUATOR's trust set, which a storage write does not have.
+   */
+  origins?:        string | null;
+}
+
+/**
  * Append one peer_attestations row for a state-boundary write.
  *
  * The caller already verified the cert + extracted scope + computed
@@ -203,39 +254,7 @@ export function attestationsForBead(
  */
 export function applyAttestation(
   sql: SqlExecutor,
-  args: {
-    peerFingerprint: string;
-    /** sha256 hex of the canonical bead bytes (via BlobStore). */
-    contentHash:     string;
-    contentType:     string;
-    scope:           string;
-    /** Cert DER from the verified lease envelope. */
-    cert:            Uint8Array;
-    /** Ed25519 sig over (canonical bead bytes || prev_self_ref). */
-    sig:             Uint8Array;
-    /** Caller's claim about the peer's previous chain head. */
-    prevSelfRef:     string | null;
-    /** Cross-chain ref to the peer-side counterpart, or null at genesis. */
-    prevPeerRef:     string | null;
-    /** Server-side timestamp (Unix ms). */
-    nowMs:           number;
-    /**
-     * Optional bead_id linking this attestation to a specific bead row.
-     * Set by the bead-create orchestrator (`src/routes/bead-create-orchestrator.ts`)
-     * after step 2 produces the bead row. Future state-boundary writes
-     * against non-bead state leave this null. Per cloister-c8b907 sub-bead 1.
-     */
-    beadId?:         string | null;
-    /**
-     * Serialized origin set (ADR-0065 phase 1). Built by the bead-create
-     * orchestrator via `src/wire/origin.ts`; null/undefined for writes that
-     * make no provenance claim. Stored verbatim — this layer does not derive
-     * confidence from it, because `deriveConfidence` is the only thing that
-     * may, and it needs the EVALUATOR's trust set, which a storage write does
-     * not have.
-     */
-    origins?:        string | null;
-  },
+  args: ApplyAttestationArgs,
 ): ApplyAttestationResult {
   const last = lastAttestationForPeer(sql, args.peerFingerprint);
   const expectedPrevSelfRef = last?.content_hash ?? null;

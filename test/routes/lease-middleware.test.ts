@@ -641,9 +641,7 @@ describe("verifyAndUpsertLease", () => {
 
   it("happy path writes a lease counter row to TrustStore", async () => {
     // Read the counter before, run verify, read after — seq should bump.
-    const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & {
-      getLeaseCounter(peerFp: string): Promise<{ peer_fp: string; seq: number; last_chain_hash: string } | null>;
-    };
+    const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
     const before = await trustStub.getLeaseCounter("sha256:abc123def456");
     const beforeSeq = before?.seq ?? 0;
 
@@ -728,9 +726,7 @@ describe("verifyAndUpsertLease — replay defense", () => {
     const req1 = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     await verifyAndUpsertLease({ ...baseArgs(), req: req1 });
 
-    const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & {
-      getLeaseCounter(peerFp: string): Promise<{ seq: number } | null>;
-    };
+    const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
     const seqBeforeReplay = (await trustStub.getLeaseCounter("sha256:abc123def456"))?.seq ?? 0;
     expect(seqBeforeReplay).toBe(1);
 

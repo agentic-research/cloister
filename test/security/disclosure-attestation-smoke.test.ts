@@ -29,6 +29,8 @@ import { _resetCache } from "../../src/storage/ca-bundle-cache.js";
 import { bundleCanonical } from "../../src/storage/bundle-canonical.js";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.js";
 import type { Env } from "../../src/types.js";
+import { blobStoreStub } from "../../src/blob-store.js";
+import { asDigest } from "../../src/storage/types.js";
 
 // The peer fingerprint embedded in the CERT_FULL_B64 fixture (per the
 // fixture header comment: extension OID 1.3.6.1.4.1.99999.42.1.5 carries
@@ -132,7 +134,7 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     expect(orchestratorResult.state).toBe("open");
     expect(orchestratorResult.content_hash).toMatch(/^[0-9a-f]{64}$/);
 
-    const expectedDigest = orchestratorResult.content_hash;
+    const expectedDigest = asDigest(orchestratorResult.content_hash);
     const expectedBeadId = orchestratorResult.id;
 
     // ── Step 2: GET /interlace/peers/<actor_fp>. ──
@@ -174,10 +176,8 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     //            verify they re-hash to the same digest. ──
     const digestBytes = hexToBytes(expectedDigest);
     expect(digestBytes.length).toBe(32);  // sha256 = 32 bytes
-    const blobStoreStub = env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as DurableObjectStub & {
-      get(digest: string): Promise<Uint8Array | null>;
-    };
-    const canonicalBytes = await blobStoreStub.get(expectedDigest);
+    const blobStore = blobStoreStub(env);
+    const canonicalBytes = await blobStore.get(expectedDigest);
     expect(canonicalBytes, "BlobStore.get(digest) should return the canonical bytes").not.toBeNull();
     expect(canonicalBytes!.length).toBeGreaterThan(0);
     const rehashed = await sha256Hex(canonicalBytes!);
@@ -193,9 +193,7 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     expect(decoded["id"]).toBe(expectedBeadId);
 
     // ── Step 3c: the bead row in BeadStore carries the same content_hash. ──
-    const beadStoreStub = env.BEAD_STORE.get(env.BEAD_STORE.idFromName("/repos/foo")) as DurableObjectStub & {
-      fetch(req: Request): Promise<Response>;
-    };
+    const beadStoreStub = env.BEAD_STORE.get(env.BEAD_STORE.idFromName("/repos/foo"));
     const getReq = new Request("https://internal/", {
       method:  "POST",
       headers: { "content-type": "application/json" },

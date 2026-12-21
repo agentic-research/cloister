@@ -38,22 +38,9 @@ const TENANT_BOB = "bob";
 const SUBJECT_FP =
   "1111111111111111111111111111111111111111111111111111111111111111";
 
-interface VaultStub extends DurableObjectStub {
-  putCredential(subjectFp: string, service: string, cred: {
-    upstream: string;
-    credential: string;
-    username?: string;
-    allowedSubs: string[];
-  }): Promise<void>;
-  getCredentialMetadata(subjectFp: string, service: string): Promise<{
-    upstream: string;
-    allowedSubs: string[];
-  } | null>;
-}
-
-function stub(name: string): VaultStub {
-  const ns = env.VAULT_STORE as DurableObjectNamespace;
-  return ns.get(ns.idFromName(name)) as VaultStub;
+function stub(name: string) {
+  const ns = env.VAULT_STORE!;
+  return ns.get(ns.idFromName(name));
 }
 
 describe("ADR-0030 §A3 cluster-tier KEK independence (deriveClusterTenantKek property)", () => {

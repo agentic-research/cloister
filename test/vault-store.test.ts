@@ -50,27 +50,7 @@ const SUBJECT_FP_B =
 
 // Singleton-per-cluster keying — same convention as TrustStore/BlobStore.
 function vaultStub() {
-  return env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("cluster")) as DurableObjectStub & {
-    putCredential(subjectFp: string, service: string, cred: {
-      upstream: string;
-      credential: string;
-      username?: string;
-      allowedSubs: string[];
-    }): Promise<void>;
-    getCredentialMetadata(subjectFp: string, service: string): Promise<{
-      upstream: string;
-      allowedSubs: string[];
-    } | null>;
-    deleteCredential(subjectFp: string, service: string): Promise<boolean>;
-    listServices(subjectFp: string): Promise<string[]>;
-    proxyRequest(
-      subjectFp: string,
-      service: string,
-      callerSub: string,
-      req: Request,
-      declared: DeclaredService,
-    ): Promise<Response>;
-  };
+  return env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("cluster"));
 }
 
 describe("CredentialVault DO — wiring + smoke", () => {
@@ -631,18 +611,7 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
   it("first putCredential writes the pin to vault_state", async () => {
     const stub = env.VAULT_STORE!.get(
       env.VAULT_STORE!.idFromName("pin-bootstrap"),
-    ) as DurableObjectStub & {
-      putCredential(
-        subjectFp: string,
-        service: string,
-        cred: {
-          upstream: string;
-          credential: string;
-          username?: string;
-          allowedSubs: string[];
-        },
-      ): Promise<void>;
-    };
+    );
     // Trigger #getKEK() via a write path.
     await stub.putCredential(SUBJECT_FP_A, "pin-test-svc", {
       upstream: "https://example.test/api",
@@ -682,22 +651,7 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
     // proves the pin check is silently OK when nothing changed.
     const stub = env.VAULT_STORE!.get(
       env.VAULT_STORE!.idFromName("pin-stable"),
-    ) as DurableObjectStub & {
-      putCredential(
-        subjectFp: string,
-        service: string,
-        cred: {
-          upstream: string;
-          credential: string;
-          username?: string;
-          allowedSubs: string[];
-        },
-      ): Promise<void>;
-      getCredentialMetadata(
-        subjectFp: string,
-        service: string,
-      ): Promise<{ upstream: string; allowedSubs: string[] } | null>;
-    };
+    );
     // First call bootstraps the pin.
     await stub.putCredential(SUBJECT_FP_A, "stable-svc", {
       upstream: "https://example.test/api",

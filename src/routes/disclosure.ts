@@ -40,8 +40,7 @@ import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
 import { boundText } from "../core-env.js";
 import { rootPublicKey } from "../storage/ca-bundle-source.js";
-import type { PeerAttestation } from "../storage/peer-attestations.js";
-import type { PendingAttestation } from "../storage/pending-attestations.js";
+import { trustStoreStub } from "../trust-store.js";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
   constantTimeErrorResponse,
@@ -89,23 +88,6 @@ interface PendingRecord {
   exhausted:          boolean;  // true once attempts == MAX_RETRY_ATTEMPTS
   created_at:         number;
   last_attempt_at:    number | null;
-}
-
-/** TrustStore RPC surface needed by the disclosure endpoint. */
-interface TrustStoreRpc {
-  /**
-   * Constant-cost existence check — used by every 404 path so wall-
-   * clock cost doesn't leak peer chain length (cloister-1c42ae).
-   * Calling on a reject path is REQUIRED for §9.4 timing equality
-   * across cases; calling on the happy path is also fine (the boolean
-   * informs whether to fetch + emit).
-   */
-  peerHasChain(peerFp: string): Promise<boolean>;
-  listAttestationsForPeer(
-    peerFp: string,
-    options?: { fromSeq?: number; limit?: number },
-  ): Promise<PeerAttestation[]>;
-  listPendingForPeer(peerFp: string): Promise<PendingAttestation[]>;
 }
 
 /**
@@ -216,7 +198,7 @@ export class DisclosureRoute implements EdgeRoute {
     // would create (row-count-proportional marshaling).
     //
     // The rows themselves are fetched ONLY on the happy path below.
-    const trust = trustStoreStub(env) as DurableObjectStub & TrustStoreRpc;
+    const trust = trustStoreStub(env);
     const hasChain = await trust.peerHasChain(peerFp);
 
     // If any reject condition was set above, return now — `hasChain`
@@ -326,10 +308,6 @@ export class DisclosureRoute implements EdgeRoute {
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
-
-function trustStoreStub(env: Env): DurableObjectStub {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
-}
 
 function b64Std(bytes: Uint8Array | ArrayBuffer): string {
   // Workerd RPC may deliver bytes as ArrayBuffer rather than Uint8Array;
