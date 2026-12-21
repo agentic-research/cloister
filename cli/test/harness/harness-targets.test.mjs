@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Tests for the declared harness profiles (cloister-742e19, ADR-0057) and the
-// rail that keeps provider literals out of code.
+// Tests for the declared harness profiles (cloister-742e19, ADR-0057). The rail
+// that keeps provider literals out of code is tested beside it, in
+// lint/test/harness-target-literals.test.mjs.
 //
 // The profiles live in cluster.toml under [[gateway.harnessTargets]]; this
 // suite reads the SHIPPED file rather than a fixture, so it asserts the real
@@ -9,7 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, writeFileSync, existsSync, mkdtempSync, mkdirSync, rmSync } from "node:fs";
+import { readFileSync, writeFileSync, existsSync, mkdtempSync, rmSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,11 +26,6 @@ import {
   serviceFor,
   UsageError,
 } from "../../lib/harness/targets.mjs";
-import {
-  findViolations,
-  scannedFiles,
-  PROVIDER_PATTERNS,
-} from "../../../lint/harness-target-literals.mjs";
 import { resolvePlan, PreconditionError } from "../../lib/harness/launch.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -192,124 +188,6 @@ test("a target naming an undeclared service is caught", () => {
 test("audit is per-target — codex is custody-only", () => {
   assert.ok(byName("claude-code").authModes.includes("audit"));
   assert.ok(!byName("codex").authModes.includes("audit"));
-});
-
-// ── The rail ──────────────────────────────────────────────────────────────
-
-test("rail: the shipped tree has no provider literals in code", () => {
-  assert.deepEqual(findViolations(ROOT), []);
-});
-
-test("rail: it actually scans something, and for real patterns", () => {
-  // Guards the vacuous-pass failure mode: a rail that looked at nothing.
-  assert.ok(scannedFiles(ROOT).length > 0);
-  assert.ok(PROVIDER_PATTERNS.length > 0);
-  for (const rel of scannedFiles(ROOT)) {
-    assert.ok(readFileSync(resolve(ROOT, rel), "utf8").length > 0, `${rel} is non-empty`);
-  }
-});
-
-test("rail: a provider literal in CODE is caught after each scanned file's own text", (t) => {
-  // Each scanned file is copied into a root of its own with the literal after
-  // its text, so whatever a file ends with, what follows it is read as code.
-  // The file is never written in place: a run stopped before the restore
-  // leaves a tracked file changed, and a test that reads it meanwhile reads
-  // the change.
-  for (const rel of scannedFiles(ROOT)) {
-    const text = readFileSync(resolve(ROOT, rel), "utf8");
-    const root = railFixture(t, { [rel]: `${text}\nconst LEAK = process.env.ANTHROPIC_API_KEY;\n` });
-    const hits = findViolations(root);
-    assert.equal(hits.length, 1, `${rel}: one finding`);
-    assert.equal(hits[0].pattern.toLowerCase(), "anthropic");
-    assert.equal(hits[0].line, text.split("\n").length + 1, `${rel}: the finding is the line added`);
-  }
-});
-
-test("rail: a provider name in a COMMENT is exempt after each scanned file's own text", (t) => {
-  // Usage examples naming both harnesses are documentation worth keeping; a
-  // rail that forced deleting them would earn a blanket suppression.
-  for (const rel of scannedFiles(ROOT)) {
-    const text = readFileSync(resolve(ROOT, rel), "utf8");
-    const root = railFixture(t, { [rel]: `${text}\n// example: export ANTHROPIC_BASE_URL=...\n/* openai too */\n` });
-    assert.deepEqual(findViolations(root), [], rel);
-  }
-});
-
-/** A throwaway root holding `files` ({relPath: contents}); removed after `t`. */
-function railFixture(t, files) {
-  const root = mkdtempSync(join(tmpdir(), "harness-rail-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  for (const [rel, body] of Object.entries(files)) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true });
-    writeFileSync(join(root, rel), body);
-  }
-  return root;
-}
-
-test("rail: a provider URL in a STRING is caught — its `//` is not a comment", (t) => {
-  // The pre-#204 constant, verbatim. A per-line indexOf("//") cut the line at
-  // `https:` and the literal this rail exists for passed clean.
-  const root = railFixture(t, {
-    "dev/harness-dev.mjs": 'const UPSTREAM = "https://api.anthropic.com";\n',
-  });
-  const hits = findViolations(root);
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0].file, "dev/harness-dev.mjs");
-  assert.equal(hits[0].line, 1);
-});
-
-test("rail: comment stripping still works around string and regex literals", (t) => {
-  const root = railFixture(t, {
-    "dev/harness-dev.mjs": [
-      'const URL_RE = /^https?:\\/\\//; // export OPENAI_BASE_URL=… is documentation',
-      'const sep = "//"; /* anthropic, in a block comment */',
-      "const tpl = `${sep}`; // codex",
-      "/*",
-      "  CODEX_HOME=~/.codex   (multi-line block comment)",
-      "*/",
-      "",
-    ].join("\n"),
-  });
-  assert.deepEqual(findViolations(root), []);
-});
-
-test("rail: cli/lib/harness/* is scanned — the harness logic lives there now", (t) => {
-  // The rail used to list two files; the harness moved, and a key read in
-  // launch.mjs passed clean because nothing looked at it.
-  const root = railFixture(t, {
-    "cli/lib/harness/launch.mjs": "const key = process.env.ANTHROPIC_API_KEY;\n",
-    "cli/lib/harness/a-file-added-later.mjs": 'export const ENV = "CODEX_HOME";\n',
-  });
-  const hits = findViolations(root).map((h) => `${h.file}:${h.line}`);
-  assert.deepEqual(hits, [
-    "cli/lib/harness/a-file-added-later.mjs:1",
-    "cli/lib/harness/launch.mjs:1",
-  ]);
-});
-
-test("rail: the shipped scan covers every source file in cli/lib/harness", () => {
-  const scanned = new Set(scannedFiles(ROOT));
-  for (const f of ["launch.mjs", "skills.mjs", "targets.mjs"]) {
-    assert.ok(scanned.has(`cli/lib/harness/${f}`), `cli/lib/harness/${f} is scanned`);
-  }
-});
-
-test("rail: the commands that are the doors to the harness path are scanned", (t) => {
-  // `cloister skills` read one provider's state directory whatever harness
-  // the cluster declared, in a file the rail did not read.
-  const root = railFixture(t, {
-    "cli/commands/skills.mjs": "const dir = process.env.CLAUDE_CONFIG_DIR;\n",
-    "cli/commands/run.mjs": 'const bin = "codex";\n',
-    "cli/commands/another.mjs": 'const service = "anthropic";\n',
-  });
-  assert.deepEqual(findViolations(root).map((h) => `${h.file}:${h.line}`), [
-    "cli/commands/run.mjs:1",
-    "cli/commands/skills.mjs:1",
-  ]);
-  const scanned = new Set(scannedFiles(ROOT));
-  for (const f of ["run.mjs", "skills.mjs"]) {
-    assert.ok(scanned.has(`cli/commands/${f}`), `cli/commands/${f} is scanned`);
-  }
 });
 
 // ── harness:dev must be safe to ASK about (cloister-eb33d4 / eb27ae) ───────

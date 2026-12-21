@@ -9,8 +9,8 @@
 // and the divergence is deliberate:
 //
 //   mache     off | warn | error    default warn     fail-OPEN
-//             cmd/smell_rules.go — an observability tool; the gate decision
-//             is deferred to `--fail-on` at CLI invocation.
+//             internal/smells/smell_rules.go — an observability tool; the
+//             gate decision is deferred to `--fail-on` at CLI invocation.
 //
 //   cloister  block | warn          default block    fail-SECURE
 //             dev/done-runner.mjs — a pre-PR ship gate; an unannotated
@@ -50,6 +50,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { isScript, parseScript } from "./lib/scripts.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -60,7 +64,7 @@ const REPO_ROOT = resolve(HERE, "..");
 // everything under "Observe" re-derives the same facts from live source and
 // asserts they still agree.
 
-const RECORDED = {
+export const RECORDED = {
   cloister: {
     accepted: ["block", "warn"],
     fallback: "block",
@@ -75,9 +79,9 @@ const RECORDED = {
     fallback: "warn",
     posture: "fail-open",
     role: "observability — the gate decision is deferred to --fail-on",
-    source: "cmd/smell_rules.go",
-    observedAt: "2026-07-28",
-    commit: "48a1147265080feef1ff187790fec966a8c4566f",
+    source: "internal/smells/smell_rules.go",
+    observedAt: "2026-12-21",
+    commit: "a1646e7b0c0274e12571b6afbd14098c2ce12379",
   },
 };
 
@@ -100,45 +104,118 @@ function read(path) {
 //   severity: parsed.severity ?? "block",
 //
 // The accepted set comes from the reject guard; the fallback from the `??`.
+// Each is read from the script's syntax tree (`parseScript`), so a line
+// break, a comment or a pair of parentheses changes nothing, and a guard in a
+// comment is no guard. Each must be written once: with two, which one the
+// runner means would be the order they are read in.
 
-function observeCloister() {
-  // DONE_RUNNER_FILE overrides the parsed source, mirroring done-runner.mjs's
-  // own DONE_RULES_DIR seam. Tests point it at mutated copies to prove this
-  // lint actually fails on drift rather than merely passing today.
-  const path =
-    process.env.DONE_RUNNER_FILE ?? resolve(REPO_ROOT, RECORDED.cloister.source);
-  if (!path.endsWith(".mjs")) {
+/** `node` with its parentheses taken off. */
+function bare(node) {
+  return ts.isParenthesizedExpression(node) ? bare(node.expression) : node;
+}
+
+/** Whether `node` is `parsed.severity`. */
+function isParsedSeverity(node) {
+  const e = bare(node);
+  return (
+    ts.isPropertyAccessExpression(e) &&
+    ts.isIdentifier(e.expression) &&
+    e.expression.text === "parsed" &&
+    e.name.text === "severity"
+  );
+}
+
+/** The operands of a chain of `&&`, in order. */
+function conjuncts(node) {
+  const e = bare(node);
+  return ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken
+    ? [...conjuncts(e.left), ...conjuncts(e.right)]
+    : [e];
+}
+
+/** What `parsed.severity` is compared with by `!==` in `node`: `undefined`, a string, or nothing (`null`). */
+function comparedWith(node) {
+  const e = bare(node);
+  if (
+    !ts.isBinaryExpression(e) ||
+    e.operatorToken.kind !== ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+    !isParsedSeverity(e.left)
+  ) {
+    return null;
+  }
+  const right = bare(e.right);
+  if (ts.isIdentifier(right) && right.text === "undefined") return { undefined: true };
+  return ts.isStringLiteralLike(right) ? { value: right.text } : null;
+}
+
+/** Whether `node` is a property named `severity`, however its name is written. */
+function namesSeverity(node) {
+  return (ts.isIdentifier(node.name) || ts.isStringLiteralLike(node.name)) && node.name.text === "severity";
+}
+
+function observeCloister(path) {
+  if (!isScript(path)) {
     throw new ToolchainError(
-      `DONE_RUNNER_FILE names ${path}, which is no copy of ${RECORDED.cloister.source}: that is a script, and its name ends in .mjs`,
+      `DONE_RUNNER_FILE names ${path}, which is no copy of ${RECORDED.cloister.source}: that is a script, and this reads it with TypeScript's parser`,
     );
   }
-  const text = read(path);
+  const source = parseScript(path, read(path));
 
-  const guard = text.match(
-    /if\s*\(\s*parsed\.severity\s*!==\s*undefined\s*(&&[^)]*?)\)\s*\{/,
-  );
-  if (!guard) {
+  const guards = [];
+  const fallbacks = [];
+  const visit = (node) => {
+    if (ts.isIfStatement(node)) {
+      const [first, ...rest] = conjuncts(node.expression);
+      if (comparedWith(first)?.undefined) {
+        const compared = rest.map(comparedWith);
+        if (compared.some((c) => c?.value === undefined)) {
+          throw new ToolchainError(
+            `${RECORDED.cloister.source}: the reject guard holds more than \`parsed.severity !== "..."\` after its \`!== undefined\``,
+          );
+        }
+        guards.push(compared.map((c) => c.value));
+      }
+    }
+    if (ts.isPropertyAssignment(node) && namesSeverity(node)) {
+      const e = bare(node.initializer);
+      if (
+        ts.isBinaryExpression(e) &&
+        e.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken &&
+        isParsedSeverity(e.left) &&
+        ts.isStringLiteralLike(bare(e.right))
+      ) {
+        fallbacks.push(bare(e.right).text);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+
+  if (guards.length === 0) {
     throw new ToolchainError(
       `${RECORDED.cloister.source}: no \`parsed.severity !== undefined && ...\` reject guard found`,
     );
   }
-  const accepted = [...guard[1].matchAll(/parsed\.severity\s*!==\s*"([^"]+)"/g)].map(
-    (m) => m[1],
-  );
-  if (accepted.length === 0) {
+  if (guards.length > 1) {
     throw new ToolchainError(
-      `${RECORDED.cloister.source}: reject guard names no severity literals`,
+      `${RECORDED.cloister.source}: ${guards.length} reject guards found, where the runner states one`,
     );
   }
-
-  const fallback = text.match(/severity:\s*parsed\.severity\s*\?\?\s*"([^"]+)"/);
-  if (!fallback) {
+  const [accepted] = guards;
+  if (accepted.length === 0) {
+    throw new ToolchainError(`${RECORDED.cloister.source}: reject guard names no severity literals`);
+  }
+  if (fallbacks.length === 0) {
     throw new ToolchainError(
       `${RECORDED.cloister.source}: no \`severity: parsed.severity ?? "..."\` default found`,
     );
   }
-
-  return { accepted, fallback: fallback[1] };
+  if (fallbacks.length > 1) {
+    throw new ToolchainError(
+      `${RECORDED.cloister.source}: ${fallbacks.length} defaults found, where the runner states one`,
+    );
+  }
+  return { accepted, fallback: fallbacks[0] };
 }
 
 // ── Observe: mache ───────────────────────────────────────────────────────
@@ -148,6 +225,8 @@ function observeCloister() {
 //
 // The accepted set comes from the const block; the fallback from Effective()'s
 // default arm, resolved back through the const block to its string value.
+// mache is Go, and no Go parser runs in the gate, so this half matches the
+// file's text: a shape it does not find is a toolchain error, never a pass.
 
 function observeMache(macheRoot) {
   const path = resolve(macheRoot, RECORDED.mache.source);
@@ -188,8 +267,13 @@ function observeMache(macheRoot) {
 
 // ── Locate mache, or explain why not ─────────────────────────────────────
 
-function locateMache() {
-  const explicit = process.env.MACHE_REPO;
+/**
+ * The mache checkout to read: the one `MACHE_REPO` names, else the one beside
+ * this repository. `root` is null when there is none to read, and `why` says
+ * what was found instead.
+ */
+export function locateMache({ env = process.env, repoRoot = REPO_ROOT } = {}) {
+  const explicit = env.MACHE_REPO;
   if (explicit) {
     if (!existsSync(resolve(explicit, RECORDED.mache.source))) {
       return {
@@ -199,13 +283,15 @@ function locateMache() {
     }
     return { root: explicit, why: null };
   }
-  const sibling = resolve(REPO_ROOT, "..", "mache");
+  const sibling = resolve(repoRoot, "..", "mache");
   if (existsSync(resolve(sibling, RECORDED.mache.source))) {
     return { root: sibling, why: null };
   }
   return {
     root: null,
-    why: `no MACHE_REPO set and no mache checkout at ${sibling}`,
+    why: existsSync(sibling)
+      ? `no MACHE_REPO set, and ${sibling} has no ${RECORDED.mache.source}`
+      : `no MACHE_REPO set and no mache checkout at ${sibling}`,
   };
 }
 
@@ -230,57 +316,67 @@ function compare(side, recorded, observed) {
 
 // ── Run ──────────────────────────────────────────────────────────────────
 
-const results = [];
+function main() {
+  const results = [];
 
-try {
-  results.push(compare("cloister", RECORDED.cloister, observeCloister()));
+  try {
+    // DONE_RUNNER_FILE overrides the parsed source, mirroring done-runner.mjs's
+    // own DONE_RULES_DIR seam. Tests point it at mutated copies to prove this
+    // lint actually fails on drift rather than merely passing today.
+    const runner = process.env.DONE_RUNNER_FILE ?? resolve(REPO_ROOT, RECORDED.cloister.source);
+    results.push(compare("cloister", RECORDED.cloister, observeCloister(runner)));
 
-  const mache = locateMache();
-  if (mache.root === null) {
-    results.push({ side: "mache", verdict: "unknown", why: mache.why, problems: [] });
-  } else {
-    results.push(compare("mache", RECORDED.mache, observeMache(mache.root)));
+    const mache = locateMache();
+    if (mache.root === null) {
+      results.push({ side: "mache", verdict: "unknown", why: mache.why, problems: [] });
+    } else {
+      results.push(compare("mache", RECORDED.mache, observeMache(mache.root)));
+    }
+  } catch (e) {
+    if (e instanceof ToolchainError) {
+      console.error(`lint-smell-rule-kinship: ${e.message}`);
+      return 2;
+    }
+    throw e;
   }
-} catch (e) {
-  if (e instanceof ToolchainError) {
-    console.error(`lint-smell-rule-kinship: ${e.message}`);
-    process.exit(2);
+
+  const violated = results.filter((r) => r.verdict === "violated");
+  const unknown = results.filter((r) => r.verdict === "unknown");
+
+  if (violated.length > 0) {
+    console.error(`\n✗ lint-smell-rule-kinship: recorded vocabulary contradicted by live source\n`);
+    for (const r of violated) {
+      const rec = RECORDED[r.side];
+      console.error(`  ${r.side} (${rec.source}, recorded ${rec.observedAt} at ${rec.commit.slice(0, 7)}):`);
+      for (const p of r.problems) console.error(`    - ${p}`);
+    }
+    console.error("");
+    console.error("The two severity vocabularies are deliberately different — this lint");
+    console.error("does not ask them to agree. It asks that RECORDED in this file still");
+    console.error("describes both. Update RECORDED (values, observedAt, commit) in the");
+    console.error("same commit as the source change, and re-check whether the kinship");
+    console.error("wording in Taskfile.yml `done:`, dev/done-runner.mjs and");
+    console.error("docs/reference/task-done.md is still accurate. See cloister-2fb46a.");
+    return 1;
   }
-  throw e;
-}
 
-const violated = results.filter((r) => r.verdict === "violated");
-const unknown = results.filter((r) => r.verdict === "unknown");
-
-if (violated.length > 0) {
-  console.error(`\n✗ lint-smell-rule-kinship: recorded vocabulary contradicted by live source\n`);
-  for (const r of violated) {
-    const rec = RECORDED[r.side];
-    console.error(`  ${r.side} (${rec.source}, recorded ${rec.observedAt} at ${rec.commit.slice(0, 7)}):`);
-    for (const p of r.problems) console.error(`    - ${p}`);
+  console.log("lint-smell-rule-kinship: clean ✓");
+  for (const side of ["cloister", "mache"]) {
+    const rec = RECORDED[side];
+    const r = results.find((x) => x.side === side);
+    const mark = r.verdict === "satisfied" ? "verified" : `UNKNOWN — ${r.why}`;
+    console.log(
+      `  ${side.padEnd(8)} ${rec.accepted.join(" | ").padEnd(18)} default "${rec.fallback}"  (${rec.posture}) — ${mark}`,
+    );
   }
-  console.error("");
-  console.error("The two severity vocabularies are deliberately different — this lint");
-  console.error("does not ask them to agree. It asks that RECORDED in this file still");
-  console.error("describes both. Update RECORDED (values, observedAt, commit) in the");
-  console.error("same commit as the source change, and re-check whether the kinship");
-  console.error("wording in Taskfile.yml `done:`, dev/done-runner.mjs and");
-  console.error("docs/reference/task-done.md is still accurate. See cloister-2fb46a.");
-  process.exit(1);
+  if (unknown.length > 0) {
+    console.log("");
+    console.log("  Not every half was observed. An unobserved half is UNKNOWN, never");
+    console.log("  satisfied — set MACHE_REPO=/path/to/mache to check both.");
+  }
+  return 0;
 }
 
-console.log("lint-smell-rule-kinship: clean ✓");
-for (const side of ["cloister", "mache"]) {
-  const rec = RECORDED[side];
-  const r = results.find((x) => x.side === side);
-  const mark = r.verdict === "satisfied" ? "verified" : `UNKNOWN — ${r.why}`;
-  console.log(
-    `  ${side.padEnd(8)} ${rec.accepted.join(" | ").padEnd(18)} default "${rec.fallback}"  (${rec.posture}) — ${mark}`,
-  );
+if (startedAsScript(import.meta)) {
+  process.exit(main());
 }
-if (unknown.length > 0) {
-  console.log("");
-  console.log("  Not every half was observed. An unobserved half is UNKNOWN, never");
-  console.log("  satisfied — set MACHE_REPO=/path/to/mache to check both.");
-}
-process.exit(0);
