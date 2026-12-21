@@ -34,9 +34,14 @@ test("the image runs the real first-time install and installed confinement binar
   assert.equal(dockerfile.match(/Object\.keys\(pkg\.dependencies\)/g)?.length, 2, "both checks read package.json's dependencies");
   assert.match(dockerfile, /cloister skills list/);
   assert.match(dockerfile, /cloister cluster generate --check/);
-  assert.match(dockerfile, /cloister run .*--dry-run/);
+  assert.match(dockerfile, /cloister run .*--repo "\$repo" --dry-run/);
   // The dry run reads the declared skills as a run does, in the clean image.
   assert.match(dockerfile, /grep -q "A run refuses to start: /);
+  // It is given a repository of its own, and the checkout the image installed
+  // from is refused as one: it serves the run (ADR-0042, amended 2026-12-21).
+  assert.match(dockerfile, /repo=\$\(mktemp -d\)/);
+  assert.match(dockerfile, /--repo \/workspace --dry-run[^\n]*\|\| status=\$\?;[^\n]*\n[^\n]*test "\$status" -eq 2;/);
+  assert.match(dockerfile, /grep -qF "cloister run: --repo \/workspace is the checkout that serves this run\."/);
   assert.match(dockerfile, /CLOISTER_REQUIRE_CONFINEMENT=1/);
 });
 
