@@ -701,9 +701,11 @@ struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the
 # The vendor-neutral kernel-confinement contract (LLO leyline-schema-spec
 # confinement/v1 @ v0.32.0). Every dimension is fail-closed default-DENY:
 # anything not explicitly allowed is denied at the kernel boundary; there is no
-# "unrestricted" mode. Cloister emits the §7-canonical JSON + the BLAKE3-256
-# `confinementDigest` via cloister-cas — the conformance gate is
-# rs/crates/cas/tests/confinement_digest.rs.
+# "unrestricted" mode. Cloister writes the §7-canonical JSON with
+# cli/lib/harness/confinement-canonical.mjs, and its BLAKE3-256
+# `confinementDigest` is the substrate hash of those bytes; the conformance gate
+# is test/wire/confinement-digest.test.ts, against the vectors vendored in
+# test/fixtures/llo-confinement-v1.
 #
 # FOUR OF THE SPEC'S FIVE. §6 `unixSocket.allow` is deliberately absent from
 # this struct, and the absence is a statement rather than an oversight. LLO

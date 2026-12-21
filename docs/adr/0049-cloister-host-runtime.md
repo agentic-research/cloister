@@ -48,6 +48,11 @@ relates_to:
 > its `leyline-fs` dependency. Nothing constructed it. ADR-0050 makes
 > per-operation fs mediation an escalation rather than the default, and if it
 > is built, it belongs with the runtime in LLO.
+>
+> **2026-12-21 note:** LLO holds the assertions the 2026-08-03 note says it was
+> porting (`ley-line-open-704853`): the commitment checks since v0.15.0, and a
+> proof at the kernel that its native nono backend confines since v0.21.0.
+> ADR-0084 §6 says what `tools/harness-sandbox/` still holds and where it goes.
 
 The host-side substrate that ADRs 0040/0043/0044/0046 describe currently exists
 as **four separate binaries under `tools/`**, each script/spike-shaped:

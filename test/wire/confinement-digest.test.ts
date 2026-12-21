@@ -1,63 +1,82 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // Conformance: cloister's §7 canonical JSON for confinement/v1, hashed by the
-// substrate BLAKE3, MUST reach LLO's pinned confinementDigest for the canonical
-// vector (CONFINEMENT_DIGESTS.blake3 @ v0.7.3).
+// substrate BLAKE3, reaches every confinementDigest ley-line-open pins (README
+// §9, condition 2): the canonical vector's, and each case's in the port-list
+// and guest-port vectors. The vectors are LLO's own, vendored from the release
+// cloister pins (test/fixtures/llo-confinement-v1, gen/vendor-llo-spec.mjs).
 //
 // The canonical JSON is the CLI's `canonicalJson`
-// (cli/lib/harness/confinement-lattice.mjs), the one copy cloister keeps. The
-// confinement lattice compares manifests by it, so this pins that two manifests
-// the lattice calls equal are two a certificate's digest calls equal. The
-// BLAKE3 is LLO's own, through the wasm bridge (src/wire/cas-hash.ts).
+// (cli/lib/harness/confinement-canonical.mjs), cloister's one copy in
+// JavaScript. The confinement lattice compares manifests by it, and the
+// launcher writes a run's manifest with it, so the bytes the dev certificate
+// commits to are this function's. The BLAKE3 is LLO's own, through the wasm
+// bridge (src/wire/cas-hash.ts). cli/test/harness/confinement-canonical.test.mjs
+// compares the same output with each case's canonical text, where a failure
+// shows the difference, and holds the canonical vector to the digest LLO's
+// CONFINEMENT_DIGESTS.blake3 pins.
 //
-// The digest a run is held to is computed and checked in Rust:
-// rs/crates/cas/tests/confinement_digest.rs pins the same value, and the
-// harness runner (tools/harness-sandbox) verifies it against the identity
-// certificate before Sandbox::apply (cloister-c80953).
+// The harness runner (tools/harness-sandbox) recomputes the digest in Rust and
+// checks it against the identity certificate before Sandbox::apply
+// (cloister-c80953); its tests hold its canonicalizer to the same vectors.
 
 import { describe, expect, it } from "vitest";
-import { canonicalJson } from "../../cli/lib/harness/confinement-lattice.mjs";
+import { canonicalJson } from "../../cli/lib/harness/confinement-canonical.mjs";
 import { blake3Hex } from "../../src/wire/cas-hash.js";
+import canonicalVector from "../fixtures/llo-confinement-v1/test-vectors/manifest-canonical.json";
+import guestPort from "../fixtures/llo-confinement-v1/test-vectors/manifest-guest-port.json";
+import portList from "../fixtures/llo-confinement-v1/test-vectors/manifest-port-list.json";
 
-// LLO confinement/v1 @ v0.7.3 CONFINEMENT_DIGESTS.blake3 pin for manifest-canonical.json.
-const LLO_PIN = "d9b5b7270bb6e5ec068aec92798dd76b0f71d1fe2640b3a09833b7742d51c617";
+interface CanonicalCase {
+  name: string;
+  input: unknown;
+  canonical: string;
+  confinementDigest: string;
+}
 
-// The canonical example manifest (§1-5). Array element order matches the vector
-// (§7 does not sort arrays); object key order is irrelevant here, since the
-// canonical form sorts it.
-const MANIFEST = {
-  credentialSource: "keychain://bundle-X-credentials",
-  fs: { allow: ["/etc/hosts", { path: "/var/lib/bundle-X/", mode: "rw" }] },
-  network: { allowHosts: ["*.telemetry.example.com", "api.example.com"] },
-  port: { bind: 8443, address: "127.0.0.1" },
-  version: "cloister/confinement/v1",
-};
+const PREFIX = "blake3-256:";
 
 const digest = (manifest: unknown): string => blake3Hex(new TextEncoder().encode(canonicalJson(manifest)));
 
+const CASES: [string, CanonicalCase][] = [
+  ...(portList.cases as CanonicalCase[]).map((c): [string, CanonicalCase] => [`manifest-port-list.json ${c.name}`, c]),
+  ...(guestPort.cases as CanonicalCase[]).map((c): [string, CanonicalCase] => [`manifest-guest-port.json ${c.name}`, c]),
+];
+
 describe("confinement/v1 §7 canonical JSON, hashed by the substrate BLAKE3", () => {
-  it("reproduces LLO's v0.7.3 confinementDigest pin", () => {
-    expect(digest(MANIFEST)).toBe(LLO_PIN);
+  it("reads every case the vendored vectors carry", () => {
+    // A vector file that grew a case on a bump is tested on that case without
+    // an edit here; one that lost every case would pass vacuously.
+    expect(CASES.length).toBe(portList.cases.length + guestPort.cases.length);
+    expect(CASES.length).toBeGreaterThan(0);
+  });
+
+  it.each(CASES)("%s reaches its pinned confinementDigest", (_name, c) => {
+    expect(c.confinementDigest.startsWith(PREFIX)).toBe(true);
+    expect(digest(c.input)).toBe(c.confinementDigest.slice(PREFIX.length));
+  });
+
+  it("digests the canonical vector as the case LLO calls the pinned vector", () => {
+    // manifest-port-list.json's first case is manifest-canonical.json's
+    // document, and its description says its digest is the one
+    // CONFINEMENT_DIGESTS.blake3 pins.
+    const pinned = (portList.cases as CanonicalCase[]).find((c) => c.name === "port-scalar-is-the-pinned-vector");
+    expect(pinned).toBeDefined();
+    expect(digest(canonicalVector)).toBe(pinned?.confinementDigest.slice(PREFIX.length));
   });
 
   it("is key-order invariant at every level", () => {
     const shuffled = {
       version: "cloister/confinement/v1",
-      port: { address: "127.0.0.1", bind: 8443 },
+      port: { bind: 8443, address: "127.0.0.1" },
       network: { allowHosts: ["*.telemetry.example.com", "api.example.com"] },
       credentialSource: "keychain://bundle-X-credentials",
-      fs: { allow: ["/etc/hosts", { mode: "rw", path: "/var/lib/bundle-X/" }] },
+      fs: { allow: ["/etc/hosts", { path: "/var/lib/bundle-X/", mode: "rw" }] },
     };
-    expect(digest(shuffled)).toBe(LLO_PIN);
+    expect(digest(shuffled)).toBe(digest(canonicalVector));
   });
 
   it("omits null and undefined fields, as §7 says", () => {
-    expect(digest({ ...MANIFEST, workspace: null, scratch: undefined })).toBe(LLO_PIN);
-  });
-
-  it("emits sorted keys, a two-space indent, and no trailing newline", () => {
-    const text = canonicalJson(MANIFEST);
-    expect(text.startsWith('{\n  "credentialSource"')).toBe(true);
-    expect(text.endsWith("}")).toBe(true);
+    expect(digest({ ...canonicalVector, workspace: null, scratch: undefined })).toBe(digest(canonicalVector));
   });
 });
