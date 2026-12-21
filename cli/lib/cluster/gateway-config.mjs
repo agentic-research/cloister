@@ -65,6 +65,13 @@ export const CODE_FIELDS = Object.freeze(["modules", "compatibilityDate", "compa
 /** The module wrangler bundles from src/, as the Worker registers it, and the file wrangler writes it to, beside code.capnp. */
 export const WORKER_MODULE = Object.freeze({ name: "worker", file: "index.js" });
 
+/**
+ * The source wrangler bundles into WORKER_MODULE: the gateway's entry on
+ * workerd, which the image runs (§1). A class a binding of the gateway's Worker
+ * names is one this module exports (lint:binding-parity).
+ */
+export const WORKER_ENTRY = "src/index.ts";
+
 const USING_WORKERD = 'using Workerd = import "/workerd/workerd.capnp";';
 
 /**

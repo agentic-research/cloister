@@ -10,10 +10,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 
 import {
   CORE_AREAS,
@@ -31,22 +27,7 @@ import {
   layerOf,
   platformLayer,
 } from "../layers.mjs";
-
-/** A git repository holding `files` (path → text), all tracked; removed afterwards. */
-function fixture(files, run) {
-  const dir = mkdtempSync(join(tmpdir(), "cloister-layers-"));
-  try {
-    execFileSync("git", ["init", "-q"], { cwd: dir });
-    for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), text);
-    }
-    execFileSync("git", ["add", "."], { cwd: dir });
-    return run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+import { repository } from "./fixtures/repository.mjs";
 
 test("every tracked code file here has a layer, and every map entry names a tracked file", () => {
   const { unclassified, unused } = inventory();
@@ -70,13 +51,12 @@ test("the longest matching prefix wins, and a prefix without a slash names one f
   assert.equal(layerOf("z.mjs", map), null);
 });
 
-test("on a fixture tree, an unclassified file and a stale entry are each reported", () => {
-  fixture({ "kept.mjs": "export const a = 1;\n", "new.mjs": "export const b = 2;\n", "new.test.mjs": "// a test needs no layer\n" }, (dir) => {
-    const { byLayer, unclassified, unused } = inventory(dir, { "kept.mjs": "core/declaration", "gone.mjs": "root" });
-    assert.deepEqual(unclassified, ["new.mjs"]);
-    assert.deepEqual(unused, ["gone.mjs"]);
-    assert.equal(byLayer.get("core/declaration").lines, 1);
-  });
+test("on a fixture tree, an unclassified file and a stale entry are each reported", (t) => {
+  const dir = repository(t, { "kept.mjs": "export const a = 1;\n", "new.mjs": "export const b = 2;\n", "new.test.mjs": "// a test needs no layer\n" });
+  const { byLayer, unclassified, unused } = inventory(dir, { "kept.mjs": "core/declaration", "gone.mjs": "root" });
+  assert.deepEqual(unclassified, ["new.mjs"]);
+  assert.deepEqual(unused, ["gone.mjs"]);
+  assert.equal(byLayer.get("core/declaration").lines, 1);
 });
 
 test("the inventory adds up: every runtime line is counted once, in its group", () => {
@@ -126,7 +106,7 @@ test("imports in this tree point inward, except the listed ones, and each listed
   for (const { from } of found.values()) assert.ok(from.startsWith("core/"), "every outward import today starts in core");
 });
 
-test("on a fixture tree, an outward import is caught in a script, in Rust and in Cap'n Proto; a listed one is not, and a stale one is", () => {
+test("on a fixture tree, an outward import is caught in a script, in Rust and in Cap'n Proto; a listed one is not, and a stale one is", (t) => {
   const files = {
     "core.mjs": "import { d } from './driver.mjs';\nimport data from './data.json' with { type: 'json' };\nimport { DurableObject } from 'cloudflare:workers';\nimport { readFileSync } from 'node:fs';\nimport { parse } from 'smol-toml';\nexport const c = d;\n",
     "driver.mjs": "import { c } from './core.mjs';\nexport const d = 1;\n",
@@ -153,29 +133,28 @@ test("on a fixture tree, an outward import is caught in a script, in Rust and in
     "schema/core.capnp": "core/declaration",
     "schema/driver.capnp": "driver/workerd",
   };
-  fixture(files, (dir) => {
-    const listed = ["core.mjs -> driver.mjs", "gone.mjs -> core.mjs"];
-    const { found, unlisted, stale, unresolved } = directionProblems(dir, map, listed);
-    assert.deepEqual([...found.keys()].sort(), [
-      "core.mjs -> cloudflare:workers",
-      "core.mjs -> driver.mjs",
-      "crate/src/core.rs -> crate/src/driver.rs",
-      "schema/core.capnp -> schema/driver.capnp",
-    ], "a feature may use a driver's platform module; Node and packages are no driver");
-    assert.deepEqual(unlisted, [
-      "core.mjs -> cloudflare:workers (core/declaration -> driver/workerd)",
-      "crate/src/core.rs -> crate/src/driver.rs (core/confinement -> driver/microvm)",
-      "schema/core.capnp -> schema/driver.capnp (core/declaration -> driver/workerd)",
-    ]);
-    assert.deepEqual(stale, ["gone.mjs -> core.mjs"]);
-    // An import names the file Node loads: `./typed.js` and `./typed` name no
-    // file here, though TypeScript would read either as `./typed.ts`.
-    assert.deepEqual(unresolved, [
-      "feature.mjs imports missing.mjs, which is no tracked file",
-      "feature.mjs imports typed.js, which is no tracked file",
-      "feature.mjs imports typed, which is no tracked file",
-    ], "data (JSON) has no direction; a missing script does, and so does one Node would not find");
-  });
+  const dir = repository(t, files);
+  const listed = ["core.mjs -> driver.mjs", "gone.mjs -> core.mjs"];
+  const { found, unlisted, stale, unresolved } = directionProblems(dir, map, listed);
+  assert.deepEqual([...found.keys()].sort(), [
+    "core.mjs -> cloudflare:workers",
+    "core.mjs -> driver.mjs",
+    "crate/src/core.rs -> crate/src/driver.rs",
+    "schema/core.capnp -> schema/driver.capnp",
+  ], "a feature may use a driver's platform module; Node and packages are no driver");
+  assert.deepEqual(unlisted, [
+    "core.mjs -> cloudflare:workers (core/declaration -> driver/workerd)",
+    "crate/src/core.rs -> crate/src/driver.rs (core/confinement -> driver/microvm)",
+    "schema/core.capnp -> schema/driver.capnp (core/declaration -> driver/workerd)",
+  ]);
+  assert.deepEqual(stale, ["gone.mjs -> core.mjs"]);
+  // An import names the file Node loads: `./typed.js` and `./typed` name no
+  // file here, though TypeScript would read either as `./typed.ts`.
+  assert.deepEqual(unresolved, [
+    "feature.mjs imports missing.mjs, which is no tracked file",
+    "feature.mjs imports typed.js, which is no tracked file",
+    "feature.mjs imports typed, which is no tracked file",
+  ], "data (JSON) has no direction; a missing script does, and so does one Node would not find");
 });
 
 test("core is under ADR-0081's ceiling, which its frontmatter states", () => {
