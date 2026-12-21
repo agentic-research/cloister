@@ -1,14 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// A JSON-Schema validator for the subset cloister's vendored schemas use —
-// ADR-0067 L1.
+// A JSON-Schema validator for the subset cloister's schemas use — ADR-0067 L1:
+// LLO's pinned confinement/v1 and execution/v1 schemas, and the published
+// cluster.toml schema.
+//
+// It lives beside the execution contract (`llo-execution-contract.mjs`), the
+// one reader that ships, which validates every request it sends LLO and every
+// reply. The rails, generators and tests import it from here, since `cli/`
+// imports nothing from them.
 //
 // ## Why not a library
 //
-// cloister has no JSON-Schema dependency and adding one to validate two files
+// cloister has no JSON-Schema dependency and adding one to validate these files
 // is a poor trade against a supply-chain surface threat model §17.1 already
-// spends effort keeping small. The subset here is 15 validating keywords, all
-// enumerated from the schemas actually vendored.
+// spends effort keeping small. The keywords it implements are the ones those
+// schemas use, `IMPLEMENTED` below.
 //
 // ## The property that makes a hand validator safe
 //
@@ -32,7 +38,21 @@ const IMPLEMENTED = new Set([
   // confinement/v1's §4 `port` and §3 `connectLocal` are each one value or a
   // non-empty list of distinct values (ley-line-open-e2c33f).
   "minItems", "uniqueItems",
+  // execution/v1 writes a capnp `Data` field as base64 text (LLO
+  // schema-bridge's JSON-schema output): a grant's signature.
+  "contentEncoding",
 ]);
+
+/** The one `contentEncoding` implemented: RFC 4648 §4's base64. */
+const BASE64 = "base64";
+
+/**
+ * Whether `text` is base64 as RFC 4648 §4 writes it: the standard alphabet,
+ * padded, and the bits the padding leaves over zero. Decoding and encoding
+ * again gives that form; any other text (the URL alphabet, a missing pad, a
+ * space, a character outside the alphabet, stray bits) comes back changed.
+ */
+const isBase64 = (text) => Buffer.from(text, "base64").toString("base64") === text;
 
 /**
  * JSON-Schema instance equality for `uniqueItems`: structural, with object key
@@ -55,8 +75,13 @@ export class UnsupportedSchemaError extends Error {
 function typeOf(value) {
   if (value === null) return "null";
   if (Array.isArray(value)) return "array";
-  if (Number.isInteger(value)) return "integer";
-  return typeof value === "number" ? "number" : typeof value;
+  if (typeof value === "number") {
+    // JSON has no NaN or Infinity (JSON.stringify writes each as null), so a
+    // non-finite number is a JSON number of neither type.
+    if (!Number.isFinite(value)) return "non-finite number";
+    return Number.isInteger(value) ? "integer" : "number";
+  }
+  return typeof value;
 }
 
 function matchesType(value, expected) {
@@ -91,12 +116,26 @@ function refuseUnimplemented(schema, path) {
     if (!ANNOTATIONS.has(key) && !IMPLEMENTED.has(key)) {
       throw new UnsupportedSchemaError(
         `schema at ${path} uses unimplemented keyword ${JSON.stringify(key)}. ` +
-        `Implement it in gen/lib/json-schema-subset.mjs rather than ignoring it — ` +
+        `Implement it in cli/lib/runtime/json-schema-subset.mjs rather than ignoring it — ` +
         `an ignored constraint is a check that reports valid without looking.`,
       );
     }
   }
+  if (schema.contentEncoding !== undefined && schema.contentEncoding !== BASE64) {
+    throw new UnsupportedSchemaError(
+      `schema at ${path} uses contentEncoding ${JSON.stringify(schema.contentEncoding)}; ` +
+      `only ${JSON.stringify(BASE64)} is implemented`,
+    );
+  }
 }
+
+/**
+ * `object[name]` when `object` has it as its own property, else undefined. A
+ * document's names and a ref's are read here, so a name an object inherits
+ * (`constructor`, `toString`) is no property and no definition.
+ */
+const own = (object, name) =>
+  (object !== undefined && object !== null && Object.hasOwn(object, name) ? object[name] : undefined);
 
 function resolveRef(ref, root) {
   const m = /^#\/\$defs\/([A-Za-z0-9_-]+)$/.exec(ref);
@@ -105,7 +144,7 @@ function resolveRef(ref, root) {
       `only local "#/$defs/<name>" refs are resolvable, got ${JSON.stringify(ref)}`,
     );
   }
-  const target = root.$defs?.[m[1]];
+  const target = own(root.$defs, m[1]);
   if (target === undefined) {
     throw new UnsupportedSchemaError(`$ref ${JSON.stringify(ref)} resolves to nothing`);
   }
@@ -156,6 +195,9 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
   if (schema.maximum !== undefined && typeof value === "number" && value > schema.maximum) {
     errors.push(`${path}: ${value} above maximum ${schema.maximum}`);
   }
+  if (schema.contentEncoding !== undefined && typeof value === "string" && !isBase64(value)) {
+    errors.push(`${path}: not ${BASE64} as RFC 4648 §4 writes it (the standard alphabet, padded)`);
+  }
 
   if (schema.oneOf !== undefined) {
     // Every branch's complaints together bury the useful one. When no branch
@@ -180,10 +222,10 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
       errors.push(`${path}: fewer than minProperties ${schema.minProperties}`);
     }
     for (const req of schema.required ?? []) {
-      if (!(req in value)) errors.push(`${path}: missing required property ${JSON.stringify(req)}`);
+      if (!Object.hasOwn(value, req)) errors.push(`${path}: missing required property ${JSON.stringify(req)}`);
     }
     for (const [k, v] of Object.entries(value)) {
-      const sub = schema.properties?.[k];
+      const sub = own(schema.properties, k);
       if (sub !== undefined) {
         errors.push(...validate(v, sub, { root, path: `${path}.${k}` }));
       } else if (schema.additionalProperties === false) {

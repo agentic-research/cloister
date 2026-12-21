@@ -6,6 +6,8 @@
 // from beside this file, so a one-file build carries it.
 import GENERATED_TOOLS from "../../../src/generated/llo-execution-tools.json" with { type: "json" };
 
+import { validate } from "./json-schema-subset.mjs";
+
 if (!Array.isArray(GENERATED_TOOLS) || GENERATED_TOOLS.length === 0) {
   throw new Error("LLO execution tool artifact must be a non-empty array");
 }
@@ -57,75 +59,11 @@ function requireObject(value, label) {
   return value;
 }
 
-function resolveRef(schema, root) {
-  if (typeof schema?.$ref !== "string") return schema;
-  const prefix = "#/$defs/";
-  if (!schema.$ref.startsWith(prefix)) {
-    throw new Error(`unsupported generated LLO schema reference ${schema.$ref}`);
-  }
-  const resolved = root.$defs?.[schema.$ref.slice(prefix.length)];
-  if (!resolved) throw new Error(`unresolved generated LLO schema reference ${schema.$ref}`);
-  return resolved;
-}
-
-function validateValue(value, schema, root, path) {
-  const resolved = resolveRef(schema, root);
-  if (resolved.const !== undefined && value !== resolved.const) {
-    throw new TypeError(`${path} must equal ${JSON.stringify(resolved.const)}`);
-  }
-  if (Array.isArray(resolved.enum) && !resolved.enum.includes(value)) {
-    throw new TypeError(`${path} has an invalid enum value`);
-  }
-  if (typeof resolved.minimum === "number" && typeof value === "number" && value < resolved.minimum) {
-    throw new TypeError(`${path} must be >= ${resolved.minimum}`);
-  }
-  switch (resolved.type) {
-    case "object": {
-      if (!value || typeof value !== "object" || Array.isArray(value)) {
-        throw new TypeError(`${path} must be an object`);
-      }
-      for (const required of resolved.required ?? []) {
-        if (!Object.hasOwn(value, required)) {
-          throw new TypeError(`${path}.${required} is required by the generated schema`);
-        }
-      }
-      for (const [name, child] of Object.entries(value)) {
-        const childSchema = resolved.properties?.[name];
-        if (!childSchema) {
-          if (resolved.additionalProperties === false) {
-            throw new TypeError(`${path}.${name} is not declared by the generated schema`);
-          }
-          continue;
-        }
-        validateValue(child, childSchema, root, `${path}.${name}`);
-      }
-      return;
-    }
-    case "array":
-      if (!Array.isArray(value)) throw new TypeError(`${path} must be an array`);
-      for (const [index, child] of value.entries()) {
-        validateValue(child, resolved.items, root, `${path}[${index}]`);
-      }
-      return;
-    case "string":
-      if (typeof value !== "string") throw new TypeError(`${path} must be a string`);
-      return;
-    case "integer":
-      if (!Number.isInteger(value)) throw new TypeError(`${path} must be an integer`);
-      return;
-    case "number":
-      if (typeof value !== "number" || !Number.isFinite(value)) {
-        throw new TypeError(`${path} must be a number`);
-      }
-      return;
-    case "boolean":
-      if (typeof value !== "boolean") throw new TypeError(`${path} must be a boolean`);
-      return;
-    case "null":
-      if (value !== null) throw new TypeError(`${path} must be null`);
-      return;
-    default:
-      throw new Error(`unsupported generated LLO schema type at ${path}`);
+/** Throws when `value` is not what `schema` admits, naming each problem. */
+function requireValid(value, schema, root, path) {
+  const problems = validate(value, schema, { root, path });
+  if (problems.length > 0) {
+    throw new TypeError(`${path} does not match the generated schema: ${problems.join("; ")}`);
   }
 }
 
@@ -147,11 +85,15 @@ export function validateLloExecutionResponse(operationName, value) {
   const schemaName = OUTPUT_SCHEMA_BY_OPERATION[operationName];
   const schema = SCHEMA_ROOT?.$defs?.[schemaName];
   if (!schema) throw new Error(`generated LLO response schema is missing: ${schemaName}`);
-  validateValue(value, schema, SCHEMA_ROOT, "response");
+  requireValid(value, schema, SCHEMA_ROOT, "response");
   return value;
 }
 
-/** Validate one complete UDS request against the pinned generated artifact. */
+/**
+ * Validate one complete UDS request against the pinned generated artifact.
+ * `callLloJson` checks the line it writes, read back, so what it sends is what
+ * was checked.
+ */
 export function validateLloExecutionRequest(value) {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("LLO execution request must be an object");
@@ -160,7 +102,7 @@ export function validateLloExecutionRequest(value) {
   if (!tool) throw new TypeError(`unknown generated LLO execution operation: ${value.op}`);
   const input = { ...value };
   delete input.op;
-  validateValue(input, tool.inputSchema, tool.inputSchema, "request");
+  requireValid(input, tool.inputSchema, tool.inputSchema, "request");
   return value;
 }
 

@@ -23,7 +23,7 @@ import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
 import { readClusterShape } from "../../lib/cluster/toml-to-cluster.mjs";
 import { tomlSchema } from "../../lib/cluster/toml-schema.mjs";
 import { isTable, resolve, resolveNamed, ROOT } from "../../lib/cluster/toml-shape.mjs";
-import { validate } from "../../../gen/lib/json-schema-subset.mjs";
+import { validate } from "../../lib/runtime/json-schema-subset.mjs";
 
 const SCHEMA = tomlSchema();
 

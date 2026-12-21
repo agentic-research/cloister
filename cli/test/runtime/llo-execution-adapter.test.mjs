@@ -10,7 +10,9 @@ import { join } from "node:path";
 
 import { verifyExecutionReceipt } from "../../lib/runtime/llo-execution-adapter.mjs";
 import {
+  callLloJson,
   LLO_RESOURCE_LIMITS_CAPABILITY,
+  LloClientError,
   lloProvision,
   requireResourceLimitsRevision,
   runLloEnvelope,
@@ -19,7 +21,9 @@ import {
   LLO_EXECUTION_OPERATIONS,
   lloExecutionRequest,
   lloExecutionTools,
+  validateLloExecutionResponse,
 } from "../../lib/runtime/llo-execution-contract.mjs";
+import { propertyPaths } from "../../lib/runtime/json-schema-subset.mjs";
 
 test("the checked-in LLO execution artifact matches its content pin", () => {
   const lock = JSON.parse(readFileSync(
@@ -64,7 +68,7 @@ test("Cloister derives LLO operation names from the generated artifact", () => {
   );
   assert.throws(
     () => lloExecutionRequest.inspect("run-1", -1),
-    /afterSequence must be >= 0/i,
+    /request\.afterSequence: -1 below minimum 0/,
   );
 });
 
@@ -248,7 +252,7 @@ test("the generated contract carries the OCI limits shape, not the pre-OCI one",
     const old = envelope({ ...OCI_LIMITS, [stale]: 1 });
     assert.throws(
       () => lloExecutionRequest.start(old.spec, old.grant),
-      new RegExp(`${stale} is not declared`),
+      new RegExp(`unexpected property "${stale}"`),
     );
   }
 });
@@ -340,6 +344,94 @@ test("a provision reply without casRoot (a pre-v0.29.0 LLO) is refused by the ge
     }),
     /the LLO daemon is older than v0\.29\.0: its provision reply has no casRoot \(added in v0\.29\.0\)\. Run an LLO execution daemon at v0\.29\.0 or later/,
   );
+});
+
+test("the client refuses a request the artifact does not admit before it connects, however it was built", async () => {
+  // Built by hand, not through lloExecutionRequest: a field the contract does
+  // not declare, a value below a minimum, and NaN, which JSON writes as null.
+  const refused = [
+    [
+      { op: "llo_execution_start", spec: envelope().spec, grant: { ...envelope().grant, cloisterInventedThis: true } },
+      /request\.grant: unexpected property "cloisterInventedThis"/,
+    ],
+    [{ op: "llo_execution_inspect", runId: "run-1", afterSequence: -1 }, /request\.afterSequence: -1 below minimum 0/],
+    [{ op: "llo_execution_inspect", runId: "run-1", afterSequence: Number.NaN }, /request\.afterSequence: expected integer, got null/],
+    [{ op: "llo_execution_unknown" }, /unknown generated LLO execution operation: llo_execution_unknown/],
+    [
+      // What is sent is the JSON text, which a toJSON makes differ from the
+      // object: the text is what is checked.
+      {
+        op: "llo_execution_inspect",
+        runId: "run-1",
+        afterSequence: 4,
+        toJSON: () => ({ op: "llo_execution_inspect", runId: "run-1", afterSequence: -1 }),
+      },
+      /request\.afterSequence: -1 below minimum 0/,
+    ],
+  ];
+  for (const [request, problem] of refused) {
+    let connects = 0;
+    const rejected = callLloJson("/run/llo.sock", request, {
+      connect: () => {
+        connects += 1;
+        throw new Error("the client connected for a request it should have refused");
+      },
+    });
+    await assert.rejects(rejected, (error) => {
+      assert.ok(error instanceof LloClientError, error.message);
+      assert.match(error.message, /^refusing to send an invalid llo_execution_\w+ request: /);
+      assert.match(error.message, problem);
+      return true;
+    });
+    assert.equal(connects, 0, `connected for ${JSON.stringify(request)}`);
+  }
+});
+
+test("every operation's reply is checked against a schema the artifact holds", () => {
+  // Each operation's reply is an object; a reply that is none is refused by
+  // the schema, not for want of one.
+  for (const operation of LLO_EXECUTION_OPERATIONS) {
+    assert.throws(
+      () => validateLloExecutionResponse(operation, []),
+      /^TypeError: response does not match the generated schema: response: expected object, got array$/,
+      operation,
+    );
+  }
+});
+
+test("a reply the artifact does not admit is refused, naming the field", async () => {
+  await assert.rejects(
+    lloProvision("/run/llo.sock", "microVm", "provision-3", {
+      connect: () => {
+        const socket = new EventEmitter();
+        socket.setEncoding = () => {};
+        socket.write = () => queueMicrotask(() => socket.emit(
+          "data",
+          '{"provisioned":"yes","backendId":"backend-1","casRoot":"/state/leyline/cas-volume/mnt/cas"}\n',
+        ));
+        socket.destroy = () => {};
+        return socket;
+      },
+    }),
+    /LLO returned an invalid llo_execution_provision response: response does not match the generated schema: response\.provisioned: expected boolean, got string/,
+  );
+});
+
+test("every schema the artifact holds uses only keywords the validator implements", () => {
+  // propertyPaths reads every schema it reaches and throws on a keyword the
+  // validator does not implement, so none is ignored when a request or reply
+  // is checked. Each definition is read as well as each tool's input, since a
+  // reply's schema is a definition no input reaches.
+  let read = 0;
+  for (const tool of lloExecutionTools()) {
+    propertyPaths(tool.inputSchema);
+    read += 1;
+    for (const definition of Object.values(tool.inputSchema.$defs ?? {})) {
+      propertyPaths(definition, { root: tool.inputSchema });
+      read += 1;
+    }
+  }
+  assert.ok(read > LLO_EXECUTION_OPERATIONS.length, "the artifact holds no definitions");
 });
 
 test("LLO UDS client rejects an unbounded response", async () => {

@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 
 import {
   lloExecutionRequest,
+  validateLloExecutionRequest,
   validateLloExecutionResponse,
 } from "./llo-execution-contract.mjs";
 
@@ -38,12 +39,26 @@ export class LloClientError extends Error {
  * Call one LLO execution/v1 operation over its newline-delimited UDS JSON
  * protocol. This is deliberately a transport client: policy, signing, and
  * host-path resolution remain outside Cloister and inside the LLO embedding.
+ *
+ * The line it writes is checked against the pinned artifact before anything
+ * connects, so a request the contract does not admit never reaches LLO,
+ * however it was built; the reply is checked against the same artifact.
  */
 export function callLloJson(socketPath, request, deps = {}) {
   const connect = deps.connect ?? createConnection;
   const timeoutMs = deps.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxResponseBytes = deps.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES;
   const operationName = request?.op;
+  let line;
+  try {
+    line = JSON.stringify(request);
+    validateLloExecutionRequest(JSON.parse(line));
+  } catch (error) {
+    return Promise.reject(new LloClientError(
+      `refusing to send an invalid ${operationName ?? "execution"} request: ${error.message}`,
+      { socketPath, request, cause: error },
+    ));
+  }
   return new Promise((resolve, reject) => {
     let settled = false;
     let buffer = "";
@@ -101,7 +116,7 @@ export function callLloJson(socketPath, request, deps = {}) {
       ));
     });
     try {
-      socket.write(`${JSON.stringify(request)}\n`);
+      socket.write(`${line}\n`);
     } catch (error) {
       finish(reject, new LloClientError(
         `unable to send request to LLO execution socket ${socketPath}: ${error.message}`,

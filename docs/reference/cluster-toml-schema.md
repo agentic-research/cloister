@@ -121,7 +121,7 @@ The struct names survive as definitions (`#/$defs/Bundle`,
 `cluster.capnp` declares for other files are left out.
 
 The schema uses only the keywords cloister's own validator implements
-(`gen/lib/json-schema-subset.mjs`), so a test holds every `cluster.toml`
+(`cli/lib/runtime/json-schema-subset.mjs`), so a test holds every `cluster.toml`
 in the repository to it, along with everything cloister's writer emits.
 
 ## Checked against real tools
