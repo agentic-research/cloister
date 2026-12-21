@@ -19,6 +19,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
 import { COMMANDS, GLOBAL_OPTIONS, argumentLabel, flagLabel } from "../cli/surface.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -151,4 +152,4 @@ function main() {
   process.stdout.write(`gen-cli-docs: wrote docs/reference/cli.md (${COMMANDS.length} commands)\n`);
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) main();
+if (startedAsScript(import.meta)) main();

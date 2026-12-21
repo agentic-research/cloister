@@ -11,11 +11,12 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { devNull, tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { changelogFragmentProblems, changelogProblems, readFragment } from "../../lint/changelog-fragments.mjs";
+import { readImports } from "../../lint/lib/script-imports.mjs";
 import { fold, foldedChangelog } from "../changelog-fold.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -239,11 +240,29 @@ test("a fold refuses what the rail refuses, and changes nothing", (t) => {
   assert.equal(readFileSync(join(twice, "CHANGELOG.md"), "utf8"), LOG);
 });
 
+/**
+ * `entry` and each module of this tree it imports, and each they import, read
+ * with TypeScript's parser. A module that loads code by a name it computes is
+ * refused: what it loads could not be copied.
+ */
+function withImports(entry) {
+  const modules = new Set();
+  const visit = (path) => {
+    if (modules.has(path)) return;
+    modules.add(path);
+    const { specifiers, loaders } = readImports(path, readFileSync(join(ROOT, path), "utf8"));
+    assert.deepEqual(loaders, [], `${path} loads only modules it names`);
+    for (const spec of specifiers) if (spec.startsWith(".")) visit(posix.join(posix.dirname(path), spec));
+  };
+  visit(entry);
+  return [...modules];
+}
+
 test("the command folds this tree's entries, or says there are none", (t) => {
   // The command folds the tree it lies in, so it is run from a copy: itself
-  // and the modules it imports, in a tree of this test's. A module it comes
-  // to import is added here.
-  const COMMAND = ["gen/changelog-fold.mjs", "lint/changelog-fragments.mjs", "lint/lib/tracked-files.mjs"];
+  // and each module of this tree it imports, in a tree of this test's.
+  const COMMAND = withImports("gen/changelog-fold.mjs");
+  assert.ok(COMMAND.includes("lint/changelog-fragments.mjs"), "the command's imports are read");
   const root = repository(t, {
     "CHANGELOG.md": LOG,
     "changes/cloister-abc123.md": entry("2026-12", "From one change"),

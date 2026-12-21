@@ -434,6 +434,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   return 0;
 }
 
-if (startedAsScript(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   main().then((c) => process.exit(c));
 }

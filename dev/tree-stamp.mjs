@@ -38,6 +38,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync, readlinkSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /**
  * The environment git is run with: this process's, without git's own
@@ -168,4 +169,4 @@ export function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exitCode = main();
+if (startedAsScript(import.meta)) process.exitCode = main();

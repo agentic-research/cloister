@@ -25,6 +25,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
@@ -90,7 +92,7 @@ export function findViolations(root = ROOT) {
   return violations;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (startedAsScript(import.meta)) {
   const violations = findViolations();
   if (violations.length > 0) {
     console.error(

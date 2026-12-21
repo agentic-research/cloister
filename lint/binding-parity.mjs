@@ -87,6 +87,7 @@ import { recipeNames } from "../gen/recipes.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, NAME_TYPES, envReads } from "./lib/env-reads.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
 import { isDevInput, MODE } from "./no-dev-mode.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -506,6 +507,6 @@ async function main() {
   return 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (startedAsScript(import.meta)) {
   process.exit(await main());
 }

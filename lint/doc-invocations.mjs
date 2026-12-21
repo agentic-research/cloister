@@ -55,6 +55,7 @@ import { COMMANDS, GLOBAL_OPTIONS, commandFor } from "../cli/surface.mjs";
 import { isDatedRecord } from "./lib/dated-records.mjs";
 import { listedTasks } from "./lib/task-list.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SHELL_FENCES = new Set(["sh", "bash", "shell", "console"]);
@@ -379,4 +380,4 @@ function main() {
   console.log(`lint-doc-invocations: OK — ${checked} documented invocation(s) hold; ${flagsUnchecked} name a command whose flags cli/surface.mjs does not declare, so their flags were not checked`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (startedAsScript(import.meta)) main();

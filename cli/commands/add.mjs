@@ -301,7 +301,7 @@ async function resolveAllAndWriteLockfile(tomlString, lockPath, { fetchImpl, log
 }
 
 // Run when invoked as a script (not when imported by tests).
-const invokedAsScript = startedAsScript(import.meta.url);
+const invokedAsScript = startedAsScript(import.meta);
 if (invokedAsScript) {
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),

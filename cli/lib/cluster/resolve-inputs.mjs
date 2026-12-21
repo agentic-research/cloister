@@ -65,7 +65,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { resolve as resolvePath, dirname } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { writeLockfile } from "./lockfile.mjs";
 import { imageName, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
@@ -1531,7 +1531,7 @@ export async function main(_argv = process.argv.slice(2), deps = {}) {
 }
 
 // Run when invoked as a script (not when imported by tests).
-const invokedAsScript = startedAsScript(import.meta.url);
+const invokedAsScript = startedAsScript(import.meta);
 if (invokedAsScript) {
   process.exitCode = await main();
 }

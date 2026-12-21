@@ -30,6 +30,8 @@ import { existsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 const REPO = resolve(__dirname, "..");
@@ -216,7 +218,7 @@ async function runLint() {
 }
 
 // Only run when invoked directly; test imports skip this block.
-const invokedDirectly = import.meta.url === pathToFileURL(process.argv[1] ?? "").href;
+const invokedDirectly = startedAsScript(import.meta);
 if (invokedDirectly) {
   runLint();
 }

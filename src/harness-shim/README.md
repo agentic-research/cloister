@@ -49,7 +49,7 @@ export CLOISTER_BASE_URL="https://cloister.example"
 export HARNESS_SHIM_CERT_B64=...        # from notme (see "Cert source" below)
 export HARNESS_SHIM_PRIV_SEED_B64=...
 export HARNESS_SHIM_PUBKEY_B64=...
-node src/harness-shim/index.js        # after `tsc -p src/harness-shim`
+node src/harness-shim/main.ts
 ```
 
 Then point the harness at the shim (the path segment selects the cloister

@@ -48,6 +48,6 @@ async function main(args = process.argv.slice(2)) {
   }
 }
 
-if (startedAsScript(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   process.exit(await main());
 }

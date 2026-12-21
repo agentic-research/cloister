@@ -36,6 +36,7 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 import { parseScript, trackedScripts } from "./lib/scripts.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NAMES = new Set(["replace", "replaceAll"]);
@@ -111,7 +112,7 @@ export function problems(root = ROOT) {
   return out;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const found = problems();
   if (found.length > 0) {
     console.error(`lint-replacement-text: ${found.length} replacement(s) not written at the call:`);

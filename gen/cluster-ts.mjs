@@ -21,6 +21,7 @@ import { fileURLToPath } from "node:url";
 
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
 import { parseTomlToCluster, renderClusterTs } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const OUTPUT = "src/generated/cluster.ts";
@@ -73,4 +74,4 @@ async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) process.exitCode = await main();
+if (startedAsScript(import.meta)) process.exitCode = await main();

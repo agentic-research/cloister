@@ -21,6 +21,7 @@ import { parse as parseYaml } from "yaml";
 
 import { namedExits } from "./lib/citations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const BUDGET_ADR = "docs/adr/0084-cloister-keeps-no-rust.md";
@@ -134,4 +135,4 @@ function main() {
   );
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (startedAsScript(import.meta)) main();

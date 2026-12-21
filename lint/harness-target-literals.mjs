@@ -26,6 +26,8 @@ import { readFileSync, existsSync, readdirSync, statSync } from "node:fs";
 import { resolve, dirname, relative, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The one file allowed to name providers. */
@@ -33,9 +35,10 @@ export const DECLARATION_FILE = "cluster.toml ([[gateway.harnessTargets]] + [[ga
 
 /**
  * Paths scanned — files, or directories walked recursively. The harness path,
- * where a literal would actually bite. `cli/lib/harness` is a DIRECTORY on
- * purpose: the harness logic moved there from dev/harness-dev.mjs, and a
- * rail that enumerates files goes blind to the next one added beside them.
+ * where a literal would actually bite. `cli/lib/harness` and `src/harness-shim`
+ * are DIRECTORIES on purpose: a rail that enumerates files goes blind to the
+ * next one added beside them, as it was when the harness logic moved into
+ * `cli/lib/harness` from dev/harness-dev.mjs.
  *
  * The two commands are the doors to that path. `cloister skills` read one
  * provider's state directory by name, whatever harness was declared, and
@@ -43,7 +46,7 @@ export const DECLARATION_FILE = "cluster.toml ([[gateway.harnessTargets]] + [[ga
  */
 export const SCANNED = [
   "dev/harness-dev.mjs",
-  "src/harness-shim/index.ts",
+  "src/harness-shim",
   "cli/lib/harness",
   "cli/commands/run.mjs",
   "cli/commands/skills.mjs",
@@ -215,6 +218,6 @@ function main() {
   return 1;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (startedAsScript(import.meta)) {
   process.exit(main());
 }

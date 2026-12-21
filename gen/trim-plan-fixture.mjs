@@ -31,9 +31,9 @@
 //   node gen/trim-plan-fixture.mjs [--whole] <plan.show.json> <out.json>
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { expandMapping } from "../cli/lib/facts/mapping.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const FACTS = new URL("../cli/lib/facts/mappings/", import.meta.url);
 // The Kubernetes mapping is not here: its plans render single nested blocks as
@@ -288,7 +288,7 @@ export function trimPlan(plan) {
   });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const args = process.argv.slice(2);
   const whole = args[0] === "--whole";
   const [input, output, extra] = whole ? args.slice(1) : args;

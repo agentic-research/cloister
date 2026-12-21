@@ -27,6 +27,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 
@@ -121,7 +123,7 @@ export function collectStringLogs() {
 }
 
 // ── CLI ──
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const violations = collectStringLogs();
   if (violations.length > 0) {
     console.error("lint-log-shape: FAIL — ad-hoc string logging on the trust/IO surface (cloister-bd7e51):");

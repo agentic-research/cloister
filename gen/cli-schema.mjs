@@ -30,6 +30,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = "manifest/cli.capnp";
@@ -194,4 +195,4 @@ function main(argv) {
   console.log(`cli-schema: wrote ${ZOD} and ${JSON_SCHEMA}`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (startedAsScript(import.meta)) main(process.argv.slice(2));

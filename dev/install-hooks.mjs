@@ -25,6 +25,8 @@ import { execFileSync } from "node:child_process";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 /** Where the hooks are kept, relative to a checkout's root. */
 export const HOOKS = "dev/git-hooks";
 
@@ -96,4 +98,4 @@ export function main(root = process.cwd(), { out = process.stdout, err = process
   }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) process.exitCode = main();
+if (startedAsScript(import.meta)) process.exitCode = main();

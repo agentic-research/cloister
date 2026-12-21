@@ -23,6 +23,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { generateClusterArtifacts } from "../cli/lib/cluster/generate.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const RECIPES = resolve(ROOT, "recipes");
@@ -89,4 +90,4 @@ async function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) process.exitCode = await main();
+if (startedAsScript(import.meta)) process.exitCode = await main();

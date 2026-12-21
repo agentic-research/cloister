@@ -19,8 +19,9 @@
 // what the smoke applies.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 import { parseAllDocuments } from "yaml";
+
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /**
  * `text`, with its one core v1 Service of type NodePort and port `portName`
@@ -49,7 +50,7 @@ export function publishNodePort(text, portName, nodePort) {
   return docs.map(String).join("");
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   if (process.argv.length !== 5) {
     console.error("usage: node dev/publish-node-port.mjs <manifest> <port name> <node port>");
     process.exit(2);

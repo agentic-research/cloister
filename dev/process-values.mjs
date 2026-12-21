@@ -22,10 +22,10 @@
 // It prints each value that differs, a line each, and exits 1 when one does.
 
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { envSource, listenAddresses, startOf } from "../cli/lib/cluster/connections.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 /**
  * What cluster.toml declares a bundle's process is started with in `env`: its
@@ -127,7 +127,7 @@ export function processFindings(declared, cmdline, environ) {
   return findings;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   if (process.argv.length !== 7) {
     console.error("usage: node dev/process-values.mjs <cluster.toml> <bundle> <env> <cmdline file> <environ file>");
     process.exit(2);

@@ -390,7 +390,7 @@ export async function main(argv, deps = {}) {
 }
 
 // Run when invoked directly (handles both `node cli-init.mjs` and import).
-const invokedDirectly = startedAsScript(import.meta.url);
+const invokedDirectly = startedAsScript(import.meta);
 
 if (invokedDirectly) {
   // Drop `node` + script path; pass the rest to main.

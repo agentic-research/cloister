@@ -62,6 +62,8 @@ import { join, relative, resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import TOML from "smol-toml";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const VECTORS_REL = "test/wire/fixtures/llo-net-vectors.json";
 const RS = join(ROOT, "rs");
@@ -483,4 +485,4 @@ function normalize(v) {
   return v.replace(/^v/, "");
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) main();
+if (startedAsScript(import.meta)) main();

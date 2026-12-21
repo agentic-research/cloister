@@ -28,6 +28,7 @@ import { hostNameIn, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { tomlSchema } from "../cli/lib/cluster/toml-schema.mjs";
 import { resolve as resolveRef } from "../cli/lib/cluster/toml-shape.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SOURCE = resolve(ROOT, "cluster.toml");
@@ -337,4 +338,4 @@ async function main() {
   process.stdout.write("gen-topology-docs: wrote docs/reference/bundle-topology.md\n");
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) await main();
+if (startedAsScript(import.meta)) await main();

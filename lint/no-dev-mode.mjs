@@ -63,6 +63,7 @@ import { GATEWAY_CONFIG_FILE } from "../cli/lib/cluster/gateway-config.mjs";
 import { envRowsOf } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { evalGatewayConfig } from "./lib/workerd-config.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -224,4 +225,4 @@ async function main() {
   console.log(`lint-no-dev-mode: OK — no dev mode in ${result.read.map((r) => `${r.file} (${r.entries} ${r.of})`).join(", ")}`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+if (startedAsScript(import.meta)) await main();

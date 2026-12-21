@@ -22,7 +22,7 @@
 
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import {
   CHANGELOG,
@@ -32,6 +32,7 @@ import {
   changelogProblems,
   changelogSections,
 } from "../lint/changelog-fragments.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -121,4 +122,4 @@ function main() {
   for (const file of folded) console.log(`  ${file}`);
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main();
+if (startedAsScript(import.meta)) main();

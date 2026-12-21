@@ -24,6 +24,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 const SCAN_DIRS = ["src/storage", "src/wire", "src/routes"].map((d) => resolve(REPO_ROOT, d));
@@ -107,7 +109,7 @@ export function collectSilentSwallows() {
 }
 
 // ── CLI ──
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const violations = collectSilentSwallows();
   if (violations.length > 0) {
     console.error("lint-silent-swallow: FAIL — a bare `catch {}` silently discards an error (cloister-bd7210):");

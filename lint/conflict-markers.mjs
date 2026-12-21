@@ -25,6 +25,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { trackedFiles as gitTrackedFiles } from "./lib/tracked-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -74,7 +75,7 @@ export function scanTree(root = ROOT) {
   return out;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const violations = scanTree();
   if (violations.length > 0) {
     console.error(`lint-conflict-markers: ${violations.length} merge-conflict marker(s) in tracked files:`);

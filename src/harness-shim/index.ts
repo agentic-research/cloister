@@ -13,8 +13,9 @@
 //   Claude Code:  ANTHROPIC_BASE_URL=http://127.0.0.1:8799/vault/proxy/anthropic
 //
 // This is a HOST-SIDE Node program (workerd can't spawn processes — ADR-0033),
-// deliberately outside the workers tsconfig. Run with Node 20+ (global fetch +
-// Web Crypto Ed25519). Config comes from env; see README.md.
+// deliberately outside the workers tsconfig. `main.ts` starts it, on a Node
+// that `engines.node` in package.json admits, which strips its types. Config
+// comes from env; see README.md.
 //
 // v1 cert source is a loaded dev cert (env); live notme minting is a `CertSource`
 // that may now be async (cloister-f2338f). v1 holds the ephemeral key in-process;
@@ -172,12 +173,13 @@ function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
   return { port, cloisterBaseUrl, identity: envCertSource(getEnv), preserveAuth };
 }
 
-// Entrypoint — only runs when invoked directly (`node index.ts`, as the CLI
-// starts it, Node stripping its types), not on import.
-if (process.argv[1] !== undefined && /index\.(ts|js)$/.test(process.argv[1])) {
-  const getEnv = (k: string) => process.env[k];
+/**
+ * Starts the shim with the configuration `getEnv` gives it. `main.ts` calls it
+ * with the process's environment; importing this module starts nothing.
+ */
+export function startShim(getEnv: (k: string) => string | undefined) {
   const cfg = loadConfig(getEnv);
-  createShimServer(cfg, () => cfg.identity).listen(cfg.port, "127.0.0.1", () => {
+  return createShimServer(cfg, () => cfg.identity).listen(cfg.port, "127.0.0.1", () => {
     // eslint-disable-next-line no-console -- operator-facing startup line
     console.log(`harness-shim listening on http://127.0.0.1:${cfg.port} → ${cfg.cloisterBaseUrl}`);
   });

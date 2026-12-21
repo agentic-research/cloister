@@ -50,6 +50,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { WITHHELD } from "../cli/lib/cluster/withheld-fields.mjs";
 import { isVoid, ROOT, taggedUnion, TOML_DERIVED, TOML_SUGAR } from "../cli/lib/cluster/toml-shape.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 export const SOURCE_PATH = fileURLToPath(new URL("../src/generated/cluster.schema.json", import.meta.url));
 export const SCHEMA_PATH = fileURLToPath(new URL("../schema/cluster.toml.schema.json", import.meta.url));
@@ -222,7 +223,7 @@ export function renderSchema(schema) {
   return `${JSON.stringify(schema, null, 2)}\n`;
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const text = renderSchema(buildTomlSchema());
   if (process.argv.includes("--check")) {
     let committed = "";
