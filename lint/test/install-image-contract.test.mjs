@@ -29,7 +29,7 @@ test("the image runs the real first-time install and installed confinement binar
   // The image installs the pnpm package.json pins and states no version of
   // its own; lint/test/pnpm-pin.test.mjs runs the instruction.
   assert.match(dockerfile, /require\("\.\/package\.json"\)\.packageManager/);
-  assert.match(dockerfile, /chalk.*smol-toml.*tsx/s);
+  assert.match(dockerfile, /smol-toml.*tsx/s);
   assert.match(dockerfile, /cloister skills list/);
   assert.match(dockerfile, /cloister cluster generate --check/);
   assert.match(dockerfile, /cloister run .*--dry-run/);

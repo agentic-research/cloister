@@ -1,40 +1,68 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The CLI's output: where it writes, and whether it colours what it writes.
+// Node styles text itself (`util.styleText`), with the escape codes chalk
+// wrote, so the CLI takes no package for it.
 
-import { Chalk } from "chalk";
+import { inspect, styleText } from "node:util";
+
+/** The styles `util.styleText` applies, by the names it takes: Node's own list. */
+const STYLES = Object.keys(inspect.colors);
 
 function hasEnv(env, name) {
   return Object.prototype.hasOwnProperty.call(env ?? {}, name);
 }
 
-function forcedLevel(env) {
+/** What FORCE_COLOR says, when it is set: colour, unless it is 0, false or a number below 1. */
+function forcedColour(env) {
   if (!hasEnv(env, "FORCE_COLOR")) return null;
   const raw = String(env.FORCE_COLOR ?? "").trim().toLowerCase();
-  if (raw === "0" || raw === "false") return 0;
-  if (raw === "" || raw === "true") return 1;
+  if (raw === "0" || raw === "false") return false;
   const parsed = Number.parseInt(raw, 10);
-  return Number.isInteger(parsed) ? Math.max(0, Math.min(3, parsed)) : 1;
+  return Number.isInteger(parsed) ? parsed > 0 : true;
 }
 
-function terminalLevel(stream) {
-  if (!stream?.isTTY) return 0;
-  const depth = typeof stream.getColorDepth === "function" ? stream.getColorDepth() : 4;
-  if (depth >= 24) return 3;
-  if (depth >= 8) return 2;
-  return 1;
+/**
+ * Whether a terminal shows colour. Node gives a terminal's depth in bits, and
+ * one bit is two colours, black and white, with none to style in: what it
+ * reads `TERM=dumb` as.
+ */
+function terminalColour(stream, env) {
+  if (!stream?.isTTY) return false;
+  return typeof stream.getColorDepth !== "function" || stream.getColorDepth(env) >= 4;
 }
 
-function resolveLevel({ stdout, env, colorMode, json }) {
-  if (json || colorMode === "never") return 0;
-  if (colorMode === "always") {
-    return Math.max(1, forcedLevel(env) ?? 0, terminalLevel(stdout));
+function colourOn({ stdout, env, colorMode, json }) {
+  if (json || colorMode === "never") return false;
+  if (colorMode === "always") return true;
+  if (hasEnv(env, "NO_COLOR")) return false;
+  return forcedColour(env) ?? terminalColour(stdout, env);
+}
+
+/**
+ * `text` in `formats`, each line on its own, as chalk wrote it: a viewer that
+ * resets styles at a line's end keeps them, and empty text stays empty.
+ */
+function paint(formats, text) {
+  if (text === "") return "";
+  return text.split(/(\r?\n)/)
+    .map((part, i) => (i % 2 === 1 ? part : styleText(formats, part, { validateStream: false })))
+    .join("");
+}
+
+/**
+ * A style: called on text, it applies its formats, and each property names
+ * one more (`style.red.bold(text)`). With colour off it returns the text.
+ */
+function styler(formats, colour) {
+  const apply = (text) => (colour && formats.length > 0 ? paint(formats, String(text)) : String(text));
+  for (const name of STYLES) {
+    Object.defineProperty(apply, name, { get: () => styler([...formats, name], colour) });
   }
-  if (hasEnv(env, "NO_COLOR")) return 0;
-  const forced = forcedLevel(env);
-  if (forced !== null) return forced;
-  return terminalLevel(stdout);
+  return apply;
 }
 
-/** Build one per-invocation renderer; never mutate Chalk's process-global level. */
+/** Build one per-invocation renderer; whether it colours is decided once, here. */
 export function createOutputContext({
   stdout = process.stdout,
   stderr = process.stderr,
@@ -42,12 +70,11 @@ export function createOutputContext({
   colorMode = "auto",
   json = false,
 } = {}) {
-  const level = resolveLevel({ stdout, env, colorMode, json });
-  const style = new Chalk({ level });
+  const colour = colourOn({ stdout, env, colorMode, json });
   return {
-    colorEnabled: level > 0,
+    colorEnabled: colour,
     json,
-    style,
+    style: styler([], colour),
     log(value = "") { stdout.write(`${value}\n`); },
     warn(value = "") { stderr.write(`${value}\n`); },
     error(value = "") { stderr.write(`${value}\n`); },

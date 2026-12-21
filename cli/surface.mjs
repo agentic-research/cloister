@@ -31,8 +31,9 @@
 //
 // ── Colour lives in the renderer ──────────────────────────────────────────
 //
-// No chalk here. Colour is a property of the help PROJECTION, not of a command's
-// identity — the docs emitter has to get clean markdown from the same source.
+// Nothing here colours text. Colour is a property of the help PROJECTION, not
+// of a command's identity — the docs emitter has to get clean markdown from the
+// same source.
 
 /**
  * The env-var contract between `cloister run` and the harness launcher.

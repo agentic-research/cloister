@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 
 import { COMMANDS, GLOBAL_OPTIONS, renderHelp, HARNESS_ENV } from "../surface.mjs";
 import { render as renderReference } from "../../gen/cli-docs.mjs";
+import { readImports } from "../../lint/lib/script-imports.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -61,13 +62,17 @@ test("global color controls appear in both terminal help and generated docs", ()
 });
 
 test("the declaration carries no ANSI colour — colour belongs to the renderer", () => {
-  // Chalk in the help renderer is fine. Chalk in the DECLARATION would leak
+  // Colour in the help renderer is fine. Colour in the DECLARATION would leak
   // escape codes into the generated markdown, which is the one place they must
-  // never appear.
+  // never appear. The CLI colours text with Node's util.styleText, through
+  // cli/lib/output.mjs, and the declaration imports neither.
   const raw = readFileSync(resolve(ROOT, "cli/surface.mjs"), "utf8");
   const ESC = String.fromCharCode(27);
   assert.ok(!raw.includes(ESC), "escape sequences must not appear in the declaration");
-  assert.doesNotMatch(raw, /from ["']chalk["']/, "the declaration must not import chalk");
+  const colouring = readImports("cli/surface.mjs", raw).specifiers.filter((specifier) =>
+    specifier === "node:util" || specifier === "util" ||
+    resolve(ROOT, "cli", specifier) === resolve(ROOT, "cli/lib/output.mjs"));
+  assert.deepEqual(colouring, [], "the declaration must not import what colours text");
 });
 
 test("the harness launcher reads every declared env name THROUGH the shared constant", () => {
