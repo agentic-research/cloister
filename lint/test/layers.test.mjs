@@ -20,12 +20,14 @@ import {
   RUNTIME,
   allowedImport,
   budgetProblem,
+  codeFiles,
   coreBudget,
   directionProblems,
   groupLines,
   inventory,
   layerOf,
   platformLayer,
+  resolveScript,
 } from "../layers.mjs";
 import { repository } from "./fixtures/repository.mjs";
 
@@ -57,6 +59,29 @@ test("on a fixture tree, an unclassified file and a stale entry are each reporte
   assert.deepEqual(unclassified, ["new.mjs"]);
   assert.deepEqual(unused, ["gone.mjs"]);
   assert.equal(byLayer.get("core/declaration").lines, 1);
+});
+
+test("on a fixture tree, the code is every tracked script of each ending, Rust file and schema, less a test's files and declaration files", (t) => {
+  const code = [
+    "a.js", "a.mjs", "a.cjs", "a.jsx", "a.ts", "a.mts", "a.cts", "a.tsx", "a.rs", "a.capnp",
+    // Only a path's own segments say it is a test's, and a vendored script is code.
+    "attest.mjs", "contest/a.mjs", "a.test/b.mjs", "vendor/a.mjs",
+  ];
+  const notCode = [
+    "a.d.ts", "a.d.mts", "a.d.cts",
+    "test/a.mjs", "src/test/a.ts", "crate/tests/a.rs", "src/__tests__/a.ts", "a.test.ts", "src/a.test.mjs",
+    "a.json", "a.toml", "a.md", "a.sh", "untracked.mjs",
+  ];
+  const dir = repository(t, Object.fromEntries([...code, ...notCode].map((path) => [path, "\n"])), { untracked: ["untracked.mjs"] });
+  assert.deepEqual(codeFiles(dir).sort(), [...code].sort());
+
+  // An import of a script that is not there names no tracked file, whatever its ending; data is no code.
+  const tracked = new Set(code);
+  for (const spec of ["./missing.cts", "./missing.tsx", "./missing.capnp", "./missing"]) {
+    assert.deepEqual(resolveScript("a.mjs", spec, tracked), { unresolved: spec.slice(2) }, spec);
+  }
+  assert.equal(resolveScript("a.mjs", "./a.cts", tracked), "a.cts");
+  assert.equal(resolveScript("a.mjs", "./missing.json", tracked), null);
 });
 
 test("the inventory adds up: every runtime line is counted once, in its group", () => {

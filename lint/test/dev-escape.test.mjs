@@ -7,7 +7,8 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { findDevEscapes, collectDevEscapes } from "../dev-escape.mjs";
+import { clusterTomls, collectDevEscapes, findDevEscapes } from "../dev-escape.mjs";
+import { repository } from "./fixtures/repository.mjs";
 
 test("flags a non-empty from inside an [inputs.*] section", () => {
   const toml = [
@@ -70,4 +71,25 @@ test("the shipped cluster.toml surface has no committed dev-escape", () => {
   // The live guard: recipes/rosary-dev/cluster.toml carried an absolute
   // file:/// override for one machine until this rail landed.
   assert.deepEqual(collectDevEscapes(), []);
+  const read = clusterTomls();
+  for (const file of ["cluster.toml", "recipes/rosary-dev/cluster.toml"]) assert.ok(read.includes(file), file);
+});
+
+test("each cluster.toml git tracks is read, wherever it is, and one it does not track is not", (t) => {
+  const escape = '[inputs.llo]\nfrom = "file:///abs/server.json"\n';
+  const dir = repository(t, {
+    "cluster.toml": escape,
+    "recipes/a/cluster.toml": escape,
+    // Beneath directories the walk this replaced skipped by name.
+    "workspace/cluster.toml": escape,
+    "dist/deep/er/cluster.toml": escape,
+    // An operator's own, which nobody who checks the tree out reads.
+    "mine/cluster.toml": escape,
+    // Not a cluster.toml.
+    "my-cluster.toml": escape,
+    "recipes/a/cluster.toml.example": escape,
+  }, { untracked: ["mine/cluster.toml"] });
+  const read = ["cluster.toml", "dist/deep/er/cluster.toml", "recipes/a/cluster.toml", "workspace/cluster.toml"];
+  assert.deepEqual(clusterTomls(dir).sort(), read);
+  assert.deepEqual(collectDevEscapes(dir).map((v) => v.rel).sort(), read);
 });
