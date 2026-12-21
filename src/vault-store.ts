@@ -11,7 +11,7 @@
 //   - **singleton** per cluster — one vault, one master KEK, one set of
 //     `allowedSubs` per credential (written before ADR-0021: the vault is now
 //     one instance per bundle, below; the KEK is still one unless
-//     VAULT_KEK_TENANT_SCOPED=1, see #resolveKekSource)
+//     VAULT_KEK_TENANT_SCOPED=1, see vaultKekSource)
 //
 // Keying: one instance per bundle, reached via
 // `env.VAULT_STORE.idFromName(bundleIdName)` in
@@ -719,7 +719,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       // a vault-wide outage with no retry path (cloister-2176e4 / dos-friend
       // pilot finding F3). The `=== p` guard handles the race where
       // another caller has already started a fresh derive.
-      const p = this.#resolveKekSource().resolve().then(deriveKEK);
+      const p = vaultKekSource(this.env, this.ctx.id).resolve().then(deriveKEK);
       p.catch(() => {
         if (this.kekPromise === p) this.kekPromise = null;
       });
@@ -767,7 +767,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     if (pinnedSpec === undefined) {
       // First call: write the pin. Don't throw — this is the
       // bootstrap path. Spec emptiness still fails in
-      // #resolveKekSource downstream, with a dedicated error
+      // vaultKekSource downstream, with a dedicated error
       // message; this method is silent on bootstrap.
       this.ctx.storage.sql.exec(
         "INSERT INTO vault_state (key, value) VALUES ('kek_source', ?)",
@@ -806,88 +806,6 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
           "credentials (same playbook as the kek_source rotation).",
       );
     }
-  }
-
-  /**
-   * Resolve the KEK source URL for this DO.
-   *
-   * Per ADR-0014 v2 (amendment 2026-05-12 / cloister-125199):
-   * `VAULT_KEK_SOURCE` MUST be a non-empty URL spec. The legacy
-   * `VAULT_KEK_SECRET` fallback, a binding of a fixed name holding the
-   * key, has been removed: the key is read from where the spec says.
-   * Dev contributors run `cloister dev bootstrap`, which writes
-   * `env://DEV_VAULT_KEK` and a generated key into `.env.local` for
-   * `wrangler dev`. Under workerd the gateway's host declares the spec in
-   * cluster.toml, and the variable an `env://` spec names as a secret,
-   * which the render binds (ADR-0090 §5, amended 2026-12-20). On
-   * Cloudflare it is the deployment's VAULT_KEK_SOURCE, which
-   * wrangler.toml declares.
-   *
-   * Empty / unset throws, with a message that says where to set it.
-   *
-   * ## Tenant-scoped KEK (ADR-0030 §A3 — opt-in via `VAULT_KEK_TENANT_SCOPED=1`)
-   *
-   * When the env var `VAULT_KEK_TENANT_SCOPED` is set to `"1"`, the
-   * resolver wraps the URL-spec loader with `buildKekScopeSource`'s
-   * cluster-scope path: the raw root from the operator's URL spec
-   * gets HKDF-derived per tenant (tenantName = this DO's
-   * `bundleIdName`), so each tenant's vault DO holds a DIFFERENT KEK
-   * even though the operator manages ONE root.
-   *
-   * This is OPT-IN to preserve data-recoverability on existing
-   * deployments: flipping it on changes the derived KEK for every
-   * tenant, making existing encrypted credentials unrecoverable
-   * (different KEK → different AES key → ciphertext won't decrypt).
-   * Operators flipping this on MUST migrate their stored credentials
-   * — that's their explicit decision under threat-model §13.7.3.
-   *
-   * Default (env var absent / not "1"): legacy single-KEK derivation.
-   * The ADR-0030 §D2 polymorphic boundary still works at the DO
-   * INSTANCE level via ADR-0021 `idFromName(bundleIdName)` (different
-   * SQLite storage per tenant); only the KEK is shared. Acceptable for
-   * the OSS-launch default; insufficient for cluster-master-compromise
-   * defense — which is exactly the trade-off threat-model §13.7.3
-   * makes explicit.
-   */
-  #resolveKekSource(): KekSource {
-    const env = this.env;
-    const kekEnv = kekSourceEnv(env);
-    const explicit = kekSourceSpec(env);
-    if (explicit.length === 0) {
-      throw new Error(
-        "vault: VAULT_KEK_SOURCE is unset, so the vault has no key (ADR-0014). It names where the key is: " +
-          `env://NAME, the variable NAME, or a key the helper bound as KEK_HELPER resolves (${HELPER_SCHEMES.join(", ")}). ` +
-          "Under workerd it is a configuration value of the gateway's host, declared in cluster.toml (ADR-0090 §5); " +
-          "under wrangler dev, `cloister dev bootstrap` writes one into .env.local; on Cloudflare it is the " +
-          "deployment's VAULT_KEK_SOURCE, which wrangler.toml declares.",
-      );
-    }
-    const tenantScoped = kekTenantScoped(env);
-    if (tenantScoped) {
-      // ADR-0030 §A3 cluster-tier KEK: HKDF-derive per tenant from the
-      // operator's root URL spec. Service-tier KEKs (operator-provisioned
-      // per service) are not in scope here — vault-1 only consumes
-      // cluster-tier; service-tier loaders live with the per-service
-      // routes that consume them.
-      //
-      // The tenantName is the DO's id.name (set when the route stub
-      // constructed via `idFromName(bundleIdName)` — ADR-0021 X-3
-      // seam). When `ctx.id.name` is undefined (id created via a
-      // path other than `idFromName`), fall back to "cluster" as the
-      // sentinel tenant — same KEK derivation across all DOs of this
-      // class. Operators flipping VAULT_KEK_TENANT_SCOPED=1 are
-      // expected to construct DOs via idFromName per ADR-0021; this
-      // fallback prevents a misconfig from minting an undecryptable
-      // KEK (cred-iso conformance stays parseable).
-      const tenantName = this.ctx.id.name ?? "cluster";
-      return buildKekScopeSource(
-        { kind: "cluster", tenantName },
-        explicit,
-        new Map(),
-        kekEnv,
-      );
-    }
-    return buildKekSource(explicit, kekEnv);
   }
 
   async #readRow(subjectFp: string, service: string): Promise<StoredCredential | null> {
@@ -951,6 +869,69 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       .toArray()
       .map((r) => (r as unknown as { service: string }).service);
   }
+}
+
+/**
+ * Where the vault instance that `id` names reads its key from (ADR-0014).
+ *
+ * `VAULT_KEK_SOURCE` is a non-empty URL spec, and the key is read from where
+ * it says (ADR-0014 v2, amended 2026-05-12 / cloister-125199): the legacy
+ * `VAULT_KEK_SECRET`, a binding of a fixed name holding the key, is gone. Dev
+ * contributors run `cloister dev bootstrap`, which writes `env://DEV_VAULT_KEK`
+ * and a generated key into `.env.local` for `wrangler dev`. Under workerd the
+ * gateway's host declares the spec in cluster.toml, and the variable an
+ * `env://` spec names as a secret, which the render binds (ADR-0090 §5,
+ * amended 2026-12-20). On Cloudflare it is the deployment's VAULT_KEK_SOURCE,
+ * which wrangler.toml declares. Empty or unset throws, with a message that
+ * says where to set it.
+ *
+ * ## Tenant-scoped KEK (ADR-0030 §A3, opt-in via `VAULT_KEK_TENANT_SCOPED=1`)
+ *
+ * Under it the key is HKDF-derived from the spec's root for the tenant the
+ * instance's name names (`buildKekScopeSource`'s cluster scope), so each
+ * tenant's vault holds a different key while the operator manages one root.
+ * The name is the `bundleIdName` the instance is reached by (ADR-0021).
+ * workerd gives an instance the name of the stub that woke it, when that stub
+ * was made by name (`idFromName`, `getByName`). One woken through an id with
+ * none (`idFromString`, `newUniqueId`) has none, even when the id is a name's,
+ * and it derives no key: the call that needs one fails (ADR-0030 §A3, amended
+ * 2026-12-21). A tenant to fall back on would give it another tenant's key,
+ * or one every nameless instance shares, by which stub woke it.
+ * `lint:vault-id-source` holds the gateway's code to ids made by name, and
+ * test/security/cross-tenant-vault.test.ts holds both halves in workerd.
+ *
+ * It is opt-in to keep existing data readable: turning it on changes every
+ * tenant's key, so credentials sealed before it cannot be opened after it.
+ * Operators turning it on must migrate their stored credentials, which is
+ * their explicit decision under threat-model §13.7.3. Off (unset, or not
+ * "1"), one key serves every instance: ADR-0021's `idFromName(bundleIdName)`
+ * still gives each bundle its own storage, and only the key is shared. That
+ * is acceptable for the OSS-launch default and insufficient against
+ * compromise of the cluster master, the trade-off threat-model §13.7.3 states.
+ */
+export function vaultKekSource(env: Env, id: DurableObjectId): KekSource {
+  const kekEnv = kekSourceEnv(env);
+  const explicit = kekSourceSpec(env);
+  if (explicit.length === 0) {
+    throw new Error(
+      "vault: VAULT_KEK_SOURCE is unset, so the vault has no key (ADR-0014). It names where the key is: " +
+        `env://NAME, the variable NAME, or a key the helper bound as KEK_HELPER resolves (${HELPER_SCHEMES.join(", ")}). ` +
+        "Under workerd it is a configuration value of the gateway's host, declared in cluster.toml (ADR-0090 §5); " +
+        "under wrangler dev, `cloister dev bootstrap` writes one into .env.local; on Cloudflare it is the " +
+        "deployment's VAULT_KEK_SOURCE, which wrangler.toml declares.",
+    );
+  }
+  if (!kekTenantScoped(env)) return buildKekSource(explicit, kekEnv);
+  // The cluster tier of ADR-0030 §A3: the vault reads no service-tier key,
+  // which the operator provisions per service.
+  if (id.name === undefined) {
+    throw new Error(
+      "vault: VAULT_KEK_TENANT_SCOPED derives each vault's key from its name, and this vault was woken through an id " +
+        "with none (idFromString or newUniqueId), so it derives no key. A vault is reached by its name: " +
+        "idFromName(bundleIdName) or getByName (ADR-0021; ADR-0030 §A3, amended 2026-12-21).",
+    );
+  }
+  return buildKekScopeSource({ kind: "cluster", tenantName: id.name }, explicit, new Map(), kekEnv);
 }
 
 /**

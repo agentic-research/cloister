@@ -385,6 +385,19 @@ What this rules out: per-tenant KEK derivation as the ONLY model
 operator-provisioning as the only model (HKDF-from-root is the
 substrate's identity rail and stays load-bearing).
 
+**Amended 2026-12-21:** under `VAULT_KEK_TENANT_SCOPED` the cluster tier
+derives each vault's key from the root for the name the vault is reached by,
+its `bundleIdName` (ADR-0021). The vault reads the name from its id
+(`vaultKekSource`, `src/vault-store.ts`). workerd gives an instance the name
+of the stub that woke it, when that stub was made by name (`idFromName`,
+`getByName`). An instance woken through an id with none (`idFromString`,
+`newUniqueId`) has none, even when the id is a name's, so it derives no key
+and the call that needs one fails. A tenant to fall back on would give such
+an instance another tenant's key, or one every such instance shares, by how
+it was woken. `test/security/cross-tenant-vault.test.ts` holds both in
+workerd, and `lint:vault-id-source` refuses, in the gateway's code, a read of
+`idFromString` or `newUniqueId` from what may be the vault's namespace.
+
 ### A4 — `app_protocol` extensibility: hybrid namespace
 
 **Decision:** label namespace mirrors HTTP-header / OCI-media-type

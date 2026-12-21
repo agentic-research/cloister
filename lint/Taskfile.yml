@@ -26,7 +26,7 @@ tasks:
       - node lint/timing-invariants.mjs
 
   lint:vault-id-source:
-    desc: "Forward-guard lint (cloister-93b0c2 / C6) — rejects `.newUniqueId(` calls in vault-touching source files. ADR-0021 mandates `idFromName(bundleIdName)` for vault DO id derivation; a drift to `newUniqueId()` would silently collapse every per-tenant KEK to the \"cluster\" fallback (see threat-model §13.7.3). No live violation today; defensive."
+    desc: "A vault is reached by its name (ADR-0021; cloister-93b0c2). Under VAULT_KEK_TENANT_SCOPED a vault's key is derived from the name its id carries, and workerd gives an instance woken through `newUniqueId` or `idFromString` none, so such a vault derives no key and the call fails (ADR-0030 §A3, amended 2026-12-21; threat-model §13.7.3). The rail reads the gateway's code with TypeScript's checker and refuses a read of a member that makes an id with no name from a value that may be the vault's namespace; its header says what it reads."
     cmds:
       - node lint/vault-id-source.mjs
 
