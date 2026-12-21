@@ -209,26 +209,30 @@ test("rail: it actually scans something, and for real patterns", () => {
   }
 });
 
-test("rail: a provider literal in CODE is caught", (t) => {
-  const file = resolve(ROOT, scannedFiles(ROOT)[0]);
-  const original = readFileSync(file, "utf8");
-  t.after(() => writeFileSync(file, original));
-
-  writeFileSync(file, original + '\nconst LEAK = process.env.ANTHROPIC_API_KEY;\n');
-  const hits = findViolations(ROOT);
-  assert.equal(hits.length, 1);
-  assert.equal(hits[0].pattern.toLowerCase(), "anthropic");
+test("rail: a provider literal in CODE is caught after each scanned file's own text", (t) => {
+  // Each scanned file is copied into a root of its own with the literal after
+  // its text, so whatever a file ends with, what follows it is read as code.
+  // The file is never written in place: a run stopped before the restore
+  // leaves a tracked file changed, and a test that reads it meanwhile reads
+  // the change.
+  for (const rel of scannedFiles(ROOT)) {
+    const text = readFileSync(resolve(ROOT, rel), "utf8");
+    const root = railFixture(t, { [rel]: `${text}\nconst LEAK = process.env.ANTHROPIC_API_KEY;\n` });
+    const hits = findViolations(root);
+    assert.equal(hits.length, 1, `${rel}: one finding`);
+    assert.equal(hits[0].pattern.toLowerCase(), "anthropic");
+    assert.equal(hits[0].line, text.split("\n").length + 1, `${rel}: the finding is the line added`);
+  }
 });
 
-test("rail: a provider name in a COMMENT is exempt", (t) => {
+test("rail: a provider name in a COMMENT is exempt after each scanned file's own text", (t) => {
   // Usage examples naming both harnesses are documentation worth keeping; a
   // rail that forced deleting them would earn a blanket suppression.
-  const file = resolve(ROOT, scannedFiles(ROOT)[0]);
-  const original = readFileSync(file, "utf8");
-  t.after(() => writeFileSync(file, original));
-
-  writeFileSync(file, original + '\n// example: export ANTHROPIC_BASE_URL=...\n/* openai too */\n');
-  assert.deepEqual(findViolations(ROOT), []);
+  for (const rel of scannedFiles(ROOT)) {
+    const text = readFileSync(resolve(ROOT, rel), "utf8");
+    const root = railFixture(t, { [rel]: `${text}\n// example: export ANTHROPIC_BASE_URL=...\n/* openai too */\n` });
+    assert.deepEqual(findViolations(root), [], rel);
+  }
 });
 
 /** A throwaway root holding `files` ({relPath: contents}); removed after `t`. */
