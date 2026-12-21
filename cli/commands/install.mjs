@@ -5,12 +5,15 @@ import {
   accessSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   readlinkSync,
+  rmdirSync,
   symlinkSync,
   unlinkSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
-import { delimiter, dirname, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { helpFor } from "../help.mjs";
@@ -159,14 +162,26 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
     const source = installCliLink(layout);
     verifyInstalledCommand(layout, root, env, spawn, ["--help"], "installed help check");
-    verifyInstalledCommand(
-      layout,
-      root,
-      env,
-      spawn,
-      ["run", "--dry-run", "--repo", root],
-      "installed confined-run check",
-    );
+    // A confined run is given a directory of its own to work in, never the
+    // checkout that serves it (ADR-0042, amended 2026-12-21), so the check
+    // names an empty one, made for it and removed after.
+    const repo = mkdtempSync(join(tmpdir(), "cloister-install-check-"));
+    try {
+      verifyInstalledCommand(
+        layout,
+        root,
+        env,
+        spawn,
+        ["run", "--dry-run", "--repo", repo],
+        "installed confined-run check",
+      );
+    } finally {
+      try {
+        rmdirSync(repo);
+      } catch (error) {
+        errLog(`cloister install: could not remove ${repo}: ${error.message}`);
+      }
+    }
 
     log(`cloister install: ${layout.cliLink} -> ${source}`);
     log(

@@ -28,6 +28,9 @@
 // people use loosely:
 //
 //   each --repo you name         readable + writable
+//   this checkout                reached by no grant, and refused as a --repo:
+//                                it serves the run, and holds its keys and the
+//                                code wrangler dev reloads (ADR-0042)
 //   ~/.ssh, ~/.aws, $HOME        EPERM — kernel-denied, not ENOENT, so the
 //                                boundary does not leak whether a path exists
 //   ANY OTHER REPO on the box    EPERM — this is the "and nothing else" half
@@ -169,7 +172,9 @@ export function validateRepos(repos) {
  * which a run refuses to start without (ADR-0061, amended 2026-12-20).
  *
  * The states of the skills are the ones `cloister skills list` prints, from
- * the function it reads them with.
+ * the function it reads them with. What the machine grants every confined run
+ * that reaches a tree the run is served from is reported the same way: a run
+ * refuses it, and the dry run says so and exits 0.
  *
  * @param {Awaited<ReturnType<typeof describeRun>>} described
  * @param {string[]} repos  the validated `--repo` set, in the order given
@@ -202,6 +207,7 @@ export function dryRunLines(described, repos) {
   lines.push(
     `  state:        ${confined.stateDir}   rw   (the harness's own state)`,
     `                ${confined.configFile}   rw   (its config file)`,
+    `  scratch:      ${confined.scratch}   rw   (TMPDIR: made for the run, removed when the harness ends)`,
     "  read-only:    the harness's install tree, system and tool directories, your",
     "                git configuration",
     "  confinement:  nono (kernel: Seatbelt/Landlock)",
@@ -224,6 +230,16 @@ export function dryRunLines(described, repos) {
       "",
       `A run refuses to start: ${refused.map((skill) => `${skill.name} is ${skill.state}`).join(", ")} ` +
       "(ADR-0061). `cloister skills list` says what each state needs.",
+    );
+  }
+  // What the machine grants every confined run that reaches a tree the run is
+  // served from (ADR-0042, amended 2026-12-21). A `--repo` that does is the
+  // command's, and refused before this is printed.
+  if (confined.served.length) {
+    lines.push(
+      "",
+      "A run refuses to start: what it grants reaches a tree it is served from (ADR-0042).",
+      ...confined.served.map((line) => `  ${line}`),
     );
   }
   return lines;
@@ -272,39 +288,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return 2;
   }
 
-  if (args.dryRun) {
-    // Everything a person needs to decide "is that the boundary I meant?" —
-    // and nothing minted, written, or launched to find out. It fails on what
-    // is wrong with the command or the declaration, as a run does, and
-    // reports what it finds on the machine: it exits 0 with a skill ABSENT,
-    // and says a run refuses to start. `cloister skills list` is the command
-    // whose exit code says whether the skills are as declared.
-    let described;
-    try {
-      described = await (deps.describeRun ?? describeRun)({
-        root: ROOT,
-        targetName: args.harness,
-        confined: args.sandbox,
-        wantsAudit: args.passthrough.includes("--audit"),
-      }, { ...deps.launchDeps });
-    } catch (e) {
-      if (e instanceof LaunchUsageError) { errLog(`cloister run: ${e.message}`); return 2; }
-      throw e;
-    }
-    for (const line of dryRunLines(described, repos)) log(line);
-    return 0;
-  }
-
-  if (!args.sandbox) {
-    errLog(
-      `cloister run: --no-sandbox disables kernel confinement. The harness will ` +
-      `have your full user's filesystem and network access. Debugging only.`,
-    );
-  }
-
   // The LaunchRequest is built from the flags this file already parsed. No
   // env round-trip: `repos` arrives as a string[] with a type, not as JSON in a
-  // variable whose name has to match on both sides of a spawn.
+  // variable whose name has to match on both sides of a spawn. A dry run reads
+  // the same request a run is given.
   //
   // Confinement is the POINT of this verb, so sandbox is present unless the
   // operator asked for it not to be — the opposite default to the underlying
@@ -322,11 +309,39 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       ? {
           provider: "nono",
           workdirs: repos,
+          // The flag's name, so a refusal names what was typed.
+          label: "--repo",
           harnessBin: args.harnessBin,
           harnessArgs: args.harnessArgs,
         }
       : null,
   };
+
+  if (args.dryRun) {
+    // Everything a person needs to decide "is that the boundary I meant?" —
+    // and nothing minted, written, or launched to find out. It fails on what
+    // is wrong with the command or the declaration, as a run does, and
+    // reports what it finds on the machine: it exits 0 with a skill ABSENT,
+    // and says a run refuses to start. `cloister skills list` is the command
+    // whose exit code says whether the skills are as declared.
+    let described;
+    try {
+      described = await (deps.describeRun ?? describeRun)(request, { ...deps.launchDeps });
+    } catch (e) {
+      if (e instanceof LaunchUsageError) { errLog(`cloister run: ${e.message}`); return 2; }
+      if (e instanceof PreconditionError) { errLog(`cloister run: ${e.message}`); return e.exitCode; }
+      throw e;
+    }
+    for (const line of dryRunLines(described, repos)) log(line);
+    return 0;
+  }
+
+  if (!args.sandbox) {
+    errLog(
+      `cloister run: --no-sandbox disables kernel confinement. The harness will ` +
+      `have your full user's filesystem and network access. Debugging only.`,
+    );
+  }
 
   // deps.launch is the seam the tests drive; the default is the real pipeline.
   const launchImpl = deps.launch ?? launch;

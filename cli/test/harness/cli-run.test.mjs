@@ -273,6 +273,10 @@ async function dryRun(t, argv, { skills = [], held = [], broken = [], launchDeps
       loadHarnessConfig: async () => ({ ...SHIPPED, skills: declared }),
       writeFileSync: () => assert.fail("a dry run writes nothing"),
       execFileSync: () => assert.fail("a dry run starts nothing"),
+      mkdirSync: () => assert.fail("a dry run makes nothing"),
+      // What the machine grants every confined run is the test's, so what the
+      // dry run reports of the machine is what the test placed there.
+      systemGrants: () => ({ readDirectories: [], readWriteDirectories: [], readFiles: [] }),
       ...launchDeps,
     },
   });
@@ -295,6 +299,11 @@ test("--dry-run names the harness the declaration resolves and the state directo
   const stateDir = join(byDefault.home, byDefault.target.stateDir);
   assert.ok(byDefault.out.includes(`  state:        ${stateDir}   rw   (the harness's own state)\n`), byDefault.out);
   assert.ok(byDefault.out.includes(`                ${stateDir}.json   rw   (its config file)\n`), byDefault.out);
+  // The agent's TMPDIR: a directory the run makes for itself and removes.
+  assert.match(
+    byDefault.out,
+    /\n  scratch:      \/.*\/cloister-run-<id>   rw   \(TMPDIR: made for the run, removed when the harness ends\)\n/,
+  );
   assert.doesNotMatch(byDefault.out, /declared default/);
 
   // Another declared harness, by its flag or by the variable a run reads.

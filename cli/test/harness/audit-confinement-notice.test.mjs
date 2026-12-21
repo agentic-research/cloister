@@ -17,6 +17,8 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,21 +26,45 @@ import { launch } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+/** The shipped harness targets and the services they name. */
+const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
+
+/** A directory of the test's own, removed when it ends. */
+function scratch(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/**
+ * The machine a run is planned on, for a test: a checkout of its own (which
+ * setup writes into), a home and a repository apart from it, and no system
+ * directory granted, so what the run grants is the test's.
+ */
+function machine(t) {
+  const root = scratch(t, "audit-notice-root-");
+  const home = scratch(t, "audit-notice-home-");
+  const repo = scratch(t, "audit-notice-repo-");
+  const deps = {
+    homedir: () => home,
+    systemGrants: () => ({ readDirectories: [], readWriteDirectories: [], readFiles: [] }),
+    // Skill verification has its own tests. Keep these warning-order tests
+    // independent of whichever personal skills happen to exist under $HOME.
+    loadHarnessConfig: async () => ({ ...SHIPPED, skills: [] }),
+  };
+  return { root, home, repo, deps };
+}
 
 /** Drive `launch` far enough to emit the notice, then stop before minting. */
-async function noticeFor({ credentialFileExists, sandbox = true }) {
+async function noticeFor(t, { credentialFileExists, sandbox = true }) {
+  const { root, home, repo, deps: placed } = machine(t);
   let out = "";
   const deps = {
+    ...placed,
     errLog: (m) => { out += `${m}\n`; },
     // Only the credential-file probe consults `exists` in a way that matters
     // here; everything else must resolve so the plan is built.
     exists: (p) => (p.endsWith(".credentials.json") ? credentialFileExists : true),
-    // Skill verification has its own tests. Keep these warning-order tests
-    // independent of whichever personal skills happen to exist under $HOME.
-    loadHarnessConfig: async (path) => ({
-      ...(await loadHarnessConfig(path)),
-      skills: [],
-    }),
     resolveNativeHelper: () => "/usr/bin/true",
     execFileSync: (file, args) => {
       if (file === "which") return "/usr/bin/true\n";
@@ -49,19 +75,19 @@ async function noticeFor({ credentialFileExists, sandbox = true }) {
     },
   };
   const request = {
-    root: ROOT,
+    root,
     targetName: "claude-code",
     setupOnly: true,
     wantsAudit: true,
     credentialEnv: {},           // no API key ⇒ audit mode
-    sandbox: sandbox ? { provider: "nono", workdirs: [ROOT], label: "--repo" } : null,
+    sandbox: sandbox ? { provider: "nono", workdirs: [repo], label: "--repo" } : null,
   };
   await assert.rejects(launch(request, deps), /STOP-BEFORE-MINT/);
-  return out;
+  return { out, home };
 }
 
-test("audit + confinement + NO credential file ⇒ the operator is told why, and how to fix it", async () => {
-  const out = await noticeFor({ credentialFileExists: false });
+test("audit + confinement + NO credential file ⇒ the operator is told why, and how to fix it", async (t) => {
+  const { out } = await noticeFor(t, { credentialFileExists: false });
   assert.match(out, /may be unauthenticated/, "the symptom must be named");
   assert.match(out, /deny_keychains_macos/, "…with the actual reason, not a vague warning");
   assert.match(out, /Not logged in/, "…and the message the operator will actually see");
@@ -69,7 +95,7 @@ test("audit + confinement + NO credential file ⇒ the operator is told why, and
   assert.match(out, /custody/, "the remedy must name the lane that works");
 });
 
-test("the notice is emitted BEFORE the minting step", async () => {
+test("the notice is emitted BEFORE the minting step", async (t) => {
   // Ordering matters: an operator who reads the notice and aborts must not have
   // caused a credential to be written.
   //
@@ -77,7 +103,7 @@ test("the notice is emitted BEFORE the minting step", async () => {
   // calls the minter, so the line is present in the log either way — an
   // absence assertion would fail against correct code, which is what the first
   // draft of this test did.
-  const out = await noticeFor({ credentialFileExists: false });
+  const { out } = await noticeFor(t, { credentialFileExists: false });
   const notice = out.indexOf("may be unauthenticated");
   const minting = out.indexOf("minting a fresh ephemeral");
   assert.notEqual(notice, -1, "the notice must be emitted");
@@ -89,28 +115,26 @@ test("the notice is emitted BEFORE the minting step", async () => {
   );
 });
 
-test("a credential FILE under the state dir suppresses it — that setup works", async () => {
+test("a credential FILE under the state dir suppresses it — that setup works", async (t) => {
   // The false-positive direction. `.claude` is granted rw under confinement, so
   // a file-based credential is readable and audit mode authenticates normally.
   // Warning there would be wrong and would erode the warning that matters.
-  const out = await noticeFor({ credentialFileExists: true });
+  const { out } = await noticeFor(t, { credentialFileExists: true });
   assert.doesNotMatch(out, /may be unauthenticated/);
 });
 
-test("UNCONFINED audit does not warn — the sandbox is what denies the keychain", async () => {
-  const out = await noticeFor({ credentialFileExists: false, sandbox: false });
+test("UNCONFINED audit does not warn — the sandbox is what denies the keychain", async (t) => {
+  const { out } = await noticeFor(t, { credentialFileExists: false, sandbox: false });
   assert.doesNotMatch(out, /may be unauthenticated/, "no confinement, no keychain denial");
 });
 
-test("the state dir the notice names is the one actually granted rw", async () => {
+test("the state dir the notice names is the one actually granted rw", async (t) => {
   // The notice tells the operator where it looked. If that path drifted from
   // the granted stateDir, the advice would point at a directory the harness
   // does not use — a plausible, wrong instruction.
-  const out = await noticeFor({ credentialFileExists: false });
-  const { loadHarnessConfig } = await import("../../lib/harness/targets.mjs");
-  const { targets } = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
-  const t = targets.find((x) => x.name === "claude-code");
-  assert.ok(out.includes(join(process.env.HOME ?? "", t.stateDir)), "must name the granted state dir");
+  const { out, home } = await noticeFor(t, { credentialFileExists: false });
+  const target = SHIPPED.targets.find((x) => x.name === "claude-code");
+  assert.ok(out.includes(join(home, target.stateDir)), "must name the granted state dir");
 });
 
 // ── the harness's OWN config paths must be granted (cloister-72f540) ───────
@@ -125,13 +149,15 @@ test("the state dir the notice names is the one actually granted rw", async () =
 // both granted, the harness starts and diagnoses ITSELF far more precisely than
 // cloister can infer.
 
-test("the plan grants the config FILE, not just the state directory", async () => {
+test("the plan grants the config FILE, not just the state directory", async (t) => {
   const { resolvePlan } = await import("../../lib/harness/launch.mjs");
+  const { root, repo, deps } = machine(t);
   const plan = await resolvePlan({
-    root: ROOT, targetName: "claude-code", setupOnly: true, wantsAudit: true,
+    root, targetName: "claude-code", setupOnly: true, wantsAudit: true,
     credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [ROOT], label: "--repo" },
+    sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
   }, {
+    ...deps,
     exists: () => true,
     execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",
@@ -147,15 +173,17 @@ test("the plan grants the config FILE, not just the state directory", async () =
   );
 });
 
-test("buildPolicy actually EMITS grants for the config file and install tree", async () => {
+test("buildPolicy actually EMITS grants for the config file and install tree", async (t) => {
   // The plan carrying the fields proves nothing if the policy drops them —
   // which is the shape of the original defect one layer down.
   const { resolvePlan, buildPolicy } = await import("../../lib/harness/launch.mjs");
+  const { root, repo, deps } = machine(t);
   const plan = await resolvePlan({
-    root: ROOT, targetName: "claude-code", setupOnly: true, wantsAudit: true,
+    root, targetName: "claude-code", setupOnly: true, wantsAudit: true,
     credentialEnv: {},
-    sandbox: { provider: "nono", workdirs: [ROOT], label: "--repo" },
+    sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
   }, {
+    ...deps,
     exists: () => true,
     execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",

@@ -22,8 +22,9 @@
 // typo in the variable NAME on either side is a silently unconfined run.
 //
 // So the orchestration lives here, both front doors call it in-process, and the
-// environment is what an OPERATOR types (`SANDBOX=nono task harness:dev`),
-// never a channel cloister talks to itself over.
+// environment is what an OPERATOR types
+// (`SANDBOX=nono HARNESS_WORKDIR=<abs> node dev/harness-dev.mjs`), never a
+// channel cloister talks to itself over.
 //
 // ── The ordering is carried by types, not by line numbers ─────────────────
 //
@@ -42,7 +43,7 @@ import {
   writeFileSync, rmSync, existsSync, readFileSync, realpathSync,
   lstatSync, mkdirSync, accessSync, constants,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { resolve, join, dirname } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
@@ -67,10 +68,22 @@ import {
 } from "./targets.mjs";
 import { LaunchUsageError, PreconditionError } from "./types.mjs";
 import { systemGrants } from "./system-grants.mjs";
+import {
+  harnessRuntimeDir,
+  makeScratch,
+  refuseServed,
+  removeScratch,
+  runFilesystem,
+  SCRATCH_PREFIX,
+  scratchPath,
+  servedOverlaps,
+  servingTrees,
+  validateWorkdirSet,
+} from "./run-filesystem.mjs";
 
 /** @typedef {import("./types.mjs").LaunchDeps} LaunchDeps */
 
-export { LaunchUsageError, PreconditionError };
+export { LaunchUsageError, PreconditionError, validateWorkdirSet };
 
 const CLOISTER_BASE = "http://127.0.0.1:8787";
 const DEFAULT_SHIM_PORT = "8799";
@@ -189,65 +202,10 @@ export function confinementManifest(rootCount) {
 }
 
 /**
- * True when `child` is at or below `parent` — a path relation, not a substring
- * one, so `/tmp/repo` does not "contain" the sibling `/tmp/repo-two`.
- * @param {string} parent @param {string} child
- */
-function isWithin(parent, child) {
-  return child === parent || child.startsWith(`${parent}/`);
-}
-
-/**
- * Validate a set of writable roots, in the order given.
+ * Resolve the relocated skills store.
  *
- * Lives HERE, not at a door, because it is a property of the confinement rather
- * than of one command's argument syntax: the attested shape is built from the
- * COUNT of roots, so any door that can add a root can make the manifest claim a
- * boundary wider than the kernel enforces. Putting the check in `cloister run`
- * only would leave HARNESS_WORKDIRS='["/a","/a/b"]' accepted — the same defect,
- * reachable by the other door, with the CLI's tests still green.
- *
- * `label` supplies the caller's vocabulary so the message names what the person
- * actually typed (`--repo` or the env var), without a second implementation.
- *
- * @param {string[]} dirs Absolute, already resolved.
- * @param {string} label
- */
-export function validateWorkdirSet(dirs, label) {
-  if (!dirs.length) {
-    throw new LaunchUsageError(`${label} is required: name the ONLY directory the harness may touch`);
-  }
-  for (let i = 0; i < dirs.length; i++) {
-    for (let j = i + 1; j < dirs.length; j++) {
-      // DUPLICATE: two grants, one tree. The manifest would claim two writable
-      // roots where there is one — a shape wider than the confinement.
-      if (dirs[i] === dirs[j]) {
-        throw new LaunchUsageError(
-          `${label} ${dirs[i]} given twice. Two grants for one tree would make ` +
-          `the attested shape claim more writable roots than the confinement has.`,
-        );
-      }
-      // NESTED: the same thing in slower motion. The inner grant adds nothing
-      // the outer one did not already give, and reads as if it narrowed something.
-      const [outer, inner] = isWithin(dirs[i], dirs[j]) ? [dirs[i], dirs[j]]
-        : isWithin(dirs[j], dirs[i]) ? [dirs[j], dirs[i]] : [null, null];
-      if (outer) {
-        throw new LaunchUsageError(
-          `${label} ${inner} is inside ${label} ${outer}. The inner grant adds ` +
-          `nothing — the outer one already covers it — but the attested shape ` +
-          `would claim two independent roots. Drop one.`,
-        );
-      }
-    }
-  }
-  return dirs;
-}
-
-/**
- * Resolve the relocated skills store and the per-run scratch directory.
- *
- * Both implement "relocate, don't narrow" (see buildPolicy). Neither MOVES an
- * operator's files: the skills store is adopted only when `<stateDir>/skills`
+ * It implements "relocate, don't narrow" (./run-filesystem.mjs). It never MOVES
+ * an operator's files: the skills store is adopted only when `<stateDir>/skills`
  * is ALREADY a symlink, and reported-but-not-changed otherwise.
  *
  * That restraint is deliberate. Silently relocating someone's skills directory
@@ -257,11 +215,10 @@ export function validateWorkdirSet(dirs, label) {
  * belongs, as an act someone chooses.
  *
  * @param {string} stateDir
- * @param {string} root
  * @param {LaunchDeps & {realpathSync?: Function, lstatSync?: Function}} [deps]
- * @returns {{skillStore: string|null, scratchDir: string, adopted: boolean}}
+ * @returns {{skillStore: string|null, adopted: boolean}}
  */
-export function resolveRelocations(stateDir, root, deps = {}) {
+export function resolveRelocations(stateDir, deps = {}) {
   const exists = deps.exists ?? existsSync;
   const lstat = deps.lstatSync ?? lstatSync;
   const real = deps.realpathSync ?? realpathSync;
@@ -279,11 +236,7 @@ export function resolveRelocations(stateDir, root, deps = {}) {
       }
     } catch { /* lint-allow-silent: an unreadable skills path is reported by verifySkills, not here */ }
   }
-
-  // Per-run scratch. Under the repo root so it is visible, gitignored, and
-  // removed by teardown alongside the other runtime-only files.
-  const scratchDir = join(root, ".harness-scratch");
-  return { skillStore, scratchDir, adopted };
+  return { skillStore, adopted };
 }
 
 /**
@@ -415,13 +368,17 @@ export async function resolvePlan(request, deps = {}) {
 
   const auth = resolveAuth(target, request);
 
+  // The companion Workers a launch starts beside cloister. Read here, before
+  // anything is minted, since each one's directory serves the run as the
+  // checkout does, and the sandbox is held to both. --setup-only starts none.
+  const companions = setupOnly ? [] : companionWorkers(root, deps);
+
   let sandbox = null;
   if (request.sandbox) {
-    sandbox = resolveSandbox(request.sandbox, target, root, {
+    sandbox = resolveSandbox(request.sandbox, target, root, servingTrees(root, companions), {
       run,
-      exists,
       env: deps.env ?? process.env,
-      home: (deps.homedir ?? homedir)(),
+      deps,
       resolveNativeHelper: deps.resolveNativeHelper ?? resolveNativeHelper,
     });
   }
@@ -433,6 +390,7 @@ export async function resolvePlan(request, deps = {}) {
     service,
     auth,
     sandbox,
+    companions,
     shimPort,
     baseUrl: `http://127.0.0.1:${shimPort}/vault/proxy/${target.service}`,
     setupOnly,
@@ -471,42 +429,115 @@ async function readDeclared(request, deps) {
 /**
  * What a run of `request` would launch and admit, said without running it
  * (ADR-0061, amended 2026-12-20): the declared target, and for a confined run
- * the state directory it is granted and the state of each declared skill in
- * it, read by the function a run reads it with (`readSkills`, ./skills.mjs).
+ * what it grants (ADR-0042, amended 2026-12-21) and the state of each declared
+ * skill in its state directory, read by the function a run reads it with
+ * (`readSkills`, ./skills.mjs).
  *
- * It reads the declaration as a run does, so it refuses what a run refuses of
- * it: a file the parser refuses, a harness no target declares, a target whose
- * service is not declared, `--audit` on a target that declares no audit mode.
- * It mints nothing, writes nothing and starts nothing. It checks nothing a
- * run needs of the machine (`.env.local`, a key, the confinement helper, the
- * harness's executable): `resolvePlan` checks those when a run is asked for.
+ * It reads the request and the declaration as a run does, so it refuses what a
+ * run refuses of them: a file the parser refuses, a harness no target
+ * declares, a target whose service is not declared, `--audit` on a target that
+ * declares no audit mode, roots that repeat or nest, and a root that reaches a
+ * tree the run is served from. It mints nothing, writes nothing and starts
+ * nothing. What it finds of the machine that a run refuses, it reports: each
+ * other grant that reaches a tree the run is served from (`served`), and each
+ * skill's state. It checks nothing else a run needs of the machine
+ * (`.env.local`, a key, the confinement helper, the harness's executable and
+ * so the install tree a run grants): `resolvePlan` checks those when a run is
+ * asked for.
  *
  * A run verifies skills only when it is confined, since only then does
  * cloister start the harness, so `confined` is null for a run that is not.
  *
- * @param {Pick<import("./types.mjs").LaunchRequest, "root" | "targetName"> & {confined: boolean, wantsAudit?: boolean}} request
+ * @param {import("./types.mjs").LaunchRequest} request
  * @param {LaunchDeps & import("./skills.mjs").SkillIo} [deps]
  * @returns {Promise<{
  *   target: import("./targets.mjs").HarnessTarget,
- *   confined: null | {stateDir: string, configFile: string, skillsDir: string,
- *     skills: ReturnType<typeof readSkills>},
+ *   confined: null | {stateDir: string, configFile: string, scratch: string, skillsDir: string,
+ *     skills: ReturnType<typeof readSkills>, served: string[]},
  * }>}
  */
 export async function describeRun(request, deps = {}) {
   const { target, skills } = await readDeclared(request, deps);
   refuseUndeclaredAudit(target, request.wantsAudit);
-  if (!request.confined) return { target, confined: null };
-  const stateDir = harnessStateDir(target, (deps.homedir ?? homedir)());
-  const skillsDir = skillsDirOf(stateDir);
+  if (!request.sandbox) return { target, confined: null };
+  const workdirs = sandboxRoots(request.sandbox);
+  const companions = request.setupOnly ? [] : companionWorkers(request.root, deps);
+  const confined = confinedFilesystem(request.sandbox, workdirs, target, null, deps);
+  const overlaps = servedOverlaps(confined.filesystem.grants, servingTrees(request.root, companions));
+  // A root the command names that reaches a tree is the command's to change,
+  // so the dry run refuses it as a run does, in the same words.
+  if (overlaps.some(({ grant }) => grant.workspace)) refuseServed(overlaps);
+  const skillsDir = skillsDirOf(confined.stateDir);
   return {
     target,
     confined: {
-      stateDir,
-      configFile: harnessConfigFile(stateDir),
+      stateDir: confined.stateDir,
+      configFile: confined.configFile,
+      // Its name is the run's own, made when the run starts.
+      scratch: join(dirname(confined.scratchDir), `${SCRATCH_PREFIX}<id>`),
       skillsDir,
       skills: readSkills(skillsDir, skills, deps),
+      served: overlaps.map(({ line }) => line),
     },
   };
+}
+
+/**
+ * The companion Workers a launch starts beside cloister: those the checkout's
+ * wrangler.toml binds, each with the directory its variable names
+ * (`resolveCompanionWorkers`).
+ *
+ * @param {string} root
+ * @param {LaunchDeps} deps
+ */
+function companionWorkers(root, deps) {
+  const env = deps.env ?? process.env;
+  if (deps.companionWorkers) return deps.companionWorkers(root, env);
+  return resolveCompanionWorkers(readFileSync(resolve(root, "wrangler.toml"), "utf8"), env);
+}
+
+/**
+ * The roots a confined run is asked for, absolute and validated as a set.
+ *
+ * No default: a run is confined to the roots it names and to no other. It
+ * once took the directory it was started in, which is the checkout itself when
+ * a run is started where the checkout's tasks run (ADR-0042, amended
+ * 2026-12-21).
+ *
+ * @param {import("./types.mjs").SandboxRequest} requested
+ */
+function sandboxRoots(requested) {
+  return validateWorkdirSet(
+    (requested.workdirs ?? []).map((path) => resolve(path)),
+    requested.label ?? "workdir",
+  );
+}
+
+/**
+ * What a confined run grants on the file system (./run-filesystem.mjs), from
+ * the machine it runs on: a run and its dry run read it here.
+ *
+ * @param {import("./types.mjs").SandboxRequest} requested
+ * @param {string[]} workdirs  the validated roots
+ * @param {any} target
+ * @param {string | null} installDir  the harness's install tree, when resolved
+ * @param {LaunchDeps} deps
+ */
+function confinedFilesystem(requested, workdirs, target, installDir, deps) {
+  const home = (deps.homedir ?? homedir)();
+  const stateDir = requested.stateDir ?? harnessStateDir(target, home);
+  // "Relocate, don't narrow" (./run-filesystem.mjs). Adopts an existing
+  // symlink; never moves an operator's files.
+  const { skillStore } = resolveRelocations(stateDir, deps);
+  // A path only: the run makes the directory when it starts the agent.
+  const scratchDir = scratchPath((deps.tmpdir ?? tmpdir)());
+  const uid = deps.getuid ? deps.getuid() : typeof process.getuid === "function" ? process.getuid() : 0;
+  const configFile = harnessConfigFile(stateDir);
+  const filesystem = runFilesystem(
+    { workdirs, label: requested.label ?? "workdir", stateDir, configFile, skillStore, scratchDir, installDir },
+    { home, runtimeDir: harnessRuntimeDir(uid), system: (deps.systemGrants ?? systemGrants)({ home }) },
+  );
+  return { stateDir, configFile, skillStore, scratchDir, filesystem };
 }
 
 /**
@@ -586,29 +617,25 @@ function resolveAuth(target, request) {
 }
 
 /**
- * Resolve the digest-verified installed confinement helper and the harness
- * executable to an absolute path.
+ * Resolve a confined run: its roots, what it grants, the harness's executable
+ * and the digest-verified installed confinement helper.
  *
  * @param {import("./types.mjs").SandboxRequest} requested
  * @param {any} target
  * @param {string} root
- * @param {{run: Function, exists: (p: string) => boolean,
- *          env: Record<string,string|undefined>, home: string, resolveNativeHelper: Function}} io
+ * @param {import("./run-filesystem.mjs").ServingTree[]} trees  the trees the run is served from
+ * @param {{run: Function, env: Record<string,string|undefined>, deps: LaunchDeps,
+ *          resolveNativeHelper: Function}} io
  * @returns {import("./types.mjs").SandboxPlan}
  */
-function resolveSandbox(requested, target, root, { run, exists, env, home, resolveNativeHelper }) {
-  // The CONFINEMENT SHAPE is checked first, before the installed helper is read
-  // and before the executable is resolved. Both of those are slower and neither
-  // is the security boundary — and when the executable check ran first, a
-  // nested-root request was reported as "could not resolve claude-code on
-  // $PATH", which names the wrong problem and hides the real one behind a
-  // a runtime-provider lookup.
-  const workdirs = validateWorkdirSet(
-    (requested.workdirs?.length ? requested.workdirs : [process.cwd()]).map((p) => resolve(p)),
-    requested.label ?? "workdir",
-  );
-
-  const confineBin = resolveNativeHelper({ root, env });
+function resolveSandbox(requested, target, root, trees, { run, env, deps, resolveNativeHelper }) {
+  // The CONFINEMENT SHAPE is checked first, and what the run grants is held to
+  // the trees it is served from before the installed helper is read and before
+  // the executable's refusal is made. Neither of those is the security
+  // boundary — and when the executable check ran first, a nested-root request
+  // was reported as "could not resolve claude-code on $PATH", which names the
+  // wrong problem and hides the real one behind a runtime-provider lookup.
+  const workdirs = sandboxRoots(requested);
 
   // The executable is a DECLARED absolute path — the same concept as a bundle's
   // `entryPoint`, and for the same reason: confined exec resolves by path with
@@ -627,11 +654,13 @@ function resolveSandbox(requested, target, root, { run, exists, env, home, resol
   // that has never existed and the verb failed on a stock install.
   const cmd = requested.harnessBin || target.entryPoint || target.executable || target.name;
   let harnessBin = cmd;
+  /** @type {PreconditionError | null} */
+  let unresolved = null;
   if (!cmd.includes("/")) {
     try {
       harnessBin = run("which", [cmd], { encoding: "utf8" }).trim();
     } catch {
-      throw new PreconditionError(
+      unresolved = new PreconditionError(
         `could not resolve ${JSON.stringify(cmd)} on $PATH. Declare an absolute ` +
         `\`entryPoint\` on the ${JSON.stringify(target.name)} [[gateway.harnessTargets]] ` +
         `row in cluster.toml (required under confinement).`, 2,
@@ -639,34 +668,45 @@ function resolveSandbox(requested, target, root, { run, exists, env, home, resol
     }
   }
 
-  const stateDir = requested.stateDir ?? harnessStateDir(target, home);
-  // "Relocate, don't narrow" — see buildPolicy. Adopts an existing symlink;
-  // never moves an operator's files.
-  const { skillStore, scratchDir } = resolveRelocations(stateDir, root, { exists });
-  try { mkdirSync(scratchDir, { recursive: true }); }
-  catch { /* lint-allow-silent: an unwritable root fails louder at the first write */ }
-
   // Derived, not declared: the install tree is wherever the resolved executable
   // actually lives, which a manifest field would only restate and then rot.
   // `~/.local/bin/claude` is a shim, so follow it to the real binary and grant
-  // its versioned root.
+  // its versioned root. An executable that does not resolve is refused here,
+  // before anything is minted, rather than by the helper's exec once
+  // everything has started.
   let installDir = null;
-  try {
-    const real = realpathSync(harnessBin);
-    const versions = real.indexOf("/versions/");
-    installDir = versions > 0 ? real.slice(0, versions) : dirname(real);
-  } catch { /* lint-allow-silent: an unresolvable path is already a PreconditionError above */ }
+  if (!unresolved) {
+    try {
+      const real = (deps.realpathSync ?? realpathSync)(harnessBin);
+      const versions = real.indexOf("/versions/");
+      installDir = versions > 0 ? real.slice(0, versions) : dirname(real);
+    } catch (error) {
+      unresolved = new PreconditionError(
+        `the harness's executable ${harnessBin} cannot be resolved ` +
+        `(${String(/** @type {{code?: unknown}} */ (error)?.code ?? error)}).`, 2,
+      );
+    }
+  }
+
+  // What the run grants, held to the trees it is served from (ADR-0042,
+  // amended 2026-12-21). One list: the policy writes the grants checked here.
+  const placed = confinedFilesystem(requested, workdirs, target, installDir, deps);
+  refuseServed(servedOverlaps(placed.filesystem.grants, trees));
+  if (unresolved) throw unresolved;
+
+  const confineBin = resolveNativeHelper({ root, env });
 
   return {
     provider: "nono",
     confineBin,
     workdirs,
     installDir,
-    skillStore,
-    scratchDir,
+    skillStore: placed.skillStore,
+    scratchDir: placed.scratchDir,
     // The sibling config file, which a dry run names too.
-    configFile: harnessConfigFile(stateDir),
-    stateDir,
+    configFile: placed.configFile,
+    stateDir: placed.stateDir,
+    filesystem: placed.filesystem,
     harnessBin,
     harnessArgs: requested.harnessArgs ?? [],
   };
@@ -802,111 +842,16 @@ export function buildPolicy(plan, identity) {
   const { target } = plan;
   const sandbox = plan.sandbox;
   if (!sandbox) throw new LaunchUsageError("buildPolicy needs a resolved sandbox");
-  const home = homedir();
-  const {
-    readDirectories: sysRead,
-    readWriteDirectories: sysRw,
-    readFiles: sysReadFiles,
-  } = systemGrants({ home });
-  // /tmp is a symlink to /private/tmp on macOS; grant both so a harness that
-  // writes to the literal /tmp path (claude's runtime dir) isn't denied.
-  // ── relocate, don't narrow ────────────────────────────────────────────
-  //
-  // Two shared writable paths were reachable by anything the harness runs, and
-  // NEITHER is fixable by narrowing a grant: nono's grants are a UNION, so a
-  // read-only grant does not constrain a writable parent, and `deny` is a full
-  // deny rather than a write-deny. Measured, both times.
-  //
-  // What DOES work is changing where the bytes live:
-  //
-  //   SKILLS   ~/.claude/skills is inside a state dir that must stay writable
-  //            (sessions, history, settings — 23 top-level files, and the set
-  //            grows). Symlinking it to a store granted READ makes the subtree
-  //            immutable while the state dir stays writable, because the
-  //            symlink resolves to the target's grant. So a skill can no longer
-  //            write a peer skill mid-run — the gap ADR-0061 explicitly did not
-  //            close.
-  //
-  //   SCRATCH  /tmp was granted readwrite, so two confined runs shared it: a
-  //            channel between runs that neither declared. A per-run directory
-  //            with TMPDIR redirected gives each run private scratch, and /tmp
-  //            stops being granted at all.
-  //
-  // Note the second only works through THIS path. The `nono` CLI seeds /tmp in
-  // its own defaults, so the same policy under `nono run` still leaks — the
-  // library does not seed them, which is why buildPolicy lists them by hand and
-  // can decline to.
-  //
-  // `sysRw` no longer carries /tmp. /private/var/folders stays: macOS puts the
-  // per-user temp there and confstr-based mktemp reaches it regardless of
-  // TMPDIR, so denying it breaks tools rather than isolating them.
-  // The harness's own per-uid runtime directory under /tmp.
-  //
-  // Claude Code creates `/tmp/claude-<uid>` regardless of TMPDIR — it is a
-  // fixed path, not a temp-file lookup — so dropping the blanket /tmp grant
-  // produced, on a real run:
-  //
-  //     EPERM: operation not permitted, mkdir '/tmp/claude-501'
-  //
-  // `claude doctor` does NOT hit this, which is why the change looked safe when
-  // I verified with it. Only a full launch surfaced it.
-  //
-  // Granted as the SPECIFIC path rather than restoring /tmp: this is one
-  // directory scoped to the current uid, so the cross-run channel that the
-  // blanket grant opened — any confined run reading and writing any other
-  // run's /tmp files — stays closed.
-  const runtimeDir = `/tmp/claude-${typeof process.getuid === "function" ? process.getuid() : "0"}`;
   return {
     capabilities: {
       version: "0.1.0",
+      // What the run grants was computed when it was planned, and held there to
+      // the trees the run is served from (`resolveSandbox`; ./run-filesystem.mjs,
+      // where each grant is explained). The policy writes that list, so what
+      // was checked is what is granted.
       filesystem: {
-        grants: [
-          ...sysRead.map((/** @type {string} */ path) => ({ path, access: "read", type: "directory" })),
-          ...sysReadFiles.map((/** @type {string} */ path) => ({ path, access: "read", type: "file" })),
-          ...sysRw.map((/** @type {string} */ path) => ({ path, access: "readwrite", type: "directory" })),
-          { path: runtimeDir, access: "readwrite", type: "directory" },
-          // One kernel grant per declared root — the enforcement half of the
-          // `workspace` / `workspace.N` entries in the confinement manifest.
-          // Same list, so the two cannot disagree.
-          ...sandbox.workdirs.map((/** @type {string} */ path) => ({ path, access: "readwrite", type: "directory" })),
-          { path: sandbox.stateDir, access: "readwrite", type: "directory" },
-          // The relocated skills store, granted READ. The state dir above stays
-          // writable; this subtree does not, because `<stateDir>/skills` is a
-          // symlink resolving here.
-          ...(sandbox.skillStore
-            ? [{ path: sandbox.skillStore, access: "read", type: "directory" }]
-            : []),
-          // Per-run scratch, replacing the shared /tmp grant.
-          ...(sandbox.scratchDir
-            ? [{ path: sandbox.scratchDir, access: "readwrite", type: "directory" }]
-            : []),
-          // The harness's config FILE, a sibling of its state dir rather than
-          // inside it — `~/.claude` and `~/.claude.json` are two paths, and
-          // granting the directory does not reach the file.
-          //
-          // Anthropic's own sandbox-runtime guidance says to allow BOTH
-          // (code.claude.com/docs/en/sandbox-environments). Cloister granted
-          // only the directory, and the result was `error: An internal error
-          // occurred (EPERM)` — which masked a far better message: with the
-          // file granted, `claude doctor` reports "claude.ai subscription auth
-          // not active" and diagnoses the keychain itself.
-          ...(sandbox.configFile
-            ? [{ path: sandbox.configFile, access: "readwrite", type: "file" }]
-            : []),
-          // The harness's own install tree. `~/.local/bin/claude` is a shim
-          // into `~/.local/share/claude/versions/<v>/`, so granting the
-          // executable's path alone is not enough to run it.
-          ...(sandbox.installDir
-            ? [{ path: sandbox.installDir, access: "read", type: "directory" }]
-            : []),
-        ],
-        // Belt-and-suspenders: the allow-list already excludes these, but deny
-        // takes precedence on Seatbelt, so name the credential dirs.
-        deny: [
-          { path: join(home, ".ssh") },
-          { path: join(home, ".aws") },
-          { path: join(home, ".config/gcloud") },
-        ],
+        grants: sandbox.filesystem.grants.map(({ path, access, type }) => ({ path, access, type })),
+        deny: sandbox.filesystem.deny,
       },
       // DEFAULT-DENY network: blocked, with the single vault-proxy localhost
       // port as the only egress. cloister-harness refuses any non-blocked mode.
@@ -927,9 +872,9 @@ export function buildPolicy(plan, identity) {
       // Redirect scratch into the per-run directory. All three spellings,
       // because which one a tool honours is not something to guess: POSIX tools
       // read TMPDIR, some Node/Python paths read TMP or TEMP.
-      ...(sandbox.scratchDir
-        ? { TMPDIR: sandbox.scratchDir, TMP: sandbox.scratchDir, TEMP: sandbox.scratchDir }
-        : {}),
+      TMPDIR: sandbox.scratchDir,
+      TMP: sandbox.scratchDir,
+      TEMP: sandbox.scratchDir,
     },
     harness_bin: sandbox.harnessBin,
     harness_args: sandbox.harnessArgs,
@@ -1151,9 +1096,8 @@ export async function launchSession(plan, artifacts, deps = {}) {
   const { identity } = artifacts;
   const ephemeral = [...artifacts.ephemeralPaths];
 
-  const companions = (deps.resolveCompanionWorkers ?? resolveCompanionWorkers)(
-    readFileSync(resolve(plan.root, "wrangler.toml"), "utf8"),
-  );
+  // Read when the run was planned, before anything was minted (`resolvePlan`).
+  const { companions } = plan;
   const companionsPorts = companions.filter((c) => c.dir).map((c) => c.port);
 
   // Before anything binds or is minted: the ports this run owns must be free.
@@ -1161,96 +1105,20 @@ export async function launchSession(plan, artifacts, deps = {}) {
     8787, Number(plan.shimPort), ...companionsPorts,
   ]);
 
-  // Companion Workers FIRST: wrangler pairs service bindings through its dev
-  // registry at startup, so one started after cloister still reports
-  // [not connected] for that whole session.
   /** @type {{kill: () => void, pid?: number}[]} */
   const companionProcs = [];
-  for (const c of companions) {
-    if (!c.dir) {
-      log(
-        `cloister — env.${c.binding} (${c.service}) will report [not connected]: ` +
-        `nothing local is running it.\n` +
-        `  Set ${c.envVar}=<path to its worker dir> to have this run start it.\n` +
-        `  Not fatal — it costs the routes that binding serves, nothing else.`,
-      );
-      continue;
-    }
-    log(`cloister — starting companion Worker ${c.service} (env.${c.binding}) on :${c.port} from ${c.dir}`);
-    companionProcs.push(spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(c.port)], {
-      cwd: c.dir, stdio: "inherit", detached: true,
-    }));
-    // WAIT for it to bind before moving on. Starting it is not enough: wrangler
-    // pairs service bindings through its dev registry at cloister's startup, so
-    // a companion still booting when cloister starts is a companion cloister
-    // never sees — the binding reports [not connected] for the whole session
-    // even though the process is right there. Observed exactly that.
-    try {
-      await waitPort(`http://127.0.0.1:${c.port}/`, 60_000);
-    } catch {
-      // Non-fatal by design: a companion that will not come up costs the routes
-      // its binding serves, and nothing else. Killing the run over it would
-      // make an optional dependency mandatory.
-      log(`cloister — ${c.service} did not come up on :${c.port}; env.${c.binding} will be [not connected].`);
-    }
-  }
-
-  const cloister = (deps.startLocalRouter ?? startLocalRouter)({
-    root: plan.root,
-    env: deps.env ?? process.env,
-    spawn,
-  });
-  await waitHealth(`${CLOISTER_BASE}/health`, 60_000);
-
-  const shim = spawn(process.execPath, [HARNESS_SHIM], {
-    cwd: plan.root,
-    stdio: "inherit",
-    detached: true,
-    env: {
-      ...(deps.env ?? process.env),
-      HARNESS_SHIM_PORT: plan.shimPort,
-      CLOISTER_BASE_URL: CLOISTER_BASE,
-      HARNESS_SHIM_CERT_B64: identity.certDerB64Url,
-      HARNESS_SHIM_PRIV_SEED_B64: identity.ephemeralPrivSeedB64Url,
-      HARNESS_SHIM_PUBKEY_B64: identity.ephemeralPubB64Url,
-      // Audit preserves the harness's own Authorization (OAuth) through to
-      // cloister's passthrough proxy; custody strips it (cloister injects).
-      ...(plan.auth.mode === "audit" ? { HARNESS_SHIM_PRESERVE_AUTH: "1" } : {}),
-    },
-  });
-
-  const bar = "─".repeat(64);
+  /** @type {any} */
+  let cloister = null;
+  /** @type {any} */
+  let shim = null;
+  /** @type {any} */
   let confined = null;
-  if (plan.sandbox) {
-    const policyPath = resolve(plan.root, ".harness-policy.json");
-    write(policyPath, JSON.stringify(buildPolicy(plan, identity), null, 2));
-    // Appended where it is WRITTEN, so cleanup cannot fall behind what exists.
-    ephemeral.push(policyPath);
-
-    confined = spawn(plan.sandbox.confineBin, [policyPath], {
-      env: { ...(deps.env ?? process.env) },
-      // The FIRST declared root is the primary: it is what a relative path
-      // inside the harness resolves against.
-      cwd: plan.sandbox.workdirs[0], stdio: "inherit",
-    });
-  } else {
-    const t = plan.target;
-    log(`\n${bar}\ncloister — ready. In your harness shell:\n`);
-    log(`  export ${t.baseUrlEnv}="${plan.baseUrl}"`);
-    if (plan.auth.mode === "audit") {
-      log(`  # DO NOT set ${t.stripEnv.join(" / ")} — either leaves your`);
-      log(`  # Max subscription. Base-URL only keeps the subscription; cloister receipts`);
-      log(`  # each call (audit, not custody — there's no key to vault).`);
-    } else {
-      log(`  # no ${t.apiKeyEnv} on the harness — the key is vaulted in cloister.`);
-    }
-    log(`  ${t.entryPoint || t.name}`);
-    log(`  # (or: cloister run --harness ${t.name} --repo "$PWD" to launch it kernel-confined)`);
-    log(`${bar}\n`);
-  }
+  let scratchMade = false;
 
   // shutdown() is idempotent because a signal handler and a natural child exit
   // both reach it, and the second caller must not double-kill or double-resolve.
+  // It is defined before anything starts, so a start that fails part way stops
+  // what it started and removes what it wrote.
   let ended = false;
   /** @type {(end: import("./types.mjs").SessionEnd) => void} */
   let settle = () => {};
@@ -1277,11 +1145,117 @@ export async function launchSession(plan, artifacts, deps = {}) {
     for (const path of ephemeral) {
       try { rm(path, { force: true }); } catch { /* lint-allow-silent: best-effort cleanup on exit */ }
     }
+    // The agent's scratch goes once the agent has ended, by a removal no
+    // process it leaves running can redirect (./run-filesystem.mjs).
+    if (scratchMade && plan.sandbox) {
+      await removeScratch(plan.sandbox.scratchDir, confined, { log, removeTree: deps.removeTree });
+    }
     settle(end);
   };
 
-  for (const child of [cloister, shim, confined]) {
+  try {
+    // Companion Workers FIRST: wrangler pairs service bindings through its dev
+    // registry at startup, so one started after cloister still reports
+    // [not connected] for that whole session.
+    for (const c of companions) {
+      if (!c.dir) {
+        log(
+          `cloister — env.${c.binding} (${c.service}) will report [not connected]: ` +
+          `nothing local is running it.\n` +
+          `  Set ${c.envVar}=<path to its worker dir> to have this run start it.\n` +
+          `  Not fatal — it costs the routes that binding serves, nothing else.`,
+        );
+        continue;
+      }
+      log(`cloister — starting companion Worker ${c.service} (env.${c.binding}) on :${c.port} from ${c.dir}`);
+      companionProcs.push(spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(c.port)], {
+        cwd: c.dir, stdio: "inherit", detached: true,
+      }));
+      // WAIT for it to bind before moving on. Starting it is not enough: wrangler
+      // pairs service bindings through its dev registry at cloister's startup, so
+      // a companion still booting when cloister starts is a companion cloister
+      // never sees — the binding reports [not connected] for the whole session
+      // even though the process is right there. Observed exactly that.
+      try {
+        await waitPort(`http://127.0.0.1:${c.port}/`, 60_000);
+      } catch {
+        // Non-fatal by design: a companion that will not come up costs the routes
+        // its binding serves, and nothing else. Killing the run over it would
+        // make an optional dependency mandatory.
+        log(`cloister — ${c.service} did not come up on :${c.port}; env.${c.binding} will be [not connected].`);
+      }
+    }
+
+    cloister = (deps.startLocalRouter ?? startLocalRouter)({
+      root: plan.root,
+      env: deps.env ?? process.env,
+      spawn,
+    });
+    await waitHealth(`${CLOISTER_BASE}/health`, 60_000);
+
+    shim = spawn(process.execPath, [HARNESS_SHIM], {
+      cwd: plan.root,
+      stdio: "inherit",
+      detached: true,
+      env: {
+        ...(deps.env ?? process.env),
+        HARNESS_SHIM_PORT: plan.shimPort,
+        CLOISTER_BASE_URL: CLOISTER_BASE,
+        HARNESS_SHIM_CERT_B64: identity.certDerB64Url,
+        HARNESS_SHIM_PRIV_SEED_B64: identity.ephemeralPrivSeedB64Url,
+        HARNESS_SHIM_PUBKEY_B64: identity.ephemeralPubB64Url,
+        // Audit preserves the harness's own Authorization (OAuth) through to
+        // cloister's passthrough proxy; custody strips it (cloister injects).
+        ...(plan.auth.mode === "audit" ? { HARNESS_SHIM_PRESERVE_AUTH: "1" } : {}),
+      },
+    });
+
+    const bar = "─".repeat(64);
+    if (plan.sandbox) {
+      // The agent's scratch, made for this run alone (./run-filesystem.mjs).
+      makeScratch(plan.sandbox.scratchDir, deps.mkdirSync ?? mkdirSync);
+      scratchMade = true;
+
+      const policyPath = resolve(plan.root, ".harness-policy.json");
+      write(policyPath, JSON.stringify(buildPolicy(plan, identity), null, 2));
+      // Appended where it is WRITTEN, so cleanup cannot fall behind what exists.
+      ephemeral.push(policyPath);
+
+      confined = spawn(plan.sandbox.confineBin, [policyPath], {
+        env: { ...(deps.env ?? process.env) },
+        // The FIRST declared root is the primary: it is what a relative path
+        // inside the harness resolves against.
+        cwd: plan.sandbox.workdirs[0], stdio: "inherit",
+      });
+    } else {
+      const t = plan.target;
+      log(`\n${bar}\ncloister — ready. In your harness shell:\n`);
+      log(`  export ${t.baseUrlEnv}="${plan.baseUrl}"`);
+      if (plan.auth.mode === "audit") {
+        log(`  # DO NOT set ${t.stripEnv.join(" / ")} — either leaves your`);
+        log(`  # Max subscription. Base-URL only keeps the subscription; cloister receipts`);
+        log(`  # each call (audit, not custody — there's no key to vault).`);
+      } else {
+        log(`  # no ${t.apiKeyEnv} on the harness — the key is vaulted in cloister.`);
+      }
+      log(`  ${t.entryPoint || t.name}`);
+      log(`  # (or: cloister run --harness ${t.name} --repo "$PWD" to launch it kernel-confined)`);
+      log(`${bar}\n`);
+    }
+  } catch (error) {
+    await shutdown({ code: 1, signal: null });
+    throw error;
+  }
+
+  for (const [name, child] of /** @type {[string, any][]} */ ([
+    ["cloister", cloister], ["the harness shim", shim], ["the confined harness", confined],
+  ])) {
     child?.on("exit", () => { void shutdown({ code: 0, signal: null }); });
+    // A process the system could not start reports it here, and has no exit.
+    child?.on("error", (/** @type {unknown} */ error) => {
+      log(`cloister — ${name} could not start: ${error instanceof Error ? error.message : String(error)}`);
+      void shutdown({ code: 1, signal: null });
+    });
   }
 
   return { done, shutdown, confined, ephemeralPaths: ephemeral };

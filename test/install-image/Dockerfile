@@ -71,7 +71,10 @@ RUN task install
 # does not hold: `skills list` reports it ABSENT and exits 1, as a run refuses
 # to start until the skill is there (ADR-0061). The dry run reads the same
 # state with the same function, says a run refuses to start, and exits 0.
-# cli/test/install.test.mjs expects the same of a fresh install.
+# It is given a repository of its own: the checkout serves the run, so a run
+# and its dry run refuse a --repo that reaches it, with exit 2 (ADR-0042,
+# amended 2026-12-21). cli/test/install.test.mjs expects the same of a fresh
+# install.
 RUN node --input-type=module -e \
     'import pkg from "./package.json" with { type: "json" }; await Promise.all(Object.keys(pkg.dependencies).map((name) => import(name)))' \
   && cloister --help \
@@ -79,9 +82,14 @@ RUN node --input-type=module -e \
        printf '%s\n' "$skills"; test "$status" -eq 1; } \
   && printf '%s\n' "$skills" | grep -q "declared and ABSENT" \
   && cloister cluster generate --check --dir /workspace \
-  && dry=$(cloister run --harness claude-code --repo /workspace --dry-run --color never) \
+  && repo=$(mktemp -d) \
+  && dry=$(cloister run --harness claude-code --repo "$repo" --dry-run --color never) \
   && printf '%s\n' "$dry" \
-  && printf '%s\n' "$dry" | grep -q "A run refuses to start: pr-board is ABSENT"
+  && printf '%s\n' "$dry" | grep -q "A run refuses to start: pr-board is ABSENT" \
+  && rmdir "$repo" \
+  && { status=0; refused=$(cloister run --harness claude-code --repo /workspace --dry-run --color never 2>&1) || status=$?; \
+       printf '%s\n' "$refused"; test "$status" -eq 2; } \
+  && printf '%s\n' "$refused" | grep -qF "cloister run: --repo /workspace is the checkout that serves this run."
 
 # A clean install is not proven by help text alone: execute the installed Rust
 # binary and require a real Linux confinement boundary. Unsupported kernels are

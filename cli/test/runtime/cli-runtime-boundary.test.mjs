@@ -53,6 +53,8 @@ test("launchSession starts the local router directly through pnpm", async () => 
     },
     baseUrl: "http://127.0.0.1:8799",
     sandbox: null,
+    // The Workers a launch starts beside cloister, read when it is planned.
+    companions: [],
   };
   const artifacts = {
     identity: {
@@ -73,7 +75,6 @@ test("launchSession starts the local router directly through pnpm", async () => 
       assertConfigSourcesSafe: () => {},
       loadLocalEnv: (_root, env) => env,
     }),
-    resolveCompanionWorkers: () => [],
     assertPortsFree: () => {},
     waitForHealth: async () => {},
     waitForPort: async () => {},

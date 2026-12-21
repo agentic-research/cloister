@@ -216,13 +216,21 @@ test("the shape is validated BEFORE the toolchain — the error names the real p
 // What works is changing where the bytes live. These assert the resulting
 // policy, since the mechanism is only correct if the emitted grants say so.
 
-test("scratch is per-run, and the shared /tmp grant is GONE", async () => {
+test("scratch is per-run, and the shared /tmp grant is GONE", async (t) => {
   const { resolvePlan, buildPolicy } = await import("../../lib/harness/launch.mjs");
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const repo = mkdtempSync(resolve(tmpdir(), "confinement-shape-repo-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  const shipped = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
   const plan = await resolvePlan({
-    root: ROOT, targetName: "claude-code", setupOnly: true, wantsAudit: true,
-    credentialEnv: {}, sandbox: { provider: "nono", workdirs: [ROOT], label: "--repo" },
+    // The machine's own system grants, which this test is about, are held to
+    // the checkout that serves the run: one at a path none of them reaches.
+    root: "/nonexistent-cloister-checkout", targetName: "claude-code", setupOnly: true, wantsAudit: true,
+    credentialEnv: {}, sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
   }, {
     exists: () => true,
+    loadHarnessConfig: async () => shipped,
     execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",
   });
@@ -231,6 +239,13 @@ test("scratch is per-run, and the shared /tmp grant is GONE", async () => {
     epoch: 1, ephemeralPrivSeedB64Url: "a", ephemeralPubB64Url: "b",
   });
   const paths = policy.capabilities.filesystem.grants.map((g) => g.path);
+
+  // The policy grants what the plan held to the trees the run is served from,
+  // and nothing else.
+  assert.deepEqual(
+    policy.capabilities.filesystem.grants,
+    plan.sandbox.filesystem.grants.map(({ path, access, type }) => ({ path, access, type })),
+  );
 
   // The regression this exists for: /tmp was readwrite, so two confined runs
   // shared a path neither declared — a channel between runs.
@@ -256,23 +271,15 @@ test("scratch is per-run, and the shared /tmp grant is GONE", async () => {
 });
 
 test("a relocated skills store is granted READ, never readwrite", async () => {
-  const { buildPolicy } = await import("../../lib/harness/launch.mjs");
-  const plan = {
-    root: ROOT, shimPort: "8799", baseUrl: "http://127.0.0.1:8799/x",
-    auth: { mode: "audit" },
-    target: { stripEnv: [], baseUrlEnv: "X", name: "t", service: "s" },
-    confinementManifest: {},
-    sandbox: {
-      provider: "nono", confineBin: "/bin/true", workdirs: [ROOT],
-      stateDir: "/tmp/state", configFile: "/tmp/state.json", installDir: null,
-      skillStore: "/tmp/skillstore", scratchDir: "/tmp/scratch",
-      harnessBin: "/bin/true", harnessArgs: [],
-    },
-  };
-  const grants = buildPolicy(plan, {
-    certDerB64Url: "x", masterPubB64Std: "y", peerFp: "z",
-    epoch: 1, ephemeralPrivSeedB64Url: "a", ephemeralPubB64Url: "b",
-  }).capabilities.filesystem.grants;
+  const { runFilesystem } = await import("../../lib/harness/run-filesystem.mjs");
+  const { grants } = runFilesystem({
+    workdirs: ["/work"], label: "--repo",
+    stateDir: "/tmp/state", configFile: "/tmp/state.json", installDir: null,
+    skillStore: "/tmp/skillstore", scratchDir: "/tmp/scratch",
+  }, {
+    home: "/home/someone", runtimeDir: "/tmp/claude-0",
+    system: { readDirectories: [], readWriteDirectories: [], readFiles: [] },
+  });
 
   const store = grants.find((g) => g.path === "/tmp/skillstore");
   assert.ok(store, "the relocated store must be granted");

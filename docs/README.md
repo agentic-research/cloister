@@ -37,7 +37,7 @@ Everything under `docs/` is one of these kinds:
 | Make your MCP server consumable by cloister | [`integration/authoring-server-json.md`](integration/authoring-server-json.md) |
 | Operate cloister in a cluster topology | [`deployment/cluster-in-a-pod.md`](deployment/cluster-in-a-pod.md) |
 | Run ART tools securely through cloister | [`deployment/secure-art-tools.md`](deployment/secure-art-tools.md) |
-| Run your harness (Claude Code / Codex) kernel-confined | [`reference/confinement-model.md`](reference/confinement-model.md) → `SANDBOX=nono task harness:dev` |
+| Run your harness (Claude Code / Codex) kernel-confined | [`RUNNING.md`](RUNNING.md) → `cloister run --harness claude-code --repo <abs>` |
 | Understand what a confined harness / tool / pod may touch | [`reference/confinement-model.md`](reference/confinement-model.md) |
 
 ## Conventions

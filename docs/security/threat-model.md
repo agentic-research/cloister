@@ -1997,7 +1997,24 @@ gate pass, not a skip. Dev key material (master, cert, seed) is regenerated per
 run and never committed; `lint:no-dev-mode` guarantees no committed config can
 turn a production deployment into a dev one.
 
-**Related:** ADR-0042; `lint/no-dev-mode.mjs`;
+**The trees a run is served from lie outside the agent's grants (amended
+2026-12-21).** The dev material above is written into the tree `wrangler dev`
+serves the gateway from, beside `.env.local` (the vault's key), `.wrangler/`
+(the sealed credentials) and the source wrangler reloads when it changes; each
+companion Worker's directory holds its own. Confinement is what keeps them from
+the agent, so no grant of a confined run is one of those trees, lies inside one
+or holds one, whether a command names the grant or every run is given it.
+Grants are compared as the kernel resolves them, every link followed and each
+directory known by its device and inode, so a link to a tree is the tree. A
+root a command names that reaches one is refused as the command's error; any
+other grant that reaches one refuses the run before it mints. The agent's
+scratch directory is the run's own, beneath the system's temporary directory,
+and is removed once the agent has ended, without following a link inside it.
+What a path lies beneath is read along its own ancestors, so a tree mounted a
+second time beneath a grant is not seen there.
+
+**Related:** ADR-0042; `lint/no-dev-mode.mjs`; `cli/lib/harness/run-filesystem.mjs`
+(`cli/test/harness/checkout-roots.test.mjs`, `cli/test/harness/run-scratch.test.mjs`);
 `test/routes/vault-proxy-dev-mode.test.ts`. Open: notme-minting `CertSource`
 (`cloister-c3c7b9`); prod credential-ingestion surface (own ADR).
 
