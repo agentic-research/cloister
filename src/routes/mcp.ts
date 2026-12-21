@@ -34,6 +34,7 @@ import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts"
 import { okResponse, errResponse } from "../types.ts";
 import { JsonRpcInvocationError, type ToolBackend } from "../backends.ts";
 import { pickAllowedOrigin } from "../cors.ts";
+import { logEvent } from "../obs/log.ts";
 import {
   canonicalRequestBytes,
   gateAndVerify,
@@ -226,6 +227,7 @@ export class McpEdgeRoute implements EdgeRoute {
     try {
       req = JSON.parse(bodyText) as JsonRpcRequest;
     } catch {
+      // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which -32700 names (JSON-RPC 2.0 §5.1).
       return Response.json(errResponse(null, -32700, "parse error"), {
         status: 400,
         headers: { "Access-Control-Allow-Origin": allowOrigin },
@@ -335,11 +337,12 @@ export class McpEdgeRoute implements EdgeRoute {
             origins: this.originsForRequest(bodyText, env),
           });
         }
-      } catch {
+      } catch (error) {
         // Receipt emission failure is logged-but-not-fatal in Phase 1.
         // When the migration hits Phase 2 (peers enforce), this should
         // become a hard fail (return 500) — but that's a deploy-time
         // policy decision tracked in the spec's migration timeline (§8).
+        logEvent("warn", { target: "mcp_edge", op: "attach_receipt", outcome: "failed", err: String(error) });
       }
     }
     return baseResponse;
@@ -766,7 +769,10 @@ function handleSse(request: Request, env: Env): Response {
       controller.enqueue(encoder.encode(`data: ${JSON.stringify(init)}\n\n`));
       const keepAlive = setInterval(() => {
         try { controller.enqueue(encoder.encode(": ping\n\n")); }
-        catch { clearInterval(keepAlive); }
+        catch {
+          // lint-allow-silent: enqueue throws only once the stream is closed or errored (the client has gone), and ending the keepalive is all there is to do.
+          clearInterval(keepAlive);
+        }
       }, KEEPALIVE_MS);
     },
   });

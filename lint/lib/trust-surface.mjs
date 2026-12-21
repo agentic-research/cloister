@@ -13,9 +13,9 @@
 // tracked script on the surface that the program does not hold is named, so a
 // rail refuses it rather than leave it unread.
 //
-// A log is written through one of two calls, which the checker resolves: a
-// method of the platform's console, and the structured logger. What the
-// checker cannot resolve, a value typed `any`, is outside what this reads.
+// A log line reaches the platform's console, which the checker resolves
+// (`namesConsole`). What the checker cannot resolve, a value typed `any`, is
+// outside what this reads.
 
 import { relative, resolve, sep } from "node:path";
 
@@ -26,9 +26,6 @@ import { trackedScripts } from "./scripts.mjs";
 
 /** The surface: each directory (ending `/`) and file, relative to the checkout. */
 export const TRUST_SURFACE = Object.freeze(["src/storage/", "src/wire/", "src/routes/", "src/trust-store.ts", "src/vault-store.ts"]);
-
-/** The structured logger, which writes a log line with its secret fields redacted (src/obs/log.ts). */
-export const STRUCTURED_LOGGER = Object.freeze({ file: "src/obs/log.ts", name: "logEvent" });
 
 /** Whether the checkout-relative path `rel` is on the surface. */
 export function onTrustSurface(rel) {
@@ -84,20 +81,6 @@ export function namesConsole(node, checker) {
 }
 
 /**
- * Whether `call` calls a method of the platform's console:
- * `console.method(…)` or `console["method"](…)`.
- *
- * @param {import("typescript").CallExpression} call
- * @param {import("typescript").TypeChecker} checker
- */
-export function isConsoleCall(call, checker) {
-  const callee = unwrapped(call.expression);
-  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return false;
-  const object = unwrapped(callee.expression);
-  return ts.isIdentifier(object) && namesConsole(object, checker);
-}
-
-/**
  * Whether `call` is `JSON.stringify(…)`, the platform's.
  *
  * @param {import("typescript").CallExpression} call
@@ -109,25 +92,6 @@ export function isJsonStringify(call, checker) {
   const object = unwrapped(callee.expression);
   const json = globalValue(checker, "JSON");
   return json !== undefined && ts.isIdentifier(object) && checker.getSymbolAtLocation(object) === json;
-}
-
-/**
- * Whether `call` calls the structured logger, by whatever name it was
- * imported under.
- *
- * @param {import("typescript").CallExpression} call
- * @param {import("typescript").TypeChecker} checker
- * @param {string} root the checkout, which STRUCTURED_LOGGER's file is relative to
- */
-export function isStructuredLog(call, checker, root) {
-  let symbol = checker.getSymbolAtLocation(unwrapped(call.expression));
-  if (symbol !== undefined && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-  return (symbol?.declarations ?? []).some(
-    (declaration) =>
-      ts.isFunctionDeclaration(declaration) &&
-      declaration.name?.text === STRUCTURED_LOGGER.name &&
-      relativePath(root, declaration.getSourceFile().fileName) === STRUCTURED_LOGGER.file,
-  );
 }
 
 /**

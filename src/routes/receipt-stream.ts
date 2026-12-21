@@ -49,6 +49,7 @@ import {
   type StreamOpenCommitment,
 } from "../wire/receipts.ts";
 import { sha256 } from "../wire/receipts.ts";
+import { logEvent } from "../obs/log.ts";
 
 export interface StreamReceiptContext {
   /** The full request canonical bytes (pre-SHA-256 form). */
@@ -184,12 +185,20 @@ export async function wrapSseWithReceiptStream(
         pending += new TextDecoder().decode(value, { stream: true });
         await flushPendingEvents(controller);
       } catch (err) {
-        try { await emitCloseEvent(controller); } catch { /* noop */ }
+        try {
+          await emitCloseEvent(controller);
+        } catch (closeError) {
+          logEvent("warn", { target: "receipt_stream", op: "emit_close", outcome: "failed", err: String(closeError) });
+        }
         controller.error(err);
       }
     },
     async cancel() {
-      try { await reader.cancel(); } catch { /* noop */ }
+      try {
+        await reader.cancel();
+      } catch (error) {
+        logEvent("warn", { target: "receipt_stream", op: "cancel_upstream", outcome: "failed", err: String(error) });
+      }
     },
   });
 

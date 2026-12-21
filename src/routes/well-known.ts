@@ -21,6 +21,7 @@ import type { Env } from "../types.ts";
 import { bindingText } from "../core-env.ts";
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { trustStoreStub } from "../trust-store.ts";
+import { logEvent } from "../obs/log.ts";
 import type {
   Backend,
   Gateway,
@@ -238,9 +239,10 @@ function weakEtag(body: InterlaceDoc): string {
 async function fetchEpochSummaries(env: Env): Promise<readonly ActorCaBundleEntry[]> {
   try {
     return await trustStoreStub(env).listCaBundleEpochs();
-  } catch {
+  } catch (error) {
     // TrustStore unreachable — degrade gracefully. The 0.2.0 shape
     // still lands; downstream readers see epochs: [].
+    logEvent("warn", { target: "well_known", op: "list_ca_bundle_epochs", outcome: "unavailable", err: String(error) });
     return [];
   }
 }

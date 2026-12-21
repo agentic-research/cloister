@@ -397,6 +397,7 @@ export function _parseClaimsJson(json: string): CertChainResult {
   try {
     parsed = JSON.parse(json) as Record<string, unknown>;
   } catch {
+    // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which this reason names.
     return { ok: false, reason: "claims JSON parse failed" };
   }
 
@@ -412,6 +413,7 @@ export function _parseClaimsJson(json: string): CertChainResult {
   try {
     ephemeralPubkey = b64decode(epkRaw);
   } catch {
+    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which this reason names.
     return { ok: false, reason: "claims epk not valid base64url" };
   }
   if (ephemeralPubkey.length !== 32) {
@@ -447,6 +449,7 @@ export function _parseClaimsJson(json: string): CertChainResult {
     try {
       confinementDigest = b64decode(cd);
     } catch {
+      // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which this reason names.
       return { ok: false, reason: "claims cd not valid base64url" };
     }
     if (confinementDigest.length !== 32) {

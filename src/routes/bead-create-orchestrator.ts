@@ -69,6 +69,7 @@ import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
 import { trustStoreStub } from "../trust-store.ts";
+import { logEvent } from "../obs/log.ts";
 import {
   MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH, OriginBoundsError,
   declaredOrigin, serializeOrigins, unionOrigins,
@@ -322,7 +323,14 @@ export async function runBeadCreateOrchestrator(args: {
       nowMs:           args.nowMs,
     });
     applyOk = result.ok;
-  } catch {
+  } catch (error) {
+    logEvent("warn", {
+      target: "bead_create", op: "apply_attestation",
+      outcome: "threw_enqueuing_retry",
+      peer_fp: args.context.peerFp,
+      content_hash: digest,
+      err: String(error),
+    });
     applyOk = false;
   }
 

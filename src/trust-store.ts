@@ -732,7 +732,14 @@ export class TrustStore extends DurableObject<Env> {
           recordFailedAttemptHelper(this.db, row.peer_fp, row.content_hash, args.nowMs);
           failed++;
         }
-      } catch {
+      } catch (error) {
+        logEvent("warn", {
+          target: "trust_store", op: "drain_pending_retries",
+          outcome: "apply_threw",
+          peer_fp: row.peer_fp,
+          content_hash: row.content_hash,
+          err: String(error),
+        });
         recordFailedAttemptHelper(this.db, row.peer_fp, row.content_hash, args.nowMs);
         failed++;
       }

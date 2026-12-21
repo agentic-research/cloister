@@ -32,6 +32,7 @@ import { gateAndVerify, ERR_CA_UNAVAILABLE, type VerifiedLease } from "./lease-m
 import { preAuthBurstLimit } from "./pre-auth-budget.ts";
 import type { EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
+import { logEvent } from "../obs/log.ts";
 import {
   CONSTANT_TIME_ERROR_BODY,
   SHAPE_U_ERROR_BODY,
@@ -412,7 +413,8 @@ export function applyDevAllowedSubs(
     subs = raw.startsWith("[")
       ? (JSON.parse(raw) as string[])
       : raw.split(",").map((s) => s.trim()).filter(Boolean);
-  } catch {
+  } catch (error) {
+    logEvent("warn", { target: "vault_proxy", op: "dev_allowed_subs", outcome: "not_json_read_as_list", err: String(error) });
     subs = raw.split(",").map((s) => s.trim()).filter(Boolean);
   }
   if (subs.length === 0) return cfg;
