@@ -605,8 +605,11 @@ is tracked in the `mcp-spec-alignment` thread; draft SEP at
   apko runs unprivileged. Off-platform peers use CF Tunnel / WARP per
   `docs/deployment/off-platform-peers.md`.
 - **Env-var bindings for new credentials.** ADR-0010 makes vault slices
-  the binding substrate. New bindings should land as `vaultSlice`
-  declarations on a bundle, not as `[vars]` entries.
+  the binding substrate: a new credential reaches its bundle through the
+  vault, not as a `[vars]` entry. How a bundle declares its slice is still
+  open (ADR-0010's first open question; ADR-0058, Proposed): no field
+  declares one yet, and a connection's `vaultSlice` is withheld until a
+  transport carries a credential (ADR-0051 §5).
 - **Hand-coded route registration.** Goes in the manifest, not in TS.
 - **New Rust.** Cloister keeps none (ADR-0084). When it needs LLO's Rust, it
   asks LLO for a surface that is not Rust, and `lint:rust-exits` refuses a new
@@ -630,9 +633,11 @@ is tracked in the `mcp-spec-alignment` thread; draft SEP at
   cloister-f34f7b.
 - **`perTenant: Bool` on BundleSpec** (cluster.toml, default false) —
   per ADR-0034 + cloister-cedcf3. Operator declares a bundle as
-  tenant-scoped; emit-compose Phase 2 (deferred) will emit one container
-  per tenant. Lint Inv 8 + Inv 9 enforce that perTenant=true requires a
-  matching `tenantDispatch` route + binding chain. See
+  tenant-scoped, and the compose file runs it as one service per tenant
+  (`tenantInstances`); the other placements read no tenant yet. Lint Inv 8 +
+  Inv 9 enforce that perTenant=true requires a matching `tenantDispatch`
+  route + binding chain. An input that runs once per tenant runs in such a
+  bundle: `tenancy.mode` is withheld (ADR-0030 §A5). See
   [`docs/reference/tenancy-model.md`](docs/reference/tenancy-model.md).
 
 ## When to write an ADR

@@ -63,7 +63,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/cluster-schema.mjs": "core/declaration",
   "cli/lib/cluster/toml-schema.mjs": "core/declaration",
   "cli/lib/cluster/toml-shape.mjs": "core/declaration",
-  "cli/lib/cluster/retired-fields.mjs": "core/declaration",
+  "cli/lib/cluster/withheld-fields.mjs": "core/declaration",
   "cli/lib/cluster/cluster-to-toml.mjs": "core/declaration",
   "cli/lib/cluster/capability-matchmaker.mjs": "core/declaration",
   "cli/lib/cluster/connections.mjs": "core/declaration",
@@ -71,6 +71,9 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/worker-connections.mjs": "core/declaration",
   // The host link: which bundle's workerd a Worker runs in (ADR-0089 §3).
   "cli/lib/cluster/hosts.mjs": "core/declaration",
+  // How cloister reaches an input: the socket a uds connection dials, one
+  // rule for the parser and the input resolver (ADR-0051 §5).
+  "cli/lib/cluster/input-connection.mjs": "core/declaration",
   // State a bundle keeps across runs, declared once and given at /data by
   // every placement or refused by name (ADR-0078 §4).
   "cli/lib/cluster/state.mjs": "core/declaration",

@@ -143,6 +143,35 @@ input with `transport = "uds"` emits a `udsForward` row carrying
 **4. No signing, attestation, or lease work is in scope.** See the
 corollary above.
 
+**5. Amendment (2026-12-21): a file writes only the fields of a connection
+that cloister reads.**
+
+The schema declared all three components, and nothing held a file to what
+reads them:
+
+- A `uds` connection's `socketPath` is the socket the companion dials, as
+  written: a canonical absolute path, from `/` with no `.` or `..` segment,
+  by cloister's one reading of a canonical path
+  (`cli/lib/canonical-path.mjs`). A relative path would name another socket
+  wherever the companion runs. The resolver trimmed the path, and the parser
+  did not look at it.
+- Only a `uds` connection reads `socketPath`. The schema said "Empty
+  otherwise", and a `socketPath` beside no transport, or beside another one,
+  was carried into the Cluster and dialed by nothing. The parser refuses it,
+  and says to write `transport = "uds"` or remove it.
+- No transport cloister dials carries a credential, so nothing reads
+  `vaultSlice`: §1's optional credential is a component the schema keeps for
+  the transport that needs one. A file may not write it. It is withheld
+  (`WITHHELD`, `cli/lib/cluster/withheld-fields.mjs`), so the published
+  schema leaves it out and the parser refuses it, whatever its value. The
+  change that adds a transport carrying a credential reads it, and takes it
+  out of that table.
+
+One function states the rule (`connectionProblem`,
+`cli/lib/cluster/input-connection.mjs`). The parser holds every input to it,
+and the input resolver reads a `uds` input's socket through it, so the two
+refuse the same file in the same words.
+
 ## Why this shape (alternatives considered)
 
 - **A flat `socketPath` scalar with transport inferred.** Rejected: it

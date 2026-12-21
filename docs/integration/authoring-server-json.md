@@ -114,9 +114,9 @@ Three rules worth internalizing:
 ## 3. (Optional) declare default tenancy
 
 If your server has an opinion about *how it should be deployed*, add a
-`tenancy` block alongside `groups`. The operator's
-`cluster.toml [inputs.<name>].tenancy.*` **overrides** whatever you
-declare — this is a default, not a mandate.
+`tenancy` block alongside `groups`. It is meant as a default the operator's
+`cluster.toml [inputs.<name>].tenancy` overrides, not a mandate, and
+cloister does not read it yet (below).
 
 ```json
 "art.cloister/v1": {
@@ -142,7 +142,11 @@ Nothing in cloister reads this block yet. Where an input runs is what the
 operator writes in `cluster.toml`: `[inputs.<name>.tenancy] host` and
 `sharesHostWith`, the names
 [ADR-0089](../adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §5
-gives `workerdId` and `sharesWorkerdWith`.
+gives `workerdId` and `sharesWorkerdWith`, and `perTenant` on the bundle the
+input runs in. `cluster.toml` has no field `default_mode` would default: the
+parser refuses `tenancy.mode`, which nothing read
+([ADR-0030](../adr/0030-multi-workerd-tenant-isolation.md) §A5, amended
+2026-12-21).
 
 Full semantics: [`leyline-schema-spec/mcp-tool/v1/wire/meta-groups.md`](https://github.com/agentic-research/ley-line-open/blob/main/rs/ll-core/schema-spec/mcp-tool/v1/wire/meta-groups.md).
 The framing is ADR-0030 §A5 (composable tenancy).

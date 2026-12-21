@@ -119,16 +119,20 @@ hypervisor-tier bundle declared, and a cluster with none was refused
 parser refuses a value in either and names the key to write (`host`,
 `sharesHostWith`).
 
-### Modes
+### Shapes
 
-`tenancy.mode` names one of three shapes. Nothing reads it yet: where an
-input runs is `host`.
+An input's shape is declared by fields that are read: its `tenancy.host`,
+and `perTenant` on the bundle it runs in. `tenancy.mode` once named these
+three shapes; nothing read it, and the parser refuses it now and names the
+field to write
+([ADR-0030](../adr/0030-multi-workerd-tenant-isolation.md) §A5, amended
+2026-12-21).
 
-| `tenancy.mode` | Shape | When it fits |
+| Shape | Declared by | When it fits |
 |---|---|---|
-| **co-located** | Input runs in the process of the bundle `tenancy.host` names. OSS-launch default; matches today's single-workerd shape. | Trusted-tier identity (notme), in-process tool bundles, OSS "docker run cloister" deployments. |
-| **external** | Input runs in its own process / container (its own `[[bundles]]` entry, reached over an IPC wire — UDS / loopback HTTP / CF tunnel). | Go-native or non-V8 servers like mache (per cloister-18f456 disposition); existing sidecar deployments. |
-| **per-tenant** | Input gets its own workerd process per declared tenant. The substrate provides the primitive; the operator instantiates by declaring a host per tenant. Strongest isolation under ADR-0030 §D1. | Multi-tenant production where peers MUST be process-isolated (vault, future hosted-multi-org). |
+| **co-located** | `tenancy.host` names the bundle whose process it runs in. OSS-launch default; matches today's single-workerd shape. | Trusted-tier identity (notme), in-process tool bundles, OSS "docker run cloister" deployments. |
+| **its own process** | No `host`: it runs in the `[[bundles]]` entry of its own name, reached over a connection (UDS / loopback HTTP / CF tunnel), or, with no such bundle, outside the cluster. | Go-native or non-V8 servers like mache (per cloister-18f456 disposition); existing sidecar deployments. |
+| **per-tenant** | `perTenant = true` on the bundle it runs in ([ADR-0034](../adr/0034-multi-tenant-access-spec.md)): the compose file runs that bundle once per `tenantDispatch` row that reaches it. Strongest isolation under ADR-0030 §D1. | Multi-tenant production where peers MUST be process-isolated (vault, future hosted-multi-org). |
 
 ### Example: notme as a tenant of the gateway
 
@@ -138,7 +142,6 @@ ref     = "github://agentic-research/notme@<SHA>"
 version = "^0.1"
 
   [inputs.notme.tenancy]
-  mode           = "co-located"
   host           = "cloister-router"
   trustedTier    = true
   sharesHostWith = []
@@ -150,16 +153,13 @@ Hot-path lease verification stays zero-copy (no inter-process hop);
 notme's master keys live in the same workerd as the gateway but in a
 separate V8 isolate per ADR-0013.
 
-### Example: external mache (Go-native)
+### Example: mache in its own process (Go-native)
 
 ```toml
 [inputs.mache]
 ref     = "github://agentic-research/mache@<SHA>"
 version = "^0.8"
-
-  [inputs.mache.tenancy]
-  mode = "external"
-  # no host: it runs in the bundle named "mache", a [[bundles]] entry
+# no tenancy: it runs in the bundle named "mache", a [[bundles]] entry
 ```
 
 This matches the existing topology: a `[[bundles]] name="mache"`

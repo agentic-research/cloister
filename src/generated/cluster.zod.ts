@@ -545,6 +545,7 @@ export interface BundleLimits {
 /** Where an input runs in the cluster, and with which inputs. */
 export const TenancySpecSchema: z.ZodType<TenancySpec> = z.lazy(() =>
   z.object({
+    /** Unread: a value is refused. Write host, or perTenant on the bundle the input runs in. */
     mode: z.string().default(""),
     /** Retired: a value is refused. Write host. */
     workerdId: z.string().default(""),
@@ -566,9 +567,12 @@ export interface TenancySpec {
   sharesHostWith: readonly string[];
 }
 
+/** How cloister reaches an input: the transport, and the socket a uds one dials. */
 export const ConnectionSchema: z.ZodType<Connection> = z.lazy(() =>
   z.object({
+    /** The socket a uds connection dials: a canonical absolute path, dialed as written. Only a uds connection takes one. */
     socketPath: z.string().default(""),
+    /** Unread: a value is refused. No transport cloister dials carries a credential yet. */
     vaultSlice: z.string().default(""),
     transport: z.union([
       z.object({ unset: z.null() }).strict(),

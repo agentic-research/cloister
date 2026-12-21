@@ -14,8 +14,9 @@
  *       ▼
  *   { metadata, bundles, connections, … }   (TOML-flat shape)
  *       │
- *       │  refuse a retired `[[wires]]` row, `[storage]` table or input key,
- *       │  naming what to write instead, and any key the published schema
+ *       │  refuse a field a file may not write (a retired `[[wires]]` row,
+ *       │  `[storage]` table or key, or one nothing reads yet), naming what
+ *       │  to write instead, and any key the published schema
  *       │  (schema/cluster.toml.schema.json) does not define
  *       │  read each union's word and table as capnp's member (toml-shape.mjs)
  *       ▼
@@ -52,7 +53,8 @@ import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNamespaces,
   assertNoNamespaceByName,
 } from "./connections.mjs";
-import { RETIRED } from "./retired-fields.mjs";
+import { WITHHELD } from "./withheld-fields.mjs";
+import { connectionProblem } from "./input-connection.mjs";
 import { undeclared } from "./toml-schema.mjs";
 import { capnpShape, isTable } from "./toml-shape.mjs";
 
@@ -68,8 +70,9 @@ import { capnpShape, isTable } from "./toml-shape.mjs";
  *   - a union's word that is left out, or names none of its members
  *   - zod schema violations (a value of the wrong type, a missing field)
  *   - semantic violations (a connection names a port no bundle declares)
- *   - a retired key (RETIRED), or one cloister derives (DERIVED_KEYS), each
- *     with what to write instead
+ *   - a key a file may not write (WITHHELD: retired, or read by nothing
+ *     yet), or one cloister derives (DERIVED_KEYS), each with what to write
+ *     instead
  *
  * @param {string} tomlString
  * @returns {Promise<object>} validated Cluster
@@ -102,14 +105,14 @@ export async function readClusterShape(tomlString) {
   }
   // 1b. Every key the operator wrote is one the published schema defines
   //     (schema/cluster.toml.schema.json), or the file is refused. A key
-  //     cloister knows, because it is retired (RETIRED) or derived
-  //     (DERIVED_KEYS), is refused with what to write instead; any other is
-  //     named by its path in the file. Read before anything else reads the
-  //     file, so a typo is named as a typo.
+  //     cloister knows, because it is withheld (WITHHELD: retired, or read
+  //     by nothing yet) or derived (DERIVED_KEYS), is refused with what to
+  //     write instead; any other is named by its path in the file. Read
+  //     before anything else reads the file, so a typo is named as a typo.
   const unknown = undeclared(raw);
   for (const key of unknown) {
     const path = `${key.definition}.${key.key}`;
-    const known = Object.hasOwn(RETIRED, path) ? RETIRED[path] : Object.hasOwn(DERIVED_KEYS, path) ? DERIVED_KEYS[path] : null;
+    const known = Object.hasOwn(WITHHELD, path) ? WITHHELD[path] : Object.hasOwn(DERIVED_KEYS, path) ? DERIVED_KEYS[path] : null;
     if (known) throw new Error(known.refusal(key, raw));
   }
   if (unknown.length > 0) {
@@ -197,6 +200,13 @@ async function checkCluster(validated) {
   //        they share a host and do not run in one are refused, by input.
   const inputHostProblems = inputHosts(validated.inputs ?? [], validated.bundles).problems;
   if (inputHostProblems.length > 0) throw new Error(inputHostProblems.join("\n"));
+
+  //    4b-3. Each input's connection is one cloister dials (ADR-0051 §5): a
+  //        uds connection names its socket as a canonical absolute path, and
+  //        no other transport names one. The input resolver reads the same
+  //        rule (input-connection.mjs), so the two refuse the same file.
+  const connectionProblems = (validated.inputs ?? []).map((input) => connectionProblem(input)).filter((p) => p !== null);
+  if (connectionProblems.length > 0) throw new Error(connectionProblems.join("\n"));
 
   //    4c-1. Declared ports, placements + connections resolve (ADR-0069 §1–2,
   //        cloister-991e65). Port names / numbers unique per bundle, every
@@ -478,7 +488,7 @@ export const cluster: Cluster = ${body} as const;
  * Keys cloister derives, which a person may reach for, as `<struct>.<field>`.
  * The schema does not define them; the refusal says what to declare instead.
  *
- * @type {Readonly<Record<string, import("./retired-fields.mjs").KnownKey>>}
+ * @type {Readonly<Record<string, import("./withheld-fields.mjs").KnownKey>>}
  */
 const DERIVED_KEYS = Object.freeze({
   // A §6 grant is derived from the bundle's ports and connections by

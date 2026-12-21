@@ -19,7 +19,7 @@ import { parse as parseToml } from "smol-toml";
 import { buildTomlSchema, renderSchema, SCHEMA_ID, SCHEMA_PATH, SOURCE_PATH } from "../cluster-toml-schema.mjs";
 import { validate } from "../lib/json-schema-subset.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
-import { RETIRED } from "../../cli/lib/cluster/retired-fields.mjs";
+import { WITHHELD } from "../../cli/lib/cluster/withheld-fields.mjs";
 import { clusterToToml } from "../../cli/lib/cluster/cluster-to-toml.mjs";
 import { undeclaredKeys } from "../../cli/lib/cluster/toml-schema.mjs";
 import { TOML_DERIVED } from "../../cli/lib/cluster/toml-shape.mjs";
@@ -165,11 +165,12 @@ test("the TOML-only shapes are written the way an operator writes them", () => {
   }
 });
 
-// Each retired field, written where a cluster.toml would write it, and what
-// the schema and the parser say of it. The keys are RETIRED's, so a field
-// retired without a case here fails the test below. A value the parser once
-// let through (`workerdId = ""`) is refused all the same: the key is retired.
-const RETIRED_CASES = {
+// Each withheld field, written where a cluster.toml would write it, and what
+// the schema and the parser say of it. The keys are WITHHELD's, so a field
+// withheld without a case here fails the test below. A value the parser once
+// let through (`workerdId = ""`, `entryPoint = ""`, any `mode`) is refused
+// all the same: the key is withheld.
+const WITHHELD_CASES = {
   "Cluster.wires": {
     toml: `${BASE}\n[[wires]]\nfrom = "mache"\nto = "mache"\nbinding = "SELF"\ntransport = "uds"\n`,
     schemaErrors: ['$: unexpected property "wires"'],
@@ -203,14 +204,30 @@ const RETIRED_CASES = {
     schemaErrors: ['$.routes[0].serviceBindingProxy: unexpected property "upstreamHost"'],
     refusal: /^route "\/identity" sets upstreamHost, which is retired: nothing read it\. A request through the binding names the authority the gateway's host dials\. Remove upstreamHost \(ADR-0075 §18\)$/,
   },
+  "WorkerdBundle.entryPoint": {
+    toml: `${BASE}\n[[bundles]]\nname = "tool"\ntier = "cluster"\nkind = "workerd"\nworkerdServiceName = "tool"\n[bundles.workerd]\nhost = "edge"\nentryPoint = ""\n`,
+    // BASE declares the first bundle.
+    schemaErrors: ['$.bundles[1].workerd: unexpected property "entryPoint"'],
+    refusal: /^bundle "tool" has kind "workerd", a Worker inside another bundle's workerd, and sets entryPoint, which is retired: nothing read it\. A Worker's code is declared where workerd reads it, in its host's workerd config\. Remove entryPoint \(ADR-0089 §3\)$/,
+  },
+  "TenancySpec.mode": {
+    toml: `${BASE}\n[inputs.probe]\nref = "x"\n[inputs.probe.tenancy]\nmode = "co-located"\n`,
+    schemaErrors: ['$.inputs.probe.tenancy: unexpected property "mode"'],
+    refusal: /^\[inputs\.probe\.tenancy\] sets mode, which nothing reads: host names the bundle an input runs in, and with no host it runs in the bundle of its own name or outside the cluster; a bundle that runs once per tenant says perTenant = true \(ADR-0030 §A5, amended 2026-12-21\)\. Remove mode$/,
+  },
+  "Connection.vaultSlice": {
+    toml: `${BASE}\n[inputs.probe]\nref = "x"\n[inputs.probe.connection]\nvaultSlice = ""\n`,
+    schemaErrors: ['$.inputs.probe.connection: unexpected property "vaultSlice"'],
+    refusal: /^\[inputs\.probe\.connection\] sets vaultSlice, which nothing reads: no transport cloister dials carries a credential yet, and a uds connection needs none \(ADR-0051 §5\)\. Remove vaultSlice$/,
+  },
 };
 
-test("every retired field has a case, and only a retired field does", () => {
-  assert.deepEqual(Object.keys(RETIRED_CASES).sort(), Object.keys(RETIRED).sort());
+test("every withheld field has a case, and only a withheld field does", () => {
+  assert.deepEqual(Object.keys(WITHHELD_CASES).sort(), Object.keys(WITHHELD).sort());
 });
 
-for (const [field, { toml, schemaErrors, refusal, unreached }] of Object.entries(RETIRED_CASES)) {
-  test(`a retired field is kept by capnp, offered by no table, and refused by the parser: ${field}`, async () => {
+for (const [field, { toml, schemaErrors, refusal, unreached }] of Object.entries(WITHHELD_CASES)) {
+  test(`a withheld field is kept by capnp, offered by no table, and refused by the parser: ${field}`, async () => {
     const [struct, key] = field.split(".");
     // capnp keeps the field for its ordinal (ADR-0004), so the source schema
     // has it: a name here that the source lacks is a mistake in the table.
@@ -221,13 +238,13 @@ for (const [field, { toml, schemaErrors, refusal, unreached }] of Object.entries
     const tables = [struct === "Cluster" ? schema : def(struct), ...Object.entries(TOML_DERIVED).filter(([, d]) => d.from === struct).map(([name]) => def(name))];
     for (const table of tables) assert.equal(Object.hasOwn(table.properties, key), false, `${field} is not offered`);
     if (unreached) assert.equal(Object.hasOwn(schema.$defs, unreached), false, "nothing a cluster.toml can write reaches it");
-    // The decision that retired it is a citation the refusal makes.
-    assert.match(RETIRED[field].decision, /^(ADR-\d{4} §\d+|cloister-[0-9a-f]{6})$/);
+    // The decision that withholds it is a citation the refusal makes.
+    assert.match(WITHHELD[field].decision, /^(ADR-\d{4} §[A-Z]?\d+|cloister-[0-9a-f]{6})$/);
     assert.notEqual(toml, BASE, "the case writes the field");
     assert.deepEqual(errorsFor(toml), schemaErrors);
     await assert.rejects(parseTomlToCluster(toml), (err) => {
       assert.match(err.message, refusal);
-      assert.ok(err.message.includes(RETIRED[field].decision), "the refusal names the decision");
+      assert.ok(err.message.includes(WITHHELD[field].decision), "the refusal names the decision");
       return true;
     });
   });
@@ -261,7 +278,7 @@ test("the generator loads nothing it writes, so it can write the schema afresh",
   assert.equal(generator.reached.has(written), false, `the generator does not load ${written}`);
   // The walk follows the graph: it reaches what the generator does read, and
   // from the parser it finds the load.
-  assert.ok(generator.reached.has("cli/lib/cluster/retired-fields.mjs"));
+  assert.ok(generator.reached.has("cli/lib/cluster/withheld-fields.mjs"));
   assert.ok(generator.reached.has(relative(ROOT, SOURCE_PATH)));
   assert.ok(reach("cli/lib/cluster/toml-to-cluster.mjs").reached.has(written));
 });

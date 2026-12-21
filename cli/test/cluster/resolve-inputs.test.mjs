@@ -37,7 +37,6 @@ import {
   probeOciDigest,
   deriveRequiresSession,
   declaredTransportTypes,
-  udsSocketPath,
 } from "../../lib/cluster/resolve-inputs.mjs";
 
 function sha256hex(bytes) {
@@ -1373,23 +1372,20 @@ test("uds does NOT carry requiresSession — a capnp call has no HTTP to bind a 
   assert.equal(rows[0].requiresSession, undefined);
 });
 
-test("uds with an empty socketPath FAILS rather than falling back to mcpProxy", () => {
-  // Silently resolving a declared uds intent into a different transport would
-  // change what the operator asked for without saying so.
-  assert.throws(
-    () => udsSocketPath({ name: "llo", connection: { transport: { uds: null }, socketPath: "" } }),
-    /must name the socket to dial/,
-  );
-});
-
-test("the TOML string form of transport is accepted alongside the union", () => {
-  // TOML has no unions; the operator writes transport = "uds".
-  assert.equal(
-    udsSocketPath({ name: "x", connection: { transport: "uds", socketPath: "/run/x.sock" } }),
-    "/run/x.sock",
-  );
-  assert.equal(udsSocketPath({ name: "x", connection: { transport: "unset" } }), null);
-  assert.equal(udsSocketPath({ name: "x" }), null);
+test("a connection the parser refuses is refused here too, rather than resolved to another transport", () => {
+  // The resolver reads [inputs.*] from the file, as written, so it reads each
+  // connection through the rule the parser holds every input to
+  // (input-connection.mjs, tested in input-connection.test.mjs). A uds input
+  // with no socket would otherwise fall back to mcpProxy, and a socketPath
+  // beside another transport would be carried and dialed by nothing.
+  for (const connection of [
+    { transport: { uds: null }, socketPath: "" },
+    { transport: "uds", socketPath: "run/x.sock" },
+    { transport: "unset", socketPath: "/run/x.sock" },
+    { socketPath: "/run/x.sock" },
+  ]) {
+    assert.throws(() => deriveGeneratedBackends({ ...specDefaults({ name: "x" }), connection }, null), /\(ADR-0051 §5\)$/, JSON.stringify(connection));
+  }
 });
 
 // ── Unresolvable digests fail closed (ADR-0041 / cloister-8c6b21) ─────────

@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// cli/lib/cluster/retired-fields.mjs — the fields manifest/cluster.capnp keeps
-// only for their ordinals, which a cluster.toml may no longer write.
+// cli/lib/cluster/withheld-fields.mjs — the fields manifest/cluster.capnp
+// declares that a cluster.toml may not write.
 //
-// capnp keeps a field's ordinal for good (ADR-0004), so a retired field stays
-// in cluster.capnp, and in the schemas LLO's schema-bridge writes from it.
-// RETIRED is the one statement of which of them a cluster.toml may no longer
-// write, what retired each, and what to write instead. Two programs read it:
-// gen/cluster-toml-schema.mjs leaves each one out of the published schema, and
-// toml-to-cluster.mjs refuses each one a file writes.
+// A field is in cluster.capnp for good once it has an ordinal (ADR-0004), and
+// so in the schemas LLO's schema-bridge writes from it. Some are retired:
+// nothing reads them any more, and capnp keeps them for their ordinals. Some
+// are declared ahead of what will read them. A value written in either
+// changes nothing, so a file that writes one says something cloister does not
+// do. WITHHELD is the one statement of which fields a cluster.toml may not
+// write, the decision that withholds each, and what to write instead. Two
+// programs read it: gen/cluster-toml-schema.mjs leaves each one out of the
+// published schema, and toml-to-cluster.mjs refuses each one a file writes.
+// A field declared ahead of its reader leaves the table in the change that
+// reads it.
 //
 // It is a module of its own because the generator reads it. The parser loads
 // the published schema, which the generator writes, and a generator that
@@ -16,27 +21,28 @@
 // module imports loads it (gen/test/cluster-toml-schema.test.mjs).
 
 import { posix } from "node:path";
-import { RETIRED_TENANCY } from "./hosts.mjs";
+import { RETIRED_TENANCY, retiredEntryPointRefusal } from "./hosts.mjs";
 import { retiredStorageRefusal } from "./state.mjs";
 import { isTable } from "./toml-shape.mjs";
 
 /**
  * @typedef {object} KnownKey
- * @property {string} [decision] what retired it (RETIRED only)
+ * @property {string} [decision] the decision that withholds it (WITHHELD only)
  * @property {(key: import("./toml-schema.mjs").UndeclaredKey, raw: object) => string} refusal
  *   why the key is refused, and what to write instead
  */
 
 /**
- * Fields capnp keeps for their ordinals (ADR-0004) that a cluster.toml may no
- * longer write, as `<struct>.<field>`: the decision that retired each, and its
- * refusal, which says what to write instead. The published schema does not
- * offer them, so the parser's key check finds each one where a file writes
- * it, and refuses it with this refusal, whatever its value.
+ * Fields cluster.capnp declares that a cluster.toml may not write, as
+ * `<struct>.<field>`: the decision that withholds each, and its refusal, which
+ * says what to write instead. The published schema does not offer them, so the
+ * parser's key check finds each one where a file writes it, and refuses it
+ * with this refusal, whatever its value.
  *
  * @type {Readonly<Record<string, KnownKey>>}
  */
-export const RETIRED = Object.freeze({
+export const WITHHELD = Object.freeze({
+  // ── Retired: nothing reads it, and capnp keeps it for its ordinal ─────────
   // A wire is a connection, written as a [[connections]] row and an env row
   // bound to it.
   "Cluster.wires": { decision: "ADR-0075 §9", refusal: (_key, raw) => wiresRefusal(raw) },
@@ -66,6 +72,31 @@ export const RETIRED = Object.freeze({
     refusal: ({ row }) =>
       `route ${JSON.stringify(isTable(row) ? row.path : undefined)} sets upstreamHost, which is retired: nothing read it. ` +
       `A request through the binding names the authority the gateway's host dials. Remove upstreamHost (ADR-0075 §18)`,
+  },
+  // A Worker's code is declared where workerd reads it, in its host's workerd
+  // config. The parser refused only a path that was not empty.
+  "WorkerdBundle.entryPoint": {
+    decision: "ADR-0089 §3",
+    refusal: ({ row }) => retiredEntryPointRefusal(isTable(row) ? row.name : undefined),
+  },
+
+  // ── Unread: declared ahead of what will read it ───────────────────────────
+  // Where an input runs is `host`, and a bundle that runs once per tenant
+  // says `perTenant`. Step 1 of ADR-0030 §A5, which would take a mode from
+  // the input's server.json, is not built.
+  "TenancySpec.mode": {
+    decision: "ADR-0030 §A5",
+    refusal: ({ table }) =>
+      `[${table}] sets mode, which nothing reads: host names the bundle an input runs in, and with no host it runs in ` +
+      `the bundle of its own name or outside the cluster; a bundle that runs once per tenant says perTenant = true ` +
+      `(ADR-0030 §A5, amended 2026-12-21). Remove mode`,
+  },
+  // A credential reaches an input only through a transport that carries one.
+  "Connection.vaultSlice": {
+    decision: "ADR-0051 §5",
+    refusal: ({ table }) =>
+      `[${table}] sets vaultSlice, which nothing reads: no transport cloister dials carries a credential yet, ` +
+      `and a uds connection needs none (ADR-0051 §5). Remove vaultSlice`,
   },
 });
 

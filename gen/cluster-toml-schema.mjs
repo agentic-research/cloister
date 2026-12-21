@@ -30,10 +30,11 @@
 //      which is why LLO marks them all required. A hand-written file omits
 //      most of them. Only what such a file must state is required here, and
 //      each entry in REQUIRED is something the parser enforces.
-//   4. Retired fields. capnp keeps a field's ordinal for good (ADR-0004), so
-//      a field cluster.toml may no longer write stays in the capnp schema.
-//      One table states them, RETIRED (cli/lib/cluster/retired-fields.mjs):
-//      this script leaves each one out, and the parser refuses each one. The
+//   4. Withheld fields. capnp keeps a field's ordinal for good (ADR-0004), so
+//      a field cluster.toml may not write stays in the capnp schema: one that
+//      is retired, and one declared ahead of what will read it. One table
+//      states them, WITHHELD (cli/lib/cluster/withheld-fields.mjs): this
+//      script leaves each one out, and the parser refuses each one. The
 //      script never imports the parser, which loads the schema it writes.
 //
 // Descriptions come through from the `$Traits.doc` annotations on
@@ -47,7 +48,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { RETIRED } from "../cli/lib/cluster/retired-fields.mjs";
+import { WITHHELD } from "../cli/lib/cluster/withheld-fields.mjs";
 import { isVoid, ROOT, taggedUnion, TOML_DERIVED, TOML_SUGAR } from "../cli/lib/cluster/toml-shape.mjs";
 
 export const SOURCE_PATH = fileURLToPath(new URL("../src/generated/cluster.schema.json", import.meta.url));
@@ -104,7 +105,7 @@ function structToToml(name, def) {
       unions.push({ key, variants });
       continue;
     }
-    if (Object.hasOwn(RETIRED, `${name}.${key}`)) continue;
+    if (Object.hasOwn(WITHHELD, `${name}.${key}`)) continue;
     if (value.oneOf) throw new Error(`${name}.${key}: a union this generator does not know how to write in TOML`);
     plain[key] = Object.hasOwn(SUGAR, `${name}.${key}`) ? SUGAR[`${name}.${key}`](value) : value;
   }
@@ -175,10 +176,10 @@ export function buildTomlSchema(source = JSON.parse(readFileSync(SOURCE_PATH, "u
         `(TOML_SUGAR, cli/lib/cluster/toml-shape.mjs): each shape the schema offers is one the parser reads`,
     );
   }
-  for (const path of Object.keys(RETIRED)) {
+  for (const path of Object.keys(WITHHELD)) {
     const [name, field] = path.split(".");
     if (!Object.hasOwn(source.$defs[name]?.properties ?? {}, field)) {
-      throw new Error(`RETIRED names ${path}, which the source schema does not define`);
+      throw new Error(`WITHHELD names ${path}, which the source schema does not define`);
     }
   }
   if (!Object.hasOwn(TOML_DERIVED, BY_NAME)) throw new Error(`TOML_DERIVED does not declare ${BY_NAME}, which [inputs.<name>] rows are`);

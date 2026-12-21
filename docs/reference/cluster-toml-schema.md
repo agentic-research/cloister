@@ -105,13 +105,16 @@ why LLO's output marks them all required. A hand-written file omits most of
 them, so the TOML schema requires only what such a file must state:
 `[metadata]` with a `name` and a `version`.
 
-A field capnp keeps only for its ordinal (ADR-0004), which a `cluster.toml`
-may no longer write, is left out. One table states them, `RETIRED` in
-`cli/lib/cluster/retired-fields.mjs`: the decision that retired each field
+A field `cluster.capnp` declares that a `cluster.toml` may not write is left
+out: one capnp keeps only for its ordinal (ADR-0004), because it is retired,
+and one declared ahead of what will read it, such as a connection's
+`vaultSlice` (ADR-0051 §5). One table states them, `WITHHELD` in
+`cli/lib/cluster/withheld-fields.mjs`: the decision that withholds each field
 and what to write instead. The script leaves each one out of the schema, and
 the parser, which finds it as a key the schema does not define, refuses it
 whatever its value and says what to write. A test holds each entry to a field
-`cluster.capnp` declares and gives each a file that writes it.
+`cluster.capnp` declares and gives each a file that writes it. A field
+declared ahead of its reader leaves the table in the change that reads it.
 
 The struct names survive as definitions (`#/$defs/Bundle`,
 `#/$defs/PortSpec`), so a tool can refer to one part of the schema. Types

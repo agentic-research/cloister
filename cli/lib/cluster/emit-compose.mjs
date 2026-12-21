@@ -16,9 +16,9 @@
  *   - The emitter labels each compose service with the inputs that run in
  *     it (`cloister.colocated-inputs`), and derives an image-less
  *     bundle's image from them (ADR-0038).
- *   - Multi-instantiation (one workerd per declared tenant under
- *     `mode = "per-tenant"`) is deferred to vault-1 (cloister-0ffb3f)
- *     which lands the first concrete per-tenant Worker.
+ *   - A bundle that declares `perTenant = true` runs once per tenant: one
+ *     service for each `tenantDispatch` row that reaches it
+ *     (`tenantInstances`, connections.mjs; ADR-0034).
  *
  * Targets the OCI compose spec — no docker-specific directives. Works
  * with:

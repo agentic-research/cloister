@@ -336,7 +336,7 @@
       "type": "object",
       "description": "Where an input runs in the cluster, and with which inputs.",
       "properties": {
-        "mode": { "type": "string" },
+        "mode": { "type": "string", "description": "Unread: a value is refused. Write host, or perTenant on the bundle the input runs in." },
         "workerdId": { "type": "string", "description": "Retired: a value is refused. Write host." },
         "trustedTier": { "type": "boolean" },
         "sharesWorkerdWith": { "type": "array", "items": { "type": "string" }, "description": "Retired: a value is refused. Write sharesHostWith." },
@@ -348,9 +348,10 @@
     },
     "Connection": {
       "type": "object",
+      "description": "How cloister reaches an input: the transport, and the socket a uds one dials.",
       "properties": {
-        "socketPath": { "type": "string" },
-        "vaultSlice": { "type": "string" },
+        "socketPath": { "type": "string", "description": "The socket a uds connection dials: a canonical absolute path, dialed as written. Only a uds connection takes one." },
+        "vaultSlice": { "type": "string", "description": "Unread: a value is refused. No transport cloister dials carries a credential yet." },
         "transport": {
           "oneOf": [
             { "type": "object", "properties": { "unset": { "type": "null" } }, "required": ["unset"], "additionalProperties": false },
