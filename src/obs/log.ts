@@ -19,6 +19,13 @@
 // (pubkey, signature, fingerprint, certDer, kid, epoch) is NOT secret and is
 // logged as-is — redaction is a curated denylist, never a guess.
 //
+// A caught value goes in one field, `err`, passed whole: logEvent writes it as
+// `{type, message, cause?}` (`describeError`), whatever was thrown, so a log of
+// one reads the same wherever it is written. JSON writes an Error as its
+// enumerable properties, which for most is `{}`, so an Error given in any other
+// field, at any depth, is written the same way. pino's `err` serializer is the
+// prior art.
+//
 // SCOPE — this is NOT the other structured-output domains, which keep their own
 // schemas intentionally:
 //   • Receipts / metrics — the `{kind:"receipt"|"metric"}` ReceiptEmitter /
@@ -43,6 +50,11 @@ export interface LogEvent {
   readonly op: string;
   /** The result — snake_case, kept stable across emits so it stays greppable. */
   readonly outcome: string;
+  /**
+   * A value a catch clause caught, passed whole. It is written as
+   * {@link describeError} writes it, whatever was thrown.
+   */
+  readonly err?: unknown;
   /** Extra structured context. Secret-material field names are redacted. */
   readonly [field: string]: unknown;
 }
@@ -88,14 +100,72 @@ export function redactSecrets(fields: Record<string, unknown>): Record<string, u
 }
 
 /**
+ * A caught value as a log writes it. For an Error, `type` and `message` are its
+ * `name` and `message`, read as `Error.prototype.toString` reads them
+ * (ECMA-262 §20.5.3.4: no name is "Error", no message is ""), and `cause` is
+ * its cause, written the same way. A value that is not an Error is written as
+ * its kind (`typeof`, or "null") and its text (`String`). Nothing else is read:
+ * no stack, and none of an Error's own properties, so nothing the field-name
+ * redaction would have caught reaches the log through one.
+ */
+export interface ErrorDescription {
+  readonly type: string;
+  readonly message: string;
+  readonly cause?: ErrorDescription;
+}
+
+/** How many causes deep a description goes. A longer chain is cut there. */
+export const CAUSE_DEPTH = 8;
+
+/** The message of a value whose reading threw (a getter, a `toString`, a Proxy's trap). */
+export const UNREADABLE = "(reading it threw)";
+
+/**
+ * Describe a caught value, whatever was thrown. It never throws: reading the
+ * value is the one thing that can, and where it does the description keeps
+ * the kind, which `typeof` gives without reading the value, and says the rest
+ * was unreadable. A cause already written above is left out, so a cycle ends.
+ */
+export function describeError(thrown: unknown): ErrorDescription {
+  return describe(thrown, new Set(), 0);
+}
+
+function describe(thrown: unknown, written: Set<unknown>, depth: number): ErrorDescription {
+  const kind = thrown === null ? "null" : typeof thrown;
+  try {
+    if (!(thrown instanceof Error)) return { type: kind, message: String(thrown) };
+    written.add(thrown);
+    const name: unknown = thrown.name;
+    const message: unknown = thrown.message;
+    const description = {
+      type: name === undefined ? "Error" : String(name),
+      message: message === undefined ? "" : String(message),
+    };
+    if (depth === CAUSE_DEPTH || !("cause" in thrown)) return description;
+    const cause: unknown = thrown.cause;
+    return written.has(cause) ? description : { ...description, cause: describe(cause, written, depth + 1) };
+  } catch {
+    return { type: kind, message: UNREADABLE };
+  }
+}
+
+/** `JSON.stringify`'s replacer for a log line: an Error is written as {@link describeError} writes it. */
+function writeErrors(_key: string, value: unknown): unknown {
+  return value instanceof Error ? describeError(value) : value;
+}
+
+/**
  * Emit one structured operational-log line. `target`/`op`/`outcome` lead the
  * object (stable spine); the remaining fields are redacted for secret-material
- * names and merged after. Exactly one JSON object per line, on the level-
- * appropriate console sink.
+ * names and merged after. `err` is written as {@link describeError} writes it,
+ * and so is an Error in any other field, at any depth. Exactly one JSON object
+ * per line, on the level-appropriate console sink.
  */
 export function logEvent(level: LogLevel, event: LogEvent): void {
   const { target, op, outcome, ...rest } = event;
-  const line = JSON.stringify({ target, op, outcome, ...redactSecrets(rest) });
+  const fields = redactSecrets(rest);
+  if (Object.hasOwn(fields, "err")) fields.err = describeError(fields.err);
+  const line = JSON.stringify({ target, op, outcome, ...fields }, writeErrors);
   if (level === "error") {
     console.error(line);
   } else if (level === "warn") {

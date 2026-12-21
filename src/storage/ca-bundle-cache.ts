@@ -139,12 +139,16 @@ export async function getCABundle(
   // data — pubkey prefixes, status — never secrets.
   let next: CABundle | null;
   let reason: string;
+  // What the fetch threw, when it threw: the log's `err`, and the cause of the
+  // CaUnavailableError.
+  let threw: { readonly cause: unknown } | undefined;
   try {
     next = await fetcher();
     reason = "fetch returned null (notme unreachable / non-200 / bad JSON / shape mismatch)";
   } catch (err) {
     next = null;
-    reason = `fetch threw: ${err instanceof Error ? `${err.name}: ${err.message}` : String(err)}`;
+    reason = "fetch threw";
+    threw = { cause: err };
   }
 
   // Verify signature against pinned root pubkey if configured. Per
@@ -185,8 +189,8 @@ export async function getCABundle(
   // notme unreachable OR signature verify failed. If we have a cached
   // bundle from before the window, we still fail closed — the audit
   // amendment is explicit: ≤ bundle TTL tolerance only.
-  logEvent("warn", { target: "ca_bundle", op: "get", outcome: "unavailable", reason });
-  throw new CaUnavailableError(`notme CA bundle unavailable: ${reason}`);
+  logEvent("warn", { target: "ca_bundle", op: "get", outcome: "unavailable", reason, ...(threw && { err: threw.cause }) });
+  throw new CaUnavailableError(`notme CA bundle unavailable: ${reason}`, threw);
 }
 
 /**

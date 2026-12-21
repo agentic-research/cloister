@@ -329,7 +329,7 @@ export async function runBeadCreateOrchestrator(args: {
       outcome: "threw_enqueuing_retry",
       peer_fp: args.context.peerFp,
       content_hash: digest,
-      err: String(error),
+      err: error,
     });
     applyOk = false;
   }

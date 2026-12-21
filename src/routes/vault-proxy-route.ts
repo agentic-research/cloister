@@ -414,7 +414,7 @@ export function applyDevAllowedSubs(
       ? (JSON.parse(raw) as string[])
       : raw.split(",").map((s) => s.trim()).filter(Boolean);
   } catch (error) {
-    logEvent("warn", { target: "vault_proxy", op: "dev_allowed_subs", outcome: "not_json_read_as_list", err: String(error) });
+    logEvent("warn", { target: "vault_proxy", op: "dev_allowed_subs", outcome: "not_json_read_as_list", err: error });
     subs = raw.split(",").map((s) => s.trim()).filter(Boolean);
   }
   if (subs.length === 0) return cfg;

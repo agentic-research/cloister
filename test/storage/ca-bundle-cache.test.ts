@@ -1,5 +1,5 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   BUNDLE_REFRESH_MS,
   CaUnavailableError,
@@ -23,7 +23,10 @@ function makeBundle(overrides: Partial<CABundle> = {}): CABundle {
   };
 }
 
-afterEach(() => _resetCache());
+afterEach(() => {
+  _resetCache();
+  vi.restoreAllMocks();
+});
 
 // ── Caching ───────────────────────────────────────────────────────────────
 
@@ -83,6 +86,31 @@ describe("getCABundle", () => {
   it("throws CaUnavailableError when fetcher itself throws", async () => {
     const fetcher = async () => { throw new Error("network"); };
     await expect(getCABundle(fetcher, 0)).rejects.toBeInstanceOf(CaUnavailableError);
+  });
+
+  it("logs what the fetcher threw as err, and keeps it as the cause of the CaUnavailableError", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const thrown = new TypeError("network");
+    const refused = await getCABundle(async () => { throw thrown; }, 0).then(() => null, (e: unknown) => e);
+    expect(refused).toBeInstanceOf(CaUnavailableError);
+    expect((refused as CaUnavailableError).cause).toBe(thrown);
+    expect(warn.mock.calls.map(([line]) => JSON.parse(line as string))).toContainEqual({
+      target: "ca_bundle",
+      op: "get",
+      outcome: "unavailable",
+      reason: "fetch threw",
+      err: { type: "TypeError", message: "network" },
+    });
+  });
+
+  it("logs no err, and gives no cause, when nothing was thrown", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const refused = await getCABundle(async () => null, 0).then(() => null, (e: unknown) => e);
+    expect(refused).toBeInstanceOf(CaUnavailableError);
+    expect(Object.hasOwn(refused as CaUnavailableError, "cause")).toBe(false);
+    const unavailable = warn.mock.calls.map(([line]) => JSON.parse(line as string)).filter((l) => l.outcome === "unavailable");
+    expect(unavailable).toHaveLength(1);
+    expect(Object.hasOwn(unavailable[0], "err")).toBe(false);
   });
 
   it("respects custom refresh window", async () => {
