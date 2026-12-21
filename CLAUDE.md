@@ -443,11 +443,12 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `cluster.capnp` is projected to a strict zod schema (`src/generated/
   cluster.zod.ts`, every object `.strict()`), and consumers read the field list
   from *that* rather than enumerating it. `[[generated_backends]]` rows are
-  declared as `struct GeneratedBackend`; `resolve-inputs` derives its
-  `[inputs.*]` keys from `InputSpecSchema`. The parser lists no struct's
-  fields and no union's members: it holds every key to the published
-  cluster.toml schema, and reads each union and each struct a file leaves out
-  by the capnp one (`cli/lib/cluster/toml-shape.mjs`). Hand-enumerating is
+  declared as `struct GeneratedBackend`. Every command reads cluster.toml
+  through the parser (`parseTomlToCluster`), `cluster resolve` and `add`
+  included, which resolve one way (`resolveDeclaredInputs`). The parser lists
+  no struct's fields and no union's members: it holds every key to the
+  published cluster.toml schema, and reads each union and each struct a file
+  leaves out by the capnp one (`cli/lib/cluster/toml-shape.mjs`). Hand-enumerating is
   how ADR-0051's `connection` shipped declarable-and-invisible, and how a
   typo'd `[inputs.*]` key was silently *erased* from cluster.toml by the
   round-trip. The writer (`cluster-to-toml.mjs`) still lists fields by hand,

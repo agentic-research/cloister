@@ -6,11 +6,15 @@
 //
 // Adds a new [inputs.<name>] block to cluster.toml + runs the
 // resolver so cluster.lock.toml stays consistent. Two-step write:
-// (a) parse + mutate + serialize cluster.toml, (b) invoke
-// resolveInput to compute sha256 + write cluster.lock.toml. If the
-// resolve step fails, cluster.toml is left mutated — operator can
-// re-run the resolver after correcting the ref, or `git checkout
-// cluster.toml` to roll back.
+// (a) read cluster.toml through the parser (`parseTomlToCluster`), add
+// the input, and write the file as `cloister cluster generate` writes it
+// (`clusterToToml`), refusing a file the parser refuses before anything
+// is written; (b) resolve every input it declares as `cloister cluster
+// resolve` does (`resolveDeclaredInputs`) and write cluster.lock.toml.
+// `add` resolves inputs only: each operator image keeps the row the lock
+// records (ADR-0083 §5). If the resolve step fails, cluster.toml is left
+// mutated — operator can re-run the resolver after correcting the ref,
+// or `git checkout cluster.toml` to roll back.
 //
 // Usage:
 //   cloister add <ref> [--name <name>] [--version <ver>]
@@ -38,8 +42,10 @@ import { fileURLToPath } from "node:url";
 
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
-import { resolveInput, buildLockfile } from "../lib/cluster/resolve-inputs.mjs";
+import { ResolutionFailedError, buildLockfile, resolveDeclaredInputs } from "../lib/cluster/resolve-inputs.mjs";
 import { writeLockfile } from "../lib/cluster/lockfile.mjs";
+import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
+import { clusterToToml } from "../lib/cluster/cluster-to-toml.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { helpFor } from "../help.mjs";
@@ -167,39 +173,47 @@ function stripExtension(name) {
 // ── cluster.toml mutation ───────────────────────────────────────────────
 
 /**
- * Mutate the cluster.toml document body to add a new [inputs.<name>]
- * block. Returns the new TOML string. Throws AddError if the named
- * input already exists.
+ * The cluster.toml text with a new [inputs.<name>] block, written as
+ * `cloister cluster generate` writes the file (`clusterToToml`). The file is
+ * read through the parser before the input is added and after, so a file the
+ * parser refuses is refused here, and so is one the input would make it
+ * refuse (a capability no input provides, say). Throws AddError then, and
+ * when the named input already exists.
  *
  * Exported for unit tests.
  */
-export function addInputToClusterToml(tomlString, name, spec) {
-  let parsed;
+export async function addInputToClusterToml(tomlString, name, spec) {
+  let raw;
   try {
-    parsed = parseToml(tomlString);
+    await parseTomlToCluster(tomlString);
+    raw = parseToml(tomlString);
   } catch (e) {
     throw new AddError(`failed to parse cluster.toml: ${e.message}`);
   }
 
-  if (!parsed.inputs) parsed.inputs = {};
-  if (parsed.inputs[name] !== undefined) {
+  if (raw.inputs?.[name] !== undefined) {
     throw new AddError(
       `input "${name}" already exists in cluster.toml ` +
       `(edit the [inputs.${name}] block directly, or pick a different --name)`,
     );
   }
 
-  const entry = {
-    ref:      spec.ref,
-    version:  spec.version ?? "",
-    digest:   "",
-    from:     "",
-    provides: spec.provides ?? [],
-    requires: spec.requires ?? [],
+  raw.inputs = {
+    ...raw.inputs,
+    [name]: {
+      ref: spec.ref,
+      version: spec.version ?? "",
+      provides: spec.provides ?? [],
+      requires: spec.requires ?? [],
+    },
   };
-  parsed.inputs[name] = entry;
-
-  return stringifyToml(parsed);
+  let cluster;
+  try {
+    cluster = await parseTomlToCluster(stringifyToml(raw));
+  } catch (e) {
+    throw new AddError(`input "${name}" cannot be added: ${e.message}`);
+  }
+  return clusterToToml(cluster);
 }
 
 // ── Entry ───────────────────────────────────────────────────────────────
@@ -237,7 +251,7 @@ export async function main(argv, deps = {}) {
   let mutated;
   try {
     const raw = readFileSync(clusterPath, "utf8");
-    mutated = addInputToClusterToml(raw, opts.name, {
+    mutated = await addInputToClusterToml(raw, opts.name, {
       ref:      opts.ref,
       version:  opts.version,
       provides: opts.provides,
@@ -258,7 +272,7 @@ export async function main(argv, deps = {}) {
   // cluster.toml mutation stays — operator can re-run after fixing the
   // ref, or `git checkout cluster.toml` to roll back.
   try {
-    await resolveAllAndWriteLockfile(mutated, lockPath);
+    await resolveAllAndWriteLockfile(mutated, lockPath, { fetchImpl: deps.fetchImpl ?? fetch, log, errLog });
     log(`cloister add: ${opts.name} resolved; wrote ${lockPath}`);
     return 0;
   } catch (e) {
@@ -272,41 +286,18 @@ export async function main(argv, deps = {}) {
 }
 
 /**
- * Resolve every input in the (already-mutated) cluster.toml body and
- * write cluster.lock.toml. Mirrors cli/lib/cluster/resolve-inputs.mjs
- * main() without re-reading the file from disk (defensive: read once,
- * use the same bytes for both mutation and resolution).
+ * Resolve every input the (already-mutated) cluster.toml declares, as
+ * `cloister cluster resolve` does (`resolveDeclaredInputs`), and write
+ * cluster.lock.toml through the one lock writer. `add` resolves inputs only:
+ * the writer keeps the row of each operator image cluster.toml declares as
+ * the lock records it, with its rootfs rows, and drops one no bundle declares
+ * (ADR-0083 §5). Reads the text `add` wrote, not the file again.
  */
-async function resolveAllAndWriteLockfile(tomlString, lockPath) {
-  const parsed = parseToml(tomlString);
-  const metadata = parsed.metadata ?? { name: "unknown", version: "0.0.0" };
-  const inputsTable = parsed.inputs ?? {};
-  const specs = Object.entries(inputsTable).map(([name, spec]) => ({
-    name,
-    ref:            typeof spec.ref            === "string" ? spec.ref            : "",
-    version:        typeof spec.version        === "string" ? spec.version        : "",
-    digest:         typeof spec.digest         === "string" ? spec.digest         : "",
-    from:           typeof spec.from           === "string" ? spec.from           : "",
-    // urlBinding / serviceBinding pass through to generated_backends
-    // rows (cloister-cb7263, P3).
-    urlBinding:     typeof spec.urlBinding     === "string" ? spec.urlBinding     : "",
-    serviceBinding: typeof spec.serviceBinding === "string" ? spec.serviceBinding : "",
-    provides:       Array.isArray(spec.provides) ? spec.provides : [],
-    requires:       Array.isArray(spec.requires) ? spec.requires : [],
-  }));
-
-  const resolved = [];
-  for (const spec of specs) {
-    const row = await resolveInput(spec);
-    resolved.push(row);
-  }
-  const doc = buildLockfile(metadata, resolved);
-  // The one lock writer: carries a recorded rootfs forward (this used to
-  // rebuild the lock without it, erasing `runtime import --bundle`'s record),
-  // keeps the pin of every operator image cluster.toml declares (`add`
-  // resolves inputs only; it used to drop them) and writes atomically
-  // (cloister-991e65).
-  writeLockfile(lockPath, doc, parsed);
+async function resolveAllAndWriteLockfile(tomlString, lockPath, { fetchImpl, log, errLog }) {
+  const cluster = await parseTomlToCluster(tomlString);
+  const { resolved, failures } = await resolveDeclaredInputs(cluster, { fetchImpl, log, errLog });
+  if (failures.length > 0) throw new ResolutionFailedError(`${failures.length} input(s) failed to resolve`);
+  writeLockfile(lockPath, buildLockfile(cluster.metadata, resolved), cluster);
 }
 
 // Run when invoked as a script (not when imported by tests).

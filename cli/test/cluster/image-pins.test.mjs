@@ -20,6 +20,7 @@ import { ResolutionFailedError, operatorImagesToPin, resolveClusterInputs } from
 import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { lowerDir } from "../../commands/cluster.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { bundleIn, editToml, headerOf, objectsIn } from "../fixtures/parsed.mjs";
 
 const DIGEST = `sha256:${"e".repeat(64)}`;
@@ -113,8 +114,8 @@ test("an image reference is split by Docker's rule", () => {
   assert.deepEqual(registryApi("ghcr.io", "acme/api"), { host: "ghcr.io", repository: "acme/api" });
 });
 
-test("an image that names a registry is pinned; a bare or implied-Docker-Hub name never is", () => {
-  const refs = operatorImagesToPin(parseToml(RESOLVE_TOML));
+test("an image that names a registry is pinned; a bare or implied-Docker-Hub name never is", async () => {
+  const refs = operatorImagesToPin(await parseTomlToCluster(RESOLVE_TOML));
   assert.deepEqual([...refs], [
     ["ghcr.io/acme/api:1.4", ["api"]],
     ["docker.io/redis:7", ["cache"]],

@@ -5,10 +5,10 @@
 // input resolver + cluster.lock.toml writer + `_meta.art.cloister/v1`
 // → generated-backends emitter.
 //
-// Reads `cluster.toml`'s `[inputs.*]` blocks, resolves each input via
-// its ref scheme, computes a content-addressed digest, writes the
-// resolved metadata to `cluster.lock.toml`. Operators commit the
-// lockfile alongside cluster.toml so deploys are reproducible.
+// Reads `cluster.toml` through the parser (`parseTomlToCluster`), resolves
+// each input it declares via its ref scheme, computes a content-addressed
+// digest, writes the resolved metadata to `cluster.lock.toml`. Operators
+// commit the lockfile alongside cluster.toml so deploys are reproducible.
 //
 // Phase 3 layer (cloister-cb7263): when the resolved bytes are an MCP
 // `server.json` carrying a `_meta.art.cloister/v1.groups[]` block (per
@@ -46,14 +46,15 @@
 //                   a future evolution can route the rewrite through an
 //                   external registry consumer protocol without breaking
 //                   user-authored refs.
-// Phase 3 adds signature verification via Interlace receipts. Phase 4
-// adds the capability matchmaker that walks provides/requires.
+// Phase 3 adds signature verification via Interlace receipts. The
+// capability matchmaker (ADR-0027) walks provides/requires as the parser
+// reads the file, so a file it refuses is refused before anything is fetched.
 //
 // Wire:
 //
 //   Exit 0 — all inputs resolved successfully; lockfile written.
 //   Exit 1 — one or more inputs failed to resolve.
-//   Exit 2 — toolchain error (cluster.toml missing, unparseable, etc.).
+//   Exit 2 — toolchain error (cluster.toml missing, or refused by the parser).
 //
 // Env:
 //
@@ -66,12 +67,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve as resolvePath, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { parse as parseToml } from "smol-toml";
 import { writeLockfile } from "./lockfile.mjs";
-import { imageName, isSha256Digest, parseImageRef, registryApi } from "../oci-artifact.mjs";
+import { imageName, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
-import { loadClusterSchema } from "./cluster-schema.mjs";
 import { udsSocketPath } from "./input-connection.mjs";
+import { parseTomlToCluster } from "./toml-to-cluster.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "../../..");
@@ -1339,21 +1339,20 @@ export function buildLockfile(clusterMetadata, resolvedInputs, images = []) {
 }
 
 /**
- * The operator images `cluster resolve` pins (ADR-0083 §2): each bundle's
- * `[bundles.external] image` that names a registry and is not written by
- * digest. One with no tag means `latest`, as it does to Docker. A bare name is
- * a local build, and is never looked up in any registry (see `parseImageRef`).
+ * The operator images `cluster resolve` pins (ADR-0083 §2): each one the
+ * cluster declares (`operatorImages`) that names a registry and is not written
+ * by digest. One with no tag means `latest`, as it does to Docker. A bare name
+ * is a local build, and is never looked up in any registry (see
+ * `parseImageRef`).
  *
+ * @param {object} cluster the parsed cluster.toml (`parseTomlToCluster`)
  * @returns {Map<string, string[]>} reference → the bundles naming it
  */
-export function operatorImagesToPin(parsedToml) {
+export function operatorImagesToPin(cluster) {
   const refs = new Map();
-  for (const bundle of Array.isArray(parsedToml?.bundles) ? parsedToml.bundles : []) {
-    const ref = typeof bundle?.external?.image === "string" ? bundle.external.image.trim() : "";
-    if (!ref) continue;
+  for (const [ref, bundles] of operatorImages(cluster)) {
     const { registry, digest } = parseImageRef(ref);
-    if (!registry || digest) continue;
-    refs.set(ref, [...(refs.get(ref) ?? []), bundle.name]);
+    if (registry && !digest) refs.set(ref, bundles);
   }
   return refs;
 }
@@ -1366,16 +1365,16 @@ export function operatorImagesToPin(parsedToml) {
  * One that names no registry is recorded too: its digest says which bytes it
  * is, and compose fetches them where Docker reads the name (§4).
  *
+ * @param {object} cluster the parsed cluster.toml (`parseTomlToCluster`)
  * @returns {Array<{ref: string, digest: string}>} in reference order
  */
-export function operatorImagesWritten(parsedToml) {
-  const rows = new Map();
-  for (const bundle of Array.isArray(parsedToml?.bundles) ? parsedToml.bundles : []) {
-    const ref = typeof bundle?.external?.image === "string" ? bundle.external.image.trim() : "";
+export function operatorImagesWritten(cluster) {
+  const rows = [];
+  for (const ref of operatorImages(cluster).keys()) {
     const { digest } = parseImageRef(ref);
-    if (isSha256Digest(digest)) rows.set(ref, { ref, digest });
+    if (isSha256Digest(digest)) rows.push({ ref, digest });
   }
-  return [...rows.values()].sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
+  return rows.sort((a, b) => (a.ref < b.ref ? -1 : a.ref > b.ref ? 1 : 0));
 }
 
 /**
@@ -1416,6 +1415,34 @@ export { carryRootfsFromPreviousLock } from "./lockfile.mjs";
 
 export class ResolutionFailedError extends Error {}
 
+/**
+ * Resolve each input a cluster declares (ADR-0026): fetch it by its ref,
+ * record its digest, and derive the backends its server.json declares. The
+ * one resolution `cloister cluster resolve` and `cloister add` run, over the
+ * inputs as the parser reads them (`parseTomlToCluster`), each with every
+ * field the schema declares. Each input is reported as it resolves, a
+ * failure by its name, and the failures are returned, so a caller reports
+ * them beside whatever else it resolves.
+ *
+ * @param {object} cluster the parsed cluster.toml
+ * @returns {Promise<{resolved: object[], failures: Error[]}>}
+ */
+export async function resolveDeclaredInputs(cluster, { fetchImpl = fetch, log = console.log, errLog = console.error } = {}) {
+  const resolved = [];
+  const failures = [];
+  for (const spec of cluster.inputs) {
+    try {
+      const row = await resolveInput(spec, { fetchImpl });
+      resolved.push(row);
+      log(`  ✓ ${spec.name} → ${row.sha256.slice(0, 19)}... (${row.bytes} bytes)`);
+    } catch (e) {
+      failures.push(e);
+      errLog(`  ✗ ${spec.name}: ${e.detail ?? e.message}`);
+    }
+  }
+  return { resolved, failures };
+}
+
 export async function resolveClusterInputs({
   root = REPO_ROOT,
   fetchImpl = fetch,
@@ -1433,109 +1460,26 @@ export async function resolveClusterInputs({
   if (!existsSync(clusterTomlPath)) {
     throw new ToolchainError(`cluster.toml not found at ${clusterTomlPath}`);
   }
-  const raw = readFileSync(clusterTomlPath, "utf8");
-  let parsed;
+  // The one reading of cluster.toml (toml-to-cluster.mjs): every key held to
+  // the published schema, each input read with every field the schema
+  // declares, and what the file declares checked. So a file `cluster
+  // generate` refuses is refused here, before anything is fetched.
+  let cluster;
   try {
-    parsed = parseToml(raw);
+    cluster = await parseTomlToCluster(readFileSync(clusterTomlPath, "utf8"));
   } catch (e) {
     throw new ToolchainError(`failed to parse ${clusterTomlPath}: ${e.message}`);
   }
 
-  const metadata = parsed.metadata ?? { name: "unknown", version: "0.0.0" };
-
-  // [inputs.<name>] tables parse as { inputs: { <name>: {...} } }
-  const inputsTable = parsed.inputs ?? {};
-  // The input field list is DERIVED from `struct InputSpec` in
-  // manifest/cluster.capnp, via the strict schema schema-bridge generates
-  // (cloister-71a9f4). It used to be hand-enumerated here, and that list
-  // silently dropped whatever nobody remembered to add: ADR-0051's
-  // `connection` shipped declarable-and-invisible for exactly this reason
-  // (#211), and `tenancy` is dropped by this function today.
-  //
-  // Deriving the list means a new schema field reaches the resolver without
-  // anyone editing this file, and an unknown key in cluster.toml fails
-  // instead of being dropped.
-  //
-  // NOT a full `InputSpecSchema.parse` yet: the pinned schema-bridge (v0.7.9)
-  // does not emit capnp defaults into zod, so a strict parse would reject
-  // every real input for the fields it legitimately omits. Synthesising those
-  // defaults by hand — including a union default for `connection` — would be
-  // the same manumation this replaces. Once the v0.11.3 bump lands
-  // (cloister-9170d0, blocked on cloister-944766) the schema supplies its own
-  // defaults and this becomes a plain `.parse()`.
-  const { InputSpecSchema } = await loadClusterSchema();
-  const inputShape = InputSpecSchema?._def?.getter?.()?.shape
-    ?? InputSpecSchema?.def?.getter?.()?.shape;
-  if (!inputShape) {
-    throw new ToolchainError(
-      "could not introspect InputSpecSchema from src/generated/cluster.zod.ts — " +
-      "the generator's output shape changed. Fix that rather than reinstating a " +
-      "hand-written field list; the contract should have one source.",
-    );
-  }
-  const declaredInputFields = Object.keys(inputShape);
-  const nodeType = (n) => n?._def?.type ?? n?.def?.type;
-
-  const specs = Object.entries(inputsTable).map(([name, spec]) => {
-    for (const key of Object.keys(spec)) {
-      if (!declaredInputFields.includes(key)) {
-        throw new ToolchainError(
-          `[inputs.${name}] declares unknown field ${JSON.stringify(key)} — ` +
-          `manifest/cluster.capnp's InputSpec declares: ` +
-          `${declaredInputFields.slice().sort().join(", ")}`,
-        );
-      }
-    }
-    const out = { name };
-    for (const key of declaredInputFields) {
-      if (key === "name") continue;
-      const t = nodeType(inputShape[key]);
-      const present = key in spec;
-      if (present) {
-        const v = spec[key];
-        const ok =
-          t === "string" ? typeof v === "string"
-          : t === "boolean" ? typeof v === "boolean"
-          : (t === "array" || t === "readonly") ? Array.isArray(v)
-          : true; // nested struct — judged downstream, not here
-        if (!ok) {
-          throw new ToolchainError(
-            `[inputs.${name}].${key} must be ${t}, got ${Array.isArray(v) ? "array" : typeof v}`,
-          );
-        }
-        out[key] = v;
-      } else {
-        out[key] =
-          t === "string" ? ""
-          : t === "boolean" ? false
-          : (t === "array" || t === "readonly") ? []
-          : undefined; // nested struct absent — same as before
-      }
-    }
-    return out;
-  });
-
-  const imageRefs = operatorImagesToPin(parsed);
-  const written = operatorImagesWritten(parsed);
-  if (specs.length === 0 && imageRefs.size === 0 && written.length === 0) {
+  const imageRefs = operatorImagesToPin(cluster);
+  const written = operatorImagesWritten(cluster);
+  if (cluster.inputs.length === 0 && imageRefs.size === 0 && written.length === 0) {
     log(`resolve-inputs: no [inputs.*] declared in ${clusterTomlPath} — nothing to resolve`);
     return { lockfilePath, resolvedCount: 0 };
   }
 
-  log(`resolve-inputs: resolving ${specs.length} input(s) from ${clusterTomlPath}`);
-
-  const resolved = [];
-  const failures = [];
-  for (const spec of specs) {
-    try {
-      const row = await resolveInput(spec, { fetchImpl });
-      resolved.push(row);
-      log(`  ✓ ${spec.name} → ${row.sha256.slice(0, 19)}... (${row.bytes} bytes)`);
-    } catch (e) {
-      failures.push(e);
-      errLog(`  ✗ ${spec.name}: ${e.detail ?? e.message}`);
-    }
-  }
+  log(`resolve-inputs: resolving ${cluster.inputs.length} input(s) from ${clusterTomlPath}`);
+  const { resolved, failures } = await resolveDeclaredInputs(cluster, { fetchImpl, log, errLog });
 
   // ADR-0083 §2: pin each operator image that names a registry by tag; one
   // written by digest is recorded at that digest.
@@ -1552,12 +1496,12 @@ export async function resolveClusterInputs({
     throw new ResolutionFailedError(parts.join("; "));
   }
 
-  const doc = buildLockfile(metadata, resolved, images);
+  const doc = buildLockfile(cluster.metadata, resolved, images);
   // Through the one lock writer: it carries every recorded rootfs row forward
   // while the pin is unchanged (cloister-991e65, cloister-1c4ef5), keeps the
   // row of each local build the declaration still names (no registry can
   // re-derive one), and writes atomically.
-  writeLockfile(lockfilePath, doc, parsed);
+  writeLockfile(lockfilePath, doc, cluster);
   log(`\nresolve-inputs: wrote ${lockfilePath}`);
   return { lockfilePath, resolvedCount: resolved.length };
 }
