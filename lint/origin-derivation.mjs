@@ -19,13 +19,22 @@
 // to compare and would pass vacuously. This one has teeth on day one, and the
 // propagation rail becomes checkable when phase 2 adds the second stage.
 //
+// What it reads is the gateway's code, as the gate's tsc reads it
+// (`gatewayCode`, lint/lib/gateway-program.mjs): the string literals of each
+// script, by the parser, so a literal is its value however it is quoted or
+// escaped, and a comment, which holds none, is never read. A tracked script
+// of the gateway's code that the program does not hold is refused rather than
+// left unread.
+//
 // Exit 0 clean, 1 on violations.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { gatewayCode } from "./lib/gateway-program.mjs";
+import { markersIn } from "./lib/markers.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -54,64 +63,68 @@ export const CONFIDENCE_LITERALS = ["origin-attested", "origin-asserted", "origi
 /**
  * Same escape-hatch shape as `lint:silent-swallow`'s `lint-allow-silent:` —
  * explicit, reasoned, greppable, per-line rather than a directory carve-out.
- * Write it on the offending line or the one above.
+ * Write it in a comment on the offending line or the one above; the marker's
+ * words in a string are no marker (`markersIn`, lint/lib/markers.mjs).
  */
 export const ALLOW_MARKER = "lint-allow-confidence-literal:";
 
-const LITERAL_RE = new RegExp(
-  `(["'\`])(${CONFIDENCE_LITERALS.join("|")})\\1`,
-);
-
-function walk(dir, out = []) {
-  for (const name of readdirSync(dir)) {
-    if (name === "node_modules" || name === "generated" || name.startsWith(".")) continue;
-    const full = join(dir, name);
-    if (statSync(full).isDirectory()) walk(full, out);
-    else if (/\.(ts|mjs|js)$/.test(name)) out.push(full);
-  }
-  return out;
-}
-
+/**
+ * Each Confidence literal outside OWNER in the gateway's code at `root` that
+ * no marker exempts, and each script of that code its program does not hold.
+ *
+ * @param {string} root
+ * @returns {{ violations: { file: string, line: number, text: string }[], unread: string[] }}
+ */
 export function findViolations(root = ROOT) {
+  const { files, unread } = gatewayCode(root);
   const violations = [];
-  for (const file of walk(join(root, "src"))) {
-    const rel = relative(root, file).split("\\").join("/");
+  for (const { rel, sourceFile } of files) {
     if (rel === OWNER) continue;
-    const lines = readFileSync(file, "utf8").split("\n");
-    lines.forEach((line, i) => {
-      if (!LITERAL_RE.test(line)) return;
-      // A line that only mentions the word inside a comment is fine; the regex
-      // already requires quotes, so this narrows further to actual code.
-      const code = line.split("//")[0];
-      if (!LITERAL_RE.test(code)) return;
-      if (line.includes(ALLOW_MARKER)) return;
-      if ((lines[i - 1] ?? "").includes(ALLOW_MARKER)) return;
-      violations.push({ file: rel, line: i + 1, text: line.trim() });
-    });
+    const exempt = new Set(markersIn(sourceFile, ALLOW_MARKER).flatMap(({ line }) => [line, line + 1]));
+    const visit = (node) => {
+      if (ts.isStringLiteralLike(node) && CONFIDENCE_LITERALS.includes(node.text)) {
+        const line = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
+        if (!exempt.has(line)) violations.push({ file: rel, line, text: lineText(sourceFile, line) });
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(sourceFile);
   }
-  return violations;
+  return { violations, unread };
 }
 
-if (startedAsScript(import.meta)) {
-  const violations = findViolations();
+/** The text of line `line` (from 1) of `sourceFile`, trimmed, by the parser's table of where each line starts. */
+function lineText(sourceFile, line) {
+  const starts = sourceFile.getLineStarts();
+  return sourceFile.text.slice(starts[line - 1], starts[line] ?? sourceFile.text.length).trim();
+}
+
+function main() {
+  const { violations, unread } = findViolations();
+  if (violations.length === 0 && unread.length === 0) {
+    console.log(`lint-origin-derivation: OK — Confidence is produced only by ${OWNER}.`);
+    return 0;
+  }
   if (violations.length > 0) {
     console.error(
       `lint:origin-derivation: ${violations.length} declared Confidence value(s).\n` +
-      `A Confidence must come from deriveConfidence() in ${OWNER} — a literal is a\n` +
-      `claim about provenance that nothing verified, which is the defect ADR-0065\n` +
-      `decision 3 exists to remove.\n`,
+        `A Confidence must come from deriveConfidence() in ${OWNER} — a literal is a\n` +
+        `claim about provenance that nothing verified, which is the defect ADR-0065\n` +
+        `decision 3 exists to remove.\n`,
     );
-    for (const v of violations) {
-      console.error(`  ${v.file}:${v.line}  ${v.text}`);
-    }
+    for (const v of violations) console.error(`  ${v.file}:${v.line}  ${v.text}`);
     console.error(
       `\nIf a literal is genuinely right here (a test fixture, a wire-format\n` +
-      `constant), say why on the line or the one above:\n` +
-      `  ${ALLOW_MARKER} <reason>`,
+        `constant), say why in a comment on the line or the one above:\n` +
+        `  ${ALLOW_MARKER} <reason>`,
     );
-    process.exit(1);
   }
-  console.log(
-    `lint-origin-derivation: OK — Confidence is produced only by ${OWNER}.`,
-  );
+  for (const rel of unread) {
+    console.error(`  ${rel}: a script of the gateway's code that its program does not hold, so the rail cannot read it`);
+  }
+  return 1;
+}
+
+if (startedAsScript(import.meta)) {
+  process.exit(main());
 }

@@ -10,78 +10,88 @@
 // matched bare "attested"/"asserted"/"unknown" and hit seven false positives on
 // the real tree; the fix was to prefix the vocabulary. A rail whose vocabulary
 // can drift back into collision needs a test that would notice.
+//
+// The rail reads the gateway's program, so the cases are files of one checkout
+// of it (./fixtures/gateway-checkout.mjs), read once.
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
-  ALLOW_MARKER,
-  CONFIDENCE_LITERALS,
-  OWNER,
-  findViolations,
-} from "../origin-derivation.mjs";
+import { ALLOW_MARKER, CONFIDENCE_LITERALS, OWNER, findViolations } from "../origin-derivation.mjs";
+import { gatewayCheckout } from "./fixtures/gateway-checkout.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
+const [ATTESTED, ASSERTED, UNKNOWN] = CONFIDENCE_LITERALS;
+
+const root = gatewayCheckout(after, {
+  files: {
+    "src/routes/sneaky.ts": `export const c = "${ATTESTED}";\n`,
+    [OWNER]: `export const c = "${ATTESTED}";\n`,
+    "src/marked.ts": [
+      `export const a = "${ASSERTED}"; // ${ALLOW_MARKER} wire constant`,
+      `// ${ALLOW_MARKER} the line below`,
+      `export const b = "${ASSERTED}";`,
+      `// ${ALLOW_MARKER} two lines above is too far`,
+      "",
+      `export const c = "${ASSERTED}";`,
+      `export const d = "${ASSERTED}", note = "${ALLOW_MARKER} in a string is no marker";`,
+      "",
+    ].join("\n"),
+    "src/after-url.ts": `export const u = "https://example.invalid"; export const c = "${UNKNOWN}";\n`,
+    "src/commented.ts": [`/* "${ATTESTED}" in a block comment */`, `// '${UNKNOWN}' in a line comment`, "export const x = 1;", ""].join("\n"),
+    "src/escaped.ts": `export const c = "origin\\u002dattested";\n`,
+    "vault/src/vault-side.ts": `export const c = \`${UNKNOWN}\`;\n`,
+    "src/not-in-program.mjs": `export const c = "${ATTESTED}";\n`,
+  },
+});
+
+/** What the rail finds in the checkout, read once. */
+let found;
+const checkout = () => (found ??= findViolations(root));
+const linesIn = (file) => checkout().violations.filter((v) => v.file === file).map((v) => v.line);
 
 test("the SHIPPED tree satisfies the rail", () => {
-  assert.deepEqual(
-    findViolations(ROOT),
-    [],
-    "a Confidence literal escaped src/wire/origin.ts",
-  );
+  assert.deepEqual(findViolations(ROOT), { violations: [], unread: [] }, "a Confidence literal escaped src/wire/origin.ts");
 });
 
 test("the rail FIRES on a declared Confidence — it is not green by never looking", () => {
-  const dir = mkdtempSync(join(tmpdir(), "origin-rail-"));
-  try {
-    mkdirSync(join(dir, "src", "routes"), { recursive: true });
-    writeFileSync(
-      join(dir, "src", "routes", "sneaky.ts"),
-      `export const c = "${CONFIDENCE_LITERALS[0]}";\n`,
-    );
-    const found = findViolations(dir);
-    assert.equal(found.length, 1, "a declared Confidence must be caught");
-    assert.equal(found[0].file, "src/routes/sneaky.ts");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  assert.deepEqual(checkout().violations.find((v) => v.file === "src/routes/sneaky.ts"), {
+    file: "src/routes/sneaky.ts",
+    line: 1,
+    text: `export const c = "${ATTESTED}";`,
+  });
 });
 
 test("the owning module is exempt — it is where the vocabulary lives", () => {
-  const dir = mkdtempSync(join(tmpdir(), "origin-rail-owner-"));
-  try {
-    mkdirSync(join(dir, dirname(OWNER)), { recursive: true });
-    writeFileSync(
-      join(dir, OWNER),
-      `export const c = "${CONFIDENCE_LITERALS[0]}";\n`,
-    );
-    assert.deepEqual(findViolations(dir), []);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  assert.deepEqual(linesIn(OWNER), []);
 });
 
-test("the allow-marker exempts a line, and only a justified one", () => {
-  const dir = mkdtempSync(join(tmpdir(), "origin-rail-allow-"));
-  try {
-    mkdirSync(join(dir, "src"), { recursive: true });
-    writeFileSync(
-      join(dir, "src", "a.ts"),
-      `const x = "${CONFIDENCE_LITERALS[1]}"; // ${ALLOW_MARKER} wire constant\n`,
-    );
-    assert.deepEqual(findViolations(dir), [], "an inline-justified line passes");
+test("the allow-marker exempts its own line and the one below, written in a comment", () => {
+  // Line 1 carries it and line 3 has it above. Line 6 has it two lines above,
+  // and line 7 has the marker's words in a string, so both are caught: the
+  // exemption is what is doing the work, not some other property of the file.
+  assert.deepEqual(linesIn("src/marked.ts"), [6, 7]);
+});
 
-    // …and the same line without the marker does not, so the exemption is what
-    // is doing the work rather than some other property of the fixture.
-    writeFileSync(join(dir, "src", "a.ts"), `const x = "${CONFIDENCE_LITERALS[1]}";\n`);
-    assert.equal(findViolations(dir).length, 1);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("a literal after a `//` in a string is read: a line is not cut there", () => {
+  // Cutting each line at its first `//` read a URL's slashes as a comment,
+  // and the literal after them was never read.
+  assert.deepEqual(linesIn("src/after-url.ts"), [1]);
+});
+
+test("a Confidence quoted in a comment is no literal", () => {
+  assert.deepEqual(linesIn("src/commented.ts"), []);
+});
+
+test("a literal is read as its value, however it is escaped or quoted", () => {
+  assert.deepEqual(linesIn("src/escaped.ts"), [1]);
+  assert.deepEqual(linesIn("vault/src/vault-side.ts"), [1], "a template is a literal, and the vault's code is the gateway's");
+});
+
+test("a script of the gateway's code that its program does not hold is refused, not left unread", () => {
+  assert.deepEqual(checkout().unread, ["src/not-in-program.mjs"]);
 });
 
 test("the vocabulary stays distinctive — a bare word would collide with the tree", () => {
