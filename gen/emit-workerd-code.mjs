@@ -50,10 +50,7 @@ import fs from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
-import { WORKER_MODULE, codeCapnp, templateCode } from "../cli/lib/cluster/gateway-config.mjs";
-
-/** The gateway's entry on workerd, the one the image runs. */
-const WORKERD_ENTRY = "src/index.ts";
+import { WORKER_ENTRY, WORKER_MODULE, codeCapnp, templateCode } from "../cli/lib/cluster/gateway-config.mjs";
 
 const ROOT = process.cwd();
 const DIR = path.resolve(ROOT, process.argv[2] ?? path.join("dist", "cloister"));
@@ -97,14 +94,14 @@ try {
 // The lockfile decides which wrangler runs, and the build names it here.
 // The banner's other line, a warning that Node is older than wrangler
 // supports, is not lost: wrangler's bin refuses that Node before it starts.
-console.log(`emit-workerd-code: wrangler ${wranglerVersion} bundles ${WORKERD_ENTRY}`);
-const built = spawnSync(process.execPath, [wrangler, "deploy", "--dry-run", "--outdir", DIR, WORKERD_ENTRY], {
+console.log(`emit-workerd-code: wrangler ${wranglerVersion} bundles ${WORKER_ENTRY}`);
+const built = spawnSync(process.execPath, [wrangler, "deploy", "--dry-run", "--outdir", DIR, WORKER_ENTRY], {
   cwd: ROOT,
   stdio: ["ignore", "inherit", "inherit"],
   env: { WRANGLER_HIDE_BANNER: "true", ...process.env },
 });
 if (built.error) die(`wrangler could not be run: ${built.error.message}`);
-if (built.status !== 0) die(`wrangler exited ${built.status ?? built.signal} building ${WORKERD_ENTRY}`);
+if (built.status !== 0) die(`wrangler exited ${built.status ?? built.signal} building ${WORKER_ENTRY}`);
 
 if (!fs.existsSync(path.join(DIR, WORKER_MODULE.file))) {
   die(`wrangler wrote no ${SHOWN}/${WORKER_MODULE.file}`);

@@ -698,8 +698,10 @@ one of dev mode's names, which no path declares. It reads the
 workerd path in `gateway/config.capnp`, the config the gateway runs. A binding
 whose name the declaration gives (a backend's, the actor's key, a tenant's)
 is read through `bindingNamed`, and the rail holds it on each path its
-field's type names, as its kind (ADR-0090 §8). So this section names the
-groups and what each is for, not every entry.
+field's type names, as its kind (ADR-0090 §8). A Durable Object binding binds
+one class on both paths, and the class its type writes where it writes one
+(`DurableObjectNamespace<TrustStore>`). So this section names the groups and
+what each is for, not every entry.
 
 | Group | Bindings | Used for |
 | --- | --- | --- |

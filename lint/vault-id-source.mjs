@@ -41,7 +41,9 @@
 //     interface that extends it, which a type guard narrows to), and of a
 //     generic type whose constraint is one of these. A namespace of another
 //     class is left alone, so a binding that holds another class says so in
-//     its type (`DurableObjectNamespace<TrustStore>`).
+//     its type (`DurableObjectNamespace<TrustStore>`), and lint:binding-parity
+//     holds every deployment path to bind the class that type writes
+//     (ADR-0090 §8, amended 2026-12-21, a second time).
 //
 // The rail reads the code's types. What the checker types as `any` is outside
 // it: a cast to `any`, a function that returns it, and a read through
