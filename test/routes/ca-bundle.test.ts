@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
 import { env } from "cloudflare:test";
-import { CaBundleRoute } from "../../src/routes/ca-bundle.js";
+import { CaBundleRoute } from "../../src/routes/ca-bundle.ts";
 
 const route = new CaBundleRoute();
 

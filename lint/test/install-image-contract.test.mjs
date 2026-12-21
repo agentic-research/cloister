@@ -29,7 +29,9 @@ test("the image runs the real first-time install and installed confinement binar
   // The image installs the pnpm package.json pins and states no version of
   // its own; lint/test/pnpm-pin.test.mjs runs the instruction.
   assert.match(dockerfile, /require\("\.\/package\.json"\)\.packageManager/);
-  assert.match(dockerfile, /smol-toml.*tsx/s);
+  // Before and after the install, it imports the dependencies package.json
+  // names, read from the file, not from a list of its own.
+  assert.equal(dockerfile.match(/Object\.keys\(pkg\.dependencies\)/g)?.length, 2, "both checks read package.json's dependencies");
   assert.match(dockerfile, /cloister skills list/);
   assert.match(dockerfile, /cloister cluster generate --check/);
   assert.match(dockerfile, /cloister run .*--dry-run/);

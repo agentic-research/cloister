@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { encodeToolCall, decodeToolCall, type ToolCall } from "../../src/wire/tool-call.js";
+import { encodeToolCall, decodeToolCall, type ToolCall } from "../../src/wire/tool-call.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const eq  = (a: Uint8Array, b: Uint8Array) =>

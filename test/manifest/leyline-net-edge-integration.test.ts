@@ -1,10 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { McpEdgeRoute } from "../../src/routes/mcp.js";
-import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.js";
-import type { Env, JsonRpcResponse } from "../../src/types.js";
-import { encodeToolResult } from "../../src/wire/tool-result.js";
-import { decodeToolCall } from "../../src/wire/tool-call.js";
+import { McpEdgeRoute } from "../../src/routes/mcp.ts";
+import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.ts";
+import type { Env, JsonRpcResponse } from "../../src/types.ts";
+import { encodeToolResult } from "../../src/wire/tool-result.ts";
+import { decodeToolCall } from "../../src/wire/tool-call.ts";
 
 /**
  * Phase 2D-wire end-to-end integration (cloister-5183bc, iteration 11).

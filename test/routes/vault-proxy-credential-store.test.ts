@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   InMemoryCredentialStore,
   type CredentialStore,
-} from "../../src/routes/vault-proxy-credential-store.js";
+} from "../../src/routes/vault-proxy-credential-store.ts";
 
 describe("InMemoryCredentialStore", () => {
   it("returns null when (peerFp, service) is not present", async () => {

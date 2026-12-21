@@ -15,12 +15,12 @@
 //   - on Cloudflare (src/cloudflare.ts), from the repository's
 //     gateway/gateway.json, built into the Worker with its code.
 
-import type { Env } from "./types.js";
-import { dialledAuthorities } from "./core-env.js";
-import { Router } from "./router.js";
-import { instantiate } from "./manifest/runtime.js";
-import { readGatewayDeclaration } from "./manifest/declaration.js";
-import { toolSchemas } from "./generated/tool-schemas.js";
+import type { Env } from "./types.ts";
+import { dialledAuthorities } from "./core-env.ts";
+import { Router } from "./router.ts";
+import { instantiate } from "./manifest/runtime.ts";
+import { readGatewayDeclaration } from "./manifest/declaration.ts";
+import { toolSchemas } from "./generated/tool-schemas.ts";
 
 /** The Worker's handler for `declaration`, read and instantiated once. */
 export function gatewayHandler(declaration: unknown): ExportedHandler<Env> {

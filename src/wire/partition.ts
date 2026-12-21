@@ -28,7 +28,7 @@
 //     added by rs/crates/cas/src/lib.rs for this bead).
 
 import wasmModule from "../../rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm";
-import { CasWasmError } from "./cas-hash.js";
+import { CasWasmError } from "./cas-hash.ts";
 
 // ── wasm exports — must match rs/crates/cas/src/lib.rs ───────────────────
 

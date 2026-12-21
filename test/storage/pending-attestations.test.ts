@@ -10,7 +10,7 @@ import {
   enqueuePending,
   listPendingForPeer,
   recordFailedAttempt,
-} from "../../src/storage/pending-attestations.js";
+} from "../../src/storage/pending-attestations.ts";
 
 let counter = 0;
 function freshStub() {

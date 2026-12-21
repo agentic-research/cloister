@@ -18,16 +18,16 @@ import {
   PATH_NOSTR_NIP05,
   PATH_OAUTH_TOKEN,
   WellKnownIdentityBridgeRoute,
-} from "../../src/routes/well-known-identity.js";
-import type { Env } from "../../src/types.js";
-import type { Gateway } from "../../src/manifest/types.js";
-import type { TokenGate } from "../../src/routes/well-known-identity.js";
+} from "../../src/routes/well-known-identity.ts";
+import type { Env } from "../../src/types.ts";
+import type { Gateway } from "../../src/manifest/types.ts";
+import type { TokenGate } from "../../src/routes/well-known-identity.ts";
 import {
   ERR_CA_UNAVAILABLE,
   ERR_SCOPE_DENIED,
   type LeaseErrorCode,
   type VerifiedLease,
-} from "../../src/routes/lease-middleware.js";
+} from "../../src/routes/lease-middleware.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 

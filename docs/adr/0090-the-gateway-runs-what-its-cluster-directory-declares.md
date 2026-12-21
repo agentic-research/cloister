@@ -513,6 +513,16 @@ directory's `cluster.toml` for it (`keyVariables`) and holds it as that, a
 text, on workerd alone. On Cloudflare the key is a secret, which no file
 holds, so a `[vars]` entry of its name is still refused.
 
+**Amended 2026-12-21.** A value given to a parameter of type `BindingName`
+may also be a `readonly` field that its class's constructor sets once, from
+one of the constructor's own parameters: a parameter property written out.
+Node strips a file's types and does no more, so the TypeScript the CLI runs
+writes no parameter property (`erasableSyntaxOnly`), and `HttpProxyRoute`
+holds its `urlBinding` so. The rail reads such a field as the parameter it
+holds, whose callers are read where they call. A field with an initializer,
+one the constructor sets twice or from anything but its parameter, and one
+that is not `readonly` are refused, as before.
+
 ## Not decided here
 
 - **A Worker that a host runs for another bundle** has no code in any image

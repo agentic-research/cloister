@@ -7,7 +7,7 @@
 // generated, and how it gives the gateway's own tools their schemas.
 
 import { describe, expect, it } from "vitest";
-import { parseGatewayDeclaration, readGatewayDeclaration } from "../../src/manifest/declaration.js";
+import { parseGatewayDeclaration, readGatewayDeclaration } from "../../src/manifest/declaration.ts";
 
 const IDENTITY = { metadata: { name: "gw", version: "0.0.0" }, actor: {}, policy: {} };
 

@@ -28,12 +28,12 @@
 
 import { env } from "cloudflare:test";
 import { describe, expect, it, beforeEach } from "vitest";
-import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.js";
-import type { Env } from "../../src/types.js";
+import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
+import type { Env } from "../../src/types.ts";
 import type {
   VaultProxyService,
-} from "../../src/routes/vault-proxy.js";
-import type { VerifiedLease } from "../../src/routes/lease-middleware.js";
+} from "../../src/routes/vault-proxy.ts";
+import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 
 // 64-hex (32-byte sha256) — matches what VerifiedLease.peerFp looks like.
 const PEER_A = "1111111111111111111111111111111111111111111111111111111111111111";

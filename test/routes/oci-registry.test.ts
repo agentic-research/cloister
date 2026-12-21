@@ -8,9 +8,9 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { OciRegistryRoute } from "../../src/routes/oci-registry.js";
-import { blobStoreStub } from "../../src/blob-store.js";
-import { trustStoreStub } from "../../src/trust-store.js";
+import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import { blobStoreStub } from "../../src/blob-store.ts";
+import { trustStoreStub } from "../../src/trust-store.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 //

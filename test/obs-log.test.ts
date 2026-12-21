@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { logEvent, redactSecrets, REDACTED } from "../src/obs/log.js";
+import { logEvent, redactSecrets, REDACTED } from "../src/obs/log.ts";
 
 // cloister-bd7e51: the structured operational-log helper. These tests pin the
 // three properties the trust surface relies on: a stable {target,op,outcome}

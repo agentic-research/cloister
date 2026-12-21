@@ -10,11 +10,11 @@
  * the binding at, `localhost` for a Worker in the same workerd (ADR-0075 §18).
  */
 
-import type { Env, JsonRpcResponse, McpTool } from "../../types.js";
-import { addressed, bindingEndpoint } from "../../core-env.js";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
-import type { ServiceBindingBackend } from "../types.js";
-import { toolsFromSpecs } from "../spec.js";
+import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
+import { addressed, bindingEndpoint } from "../../core-env.ts";
+import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import type { ServiceBindingBackend } from "../types.ts";
+import { toolsFromSpecs } from "../spec.ts";
 
 interface UpstreamMcpResult {
   content: Array<{ type: string; text?: string }>;
@@ -22,14 +22,17 @@ interface UpstreamMcpResult {
 }
 
 export class ServiceBindingToolBackend implements ToolBackend {
+  private readonly spec: ServiceBindingBackend;
+
+  private readonly handlesPrefix: string;
+
   private readonly toolList: McpTool[];
 
   private readonly toolNames: Set<string>;
 
-  constructor(
-    private readonly spec: ServiceBindingBackend,
-    private readonly handlesPrefix: string,
-  ) {
+  constructor(spec: ServiceBindingBackend, handlesPrefix: string) {
+    this.spec = spec;
+    this.handlesPrefix = handlesPrefix;
     this.toolList = toolsFromSpecs(spec.tools);
     this.toolNames = new Set(this.toolList.map(t => t.name));
   }

@@ -24,10 +24,10 @@
 //    backends without collision.
 
 import { describe, expect, it } from "vitest";
-import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.js";
-import { instantiate } from "../../src/manifest/runtime.js";
-import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.js";
-import type { Env } from "../../src/types.js";
+import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
+import { instantiate } from "../../src/manifest/runtime.ts";
+import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
+import type { Env } from "../../src/types.ts";
 
 // ── Fixtures ─────────────────────────────────────────────────────────────
 

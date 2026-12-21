@@ -17,7 +17,7 @@
 // inside its declared boundary and states plainly what it does not prove: that
 // the inputs were not poisoned.
 
-import { sha256 } from "./receipts.js";
+import { sha256 } from "./receipts.ts";
 
 /**
  * One source the content derives from, and WHO says so.

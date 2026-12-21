@@ -77,14 +77,14 @@
 //     - DENIED                - request was denied (auth failure on a write)
 //     - UNSUPPORTED           - method/path under /v2 we don't implement yet
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
-import { type Digest, asDigest, isDigest } from "../storage/types.js";
-import { digestBytes, blake3HexBytes } from "../storage/canonical.js";
-import { gateAndVerify } from "./lease-middleware.js";
-import { logEvent } from "../obs/log.js";
-import { trustStoreStub } from "../trust-store.js";
-import { blobStoreStub } from "../blob-store.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
+import { type Digest, asDigest, isDigest } from "../storage/types.ts";
+import { digestBytes, blake3HexBytes } from "../storage/canonical.ts";
+import { gateAndVerify } from "./lease-middleware.ts";
+import { logEvent } from "../obs/log.ts";
+import { trustStoreStub } from "../trust-store.ts";
+import { blobStoreStub } from "../blob-store.ts";
 
 // ── URLPatterns (built once per instance) ─────────────────────────────────
 //

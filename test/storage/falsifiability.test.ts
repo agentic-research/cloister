@@ -11,8 +11,8 @@ import {
   type CodecId,
   type InterfaceRef,
   type PortSignature,
-} from "../../src/storage/typed-cid.js";
-import { canonical, digestBytes } from "../../src/storage/canonical.js";
+} from "../../src/storage/typed-cid.ts";
+import { canonical, digestBytes } from "../../src/storage/canonical.ts";
 
 // ──────────────────────────────────────────────────────────────────────────
 // Falsifiability tests for the content-addressed-substrate hypothesis.

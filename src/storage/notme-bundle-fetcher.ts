@@ -19,9 +19,9 @@
 // keeps the trust-decision logic in one place — this fetcher cannot
 // accidentally accept an unverified bundle.
 
-import { addressed, type CoreEnv } from "../core-env.js";
-import type { BundleFetcher, CABundle } from "./ca-bundle-cache.js";
-import { logEvent } from "../obs/log.js";
+import { addressed, type CoreEnv } from "../core-env.ts";
+import type { BundleFetcher, CABundle } from "./ca-bundle-cache.ts";
+import { logEvent } from "../obs/log.ts";
 
 /**
  * Path on the notme service binding where the JSON CABundle is served.

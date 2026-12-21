@@ -1,8 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { WellKnownInterlaceRoute, synthesize } from "../../src/routes/well-known.js";
-import type { Env } from "../../src/types.js";
-import type { Gateway } from "../../src/manifest/types.js";
+import { WellKnownInterlaceRoute, synthesize } from "../../src/routes/well-known.ts";
+import type { Env } from "../../src/types.ts";
+import type { Gateway } from "../../src/manifest/types.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 

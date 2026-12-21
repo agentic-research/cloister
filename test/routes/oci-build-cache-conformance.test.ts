@@ -16,8 +16,8 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { blake3Hex as blake3HexCas } from "../../src/wire/cas-hash.js";
-import { OciRegistryRoute } from "../../src/routes/oci-registry.js";
+import { blake3Hex as blake3HexCas } from "../../src/wire/cas-hash.ts";
+import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 
 // ── Vectors ──────────────────────────────────────────────────────────────
 //

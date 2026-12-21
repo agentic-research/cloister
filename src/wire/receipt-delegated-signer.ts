@@ -40,8 +40,8 @@
 // raced a request) into a success and leaves the pathological case failing
 // fast.
 
-import type { ReceiptCommitment } from "./receipts.js";
-import { b64urlEncode, encodeCommitment, encodeReceiptEnvelope } from "./receipts.js";
+import type { ReceiptCommitment } from "./receipts.ts";
+import { b64urlEncode, encodeCommitment, encodeReceiptEnvelope } from "./receipts.ts";
 
 /**
  * The subset of notme's `ReceiptSigner` entrypoint this module uses.
@@ -78,8 +78,10 @@ export const RETRYABLE_COMMITMENT_CODE = "EPOCH_MISMATCH";
 
 export class DelegatedReceiptSignError extends Error {
   override readonly name = "DelegatedReceiptSignError";
-  constructor(readonly code: string, message: string) {
+  readonly code: string;
+  constructor(code: string, message: string) {
     super(`notme rejected the receipt commitment (${code}): ${message}`);
+    this.code = code;
   }
 }
 
@@ -91,9 +93,13 @@ export class DelegatedReceiptSignError extends Error {
  * polling would add constant load to detect an event that announces itself.
  */
 export class DelegatedReceiptSigner {
+  private readonly remote: NotmeReceiptSignerStub;
+
   #facts: { actorFp: Uint8Array; epoch: number } | null = null;
 
-  constructor(private readonly remote: NotmeReceiptSignerStub) {}
+  constructor(remote: NotmeReceiptSignerStub) {
+    this.remote = remote;
+  }
 
   /** Authority-supplied `actor_fp` + `epoch`, cached after the first call. */
   async facts(): Promise<{ actorFp: Uint8Array; epoch: number }> {

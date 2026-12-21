@@ -18,20 +18,20 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.js";
-import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.js";
-import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.js";
-import type { UpstreamFetcher, VaultProxyService } from "../../src/routes/vault-proxy.js";
-import type { CABundle } from "../../src/storage/ca-bundle-cache.js";
-import type { Env } from "../../src/types.js";
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.js";
+import { VaultProxyRoute, type LeaseVerifier } from "../../src/routes/vault-proxy-route.ts";
+import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
+import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
+import type { UpstreamFetcher, VaultProxyService } from "../../src/routes/vault-proxy.ts";
+import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
+import type { Env } from "../../src/types.ts";
+import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import {
   CERT_ADMIN_B64,
   EPHEMERAL_PRIV_SEED_B64,
   EPHEMERAL_PUBKEY_B64,
   MASTER_PUBKEY_B64_STD,
   NOT_BEFORE,
-} from "../wire/fixtures/cert-chain.js";
+} from "../wire/fixtures/cert-chain.ts";
 
 // The admin fixture cert: peer_fp = sha256:abc123def456, scope = "*", epoch 7.
 // Scope "*" is required because the vault proxy derives scope

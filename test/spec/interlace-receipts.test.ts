@@ -1,14 +1,14 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
-import { originsDigest } from "../../src/wire/origin.js";
+import { originsDigest } from "../../src/wire/origin.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { McpEdgeRoute } from "../../src/routes/mcp.js";
-import type { Env, McpTool } from "../../src/types.js";
-import type { ToolBackend } from "../../src/backends.js";
-import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.js";
-import { signedMcpRequest } from "../helpers/signed-request.js";
-import { _resetCache } from "../../src/storage/ca-bundle-cache.js";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.js";
+import { McpEdgeRoute } from "../../src/routes/mcp.ts";
+import type { Env, McpTool } from "../../src/types.ts";
+import type { ToolBackend } from "../../src/backends.ts";
+import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
+import { signedMcpRequest } from "../helpers/signed-request.ts";
+import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
+import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
   INTERLACE_RECEIPT_HEADER,
   decodeReceiptHeader,
@@ -17,8 +17,8 @@ import {
   makeReceiptSignerFromKeypair,
   sha256,
   verifyEd25519,
-} from "../../src/wire/receipts.js";
-import { verifyReceiptPLive, verifyReceiptVArchival } from "../../src/wire/receipt-verify.js";
+} from "../../src/wire/receipts.ts";
+import { verifyReceiptPLive, verifyReceiptVArchival } from "../../src/wire/receipt-verify.ts";
 
 // Same RFC 8032 vec1 keypair as receipts.test.ts.
 const SEED = new Uint8Array([
@@ -367,10 +367,10 @@ describe("integration: receipt emission on POST /mcp", () => {
       epoch:        1,
     };
     // Use real headers_hash
-    const { buildHeadersCommittedBytes } = await import("../../src/wire/receipts.js");
+    const { buildHeadersCommittedBytes } = await import("../../src/wire/receipts.ts");
     c.headersHash = await sha256(buildHeadersCommittedBytes(responseHeaders));
 
-    const { encodeCommitment, encodeReceiptEnvelope } = await import("../../src/wire/receipts.js");
+    const { encodeCommitment, encodeReceiptEnvelope } = await import("../../src/wire/receipts.ts");
     const canon = encodeCommitment(c);
     const sig = await signer.sign(canon);
     const envBytes = encodeReceiptEnvelope({ commitment: c, signature: sig });

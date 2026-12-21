@@ -1,12 +1,12 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { McpEdgeRoute } from "../src/routes/mcp.js";
-import type { Env } from "../src/types.js";
-import { MASTER_PUBKEY_B64_STD, NOT_BEFORE } from "./wire/fixtures/cert-chain.js";
-import { signedMcpRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.js";
-import { _resetCache } from "../src/storage/ca-bundle-cache.js";
-import { bundleCanonical } from "../src/storage/bundle-canonical.js";
+import { McpEdgeRoute } from "../src/routes/mcp.ts";
+import type { Env } from "../src/types.ts";
+import { MASTER_PUBKEY_B64_STD, NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
+import { signedMcpRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.ts";
+import { _resetCache } from "../src/storage/ca-bundle-cache.ts";
+import { bundleCanonical } from "../src/storage/bundle-canonical.ts";
 
 // ── Lease enforcement integration: mcp.ts pipeline end-to-end ──────────
 //

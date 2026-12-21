@@ -30,9 +30,9 @@
 // substrate underneath is the same one tested in test/storage/workerd.test.ts.
 
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "./types.js";
-import { WorkerdBlobStore } from "./storage/workerd.js";
-import type { Digest } from "./storage/types.js";
+import type { Env } from "./types.ts";
+import { WorkerdBlobStore } from "./storage/workerd.ts";
+import type { Digest } from "./storage/types.ts";
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //

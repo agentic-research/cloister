@@ -14,7 +14,7 @@ import {
   recordMembership,
   listReposWithMembership,
   type SqlExecutor,
-} from "../../src/storage/registry-membership.js";
+} from "../../src/storage/registry-membership.ts";
 
 let counter = 0;
 function freshStub() {

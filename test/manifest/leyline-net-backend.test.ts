@@ -1,9 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.js";
-import type { Env } from "../../src/types.js";
-import { encodeToolResult } from "../../src/wire/tool-result.js";
-import { decodeToolCall } from "../../src/wire/tool-call.js";
+import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.ts";
+import type { Env } from "../../src/types.ts";
+import { encodeToolResult } from "../../src/wire/tool-result.ts";
+import { decodeToolCall } from "../../src/wire/tool-call.ts";
 
 // workerd-types' Response/BodyInit doesn't include Uint8Array directly;
 // at runtime it's accepted (we get a valid binary body). Cast at the

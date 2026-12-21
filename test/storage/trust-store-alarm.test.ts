@@ -21,12 +21,12 @@
 
 import { describe, expect, it } from "vitest";
 import { env, runInDurableObject, runDurableObjectAlarm } from "cloudflare:test";
-import { upsertActorCaBundle } from "../../src/storage/actor-ca-bundle.js";
+import { upsertActorCaBundle } from "../../src/storage/actor-ca-bundle.ts";
 import {
   findPeerReceipt,
   upsertPeerReceipt,
   type PeerReceiptRow,
-} from "../../src/storage/peer-receipts.js";
+} from "../../src/storage/peer-receipts.ts";
 
 /**
  * A trust store of its own for one test. The gateway's `Env` types the

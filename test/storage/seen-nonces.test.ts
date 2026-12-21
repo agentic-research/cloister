@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   pruneSeenNoncesBefore,
   recordSeenNonce,
-} from "../../src/storage/seen-nonces.js";
+} from "../../src/storage/seen-nonces.ts";
 
 // We need a workerd SqlStorage to test against. Borrow the TrustStore
 // DO's storage handle — it already has the seen_nonces table schema

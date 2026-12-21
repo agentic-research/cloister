@@ -27,7 +27,7 @@
 
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { DeclaredService } from "../../vault/src/inject";
+import type { DeclaredService } from "../../vault/src/inject.ts";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {

@@ -20,11 +20,11 @@
 
 import { describe, expect, it } from "vitest";
 import declaration from "../../recipes/multi-tenant-smoke/gateway/gateway.json";
-import { TenantDispatchRoute, compileDispatchTable } from "../../src/routes/tenant-dispatch.js";
-import { instantiate } from "../../src/manifest/runtime.js";
-import { readGatewayDeclaration } from "../../src/manifest/declaration.js";
-import { toolSchemas } from "../../src/generated/tool-schemas.js";
-import type { TenantDispatchSpec } from "../../src/manifest/types.js";
+import { TenantDispatchRoute, compileDispatchTable } from "../../src/routes/tenant-dispatch.ts";
+import { instantiate } from "../../src/manifest/runtime.ts";
+import { readGatewayDeclaration } from "../../src/manifest/declaration.ts";
+import { toolSchemas } from "../../src/generated/tool-schemas.ts";
+import type { TenantDispatchSpec } from "../../src/manifest/types.ts";
 
 const gateway = readGatewayDeclaration(declaration, toolSchemas);
 

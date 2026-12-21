@@ -122,9 +122,9 @@
 // Filed: cloister-ac30e7 (the substrate-property lint accompanying the choice).
 
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "./types.js";
-import { addressed, bindingText, type ConfiguredName } from "./core-env.js";
-import { logEvent } from "./obs/log.js";
+import type { Env } from "./types.ts";
+import { addressed, bindingText, type ConfiguredName } from "./core-env.ts";
+import { logEvent } from "./obs/log.ts";
 import {
   buildErrorResponse,
   checkAccess,
@@ -132,25 +132,25 @@ import {
   validateCredentialPayload,
   type StoredCredential,
   type VaultStorage,
-} from "../vault/src/vault.js";
-import { buildDenialAuditEntry } from "../vault/src/handler.js";
+} from "../vault/src/vault.ts";
+import { buildDenialAuditEntry } from "../vault/src/handler.ts";
 import {
   InjectionRefused,
   injectCredential,
   outboundRequest,
   sameUpstream,
   type DeclaredService,
-} from "../vault/src/inject.js";
+} from "../vault/src/inject.ts";
 import {
   decrypt,
   deriveKEK,
   encrypt,
   type SealedCredential,
-} from "../vault/src/crypto.js";
-import { buildKekSource, HELPER_SCHEMES, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.js";
-import { buildKekScopeSource } from "../vault/src/kek-scope.js";
-import { RATE_LIMITS, refillBucket, tryConsume } from "../vault/src/rate-bucket.js";
-import { errorResponse } from "./routes/vault-proxy.js";
+} from "../vault/src/crypto.ts";
+import { buildKekSource, HELPER_SCHEMES, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.ts";
+import { buildKekScopeSource } from "../vault/src/kek-scope.ts";
+import { RATE_LIMITS, refillBucket, tryConsume } from "../vault/src/rate-bucket.ts";
+import { errorResponse } from "./routes/vault-proxy.ts";
 
 /**
  * SQLite row shape. `sealed_secret` is the JSON-serialized SealedCredential

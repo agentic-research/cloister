@@ -22,9 +22,9 @@ import {
   WellKnownMcpRegistryRoute,
   synthesizeAll,
   deriveCapabilities,
-} from "../../src/routes/well-known-mcp-registry.js";
-import type { Env } from "../../src/types.js";
-import type { Gateway } from "../../src/manifest/types.js";
+} from "../../src/routes/well-known-mcp-registry.ts";
+import type { Env } from "../../src/types.ts";
+import type { Gateway } from "../../src/manifest/types.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -593,7 +593,7 @@ describe("registry _meta advertises derived capabilities", () => {
     // against an invented gateway.
     // `manifest` IS the Gateway — there is no nested .gateway on the
     // declaration, unlike cluster.ts where gateway is a field.
-    const { shippedGateway: manifest } = await import("../helpers/shipped-gateway.js");
+    const { shippedGateway: manifest } = await import("../helpers/shipped-gateway.ts");
     expect(deriveCapabilities(manifest)).toContain(
       "cloister/credential-isolation/v1",
     );
@@ -670,7 +670,7 @@ describe("the _meta namespace is declared, not hardcoded", () => {
     // The point of the field: an external reader can learn the key from the
     // manifest instead of hardcoding it, which is what a cross-repo graph
     // generator was doing.
-    const { shippedGateway: manifest } = await import("../helpers/shipped-gateway.js");
+    const { shippedGateway: manifest } = await import("../helpers/shipped-gateway.ts");
     expect(manifest.metadata.metaNamespace).toBe("art.cloister/v1");
   });
 });

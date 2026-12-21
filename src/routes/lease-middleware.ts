@@ -27,14 +27,14 @@
 //
 // Per ADR-0007: NO INTERLACE_DEV_BYPASS escape hatch. Always-on auth.
 
-import type { Env } from "../types.js";
-import { errResponse, type JsonRpcId } from "../types.js";
-import { CaUnavailableError, isCertEpochCurrent, type CABundle } from "../storage/ca-bundle-cache.js";
-import { resolveCABundle } from "../storage/ca-bundle-source.js";
-import { leaseEnforced } from "./lease-gate.js";
-import { logEvent } from "../obs/log.js";
-import { verifyCertChain, type CertClaims } from "../wire/signet-verify.js";
-import { trustStoreStub } from "../trust-store.js";
+import type { Env } from "../types.ts";
+import { errResponse, type JsonRpcId } from "../types.ts";
+import { CaUnavailableError, isCertEpochCurrent, type CABundle } from "../storage/ca-bundle-cache.ts";
+import { resolveCABundle } from "../storage/ca-bundle-source.ts";
+import { leaseEnforced } from "./lease-gate.ts";
+import { logEvent } from "../obs/log.ts";
+import { verifyCertChain, type CertClaims } from "../wire/signet-verify.ts";
+import { trustStoreStub } from "../trust-store.ts";
 
 // ── Error codes ──────────────────────────────────────────────────────────
 //

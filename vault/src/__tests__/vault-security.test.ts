@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 async function getVault() {
-  return import("../vault");
+  return import("../vault.ts");
 }
 
 // ── Header stripping: no caller auth leaks to upstream ─────────────────────
@@ -21,7 +21,7 @@ describe("header stripping", () => {
   // What a caller sent that never reaches the upstream, through the one
   // injection (vault/src/inject.ts, ADR-0082 §1).
   const inject = async (headers: Record<string, string>) => {
-    const { injectCredential } = await import("../inject");
+    const { injectCredential } = await import("../inject.ts");
     return injectCredential({
       injection: { kind: "headerNamed", name: "X-Api-Key" },
       credential: "secret-123",
@@ -156,7 +156,7 @@ describe("service name validation", () => {
 // 2026-12-20).
 
 describe("an upstream base", () => {
-  const refusal = async (base: unknown) => (await import("../inject")).upstreamBaseRefusal(base);
+  const refusal = async (base: unknown) => (await import("../inject.ts")).upstreamBaseRefusal(base);
 
   it("is an https:// URL: every other scheme is refused, http:// among them", async () => {
     for (const base of [

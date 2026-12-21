@@ -16,27 +16,30 @@
  * out-of-band configuration.
  */
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
-import { bindingText } from "../core-env.js";
-import { resolveActorFingerprint } from "./actor-fingerprint.js";
-import { trustStoreStub } from "../trust-store.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
+import { bindingText } from "../core-env.ts";
+import { resolveActorFingerprint } from "./actor-fingerprint.ts";
+import { trustStoreStub } from "../trust-store.ts";
 import type {
   Backend,
   Gateway,
   InterlacePolicy,
   McpToolSpec,
   Route,
-} from "../manifest/types.js";
-import type { ActorCaBundleEntry } from "../storage/actor-ca-bundle.js";
+} from "../manifest/types.ts";
+import type { ActorCaBundleEntry } from "../storage/actor-ca-bundle.ts";
 
 // ── Public route ──────────────────────────────────────────────────────────
 
 export class WellKnownInterlaceRoute implements EdgeRoute {
-  constructor(
-    private readonly path:     string,
-    private readonly manifest: Gateway,
-  ) {}
+  private readonly path:     string;
+  private readonly manifest: Gateway;
+
+  constructor(path: string, manifest: Gateway) {
+    this.path     = path;
+    this.manifest = manifest;
+  }
 
   match(request: Request): boolean {
     return (

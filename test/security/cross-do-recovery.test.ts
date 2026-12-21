@@ -46,12 +46,12 @@
 
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import type { PeerAttestation } from "../../src/storage/peer-attestations.js";
-import type { PendingAttestation } from "../../src/storage/pending-attestations.js";
-import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.js";
-import { JsonRpcInvocationError } from "../../src/backends.js";
-import { blobStoreStub } from "../../src/blob-store.js";
-import type { Digest } from "../../src/storage/types.js";
+import type { PeerAttestation } from "../../src/storage/peer-attestations.ts";
+import type { PendingAttestation } from "../../src/storage/pending-attestations.ts";
+import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
+import { JsonRpcInvocationError } from "../../src/backends.ts";
+import { blobStoreStub } from "../../src/blob-store.ts";
+import type { Digest } from "../../src/storage/types.ts";
 
 // ── Fault-injection seam (test-only — see src/trust-store.ts header) ────
 //
@@ -130,7 +130,7 @@ async function runBeadCreatePipeline(args: {
   try {
     const result = await runBeadCreateOrchestrator({
       toolArgs: { repo: args.repo, title: args.title },
-      env:      env as unknown as import("../../src/types.js").Env,
+      env:      env as unknown as import("../../src/types.ts").Env,
       context: {
         peerFp:  args.peerFingerprint,
         scope:   args.scope,

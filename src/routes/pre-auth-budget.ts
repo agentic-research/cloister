@@ -27,7 +27,7 @@
  * eviction — prevents memory exhaustion via IP rotation.
  */
 
-import type { BucketState } from "../../vault/src/rate-bucket.js";
+import type { BucketState } from "../../vault/src/rate-bucket.ts";
 
 /**
  * Tuning constants. Higher capacity than the vault DO's per-tenant

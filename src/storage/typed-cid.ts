@@ -28,7 +28,7 @@ import {
   type CanonicalValue,
   canonical,
   digestBytes,
-} from "./canonical.js";
+} from "./canonical.ts";
 
 // ── Constants ──────────────────────────────────────────────────────────────
 

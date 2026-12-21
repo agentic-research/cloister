@@ -7,7 +7,7 @@ import {
   getActorCaBundle,
   listActorCaBundleEpochs,
   upsertActorCaBundle,
-} from "../../src/storage/actor-ca-bundle.js";
+} from "../../src/storage/actor-ca-bundle.ts";
 
 function makeEntry(overrides: Partial<ActorCaBundleEntry> = {}): ActorCaBundleEntry {
   return {

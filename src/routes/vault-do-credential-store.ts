@@ -25,13 +25,13 @@
 // name. Today the only caller is cloister-router (`bundleIdName: "router"`);
 // notme-as-bundle (cloister-db99cd) will pass `"notme"` when that lands.
 
-import type { Env } from "../types.js";
-import type { DeclaredService } from "../../vault/src/inject.js";
+import type { Env } from "../types.ts";
+import type { DeclaredService } from "../../vault/src/inject.ts";
 import type {
   CredentialLookup,
   CredentialStore,
-} from "./vault-proxy-credential-store.js";
-import { errorResponse } from "./vault-proxy.js";
+} from "./vault-proxy-credential-store.ts";
+import { errorResponse } from "./vault-proxy.ts";
 
 export interface VaultDoCredentialStoreDeps {
   /** Cloister env, must include `VAULT_STORE` binding for production use. */

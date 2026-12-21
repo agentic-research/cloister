@@ -46,7 +46,7 @@
 // depended on which one you looked at. Two routes need this value; two inline
 // `env.INTERLACE_ACTOR_FP` reads would be that same shape at a smaller scale.
 
-import type { CoreEnv } from "../core-env.js";
+import type { CoreEnv } from "../core-env.ts";
 
 /** Manifest-declared fingerprint wins; env is the fallback. */
 export const ACTOR_FP_BINDING = "INTERLACE_ACTOR_FP";

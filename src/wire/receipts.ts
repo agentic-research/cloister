@@ -63,7 +63,7 @@
 // Verification (always cloister-local) uses the master pubkey from the
 // CA bundle's epoch index. See §2.2 of RECEIPTS.md.
 
-import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.js";
+import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
 
 // ── Spec constants ────────────────────────────────────────────────────────
 

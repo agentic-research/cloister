@@ -47,8 +47,8 @@ import {
   type ReceiptSigner,
   type StreamCloseCommitment,
   type StreamOpenCommitment,
-} from "../wire/receipts.js";
-import { sha256 } from "../wire/receipts.js";
+} from "../wire/receipts.ts";
+import { sha256 } from "../wire/receipts.ts";
 
 export interface StreamReceiptContext {
   /** The full request canonical bytes (pre-SHA-256 form). */

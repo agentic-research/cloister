@@ -14,7 +14,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import { buildKekSource, HELPER_SCHEMES, type KekSourceEnv } from "../kek-source";
+import { buildKekSource, HELPER_SCHEMES, type KekSourceEnv } from "../kek-source.ts";
 
 /** Where a test's port says the vault's host dials KEK_HELPER. */
 const HELPER_AUTHORITY = "127.0.0.1:8786";

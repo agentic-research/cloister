@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { validateCluster, type Bundle, type Cluster } from "../../src/manifest/cluster-types.js";
-import { BundleSchema, ClusterSchema, ConnectionTargetSchema } from "../../src/generated/cluster.zod.js";
+import { validateCluster, type Bundle, type Cluster } from "../../src/manifest/cluster-types.ts";
+import { BundleSchema, ClusterSchema, ConnectionTargetSchema } from "../../src/generated/cluster.zod.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 //
@@ -157,12 +157,12 @@ describe("validateCluster — wires", () => {
 
 describe("the generated cluster.ts (consumer manifest)", () => {
   it("loads + validates without errors", async () => {
-    const { cluster: real } = await import("../../src/generated/cluster.js");
+    const { cluster: real } = await import("../../src/generated/cluster.ts");
     expect(() => validateCluster(real)).not.toThrow();
   });
 
   it("declares the five expected bundles", async () => {
-    const { cluster: real } = await import("../../src/generated/cluster.js");
+    const { cluster: real } = await import("../../src/generated/cluster.ts");
     const names = real.bundles.map(b => b.name).sort();
     expect(names).toEqual([
       "cloister-router",
@@ -175,7 +175,7 @@ describe("the generated cluster.ts (consumer manifest)", () => {
 
   // An edge, read as the name its source reads the address under: the env row
   // bound to a connection, and that connection's target (ADR-0075 §9).
-  type Real = typeof import("../../src/generated/cluster.js")["cluster"];
+  type Real = typeof import("../../src/generated/cluster.ts")["cluster"];
   function edgesOf(real: Real): Array<{ from: string; as: string; to: string; port: string }> {
     const out: Array<{ from: string; as: string; to: string; port: string }> = [];
     for (const b of real.bundles) {
@@ -195,7 +195,7 @@ describe("the generated cluster.ts (consumer manifest)", () => {
   // from the stub until it was declared here (cloister-af3d5d), so assert both
   // the bundle and the connection to it rather than a bare count.
   it("declares notme-proxy as a hypervisor-tier companion, reached as COMPANION", async () => {
-    const { cluster: real } = await import("../../src/generated/cluster.js");
+    const { cluster: real } = await import("../../src/generated/cluster.ts");
     const proxy = real.bundles.find(b => b.name === "notme-proxy");
     expect(proxy?.tier).toBe("hypervisor");
     expect(proxy?.hypervisorRationale ?? "").not.toBe("");
@@ -216,7 +216,7 @@ describe("the generated cluster.ts (consumer manifest)", () => {
   // rosary and the companion that way, at the addresses compose gives it,
   // ADR-0075 §14.)
   it("every connection originates at cloister-router, except the companion's dial of rosary", async () => {
-    const { cluster: real } = await import("../../src/generated/cluster.js");
+    const { cluster: real } = await import("../../src/generated/cluster.ts");
     const edges = edgesOf(real).map(e => `${e.from} → ${e.to} as ${e.as}`).sort();
     expect(edges).toEqual([
       "cloister-router → mache as MACHE_MCP",
@@ -228,7 +228,7 @@ describe("the generated cluster.ts (consumer manifest)", () => {
   });
 
   it("keeps state only where a bundle declares it (ADR-0078 §4)", async () => {
-    const { cluster: real } = await import("../../src/generated/cluster.js");
+    const { cluster: real } = await import("../../src/generated/cluster.ts");
     expect(real.storage.doStoragePath).toBe("");
     const states = real.bundles
       .filter((b) => "external" in b.kind && b.kind.external.state !== "")

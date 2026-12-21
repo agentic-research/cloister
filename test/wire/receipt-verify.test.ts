@@ -10,13 +10,13 @@ import {
   type ReceiptCommitment,
   type StreamCloseCommitment,
   type StreamOpenCommitment,
-} from "../../src/wire/receipts.js";
+} from "../../src/wire/receipts.ts";
 import {
   verifyReceiptPLive,
   verifyReceiptVArchival,
   verifyStreamClose,
   verifyStreamOpen,
-} from "../../src/wire/receipt-verify.js";
+} from "../../src/wire/receipt-verify.ts";
 
 // Same fixture as receipts.test.ts.
 const SEED = new Uint8Array([
@@ -248,11 +248,11 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
   it("verifies against archival pubkey for retired epoch", async () => {
     const s = await buildScenario();
     // V at audit time uses the bundle's archival pubkey directly.
-    const { decodeReceiptHeader } = await import("../../src/wire/receipts.js");
+    const { decodeReceiptHeader } = await import("../../src/wire/receipts.ts");
     const decoded = decodeReceiptHeader(s.headerValue);
     if (!decoded.ok) throw new Error(decoded.reason);
     // Re-encode to envelope bytes for v-archival API
-    const { encodeReceiptEnvelope } = await import("../../src/wire/receipts.js");
+    const { encodeReceiptEnvelope } = await import("../../src/wire/receipts.ts");
     const envelopeBytes = encodeReceiptEnvelope(decoded.value);
 
     const v = await verifyReceiptVArchival({
@@ -269,7 +269,7 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
 
   it("downgrades trust when a compromise notice timestamp ≤ receipt's timestamp_ms", async () => {
     const s = await buildScenario();
-    const { decodeReceiptHeader, encodeReceiptEnvelope } = await import("../../src/wire/receipts.js");
+    const { decodeReceiptHeader, encodeReceiptEnvelope } = await import("../../src/wire/receipts.ts");
     const decoded = decodeReceiptHeader(s.headerValue);
     if (!decoded.ok) throw new Error(decoded.reason);
     const envelopeBytes = encodeReceiptEnvelope(decoded.value);
@@ -289,7 +289,7 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
 
   it("retains trust when receipt timestamp_ms is BEFORE compromise", async () => {
     const s = await buildScenario();
-    const { decodeReceiptHeader, encodeReceiptEnvelope } = await import("../../src/wire/receipts.js");
+    const { decodeReceiptHeader, encodeReceiptEnvelope } = await import("../../src/wire/receipts.ts");
     const decoded = decodeReceiptHeader(s.headerValue);
     if (!decoded.ok) throw new Error(decoded.reason);
     const envelopeBytes = encodeReceiptEnvelope(decoded.value);
@@ -309,7 +309,7 @@ describe("verifyReceiptVArchival (§2.2.2 audit)", () => {
 
   it("rejects against the WRONG epoch's archival pubkey", async () => {
     const s = await buildScenario();
-    const { decodeReceiptHeader, encodeReceiptEnvelope } = await import("../../src/wire/receipts.js");
+    const { decodeReceiptHeader, encodeReceiptEnvelope } = await import("../../src/wire/receipts.ts");
     const decoded = decodeReceiptHeader(s.headerValue);
     if (!decoded.ok) throw new Error(decoded.reason);
     const envelopeBytes = encodeReceiptEnvelope(decoded.value);

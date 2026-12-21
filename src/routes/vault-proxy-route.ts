@@ -26,12 +26,12 @@
 // (PRs #29-#32, all 29 baseline tests green); this wraps it into the
 // live request-dispatch graph.
 
-import { checkAccess } from "../../vault/src/vault.js";
-import { buildDenialAuditEntry } from "../../vault/src/handler.js";
-import { gateAndVerify, ERR_CA_UNAVAILABLE, type VerifiedLease } from "./lease-middleware.js";
-import { preAuthBurstLimit } from "./pre-auth-budget.js";
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
+import { checkAccess } from "../../vault/src/vault.ts";
+import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
+import { gateAndVerify, ERR_CA_UNAVAILABLE, type VerifiedLease } from "./lease-middleware.ts";
+import { preAuthBurstLimit } from "./pre-auth-budget.ts";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
 import {
   CONSTANT_TIME_ERROR_BODY,
   SHAPE_U_ERROR_BODY,
@@ -46,13 +46,13 @@ import {
   type UpstreamFetcher,
   type VaultProxyRequest,
   type VaultProxyService,
-} from "./vault-proxy.js";
+} from "./vault-proxy.ts";
 import {
   InMemoryCredentialStore,
   type CredentialStore,
-} from "./vault-proxy-credential-store.js";
-import { VaultDoCredentialStore } from "./vault-do-credential-store.js";
-import type { DeclaredService } from "../../vault/src/inject.js";
+} from "./vault-proxy-credential-store.ts";
+import { VaultDoCredentialStore } from "./vault-do-credential-store.ts";
+import type { DeclaredService } from "../../vault/src/inject.ts";
 
 const PATH_PREFIX = "/vault/proxy/";
 

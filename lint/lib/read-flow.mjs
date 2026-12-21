@@ -445,12 +445,11 @@ export function readFlow(files) {
 
   // ── Imports ────────────────────────────────────────────────────────────
 
+  // As Node resolves a relative specifier: the file it names.
   const resolveImport = (from, specifier) => {
     if (!specifier.startsWith(".")) return null;
     const target = posix.normalize(posix.join(posix.dirname(from), specifier));
-    if (modules.has(target)) return target;
-    if (target.endsWith(".js") && modules.has(`${target.slice(0, -3)}.ts`)) return `${target.slice(0, -3)}.ts`;
-    return null;
+    return modules.has(target) ? target : null;
   };
   const importOf = (declaration) => {
     if (ts.isImportSpecifier(declaration)) return declaration.parent.parent.parent;

@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { RATE_LIMITS, refillBucket, tryConsume } from "../rate-bucket";
+import { RATE_LIMITS, refillBucket, tryConsume } from "../rate-bucket.ts";
 
 describe("refillBucket", () => {
   it("a never-seen subject starts with a full bucket", () => {

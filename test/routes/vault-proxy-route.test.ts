@@ -19,14 +19,14 @@ import { describe, expect, it } from "vitest";
 import {
   VaultProxyRoute,
   type LeaseVerifier,
-} from "../../src/routes/vault-proxy-route.js";
-import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.js";
-import type { Env } from "../../src/types.js";
+} from "../../src/routes/vault-proxy-route.ts";
+import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
+import type { Env } from "../../src/types.ts";
 import type {
   UpstreamFetcher,
   VaultProxyService,
-} from "../../src/routes/vault-proxy.js";
-import type { VerifiedLease } from "../../src/routes/lease-middleware.js";
+} from "../../src/routes/vault-proxy.ts";
+import type { VerifiedLease } from "../../src/routes/lease-middleware.ts";
 
 const TEST_PEER_FP = "sha256:integration-test-peer";
 

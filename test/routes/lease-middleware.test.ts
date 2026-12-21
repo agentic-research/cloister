@@ -14,8 +14,8 @@ import {
   parseAuthHeaders,
   scopeAllows,
   verifyAndUpsertLease,
-} from "../../src/routes/lease-middleware.js";
-import type { CABundle } from "../../src/storage/ca-bundle-cache.js";
+} from "../../src/routes/lease-middleware.ts";
+import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
 import {
   CERT_FULL_B64,
   CERT_MINIMAL_B64,
@@ -35,7 +35,7 @@ import {
   SAMPLE_SIG_B64,
   SAMPLE_TS_MS,
   SAMPLE_URL,
-} from "../wire/fixtures/cert-chain.js";
+} from "../wire/fixtures/cert-chain.ts";
 
 // ── Fixture helpers ──────────────────────────────────────────────────────
 

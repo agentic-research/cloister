@@ -27,7 +27,9 @@
 // keep a name from coming from anywhere else, and this reads each place one
 // moves instead. A value given to a parameter of that type is a field of it,
 // or a parameter of it of a function, method or constructor, whose own
-// callers are read the same way; a name a configuration value gives
+// callers are read the same way, or a `readonly` field its class's
+// constructor sets once from such a parameter (a parameter property written
+// out, which Node does not strip); a name a configuration value gives
 // (`ConfiguredName`) is admitted where CONFIGURED_READS lists, and nowhere
 // else; and a field of it is never set in the code, so only the declaration
 // the gateway reads gives one. `declaredNames` then reads a declaration as the
@@ -234,6 +236,34 @@ function readProgram(root) {
   const namedCallee = (node) => ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isConstructorDeclaration(node);
 
   /**
+   * The constructor parameter the class field `symbol` holds, or undefined:
+   * a `readonly` field with no initializer, which its class's constructor
+   * sets once, from one of its own parameters. That is a parameter property
+   * written out, which Node does not strip, so it is read as one: the field
+   * holds the parameter's value, whose callers are read where they call.
+   */
+  const heldParameter = (symbol) => {
+    const field = (symbol?.declarations ?? []).find((d) => ts.isPropertyDeclaration(d));
+    if (field === undefined || field.initializer !== undefined) return undefined;
+    if (!(field.modifiers ?? []).some((m) => m.kind === ts.SyntaxKind.ReadonlyKeyword)) return undefined;
+    const constructor = field.parent.members.find((m) => ts.isConstructorDeclaration(m) && m.body !== undefined);
+    if (constructor === undefined) return undefined;
+    const sets = [];
+    const visit = (node) => {
+      if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(node.left)
+        && node.left.expression.kind === ts.SyntaxKind.ThisKeyword && checker.getSymbolAtLocation(node.left.name) === symbol) sets.push(node.right);
+      ts.forEachChild(node, visit);
+    };
+    visit(constructor.body);
+    if (sets.length !== 1) return undefined;
+    let value = sets[0];
+    while (ts.isParenthesizedExpression(value)) value = value.expression;
+    if (!ts.isIdentifier(value)) return undefined;
+    const parameter = (checker.getSymbolAtLocation(value)?.declarations ?? []).find((d) => ts.isParameter(d));
+    return parameter?.parent === constructor ? parameter : undefined;
+  };
+
+  /**
    * Why the value `argument` is not a name the declaration gives, of one of
    * `kinds`, or "configured" when it is a name a configuration value gives,
    * or undefined when it is a field or a parameter of type `BindingName`.
@@ -245,15 +275,15 @@ function readProgram(root) {
       ? checker.getSymbolAtLocation(node.name)
       : ts.isIdentifier(node) ? checker.getSymbolAtLocation(node) : undefined;
     const field = declaredField(symbol);
-    const parameter = (symbol?.declarations ?? []).find((d) => ts.isParameter(d));
+    const parameter = (symbol?.declarations ?? []).find((d) => ts.isParameter(d)) ?? heldParameter(symbol);
     const type = field ?? (parameter !== undefined ? nameTypeOf(parameter.type) : undefined);
     if (type?.which === "configured") {
       return CONFIGURED_READS.includes(rel) ? "configured"
         : `is a name a configuration value gives (${NAME_TYPES.configured}), read in a file CONFIGURED_READS does not list`;
     }
     if (type === undefined || (field === undefined && !namedCallee(parameter.parent))) {
-      return `is not a field of the declaration's types of type ${NAME_TYPES.declared}, or a parameter of that type of a declared function, ` +
-        `method or constructor, so no declaration gives the name it reads`;
+      return `is not a field of the declaration's types of type ${NAME_TYPES.declared}, a parameter of that type of a declared function, ` +
+        `method or constructor, or a readonly field its constructor sets once from such a parameter, so no declaration gives the name it reads`;
     }
     const others = type.kinds.filter((k) => !kinds.includes(k));
     return others.length === 0 ? undefined : `names a binding read as ${others.join(" or ")}, and is given to a parameter that reads ${kinds.join(" or ")}`;

@@ -16,7 +16,7 @@
 import { describe, expect, it, beforeAll } from "vitest";
 
 async function getCrypto() {
-  return import("../crypto");
+  return import("../crypto.ts");
 }
 
 // ── Key derivation ─────────────────────────────────────────────────────────

@@ -7,7 +7,7 @@ import {
   RECEIPT_HEADER_NAME,
   detectInterlaceCapability,
   extractReceiptHeader,
-} from "../../src/wire/interlace-capability.js";
+} from "../../src/wire/interlace-capability.ts";
 
 describe("detectInterlaceCapability", () => {
   it("returns null when input is not an object", () => {

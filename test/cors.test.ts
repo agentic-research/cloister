@@ -1,6 +1,6 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { pickAllowedOrigin } from "../src/cors.js";
+import { pickAllowedOrigin } from "../src/cors.ts";
 
 function req(origin?: string): Request {
   return new Request("http://x/mcp", {

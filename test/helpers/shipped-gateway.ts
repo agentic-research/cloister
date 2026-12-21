@@ -8,8 +8,8 @@
 // against an invented one.
 
 import declaration from "../../gateway/gateway.json";
-import { readGatewayDeclaration } from "../../src/manifest/declaration.js";
-import { toolSchemas } from "../../src/generated/tool-schemas.js";
-import type { Gateway } from "../../src/manifest/types.js";
+import { readGatewayDeclaration } from "../../src/manifest/declaration.ts";
+import { toolSchemas } from "../../src/generated/tool-schemas.ts";
+import type { Gateway } from "../../src/manifest/types.ts";
 
 export const shippedGateway: Gateway = readGatewayDeclaration(declaration, toolSchemas);

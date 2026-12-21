@@ -20,7 +20,7 @@
 // bundle is verified against `INTERLACE_ROOT_PUBKEY` before caching.
 
 import { Encoder } from "cbor-x";
-import type { CABundle } from "./ca-bundle-cache.js";
+import type { CABundle } from "./ca-bundle-cache.ts";
 
 /** Decode base64url-or-standard with optional padding. */
 function b64Decode(s: string): Uint8Array {

@@ -14,21 +14,26 @@
  * isolation, or future per-namespace storage in a single bead DO).
  */
 
-import { digestBytes, blake3HexBytes } from "./canonical.js";
+import { digestBytes, blake3HexBytes } from "./canonical.ts";
 import {
   type BlobStore,
   type Digest,
   type RefStore,
   asDigest,
   isDigest,
-} from "./types.js";
+} from "./types.ts";
 
 /**
  * Thin wrapper over a workerd `SqlStorage` so the rest of this module talks
  * to a small private API rather than the workerd binding directly.
  */
 class Sql {
-  constructor(private readonly s: SqlStorage) {}
+  private readonly s: SqlStorage;
+
+  constructor(s: SqlStorage) {
+    this.s = s;
+  }
+
   run<T extends Record<string, SqlStorageValue> = Record<string, SqlStorageValue>>(
     query: string,
     ...bindings: SqlStorageValue[]

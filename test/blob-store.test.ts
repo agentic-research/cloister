@@ -1,10 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { asDigest } from "../src/storage/types.js";
-import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../src/storage/bead-canonical.js";
-import type { Bead } from "../src/types.js";
-import { blobStoreStub } from "../src/blob-store.js";
+import { asDigest } from "../src/storage/types.ts";
+import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../src/storage/bead-canonical.ts";
+import type { Bead } from "../src/types.ts";
+import { blobStoreStub } from "../src/blob-store.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);

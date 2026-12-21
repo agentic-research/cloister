@@ -23,7 +23,7 @@
 
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
-import { signLeaseHeaders, type EphemeralIdentity } from "./lease-signer.js";
+import { signLeaseHeaders, type EphemeralIdentity } from "./lease-signer.ts";
 
 interface ShimConfig {
   /** Local listen port. */
@@ -172,8 +172,8 @@ function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
   return { port, cloisterBaseUrl, identity: envCertSource(getEnv), preserveAuth };
 }
 
-// Entrypoint — only runs when invoked directly (`node index.js` or via tsx as
-// `index.ts`), not on import.
+// Entrypoint — only runs when invoked directly (`node index.ts`, as the CLI
+// starts it, Node stripping its types), not on import.
 if (process.argv[1] !== undefined && /index\.(ts|js)$/.test(process.argv[1])) {
   const getEnv = (k: string) => process.env[k];
   const cfg = loadConfig(getEnv);

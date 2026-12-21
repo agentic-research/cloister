@@ -26,8 +26,8 @@
 //   0 — ClusterSchema accepts the cluster const
 //   1 — validation failed; issues printed to stderr
 
-import { cluster } from "../src/generated/cluster.js";
-import { ClusterSchema } from "../src/generated/cluster.zod.js";
+import { cluster } from "../src/generated/cluster.ts";
+import { ClusterSchema } from "../src/generated/cluster.zod.ts";
 
 const result = ClusterSchema.safeParse(cluster);
 if (!result.success) {

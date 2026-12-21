@@ -14,9 +14,9 @@
 // are still route-side; unifying all three behind one authority-source selector
 // is the follow-on design (see the 5-whys analysis in cloister-d2e89a's thread).
 
-import { boundText, type CoreEnv } from "../core-env.js";
-import { CaUnavailableError, getCABundle, type CABundle } from "./ca-bundle-cache.js";
-import { notmeBundleFetcher } from "./notme-bundle-fetcher.js";
+import { boundText, type CoreEnv } from "../core-env.ts";
+import { CaUnavailableError, getCABundle, type CABundle } from "./ca-bundle-cache.ts";
+import { notmeBundleFetcher } from "./notme-bundle-fetcher.ts";
 
 /**
  * Static dev CA bundle (ADR-0042). When `CLOISTER_MODE === "dev"` and

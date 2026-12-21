@@ -28,32 +28,32 @@
  *   weaken authentication — see docs/security/threat-model.md §6.
  */
 
-import type { EdgeRoute } from "../router.js";
-import type { OriginSet } from "../wire/origin.js";
-import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.js";
-import { okResponse, errResponse } from "../types.js";
-import { JsonRpcInvocationError, type ToolBackend } from "../backends.js";
-import { pickAllowedOrigin } from "../cors.js";
+import type { EdgeRoute } from "../router.ts";
+import type { OriginSet } from "../wire/origin.ts";
+import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
+import { okResponse, errResponse } from "../types.ts";
+import { JsonRpcInvocationError, type ToolBackend } from "../backends.ts";
+import { pickAllowedOrigin } from "../cors.ts";
 import {
   canonicalRequestBytes,
   gateAndVerify,
   leaseErrorResponse,
   type VerifiedLease,
-} from "./lease-middleware.js";
+} from "./lease-middleware.ts";
 import {
   attachReceipt,
   buildEmissionContext,
   type ReceiptEmissionContext,
-} from "./receipt-emitter.js";
-import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.js";
+} from "./receipt-emitter.ts";
+import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import {
   ANONYMOUS_PEER,
   clearRoots,
   setCapability,
   setRoots,
   type Root,
-} from "./roots-state.js";
-import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.js";
+} from "./roots-state.ts";
+import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.ts";
 
 
 /**
@@ -162,6 +162,8 @@ interface UnsupportedProtocolVersionData {
 }
 
 export class McpEdgeRoute implements EdgeRoute {
+  private readonly backends: readonly ToolBackend[];
+
   /**
    * Set of protocol versions this gateway accepts on the sessionless
    * surface. Built from the manifest's `supportedProtocolVersions` field
@@ -170,9 +172,10 @@ export class McpEdgeRoute implements EdgeRoute {
   private readonly supportedVersions: readonly string[];
 
   constructor(
-    private readonly backends: readonly ToolBackend[],
+    backends: readonly ToolBackend[],
     supportedVersions?: readonly string[],
   ) {
+    this.backends = backends;
     assertNoDuplicateToolNames(backends);
     // Runtime default — manifest is authoritative when set, otherwise the
     // sessionless revision ALONE.

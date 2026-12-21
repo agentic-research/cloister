@@ -26,8 +26,8 @@
 // gap; these tests prevent regression on the contract.
 
 import { describe, expect, it } from "vitest";
-import { shippedGateway as manifest } from "../helpers/shipped-gateway.js";
-import { schemas as tsSchemas, TOOL_SCHEMAS_RECIPES_ONLY } from "../../src/tool-schemas/index.js";
+import { shippedGateway as manifest } from "../helpers/shipped-gateway.ts";
+import { schemas as tsSchemas, TOOL_SCHEMAS_RECIPES_ONLY } from "../../src/tool-schemas/index.ts";
 
 /** Tool names declared anywhere in the manifest's mcp routes. */
 function manifestToolNames(): Set<string> {

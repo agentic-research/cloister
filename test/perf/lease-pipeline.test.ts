@@ -43,13 +43,13 @@ import {
   parseAuthHeaders,
   scopeAllows,
   verifyAndUpsertLease,
-} from "../../src/routes/lease-middleware.js";
+} from "../../src/routes/lease-middleware.ts";
 import {
   isCertEpochCurrent,
   type CABundle,
-} from "../../src/storage/ca-bundle-cache.js";
-import { verifyCertChain } from "../../src/wire/signet-verify.js";
-import { signedMcpRequest } from "../helpers/signed-request.js";
+} from "../../src/storage/ca-bundle-cache.ts";
+import { verifyCertChain } from "../../src/wire/signet-verify.ts";
+import { signedMcpRequest } from "../helpers/signed-request.ts";
 import {
   CERT_FULL_B64,
   EPHEMERAL_PUBKEY_B64,
@@ -61,7 +61,7 @@ import {
   SAMPLE_SIG_B64,
   SAMPLE_TS_MS,
   SAMPLE_URL,
-} from "../wire/fixtures/cert-chain.js";
+} from "../wire/fixtures/cert-chain.ts";
 
 // Iteration counts. PER_STEP_N is per-step inner loop; PIPELINE_N is
 // end-to-end iterations of the full orchestrator.

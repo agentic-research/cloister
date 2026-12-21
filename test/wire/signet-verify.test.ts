@@ -8,7 +8,7 @@ import {
   freeWasmBuffer,
   verifyCertChain,
   verifyCmsSignature,
-} from "../../src/wire/signet-verify.js";
+} from "../../src/wire/signet-verify.ts";
 import {
   CERT_ADMIN_B64,
   CERT_CRITICAL_UNKNOWN_EXT_B64,
@@ -20,11 +20,11 @@ import {
   MASTER_PUBKEY_B64,
   NOT_AFTER,
   NOT_BEFORE,
-} from "./fixtures/cert-chain.js";
+} from "./fixtures/cert-chain.ts";
 import {
   NOTME_DIRECT_SIGNING_CERT_B64,
   NOTME_ROOT_PUBKEY_B64,
-} from "./fixtures/notme-direct-signing.js";
+} from "./fixtures/notme-direct-signing.ts";
 
 /** base64url (no padding) decode — for fixture material. */
 function b64uDecode(s: string): Uint8Array {

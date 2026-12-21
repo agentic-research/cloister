@@ -48,6 +48,11 @@ let loading = null;
  * The function the gateway reads its declaration with, and the tool schemas
  * its code registers, loaded once per process.
  *
+ * Both are the gateway's TypeScript, imported as written: Node strips its
+ * types, since src/ holds only syntax Node strips and names each file it
+ * imports as the file is named (tsconfig.json), and the one-file build's
+ * bundler reads it as it reads the rest (gen/bundle.mjs).
+ *
  * @returns {Promise<GatewayCode>}
  */
 export function loadGatewayCode() {
@@ -61,8 +66,7 @@ export function loadGatewayCode() {
 
 async function load() {
   const [declaration, schemas] = await Promise.all([
-    loadDeclaration(),
-    // Generated, so Node loads it by itself, as it does the cluster schema (cluster-schema.mjs).
+    import("../../../src/manifest/declaration.ts"),
     import("../../../src/generated/tool-schemas.ts"),
   ]);
   return {
@@ -70,28 +74,6 @@ async function load() {
     readGatewayDeclaration: declaration.readGatewayDeclaration,
     toolSchemas: schemas.toolSchemas,
   };
-}
-
-/**
- * src/manifest/declaration.ts, the gateway's own source. It names the files
- * it imports `.js`, as all of src/ does, where each is a `.ts` file, and Node
- * finds no such file. So a checkout loads it through tsx, which reads all of
- * TypeScript. The one-file build imports it literally: its bundler reads all
- * of TypeScript too, the define folds this test, and the tsx branch is
- * dropped before anything resolves it (gen/bundle.mjs).
- *
- * tsx's `tsImport` returns a new copy of the module on every call and keeps
- * each one, which is why `loadGatewayCode` loads once.
- *
- * @returns {Promise<typeof import("../../../src/manifest/declaration.ts")>}
- */
-async function loadDeclaration() {
-  if (globalThis.__CLOISTER_BUNDLE__ === true) {
-    return import("../../../src/manifest/declaration.ts");
-  } else {
-    const { tsImport } = await import("tsx/esm/api");
-    return tsImport(new URL("../../../src/manifest/declaration.ts", import.meta.url).href, { parentURL: import.meta.url });
-  }
 }
 
 // ── The lock's generated backends ─────────────────────────────────────────

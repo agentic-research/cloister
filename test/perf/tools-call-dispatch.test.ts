@@ -34,10 +34,10 @@
 import { SELF } from "cloudflare:test";
 import { describe, it } from "vitest";
 
-import { McpEdgeRoute } from "../../src/routes/mcp.js";
-import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../src/types.js";
-import type { ToolBackend } from "../../src/backends.js";
-import { okResponse } from "../../src/types.js";
+import { McpEdgeRoute } from "../../src/routes/mcp.ts";
+import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../src/types.ts";
+import type { ToolBackend } from "../../src/backends.ts";
+import { okResponse } from "../../src/types.ts";
 
 // ── Iteration counts ─────────────────────────────────────────────────
 

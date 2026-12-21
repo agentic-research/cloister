@@ -4,10 +4,13 @@
 // bin/cloister.mjs, which Node runs as it is. Every Node `engines.node` admits
 // strips a file's types when it imports one, and does no more. It refuses
 // syntax that is more than a type (an enum, a constructor's parameter
-// properties), and where a file imports `./x.js` and means `./x.ts`, which is
-// how src/ names its imports, it finds no file. A generated file holds
-// neither, so those are what the CLI imports as written
-// (cli/lib/cluster/cluster-schema.mjs).
+// properties), and it finds the file a specifier names, adding no extension
+// and swapping none. So src/ holds only syntax Node strips and names each file
+// it imports as the file is named (tsconfig.json), and lint:layers resolves an
+// import as Node does (lint/layers.mjs). The CLI imports the generated schemas
+// and the gateway's declaration reader as written
+// (cli/lib/cluster/cluster-schema.mjs, cli/lib/cluster/emit-gateway.mjs), and
+// a run starts the harness shim with the same Node (cli/lib/harness/launch.mjs).
 //
 // No other test shows a file Node does not load. The Node tests run with tsx's
 // loader (cli/lib/dev/test-runner.mjs), which reads all of TypeScript, so an
@@ -30,7 +33,7 @@ import { dirname, extname, posix, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import semver from "semver";
 
-import { namedExits } from "../../lint/lib/citations.mjs";
+import { HARNESS_SHIM } from "../lib/harness/launch.mjs";
 import { readImports } from "../../lint/lib/script-imports.mjs";
 import { trackedFiles } from "../../lint/lib/tracked-files.mjs";
 
@@ -46,19 +49,6 @@ const RANGE = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8")).en
  * without the warning.
  */
 const STRIPS_TYPES = ">=22.18.0 <23.0.0 || >=24.3.0";
-
-/**
- * Each TypeScript file a CLI module imports that Node does not load by
- * itself, with what ends that. The module that imports it loads it through
- * tsx in a checkout, and literally in the one-file build, whose bundler reads
- * all of TypeScript (gen/bundle.mjs). The list only shrinks.
- */
-const NOT_BY_NODE = Object.freeze({
-  "src/manifest/declaration.ts":
-    "The function the gateway reads its declaration with (cli/lib/cluster/emit-gateway.mjs). It is the gateway's " +
-    "source, which names the files it imports `.js`, as all of src/ does. It goes when src/ names its imports " +
-    "as the files are named, and tsx goes with it (cloister-ca2582).",
-});
 
 const TYPESCRIPT = new Set([".ts", ".mts", ".cts"]);
 
@@ -137,45 +127,41 @@ test("every Node engines.node admits strips types, with no flag and no warning",
   );
 });
 
-test("each TypeScript file a CLI module imports is one Node loads by itself", () => {
+test("each TypeScript file a CLI module imports, with every file it imports, is one Node loads by itself", () => {
   const { imported } = typescriptImports();
-  for (const file of ["src/generated/cluster.zod.ts", "src/generated/cli.zod.ts"]) {
+  for (const file of ["src/generated/cluster.zod.ts", "src/generated/cli.zod.ts", "src/manifest/declaration.ts"]) {
     assert.ok(imported.has(file), `the reader finds the CLI's import of ${file}: it is broken, not the tree`);
   }
+  // Importing a file loads every file it imports, so a refusal anywhere
+  // beneath it is reported against the file the CLI imports.
   const refused = plainNodeRuns(IMPORT_EACH, [ROOT_URL, [...imported.keys()].sort()]);
-
-  const problems = [];
-  for (const [file, importers] of imported) {
-    const by = importers.join(", ");
-    if (file in refused && !(file in NOT_BY_NODE)) {
-      problems.push(
-        `${by} imports ${file}, which a Node with no loader does not load (${refused[file]}). A CLI module ` +
-        "imports TypeScript Node strips by itself: a generated file, which holds no syntax beyond its types and " +
-        "names each file it imports as the file is named",
-      );
-    } else if (!(file in refused) && file in NOT_BY_NODE) {
-      problems.push(
-        `NOT_BY_NODE lists ${file}, which Node loads by itself now. Remove it, and import the file as written ` +
-        `where ${by} loads it through tsx (the list only shrinks)`,
-      );
-    }
-  }
-  for (const [file, exit] of Object.entries(NOT_BY_NODE)) {
-    if (!imported.has(file)) problems.push(`NOT_BY_NODE lists ${file}, which no CLI module imports; remove it (the list only shrinks)`);
-    if (namedExits(exit).length === 0) problems.push(`NOT_BY_NODE's entry for ${file} names no exit: a bead, an issue in a named repository or an ADR`);
-  }
+  const problems = Object.entries(refused).map(([file, why]) =>
+    `${imported.get(file).join(", ")} imports ${file}, which a Node with no loader does not load (${why}). ` +
+    "The TypeScript the CLI imports holds only syntax Node strips (tsconfig.json's erasableSyntaxOnly) and names " +
+    "each file it imports as the file is named (`./x.ts`, which lint:layers holds)",
+  );
   assert.deepEqual(problems, []);
 });
 
-test("a CLI module imports tsx only to load a file Node does not", () => {
-  const { imported, throughTsx } = typescriptImports();
-  const needs = new Set(Object.keys(NOT_BY_NODE).flatMap((file) => imported.get(file) ?? []));
+test("no CLI module imports tsx", () => {
+  const { throughTsx } = typescriptImports();
   assert.deepEqual(
-    throughTsx.sort(),
-    [...needs].sort(),
-    "the CLI modules that import tsx are the ones that import a file NOT_BY_NODE lists. Any other imports " +
-    "generated TypeScript as written, as cli/lib/cluster/cluster-schema.mjs does",
+    throughTsx,
+    [],
+    "tsx is the Node tests' loader, a development dependency: the CLI runs on a Node with no loader, which " +
+    "strips the TypeScript it imports by itself, and the one-file build cannot carry tsx, which runs a native " +
+    "binary (gen/bundle.mjs). Import the file as written, as cli/lib/cluster/emit-gateway.mjs does",
   );
+});
+
+test("the harness shim a run starts loads on a Node with no loader", () => {
+  // The shim reads its configuration when it starts, so with none it stops at
+  // the first value it needs, which it reaches only once every module loaded.
+  const run = plainNode([HARNESS_SHIM]);
+  assert.equal(run.error, undefined, `Node runs: ${run.error?.message}`);
+  assert.equal(run.status, 1, `the shim stops for want of its configuration:\n${run.stderr}`);
+  assert.match(run.stderr, /harness-shim: missing required env CLOISTER_BASE_URL/, "the shim loaded and read its configuration");
+  assert.doesNotMatch(run.stderr, /Warning/, "Node loads the shim without a warning");
 });
 
 test("the CLI's loaders give one module for each generated schema", () => {

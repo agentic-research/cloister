@@ -15,9 +15,9 @@
 // throws. Integration against a REAL vault DO is D3 (cloister-e2d38a).
 
 import { describe, expect, it } from "vitest";
-import { VaultDoCredentialStore } from "../../src/routes/vault-do-credential-store.js";
-import type { Env } from "../../src/types.js";
-import type { DeclaredService } from "../../vault/src/inject.js";
+import { VaultDoCredentialStore } from "../../src/routes/vault-do-credential-store.ts";
+import type { Env } from "../../src/types.ts";
+import type { DeclaredService } from "../../vault/src/inject.ts";
 
 const TEST_PEER_FP = "sha256:test-peer-d1";
 const TEST_SERVICE = "openai";

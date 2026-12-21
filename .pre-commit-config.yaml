@@ -32,7 +32,7 @@ repos:
           - mdformat-frontmatter
         # Don't reformat: bead store data, agent transcripts, generated
         # files, or build outputs. Matches constellation conventions.
-        exclude: '(^\.beads/|_agent_log/|^src/generated/|^dist/|^dist-verify/|^node_modules/)'
+        exclude: '(^\.beads/|_agent_log/|^src/generated/|^dist/|^node_modules/)'
 
   # ── Basic file hygiene ────────────────────────────────────────────────
   - repo: https://github.com/pre-commit/pre-commit-hooks

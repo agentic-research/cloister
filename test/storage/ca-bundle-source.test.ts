@@ -1,8 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { resolveCABundle } from "../../src/storage/ca-bundle-source.js";
-import { CaUnavailableError } from "../../src/storage/ca-bundle-cache.js";
-import type { Env } from "../../src/types.js";
+import { resolveCABundle } from "../../src/storage/ca-bundle-source.ts";
+import { CaUnavailableError } from "../../src/storage/ca-bundle-cache.ts";
+import type { Env } from "../../src/types.ts";
 
 // resolveCABundle is the fail-closed seam for the lease gate's trust anchor
 // (cloister-d2db6d, ADR-0053). Its no-anchor guard had NO direct test: a

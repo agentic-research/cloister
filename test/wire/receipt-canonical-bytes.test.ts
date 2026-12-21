@@ -43,8 +43,8 @@
 
 import { describe, expect, it } from "vitest";
 import vectors from "../../interlace-spec/0.2.0-draft/test-vectors/receipt-canonical-bytes.json";
-import { canonicalCbor } from "../../src/wire/receipts-cbor";
-import { commitmentCborMap, type ReceiptCommitment } from "../../src/wire/receipts";
+import { canonicalCbor } from "../../src/wire/receipts-cbor.ts";
+import { commitmentCborMap, type ReceiptCommitment } from "../../src/wire/receipts.ts";
 
 const hexToBytes = (h: string): Uint8Array =>
   new Uint8Array((h.match(/../g) ?? []).map((byte: string) => parseInt(byte, 16)));

@@ -42,7 +42,7 @@
 // cloister actually links, not on a number cloister chose.
 
 import { describe, expect, it } from "vitest";
-import { partitionAddress, type PartitionEntry } from "../../src/wire/partition";
+import { partitionAddress, type PartitionEntry } from "../../src/wire/partition.ts";
 
 const hex = (b: Uint8Array): string =>
   [...b].map((x) => x.toString(16).padStart(2, "0")).join("");

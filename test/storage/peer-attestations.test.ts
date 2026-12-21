@@ -9,7 +9,7 @@ import {
   lastAttestationForPeer,
   listAttestationsForPeer,
   type ApplyAttestationResult,
-} from "../../src/storage/peer-attestations.js";
+} from "../../src/storage/peer-attestations.ts";
 
 /** An attestation the store applied; the test fails, with the refusal, when the store refused it. */
 function applied(r: ApplyAttestationResult): Extract<ApplyAttestationResult, { ok: true }> {

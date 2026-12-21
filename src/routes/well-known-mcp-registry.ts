@@ -55,14 +55,14 @@
 // — but the symmetry costs nothing and keeps the response shape
 // uniform across cloister's well-known surface.
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
 import type {
   Backend,
   Gateway,
   HttpForwardBackend,
   LeylineNetBackend,
-} from "../manifest/types.js";
+} from "../manifest/types.ts";
 
 // ── URLPatterns ───────────────────────────────────────────────────────────
 
@@ -226,7 +226,11 @@ interface ServerListResponse {
 // ── Public route ──────────────────────────────────────────────────────────
 
 export class WellKnownMcpRegistryRoute implements EdgeRoute {
-  constructor(private readonly manifest: Gateway) {}
+  private readonly manifest: Gateway;
+
+  constructor(manifest: Gateway) {
+    this.manifest = manifest;
+  }
 
   match(request: Request): boolean {
     if (request.method !== "GET") return false;

@@ -4,7 +4,7 @@ import {
   CanonicalCborError,
   canonicalCbor,
   decodeCanonicalCbor,
-} from "../../src/wire/receipts-cbor.js";
+} from "../../src/wire/receipts-cbor.ts";
 
 function hex(bytes: Uint8Array): string {
   return Array.from(bytes).map((b) => b.toString(16).padStart(2, "0")).join("");

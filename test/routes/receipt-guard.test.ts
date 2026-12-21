@@ -30,7 +30,7 @@
 
 import { describe, expect, it } from "vitest";
 import leakVectors from "../fixtures/llo-credential-isolation-v1/test-vectors/adversarial-credential-leak.json";
-import { findForbiddenReceiptField } from "../../src/routes/receipt-guard";
+import { findForbiddenReceiptField } from "../../src/routes/receipt-guard.ts";
 
 describe("LLO adversarial-credential-leak vectors", () => {
   it("vendors the cases this suite claims to drive", () => {

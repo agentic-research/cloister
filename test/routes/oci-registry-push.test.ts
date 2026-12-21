@@ -7,10 +7,10 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { OciRegistryRoute } from "../../src/routes/oci-registry.js";
-import { type Digest } from "../../src/storage/types.js";
-import { blobStoreStub } from "../../src/blob-store.js";
-import { trustStoreStub } from "../../src/trust-store.js";
+import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import { type Digest } from "../../src/storage/types.ts";
+import { blobStoreStub } from "../../src/blob-store.ts";
+import { trustStoreStub } from "../../src/trust-store.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -538,7 +538,7 @@ describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
 // contradicts cloister's existing DIGEST_INVALID verification, which
 // computes real SHA-256. These tests surface that gap.
 
-import { blake3Hex } from "../../src/wire/cas-hash.js";
+import { blake3Hex } from "../../src/wire/cas-hash.ts";
 
 describe("OciRegistryRoute — build-cache/v1 push (RED — exposes spec/reality gap)", () => {
   const route = new OciRegistryRoute();

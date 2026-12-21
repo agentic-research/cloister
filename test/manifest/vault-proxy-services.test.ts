@@ -14,9 +14,9 @@
 // mismapping. This version asserts on the converted shape.
 
 import { describe, expect, it } from "vitest";
-import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.js";
-import type { Gateway, VaultProxyServiceConfig } from "../../src/manifest/types.js";
-import { instantiate } from "../../src/manifest/runtime.js";
+import { buildServiceRegistry } from "../../src/manifest/vault-proxy-services.ts";
+import type { Gateway, VaultProxyServiceConfig } from "../../src/manifest/types.ts";
+import { instantiate } from "../../src/manifest/runtime.ts";
 
 const ACTOR_STUB = {
   fingerprint: "", algorithm: "ed25519", pubkeyBinding: "",
@@ -349,8 +349,8 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
   // the `services:` resolver wiring (or always returns null) would
   // pass `toHaveLength(1)` but break real traffic.
   it("Copilot #14 — manifest-declared service config reaches the handler intact", async () => {
-    const { VaultProxyRoute } = await import("../../src/routes/vault-proxy-route.js");
-    const { __resetRateBuckets } = await import("../../src/routes/vault-proxy.js");
+    const { VaultProxyRoute } = await import("../../src/routes/vault-proxy-route.ts");
+    const { __resetRateBuckets } = await import("../../src/routes/vault-proxy.ts");
     __resetRateBuckets();
 
     const upstream = {
@@ -393,7 +393,7 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
     // Now build a route with the SAME resolver wiring + test deps for
     // upstream + lease (instantiate uses the production lease verifier
     // which we can't easily satisfy in unit tests).
-    const { buildServiceRegistry: bsr } = await import("../../src/manifest/vault-proxy-services.js");
+    const { buildServiceRegistry: bsr } = await import("../../src/manifest/vault-proxy-services.ts");
     const registry = bsr(manifestServices);
     const route = new VaultProxyRoute({
       services:      (n) => registry.get(n) ?? null,

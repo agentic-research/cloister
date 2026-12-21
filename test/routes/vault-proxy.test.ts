@@ -31,8 +31,8 @@ import {
   type UpstreamFetcher,
   type VaultProxyRequest,
   type VaultProxyService,
-} from "../../src/routes/vault-proxy.js";
-import { VaultProxyRoute } from "../../src/routes/vault-proxy-route.js";
+} from "../../src/routes/vault-proxy.ts";
+import { VaultProxyRoute } from "../../src/routes/vault-proxy-route.ts";
 
 // Phase 6 + 7 — rate-limit state is module-scoped; reset between
 // every test so per-test budget assertions are deterministic.

@@ -25,7 +25,7 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, it } from "vitest";
 
-import { DisclosureRoute } from "../../src/routes/disclosure.js";
+import { DisclosureRoute } from "../../src/routes/disclosure.ts";
 
 const PER_REQUEST_N = 200;
 const SCAN_ROWS     = 1_000;
@@ -225,7 +225,7 @@ describe("Disclosure endpoint bench (cloister-e4daae surface 3)", () => {
     // ── Section 4: Happy path WITH a valid cursor (mid-chain page) ───
     // Page through the chain — request page 5 (rows 500-599). This
     // exercises the cursor-decode path + DB OFFSET.
-    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.js");
+    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
     const hmacKey = await importHmacKey(HMAC_KEY);
     const cursor = await signCursor({ peerFp: PEER_FP, fromSeq: 501, ts: Date.now() }, hmacKey);
     for (let i = 0; i < WARMUP; i++) {

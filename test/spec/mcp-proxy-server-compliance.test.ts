@@ -42,15 +42,15 @@
 // - src/manifest/backends/mcp-proxy.ts — the current implementation.
 
 import { afterEach, describe, expect, it } from "vitest";
-import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.js";
-import type { Env } from "../../src/types.js";
-import type { HttpForwardBackend } from "../../src/manifest/types.js";
-import { FixtureMcpServer } from "./fixture-mcp-server.js";
+import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
+import type { Env } from "../../src/types.ts";
+import type { HttpForwardBackend } from "../../src/manifest/types.ts";
+import { FixtureMcpServer } from "./fixture-mcp-server.ts";
 import {
   ANONYMOUS_PEER,
   resetRootsStateForTests,
   setRoots,
-} from "../../src/routes/roots-state.js";
+} from "../../src/routes/roots-state.ts";
 
 const FIXTURE_BINDING = "FIXTURE_URL";
 

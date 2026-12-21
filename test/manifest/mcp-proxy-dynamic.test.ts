@@ -13,10 +13,10 @@
  *   - Runtime validation rejects dynamicTools + empty handlesPrefix
  */
 import { describe, it, expect } from "vitest";
-import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.js";
-import { instantiate } from "../../src/manifest/runtime.js";
-import type { Env } from "../../src/types.js";
-import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.js";
+import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
+import { instantiate } from "../../src/manifest/runtime.ts";
+import type { Env } from "../../src/types.ts";
+import type { Gateway, HttpForwardBackend } from "../../src/manifest/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 

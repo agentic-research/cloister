@@ -9,7 +9,7 @@ import {
   assertChainStep,
   nextChainHash,
   readLeaseCounter,
-} from "../../src/storage/peer-lease-counters.js";
+} from "../../src/storage/peer-lease-counters.ts";
 
 // ── In-memory SqlExecutor ────────────────────────────────────────────────
 //

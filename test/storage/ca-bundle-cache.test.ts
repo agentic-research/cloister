@@ -7,7 +7,7 @@ import {
   _resetCache,
   getCABundle,
   isCertEpochCurrent,
-} from "../../src/storage/ca-bundle-cache.js";
+} from "../../src/storage/ca-bundle-cache.ts";
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
@@ -132,7 +132,7 @@ describe("isCertEpochCurrent", () => {
 
 // ── Signature verification integration (cloister-c614ae) ─────────────────
 
-import { bundleCanonical } from "../../src/storage/bundle-canonical.js";
+import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 
 async function makeRootKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
   const kp = (await crypto.subtle.generateKey(

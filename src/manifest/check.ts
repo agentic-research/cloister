@@ -13,9 +13,9 @@
 // It imports nothing that reaches a platform, so the CLI can run it under
 // Node: the route modules it uses are read for pure functions only.
 
-import type { Backend, Gateway, McpToolSpec, Route } from "./types.js";
-import { buildServiceRegistry } from "./vault-proxy-services.js";
-import { compileDispatchTable } from "../routes/tenant-dispatch.js";
+import type { Backend, Gateway, McpToolSpec, Route } from "./types.ts";
+import { buildServiceRegistry } from "./vault-proxy-services.ts";
+import { compileDispatchTable } from "../routes/tenant-dispatch.ts";
 
 /**
  * Refuse a declaration the gateway cannot serve as declared, with a

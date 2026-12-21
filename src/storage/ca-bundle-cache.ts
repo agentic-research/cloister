@@ -50,8 +50,8 @@ export interface CABundle {
   signature: string;
 }
 
-import { verifyBundleSignature } from "./bundle-canonical.js";
-import { logEvent } from "../obs/log.js";
+import { verifyBundleSignature } from "./bundle-canonical.ts";
+import { logEvent } from "../obs/log.ts";
 
 /**
  * Fetcher contract: returns a fresh `CABundle` from wherever notme exposes

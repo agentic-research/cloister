@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
   DisclosureRoute,
-} from "../../src/routes/disclosure.js";
+} from "../../src/routes/disclosure.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -268,7 +268,7 @@ describe("DisclosureRoute.handle — pagination", () => {
   it("rejects a cursor signed for a different peer (cross-peer cursor reuse)", async () => {
     // Sign a cursor for PEER2 manually, then submit it on PEER's URL.
     await trustStub().applyAttestation(baseAttestation({ peerFingerprint: PEER, contentHash: HASH_A, prevSelfRef: null }));
-    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.js");
+    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
     const key = await importHmacKey(HMAC_KEY);
     const wrongCursor = await signCursor({ peerFp: PEER2, fromSeq: 1, ts: Date.now() }, key);
 
@@ -282,7 +282,7 @@ describe("DisclosureRoute.handle — pagination", () => {
 
   it("rejects a cursor signed by a DIFFERENT HMAC key", async () => {
     await trustStub().applyAttestation(baseAttestation({ contentHash: HASH_A, prevSelfRef: null }));
-    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.js");
+    const { signCursor, importHmacKey } = await import("../../src/storage/disclosure-cursor.ts");
     const otherKey = await importHmacKey("ZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmZmY=");
     const cursor = await signCursor({ peerFp: PEER, fromSeq: 1, ts: Date.now() }, otherKey);
 
@@ -375,8 +375,8 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
 // the gate via the same direct McpEdgeRoute pattern used in
 // test/mcp-auth.test.ts.
 
-import { _resetCache } from "../../src/storage/ca-bundle-cache.js";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.js";
+import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
+import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 
 async function makeRootKey(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
   const kp = (await crypto.subtle.generateKey(

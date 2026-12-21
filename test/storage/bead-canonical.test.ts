@@ -4,8 +4,8 @@ import {
   BEAD_CANONICAL_VERSION,
   beadCanonicalBytesV1,
   beadCanonicalDigestV1,
-} from "../../src/storage/bead-canonical.js";
-import type { Bead } from "../../src/types.js";
+} from "../../src/storage/bead-canonical.ts";
+import type { Bead } from "../../src/types.ts";
 
 // ── Fixture ──────────────────────────────────────────────────────────────
 

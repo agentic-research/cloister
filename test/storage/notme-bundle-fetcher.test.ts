@@ -4,9 +4,9 @@ import { describe, expect, it } from "vitest";
 import {
   NOTME_BUNDLE_PATH,
   notmeBundleFetcher,
-} from "../../src/storage/notme-bundle-fetcher.js";
-import type { CABundle } from "../../src/storage/ca-bundle-cache.js";
-import type { Env } from "../../src/types.js";
+} from "../../src/storage/notme-bundle-fetcher.ts";
+import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
+import type { Env } from "../../src/types.ts";
 
 // ── Fake NOTME service binding ──────────────────────────────────────────
 //
@@ -132,8 +132,8 @@ describe("notmeBundleFetcher — trust-isolation contract", () => {
 
 // ── End-to-end: fetcher → getCABundle → verify ───────────────────────────
 
-import { _resetCache, getCABundle, type BundleFetcher } from "../../src/storage/ca-bundle-cache.js";
-import { bundleCanonical } from "../../src/storage/bundle-canonical.js";
+import { _resetCache, getCABundle, type BundleFetcher } from "../../src/storage/ca-bundle-cache.ts";
+import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 
 async function makeRootKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
   const kp = (await crypto.subtle.generateKey(
@@ -200,7 +200,7 @@ describe("notmeBundleFetcher — end-to-end with getCABundle", () => {
 
     const e = envWithNotme(async () => Response.json(signed));
     const fetcher: BundleFetcher = notmeBundleFetcher(e);
-    const { CaUnavailableError } = await import("../../src/storage/ca-bundle-cache.js");
+    const { CaUnavailableError } = await import("../../src/storage/ca-bundle-cache.ts");
     await expect(
       getCABundle(fetcher, Date.now(), { rootPubkey: root.publicKeyB64 }),
     ).rejects.toThrow(CaUnavailableError);

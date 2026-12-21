@@ -19,7 +19,7 @@
  * allocation needed at runtime, and length checks are O(1).
  */
 
-import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.js";
+import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.ts";
 
 // ── Domain constants (binding cryptographic primitives we accept) ────────
 

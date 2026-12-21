@@ -20,8 +20,8 @@ import {
   serializeOrigins,
   unionOrigins,
   unvouchedOrigin,
-} from "../../src/wire/origin.js";
-import { buildContentOrigins } from "../../src/routes/bead-create-orchestrator.js";
+} from "../../src/wire/origin.ts";
+import { buildContentOrigins } from "../../src/routes/bead-create-orchestrator.ts";
 
 const PEER = "sha256:" + "a".repeat(64);
 const TRUSTED = new Set([CLOISTER_AUTHORITY]);

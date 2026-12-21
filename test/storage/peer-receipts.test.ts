@@ -8,8 +8,8 @@ import {
   listReceiptsForActorEpoch,
   pruneExpiredReceipts,
   upsertPeerReceipt,
-} from "../../src/storage/peer-receipts.js";
-import { upsertActorCaBundle } from "../../src/storage/actor-ca-bundle.js";
+} from "../../src/storage/peer-receipts.ts";
+import { upsertActorCaBundle } from "../../src/storage/actor-ca-bundle.ts";
 
 function row(overrides: Partial<PeerReceiptRow> = {}): PeerReceiptRow {
   return {

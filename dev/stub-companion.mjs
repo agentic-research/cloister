@@ -44,8 +44,8 @@
 
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
-import { decodeToolCall } from "../dist-verify/src/wire/tool-call.js";
-import { encodeToolResult } from "../dist-verify/src/wire/tool-result.js";
+import { decodeToolCall } from "../src/wire/tool-call.ts";
+import { encodeToolResult } from "../src/wire/tool-result.ts";
 
 const PORT = Number(process.env.PORT ?? 8385);
 const VERBOSE = process.env.STUB_COMPANION_VERBOSE === "1";

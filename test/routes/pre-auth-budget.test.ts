@@ -23,7 +23,7 @@ import {
   PRE_AUTH_LIMITS,
   _preAuthBucketCount,
   _resetPreAuthBuckets,
-} from "../../src/routes/pre-auth-budget.js";
+} from "../../src/routes/pre-auth-budget.ts";
 
 afterEach(() => {
   // Module-scope Map persists across tests — reset between cases so

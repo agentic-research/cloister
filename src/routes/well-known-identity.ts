@@ -88,13 +88,13 @@
 // lease gate for the one scope it asks for, even with the gate off. The
 // token's subject is that caller, never the cluster.
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
-import { bindingText } from "../core-env.js";
-import type { Backend, Gateway, McpToolSpec, Route } from "../manifest/types.js";
-import { resolveActorFingerprint } from "./actor-fingerprint.js";
-import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.js";
-import { logEvent } from "../obs/log.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
+import { bindingText } from "../core-env.ts";
+import type { Backend, Gateway, McpToolSpec, Route } from "../manifest/types.ts";
+import { resolveActorFingerprint } from "./actor-fingerprint.ts";
+import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
+import { logEvent } from "../obs/log.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
 export type TokenGate = typeof gateAndVerify;
@@ -131,10 +131,13 @@ const ALL_PATHS = new Set<string>([
 // ── Route ────────────────────────────────────────────────────────────────
 
 export class WellKnownIdentityBridgeRoute implements EdgeRoute {
-  constructor(
-    private readonly manifest: Gateway,
-    private readonly gate:     TokenGate = gateAndVerify,
-  ) {}
+  private readonly manifest: Gateway;
+  private readonly gate:     TokenGate;
+
+  constructor(manifest: Gateway, gate: TokenGate = gateAndVerify) {
+    this.manifest = manifest;
+    this.gate     = gate;
+  }
 
   match(request: Request): boolean {
     const url = new URL(request.url);

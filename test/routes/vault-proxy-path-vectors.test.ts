@@ -42,7 +42,7 @@
 
 import { describe, expect, it } from "vitest";
 import pathVectors from "../fixtures/llo-credential-isolation-v1/test-vectors/path-parsing.json";
-import { parseVaultProxyPath } from "../../src/routes/vault-proxy";
+import { parseVaultProxyPath } from "../../src/routes/vault-proxy.ts";
 
 describe("LLO path-parsing vectors", () => {
   it("vendors the cases this suite claims to drive", () => {

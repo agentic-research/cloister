@@ -33,7 +33,7 @@
 //
 // Per cloister-0f60a8 (ADR-0030 §A3 impl).
 
-import { buildKekSource, type KekSource, type KekSourceEnv } from "./kek-source.js";
+import { buildKekSource, type KekSource, type KekSourceEnv } from "./kek-source.ts";
 
 // ── Scope discriminator (compile-time tier separation) ────────────────────
 

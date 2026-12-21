@@ -7,12 +7,12 @@ import {
   makeReceiptSignerFromKeypair,
   sha256,
   encodeStreamOpenCommitment,
-} from "../../src/wire/receipts.js";
-import { wrapSseWithReceiptStream, type StreamReceiptContext } from "../../src/routes/receipt-stream.js";
+} from "../../src/wire/receipts.ts";
+import { wrapSseWithReceiptStream, type StreamReceiptContext } from "../../src/routes/receipt-stream.ts";
 import {
   verifyStreamClose,
   verifyStreamOpen,
-} from "../../src/wire/receipt-verify.js";
+} from "../../src/wire/receipt-verify.ts";
 
 const SEED = new Uint8Array([
   0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,

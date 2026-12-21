@@ -1,9 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.js";
-import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.js";
-import { CERT_ADMIN_B64, DEFAULT_NOW_MS, signedMcpRequest } from "./signed-request.js";
+import { verifyAndUpsertLease } from "../../src/routes/lease-middleware.ts";
+import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
+import { CERT_ADMIN_B64, DEFAULT_NOW_MS, signedMcpRequest } from "./signed-request.ts";
 
 // Smoke test for the signing helper itself: a request minted by
 // signedMcpRequest must pass through verifyAndUpsertLease cleanly.
