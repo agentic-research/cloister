@@ -86,8 +86,7 @@ function envWith(over: Partial<Env>, notmeResponder?: (req: Request) => Promise<
 
 const NOOP_BACKEND: ToolBackend = {
   handles: () => false,
-  handlesPrefix: "",
-  tools(): readonly McpTool[] { return []; },
+  tools(): McpTool[] { return []; },
   async invoke() { return {}; },
 };
 
@@ -421,8 +420,7 @@ const ORIGIN_BACKEND: ToolBackend = {
   // proxy-backed tool's ingress is committed even on a path that never reaches
   // `invoke()`.
   handles: (n: string) => n === "bead_create",
-  handlesPrefix: "bead_",
-  tools(): readonly McpTool[] { return []; },
+  tools(): McpTool[] { return []; },
   async invoke() { return { ok: true }; },
   contentOrigin() { return [{ uri: "http://localhost:8384/mcp", vouchedBy: "cloister/lease-gate" }]; },
 };

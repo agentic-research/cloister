@@ -226,7 +226,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `lint:structured-parse` | a format with a parser is parsed, not hand-matched (`.capnp` + prose exempt) | `cloister-2fb46a` |
 | gate-integrity properties | every test file runs; every recipe is instantiable; an explicit declaration is never contradicted; no task lists `sources:`, a task is skipped only by the tree stamp (`dev/tree-stamp.mjs`), and one that takes arguments runs every time it is asked | `846228` / `70df69` / `61c638` / `cloister-ca2582` |
 | no temp left (`cli/lib/dev/test-runner.mjs`) | a run of the Node tests leaves nothing in the temp directory: the run gives the tests a TMPDIR of its own, and fails, naming each entry, when one is left there. A test removes what it makes. A cache the toolchain keeps there is the run's link to the shell's, not a test's: tsx's, and Node's compile cache, which npm, `tsc` and a pnpm 10 turn on. That TMPDIR's path is as long as sun_path (108 bytes), so no unix socket can be bound beneath it on any machine: a test that binds one makes its directory under `/tmp`, as `cluster up` does (`makeChannelDir`), and removes it all the same. The run reports anything made beside its TMPDIR, where macOS binds a socket whose path is too long. A run that is asked to stop (`STOP_SIGNALS`, `cli/lib/stop-signals.mjs`) kills its tests, which run in a process group of their own, removes its directories and exits with the signal's status, so only a run killed outright leaves them | `cloister-ca2582` |
-| `type-duplication` | `cluster-types.ts` never diverges from generated `cluster.zod.ts` (both mirror `cluster.capnp`) | `cloister-204ac9` |
+| `type-duplication` | `cluster-types.ts` never diverges from generated `cluster.zod.ts` (both mirror `cluster.capnp`): the rail compares their field names, and `src/manifest/bundle-drift-guard.ts` their types, which the gate's tsc evaluates: a `Bundle` is the same type in both, and every `Cluster` the schema parses is one the hand types describe | `cloister-204ac9` |
 | `lint:spec-citation` | every `leyline-schema-spec/...` citation resolves to a real file in LLO | `cloister-e83a33` |
 | `llo-checked` (CI job) | every vendored LLO spec file is the pinned release's (`gen/vendor-llo-spec.mjs --check` against a fresh clone at the tag), and `lint:spec-citation` / `lint:sibling-bead-refs` run with `CLOISTER_LLO_REQUIRED=1`, so they fail rather than skip without a checkout | `cloister-ca2582` |
 | `lint:sibling-bead-refs` | no sibling-repo ADR decides a cloister bead we still hold OPEN | `cloister-4c057a` |
@@ -262,7 +262,9 @@ duplication for lost documentation. Tracked upstream as
 `ley-line-open-d554a0`; when comments are projected, re-export instead.
 
 Until then `lint`'s `type-duplication` rail asserts the two do not DIVERGE —
-the real risk being silent disagreement, not duplication itself.
+the real risk being silent disagreement, not duplication itself. It reads
+field names; `src/manifest/bundle-drift-guard.ts` holds the types, the
+generated `Cluster` assignable to the hand one.
 
 A one-line description that SHOULD reach generated files is written as
 `$Traits.doc("...")` on the struct or field in `cluster.capnp` (the vocabulary

@@ -58,11 +58,12 @@ Tests don't read `.env.local` — `vitest.config.ts` wires its own
 held to the capnp CLI there, in both directions. `verify` adds:
 - `smoke:leyline-stub` — production codec ↔ real HTTP socket ↔ stub-companion (spawns Node)
 
-Without `task` you can run three parts of the gate, and not the rails,
+Without `task` you can run four parts of the gate, and not the rails,
 which Task runs:
 
 ```sh
-pnpm exec tsc --noEmit
+pnpm exec tsc --noEmit                        # the code
+pnpm exec tsc --noEmit -p test/tsconfig.json  # the worker tests, with the code they test
 pnpm exec vitest run                    # the worker tests, in workerd
 node bin/cloister.mjs dev test --dir .  # every Node test: the CLI, the rails' own, the generators'
 ```

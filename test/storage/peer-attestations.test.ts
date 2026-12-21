@@ -8,7 +8,14 @@ import {
   findAttestationByContent,
   lastAttestationForPeer,
   listAttestationsForPeer,
+  type ApplyAttestationResult,
 } from "../../src/storage/peer-attestations.js";
+
+/** An attestation the store applied; the test fails, with the refusal, when the store refused it. */
+function applied(r: ApplyAttestationResult): Extract<ApplyAttestationResult, { ok: true }> {
+  if (!r.ok) throw new Error(`the store refused the attestation: ${r.message}`);
+  return r;
+}
 
 let counter = 0;
 function freshStub() {
@@ -71,10 +78,10 @@ describe("applyAttestation", () => {
   it("genesis row: seq=1 with prev_self_ref=null", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const r = applyAttestation(state.storage.sql, applyArgs({
+      const r = applied(applyAttestation(state.storage.sql, applyArgs({
         contentHash: HASH_A,
         prevSelfRef: null,
-      }));
+      })));
       expect(r.seq).toBe(1);
       expect(r.row.prev_self_ref).toBeNull();
       expect(r.row.content_hash).toBe(HASH_A);
@@ -84,12 +91,12 @@ describe("applyAttestation", () => {
   it("subsequent row: seq increments + prev_self_ref points at previous content_hash", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const r1 = applyAttestation(state.storage.sql, applyArgs({
+      const r1 = applied(applyAttestation(state.storage.sql, applyArgs({
         contentHash: HASH_A, prevSelfRef: null,
-      }));
-      const r2 = applyAttestation(state.storage.sql, applyArgs({
+      })));
+      const r2 = applied(applyAttestation(state.storage.sql, applyArgs({
         contentHash: HASH_B, prevSelfRef: HASH_A,
-      }));
+      })));
       expect(r1.seq).toBe(1);
       expect(r2.seq).toBe(2);
       expect(r2.row.prev_self_ref).toBe(HASH_A);
@@ -179,10 +186,10 @@ describe("applyAttestation", () => {
   it("preserves prev_peer_ref through the round-trip", async () => {
     const stub = freshStub();
     await runInDurableObject(stub, async (_, state) => {
-      const r = applyAttestation(state.storage.sql, applyArgs({
+      const r = applied(applyAttestation(state.storage.sql, applyArgs({
         contentHash: HASH_A, prevSelfRef: null,
         prevPeerRef: "sha256:peer_chain_head",
-      }));
+      })));
       expect(r.row.prev_peer_ref).toBe("sha256:peer_chain_head");
     });
   });

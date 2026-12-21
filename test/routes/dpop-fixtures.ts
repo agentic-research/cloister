@@ -12,7 +12,7 @@ const b64urlStr = (s: string): string => base64urlEncode(new TextEncoder().encod
 
 /** notme's token-signing keypair (EdDSA). */
 export async function generateEd25519(): Promise<CryptoKeyPair> {
-  return crypto.subtle.generateKey({ name: "Ed25519" } as unknown as EcKeyGenParams, true, [
+  return crypto.subtle.generateKey({ name: "Ed25519" }, true, [
     "sign",
     "verify",
   ]) as Promise<CryptoKeyPair>;
@@ -31,7 +31,7 @@ export async function generateP256(): Promise<{ keyPair: CryptoKeyPair; jwk: Jso
 
 /** The raw 32-byte Ed25519 public key — the shape BundleAuthContext.notmePub wants. */
 export async function rawEd25519Pub(kp: CryptoKeyPair): Promise<Uint8Array> {
-  return new Uint8Array(await crypto.subtle.exportKey("raw", kp.publicKey));
+  return new Uint8Array((await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer);
 }
 
 /** RFC 7638 thumbprint (EC) of a proof public JWK — the token's cnf.jkt. */
@@ -75,7 +75,7 @@ export async function mintToken(opts: {
   const headerB64 = b64urlStr(JSON.stringify(header));
   const payloadB64 = b64urlStr(JSON.stringify(payload));
   const sigInput = new TextEncoder().encode(`${headerB64}.${payloadB64}`);
-  const sig = new Uint8Array(await crypto.subtle.sign("Ed25519" as unknown as AlgorithmIdentifier, opts.signingKey, sigInput));
+  const sig = new Uint8Array(await crypto.subtle.sign("Ed25519", opts.signingKey, sigInput));
   return `${headerB64}.${payloadB64}.${base64urlEncode(sig)}`;
 }
 

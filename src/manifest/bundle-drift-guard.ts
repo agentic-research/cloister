@@ -1,56 +1,58 @@
 // src/manifest/bundle-drift-guard.ts
 //
-// Compile-time drift gate between the two parallel Bundle definitions:
+// Compile-time drift gate between the two parallel definitions of the
+// cluster's types:
 //
 //   1. src/manifest/cluster-types.ts (hand-maintained, JSDoc-rich)
 //   2. src/generated/cluster.zod.ts  (schema-bridge codegen from
 //                                     manifest/cluster.capnp)
 //
-// They MUST stay structurally identical: cluster.zod.ts is the
-// authoritative type at runtime (it gates TOML parse via ClusterSchema)
-// while cluster-types.ts holds the JSDoc that explains each field's
-// intent. Drift between the two = silent broken assumptions in
-// downstream callers (toml-to-cluster.mjs, the emit-* pipelines) that
-// import one or the other.
+// cluster.zod.ts is the authoritative type at runtime (it gates TOML parse via
+// ClusterSchema) while cluster-types.ts holds the JSDoc that explains each
+// field's intent. Drift between the two = silent broken assumptions in
+// downstream callers (toml-to-cluster.mjs, the emit-* pipelines) that import
+// one or the other.
+//
+// `task lint`'s tsc pass evaluates two checks, readonly-ness included:
+//
+//   - a Bundle, and each of its kinds, is the same type in both files;
+//   - every Cluster the schema parses is one the hand types describe. This one
+//     is held one way: the hand types are looser in places (an input's
+//     `tenancy` is optional there, where the schema always fills it), and the
+//     code they type reads what the schema parsed. A Cluster holds every
+//     other type of the two, so a union member the hand side lacks fails here,
+//     as the hand `RouteKind` without the schema's `tenantDispatch` did.
+//
+// lint/test/type-duplication.test.mjs compares the two files' field names, in
+// every type they share, the ones this file holds one way included.
 //
 // Until schema-bridge learns to carry capnp `# comments` through as
 // JSDoc (cloister-204ac9 followup), this file is the seam that fails
-// fast under `task lint`'s tsc pass if either definition gains a field
-// the other doesn't have.
+// fast under `task lint`'s tsc pass if either definition drifts.
 //
-// Per cloister-204ac9. Zero runtime cost: every export is a type alias.
+// Per cloister-204ac9. Zero runtime cost: nothing imports this file, and
+// nothing in it runs.
 
 import type {
+  Cluster as HandMaintainedCluster,
   Bundle as HandMaintainedBundle,
   WorkerdBundle as HandMaintainedWorkerdBundle,
   ExternalBundle as HandMaintainedExternalBundle,
 } from "./cluster-types.js";
 import type {
+  Cluster as GeneratedCluster,
   Bundle as GeneratedBundle,
   WorkerdBundle as GeneratedWorkerdBundle,
   ExternalBundle as GeneratedExternalBundle,
 } from "../generated/cluster.zod.js";
-
-// Normalize ReadonlyArray<X> → X[] AND strip property-level
-// `readonly` modifiers. Used so the drift gate compares structural
-// shape without flagging readonly-vs-mutable divergence:
-// schema-bridge doesn't yet emit `readonly` (followup task), and the
-// hand-maintained file adds it as an immutability hint — both are
-// valid for the same logical schema.
-type Normalize<T> =
-  T extends ReadonlyArray<infer U>
-    ? Normalize<U>[]
-    : T extends object
-      ? { -readonly [K in keyof T]: Normalize<T[K]> }
-      : T;
 
 // Standard structural-equality trick: two types are equal iff each is
 // assignable to the other. The `[T] extends [U]` form preserves
 // distributivity-vs-tuple semantics for union types (Bundle.kind has
 // a union; without the tuple wrap, distributive conditionals could
 // mask drift on individual variants).
-type AssertEqual<A, B> = [Normalize<A>] extends [Normalize<B>]
-  ? [Normalize<B>] extends [Normalize<A>]
+type AssertEqual<A, B> = [A] extends [B]
+  ? [B] extends [A]
     ? true
     : { error: "B is not assignable to A"; missing: Exclude<keyof A, keyof B> }
   : { error: "A is not assignable to B"; missing: Exclude<keyof B, keyof A> };
@@ -70,3 +72,9 @@ const _external: _ExternalBundleDriftCheck = true;
 void _bundle;
 void _workerd;
 void _external;
+
+// Every Cluster the schema parses is one the hand types describe. Written as
+// a function the return type checks, so tsc names the field where the two
+// part rather than a sentinel's mismatch.
+const _parsedIsDeclared = (parsed: GeneratedCluster): HandMaintainedCluster => parsed;
+void _parsedIsDeclared;

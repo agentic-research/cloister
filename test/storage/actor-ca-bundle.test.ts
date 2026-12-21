@@ -26,8 +26,8 @@ function makeEntry(overrides: Partial<ActorCaBundleEntry> = {}): ActorCaBundleEn
 describe("actor_ca_bundle helpers", () => {
   it("upsert + get round-trip on a single epoch", async () => {
     const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("ca-bundle-test-1"));
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       upsertActorCaBundle(sql, makeEntry());
       const got = getActorCaBundle(sql, 1);
       expect(got).not.toBeNull();
@@ -38,8 +38,8 @@ describe("actor_ca_bundle helpers", () => {
 
   it("upsert overwrites on conflict by epoch", async () => {
     const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("ca-bundle-test-2"));
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       upsertActorCaBundle(sql, makeEntry({ status: "active" }));
       upsertActorCaBundle(sql, makeEntry({ status: "retired", retired_at_ms: 9999 }));
       const got = getActorCaBundle(sql, 1);
@@ -50,8 +50,8 @@ describe("actor_ca_bundle helpers", () => {
 
   it("listActorCaBundleEpochs returns DESC by epoch", async () => {
     const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("ca-bundle-test-3"));
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       upsertActorCaBundle(sql, makeEntry({ epoch: 5 }));
       upsertActorCaBundle(sql, makeEntry({ epoch: 3 }));
       upsertActorCaBundle(sql, makeEntry({ epoch: 7, status: "active" }));
@@ -62,16 +62,16 @@ describe("actor_ca_bundle helpers", () => {
 
   it("attachCompromiseNotice returns false on unknown epoch", async () => {
     const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("ca-bundle-test-4"));
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       expect(attachCompromiseNotice(sql, 99, "notice-bytes")).toBe(false);
     });
   });
 
   it("attachCompromiseNotice attaches to an existing epoch row", async () => {
     const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("ca-bundle-test-5"));
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       upsertActorCaBundle(sql, makeEntry({ epoch: 4, status: "retired", retired_at_ms: 200 }));
       const ok = attachCompromiseNotice(sql, 4, "the-notice-b64u");
       expect(ok).toBe(true);
@@ -82,8 +82,8 @@ describe("actor_ca_bundle helpers", () => {
 
   it("getActorCaBundle returns null on miss", async () => {
     const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("ca-bundle-test-6"));
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       expect(getActorCaBundle(sql, 42)).toBeNull();
     });
   });

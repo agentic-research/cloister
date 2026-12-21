@@ -1,0 +1,15 @@
+{
+  // The worker tests, checked with the code they test. vitest strips their
+  // types and checks none, so this is the only check they get, and
+  // `task type-check` runs it after the root config's.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    // The pool's own module, `cloudflare:test`, beside the workers' runtime.
+    "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"],
+    // A test that imports a CLI module (cli/lib/harness/confinement-lattice.mjs)
+    // reads its types from the module's JSDoc. The module is checked by its
+    // own config (`task lint:harness-types`), so its body is not checked here.
+    "allowJs": true
+  },
+  "include": ["**/*.ts", "../src/**/*.ts", "../vault/src/**/*.ts"]
+}

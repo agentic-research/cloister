@@ -1,7 +1,7 @@
 // Table-driven tests for resolveLeaseGate — the ADR-0053 authority-source
 // resolver (cloister-220c9d). Pure over env, so no workerd needed.
 
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { resolveLeaseGate } from "../../src/routes/lease-gate.js";
 import {
   gateAndVerify,
@@ -92,7 +92,7 @@ describe("gateAndVerify (ADR-0053 flow)", () => {
 describe("gateAndVerify records every refusal (ADR-0085)", () => {
   afterEach(() => vi.restoreAllMocks());
 
-  const recorded = (spy: ReturnType<typeof vi.spyOn>) =>
+  const recorded = (spy: MockInstance<typeof console.warn>) =>
     spy.mock.calls.map((args) => JSON.parse(String(args[0]))).filter((e) => e.target === "lease_gate");
 
   it("a deny-when-off refusal is one event naming the route, method, scope and code", async () => {

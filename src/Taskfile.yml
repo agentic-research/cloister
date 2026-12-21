@@ -58,7 +58,7 @@ tasks:
       - pnpm exec vitest
 
   type-check:
-    desc: TypeScript type check (no emit)
+    desc: "TypeScript type check (no emit): the code (tsconfig.json: src/ and vault/src/), then the worker tests with the code they test (test/tsconfig.json). vitest strips the tests' types and checks none, so this is the only check they get."
     deps: [tool-schemas]
     # Skipped only when it passed on the tree as it is now (dev/tree-stamp.mjs):
     # what it reads is more of the tree than a list can name.
@@ -67,6 +67,7 @@ tasks:
     cmds:
       - node dev/tree-stamp.mjs begin {{.TASK}}
       - pnpm exec tsc --noEmit
+      - pnpm exec tsc --noEmit -p test/tsconfig.json
       - node dev/tree-stamp.mjs commit {{.TASK}}
 
   serve:local:

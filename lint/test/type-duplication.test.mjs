@@ -25,6 +25,14 @@
 // that they STOP saying the same thing, silently. So the rail asserts
 // agreement rather than forbidding a duplication we cannot yet remove.
 //
+// ── Field names here, types where TypeScript reads them ───────────────────
+//
+// This test reads the two files' field names, so it cannot see a type: a union
+// member one side lacks, or a field one side makes optional or writable.
+// src/manifest/bundle-drift-guard.ts holds the types, where `task lint`'s tsc
+// evaluates them: a Bundle is the same type in both files, and every Cluster
+// the schema parses is one the hand types describe.
+//
 // ── On the naming, and a correction ───────────────────────────────────────
 //
 // An earlier reading of this called `McpToolSpec`/`McpTool`,

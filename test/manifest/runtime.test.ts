@@ -11,12 +11,23 @@ const mkTool = (name: string) => ({
   inputSchemaJson: '{"type":"object"}',
 });
 
+/**
+ * What each gateway here declares besides its routes, the same for all: no
+ * Interlace identity, since an empty fingerprint opts out of discovery, and an
+ * Ed25519 policy without interlock.
+ */
+const IDENTITY: Omit<Gateway, "routes"> = {
+  metadata: { name: "t", version: "0.0.0" },
+  actor:    { fingerprint: "", algorithm: "ed25519", pubkeyBinding: "", attestationRepo: "", tunnelEndpoint: "" },
+  policy:   { maxCertLifetimeSeconds: 300, requireInterlock: false, minAlgorithm: "ed25519" },
+};
+
 // ── Validation ─────────────────────────────────────────────────────────────
 
 describe("manifest runtime: validation", () => {
   it("rejects duplicate route paths", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/health", kind: { health: null } },
         { path: "/health", kind: { health: null } },
@@ -27,7 +38,7 @@ describe("manifest runtime: validation", () => {
 
   it("rejects duplicate backend prefixes across an mcp route", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "a", handlesPrefix: "x_", kind: { mcpProxy: { urlBinding: "U", tools: [mkTool("x_one")] } } },
@@ -49,7 +60,7 @@ describe("manifest runtime: validation", () => {
   // guarded against.
   it("allows multiple claims-backed backends to share a prefix (multi-group same-prefix server.json)", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "navigation", handlesPrefix: "mache_", kind: { mcpProxy: {
@@ -70,7 +81,7 @@ describe("manifest runtime: validation", () => {
     // The claims-less backend falls back to prefix matching in handles()
     // — the original first-wins-shadow hazard still applies here.
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "a", handlesPrefix: "mache_", kind: { mcpProxy: {
@@ -90,7 +101,7 @@ describe("manifest runtime: validation", () => {
     // same tool name. The duplicate-tool-name check must catch this even
     // though neither backend has a prefix that would conflict.
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "a", handlesPrefix: "", kind: { mcpProxy: { urlBinding: "U", tools: [mkTool("dup")] } } },
@@ -105,7 +116,7 @@ describe("manifest runtime: validation", () => {
 
   it("rejects tool name not matching backend prefix (when prefix is non-empty)", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "a", handlesPrefix: "lsp_", kind: { mcpProxy: { urlBinding: "U", tools: [mkTool("oops_one")] } } },
@@ -117,7 +128,7 @@ describe("manifest runtime: validation", () => {
 
   it("allows empty handlesPrefix with arbitrary tool names (exact-match mode)", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "lifecycle", handlesPrefix: "", kind: { mcpProxy: { urlBinding: "U", tools: [
@@ -131,7 +142,7 @@ describe("manifest runtime: validation", () => {
 
   it("rejects health route with wrong path", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [{ path: "/wrong", kind: { health: null } }],
     };
     expect(() => instantiate(m)).toThrow(/health route must have path/);
@@ -139,7 +150,7 @@ describe("manifest runtime: validation", () => {
 
   it("rejects mcp route with wrong path", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/wrong", kind: { mcp: { backends: [] } } },
       ],
@@ -149,7 +160,7 @@ describe("manifest runtime: validation", () => {
 
   it("rejects unsupported serviceBindingProxy bindings", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/identity", kind: { serviceBindingProxy: {
           binding: "OTHER", stripPrefix: "/identity",
@@ -165,7 +176,7 @@ describe("manifest runtime: validation", () => {
 describe("manifest runtime: instantiation", () => {
   it("returns one EdgeRoute per route entry", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/health", kind: { health: null } },
         { path: "/identity", kind: { serviceBindingProxy: {
@@ -187,7 +198,7 @@ describe("manifest runtime: instantiation", () => {
     // Two backends with handlesPrefix="" must coexist; tool-name uniqueness
     // is the right invariant in exact-match mode, not prefix uniqueness.
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "lifecycle", handlesPrefix: "", kind: { mcpProxy: { urlBinding: "U", tools: [
@@ -204,7 +215,7 @@ describe("manifest runtime: instantiation", () => {
 
   it("still rejects duplicate tool names across two empty-prefix backends", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "a", handlesPrefix: "", kind: { mcpProxy: { urlBinding: "U", tools: [mkTool("dup")] } } },
@@ -217,7 +228,7 @@ describe("manifest runtime: instantiation", () => {
 
   it("supports all four backend kinds in a single mcp route", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "do", handlesPrefix: "do_", kind: { durableObject: {
@@ -244,7 +255,7 @@ describe("manifest runtime: instantiation", () => {
 describe("manifest runtime: httpProxy route kind", () => {
   it("matches its declared path and the path/* prefix; not other paths", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/proxy", kind: { httpProxy: {
           urlBinding: "ROSARY_MCP_URL", stripPrefix: "/proxy",
@@ -260,7 +271,7 @@ describe("manifest runtime: httpProxy route kind", () => {
 
   it("returns 503 when the urlBinding is empty", async () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/proxy", kind: { httpProxy: { urlBinding: "ROSARY_MCP_URL", stripPrefix: "/proxy" } } },
       ],
@@ -349,7 +360,7 @@ describe("LeylineNetToolBackend (manifest integration)", () => {
 
   it("instantiates via the manifest runtime alongside other kinds", () => {
     const m: Gateway = {
-      metadata: { name: "t", version: "0.0.0" },
+      ...IDENTITY,
       routes: [
         { path: "/mcp", kind: { mcp: { backends: [
           { name: "rosary", handlesPrefix: "rsry_", kind: { leylineNet: {

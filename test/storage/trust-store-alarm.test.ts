@@ -27,6 +27,16 @@ import {
   upsertPeerReceipt,
   type PeerReceiptRow,
 } from "../../src/storage/peer-receipts.js";
+import type { TrustStore } from "../../src/trust-store.js";
+
+/**
+ * A trust store of its own for one test. The gateway's `Env` types the
+ * namespace by no class, so the stub is typed here by the class the namespace
+ * runs, and a call the class does not answer fails the type check.
+ */
+function trustStore(name: string): DurableObjectStub<TrustStore> {
+  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName(name)) as DurableObjectStub<TrustStore>;
+}
 
 function receipt(overrides: Partial<PeerReceiptRow> = {}): PeerReceiptRow {
   return {
@@ -45,14 +55,14 @@ function receipt(overrides: Partial<PeerReceiptRow> = {}): PeerReceiptRow {
 
 describe("TrustStore DO alarm (cloister-0719da)", () => {
   it("bootstraps an alarm on first method call (constructor's ensureAlarmScheduled)", async () => {
-    const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("alarm-bootstrap"));
+    const stub = trustStore("alarm-bootstrap");
     // Touch any method so the DO is instantiated. The constructor's
     // blockConcurrencyWhile defers this call until the bootstrap
     // resolves, so an alarm is guaranteed scheduled by the time we
     // observe `getAlarm()`.
     await stub.getLeaseCounter("dummy-peer");
-    await runInDurableObject(stub, async (instance: any) => {
-      const alarmAt = await instance.ctx.storage.getAlarm();
+    await runInDurableObject(stub, async (_, state) => {
+      const alarmAt = await state.storage.getAlarm();
       expect(alarmAt).not.toBeNull();
       expect(typeof alarmAt).toBe("number");
       expect(alarmAt).toBeGreaterThan(Date.now());
@@ -60,9 +70,9 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
   });
 
   it("alarm() prunes expired retired-epoch receipts; active-epoch receipts survive", async () => {
-    const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("alarm-sweep-receipts"));
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    const stub = trustStore("alarm-sweep-receipts");
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       // Epoch 1: retired long ago → expired under default 7-year retention.
       upsertActorCaBundle(sql, {
         epoch: 1, signing_key_pubkey_b64u: "pk-1", cert_der_b64u: null,
@@ -80,8 +90,8 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
     });
     const ran = await runDurableObjectAlarm(stub);
     expect(ran).toBe(true);
-    await runInDurableObject(stub, async (instance: any) => {
-      const sql = instance.ctx.storage.sql;
+    await runInDurableObject(stub, async (_, state) => {
+      const sql = state.storage.sql;
       // Use the public helper rather than poking SQL — the prune
       // contract is observable via findPeerReceipt returning null.
       expect(findPeerReceipt(sql, "actor-alarm", "expired-out", "out")).toBeNull();
@@ -90,9 +100,9 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
   });
 
   it("alarm() prunes ancient seen_nonces; recent nonces survive", async () => {
-    const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("alarm-sweep-nonces"));
+    const stub = trustStore("alarm-sweep-nonces");
     const now = Date.now();
-    await runInDurableObject(stub, async (instance: any) => {
+    await runInDurableObject(stub, async (instance) => {
       // Recent nonce (within retention window).
       instance.recordSeenNonce("cert-a", "nonce-recent", now - 1_000);
       // Ancient nonce (well past the 1-hour SEEN_NONCES_RETENTION_MS).
@@ -104,7 +114,7 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
     // nonce is no longer in the ledger (i.e. it was pruned and the
     // re-record is the first observation). The recent nonce was kept,
     // so re-recording it returns fresh:false.
-    await runInDurableObject(stub, async (instance: any) => {
+    await runInDurableObject(stub, async (instance) => {
       const recentResult = instance.recordSeenNonce("cert-a", "nonce-recent", now);
       expect(recentResult.fresh).toBe(false);  // still there → not fresh
       const ancientResult = instance.recordSeenNonce("cert-b", "nonce-ancient", now);
@@ -113,13 +123,13 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
   });
 
   it("alarm() reschedules itself so the hourly cadence continues", async () => {
-    const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("alarm-reschedule"));
+    const stub = trustStore("alarm-reschedule");
     // Trigger one run.
     await stub.getLeaseCounter("dummy");
     await runDurableObjectAlarm(stub);
     // After the alarm body returns, `setAlarm` should have re-armed.
-    await runInDurableObject(stub, async (instance: any) => {
-      const alarmAt = await instance.ctx.storage.getAlarm();
+    await runInDurableObject(stub, async (_, state) => {
+      const alarmAt = await state.storage.getAlarm();
       expect(alarmAt).not.toBeNull();
       expect(typeof alarmAt).toBe("number");
       expect(alarmAt).toBeGreaterThan(Date.now());
@@ -127,15 +137,18 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
   });
 
   it("ensureAlarmScheduled is idempotent — pre-existing alarm is preserved", async () => {
-    const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("alarm-idempotent"));
+    const stub = trustStore("alarm-idempotent");
     let firstAlarmAt: number | null = null;
-    await runInDurableObject(stub, async (instance: any) => {
-      firstAlarmAt = await instance.ctx.storage.getAlarm();
+    await runInDurableObject(stub, async (_, state) => {
+      firstAlarmAt = await state.storage.getAlarm();
     });
-    // A subsequent ensure call must NOT shift the deadline.
-    await runInDurableObject(stub, async (instance: any) => {
-      await instance.ensureAlarmScheduled?.();
-      const secondAlarmAt = await instance.ctx.storage.getAlarm();
+    // A subsequent ensure call must NOT shift the deadline. The method is
+    // private, and TypeScript checks a private member named in brackets, so
+    // the test stops compiling if the method goes, where an optional call
+    // would call nothing and pass.
+    await runInDurableObject(stub, async (instance, state) => {
+      await instance["ensureAlarmScheduled"]();
+      const secondAlarmAt = await state.storage.getAlarm();
       expect(secondAlarmAt).toBe(firstAlarmAt);
     });
   });

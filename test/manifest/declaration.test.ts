@@ -72,7 +72,8 @@ describe("parseGatewayDeclaration", () => {
     });
     expect(() => parseGatewayDeclaration(proxy({ upstreamHost: "notme-bot" })))
       .toThrow(/route "\/identity" sets upstreamHost, which is retired: nothing read it\. A request through the binding names the authority the gateway's host dials\. Remove upstreamHost \(ADR-0075 §18\)/);
-    for (const spec of [{}, { upstreamHost: "" }]) {
+    const unset: Record<string, string>[] = [{}, { upstreamHost: "" }];
+    for (const spec of unset) {
       expect(parseGatewayDeclaration(proxy(spec)).routes[0].kind)
         .toEqual({ serviceBindingProxy: { binding: "NOTME", stripPrefix: "/identity" } });
     }
