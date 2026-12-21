@@ -113,6 +113,13 @@ describe("unionOrigins", () => {
     expect(unionOrigins([cloisterMinted("https://declared.example/")], [cloisterMinted("https://declared.example/")])).toHaveLength(1);
   });
 
+  it("tells two pairs apart whatever their strings hold", () => {
+    // A key that joined the two strings with a character took ("a<NUL>b", "c")
+    // and ("a", "b<NUL>c") for one pair.
+    const merged = unionOrigins([{ uri: "a\u0000b", vouchedBy: "c" }], [{ uri: "a", vouchedBy: "b\u0000c" }]);
+    expect(merged).toHaveLength(2);
+  });
+
   it("unioning with an empty set is the identity — a stage with no new sources adds none", () => {
     const base = unionOrigins([cloisterMinted("https://declared.example/")]);
     expect(serializeOrigins(unionOrigins(base, []))).toBe(serializeOrigins(base));
