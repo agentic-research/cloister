@@ -38,6 +38,20 @@
 # Exec'ing the absolute path keeps `$0` pointing at the real install.
 
 set -e
+
+# Git exports the variables that locate this repository to a hook: run from a
+# worktree, GIT_DIR names the worktree's directory under the main checkout's
+# .git. With one set, the working directory no longer chooses the repository,
+# so a test that ran `git init` and `git add` in a directory of its own wrote
+# this checkout's index instead, staging its files in and every tracked file
+# as deleted (cloister-10804d fixed one such test). The gate runs git in
+# repositories it makes, so every variable git names as local to a repository
+# is cleared, as githooks(5) advises a hook that runs git in another
+# repository. Git then finds this checkout from the working directory, where
+# it runs the hook.
+for name in $(git rev-parse --local-env-vars); do
+  unset "$name"
+done
 cd "$(git rev-parse --show-toplevel)"
 
 PACKAGE_MANAGER="$(node -e 'const fs = require("node:fs"); const p = JSON.parse(fs.readFileSync("package.json", "utf8")).packageManager || ""; if (!p.startsWith("pnpm@")) { console.error("pre-push: expected packageManager to start with pnpm@, got " + (p || "<empty>")); process.exit(1); } process.stdout.write(p);')"
