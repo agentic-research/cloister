@@ -174,6 +174,19 @@ test("a retired field is not offered, and the parser refuses it, naming what to 
   await assert.rejects(parseTomlToCluster(withWire), /\[\[wires\]\], which are retired[\s\S]*ADR-0075 §9[\s\S]*\[\[connections\]\]/);
 });
 
+test("an input's requiresSessionRetired is retired: not offered, and the parser refuses it, saying what decides it", async () => {
+  // capnp keeps the field for its ordinal (ADR-0004); whether a server needs
+  // the MCP session handshake is derived from the transport its server.json
+  // declares (cloister-553c39).
+  const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
+  assert.ok(Object.hasOwn(source.$defs.InputSpec.properties, "requiresSessionRetired"));
+  assert.equal(Object.hasOwn(def("InputSpec").properties, "requiresSessionRetired"), false);
+  assert.equal(Object.hasOwn(def("InputSpecByName").properties, "requiresSessionRetired"), false);
+  const withField = `${BASE}\n[inputs.probe]\nref = "x"\nrequiresSessionRetired = true\n`;
+  assert.deepEqual(errorsFor(withField), ['$.inputs.probe: unexpected property "requiresSessionRetired"']);
+  await assert.rejects(parseTomlToCluster(withField), /\[inputs\.probe\] sets requiresSessionRetired, which is retired[\s\S]*cloister-553c39/);
+});
+
 test("[storage] is retired: not offered, and the parser refuses it, naming the state to declare", async () => {
   // capnp keeps the field for its ordinal (ADR-0004); a cluster.toml declares
   // state on the bundle that keeps it instead (ADR-0078 §4).

@@ -25,7 +25,8 @@ import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
 import { checkableBundle, environmentsOf, placementFor, STRENGTHS } from "../cli/lib/cluster/connections.mjs";
 import { clusterGraph, renderGraph } from "../cli/lib/cluster/graph.mjs";
 import { hostNameIn, isHosted } from "../cli/lib/cluster/hosts.mjs";
-import { resolve as resolveRef, tomlSchema } from "../cli/lib/cluster/toml-schema.mjs";
+import { tomlSchema } from "../cli/lib/cluster/toml-schema.mjs";
+import { resolve as resolveRef } from "../cli/lib/cluster/toml-shape.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");

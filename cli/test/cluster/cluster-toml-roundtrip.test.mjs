@@ -2113,11 +2113,12 @@ test("gateway.actor.fingerprint: empty opts out, malformed is rejected", async (
 
 // ── [inputs.*] unknown-key guard (cloister-71a9f4) ────────────────────────
 //
-// normalizeInputDefaults rebuilds each input from a fixed field list, so an
+// The parser used to rebuild each input from a fixed field list, so an
 // unknown key was DROPPED before the strict ClusterSchema ever saw it — and
 // then erased from the operator's own cluster.toml when generation wrote it
-// back in canonical form. Not ignored: deleted, evidence and all. assertDeclaredInputKeys runs before normalization and reads its
-// declared key list from the generated InputSpec schema.
+// back in canonical form. Not ignored: deleted, evidence and all. The parser
+// now refuses any key the published cluster.toml schema does not define,
+// before it reads the file (cli/lib/cluster/toml-schema.mjs).
 
 test("an unknown [inputs.*] key fails instead of being silently erased", async () => {
   // An undeclared key, appended: being rejected is the test.
@@ -2125,7 +2126,7 @@ test("an unknown [inputs.*] key fails instead of being silently erased", async (
     `\n[inputs.probe]\nref = "x"\nurlBindingg = "TYPO"\n`;
   await assert.rejects(
     parseTomlToCluster(malformed),
-    /unknown field "urlBindingg"/,
+    /cluster\.toml declares "inputs\.probe\.urlBindingg", which the cluster\.toml schema does not define/,
     "an undeclared input key must fail the build",
   );
 });

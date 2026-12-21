@@ -15,16 +15,17 @@
 //
 // LLO's generator already turns the capnp schema into a JSON Schema, one named
 // definition per struct. That describes the capnp shape. A cluster.toml is not
-// quite that shape, and this script applies the differences, each of which
-// cli/lib/cluster/toml-to-cluster.mjs undoes before it validates:
+// quite that shape, and this script applies the differences. The parser reads
+// a cluster.toml back by the same rules, which cli/lib/cluster/toml-shape.mjs
+// states for both:
 //
 //   1. A union. capnp says `kind: { external: {...} }`. TOML has no unions, so
 //      the operator writes `kind = "external"` beside a `[bundles.external]`
 //      table. Here the tag is an `enum`, each variant's table is a field, and
 //      a `oneOf` forbids the tables of the variants not chosen. A union whose
 //      variants carry nothing is just a word, and is only the `enum`.
-//   2. `[inputs.<name>]`. capnp has a list of inputs that each carry a `name`;
-//      TOML keys the table by name.
+//   2. Sugar (SUGAR): `[inputs.<name>]`, where capnp has a list of inputs that
+//      each carry a `name`, and an fs.allow entry written as a bare path.
 //   3. Required fields. capnp has none: every field has a value on the wire,
 //      which is why LLO marks them all required. A hand-written file omits
 //      most of them. Only what such a file must state is required here, and
@@ -44,6 +45,7 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { isVoid, taggedUnion, TOML_SUGAR } from "../cli/lib/cluster/toml-shape.mjs";
 
 export const SOURCE_PATH = fileURLToPath(new URL("../src/generated/cluster.schema.json", import.meta.url));
 export const SCHEMA_PATH = fileURLToPath(new URL("../schema/cluster.toml.schema.json", import.meta.url));
@@ -76,19 +78,24 @@ const RETIRED = Object.freeze({
   // toml-to-cluster refuseRetiredStorage: state kept across runs is a need
   // the bundle that keeps it declares, as `state` in its [bundles.external].
   "Cluster.storage": "ADR-0078 §4",
+  // toml-to-cluster refuseRetiredInputKeys: whether a server needs the MCP
+  // session handshake is derived from the transport its server.json declares.
+  "InputSpec.requiresSessionRetired": "cloister-553c39",
 });
 
 /**
- * Shapes the parser accepts in TOML that the capnp schema does not describe,
- * as `<Definition>.<field>` → a rewrite of that field's schema. Each is a
- * normalisation toml-to-cluster performs before validating.
+ * Shapes a cluster.toml may write that the capnp schema does not describe, as
+ * `<Definition>.<field>` → a rewrite of that field's schema. Each is one that
+ * TOML_SUGAR names (cli/lib/cluster/toml-shape.mjs), which says how the parser
+ * reads it, and buildTomlSchema refuses to build when the two name different
+ * fields.
  */
 const SUGAR = Object.freeze({
-  // normalizeConfinement: an fs.allow entry may be a bare path (read-only) or
-  // the typed `{ path, mode }` row.
+  // An fs.allow entry may be a bare path (read-only) or the typed
+  // `{ path, mode }` row.
   "ConfinementFs.allow": (field) => ({ ...field, items: { oneOf: [{ type: "string" }, field.items] } }),
-  // unflattenInputs: `[inputs.<name>]` is keyed by name, and the row then has
-  // no `name` of its own. The list form with an explicit `name` still parses.
+  // `[inputs.<name>]` is keyed by name, and the row then has no `name` of its
+  // own. The list form with an explicit `name` still parses.
   "Cluster.inputs": (field) => ({
     oneOf: [
       { type: "object", properties: {}, additionalProperties: { $ref: `#/$defs/${BY_NAME}` } },
@@ -105,20 +112,6 @@ const DERIVED = Object.freeze({
     return { ...defs.InputSpec, properties };
   },
 });
-
-/** capnp's union as LLO writes it: a `oneOf` of `{ <tag>: payload }` objects, one key each. */
-function taggedUnion(node) {
-  if (!Array.isArray(node?.oneOf)) return null;
-  const variants = [];
-  for (const branch of node.oneOf) {
-    const keys = Object.keys(branch?.properties ?? {});
-    if (branch?.type !== "object" || keys.length !== 1 || branch.additionalProperties !== false) return null;
-    variants.push({ tag: keys[0], payload: branch.properties[keys[0]] });
-  }
-  return variants;
-}
-
-const isVoid = (payload) => payload?.type === "null";
 
 /** Rewrite one struct definition into the shape its TOML table has. */
 function structToToml(name, def) {
@@ -197,6 +190,14 @@ function refsIn(node, out = new Set()) {
  */
 export function buildTomlSchema(source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"))) {
   if (!source.$defs?.[ROOT]) throw new Error(`the source schema has no ${ROOT} definition`);
+  const written = Object.keys(SUGAR).sort();
+  const read = Object.keys(TOML_SUGAR).sort();
+  if (written.join() !== read.join()) {
+    throw new Error(
+      `SUGAR writes ${written.join(", ")} into the schema, and the parser reads ${read.join(", ")} ` +
+        `(TOML_SUGAR, cli/lib/cluster/toml-shape.mjs): each shape the schema offers is one the parser reads`,
+    );
+  }
   for (const path of Object.keys(RETIRED)) {
     const [name, field] = path.split(".");
     if (!Object.hasOwn(source.$defs[name]?.properties ?? {}, field)) {

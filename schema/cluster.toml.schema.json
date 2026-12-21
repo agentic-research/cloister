@@ -235,9 +235,6 @@
         "tenancy": {
           "$ref": "#/$defs/TenancySpec"
         },
-        "requiresSessionRetired": {
-          "type": "boolean"
-        },
         "connection": {
           "$ref": "#/$defs/Connection"
         },
@@ -1575,9 +1572,6 @@
         },
         "tenancy": {
           "$ref": "#/$defs/TenancySpec"
-        },
-        "requiresSessionRetired": {
-          "type": "boolean"
         },
         "connection": {
           "$ref": "#/$defs/Connection"

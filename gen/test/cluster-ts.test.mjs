@@ -48,7 +48,7 @@ test("a cluster.toml the parser refuses is reported by its path, and nothing is 
   writeFileSync(join(root, "cluster.toml"), stringifyToml(declaration));
   await assert.rejects(generate({ root }), (error) => {
     assert.ok(error.message.startsWith(`${join(root, "cluster.toml")}: `), error.message);
-    assert.match(error.message, /unknown field "urlBindingg"/);
+    assert.match(error.message, /cluster\.toml declares "inputs\.probe\.urlBindingg", which the cluster\.toml schema does not define/);
     return true;
   });
   assert.equal(existsSync(join(root, OUTPUT)), false);

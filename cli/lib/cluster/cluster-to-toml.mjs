@@ -485,8 +485,9 @@ function pruneBundleScalarDefaults(scalars) {
   }
   // cloister-a34edc: the §1 confinement facet is omitted from TOML when it's
   // the empty deny-all default (no bundle has opted in) — symmetric with the
-  // default applied in toml-to-cluster's normalizeConfinement. Which
-  // dimensions are declared is read from the one definition both share.
+  // parser, which reads a confinement left out as the capnp default, every
+  // dimension empty (capnpShape, toml-shape.mjs). Which dimensions are
+  // declared is read from the one definition both share.
   const declared = declaredDimensions(flat.confinement);
   if (declared.length === 0) {
     delete flat.confinement;
