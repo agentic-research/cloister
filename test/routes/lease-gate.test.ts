@@ -8,6 +8,7 @@ import {
   ERR_UNAUTHENTICATED,
   ERR_CA_UNAVAILABLE,
 } from "../../src/routes/lease-middleware.ts";
+import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
 import type { Env } from "../../src/types.ts";
 
 // Only the three fields resolveLeaseGate reads matter; cast the partial.
@@ -107,13 +108,32 @@ describe("gateAndVerify records every refusal (ADR-0085)", () => {
     }]);
   });
 
-  it("failing closed for want of a CA bundle is recorded", async () => {
+  it("failing closed for want of a CA bundle is recorded, with the error that says why", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
     await gateAndVerify(env({}), 0, { req, body: "{}", id: 1, method: "tools/list", params: undefined });
     const events = recorded(warn);
     expect(events).toHaveLength(1);
     expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: "tools:list" });
+    expect(events[0].err).toEqual({
+      type: "CaUnavailableError",
+      message: "no CA trust anchor: set INTERLACE_ROOT_PUBKEY (prod / notme-in-loop) or CLOISTER_MODE=dev + DEV_CA_MASTER (turnkey dev)",
+    });
+  });
+
+  it("a refusal because notme served no bundle is recorded with why the bundle was refused", async () => {
+    _resetCache();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const NOTME = { fetch: async () => new Response("", { status: 503 }) };
+    const req = new Request("http://x/mcp", { method: "POST", body: "{}" });
+    await gateAndVerify(env({ INTERLACE_ROOT_PUBKEY: "k", NOTME }), 0, { req, body: "{}", id: 1, method: "tools/list", params: undefined });
+    const events = recorded(warn);
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ code: ERR_CA_UNAVAILABLE, reason: "CA bundle unavailable", scope: "tools:list" });
+    expect(events[0].err).toEqual({
+      type: "CaUnavailableError",
+      message: "notme CA bundle unavailable: fetch returned null (notme unreachable / non-200 / bad JSON / shape mismatch)",
+    });
   });
 
   it("a pass-through gate records nothing", async () => {

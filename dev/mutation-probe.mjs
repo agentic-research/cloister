@@ -333,6 +333,16 @@ export const MUTANTS = [
     suite: vitest("test/obs-log.test.ts"),
     why: "JSON writes most Errors as {}, so an Error in another field would say nothing",
   },
+
+  // ── what a lease refusal records (ADR-0085).
+  {
+    id: "src/lease-middleware:ca-refusal-drops-why",
+    file: "src/routes/lease-middleware.ts",
+    anchor: 'return refuse(ERR_CA_UNAVAILABLE, "CA bundle unavailable", { err });',
+    replace: 'return refuse(ERR_CA_UNAVAILABLE, "CA bundle unavailable");',
+    suite: vitest("test/routes/lease-gate.test.ts"),
+    why: "a refusal for want of a CA bundle would say the bundle was unavailable and not why: no anchor, or what notme's bundle failed (ADR-0085, amended 2026-12-21)",
+  },
 ];
 
 /**

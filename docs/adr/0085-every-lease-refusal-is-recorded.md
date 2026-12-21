@@ -64,6 +64,15 @@ authorizer's reason.
    dispatcher's comment said verification happened before dispatch, and is
    corrected.
 
+**Amended 2026-12-21:** a refusal for want of a CA bundle also carries the
+error that made the bundle unavailable, as `err`, which `logEvent` writes with
+its type, message and cause (`describeError`, `src/obs/log.ts`). The message
+names the anchor's binding when none is set, or says why notme's bundle was
+refused, and what a fetch threw is its cause. Before, the event said only
+that the bundle was unavailable, and for a gateway with no anchor nothing else
+said why. The message names bindings and the first characters of public keys,
+none of what item 2 excludes.
+
 ## Consequences
 
 - **Volume.** Each refused request is one event, so a flood of refused
