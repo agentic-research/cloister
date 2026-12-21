@@ -12,7 +12,7 @@
 
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint } from "../../core-env.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, toolTextValue, type ToolBackend } from "../../backends.ts";
 import type { ServiceBindingBackend } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
 
@@ -101,11 +101,6 @@ export class ServiceBindingToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(-32603, "upstream returned no MCP content");
     }
 
-    const text = result.content[0]!.text ?? "";
-    try {
-      return text === "" ? null : JSON.parse(text);
-    } catch {
-      return text;
-    }
+    return toolTextValue(result.content[0]!.text ?? "");
   }
 }

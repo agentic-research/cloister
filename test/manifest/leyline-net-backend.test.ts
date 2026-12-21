@@ -103,7 +103,7 @@ describe("LeylineNetToolBackend — configuration", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("http://companion/mcp");
     expect(calls[0].init?.method).toBe("POST");
-    expect((calls[0].init?.headers as Record<string, string>)["Content-Type"])
+    expect(new Headers(calls[0].init?.headers).get("Content-Type"))
       .toMatch(/application\/x-capnp/);
     // Body is a capnp ToolCall — decode it to verify wire fidelity.
     expect(calls[0].body).not.toBeNull();

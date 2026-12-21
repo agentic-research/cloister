@@ -128,10 +128,10 @@ describe("UdsForwardToolBackend — configuration", () => {
     expect(calls).toHaveLength(1);
     expect(calls[0].url).toBe("http://companion/mcp");
     expect(calls[0].init?.method).toBe("POST");
-    const headers = calls[0].init?.headers as Record<string, string>;
-    expect(headers["Content-Type"]).toMatch(/application\/x-capnp/);
-    expect(headers["X-Cloister-Transport"]).toBe("uds");
-    expect(headers["X-Cloister-Socket-Path"]).toBe("/run/cloister-uds/mache.sock");
+    const headers = new Headers(calls[0].init?.headers);
+    expect(headers.get("Content-Type")).toMatch(/application\/x-capnp/);
+    expect(headers.get("X-Cloister-Transport")).toBe("uds");
+    expect(headers.get("X-Cloister-Socket-Path")).toBe("/run/cloister-uds/mache.sock");
 
     // Body is a capnp ToolCall — decode it to verify wire fidelity.
     expect(calls[0].body).not.toBeNull();

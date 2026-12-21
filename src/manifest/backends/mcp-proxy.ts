@@ -58,7 +58,7 @@ import { fetchedOrigin } from "../../wire/origin.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, toolTextValue, type ToolBackend } from "../../backends.ts";
 import type { HttpForwardBackend } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
@@ -868,14 +868,7 @@ export class McpProxyToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(-32603, "upstream returned no MCP content");
     }
 
-    const text = result.content[0]!.text ?? "";
-    let parsed: unknown;
-    try {
-      parsed = text === "" ? null : JSON.parse(text);
-    } catch {
-      // Non-JSON text — pass through raw. Some MCP servers may emit prose.
-      parsed = text;
-    }
+    const parsed = toolTextValue(result.content[0]!.text ?? "");
 
     let isError = result.isError === true;
     if (!isError && parsed && typeof parsed === "object") {
