@@ -26,9 +26,9 @@
 //
 // NOTE ON HOW THIS IS WRITTEN: no canonical field name is spelled out below.
 // Every name is read from one artifact and checked against the other. That is
-// `lint:schema-claim`'s rule (cloister must not restate a contract it does not
-// own) and it is also what makes the test survive a schema bump — an LLO field
-// added at a new ordinal is covered the moment the pins move, with no edit here.
+// ADR-0063 §1 (cloister does not restate a contract it does not own), and it
+// is also what makes the test survive a schema bump — an LLO field added at a
+// new ordinal is covered the moment the pins move, with no edit here.
 
 import { parseVectors } from "../../../gen/vendor-llo-spec.mjs";
 import { test } from "node:test";

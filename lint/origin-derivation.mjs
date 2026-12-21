@@ -54,9 +54,8 @@ export const OWNER = "src/wire/origin.ts";
  * over it and stops meaning anything.
  *
  * Prefixing made the vocabulary distinctive instead of widening the exemption
- * list, which is the same fix `lint:schema-claim` needed when LLO adopted a name
- * cloister already owned: when a check collides with ordinary usage, narrow what
- * it OWNS rather than enumerating what it forgives.
+ * list: when a check collides with ordinary usage, narrow what it OWNS rather
+ * than enumerating what it forgives.
  */
 export const CONFIDENCE_LITERALS = ["origin-attested", "origin-asserted", "origin-unknown"];
 

@@ -303,9 +303,9 @@ function writeGeneratorLock(tag, digests, dry, wasm = {}) {
  * This is the step that cannot be a version string: the artifact is GENERATED
  * from LLO's schema by LLO's plugin, so bumping the pins without regenerating
  * leaves cloister validating against the previous contract while claiming the
- * new one. `llo-execution-contract.lock.json` records the pair, and
- * `lint:schema-claim` reads the artifact for the field names cloister must not
- * restate — so a stale artifact silently relaxes that rail too.
+ * new one: `callLloJson` checks each request it sends LLO and each reply against
+ * the artifact (ADR-0063 §1). `llo-execution-contract.lock.json` records the
+ * pair.
  *
  * The generator comes from the DIGEST-VERIFIED path, never a hand download.
  * The v0.15.0 re-vendor was first done with a binary fetched straight from the
