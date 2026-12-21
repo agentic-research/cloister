@@ -6,7 +6,7 @@
 // Both entries (src/index.ts on workerd, src/cloudflare.ts on Cloudflare)
 // export everything here, so a class added here is exported by both.
 
-export { BeadStore } from "./beads.js";
-export { TrustStore } from "./trust-store.js";
-export { BlobStore } from "./blob-store.js";
-export { CredentialVault } from "./vault-store.js";
+export { BeadStore } from "./beads.ts";
+export { TrustStore } from "./trust-store.ts";
+export { BlobStore } from "./blob-store.ts";
+export { CredentialVault } from "./vault-store.ts";

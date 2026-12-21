@@ -8,7 +8,7 @@
 // Identity: verified via notme shared SDK (bridge certs or DPoP tokens).
 // Storage: injected interface (DO SQLite in prod, in-memory in tests).
 
-import { upstreamBaseRefusal } from "./inject.js";
+import { upstreamBaseRefusal } from "./inject.ts";
 
 /**
  * A stored credential for a named service: the secret itself, and the

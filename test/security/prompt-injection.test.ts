@@ -50,13 +50,13 @@ import {
   checkAccess,
   buildErrorResponse,
   type StoredCredential,
-} from "../../vault/src/vault.js";
+} from "../../vault/src/vault.ts";
 import {
   deriveKEK,
   encrypt,
   decrypt,
   type SealedCredential,
-} from "../../vault/src/crypto.js";
+} from "../../vault/src/crypto.ts";
 
 // ── Test fixture: two credentials, distinguishable slices ─────────────────
 //

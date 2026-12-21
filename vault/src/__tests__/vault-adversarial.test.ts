@@ -12,7 +12,7 @@
 import { describe, expect, it } from "vitest";
 
 async function getVault() {
-  return import("../vault");
+  return import("../vault.ts");
 }
 
 // ── Helper: build a stored credential with a known secret ──────────────────
@@ -197,7 +197,7 @@ describe("ATTACK: SSRF via upstream URL", () => {
   const leaves = (base: string, path: string) => path === CLIMBS && basePath(base) !== "";
 
   it("a caller's path and query never change the host a request goes to, nor take it out of the declared base", async () => {
-    const { upstreamBaseRefusal, upstreamUrl, InjectionRefused } = await import("../inject");
+    const { upstreamBaseRefusal, upstreamUrl, InjectionRefused } = await import("../inject.ts");
     for (const base of BASES) {
       expect(upstreamBaseRefusal(base), base).toBeNull();
       for (const path of PATHS) {
@@ -214,7 +214,7 @@ describe("ATTACK: SSRF via upstream URL", () => {
   });
 
   it("nor does a credential injected into the query", async () => {
-    const { injectCredential, InjectionRefused } = await import("../inject");
+    const { injectCredential, InjectionRefused } = await import("../inject.ts");
     for (const base of BASES) {
       for (const path of PATHS) {
         for (const search of SEARCHES) {
@@ -237,7 +237,7 @@ describe("ATTACK: SSRF via upstream URL", () => {
   });
 
   it("a path that climbs out of the declared base is refused, however its `..` is spelled", async () => {
-    const { upstreamUrl, InjectionRefused } = await import("../inject");
+    const { upstreamUrl, InjectionRefused } = await import("../inject.ts");
     const base = "https://api.example.com/v1";
     // A URL parser reads each of these as a `..` segment, or as two.
     for (const path of [
@@ -273,7 +273,7 @@ describe("ATTACK: SSRF via upstream URL", () => {
   });
 
   it("a path or a query that could is refused before a URL is built from it", async () => {
-    const { upstreamUrl, injectCredential, InjectionRefused } = await import("../inject");
+    const { upstreamUrl, injectCredential, InjectionRefused } = await import("../inject.ts");
     // With no slash before it, each of these would be read as part of the host.
     for (const path of ["@evil.example/", ".evil.example/", ":8443/", "evil.example"]) {
       expect(() => upstreamUrl("https://api.example.com", path, ""), path).toThrow(InjectionRefused);
@@ -291,14 +291,14 @@ describe("ATTACK: SSRF via upstream URL", () => {
   });
 
   it("blocks non-HTTPS (downgrade attack)", async () => {
-    const { upstreamBaseRefusal } = await import("../inject");
+    const { upstreamBaseRefusal } = await import("../inject.ts");
     for (const base of ["http://api.example.com/data", "ftp://api.example.com/data", "javascript:alert(1)", "data:text/html,<script>"]) {
       expect(upstreamBaseRefusal(base), base).toBe("must be an https:// URL, since a credential is sent to it");
     }
   });
 
   it("blocks URLs with credentials in userinfo", async () => {
-    const { upstreamBaseRefusal } = await import("../inject");
+    const { upstreamBaseRefusal } = await import("../inject.ts");
     expect(upstreamBaseRefusal("https://admin:password@api.example.com/")).toBe("must not hold a username or a password");
     expect(upstreamBaseRefusal("https://user@api.example.com/")).toBe("must not hold a username or a password");
   });
@@ -333,7 +333,7 @@ describe("ATTACK: header injection via stored credential", () => {
   });
 
   it("and refused again if one reaches the injection, instead of ending the header", async () => {
-    const { injectCredential, InjectionRefused } = await import("../inject");
+    const { injectCredential, InjectionRefused } = await import("../inject.ts");
     expect(() => injectCredential({
       injection: { kind: "headerNamed", name: "X-Api-Key" },
       credential: "legit-key\r\nX-Injected: evil-value",
@@ -373,7 +373,7 @@ describe("ATTACK: ReDoS via crafted glob patterns", () => {
 
 describe("ATTACK: cross-service credential isolation", () => {
   it("the injection uses only the credential and upstream it is given", async () => {
-    const { injectCredential } = await import("../inject");
+    const { injectCredential } = await import("../inject.ts");
     const out = injectCredential({
       injection: { kind: "headerNamed", name: "X-Api-Key-A" },
       credential: "secret-A",

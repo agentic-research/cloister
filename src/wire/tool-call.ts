@@ -23,7 +23,7 @@
  *     bytes 40..    : payloads, each padded to 8-byte boundary
  */
 
-import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.js";
+import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.ts";
 
 // Lazy globals — TextEncoder/TextDecoder allocations are cheap but keep them
 // hoisted so we don't recreate per call.

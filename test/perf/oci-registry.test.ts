@@ -27,8 +27,8 @@
 import { env as testEnv } from "cloudflare:test";
 import { describe, it } from "vitest";
 
-import { OciRegistryRoute } from "../../src/routes/oci-registry.js";
-import type { Env } from "../../src/types.js";
+import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
+import type { Env } from "../../src/types.ts";
 
 const REPO         = "bench/oci";
 const ITERATIONS   = 200;

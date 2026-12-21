@@ -28,9 +28,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   runBeadCreateOrchestrator,
   __resetBeadStoreDoWarnedForTest,
-} from "../../src/routes/bead-create-orchestrator.js";
-import { attestationsForBead } from "../../src/storage/peer-attestations.js";
-import type { Env } from "../../src/types.js";
+} from "../../src/routes/bead-create-orchestrator.ts";
+import { attestationsForBead } from "../../src/storage/peer-attestations.ts";
+import type { Env } from "../../src/types.ts";
 
 // ── Stub ROSARY_BUNDLE Fetcher (returns a fake rsry_bead_create result) ─
 

@@ -5,8 +5,8 @@
  * `backends` field reports configured (not necessarily reachable) targets.
  */
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
 
 export class HealthRoute implements EdgeRoute {
   match(request: Request): boolean {

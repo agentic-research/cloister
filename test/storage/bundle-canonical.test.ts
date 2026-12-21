@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, expect, it } from "vitest";
-import { bundleCanonical, verifyBundleSignature } from "../../src/storage/bundle-canonical.js";
-import type { CABundle } from "../../src/storage/ca-bundle-cache.js";
+import { bundleCanonical, verifyBundleSignature } from "../../src/storage/bundle-canonical.ts";
+import type { CABundle } from "../../src/storage/ca-bundle-cache.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 

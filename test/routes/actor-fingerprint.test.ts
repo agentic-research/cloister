@@ -13,8 +13,8 @@ import {
   ActorFingerprintError,
   fingerprintFromPubkey,
   resolveActorFingerprint,
-} from "../../src/routes/actor-fingerprint";
-import type { CoreEnv } from "../../src/core-env";
+} from "../../src/routes/actor-fingerprint.ts";
+import type { CoreEnv } from "../../src/core-env.ts";
 
 const VALID = `sha256:${"a".repeat(64)}`;
 const OTHER = `sha256:${"b".repeat(64)}`;

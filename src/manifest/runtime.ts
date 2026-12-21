@@ -18,34 +18,34 @@
  *      httpProxy into a generic HttpProxyRoute (created here, kept tiny).
  */
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
-import { bindingText, type BindingName } from "../core-env.js";
-import type { ToolBackend } from "../backends.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
+import { bindingText, type BindingName } from "../core-env.ts";
+import type { ToolBackend } from "../backends.ts";
 import {
   type Backend,
   type Gateway,
   type Route,
-} from "./types.js";
-import { McpEdgeRoute } from "../routes/mcp.js";
-import { HealthRoute } from "../routes/health.js";
-import { NotmeIdentityRoute } from "../routes/notme-identity.js";
-import { WellKnownInterlaceRoute } from "../routes/well-known.js";
-import { WellKnownIdentityBridgeRoute } from "../routes/well-known-identity.js";
-import { DisclosureRoute } from "../routes/disclosure.js";
-import { OciRegistryRoute } from "../routes/oci-registry.js";
-import { WellKnownMcpRegistryRoute } from "../routes/well-known-mcp-registry.js";
-import { CaBundleRoute } from "../routes/ca-bundle.js";
-import { VaultProxyRoute } from "../routes/vault-proxy-route.js";
-import { TenantDispatchRoute } from "../routes/tenant-dispatch.js";
-import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.js";
-import { buildServiceRegistry } from "./vault-proxy-services.js";
-import { checkGateway } from "./check.js";
-import { DurableObjectToolBackend } from "./backends/durable-object.js";
-import { McpProxyToolBackend } from "./backends/mcp-proxy.js";
-import { ServiceBindingToolBackend } from "./backends/service-binding.js";
-import { UdsForwardToolBackend } from "./backends/uds-forward.js";
-import { LeylineNetToolBackend } from "./backends/leyline-net.js";
+} from "./types.ts";
+import { McpEdgeRoute } from "../routes/mcp.ts";
+import { HealthRoute } from "../routes/health.ts";
+import { NotmeIdentityRoute } from "../routes/notme-identity.ts";
+import { WellKnownInterlaceRoute } from "../routes/well-known.ts";
+import { WellKnownIdentityBridgeRoute } from "../routes/well-known-identity.ts";
+import { DisclosureRoute } from "../routes/disclosure.ts";
+import { OciRegistryRoute } from "../routes/oci-registry.ts";
+import { WellKnownMcpRegistryRoute } from "../routes/well-known-mcp-registry.ts";
+import { CaBundleRoute } from "../routes/ca-bundle.ts";
+import { VaultProxyRoute } from "../routes/vault-proxy-route.ts";
+import { TenantDispatchRoute } from "../routes/tenant-dispatch.ts";
+import { consoleMetricEmitter, consoleReceiptEmitter } from "../routes/vault-proxy.ts";
+import { buildServiceRegistry } from "./vault-proxy-services.ts";
+import { checkGateway } from "./check.ts";
+import { DurableObjectToolBackend } from "./backends/durable-object.ts";
+import { McpProxyToolBackend } from "./backends/mcp-proxy.ts";
+import { ServiceBindingToolBackend } from "./backends/service-binding.ts";
+import { UdsForwardToolBackend } from "./backends/uds-forward.ts";
+import { LeylineNetToolBackend } from "./backends/leyline-net.ts";
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -225,13 +225,19 @@ function toToolBackend(b: Backend): ToolBackend {
 // purely an outer-layer proxy.
 
 class HttpProxyRoute implements EdgeRoute {
+  private readonly path:           string;
+  private readonly urlBinding:     BindingName<"text", "cloudflare">;
+  private readonly stripPrefix:    string;
   private readonly exactPattern:   URLPattern;
   private readonly subpathPattern: URLPattern;
   constructor(
-    private readonly path:        string,
-    private readonly urlBinding:  BindingName<"text", "cloudflare">,
-    private readonly stripPrefix: string,
+    path:        string,
+    urlBinding:  BindingName<"text", "cloudflare">,
+    stripPrefix: string,
   ) {
+    this.path        = path;
+    this.urlBinding  = urlBinding;
+    this.stripPrefix = stripPrefix;
     // URLPattern matches `<path>` exactly via `exactPattern` and any
     // subpath via `subpathPattern`. Built once at construction so each
     // request is just two `.test()` calls — cheaper than re-parsing

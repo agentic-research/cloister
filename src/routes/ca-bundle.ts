@@ -17,9 +17,9 @@
 // (V can be anyone, including untrusted observers, per the spec's
 // open-audit model). No lease gate on this endpoint.
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
-import { trustStoreStub } from "../trust-store.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
+import { trustStoreStub } from "../trust-store.ts";
 
 const PATTERN_LIST   = "/interlace/ca-bundle";
 const PATTERN_LOOKUP = new URLPattern({ pathname: "/interlace/ca-bundle/:epoch" });

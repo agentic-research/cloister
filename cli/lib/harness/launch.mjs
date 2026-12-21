@@ -74,6 +74,12 @@ export { LaunchUsageError, PreconditionError };
 
 const CLOISTER_BASE = "http://127.0.0.1:8787";
 const DEFAULT_SHIM_PORT = "8799";
+/**
+ * The harness shim, from the checkout's root. A run starts it with the Node
+ * the CLI runs on and no loader: Node strips its types, as it does the rest of
+ * src/ (cli/test/generated-typescript.test.mjs).
+ */
+export const HARNESS_SHIM = "src/harness-shim/index.ts";
 // Companion Workers start here, above cloister's 8787 and the shim's 8799.
 // wrangler dev defaults to 8787 for EVERY worker, so an unported companion
 // takes cloister's port and the run dies on `Address already in use`.
@@ -1196,7 +1202,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
   });
   await waitHealth(`${CLOISTER_BASE}/health`, 60_000);
 
-  const shim = spawn(process.execPath, ["--import", "tsx", "src/harness-shim/index.ts"], {
+  const shim = spawn(process.execPath, [HARNESS_SHIM], {
     cwd: plan.root,
     stdio: "inherit",
     detached: true,

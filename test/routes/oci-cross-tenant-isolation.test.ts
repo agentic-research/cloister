@@ -12,7 +12,7 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { OciRegistryRoute } from "../../src/routes/oci-registry.js";
+import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 
 beforeEach(async () => {
   // Reset TrustStore tables so prior tests don't grant cross-test membership.

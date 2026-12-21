@@ -35,11 +35,11 @@
 //     so which bundles a tenant binding may name matters; ADR-0085 leaves
 //     that declaration open.
 
-import type { EdgeRoute } from "../router.js";
-import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.js";
-import type { Env } from "../types.js";
-import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.js";
-import { constantTimeErrorResponse } from "../storage/disclosure-cursor.js";
+import type { EdgeRoute } from "../router.ts";
+import type { TenantDispatchSpec, TenantDispatchRow } from "../manifest/types.ts";
+import type { Env } from "../types.ts";
+import { addressed, bindingNamed, isHttpEndpoint } from "../core-env.ts";
+import { constantTimeErrorResponse } from "../storage/disclosure-cursor.ts";
 
 /**
  * 404 response shape — REUSE `constantTimeErrorResponse` from the

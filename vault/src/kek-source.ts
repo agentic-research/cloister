@@ -144,10 +144,12 @@ export function buildKekSource(spec: string, env: KekSourceEnv): KekSource {
 // ── env:// ──────────────────────────────────────────────────────────────────
 
 class EnvKekSource implements KekSource {
-  constructor(
-    private readonly env: KekSourceEnv,
-    private readonly varName: string,
-  ) {
+  private readonly env: KekSourceEnv;
+  private readonly varName: string;
+
+  constructor(env: KekSourceEnv, varName: string) {
+    this.env = env;
+    this.varName = varName;
     if (!varName || /[^A-Z0-9_]/i.test(varName)) {
       throw new Error(
         `kek-source: env:// var name ${JSON.stringify(varName)} must be ` +
@@ -170,10 +172,13 @@ class EnvKekSource implements KekSource {
 // ── keychain:// + http(s):// via KEK_HELPER ─────────────────────────────────
 
 class HelperKekSource implements KekSource {
-  constructor(
-    private readonly env: KekSourceEnv,
-    private readonly spec: string,
-  ) {}
+  private readonly env: KekSourceEnv;
+  private readonly spec: string;
+
+  constructor(env: KekSourceEnv, spec: string) {
+    this.env = env;
+    this.spec = spec;
+  }
 
   async resolve(): Promise<string> {
     const helper = this.env.helper;

@@ -29,7 +29,7 @@
  *     resource @2 → discriminant 2
  */
 
-import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.js";
+import { ELEM_BYTE, WORD, WireBuilder, WireReader } from "./codec.ts";
 
 const TEXT_ENCODER = new TextEncoder();
 const TEXT_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });

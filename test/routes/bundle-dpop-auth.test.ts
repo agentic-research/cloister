@@ -7,9 +7,9 @@
 // audience/issuer/scope pins and the §20.9 token-or-deny + §20.10 sub cross-check.
 
 import { describe, it, expect, beforeAll } from "vitest";
-import { authenticateBundleRequest, type BundleAuthContext } from "../../src/routes/bundle-auth.js";
-import { scopeGrants, deriveSubjectFp } from "../../src/routes/bundle-token-verify.js";
-import { generateEd25519, generateP256, rawEd25519Pub, jktOf, mintToken, buildProof } from "./dpop-fixtures.js";
+import { authenticateBundleRequest, type BundleAuthContext } from "../../src/routes/bundle-auth.ts";
+import { scopeGrants, deriveSubjectFp } from "../../src/routes/bundle-token-verify.ts";
+import { generateEd25519, generateP256, rawEd25519Pub, jktOf, mintToken, buildProof } from "./dpop-fixtures.ts";
 
 const SUB = "rosary";
 const AUD = "cloister";

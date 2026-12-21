@@ -10,9 +10,9 @@
  * and reads its cluster directory's (ADR-0090).
  */
 
-import { gatewayHandler } from "./gateway.js";
+import { gatewayHandler } from "./gateway.ts";
 import declaration from "../gateway/gateway.json";
 
-export * from "./durable-objects.js";
+export * from "./durable-objects.ts";
 
 export default gatewayHandler(declaration);

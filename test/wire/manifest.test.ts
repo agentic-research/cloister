@@ -8,7 +8,7 @@ import {
   MANIFEST_SIG_BYTES,
   MANIFEST_HASH_BYTES,
   type Manifest,
-} from "../../src/wire/manifest.js";
+} from "../../src/wire/manifest.ts";
 
 const fixture = (overrides: Partial<Manifest> = {}): Manifest => ({
   sequence:    42n,

@@ -29,29 +29,35 @@
  *       leyline-net and HTTP backends look identical to clients)
  */
 
-import type { Env, McpTool } from "../../types.js";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
-import type { LeylineNetBackend } from "../types.js";
-import { toolsFromSpecs } from "../spec.js";
-import { canonical, type CanonicalValue } from "../../storage/canonical.js";
-import { encodeToolCall } from "../../wire/tool-call.js";
-import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.js";
-import { companionSender, companionUnconfigured } from "./companion.js";
-import { bindingText } from "../../core-env.js";
+import type { Env, McpTool } from "../../types.ts";
+import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import type { LeylineNetBackend } from "../types.ts";
+import { toolsFromSpecs } from "../spec.ts";
+import { canonical, type CanonicalValue } from "../../storage/canonical.ts";
+import { encodeToolCall } from "../../wire/tool-call.ts";
+import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.ts";
+import { companionSender, companionUnconfigured } from "./companion.ts";
+import { bindingText } from "../../core-env.ts";
 
 type FetchFn = typeof fetch;
 
 const TEXT_DECODER = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
 
 export class LeylineNetToolBackend implements ToolBackend {
+  private readonly spec: LeylineNetBackend;
+  private readonly handlesPrefix: string;
+  private readonly fetchImpl: FetchFn;
   private readonly toolList: McpTool[];
   private readonly toolNames: Set<string>;
 
   constructor(
-    private readonly spec: LeylineNetBackend,
-    private readonly handlesPrefix: string,
-    private readonly fetchImpl: FetchFn = (input, init) => fetch(input, init),
+    spec: LeylineNetBackend,
+    handlesPrefix: string,
+    fetchImpl: FetchFn = (input, init) => fetch(input, init),
   ) {
+    this.spec = spec;
+    this.handlesPrefix = handlesPrefix;
+    this.fetchImpl = fetchImpl;
     this.toolList = toolsFromSpecs(spec.tools);
     this.toolNames = new Set(this.toolList.map(t => t.name));
   }

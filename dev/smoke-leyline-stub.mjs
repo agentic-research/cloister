@@ -18,8 +18,8 @@
  */
 
 import { spawn } from "node:child_process";
-import { encodeToolCall } from "../dist-verify/src/wire/tool-call.js";
-import { decodeToolResult } from "../dist-verify/src/wire/tool-result.js";
+import { encodeToolCall } from "../src/wire/tool-call.ts";
+import { decodeToolResult } from "../src/wire/tool-result.ts";
 
 const PORT = Number(process.env.PORT ?? 18385);  // off-by-default to avoid clashes with `task companion:stub`
 const TIMEOUT_MS = 10_000;

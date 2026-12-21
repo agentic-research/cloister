@@ -2,13 +2,13 @@
 // resolver (cloister-220c9d). Pure over env, so no workerd needed.
 
 import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
-import { resolveLeaseGate } from "../../src/routes/lease-gate.js";
+import { resolveLeaseGate } from "../../src/routes/lease-gate.ts";
 import {
   gateAndVerify,
   ERR_UNAUTHENTICATED,
   ERR_CA_UNAVAILABLE,
-} from "../../src/routes/lease-middleware.js";
-import type { Env } from "../../src/types.js";
+} from "../../src/routes/lease-middleware.ts";
+import type { Env } from "../../src/types.ts";
 
 // Only the three fields resolveLeaseGate reads matter; cast the partial.
 function env(partial: Partial<Env>): Env {

@@ -14,21 +14,24 @@
  * construction by the runtime registry).
  */
 
-import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../types.js";
-import { bindingNamed } from "../../core-env.js";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
-import type { DoBackend } from "../types.js";
-import { toolsFromSpecs } from "../spec.js";
+import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../types.ts";
+import { bindingNamed } from "../../core-env.ts";
+import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import type { DoBackend } from "../types.ts";
+import { toolsFromSpecs } from "../spec.ts";
 
 export class DurableObjectToolBackend implements ToolBackend {
+  private readonly spec: DoBackend;
+
+  private readonly handlesPrefix: string;
+
   private readonly toolList: McpTool[];
 
   private readonly toolNames: Set<string>;
 
-  constructor(
-    private readonly spec: DoBackend,
-    private readonly handlesPrefix: string,
-  ) {
+  constructor(spec: DoBackend, handlesPrefix: string) {
+    this.spec = spec;
+    this.handlesPrefix = handlesPrefix;
     this.toolList = toolsFromSpecs(spec.tools);
     this.toolNames = new Set(this.toolList.map(t => t.name));
   }

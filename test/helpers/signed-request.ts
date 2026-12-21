@@ -24,7 +24,7 @@ import {
   EPHEMERAL_PUBKEY_B64,
   NOT_BEFORE,
   SAMPLE_URL,
-} from "../wire/fixtures/cert-chain.js";
+} from "../wire/fixtures/cert-chain.ts";
 
 interface SignedRequestArgs {
   method: string;

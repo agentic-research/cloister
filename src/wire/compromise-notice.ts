@@ -11,9 +11,9 @@
 // The notice envelope is canonical CBOR + Ed25519 signature, same
 // pattern as receipts.
 
-import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.js";
-import { sha256, verifyEd25519, b64urlEncode } from "./receipts.js";
-import type { ReceiptSigner } from "./receipts.js";
+import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
+import { sha256, verifyEd25519, b64urlEncode } from "./receipts.ts";
+import type { ReceiptSigner } from "./receipts.ts";
 
 export interface CompromiseNoticeCommitment {
   /** N — the leaked epoch. */

@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { instantiate } from "../../src/manifest/runtime.js";
-import type { Gateway } from "../../src/manifest/types.js";
+import { instantiate } from "../../src/manifest/runtime.ts";
+import type { Gateway } from "../../src/manifest/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -294,7 +294,7 @@ describe("manifest runtime: httpProxy route kind", () => {
 
 describe("UdsForwardToolBackend (manifest integration)", () => {
   it("advertises tools and matches handlesPrefix", async () => {
-    const { UdsForwardToolBackend } = await import("../../src/manifest/backends/uds-forward.js");
+    const { UdsForwardToolBackend } = await import("../../src/manifest/backends/uds-forward.ts");
     const b = new UdsForwardToolBackend(
       { socketPath: "/tmp/x.sock", tools: [{ name: "x_one", description: "", inputSchemaJson: '{"type":"object"}' }] },
       "x_",
@@ -305,7 +305,7 @@ describe("UdsForwardToolBackend (manifest integration)", () => {
   });
 
   it("throws JsonRpcInvocationError(-32603) when COMPANION_URL is unset", async () => {
-    const { UdsForwardToolBackend } = await import("../../src/manifest/backends/uds-forward.js");
+    const { UdsForwardToolBackend } = await import("../../src/manifest/backends/uds-forward.ts");
     const b = new UdsForwardToolBackend(
       { socketPath: "/tmp/x.sock", tools: [{ name: "x_one", description: "", inputSchemaJson: '{"type":"object"}' }] },
       "x_",
@@ -327,7 +327,7 @@ describe("UdsForwardToolBackend (manifest integration)", () => {
 
 describe("LeylineNetToolBackend (manifest integration)", () => {
   it("advertises tools and matches handlesPrefix", async () => {
-    const { LeylineNetToolBackend } = await import("../../src/manifest/backends/leyline-net.js");
+    const { LeylineNetToolBackend } = await import("../../src/manifest/backends/leyline-net.ts");
     const b = new LeylineNetToolBackend(
       {
         companionUrlBinding: "COMPANION_URL",
@@ -342,7 +342,7 @@ describe("LeylineNetToolBackend (manifest integration)", () => {
   });
 
   it("throws JsonRpcInvocationError(-32603) when companion URL is unset", async () => {
-    const { LeylineNetToolBackend } = await import("../../src/manifest/backends/leyline-net.js");
+    const { LeylineNetToolBackend } = await import("../../src/manifest/backends/leyline-net.ts");
     const b = new LeylineNetToolBackend(
       {
         companionUrlBinding: "COMPANION_URL",

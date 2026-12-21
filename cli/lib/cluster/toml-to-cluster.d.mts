@@ -5,6 +5,6 @@
 // toml-to-cluster.mjs, whose JavaScript that check does not hold. The cluster
 // it returns is the generated schema's, so no field is restated here.
 
-import type { Cluster } from "../../../src/generated/cluster.zod.js";
+import type { Cluster } from "../../../src/generated/cluster.zod.ts";
 
 export function parseTomlToCluster(tomlString: string): Promise<Cluster>;

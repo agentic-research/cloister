@@ -16,6 +16,9 @@
 //     names no tracked file (§3);
 //   - an import that points outward, unless OUTWARD lists it, and an OUTWARD
 //     entry that no longer exists, so that list only shrinks (§3);
+//   - an import in runtime code that names no tracked file, as Node resolves
+//     a specifier: the file it names, with no extension added or swapped, so
+//     the CLI can load what it imports with no loader (tsconfig.json);
 //   - core larger than the `core-budget` in ADR-0081's frontmatter (§4).
 //
 // Imports are read by a parser where there is one: TypeScript's own
@@ -472,19 +475,19 @@ export function allowedImport(from, to) {
   }
 }
 
-/** A relative script specifier, resolved to a tracked file the way Node and TypeScript do here. */
+/**
+ * A relative script specifier, resolved to a tracked file as Node resolves it:
+ * the file it names, with no extension added or swapped. A script names each
+ * file it imports as the file is named (`./x.ts`, `./x.mjs`), so a specifier
+ * Node would not find names no tracked file.
+ */
 export function resolveScript(importer, spec, tracked) {
   // A package is no layer's; a driver's platform module stands for that driver.
   if (!spec.startsWith(".")) return platformLayer(spec) === null ? null : spec;
   const base = posix.normalize(posix.join(posix.dirname(importer), spec));
-  const extension = /\.[A-Za-z0-9]+$/.test(base);
-  const candidates = [base];
-  if (base.endsWith(".js")) candidates.push(base.replace(/\.js$/, ".ts"));
-  if (!extension) candidates.push(`${base}.ts`, `${base}.mjs`, `${base}.js`, `${base}/index.ts`, `${base}/index.mjs`);
-  const hit = candidates.find((c) => tracked.has(c));
-  if (hit !== undefined) return hit;
+  if (tracked.has(base)) return base;
   // Data (JSON) and build artifacts (wasm) are not code; a missing script is.
-  return CODE.test(base) || !extension ? { unresolved: base } : null;
+  return CODE.test(base) || posix.extname(base) === "" ? { unresolved: base } : null;
 }
 
 /** A Cap'n Proto import, resolved: `/cloister/…` is this repository; other absolute paths are include paths outside it. */

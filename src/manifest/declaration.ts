@@ -23,9 +23,9 @@ import {
   type Backend as DeclaredBackend,
   type Route as DeclaredRoute,
   type ServiceBindingProxySpec as DeclaredServiceBindingProxySpec,
-} from "../generated/cloister.zod.js";
-import { checkGateway } from "./check.js";
-import type { Backend, BackendKind, Gateway, McpToolSpec, Route, ServiceBindingProxySpec } from "./types.js";
+} from "../generated/cloister.zod.ts";
+import { checkGateway } from "./check.ts";
+import type { Backend, BackendKind, Gateway, McpToolSpec, Route, ServiceBindingProxySpec } from "./types.ts";
 
 /**
  * Read a gateway's declaration: check it against the schema's generated zod,

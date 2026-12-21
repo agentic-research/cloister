@@ -51,8 +51,8 @@
 // landed in this DO today; peer_attestations waits.
 
 import { DurableObject } from "cloudflare:workers";
-import type { Env } from "./types.js";
-import { logEvent } from "./obs/log.js";
+import type { Env } from "./types.ts";
+import { logEvent } from "./obs/log.ts";
 import {
   SCHEMA_PEER_LEASE_COUNTERS,
   applyLeaseCounter,
@@ -60,12 +60,12 @@ import {
   readLeaseCounter,
   writeLeaseCounterRow,
   type PeerLeaseCounter,
-} from "./storage/peer-lease-counters.js";
+} from "./storage/peer-lease-counters.ts";
 import {
   SCHEMA_SEEN_NONCES,
   pruneSeenNoncesBefore,
   recordSeenNonce as recordSeenNonceHelper,
-} from "./storage/seen-nonces.js";
+} from "./storage/seen-nonces.ts";
 import {
   SCHEMA_PENDING_ATTESTATIONS,
   claimRetryBatch as claimRetryBatchHelper,
@@ -74,7 +74,7 @@ import {
   listPendingForPeer as listPendingForPeerHelper,
   recordFailedAttempt as recordFailedAttemptHelper,
   type PendingAttestation,
-} from "./storage/pending-attestations.js";
+} from "./storage/pending-attestations.ts";
 import {
   AttestationIntegrityError,
   SCHEMA_PEER_ATTESTATIONS,
@@ -86,21 +86,21 @@ import {
   type ApplyAttestationArgs,
   type ApplyAttestationResult,
   type PeerAttestation,
-} from "./storage/peer-attestations.js";
+} from "./storage/peer-attestations.ts";
 import {
   SCHEMA_REGISTRY_TAGS,
   getManifestDigestForTag as getManifestDigestForTagHelper,
   listRepos as listReposHelper,
   listTagsForRepo as listTagsForRepoHelper,
   upsertTag as upsertTagHelper,
-} from "./storage/registry-tags.js";
+} from "./storage/registry-tags.ts";
 import {
   SCHEMA_REGISTRY_BLOB_MEMBERSHIP,
   hasMembership as hasMembershipHelper,
   recordMembership as recordMembershipHelper,
   listReposWithMembership as listReposWithMembershipHelper,
   type MembershipKind,
-} from "./storage/registry-membership.js";
+} from "./storage/registry-membership.ts";
 import {
   DEFAULT_RECEIPT_RETENTION_MS,
   SCHEMA_PEER_RECEIPTS,
@@ -109,7 +109,7 @@ import {
   pruneExpiredReceipts as pruneExpiredReceiptsHelper,
   upsertPeerReceipt as upsertPeerReceiptHelper,
   type PeerReceiptRow,
-} from "./storage/peer-receipts.js";
+} from "./storage/peer-receipts.ts";
 import {
   SCHEMA_ACTOR_CA_BUNDLE,
   attachCompromiseNotice as attachCompromiseNoticeHelper,
@@ -117,7 +117,7 @@ import {
   listActorCaBundleEpochs as listActorCaBundleEpochsHelper,
   upsertActorCaBundle as upsertActorCaBundleHelper,
   type ActorCaBundleEntry,
-} from "./storage/actor-ca-bundle.js";
+} from "./storage/actor-ca-bundle.ts";
 
 const SCHEMA = `
 ${SCHEMA_PEER_LEASE_COUNTERS}

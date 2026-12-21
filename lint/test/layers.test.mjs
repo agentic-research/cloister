@@ -130,8 +130,9 @@ test("on a fixture tree, an outward import is caught in a script, in Rust and in
   const files = {
     "core.mjs": "import { d } from './driver.mjs';\nimport data from './data.json' with { type: 'json' };\nimport { DurableObject } from 'cloudflare:workers';\nimport { readFileSync } from 'node:fs';\nimport { parse } from 'smol-toml';\nexport const c = d;\n",
     "driver.mjs": "import { c } from './core.mjs';\nexport const d = 1;\n",
-    "feature.mjs": "import { d } from './driver.mjs';\nimport { o } from './other.mjs';\nimport { m } from './missing.mjs';\nimport { connect } from 'cloudflare:sockets';\n",
+    "feature.mjs": "import { d } from './driver.mjs';\nimport { o } from './other.mjs';\nimport { m } from './missing.mjs';\nimport { t } from './typed.ts';\nimport { j } from './typed.js';\nimport { e } from './typed';\nimport { connect } from 'cloudflare:sockets';\n",
     "other.mjs": "export const o = 1;\n",
+    "typed.ts": "export const t = 1;\n",
     "data.json": "{}\n",
     "crate/Cargo.toml": "[package]\nname = \"fixture-crate\"\nversion = \"0.0.0\"\n",
     "crate/src/lib.rs": "pub mod core;\npub mod driver;\n",
@@ -145,6 +146,7 @@ test("on a fixture tree, an outward import is caught in a script, in Rust and in
     "driver.mjs": "driver/microvm",
     "feature.mjs": "feature/cli",
     "other.mjs": "feature/harness",
+    "typed.ts": "feature/harness",
     "crate/src/lib.rs": "driver/microvm",
     "crate/src/core.rs": "core/confinement",
     "crate/src/driver.rs": "driver/microvm",
@@ -166,7 +168,13 @@ test("on a fixture tree, an outward import is caught in a script, in Rust and in
       "schema/core.capnp -> schema/driver.capnp (core/declaration -> driver/workerd)",
     ]);
     assert.deepEqual(stale, ["gone.mjs -> core.mjs"]);
-    assert.deepEqual(unresolved, ["feature.mjs imports missing.mjs, which is no tracked file"], "data (JSON) has no direction; a missing script does");
+    // An import names the file Node loads: `./typed.js` and `./typed` name no
+    // file here, though TypeScript would read either as `./typed.ts`.
+    assert.deepEqual(unresolved, [
+      "feature.mjs imports missing.mjs, which is no tracked file",
+      "feature.mjs imports typed.js, which is no tracked file",
+      "feature.mjs imports typed, which is no tracked file",
+    ], "data (JSON) has no direction; a missing script does, and so does one Node would not find");
   });
 });
 

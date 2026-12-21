@@ -22,7 +22,7 @@
 // Spec: leyline-schema-spec/credential-isolation/v1/
 // ADR: docs/adr/0024-credential-isolation-capability.md
 
-import type { DeclaredService } from "../../vault/src/inject.js";
+import type { DeclaredService } from "../../vault/src/inject.ts";
 
 /**
  * What the route entry hands to `vaultProxyHandler` for the

@@ -8,11 +8,11 @@ import {
   makeReceiptSignerFromKeypair,
   sha256,
   verifyEd25519,
-} from "../../src/wire/receipts.js";
+} from "../../src/wire/receipts.ts";
 import {
   attachReceipt,
   type ReceiptEmissionContext,
-} from "../../src/routes/receipt-emitter.js";
+} from "../../src/routes/receipt-emitter.ts";
 
 const SEED = new Uint8Array([
   0x9d, 0x61, 0xb1, 0x9d, 0xef, 0xfd, 0x5a, 0x60,

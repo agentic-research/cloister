@@ -36,7 +36,7 @@ import {
   type VerifyErrorCode,
   type VerifiedTokenClaims,
 } from "@agentic-research/dpop";
-import { scopeGrants, deriveSubjectFp } from "./bundle-token-verify.js";
+import { scopeGrants, deriveSubjectFp } from "./bundle-token-verify.ts";
 
 // Vestigial for cloister (we always pass `publicKey`, resolved from env.NOTME by
 // kid), but the SDK's option type requires it; the notme default is harmless.

@@ -19,9 +19,9 @@
 
 import { env } from "cloudflare:workers";
 
-import type { Env } from "./types.js";
-import { gatewayHandler, renderedDeclaration } from "./gateway.js";
+import type { Env } from "./types.ts";
+import { gatewayHandler, renderedDeclaration } from "./gateway.ts";
 
-export * from "./durable-objects.js";
+export * from "./durable-objects.ts";
 
 export default gatewayHandler(renderedDeclaration(env as unknown as Env));

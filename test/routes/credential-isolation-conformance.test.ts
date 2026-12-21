@@ -23,8 +23,8 @@ import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import fixtures from "../fixtures/llo-credential-isolation-v1/test-vectors/injection-fixtures.json";
 import collisions from "../fixtures/llo-credential-isolation-v1/test-vectors/injection-collision.json";
-import { parseVaultProxyPath } from "../../src/routes/vault-proxy";
-import type { Injection } from "../../vault/src/inject";
+import { parseVaultProxyPath } from "../../src/routes/vault-proxy.ts";
+import type { Injection } from "../../vault/src/inject.ts";
 
 /**
  * One vector, as TypeScript reads the vendored file: a key that one vector of

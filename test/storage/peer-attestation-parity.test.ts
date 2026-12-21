@@ -40,7 +40,7 @@
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { applyAttestation } from "../../src/storage/peer-attestations.js";
+import { applyAttestation } from "../../src/storage/peer-attestations.ts";
 import peerAttestationSpec from "../../interlace-spec/0.1.0/test-vectors/peer-attestation.json";
 
 interface SpecRow {

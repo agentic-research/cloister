@@ -20,8 +20,8 @@ import {
   type ReceiptCommitment,
   type StreamCloseCommitment,
   type StreamOpenCommitment,
-} from "../../src/wire/receipts.js";
-import { canonicalCbor } from "../../src/wire/receipts-cbor.js";
+} from "../../src/wire/receipts.ts";
+import { canonicalCbor } from "../../src/wire/receipts-cbor.ts";
 
 // ── Test fixtures ─────────────────────────────────────────────────────────
 //

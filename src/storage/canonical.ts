@@ -15,9 +15,9 @@
  * The digest is SHA-256 over the canonical bytes, hex-encoded lowercase.
  */
 
-import { blake3Hex } from "../wire/cas-hash.js";
+import { blake3Hex } from "../wire/cas-hash.ts";
 
-import { type Digest, asDigest } from "./types.js";
+import { type Digest, asDigest } from "./types.ts";
 
 export type CanonicalValue =
   | null

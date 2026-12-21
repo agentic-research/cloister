@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { GLOB_CLOSURE_SCHEME, encodeGlobClosureParams } from "../../src/memoize/glob-closure.js";
+import { GLOB_CLOSURE_SCHEME, encodeGlobClosureParams } from "../../src/memoize/glob-closure.ts";
 
 describe("glob-closure/v1", () => {
   it("names the rule, not the mechanism", () => {

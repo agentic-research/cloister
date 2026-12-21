@@ -9,9 +9,9 @@
  * sends a request's URL authority as its `Host`.
  */
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
-import { addressed } from "../core-env.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
+import { addressed } from "../core-env.ts";
 
 const IDENTITY_PATTERN = new URLPattern({ pathname: "/identity/*" });
 

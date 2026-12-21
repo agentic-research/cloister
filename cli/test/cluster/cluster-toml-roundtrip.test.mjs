@@ -318,7 +318,7 @@ test("toml-to-cluster: renderClusterTs emits the canonical cluster.ts shape", ()
   const ts = renderClusterTs(c);
   // Header + import + export const cluster: Cluster = {...} as const;
   assert.match(ts, /AUTO-GENERATED/);
-  assert.match(ts, /import type \{ Cluster \} from "..\/manifest\/cluster-types.js";/);
+  assert.match(ts, /import type \{ Cluster \} from "..\/manifest\/cluster-types.ts";/);
   assert.match(ts, /export const cluster: Cluster = \{[\s\S]+\} as const;/);
   // The data body itself must include the cluster name.
   assert.match(ts, /"name": "test-cluster"/);

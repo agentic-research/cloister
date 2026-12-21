@@ -7,6 +7,14 @@
     "types": ["@cloudflare/workers-types"],
     "strict": true,
     "noEmit": true,
+    // src/ names each file it imports as the file is named (`./x.ts`) and
+    // holds only syntax Node strips, so Node runs the parts the CLI loads (the
+    // gateway's declaration reader, the harness shim) as they are written. A
+    // type is imported with `import type`, which Node removes; any other
+    // import is looked for when the module loads.
+    "allowImportingTsExtensions": true,
+    "erasableSyntaxOnly": true,
+    "verbatimModuleSyntax": true,
     // On Cloudflare the gateway reads its declaration, gateway/gateway.json, by
     // importing it (src/cloudflare.ts, ADR-0090).
     "resolveJsonModule": true,

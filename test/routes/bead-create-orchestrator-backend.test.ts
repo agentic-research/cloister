@@ -15,8 +15,8 @@ import {
   bedStorageBackend,
   createBeadViaRsry,
   __resetBeadStoreDoWarnedForTest,
-} from "../../src/routes/bead-create-orchestrator.js";
-import type { Env } from "../../src/types.js";
+} from "../../src/routes/bead-create-orchestrator.ts";
+import type { Env } from "../../src/types.ts";
 
 // ── bedStorageBackend resolver ───────────────────────────────────────────
 

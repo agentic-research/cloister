@@ -8,8 +8,8 @@
  * Prod:        Cloudflare Durable Objects built-in SQLite.
  */
 
-import type { Bead, BeadState, BeadPriority, JsonRpcRequest, JsonRpcResponse } from "./types.js";
-import { okResponse, errResponse } from "./types.js";
+import type { Bead, BeadState, BeadPriority, JsonRpcRequest, JsonRpcResponse } from "./types.ts";
+import { okResponse, errResponse } from "./types.ts";
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //

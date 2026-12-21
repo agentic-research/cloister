@@ -7,7 +7,7 @@
 // Tracking bead: cloister-c2bd47 (ADR-0033 implementation).
 
 import { describe, expect, it } from "vitest";
-import { shippedGateway as manifest } from "../helpers/shipped-gateway.js";
+import { shippedGateway as manifest } from "../helpers/shipped-gateway.ts";
 
 describe("ADR-0033 / cloister-c2bd47 — rsry_* mcpProxy backend pinned in manifest", () => {
   const mcpRoute = manifest.routes.find((r) => r.path === "/mcp");

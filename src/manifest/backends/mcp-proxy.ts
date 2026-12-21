@@ -54,14 +54,14 @@
 
 import { z } from "zod";
 
-import { fetchedOrigin } from "../../wire/origin.js";
-import type { OriginSet } from "../../wire/origin.js";
-import type { Env, JsonRpcResponse, McpTool } from "../../types.js";
-import { addressed, bindingEndpoint, bindingText } from "../../core-env.js";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.js";
-import type { HttpForwardBackend } from "../types.js";
-import { toolsFromSpecs } from "../spec.js";
-import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.js";
+import { fetchedOrigin } from "../../wire/origin.ts";
+import type { OriginSet } from "../../wire/origin.ts";
+import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
+import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
+import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import type { HttpForwardBackend } from "../types.ts";
+import { toolsFromSpecs } from "../spec.ts";
+import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
 
 type FetchFn = typeof fetch;
 
@@ -199,6 +199,12 @@ interface JsonRpcStreamMessage {
 const MAX_UPSTREAM_ERROR_CHARS = 2000;
 
 export class McpProxyToolBackend implements ToolBackend {
+  private readonly spec: HttpForwardBackend;
+
+  private readonly handlesPrefix: string;
+
+  private readonly fetchImpl: FetchFn;
+
   private readonly assertedTools: McpTool[];
 
   private readonly assertedNames: Set<string>;
@@ -243,10 +249,13 @@ export class McpProxyToolBackend implements ToolBackend {
   private sessionlessDowngraded = false;
 
   constructor(
-    private readonly spec: HttpForwardBackend,
-    private readonly handlesPrefix: string,
-    private readonly fetchImpl: FetchFn = (input, init) => fetch(input, init),
+    spec: HttpForwardBackend,
+    handlesPrefix: string,
+    fetchImpl: FetchFn = (input, init) => fetch(input, init),
   ) {
+    this.spec = spec;
+    this.handlesPrefix = handlesPrefix;
+    this.fetchImpl = fetchImpl;
     this.assertedTools = toolsFromSpecs(spec.tools);
     this.assertedNames = new Set(this.assertedTools.map(t => t.name));
     this.protocolMode = normalizeProtocolMode(spec.protocolMode);

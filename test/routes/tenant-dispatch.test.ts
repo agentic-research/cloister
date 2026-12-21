@@ -22,9 +22,9 @@ import {
   TenantDispatchRoute,
   compileDispatchTable,
   matchTenant,
-} from "../../src/routes/tenant-dispatch.js";
-import type { TenantDispatchSpec } from "../../src/manifest/types.js";
-import type { Env } from "../../src/types.js";
+} from "../../src/routes/tenant-dispatch.ts";
+import type { TenantDispatchSpec } from "../../src/manifest/types.ts";
+import type { Env } from "../../src/types.ts";
 
 // ── Test fixtures ────────────────────────────────────────────────────────
 
@@ -273,7 +273,7 @@ describe("TenantDispatchRoute: end-to-end", () => {
     // `/t/<guess>/interlace/peers/<fp>` cannot distinguish
     // tenant-existence by response length / shape.
     const { constantTimeErrorResponse } = await import(
-      "../../src/storage/disclosure-cursor.js"
+      "../../src/storage/disclosure-cursor.ts"
     );
     const route = new TenantDispatchRoute(makeSpec([
       { name: "alice", mode: "sni", matchValue: "alice.cluster.example", binding: "T_ALICE" },

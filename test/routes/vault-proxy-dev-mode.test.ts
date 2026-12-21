@@ -19,22 +19,22 @@ import {
   VaultProxyRoute,
   applyDevAllowedSubs,
   applyDevPassthrough,
-} from "../../src/routes/vault-proxy-route.js";
-import { devCaBundle } from "../../src/storage/ca-bundle-source.js";
-import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.js";
+} from "../../src/routes/vault-proxy-route.ts";
+import { devCaBundle } from "../../src/storage/ca-bundle-source.ts";
+import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import {
   passthroughToUpstream,
   type UpstreamFetcher,
   type VaultProxyService,
-} from "../../src/routes/vault-proxy.js";
-import type { Env } from "../../src/types.js";
-import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.js";
+} from "../../src/routes/vault-proxy.ts";
+import type { Env } from "../../src/types.ts";
+import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import {
   CERT_ADMIN_B64,
   EPHEMERAL_PRIV_SEED_B64,
   EPHEMERAL_PUBKEY_B64,
   MASTER_PUBKEY_B64_STD,
-} from "../wire/fixtures/cert-chain.js";
+} from "../wire/fixtures/cert-chain.ts";
 
 const DEV_IDENTITY: EphemeralIdentity = {
   certB64:     CERT_ADMIN_B64,

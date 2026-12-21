@@ -32,9 +32,9 @@
 // Labels are sorted lexicographically before encoding because they're
 // semantically a set — order of insertion shouldn't change the digest.
 
-import type { Bead } from "../types.js";
-import { type Digest, asDigest } from "./types.js";
-import { canonical, digestBytes } from "./canonical.js";
+import type { Bead } from "../types.ts";
+import { type Digest, asDigest } from "./types.ts";
+import { canonical, digestBytes } from "./canonical.ts";
 
 /** Canonical-bytes encoding tag for the bead/v1 shape. */
 export const BEAD_CANONICAL_VERSION = 1;

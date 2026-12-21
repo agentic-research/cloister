@@ -32,8 +32,8 @@
 // boundary. This makes that fail loudly.
 
 import { describe, it, expect } from "vitest";
-import { Router, type EdgeRoute } from "../src/router.js";
-import type { Env } from "../src/types.js";
+import { Router, type EdgeRoute } from "../src/router.ts";
+import type { Env } from "../src/types.ts";
 
 describe("EdgeRoute — the boundary contract", () => {
   it("Router supplies exactly (request, env) — there is no slot for identity", async () => {

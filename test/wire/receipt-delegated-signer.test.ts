@@ -20,8 +20,8 @@ import {
   DelegatedReceiptSignError,
   DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
-} from "../../src/wire/receipt-delegated-signer";
-import { encodeCommitment, type ReceiptCommitment } from "../../src/wire/receipts";
+} from "../../src/wire/receipt-delegated-signer.ts";
+import { encodeCommitment, type ReceiptCommitment } from "../../src/wire/receipts.ts";
 
 const bytes = (n: number, fill: number) => new Uint8Array(n).fill(fill);
 

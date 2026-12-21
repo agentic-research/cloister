@@ -6,8 +6,8 @@
  * `McpTool['inputSchema']`. Convert once at startup.
  */
 
-import type { McpTool } from "../types.js";
-import type { McpToolSpec } from "./types.js";
+import type { McpTool } from "../types.ts";
+import type { McpToolSpec } from "./types.ts";
 
 export function toolFromSpec(spec: McpToolSpec): McpTool {
   let inputSchema: McpTool["inputSchema"];

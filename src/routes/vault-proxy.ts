@@ -10,17 +10,17 @@
 // ADR: docs/adr/0024-credential-isolation-capability.md
 // Tracking: cloister-8f57f0
 
-import { checkAccess } from "../../vault/src/vault.js";
+import { checkAccess } from "../../vault/src/vault.ts";
 import {
   InjectionRefused,
   injectCredential,
   outboundRequest,
   upstreamUrl,
   type Injection,
-} from "../../vault/src/inject.js";
-import type { VerifiedLease } from "../routes/lease-middleware.js";
-import { findForbiddenReceiptField } from "./receipt-guard.js";
-import { logEvent } from "../obs/log.js";
+} from "../../vault/src/inject.ts";
+import type { VerifiedLease } from "../routes/lease-middleware.ts";
+import { findForbiddenReceiptField } from "./receipt-guard.ts";
+import { logEvent } from "../obs/log.ts";
 
 /**
  * Discriminated union of injection strategies per

@@ -62,17 +62,17 @@
 //     enqueues `pending_attestations` and returns SUCCESS to the caller.
 //     The bead row stays committed. Retry pump drains the queue.
 
-import type { Env, JsonRpcRequest, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.js";
-import { addressed } from "../core-env.js";
-import { JsonRpcInvocationError } from "../backends.js";
-import { beadCanonicalBytesV1 } from "../storage/bead-canonical.js";
-import type { Digest } from "../storage/types.js";
-import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.js";
-import { trustStoreStub } from "../trust-store.js";
+import type { Env, JsonRpcRequest, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.ts";
+import { addressed } from "../core-env.ts";
+import { JsonRpcInvocationError } from "../backends.ts";
+import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
+import type { Digest } from "../storage/types.ts";
+import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
+import { trustStoreStub } from "../trust-store.ts";
 import {
   MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH, OriginBoundsError,
   declaredOrigin, serializeOrigins, unionOrigins,
-} from "../wire/origin.js";
+} from "../wire/origin.ts";
 
 /**
  * Lease + cert material passed from the verified lease envelope to the

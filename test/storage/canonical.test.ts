@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { canonical, digestBytes, digestValue } from "../../src/storage/canonical.js";
-import { isDigest } from "../../src/storage/types.js";
+import { canonical, digestBytes, digestValue } from "../../src/storage/canonical.ts";
+import { isDigest } from "../../src/storage/types.ts";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
 

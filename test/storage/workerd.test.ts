@@ -1,9 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeAll, describe, it, expect } from "vitest";
-import { WorkerdBlobStore, WorkerdRefStore } from "../../src/storage/workerd.js";
-import { asDigest, isDigest, type Digest } from "../../src/storage/types.js";
-import { digestBytes } from "../../src/storage/canonical.js";
+import { WorkerdBlobStore, WorkerdRefStore } from "../../src/storage/workerd.ts";
+import { asDigest, isDigest, type Digest } from "../../src/storage/types.ts";
+import { digestBytes } from "../../src/storage/canonical.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 //
@@ -294,7 +294,7 @@ describe("WorkerdBlobStore — caller-provided key verification (cloister-7e631b
     const stub = freshStub();
     await runInDurableObject(stub, async (_inst, state) => {
       const blobs = new WorkerdBlobStore(state.storage.sql, "v2");
-      const { blake3Hex: blake3HexCas } = await import("../../src/wire/cas-hash.js");
+      const { blake3Hex: blake3HexCas } = await import("../../src/wire/cas-hash.ts");
       const bytes = enc("substrate-verified-blake3");
       const blake3Hex = blake3HexCas(bytes);
       // Body's SHA-256 will NOT match this key — substrate must fall back

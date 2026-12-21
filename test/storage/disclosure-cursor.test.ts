@@ -6,7 +6,7 @@ import {
   importHmacKey,
   signCursor,
   verifyCursor,
-} from "../../src/storage/disclosure-cursor.js";
+} from "../../src/storage/disclosure-cursor.ts";
 
 const KEY_B64_STD = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";  // 32 bytes
 const KEY_B64_URL = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8";    // url-no-pad

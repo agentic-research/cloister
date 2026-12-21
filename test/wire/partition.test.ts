@@ -1,11 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { partitionAddress } from "../../src/wire/partition.js";
+import { partitionAddress } from "../../src/wire/partition.ts";
 import {
   GLOB_CLOSURE_SCHEME,
   GLOB_CLOSURE_DOMAIN_TAG,
   GLOB_CLOSURE_CANON_VERSION,
   encodeGlobClosureParams,
-} from "../../src/memoize/glob-closure.js";
+} from "../../src/memoize/glob-closure.ts";
 
 function toHex(bytes: Uint8Array): string {
   let hex = "";

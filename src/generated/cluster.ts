@@ -10,9 +10,9 @@
 // so `task lint`'s tsc pass type-checks the schema-bridge codegen
 // alongside this emitted module. This is the structural anchor for the
 // migration off hand-authored cluster-types.ts (ADR-0025).
-import type {} from "./cluster.zod.js";
+import type {} from "./cluster.zod.ts";
 
-import type { Cluster } from "../manifest/cluster-types.js";
+import type { Cluster } from "../manifest/cluster-types.ts";
 
 export const cluster: Cluster = {
   "metadata": {

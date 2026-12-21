@@ -1,9 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { UdsForwardToolBackend } from "../../src/manifest/backends/uds-forward.js";
-import type { Env } from "../../src/types.js";
-import { encodeToolResult } from "../../src/wire/tool-result.js";
-import { decodeToolCall } from "../../src/wire/tool-call.js";
+import { UdsForwardToolBackend } from "../../src/manifest/backends/uds-forward.ts";
+import type { Env } from "../../src/types.ts";
+import { encodeToolResult } from "../../src/wire/tool-result.ts";
+import { decodeToolCall } from "../../src/wire/tool-call.ts";
 
 /**
  * UDS-forward backend wire-up (cloister-46fc1a).

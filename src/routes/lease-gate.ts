@@ -12,7 +12,7 @@
 // stay in resolveCABundle (cloister-d2db6d), which the enforce path calls and
 // which already fails closed on a missing anchor.
 
-import type { CoreEnv } from "../core-env.js";
+import type { CoreEnv } from "../core-env.ts";
 
 /** The two gate modes — a named type so call sites reference it, not literals. */
 export type LeaseMode = "off" | "enforce";

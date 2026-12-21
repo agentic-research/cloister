@@ -42,8 +42,8 @@
 // real runtime input validation, not just MCP `tools/list` advertising.
 
 import { z } from "zod";
-import { schemas as bead }      from "./beads.js";
-import { schemas as lifecycle } from "./lifecycle.js";
+import { schemas as bead }      from "./beads.ts";
+import { schemas as lifecycle } from "./lifecycle.ts";
 
 /** Every cloister-resident tool's input schema, keyed by MCP tool name. */
 export const schemas = {

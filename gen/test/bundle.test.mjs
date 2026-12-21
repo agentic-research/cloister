@@ -13,7 +13,8 @@
 //
 // Each step is a way the bundle broke while it was being made: modules that
 // ran their own main once bundled, files read from beside the module that
-// were not there, and a schema loaded through tsx.
+// were not there, and a schema loaded through tsx, a loader one file cannot
+// hold (the CLI imports none: cli/test/generated-typescript.test.mjs).
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
@@ -23,10 +24,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { build } from "esbuild";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
-import { BUNDLE_DEFINE, bundleCli, withoutTsx } from "../bundle.mjs";
+import { bundleCli } from "../bundle.mjs";
 import { COMMANDS, STANDALONE, renderCommandHelp } from "../../cli/surface.mjs";
 import { asTheKindSmokeEdits } from "../../dev/lowered-kind-edits.mjs";
 
@@ -53,49 +53,6 @@ test("the CLI builds into one file that imports only Node's own modules", async 
   // The rendered plan is copied in. The checker refuses a plan git tracks,
   // and this directory is not a repository, so that check is exercised too.
   copyFileSync(SAMPLE, join(work, "plan.json"));
-});
-
-test("the build refuses an import of tsx, and names the module that makes it", async () => {
-  // tsx runs a native binary, so the one file cannot hold it. A module that
-  // loads TypeScript through it in a checkout keeps the import in the branch
-  // the build's define turns off (cli/lib/cluster/emit-gateway.mjs).
-  const dir = mkdtempSync(join(work, "refusal-"));
-  writeFileSync(join(dir, "reached.mjs"), 'export const load = () => import("tsx/esm/api");\n');
-  writeFileSync(join(dir, "turned-off.mjs"), [
-    "export function load() {",
-    "  if (globalThis.__CLOISTER_BUNDLE__ === true) {",
-    '    return "the file, imported as written";',
-    "  } else {",
-    '    return import("tsx/esm/api");',
-    "  }",
-    "}",
-    "",
-  ].join("\n"));
-  const built = (entry) => build({
-    entryPoints: [join(dir, entry)],
-    bundle: true,
-    platform: "node",
-    format: "esm",
-    write: false,
-    define: { ...BUNDLE_DEFINE },
-    plugins: [withoutTsx],
-    logLevel: "silent",
-  });
-
-  await assert.rejects(built("reached.mjs"), (error) => {
-    assert.equal(error.errors.length, 1);
-    assert.equal(error.errors[0].pluginName, "without-tsx");
-    assert.ok(
-      error.errors[0].text.startsWith(`${join(dir, "reached.mjs")} imports tsx/esm/api, which the one-file build cannot carry`),
-      error.errors[0].text,
-    );
-    return true;
-  });
-
-  // The bundler drops the branch before it resolves the import in it.
-  const { outputFiles } = await built("turned-off.mjs");
-  assert.match(outputFiles[0].text, /the file, imported as written/);
-  assert.doesNotMatch(outputFiles[0].text, /tsx\/esm\/api/);
 });
 
 test("it drafts a cluster.toml from the plan, with nothing installed", () => {

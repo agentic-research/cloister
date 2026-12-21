@@ -13,7 +13,7 @@
  */
 
 import { describe, expect, it, beforeEach } from "vitest";
-import type { StoredCredential, VaultStorage } from "../vault";
+import type { StoredCredential, VaultStorage } from "../vault.ts";
 
 // ── In-memory storage for tests ────────────────────────────────────────────
 
@@ -32,7 +32,7 @@ function createMemoryStorage(): VaultStorage {
 // ── Import vault functions (will fail until implemented) ───────────────────
 
 async function getVault() {
-  return import("../vault");
+  return import("../vault.ts");
 }
 
 // ── Tests ──────────────────────────────────────────────────────────────────
@@ -181,7 +181,7 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
   });
 
   it("sends the call to the declared base, the parsed path and the caller's query, byte for byte", async () => {
-    const { injectCredential } = await import("../inject");
+    const { injectCredential } = await import("../inject.ts");
     const out = injectCredential({
       injection: { kind: "headerNamed", name: "apiKey" },
       credential: "test-key-123",
@@ -194,7 +194,7 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
   });
 
   it("keeps the caller's other headers and does not leak its identity or the vault's host", async () => {
-    const { injectCredential } = await import("../inject");
+    const { injectCredential } = await import("../inject.ts");
     const out = injectCredential({
       injection: { kind: "headerNamed", name: "X-Api-Key" },
       credential: "secret",
@@ -215,7 +215,7 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
   });
 
   it("refuses a credential that would end a header, instead of sending it", async () => {
-    const { injectCredential, InjectionRefused } = await import("../inject");
+    const { injectCredential, InjectionRefused } = await import("../inject.ts");
     for (const injection of [{ kind: "authorizationBearer" as const }, { kind: "headerNamed" as const, name: "x-api-key" }]) {
       expect(() => injectCredential({
         injection,
@@ -228,7 +228,7 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
   });
 
   it("encodes a Basic username and secret as UTF-8", async () => {
-    const { injectCredential } = await import("../inject");
+    const { injectCredential } = await import("../inject.ts");
     const out = injectCredential({
       injection: { kind: "authorizationBasic" },
       credential: "pässwörd",
@@ -241,7 +241,7 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
   });
 
   it("refuses a bodyField call it cannot carry the credential in", async () => {
-    const { injectCredential, InjectionRefused } = await import("../inject");
+    const { injectCredential, InjectionRefused } = await import("../inject.ts");
     const body = (method: string) => injectCredential({
       injection: { kind: "bodyField", path: "auth.client_secret" },
       credential: "s",

@@ -435,6 +435,9 @@ test("a recipe's declaration is held on the workerd path its config gives, and o
 test("a binding's name reaches a reader only from the declaration", async () => {
   // To TypeScript a BindingName is a string, so the checker keeps no name
   // from anywhere; lint/lib/env-reads.mjs reads where each one comes from.
+  // A readonly field its constructor sets once from a parameter is a
+  // parameter property written out (Node strips no parameter property), so
+  // it is read as that parameter: the callers of its constructor are read.
   const types = [
     'import type { BindingName } from "../core-env.js";',
     'export interface Backend { binding: BindingName<"service"> }',
@@ -456,6 +459,11 @@ test("a binding's name reaches a reader only from the declaration", async () => 
     "export function configured(env: Env, name: ConfiguredName) { return bindingNamed(env, name); }",
     'export const made: Backend = { binding: "GHOST" };',
     'export function assign(backend: Backend) { backend.binding = "GHOST"; }',
+    'export class Held { readonly name: BindingName<"service">; constructor(name: BindingName<"service">) { this.name = name; } read(env: Env) { return bindingNamed(env, this.name); } }',
+    "export function holds(backend: Backend) { return new Held(backend.binding); }",
+    'export const ghost = new Held("GHOST");',
+    'export class Unheld { name: BindingName<"service">; constructor(name: BindingName<"service">) { this.name = name; } read(env: Env) { return bindingNamed(env, this.name); } }',
+    'export class Fixed { readonly name: BindingName<"service">; constructor() { this.name = "GHOST"; } read(env: Env) { return bindingNamed(env, this.name); } }',
     "",
   ].join("\n");
   const vault = [
@@ -468,15 +476,20 @@ test("a binding's name reaches a reader only from the declaration", async () => 
   const options = { code, readerName: "BindingName | undefined", declaration: { types, value: {} }, files: { "src/vault-store.ts": vault } };
   await inCheckout(options, (dir) => {
     const { names, configured } = envReads(dir);
-    assert.deepEqual(names.map((n) => n.at), ["src/x.ts:5", "src/x.ts:6", "src/x.ts:8", "src/x.ts:11", "src/x.ts:12", "src/x.ts:13", "src/x.ts:14"]);
+    assert.deepEqual(names.map((n) => n.at), [
+      "src/x.ts:5", "src/x.ts:6", "src/x.ts:8", "src/x.ts:11", "src/x.ts:12", "src/x.ts:13", "src/x.ts:14", "src/x.ts:17", "src/x.ts:18", "src/x.ts:19",
+    ]);
     assert.deepEqual(configured, ["src/vault-store.ts:4"]);
     const problem = (at) => names.find((n) => n.at === at).problem;
-    assert.match(problem("src/x.ts:5"), /^`"GHOST"`, given to `name`, is not a field of the declaration's types of type BindingName, or a parameter of that type of a declared function, method or constructor, so no declaration gives the name it reads$/);
+    assert.match(problem("src/x.ts:5"), /^`"GHOST"`, given to `name`, is not a field of the declaration's types of type BindingName, a parameter of that type of a declared function, method or constructor, or a readonly field its constructor sets once from such a parameter, so no declaration gives the name it reads$/);
     assert.match(problem("src/x.ts:8"), /^`name`, given to `name`, is not a field/);
     assert.match(problem("src/x.ts:11"), /^`backend\.binding`, given to `name`, names a binding read as service, and is given to a parameter that reads text$/);
     assert.match(problem("src/x.ts:12"), /is a name a configuration value gives \(ConfiguredName\), read in a file CONFIGURED_READS does not list$/);
     assert.match(problem("src/x.ts:13"), /^`binding: "GHOST"` sets Backend\.binding, a binding's name: only the declaration the gateway reads gives one/);
     assert.match(problem("src/x.ts:14"), /^`backend\.binding = "GHOST"` sets Backend\.binding/);
+    assert.match(problem("src/x.ts:17"), /^`"GHOST"`, given to `name`, is not a field/);
+    assert.match(problem("src/x.ts:18"), /^`this\.name`, given to `name`, is not a field/);
+    assert.match(problem("src/x.ts:19"), /^`this\.name`, given to `name`, is not a field/);
     assert.deepEqual(findViolations(dir, {}).map((v) => v.name), names.map((n) => n.at));
   });
 });

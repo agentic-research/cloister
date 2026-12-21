@@ -37,14 +37,12 @@ tasks:
   companion:stub:
     desc: Run a local stub of cloister-companion (ADR-0005). HTTP listener on :8385 that decodes capnp ToolCall and returns canned ToolResult — lets `task dev` exercise leylineNet backends without a real Rust companion.
     cmds:
-      - pnpm exec tsc --project tsconfig.verify.json
       - 'echo "[task] stub-companion starting on :8385 (PORT=N to override, STUB_COMPANION_VERBOSE=1 for per-request logs)"'
       - node dev/stub-companion.mjs
 
   smoke:leyline-stub:
     desc: End-to-end wire smoke — production codec → real HTTP → stub-companion → real HTTP → production codec. Spawns + tears down the stub on an ephemeral port (default :18385).
     cmds:
-      - pnpm exec tsc --project tsconfig.verify.json
       - node dev/smoke-leyline-stub.mjs
 
   build:local:

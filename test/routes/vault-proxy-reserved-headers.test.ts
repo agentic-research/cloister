@@ -31,7 +31,7 @@ import {
   collapseWireShape,
   PROXY_SERVER_HEADER_VALUE,
   RESERVED_RESPONSE_HEADERS,
-} from "../../src/routes/vault-proxy";
+} from "../../src/routes/vault-proxy.ts";
 
 const [reservedSet, passThrough] = reservedVectors.vectors;
 

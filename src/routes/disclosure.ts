@@ -36,19 +36,19 @@
 // the response is byte-identical to "no such peer" — threat-model §9.2
 // (no peer-existence + cert-validity oracle).
 
-import type { EdgeRoute } from "../router.js";
-import type { Env } from "../types.js";
-import { boundText } from "../core-env.js";
-import { rootPublicKey } from "../storage/ca-bundle-source.js";
-import { trustStoreStub } from "../trust-store.js";
+import type { EdgeRoute } from "../router.ts";
+import type { Env } from "../types.ts";
+import { boundText } from "../core-env.ts";
+import { rootPublicKey } from "../storage/ca-bundle-source.ts";
+import { trustStoreStub } from "../trust-store.ts";
 import {
   CONSTANT_TIME_ERROR_BODY_LEN,
   constantTimeErrorResponse,
   importHmacKey,
   signCursor,
   verifyCursor,
-} from "../storage/disclosure-cursor.js";
-import { gateAndVerify } from "./lease-middleware.js";
+} from "../storage/disclosure-cursor.ts";
+import { gateAndVerify } from "./lease-middleware.ts";
 
 /** Default page size for the JSONL stream. */
 const DEFAULT_PAGE_SIZE = 100;
@@ -104,6 +104,8 @@ const PEER_DISCLOSURE_PATTERN = new URLPattern({
 });
 
 export class DisclosureRoute implements EdgeRoute {
+  private readonly masterKey: (env: Env) => string | undefined;
+
   /**
    * @param masterKey where the header's master public key (b64-standard)
    *                  comes from: the root the lease gate pins. A test passes
@@ -111,7 +113,9 @@ export class DisclosureRoute implements EdgeRoute {
    *                  The cursor key is `INTERLACE_DISCLOSURE_HMAC_KEY`
    *                  (b64-std/url, 32+ bytes), read by name.
    */
-  constructor(private readonly masterKey: (env: Env) => string | undefined = rootPublicKey) {}
+  constructor(masterKey: (env: Env) => string | undefined = rootPublicKey) {
+    this.masterKey = masterKey;
+  }
 
   match(request: Request): boolean {
     if (request.method !== "GET") return false;

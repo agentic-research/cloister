@@ -14,7 +14,7 @@
  * unions) — exactly one variant key is present on each value.
  */
 
-import type { BindingName } from "../core-env.js";
+import type { BindingName } from "../core-env.ts";
 
 // ── Top-level ─────────────────────────────────────────────────────────────
 

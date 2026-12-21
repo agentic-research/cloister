@@ -1,15 +1,15 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import * as fixtures from "./fixtures/canonical.js";
+import * as fixtures from "./fixtures/canonical.ts";
 import {
   decodeManifest,
   encodeManifest,
   MANIFEST_PUBKEY_BYTES,
   MANIFEST_SIG_BYTES,
   MANIFEST_HASH_BYTES,
-} from "../../src/wire/manifest.js";
-import { decodeToolCall, encodeToolCall } from "../../src/wire/tool-call.js";
-import { decodeToolResult, encodeToolResult } from "../../src/wire/tool-result.js";
+} from "../../src/wire/manifest.ts";
+import { decodeToolCall, encodeToolCall } from "../../src/wire/tool-call.ts";
+import { decodeToolResult, encodeToolResult } from "../../src/wire/tool-result.ts";
 
 /**
  * Phase 2D-codec.D — substrate-equivalence proof, Direction 1

@@ -8,8 +8,8 @@ import {
   signCompromiseNotice,
   verifyCompromiseNotice,
   type CompromiseNoticeCommitment,
-} from "../../src/wire/compromise-notice.js";
-import { makeReceiptSignerFromKeypair, b64urlDecode } from "../../src/wire/receipts.js";
+} from "../../src/wire/compromise-notice.ts";
+import { makeReceiptSignerFromKeypair, b64urlDecode } from "../../src/wire/receipts.ts";
 
 // Two distinct keypairs — sk_N (compromised) and sk_N+1 (signs the notice).
 const SEED_N = new Uint8Array([

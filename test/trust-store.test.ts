@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { ApplyAttestationArgs } from "../src/storage/peer-attestations.js";
+import type { ApplyAttestationArgs } from "../src/storage/peer-attestations.ts";
 
 // TrustStore RPC integration — exercises the methods exposed on the DO
 // (vs. the pure helpers tested per-module). Uses unique idFromName per

@@ -29,7 +29,7 @@
 // status codes flow through unchanged. The caller is responsible for
 // supplying the right context.
 
-import type { CoreEnv } from "../core-env.js";
+import type { CoreEnv } from "../core-env.ts";
 import {
   HEADER_ALLOWLIST,
   INTERLACE_RECEIPT_HEADER,
@@ -40,15 +40,15 @@ import {
   signCommitmentToHeader,
   type ReceiptCommitment,
   b64stdDecode,
-} from "../wire/receipts.js";
+} from "../wire/receipts.ts";
 import {
   type DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
   signDelegatedCommitmentToHeader,
-} from "../wire/receipt-delegated-signer.js";
-import { canonicalRequestBytes } from "./lease-middleware.js";
-import { logEvent } from "../obs/log.js";
-import { originsDigest, type OriginSet } from "../wire/origin.js";
+} from "../wire/receipt-delegated-signer.ts";
+import { canonicalRequestBytes } from "./lease-middleware.ts";
+import { logEvent } from "../obs/log.ts";
+import { originsDigest, type OriginSet } from "../wire/origin.ts";
 
 // One-shot guard so the "receipt emission disabled" signal (cloister-21e42e)
 // logs once per isolate, not on every emission attempt.

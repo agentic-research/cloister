@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { Router, type EdgeRoute } from "../src/router.js";
-import type { Env } from "../src/types.js";
+import { Router, type EdgeRoute } from "../src/router.ts";
+import type { Env } from "../src/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 //

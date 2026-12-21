@@ -32,7 +32,7 @@ import {
   type StreamCloseCommitment,
   type StreamOpenEnvelope,
   type StreamCloseEnvelope,
-} from "./receipts.js";
+} from "./receipts.ts";
 
 export interface PLiveVerifyArgs {
   /** Receipt envelope value from the `Interlace-Receipt` HTTP header. */

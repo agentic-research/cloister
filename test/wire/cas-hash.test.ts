@@ -4,7 +4,7 @@ import {
   BLAKE3_DIGEST_LEN,
   blake3Hash,
   blake3Hex,
-} from "../../src/wire/cas-hash.js";
+} from "../../src/wire/cas-hash.ts";
 
 describe("cas-hash — synchronous BLAKE3 via wasm32", () => {
   it("blake3Hash returns Uint8Array, not Promise", () => {

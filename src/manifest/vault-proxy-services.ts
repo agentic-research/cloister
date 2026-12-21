@@ -10,9 +10,9 @@
 // writes a declaration AND when the gateway reads it (ADR-0090). Per
 // cloister-8f57f0 + the Copilot review on PR #36.
 
-import type { VaultProxyServiceConfig, VaultProxyInjection } from "./types.js";
-import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.js";
-import { upstreamBaseRefusal } from "../../vault/src/inject.js";
+import type { VaultProxyServiceConfig, VaultProxyInjection } from "./types.ts";
+import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.ts";
+import { upstreamBaseRefusal } from "../../vault/src/inject.ts";
 
 /**
  * Build a Map-backed service registry from the manifest's

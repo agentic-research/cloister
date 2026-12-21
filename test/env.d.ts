@@ -9,7 +9,7 @@
 // project sets `skipLibCheck`, which checks no declaration file, this one
 // included. An `extends import(...)` here would be refused without a word,
 // and every binding would read as missing.
-type GatewayEnv = import("../src/types").Env;
+type GatewayEnv = import("../src/types.ts").Env;
 
 declare namespace Cloudflare {
   interface Env extends GatewayEnv {}

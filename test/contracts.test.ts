@@ -1,8 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { describe, it, expect } from "vitest";
-import { McpEdgeRoute } from "../src/routes/mcp.js";
-import { JsonRpcInvocationError, type ToolBackend } from "../src/backends.js";
-import type { Env, JsonRpcResponse, McpTool } from "../src/types.js";
+import { McpEdgeRoute } from "../src/routes/mcp.ts";
+import { JsonRpcInvocationError, type ToolBackend } from "../src/backends.ts";
+import type { Env, JsonRpcResponse, McpTool } from "../src/types.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -12,14 +12,18 @@ const tool = (name: string): McpTool => ({
   inputSchema: { type: "object", properties: {}, required: [] },
 });
 
+type Behavior = (name: string, args: Record<string, unknown>) => Promise<unknown> | unknown;
+
 class FakeBackend implements ToolBackend {
   invocations: Array<{ name: string; args: Record<string, unknown> }> = [];
-  constructor(
-    private prefix: string,
-    private toolDefs: McpTool[],
-    private behavior: (name: string, args: Record<string, unknown>) => Promise<unknown> | unknown
-      = async () => ({ ok: true }),
-  ) {}
+  private prefix: string;
+  private toolDefs: McpTool[];
+  private behavior: Behavior;
+  constructor(prefix: string, toolDefs: McpTool[], behavior: Behavior = async () => ({ ok: true })) {
+    this.prefix = prefix;
+    this.toolDefs = toolDefs;
+    this.behavior = behavior;
+  }
   tools()                          { return this.toolDefs; }
   handles(name: string)            { return name.startsWith(this.prefix); }
   async invoke(name: string, args: Record<string, unknown>): Promise<unknown> {

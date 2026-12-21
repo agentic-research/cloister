@@ -39,13 +39,13 @@ import type {
   Bundle as HandMaintainedBundle,
   WorkerdBundle as HandMaintainedWorkerdBundle,
   ExternalBundle as HandMaintainedExternalBundle,
-} from "./cluster-types.js";
+} from "./cluster-types.ts";
 import type {
   Cluster as GeneratedCluster,
   Bundle as GeneratedBundle,
   WorkerdBundle as GeneratedWorkerdBundle,
   ExternalBundle as GeneratedExternalBundle,
-} from "../generated/cluster.zod.js";
+} from "../generated/cluster.zod.ts";
 
 // Standard structural-equality trick: two types are equal iff each is
 // assignable to the other. The `[T] extends [U]` form preserves

@@ -19,8 +19,8 @@
  * `serviceBinding` wins over its `urlBinding`.
  */
 
-import type { Env } from "../../types.js";
-import { addressed } from "../../core-env.js";
+import type { Env } from "../../types.ts";
+import { addressed } from "../../core-env.ts";
 
 /** The env row, and the binding, that names the gateway's connection to the companion. */
 export const COMPANION_BINDING = "COMPANION";

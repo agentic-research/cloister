@@ -14,8 +14,8 @@
  * Unknown throws map to JSON-RPC -32603 (internal error) by the edge.
  */
 
-import type { Env, McpTool } from "./types.js";
-import type { OriginSet } from "./wire/origin.js";
+import type { Env, McpTool } from "./types.ts";
+import type { OriginSet } from "./wire/origin.ts";
 
 export interface ToolBackend {
   tools(): McpTool[];
@@ -66,8 +66,11 @@ export interface ToolBackend {
 }
 
 export class JsonRpcInvocationError extends Error {
-  constructor(public readonly code: number, message: string) {
+  readonly code: number;
+
+  constructor(code: number, message: string) {
     super(message);
+    this.code = code;
     this.name = "JsonRpcInvocationError";
   }
 }

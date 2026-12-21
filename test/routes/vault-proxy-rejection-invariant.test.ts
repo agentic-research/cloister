@@ -38,7 +38,7 @@
 // adding a discriminated reject kind a regression rather than a feature.
 
 import { describe, expect, it } from "vitest";
-import { CONSTANT_TIME_ERROR_BODY, parseVaultProxyPath } from "../../src/routes/vault-proxy";
+import { CONSTANT_TIME_ERROR_BODY, parseVaultProxyPath } from "../../src/routes/vault-proxy.ts";
 
 /**
  * Read a response fully into a comparable shape: status is kept separate so a
@@ -55,7 +55,7 @@ async function shapeOf(res: Response) {
 
 describe("the 404 collapse — the oracle-relevant pair", () => {
   it("service-not-declared and no-stored-credential are byte-identical", async () => {
-    const { vaultProxyHandler } = await import("../../src/routes/vault-proxy");
+    const { vaultProxyHandler } = await import("../../src/routes/vault-proxy.ts");
 
     const base = {
       request: new Request("http://cloister/vault/proxy/openai/v1/x", { method: "POST" }),
@@ -95,7 +95,7 @@ describe("the 404 collapse — the oracle-relevant pair", () => {
 
 describe("the rejection body is constant across every rejection status", () => {
   it("401, 403 and 404 all carry CONSTANT_TIME_ERROR_BODY", async () => {
-    const { vaultProxyHandler } = await import("../../src/routes/vault-proxy");
+    const { vaultProxyHandler } = await import("../../src/routes/vault-proxy.ts");
     const cfg = {
       name: "openai", upstreamBaseUrl: "https://openai.example",
       injection: { kind: "authorizationBearer" },

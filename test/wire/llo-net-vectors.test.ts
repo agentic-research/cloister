@@ -15,9 +15,9 @@
 import { describe, it, expect } from "vitest";
 
 import vendored from "./fixtures/llo-net-vectors.json";
-import { decodeManifest, encodeManifest } from "../../src/wire/manifest.js";
-import { decodeToolCall, encodeToolCall } from "../../src/wire/tool-call.js";
-import { decodeToolResult, encodeToolResult } from "../../src/wire/tool-result.js";
+import { decodeManifest, encodeManifest } from "../../src/wire/manifest.ts";
+import { decodeToolCall, encodeToolCall } from "../../src/wire/tool-call.ts";
+import { decodeToolResult, encodeToolResult } from "../../src/wire/tool-result.ts";
 
 type Form = { sha256: string; base64: string };
 const VECTORS = vendored.vectors as Record<string, { reference: Form; canonical: Form }>;

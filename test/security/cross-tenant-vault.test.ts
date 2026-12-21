@@ -28,7 +28,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
-import { deriveClusterTenantKek } from "../../vault/src/kek-scope.js";
+import { deriveClusterTenantKek } from "../../vault/src/kek-scope.ts";
 
 // Two tenant id-names — what `ctx.id.name` would be inside each
 // tenant's vault DO instance.

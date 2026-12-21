@@ -1,6 +1,6 @@
-import type { CoreEnv } from "./core-env.js";
-import type { TrustStore } from "./trust-store.js";
-import type { CredentialVault } from "./vault-store.js";
+import type { CoreEnv } from "./core-env.ts";
+import type { TrustStore } from "./trust-store.ts";
+import type { CredentialVault } from "./vault-store.ts";
 
 // JSON-RPC 2.0 wire types — `id` is string | number | null per spec §4.
 // `null` is required for parse-error responses (where the server can't read

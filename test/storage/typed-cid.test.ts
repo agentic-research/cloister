@@ -14,7 +14,7 @@ import {
   fingerprintOf,
   interfaceRefMatches,
   type PortSignature,
-} from "../../src/storage/typed-cid.js";
+} from "../../src/storage/typed-cid.ts";
 
 const sigA: PortSignature = { inputs: ["bytes"], outputs: ["digest"] };
 const sigB: PortSignature = { inputs: ["string"], outputs: ["digest"] };

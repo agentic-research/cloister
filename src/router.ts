@@ -9,7 +9,7 @@
  * delivers bytes to the matching route.
  */
 
-import type { Env } from "./types.js";
+import type { Env } from "./types.ts";
 
 export interface EdgeRoute {
   match(request: Request): boolean;
@@ -17,7 +17,11 @@ export interface EdgeRoute {
 }
 
 export class Router {
-  constructor(private readonly routes: readonly EdgeRoute[]) {}
+  private readonly routes: readonly EdgeRoute[];
+
+  constructor(routes: readonly EdgeRoute[]) {
+    this.routes = routes;
+  }
 
   async handle(request: Request, env: Env): Promise<Response> {
     for (const route of this.routes) {

@@ -5,8 +5,8 @@ import {
   decodeToolResult,
   type ToolResult,
   type Content,
-} from "../../src/wire/tool-result.js";
-import { ROSARY_ACTIVE_OK, ROSARY_UNKNOWN_TOOL } from "./fixtures/rosary-tool-result.js";
+} from "../../src/wire/tool-result.ts";
+import { ROSARY_ACTIVE_OK, ROSARY_UNKNOWN_TOOL } from "./fixtures/rosary-tool-result.ts";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const eq  = (a: Uint8Array, b: Uint8Array) =>

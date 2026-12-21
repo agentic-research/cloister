@@ -22,8 +22,8 @@ import {
   buildKekScopeSource,
   HKDF_INFO_PREFIX,
   type KekScope,
-} from "../kek-scope";
-import type { KekSourceEnv } from "../kek-source";
+} from "../kek-scope.ts";
+import type { KekSourceEnv } from "../kek-source.ts";
 
 /** Where a test's port says the vault's host dials KEK_HELPER. */
 const HELPER_AUTHORITY = "127.0.0.1:8786";

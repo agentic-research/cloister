@@ -19,7 +19,7 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { buildDenialAuditEntry } from "../handler.js";
+import { buildDenialAuditEntry } from "../handler.ts";
 
 describe("buildDenialAuditEntry", () => {
   it("emits event + ts; all other fields optional", () => {

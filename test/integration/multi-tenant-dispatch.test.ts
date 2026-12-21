@@ -48,10 +48,10 @@
 //     alice's requests; bob's receives only bob's; neither sees the other
 
 import { describe, expect, it } from "vitest";
-import { instantiate } from "../../src/manifest/runtime.js";
-import { TenantDispatchRoute } from "../../src/routes/tenant-dispatch.js";
-import type { Gateway, TenantDispatchSpec } from "../../src/manifest/types.js";
-import type { Env } from "../../src/types.js";
+import { instantiate } from "../../src/manifest/runtime.ts";
+import { TenantDispatchRoute } from "../../src/routes/tenant-dispatch.ts";
+import type { Gateway, TenantDispatchSpec } from "../../src/manifest/types.ts";
+import type { Env } from "../../src/types.ts";
 
 // ── Manifest fixture ─────────────────────────────────────────────────────
 
@@ -244,7 +244,7 @@ describe("multi-tenant reality smoke: instantiate() → TenantDispatchRoute (clo
     // And must equal disclosure's `constantTimeErrorResponse("not_found")`
     // — the cross-route invariant from §9.4.b + §13.7.1.
     const { constantTimeErrorResponse } = await import(
-      "../../src/storage/disclosure-cursor.js"
+      "../../src/storage/disclosure-cursor.ts"
     );
     const ref = constantTimeErrorResponse("not_found");
     expect(responses[0].status).toBe(ref.status);

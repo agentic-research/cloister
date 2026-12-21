@@ -13,7 +13,7 @@
 // gen/test/emit-workerd-code.test.mjs runs on the built gateway.
 
 import { describe, expect, it } from "vitest";
-import { UNADDRESSED_AUTHORITY, addressed, dialledAuthorities, type CoreEnv } from "../src/core-env";
+import { UNADDRESSED_AUTHORITY, addressed, dialledAuthorities, type CoreEnv } from "../src/core-env.ts";
 
 const envWith = (authorities?: string | null) => ({ CLOISTER_AUTHORITIES: authorities } as unknown as CoreEnv);
 
