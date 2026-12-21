@@ -53,15 +53,17 @@ not. `trustedTier` is its host's tier: lint Inv 6 refuses `true` on an
 input whose host is not hypervisor-tier or that runs in no bundle, and
 refuses an input in a hypervisor-tier bundle that does not declare it.
 
-`mode` values (ADR-0030 §A5). Nothing reads `mode` yet: it round-trips
-through `cluster.toml`, and where an input runs is `host`.
-- `"co-located"` — share a process with the inputs of the same host
-- `"external"` — runs in its own process / container (mache today)
-- `"per-tenant"` — its own workerd per declared tenant (strongest
-  isolation under ADR-0030 §D1)
-- `""` — none declared. ADR-0030 §A5 would take it from the input's
-  server.json `_meta.art.cloister/v1.tenancy.default_mode`, which
-  nothing reads yet
+`mode` is withheld: nothing read it, so the published schema leaves it out
+and the parser refuses it, whatever its value (ADR-0030 §A5, amended
+2026-12-21). Each shape it named is declared by a field that is read:
+- co-located, sharing a process with the inputs of the same host: `host`
+- in a process of its own (mache today): no `host`, and a bundle of the
+  input's own name, or none when it runs outside the cluster
+- once per tenant, the strongest isolation under ADR-0030 §D1: the bundle
+  it runs in declares `perTenant = true` (Per-bundle tenancy, below)
+
+ADR-0030 §A5 would take a default from the input's server.json
+`_meta.art.cloister/v1.tenancy.default_mode`, which nothing reads.
 
 ### 2. `TenantDispatchRow` — per-tenant routing (ADR-0030 §A2)
 
@@ -280,8 +282,10 @@ handles the rest.
 
 `cloister-cedcf3` Phase 1 (2026-06-24) added `perTenant: Bool` to
 `BundleSpec`. Operators declare a bundle as tenant-scoped by setting
-`perTenant = true`; the emitter will (Phase 2) spawn one instance per
-`TenantDispatchRow.name` instead of one cluster-wide bundle.
+`perTenant = true`, and the compose file runs it as one service per
+`tenantDispatch` row that reaches it instead of one cluster-wide service
+(`tenantInstances`, `cli/lib/cluster/connections.mjs`). The other placements
+(Kubernetes, Knative, microVM) read no tenant yet.
 
 > **Vault auth for a per-tenant bundle** is specified in
 > [ADR-0047](../adr/0047-vault-bundle-identity.md): the bundle reaches a

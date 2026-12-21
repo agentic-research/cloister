@@ -180,7 +180,7 @@ test("the cases set every field of every table the published schema offers, and 
   assert.deepEqual([...offered].filter((field) => !covered.has(field)).sort(), [], "a field no case sets");
   assert.deepEqual([...covered].filter((field) => !offered.has(field)).sort(), [], "a case for a field the schema does not offer");
   // The fields this test was written for are among them.
-  for (const field of ["InterlacePolicy.requireInterlock", "Connection.socketPath", "Connection.vaultSlice", "Connection.transport"]) {
+  for (const field of ["InterlacePolicy.requireInterlock", "Connection.socketPath", "Connection.transport"]) {
     assert.ok(covered.has(field), field);
   }
 });

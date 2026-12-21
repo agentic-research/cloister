@@ -469,6 +469,7 @@ type BundleLimits struct {
 
 // Where an input runs in the cluster, and with which inputs.
 type TenancySpec struct {
+	// Unread: a value is refused. Write host, or perTenant on the bundle the input runs in.
 	Mode string `json:"mode"`
 	// Retired: a value is refused. Write host.
 	WorkerdId   string `json:"workerdId"`
@@ -510,8 +511,11 @@ func (u *ConnectionTransportUnion) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// How cloister reaches an input: the transport, and the socket a uds one dials.
 type Connection struct {
-	SocketPath string                   `json:"socketPath"`
+	// The socket a uds connection dials: a canonical absolute path, dialed as written. Only a uds connection takes one.
+	SocketPath string `json:"socketPath"`
+	// Unread: a value is refused. No transport cloister dials carries a credential yet.
 	VaultSlice string                   `json:"vaultSlice"`
 	Transport  ConnectionTransportUnion `json:"transport"`
 }

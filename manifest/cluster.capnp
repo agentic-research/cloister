@@ -524,7 +524,8 @@ struct WorkerdBundle $Traits.doc("A bundle that runs as a Worker inside another 
   # Retired (ADR-0089 §3). Its comment said the path was compiled into the
   # router's image, and nothing read it: a Worker's code is declared where
   # workerd reads it, in its host's config. The ordinal stays (ADR-0004),
-  # and the parser refuses a value.
+  # and the parser refuses it, whatever its value (WITHHELD,
+  # cli/lib/cluster/withheld-fields.mjs).
   entryPoint @0 :Text $Traits.doc("Retired: a value is refused. The host's workerd config declares the Worker's code.");
 
   # The bundle whose workerd this Worker runs in: an external bundle that
@@ -894,13 +895,11 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
 
   # ── Tenancy declaration (ADR-0030 §A5, cloister-0e3004) ──────────
   #
-  # Composable tenancy on top of ADR-0026 inputs. Per ADR-0030's
-  # substrate-as-kernel framing, tenancy is one more composition
-  # dimension the matchmaker resolves alongside provides/requires.
-  #
-  # The input's own server.json `_meta.art.cloister/v1.tenancy`
-  # declares the DEFAULT. This field is the OPERATOR OVERRIDE.
-  # Empty struct (all fields empty) = inherit server.json defaults.
+  # Where the input runs, and with which inputs (ADR-0089 §5). ADR-0030 §A5
+  # frames tenancy as one more composition dimension, with a default the
+  # input's server.json `_meta.art.cloister/v1.tenancy` declares and this
+  # field overrides. Neither the matchmaker nor anything else reads that
+  # block, so an empty field is empty.
   #
   # Append-only ordinal per ADR-0004.
   tenancy @9 :TenancySpec;
@@ -957,7 +956,7 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
 # Transport, endpoint and credential as separate first-class fields. A future
 # data-backend input adds a transport variant and a vaultSlice with no schema
 # break and no connection string.
-struct Connection {
+struct Connection $Traits.doc("How cloister reaches an input: the transport, and the socket a uds one dials.") {
   # Transport kind: a union of Void variants, the variant is the statement.
   #
   # `uds` is the point of this ADR: a same-host MCP server needs NO listening
@@ -969,13 +968,21 @@ struct Connection {
     uds   @1 :Void;   # capnp ToolCall over UDS via the companion dial
   }
 
-  # Filesystem path of the socket, when transport is `uds`. Empty otherwise.
-  socketPath @2 :Text;
+  # The socket a `uds` connection dials, as a canonical absolute path: from
+  # `/`, with no `.` or `..` segment. It is dialed as written. Only a `uds`
+  # connection reads it, so the parser refuses it beside another transport
+  # (ADR-0051 §5, cli/lib/cluster/input-connection.mjs).
+  socketPath @2 :Text $Traits.doc("The socket a uds connection dials: a canonical absolute path, dialed as written. Only a uds connection takes one.");
 
   # Credential for this connection, ALWAYS a vault slice reference, NEVER an
-  # inline secret (ADR-0010). Empty = no credential needed, which is the
-  # same-host UDS case: filesystem permissions are the boundary.
-  vaultSlice @3 :Text;
+  # inline secret (ADR-0010). A same-host UDS connection needs none:
+  # filesystem permissions are the boundary. No transport cloister dials
+  # carries a credential yet, so nothing reads it, and it is withheld
+  # (ADR-0051 §5): the published cluster.toml schema leaves it out and the
+  # parser refuses it, whatever its value (WITHHELD,
+  # cli/lib/cluster/withheld-fields.mjs). The change that adds a transport
+  # carrying a credential reads it, and takes it out of that table.
+  vaultSlice @3 :Text $Traits.doc("Unread: a value is refused. No transport cloister dials carries a credential yet.");
 }
 
 # ── TenancySpec (ADR-0030 §A5 / cloister-0e3004) ─────────────────────────
@@ -991,24 +998,27 @@ struct Connection {
 # (ADR-0089 §5, amended 2026-12-08).
 
 struct TenancySpec $Traits.doc("Where an input runs in the cluster, and with which inputs.") {
-  # Tenancy mode under ADR-0030's composition model:
+  # Unread, and withheld (ADR-0030 §A5, amended 2026-12-21): the published
+  # cluster.toml schema leaves it out and the parser refuses it, whatever
+  # its value (WITHHELD, cli/lib/cluster/withheld-fields.mjs). It named a
+  # shape under ADR-0030's composition model, and a field that is read
+  # declares each:
   #
-  #   "co-located"  — input shares a process with sibling inputs
-  #                   that run in the same host. OSS-launch default;
-  #                   matches today's single-workerd shape.
-  #   "external"    — input runs in its own process / container,
-  #                   reached over an inter-process wire (UDS /
-  #                   loopback HTTP / CF tunnel). Current behavior
-  #                   for Go-native / non-V8 inputs (e.g. mache).
-  #   "per-tenant"  — input gets its own workerd process per declared
-  #                   tenant; strongest isolation under ADR-0030 §D1.
-  #   ""            — none declared. ADR-0030 §A5 would take it from
-  #                   the input's server.json
-  #                   `_meta.art.cloister/v1.tenancy.default_mode`.
+  #   "co-located"  — the input shares a process with sibling inputs that
+  #                   run in the same host: `host`.
+  #   "external"    — the input runs in its own process / container,
+  #                   reached over a connection (UDS / loopback HTTP / CF
+  #                   tunnel): no `host`, and a bundle of the input's own
+  #                   name, or none, outside the cluster (e.g. mache).
+  #   "per-tenant"  — the input runs once per declared tenant, the
+  #                   strongest isolation under ADR-0030 §D1: `perTenant`
+  #                   on the bundle it runs in (ADR-0034).
   #
-  # Nothing reads mode yet: it round-trips through cluster.toml, and where
-  # an input runs is `host`.
-  mode @0 :Text;
+  # ADR-0030 §A5 would take a default from the input's server.json
+  # `_meta.art.cloister/v1.tenancy.default_mode`. If that is built, it
+  # decides what the block may say in the fields that are read, and mode
+  # leaves WITHHELD in the change that reads it.
+  mode @0 :Text $Traits.doc("Unread: a value is refused. Write host, or perTenant on the bundle the input runs in.");
 
   # Retired (ADR-0089 §5): it named the bundle the input runs in, and that
   # bundle need not run workerd. The ordinal is kept (ADR-0004); the parser

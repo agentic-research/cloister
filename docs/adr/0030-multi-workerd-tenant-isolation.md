@@ -498,6 +498,18 @@ reads the server.json `tenancy` block of step 1, so `tenancy.mode` and an
 empty field inherit nothing; the lockfile records no tenancy (step 3); and
 nothing emits a workerd config per input host (step 4).
 
+**Amended 2026-12-21:** nothing reads `tenancy.mode`, so a file may not
+write it. It is withheld (`WITHHELD`, `cli/lib/cluster/withheld-fields.mjs`):
+the published schema leaves it out, and the parser refuses it, whatever its
+value. Each word named a shape that a field which is read declares:
+`co-located` is `host`; `external` is no `host`, with a bundle of the
+input's own name, or none, outside the cluster; `per-tenant` is
+`perTenant = true` on the bundle the input runs in
+([ADR-0034](0034-multi-tenant-access-spec.md)), which the compose file runs
+as one service per tenant. If step 1 is built, it decides what a server.json
+may say of an input's tenancy in those fields, and `mode` leaves the table
+in the change that reads it.
+
 ### Cross-cutting amendment: doc state-of-the-aspiration
 
 Per session feedback, every reference in this ADR to current

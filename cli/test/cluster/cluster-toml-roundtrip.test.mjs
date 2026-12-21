@@ -1211,7 +1211,6 @@ kind                = "external"
 ref     = "github://agentic-research/notme"
 version = "^0.1"
   [inputs.notme.tenancy]
-  mode           = "co-located"
   host           = "router"
   trustedTier    = true
   sharesHostWith = ["signet"]
@@ -1226,23 +1225,21 @@ version = "^0.1"
 [inputs.mache]
 ref     = "github://agentic-research/mache"
 version = "^0.8"
-  [inputs.mache.tenancy]
-  mode = "external"
 `;
   const parsed = await parseTomlToCluster(tomlIn);
-  // notme tenancy: full populate
+  // notme tenancy: every field a file may write
   const notme = parsed.inputs.find((i) => i.name === "notme");
-  assert.equal(notme.tenancy.mode, "co-located");
   assert.equal(notme.tenancy.host, "router");
   assert.equal(notme.tenancy.trustedTier, true);
   assert.deepEqual(notme.tenancy.sharesHostWith, ["signet"]);
-  // mache tenancy: partial — mode set, others default
+  // mache writes no tenancy, and no bundle has its name: it runs outside the
+  // cluster, and every field is its default.
   const mache = parsed.inputs.find((i) => i.name === "mache");
-  assert.equal(mache.tenancy.mode, "external");
   assert.equal(mache.tenancy.host, "");
   assert.equal(mache.tenancy.trustedTier, false);
   assert.deepEqual(mache.tenancy.sharesHostWith, []);
-  // The retired keys parse to their empty defaults and are written by no one.
+  // The withheld keys parse to their empty defaults and are written by no one.
+  assert.equal(notme.tenancy.mode, "");
   assert.equal(notme.tenancy.workerdId, "");
   assert.deepEqual(notme.tenancy.sharesWorkerdWith, []);
   // Roundtrip preserves the populated tenancy declarations.

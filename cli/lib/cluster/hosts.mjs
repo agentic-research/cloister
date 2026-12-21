@@ -362,6 +362,22 @@ export function hostedPortProblem(b, p) {
 }
 
 /**
+ * Why a Worker inside another bundle's workerd may not set entryPoint, which
+ * ADR-0089 §3 retired. The parser refuses the key wherever a cluster.toml
+ * writes it (WITHHELD, withheld-fields.mjs), and assertHosts a value of it in
+ * a Cluster read from anywhere else.
+ *
+ * @param {unknown} name the bundle's name
+ */
+export function retiredEntryPointRefusal(name) {
+  return (
+    `bundle ${JSON.stringify(name)} has kind "workerd", a Worker inside another bundle's workerd, and sets entryPoint, ` +
+    `which is retired: nothing read it. A Worker's code is declared where workerd reads it, in its host's workerd config. ` +
+    `Remove entryPoint (ADR-0089 §3)`
+  );
+}
+
+/**
  * The host link holds, or the file is refused by name (ADR-0089 §3): every
  * hosted Worker names a declared host that runs workerd, a Worker's name is
  * one bundle's within its host, and a hosted Worker declares nothing that
@@ -377,9 +393,7 @@ export function assertHosts(bundles) {
     const hosted = b.kind?.workerd;
     if (hosted) {
       const who = `bundle "${b.name}" has kind "workerd", a Worker inside another bundle's workerd,`;
-      if (text(hosted.entryPoint) !== "") {
-        throw new Error(`${who} and sets entryPoint, which is retired: nothing read it. A Worker's code is declared where workerd reads it, in its host's workerd config. Remove entryPoint (ADR-0089 §3)`);
-      }
+      if (text(hosted.entryPoint) !== "") throw new Error(retiredEntryPointRefusal(b.name));
       const name = text(hosted.host);
       if (name === "") throw new Error(`${who} and names no host. Name the bundle whose workerd it runs in: [bundles.workerd] host = "<bundle>" (ADR-0089 §3)`);
       if (worker === "") throw new Error(`${who} and names no Worker. Set workerdServiceName to its service's name in the workerd config of "${name}" (ADR-0089 §3)`);
@@ -415,6 +429,21 @@ export function assertHosts(bundles) {
 const list = (v) => (Array.isArray(v) ? v : []);
 
 /**
+ * The refusal of each tenancy key ADR-0089 §5 retired, by key: what it said,
+ * and what to write instead. The parser refuses either key where a
+ * cluster.toml writes it (WITHHELD, withheld-fields.mjs), and inputHosts a
+ * value of one in a Cluster read from anywhere else.
+ *
+ * @type {Readonly<Record<string, (table: string, value: unknown) => string>>}
+ */
+export const RETIRED_TENANCY = Object.freeze({
+  workerdId: (table, value) =>
+    `${table} sets workerdId, which is retired: it named the bundle the input runs in, and that bundle need not run workerd. Write host = ${JSON.stringify(text(value))} (ADR-0089 §5)`,
+  sharesWorkerdWith: (table, value) =>
+    `${table} sets sharesWorkerdWith, which is retired. Write sharesHostWith = ${JSON.stringify(list(value))} (ADR-0089 §5)`,
+});
+
+/**
  * The bundle each input runs in (ADR-0089 §5, amended 2026-12-08): the
  * bundle its `tenancy.host` names, or else the bundle that has the input's
  * own name. An input with neither runs outside the cluster, reached by a
@@ -432,21 +461,6 @@ const list = (v) => (Array.isArray(v) ? v : []);
  *   `hosts` maps each input that runs in a bundle of the cluster to that
  *   bundle, and `byHost` each such bundle to its inputs, in declared order
  */
-/**
- * The refusal of each tenancy key ADR-0089 §5 retired, by key: what it said,
- * and what to write instead. The parser refuses either key where a
- * cluster.toml writes it (toml-to-cluster.mjs, RETIRED), and inputHosts a
- * value of one in a Cluster read from anywhere else.
- *
- * @type {Readonly<Record<string, (table: string, value: unknown) => string>>}
- */
-export const RETIRED_TENANCY = Object.freeze({
-  workerdId: (table, value) =>
-    `${table} sets workerdId, which is retired: it named the bundle the input runs in, and that bundle need not run workerd. Write host = ${JSON.stringify(text(value))} (ADR-0089 §5)`,
-  sharesWorkerdWith: (table, value) =>
-    `${table} sets sharesWorkerdWith, which is retired. Write sharesHostWith = ${JSON.stringify(list(value))} (ADR-0089 §5)`,
-});
-
 export function inputHosts(inputs, bundles) {
   const declaredBundles = new Set(bundles.map((b) => b.name));
   const names = new Set(inputs.map((i) => i.name));

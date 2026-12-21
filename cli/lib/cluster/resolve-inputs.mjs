@@ -71,6 +71,7 @@ import { writeLockfile } from "./lockfile.mjs";
 import { imageName, isSha256Digest, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
+import { udsSocketPath } from "./input-connection.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "../../..");
@@ -1139,33 +1140,6 @@ export function declaredTransportTypes(doc) {
   return out;
 }
 
-/**
- * The socket path when an input declares `transport = "uds"`, else null.
- *
- * A uds transport with an EMPTY socketPath is rejected rather than defaulted:
- * there is no sensible default socket, and silently falling back to mcpProxy
- * would resolve an operator's declared intent into a different transport
- * without saying so. Fail closed and name the input (ADR-0051).
- *
- * @param {object} spec
- * @returns {string|null}
- */
-export function udsSocketPath(spec) {
-  const c = spec && typeof spec === "object" ? spec.connection : undefined;
-  if (!c || typeof c !== "object") return null;
-  const t = c.transport;
-  const isUds = typeof t === "string" ? t === "uds" : !!(t && typeof t === "object" && "uds" in t);
-  if (!isUds) return null;
-  const path = typeof c.socketPath === "string" ? c.socketPath.trim() : "";
-  if (path === "") {
-    throw new Error(
-      `input "${spec.name}" declares connection.transport = "uds" with no socketPath — ` +
-      `a uds connection must name the socket to dial`,
-    );
-  }
-  return path;
-}
-
 export function deriveGeneratedBackends(spec, meta, doc = null) {
   const urlBinding     = typeof spec.urlBinding     === "string" ? spec.urlBinding     : "";
   const serviceBinding = typeof spec.serviceBinding === "string" ? spec.serviceBinding : "";
@@ -1177,7 +1151,8 @@ export function deriveGeneratedBackends(spec, meta, doc = null) {
   // requiresSession is deliberately NOT threaded onto a udsForward row: the MCP
   // session lifecycle is a Streamable-HTTP concern, and a capnp-over-UDS call
   // has no HTTP request to carry `Mcp-Session-Id` on. Emitting it would be a
-  // field the transport cannot honour.
+  // field the transport cannot honour. The socket is read by the rule the
+  // parser holds every input to (input-connection.mjs, ADR-0051 §5).
   const uds = udsSocketPath(spec);
 
   // requiresSession is DERIVED from the transport the server declares, and there

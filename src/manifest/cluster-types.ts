@@ -285,9 +285,17 @@ export interface InputSpec {
  */
 export interface Connection {
   transport:   ConnectionTransport;
-  /** Socket path when transport is `uds`; empty otherwise. */
+  /**
+   * The socket a `uds` connection dials, as a canonical absolute path, dialed
+   * as written; empty for any other transport. The parser refuses it
+   * otherwise (ADR-0051 §5, `cli/lib/cluster/input-connection.mjs`).
+   */
   socketPath:  string;
-  /** Vault slice reference — never an inline secret (ADR-0010). Empty = none. */
+  /**
+   * Vault slice reference — never an inline secret (ADR-0010). Unread: no
+   * transport cloister dials carries a credential yet, so the parser refuses
+   * it (ADR-0051 §5) and it is always empty.
+   */
   vaultSlice:  string;
 }
 
@@ -304,13 +312,11 @@ export type ConnectionTransport =
  */
 export interface TenancySpec {
   /**
-   * Tenancy mode:
-   *   - `"co-located"` — share a process with siblings of the same host
-   *   - `"external"`   — own process/container, reached over wire
-   *   - `"per-tenant"` — own workerd per declared tenant (strongest)
-   *   - `""`           — none declared
-   *
-   * Nothing reads mode yet: where an input runs is `host`.
+   * Unread, so the parser refuses it (ADR-0030 §A5, amended 2026-12-21) and
+   * it is always empty. Each shape it named is declared by a field that is
+   * read: co-located is `host`; external is no `host`, with a bundle of the
+   * input's own name or none; per-tenant is `perTenant` on the bundle the
+   * input runs in (ADR-0034).
    */
   mode?: string;
   /** Retired (ADR-0089 §5): the parser refuses a value. Write `host`. */
