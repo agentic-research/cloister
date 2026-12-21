@@ -217,6 +217,36 @@ are useful for checking your setup before a demo.
 
 ---
 
+## How a run ends
+
+A run ends when the harness does, with the harness's exit status (128 plus the
+signal's number when a signal ended it). It ends with 1 when cloister's router
+or the harness shim ends first, or when a process the run starts cannot start.
+A companion Worker that ends costs the routes its binding serves, and the run
+goes on.
+
+| Signal to `cloister run` | Before the harness starts | While it runs |
+|---|---|---|
+| SIGTERM, SIGHUP | stops the run | stops the run |
+| SIGINT (Ctrl-C), SIGQUIT (`Ctrl-\`) | stops the run | left to the harness, which the terminal sends it to as well |
+
+A run a signal stopped ends with 128 plus the signal's number: 130 for Ctrl-C,
+143 for SIGTERM, 129 for SIGHUP. With `--no-sandbox` no harness starts, so the
+run goes on until a signal stops it.
+
+However a run ends, it then stops what it started and removes what it wrote.
+cloister's router, the shim and each companion Worker run in a process group of
+their own, and the run stops the group, so wrangler's workerd goes with it:
+SIGTERM, then SIGKILL after five seconds. The harness runs in cloister's own
+group, so the run signals the harness alone, and what the harness started is
+the harness's to stop. The run removes `.dev.vars`, the confinement manifest
+and the policy, and the run's scratch directory once the harness has ended. A
+stop while the identity is minted, or a mint that fails, leaves none of them.
+Only a cloister killed outright (`kill -9`) leaves them, with its processes
+still holding their ports, which the next run refuses to start on.
+
+---
+
 ## Skills
 
 Skills reach the harness through the `skills` directory of its state directory,
@@ -355,8 +385,10 @@ while the health check polled 8787 and got a healthy 200 **from the stale
 server**: the run reported success while the shim talked to an old build. Five
 leaks accumulated that way during testing (8787–8791).
 
-The leak itself is fixed too — each run owns its process group, so teardown
-takes `cloister → wrangler → workerd` with it instead of only the leader.
+The leak itself is fixed too — each process a run starts beside the harness
+leads a process group of its own, and the run stops the group, so it takes
+`cloister → wrangler → workerd` with it instead of only the leader ([How a run
+ends](#how-a-run-ends)).
 
 **No subscription auth**, as above. Custody lane only.
 

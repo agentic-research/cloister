@@ -147,7 +147,15 @@ export const COMMANDS = [
       "harness's working directory. WHICH repos you name does not change the " +
       "attested confinement digest — the manifest holds symbolic paths — but HOW " +
       "MANY does, because more writable roots is a wider boundary and the cert " +
-      "commits to the shape.",
+      "commits to the shape.\n\n" +
+      "A run ends when the harness does, with the harness's status, and with 1 when " +
+      "cloister's router or the harness shim ends first or a process the run starts " +
+      "cannot start. SIGTERM and SIGHUP stop a run, as SIGINT (Ctrl-C) and SIGQUIT do " +
+      "before the harness starts: while it runs, cloister leaves those two to the " +
+      "harness, which the terminal sends them to as well. A run a signal stopped ends with 128 plus the " +
+      "signal's number. However it ends, it stops what it started, each process with " +
+      "what that process started (SIGTERM, then SIGKILL after five seconds), and " +
+      "removes the files it wrote.",
     flags: [
       { flag: "--repo", value: "<abs>", required: "name the ONLY directory the harness may touch", repeatable: true,
         summary: "a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: they would make the attested shape claim more roots than the confinement has" },
@@ -182,7 +190,11 @@ export const COMMANDS = [
     summary: "Run Cloister locally on port 8787",
     detail:
       "Loads .env.local without a shell, checks for conflicting configuration " +
-      "sources, and runs the local Worker directly. Run `cloister dev bootstrap` first.",
+      "sources, and runs the local Worker directly, in a process group of its own. " +
+      "SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop that group (SIGTERM, then " +
+      "SIGKILL after five seconds), and it ends with 0 once the group has ended, or 1 " +
+      "when the group had to be killed. A Worker that ends by itself ends it with the " +
+      "Worker's status, or 1 when a signal ended the Worker. Run `cloister dev bootstrap` first.",
     flags: [
       { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
     ],
@@ -196,7 +208,9 @@ export const COMMANDS = [
       "Fetches LLO's leyline_sign.wasm, checked against the digest schema-bridge.lock.json pins, " +
       "and builds cloister_cas.wasm for wasm32 with cargo, which rebuilds only what changed. " +
       "Run it before a tool that bundles the Worker (wrangler, vitest's Workers pool); " +
-      "`cloister dev serve` runs it itself.",
+      "`cloister dev serve` runs it itself. cargo runs in a process group of its own: " +
+      "SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop it and the download, and end " +
+      "the command with 128 plus the signal's number.",
     flags: [
       { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
     ],

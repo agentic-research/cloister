@@ -11,10 +11,11 @@
 // `cli/test/dev/worker-artifacts.test.mjs` asserts that every `.wasm` import
 // under src/ is one of WORKER_WASM, so a new import cannot repeat the gap.
 
-import { spawnSync as nodeSpawnSync } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync as nodeExistsSync } from "node:fs";
 import { resolve } from "node:path";
 
+import { runInGroup } from "../child-processes.mjs";
 import { ensureWasm as fetchPinnedWasm } from "../runtime/llo-release.mjs";
 import { LocalDevError } from "./router.mjs";
 
@@ -47,28 +48,36 @@ export const WORKER_WASM = [
  * freshness check makes a warm build a no-op, while "skip if it exists" would
  * serve a module built from an older pin after a bump.
  *
+ * cargo runs in a process group of its own, and `stop` stops it, with every
+ * rustc it started, as it stops the download (./child-processes.mjs): a stop
+ * ends the build at once, not when the build ends. The caller hears the stop.
+ *
  * @param {{root: string, env?: Record<string, string|undefined>,
- *          spawnSync?: Function, existsSync?: (p: string) => boolean,
- *          ensureWasm?: (name: string) => Promise<string>,
- *          log?: (m: string) => void}} options
+ *          spawn?: Function, existsSync?: (p: string) => boolean,
+ *          ensureWasm?: (name: string, options: {signal?: AbortSignal}) => Promise<string>,
+ *          log?: (m: string) => void, stop?: AbortSignal}} options
+ * @throws the stop's reason when `stop` is aborted
  */
 export async function ensureWorkerArtifacts({
   root,
   env = process.env,
-  spawnSync = nodeSpawnSync,
+  spawn = nodeSpawn,
   existsSync = nodeExistsSync,
   ensureWasm,
   log = (m) => process.stderr.write(`${m}\n`),
+  stop,
 }) {
   if (!root) throw new LocalDevError("a Cloister checkout directory is required");
   const checkout = resolve(root);
-  const fetchWasm = ensureWasm ?? ((name) => fetchPinnedWasm(name, { root: checkout }));
+  const fetchWasm = ensureWasm ?? ((name, options) => fetchPinnedWasm(name, { root: checkout, ...options }));
 
   for (const m of WORKER_WASM) {
+    stop?.throwIfAborted();
     if (m.source === "llo") {
       try {
-        await fetchWasm(m.name);
+        await fetchWasm(m.name, { signal: stop });
       } catch (e) {
+        stop?.throwIfAborted();
         throw new LocalDevError(
           `could not provide ${m.path}: ${e instanceof Error ? e.message : String(e)}`,
         );
@@ -79,20 +88,29 @@ export async function ensureWorkerArtifacts({
     if (!existsSync(resolve(checkout, m.path))) {
       log(`cloister — building ${m.path} (first run in this checkout)`);
     }
-    const r = spawnSync(
-      "cargo",
-      ["build", "--release", "--target", "wasm32-unknown-unknown", "-p", m.pkg],
-      {
-        cwd: resolve(checkout, "rs"),
-        // Same as rs/Taskfile.yml: a machine-global wrapper (sccache) is not a
-        // dependency of this build.
-        env: { ...env, RUSTC_WRAPPER: "" },
-        stdio: ["ignore", "ignore", "inherit"],
-      },
-    );
-    if (r.error || r.status !== 0) {
+    /** Why cargo did not build the module, or "" when it did. */
+    let failure = "";
+    try {
+      const r = await runInGroup(
+        "cargo",
+        ["build", "--release", "--target", "wasm32-unknown-unknown", "-p", m.pkg],
+        {
+          spawn,
+          cwd: resolve(checkout, "rs"),
+          // Same as rs/Taskfile.yml: a machine-global wrapper (sccache) is not a
+          // dependency of this build.
+          env: { ...env, RUSTC_WRAPPER: "" },
+          stop,
+        },
+      );
+      if (r.status !== 0) failure = r.signal ? `ended by ${r.signal}` : `exit ${r.status}`;
+    } catch (e) {
+      stop?.throwIfAborted();
+      failure = e instanceof Error ? e.message : String(e);
+    }
+    if (failure) {
       throw new LocalDevError(
-        `building ${m.path} failed (cargo exit ${r.status ?? r.error?.message}).\n` +
+        `building ${m.path} failed (cargo ${failure}).\n` +
         `  The Worker imports it, so wrangler cannot start without it.\n` +
         `  Needs Rust with the wasm32 target: rustup target add wasm32-unknown-unknown`,
       );

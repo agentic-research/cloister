@@ -2,9 +2,10 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
-import { constants, tmpdir } from "node:os";
+import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
+import { signalGroup, signalStatus } from "../child-processes.mjs";
 import { STOP_SIGNALS } from "../stop-signals.mjs";
 
 function discoverIn(root, directory, accepts) {
@@ -161,9 +162,6 @@ function removeAll(directory, remove) {
   }
 }
 
-/** The status a shell gives a process that a signal ended: 128 plus the signal's number. */
-const signalStatus = (signal) => 128 + constants.signals[signal];
-
 /**
  * Kill the tests: every process of the group their process leads, which is
  * the tests' runner, each test file's process, and what a test started
@@ -174,25 +172,12 @@ const signalStatus = (signal) => 128 + constants.signals[signal];
  * with that directory. What one made elsewhere is left: a socket's directory
  * under /tmp, and a process it gave a group of its own.
  *
- * Only while the leader is this run's child. Its id is the group's, and once
- * it has been reaped the id names nothing this run started, and may come to
- * name another program's group (signalGroup, dev/cluster-dev.mjs).
+ * Only while the leader is this run's child (signalGroup,
+ * cli/lib/child-processes.mjs).
  *
  * @returns {string | null} why the tests could not be killed, or null
  */
-function killTests(child) {
-  if (child.exitCode !== null || child.signalCode !== null) return null;
-  try {
-    // A process that was started has an id. What stands in for one in a
-    // test has none, and is asked itself.
-    if (typeof child.pid === "number") process.kill(-child.pid, "SIGKILL");
-    else child.kill("SIGKILL");
-  } catch (error) {
-    // ESRCH: every process of the group has ended, and the leader's exit follows.
-    if (error.code !== "ESRCH") return error.message;
-  }
-  return null;
-}
+const killTests = (child) => signalGroup(child, "SIGKILL");
 
 /**
  * Run the Node tests, and say last what the run found.

@@ -2,12 +2,15 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { main } from "../../commands/dev.mjs";
+import { main, waitForChild } from "../../commands/dev.mjs";
+import { StopRequested, listenForStop } from "../../lib/child-processes.mjs";
+import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
 import { main as cli } from "../../index.mjs";
 import { checkoutProblem } from "../../lib/dev/checkout.mjs";
 import { COMMANDS } from "../../surface.mjs";
@@ -36,15 +39,29 @@ test("dev bootstrap accepts an explicit checkout directory", async () => {
   assert.deepEqual(calls[0].env, { FIXTURE: "1" });
 });
 
+/**
+ * What the dev commands hear a stop from, in a test: the signals of an
+ * emitter of its own, and no standard stream.
+ */
+function heard() {
+  const signals = new EventEmitter();
+  return { signals, listenForStop: (options) => listenForStop({ ...options, signals, streams: [] }) };
+}
+
 test("dev serve starts the first-party router and waits for its exit", async () => {
   const child = { pid: 42 };
+  const { signals, listenForStop: listen } = heard();
   let started;
   let ensured;
   const code = await main(["serve", "--dir", CHECKOUT], {
+    listenForStop: listen,
     ensureWorkerArtifacts: async (options) => { ensured = options; },
     startLocalRouter: (options) => { started = options; return child; },
-    waitForChild: async (value) => {
+    waitForChild: async (value, { stop }) => {
       assert.equal(value, child);
+      // Every stop signal is heard while the router runs, and handed to the wait.
+      assert.deepEqual(STOP_SIGNALS.map((signal) => signals.listenerCount(signal)), STOP_SIGNALS.map(() => 1));
+      assert.equal(stop.aborted, false);
       return 7;
     },
     log: () => {},
@@ -55,6 +72,82 @@ test("dev serve starts the first-party router and waits for its exit", async () 
   // The Worker's wasm must be provided BEFORE the router starts (cloister-1b92fa).
   assert.equal(ensured.root, CHECKOUT);
   assert.equal(code, 7);
+  assert.deepEqual(STOP_SIGNALS.map((signal) => signals.listenerCount(signal)), STOP_SIGNALS.map(() => 0));
+});
+
+/** A router stand-in, with no id: a stop asks it itself (cli/lib/child-processes.mjs). */
+function router() {
+  return Object.assign(new EventEmitter(), {
+    exitCode: null,
+    signalCode: null,
+    kill: () => true,
+    end(code, signal) {
+      this.exitCode = code;
+      this.signalCode = signal;
+      this.emit("exit", code, signal);
+    },
+  });
+}
+
+test("dev serve, asked to stop, stops the router's group and ends with 0 once it has ended", async () => {
+  const child = router();
+  const stop = new AbortController();
+  const stopped = [];
+  const waited = waitForChild(child, {
+    stop: stop.signal,
+    stopGroup: async (value) => { stopped.push(value); return "ended"; },
+  });
+  stop.abort(new StopRequested("SIGTERM"));
+  // The router's own exit after the stop changes nothing: the stop decides.
+  child.end(null, "SIGTERM");
+  assert.equal(await waited, 0);
+  assert.deepEqual(stopped, [child]);
+});
+
+test("dev serve ends with 1 when the router had to be killed, or did not end", async () => {
+  for (const how of ["killed", "running"]) {
+    const child = router();
+    const stop = new AbortController();
+    const errors = [];
+    const waited = waitForChild(child, { stop: stop.signal, stopGroup: async () => how, errLog: (m) => errors.push(m) });
+    stop.abort(new StopRequested("SIGINT"));
+    assert.equal(await waited, 1, how);
+    assert.equal(errors.length, how === "running" ? 1 : 0, errors.join("\n"));
+  }
+});
+
+test("a router that ends by itself gives dev serve its status, and 1 when a signal ended it", async () => {
+  const exits = [[3, null, 3], [0, null, 0], [null, "SIGKILL", 1]];
+  for (const [code, signal, expected] of exits) {
+    const child = router();
+    const stop = new AbortController();
+    const waited = waitForChild(child, { stop: stop.signal, stopGroup: async () => assert.fail("nothing to stop") });
+    child.end(code, signal);
+    assert.equal(await waited, expected);
+    // A stop after the router has ended stops nothing.
+    stop.abort(new StopRequested("SIGTERM"));
+  }
+});
+
+test("a stop before the router starts: dev serve starts nothing and ends with 0; dev wasm ends with the signal's status", async () => {
+  for (const [subcommand, expected] of [["serve", 0], ["wasm", 128 + 15]]) {
+    const { signals, listenForStop: listen } = heard();
+    const errors = [];
+    const code = await main([subcommand, "--dir", CHECKOUT], {
+      listenForStop: listen,
+      ensureWorkerArtifacts: ({ stop }) => new Promise((_resolve, reject) => {
+        stop.addEventListener("abort", () => reject(stop.reason));
+        signals.emit("SIGTERM", "SIGTERM");
+      }),
+      startLocalRouter: () => assert.fail("started after the stop"),
+      log: () => {},
+      errLog: (m) => errors.push(m),
+      env: {},
+    });
+    assert.equal(code, expected, subcommand);
+    assert.deepEqual(errors, [`cloister dev ${subcommand}: stopped by SIGTERM; stopping`]);
+    assert.deepEqual(STOP_SIGNALS.map((signal) => signals.listenerCount(signal)), STOP_SIGNALS.map(() => 0));
+  }
 });
 
 // Each task that bundles the Worker runs `dev wasm` (worker:wasm,
@@ -63,6 +156,7 @@ test("dev serve starts the first-party router and waits for its exit", async () 
 test("dev wasm provides the Worker's wasm modules and starts nothing", async () => {
   let ensured;
   const code = await main(["wasm", "--dir", CHECKOUT], {
+    listenForStop: heard().listenForStop,
     ensureWorkerArtifacts: async (options) => { ensured = options; },
     startLocalRouter: () => assert.fail("dev wasm starts no router"),
     log: () => {},
@@ -77,6 +171,7 @@ test("dev wasm provides the Worker's wasm modules and starts nothing", async () 
 test("dev wasm fails, naming the module, when one cannot be provided", async () => {
   const errors = [];
   const code = await main(["wasm", "--dir", CHECKOUT], {
+    listenForStop: heard().listenForStop,
     ensureWorkerArtifacts: async () => { throw new Error("building rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm failed"); },
     log: () => {},
     errLog: (m) => errors.push(m),

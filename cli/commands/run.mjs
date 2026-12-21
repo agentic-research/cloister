@@ -63,6 +63,7 @@ import { helpFor } from "../help.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { renderCommandHelp } from "../surface.mjs";
 import { fileURLToPath } from "node:url";
+import { StopRequested } from "../lib/child-processes.mjs";
 import {
   describeRun, launch, validateWorkdirSet, LaunchUsageError, PreconditionError,
 } from "../lib/harness/launch.mjs";
@@ -348,9 +349,13 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   try {
     const { session } = await launchImpl(request, { errLog, ...deps.launchDeps });
     if (!session) return 0;
+    // The run's status: the harness's, or the stop's (`launchSession`).
     const end = await session.done;
     return end.code ?? 0;
   } catch (e) {
+    // A run stopped before its harness ran ends as a signal ends a command, so
+    // a script can tell it from one that finished. The launch said so.
+    if (e instanceof StopRequested) return e.exitCode;
     if (e instanceof LaunchUsageError) { errLog(`cloister run: ${e.message}`); return 2; }
     if (e instanceof PreconditionError) { errLog(`cloister run: ${e.message}`); return e.exitCode; }
     errLog(`cloister run: ${e.message}`);

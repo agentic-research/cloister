@@ -971,8 +971,12 @@ Two lanes, chosen by whether `ANTHROPIC_API_KEY` is set:
 ### A run owns its processes
 
 `cloister run` starts cloister itself, a lease shim, optionally companion
-Workers, and the tool. Each is spawned into **its own process group**, and
-teardown signals the group.
+Workers, and the tool. Each but the tool is spawned into **its own process
+group**, and the run stops the group: SIGTERM, then SIGKILL when it has not
+ended within five seconds (`stopGroup`, `cli/lib/child-processes.mjs`). The
+tool runs in cloister's own group, where the terminal sends it Ctrl-C, and the
+run signals the tool alone: that group may hold the shell that started
+cloister. What the tool starts is the tool's to stop.
 
 This is not tidiness. `task dev` starts wrangler which starts workerd — those
 are grandchildren, and killing only the leader left them holding ports. Because

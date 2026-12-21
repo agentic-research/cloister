@@ -33,7 +33,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 import {
-  confinementManifest, resolveCompanionWorkers, assertPortsFree, killProcessGroup, envStripFor,
+  confinementManifest, resolveCompanionWorkers, assertPortsFree, envStripFor,
 } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 
@@ -381,25 +381,9 @@ test("assertPortsFree: a busy port is FAIL-CLOSED, and says how to clear it", ()
   assert.match(err.message, /wrangler does NOT fail on a busy port/);
 });
 
-test("killProcessGroup signals the GROUP, not just the leader", () => {
-  const signalled = [];
-  const realKill = process.kill;
-  // @ts-ignore — swapped for the assertion, restored below
-  process.kill = (pid, sig) => { signalled.push([pid, sig]); };
-  try {
-    killProcessGroup({ pid: 4242, kill: () => signalled.push(["direct", null]) });
-  } finally {
-    process.kill = realKill;
-  }
-  // NEGATIVE pid = the process group. A positive pid here is the leak.
-  assert.deepEqual(signalled, [[-4242, "SIGTERM"]]);
-});
-
-test("killProcessGroup falls back to the leader when no group exists", () => {
-  let direct = 0;
-  killProcessGroup({ pid: undefined, kill: () => { direct++; } });
-  assert.equal(direct, 1, "a platform without process groups must still stop the leader");
-});
+// A run stops each child it starts by its process group, so what wrangler
+// starts (workerd) ends with it: `stopGroup`, held in
+// cli/test/child-processes.test.mjs with a real group and its grandchild.
 
 test("several bindings on ONE service launch ONE process", () => {
   // Real shape, not hypothetical: cloister binds notme-bot three times — NOTME

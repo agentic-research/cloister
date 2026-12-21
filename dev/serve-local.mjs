@@ -109,6 +109,7 @@ import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { addressFlags, authorityOf, hostBindings } from "../cli/lib/cluster/worker-connections.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
 import { TRUSTED_CERTIFICATES } from "../lint/lib/workerd-config.mjs";
 
 /**
@@ -357,7 +358,10 @@ async function main(argv) {
   }
   const workerd = workerdBinary();
   const child = spawn(workerd, serveArgs({ store, addresses, extra }), { stdio: "inherit", env: environment });
-  for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) process.on(signal, () => child.kill(signal));
+  // Each signal that asks this to stop asks workerd to, and this ends when it
+  // does, with its status: one this did not hear (SIGQUIT, once) ended this
+  // and left workerd serving.
+  for (const signal of STOP_SIGNALS) process.on(signal, () => child.kill("SIGTERM"));
   child.on("error", (e) => {
     console.error(`serve:local: could not start ${workerd}: ${e.message}`);
     process.exit(1);

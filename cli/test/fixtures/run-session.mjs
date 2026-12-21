@@ -1,0 +1,100 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A confined run's session, on a machine of the test's own: the plan and the
+// setup `launchSession` takes (cli/lib/harness/launch.mjs), and seams that
+// start stand-ins (./stand-ins.mjs) where it starts processes.
+
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { scratchPath } from "../../lib/harness/run-filesystem.mjs";
+import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
+import { sendNoSignals, standIn } from "./stand-ins.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
+/** The shipped harness targets, which a run's plan names. */
+const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
+
+/**
+ * A directory of the test's own, removed when it ends.
+ *
+ * @param {import("node:test").TestContext} t
+ * @param {string} prefix
+ */
+export function testDirectory(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/**
+ * A confined session's plan and setup, and seams whose processes are
+ * stand-ins: `started` lists each the session spawned, `router` is the one
+ * `startLocalRouter` starts. The test fails when a signal reaches a real
+ * process (`sendNoSignals`).
+ *
+ * @param {import("node:test").TestContext} t
+ * @param {{companions?: object[]}} [options]  companion Workers, as `resolvePlan` reads them
+ */
+export function confinedSession(t, { companions = [] } = {}) {
+  const root = testDirectory(t, "run-session-root-");
+  const repo = testDirectory(t, "run-session-repo-");
+  const scratchDir = scratchPath(testDirectory(t, "run-session-tmp-"));
+  const target = SHIPPED.targets.find((row) => row.name === DEFAULT_TARGET);
+  const devVars = join(root, ".dev.vars");
+  writeFileSync(devVars, "written by setup");
+  const plan = {
+    root,
+    target,
+    auth: { mode: "audit" },
+    shimPort: "8799",
+    baseUrl: "http://127.0.0.1:8799/vault/proxy/fixture",
+    confinementManifest: {},
+    companions,
+    sandbox: {
+      provider: "nono",
+      confineBin: "/nonexistent-cloister/libexec/cloister-harness",
+      workdirs: [repo],
+      installDir: null,
+      skillStore: null,
+      scratchDir,
+      configFile: join(root, "fixture-state.json"),
+      stateDir: join(root, "fixture-state"),
+      filesystem: { grants: [], deny: [] },
+      harnessBin: "/nonexistent-harness/bin/harness",
+      harnessArgs: [],
+    },
+  };
+  const artifacts = {
+    identity: {
+      certDerB64Url: "cert", masterPubB64Std: "master", peerFp: "fp", epoch: 1,
+      ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
+    },
+    ephemeralPaths: [devVars],
+  };
+  /** @type {{command: string, args: string[], options: any, child: ReturnType<typeof standIn>}[]} */
+  const started = [];
+  const router = standIn({ pid: 4999 });
+  const deps = {
+    env: {},
+    errLog: () => {},
+    spawn: (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {any} */ options) => {
+      const child = standIn({ pid: 5000 + started.length });
+      started.push({ command, args, options, child });
+      return child;
+    },
+    startLocalRouter: () => router,
+    assertPortsFree: () => {},
+    waitForHealth: async () => {},
+    waitForPort: async () => {},
+    // Asked to stop, a stand-in's group stops: it is the stand-in alone.
+    stopGroup: async (/** @type {ReturnType<typeof standIn>} */ child) => {
+      child.kill("SIGTERM");
+      return /** @type {const} */ ("ended");
+    },
+  };
+  sendNoSignals(t);
+  return { plan, artifacts, deps, started, router, devVars, scratchDir };
+}

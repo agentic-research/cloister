@@ -12,56 +12,17 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync,
-  writeFileSync,
+  existsSync, mkdirSync, readFileSync, realpathSync, statSync, symlinkSync, writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { basename, dirname, join } from "node:path";
 
 import { launchSession, PreconditionError } from "../../lib/harness/launch.mjs";
+import { confinedSession, testDirectory as scratch } from "../fixtures/run-session.mjs";
+import { standIn } from "../fixtures/stand-ins.mjs";
 import {
   makeScratch, removeScratch, SCRATCH_PREFIX, scratchPath,
 } from "../../lib/harness/run-filesystem.mjs";
-import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
-
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
-const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
-
-/** A directory of the test's own, removed when it ends. */
-function scratch(t, prefix) {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
-
-/**
- * A stand-in for a process a run starts: it ends when it is told to, or when
- * it is sent a signal it ends on. It signals nothing real.
- */
-function stand_in({ pid = 4242, endsOn = ["SIGTERM", "SIGKILL"] } = {}) {
-  const child = Object.assign(new EventEmitter(), {
-    pid: /** @type {number | undefined} */ (pid),
-    exitCode: /** @type {number | null} */ (null),
-    signalCode: /** @type {string | null} */ (null),
-    /** @type {string[]} */
-    signals: [],
-    kill(signal = "SIGTERM") {
-      child.signals.push(signal);
-      if (endsOn.includes(signal)) child.end(null, signal);
-      return true;
-    },
-    end(code = /** @type {number | null} */ (0), signal = /** @type {string | null} */ (null)) {
-      if (child.exitCode !== null || child.signalCode !== null) return;
-      child.exitCode = code;
-      child.signalCode = signal;
-      child.emit("exit", code, signal);
-    },
-  });
-  return child;
-}
 
 /** A tree for the agent's scratch, holding a file, a directory and a link to `victim`. */
 function writtenScratch(t, victim) {
@@ -108,7 +69,7 @@ test("the scratch directory is removed once the agent has ended, and no link in 
   const victim = scratch(t, "run-scratch-victim-");
   writeFileSync(join(victim, "kept"), "the operator's");
   const dir = writtenScratch(t, victim);
-  const agent = stand_in();
+  const agent = standIn();
   const logged = [];
   const removing = removeScratch(dir, agent, { log: (line) => logged.push(line) });
   // It waits for the agent, so nothing still writes the tree.
@@ -123,13 +84,13 @@ test("the scratch directory is removed once the agent has ended, and no link in 
 
 test("an agent that does not end is sent KILL, and its tree is left, and named, if it still has not", async (t) => {
   const victim = scratch(t, "run-scratch-victim-");
-  const killed = stand_in({ endsOn: ["SIGKILL"] });
+  const killed = standIn({ endsOn: ["SIGKILL"] });
   const dir = writtenScratch(t, victim);
   await removeScratch(dir, killed, { log: (line) => assert.fail(line), graceMs: 10 });
   assert.deepEqual(killed.signals, ["SIGKILL"]);
   assert.equal(existsSync(dir), false);
 
-  const stubborn = stand_in({ endsOn: [] });
+  const stubborn = standIn({ endsOn: [] });
   const left = writtenScratch(t, victim);
   const logged = [];
   await removeScratch(left, stubborn, { log: (line) => logged.push(line), graceMs: 10 });
@@ -143,7 +104,7 @@ test("an agent that never started is not waited for, and a removal that fails is
   const dir = writtenScratch(t, victim);
   const logged = [];
   // One that never started has no pid, and never ends.
-  const never = stand_in({ endsOn: [] });
+  const never = standIn({ endsOn: [] });
   never.pid = undefined;
   await removeScratch(dir, never, {
     log: (line) => logged.push(line),
@@ -162,62 +123,6 @@ test("a directory a run did not make is never removed", async (t) => {
 });
 
 // ── a session makes the scratch it grants, and removes it ─────────────────
-
-/** A confined session's plan and setup, on a machine of the test's own. */
-function confinedSession(t) {
-  const root = scratch(t, "run-scratch-root-");
-  const repo = scratch(t, "run-scratch-repo-");
-  const scratchDir = scratchPath(scratch(t, "run-scratch-tmp-"));
-  const target = SHIPPED.targets.find((row) => row.name === DEFAULT_TARGET);
-  const devVars = join(root, ".dev.vars");
-  writeFileSync(devVars, "written by setup");
-  const plan = {
-    root,
-    target,
-    auth: { mode: "audit" },
-    shimPort: "8799",
-    baseUrl: "http://127.0.0.1:8799/vault/proxy/fixture",
-    confinementManifest: {},
-    companions: [],
-    sandbox: {
-      provider: "nono",
-      confineBin: "/nonexistent-cloister/libexec/cloister-harness",
-      workdirs: [repo],
-      installDir: null,
-      skillStore: null,
-      scratchDir,
-      configFile: join(root, "fixture-state.json"),
-      stateDir: join(root, "fixture-state"),
-      filesystem: { grants: [], deny: [] },
-      harnessBin: "/nonexistent-harness/bin/harness",
-      harnessArgs: [],
-    },
-  };
-  const artifacts = {
-    identity: {
-      certDerB64Url: "cert", masterPubB64Std: "master", peerFp: "fp", epoch: 1,
-      ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
-    },
-    ephemeralPaths: [devVars],
-  };
-  /** @type {{command: string, args: string[], options: any, child: ReturnType<typeof stand_in>}[]} */
-  const started = [];
-  const deps = {
-    env: {},
-    errLog: () => {},
-    spawn: (/** @type {string} */ command, /** @type {string[]} */ args, /** @type {any} */ options) => {
-      const child = stand_in({ pid: 5000 + started.length });
-      started.push({ command, args, options, child });
-      return child;
-    },
-    startLocalRouter: () => stand_in({ pid: 4999 }),
-    assertPortsFree: () => {},
-    waitForHealth: async () => {},
-    waitForPort: async () => {},
-    killProcessGroup: () => {},
-  };
-  return { plan, artifacts, deps, started, devVars, scratchDir };
-}
 
 test("a confined session makes the scratch it grants, points TMPDIR at it, and removes it when the agent ends", async (t) => {
   const { plan, artifacts, deps, started, devVars, scratchDir } = confinedSession(t);
@@ -256,7 +161,7 @@ test("a start that fails part way stops what it started and removes what it wrot
   await assert.rejects(
     launchSession(plan, artifacts, {
       ...deps,
-      killProcessGroup: (/** @type {unknown} */ child) => { stopped.push(child); },
+      stopGroup: async (/** @type {unknown} */ child) => { stopped.push(child); return "ended"; },
       waitForHealth: async () => { throw failed; },
     }),
     (error) => error === failed,

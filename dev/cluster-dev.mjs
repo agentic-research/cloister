@@ -123,6 +123,7 @@ import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
 import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
+import { isRunning as childIsRunning, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
 import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
 
 const REPO  = process.cwd();
@@ -434,7 +435,7 @@ let failed = false;
  * Whether a run's process is still this launcher's child: started, and not
  * yet reaped.
  */
-const isRunning = (run) => run.child?.pid !== undefined && run.child.exitCode === null && run.child.signalCode === null;
+const isRunning = (run) => childIsRunning(run.child);
 
 /**
  * Send `signal` to a run's process group: the process started for the bundle,
@@ -444,12 +445,8 @@ const isRunning = (run) => run.child?.pid !== undefined && run.child.exitCode ==
  */
 function signalGroup(run, signal) {
   if (!isRunning(run)) return;
-  try {
-    process.kill(-run.child.pid, signal);
-  } catch (error) {
-    // ESRCH: every process of the group has ended, and its `close` follows.
-    if (error.code !== "ESRCH") console.error(`cluster-dev: ${signal} to ${run.launch.name} (process group ${run.child.pid}) failed: ${error.message}`);
-  }
+  const problem = signalChildGroup(run.child, signal);
+  if (problem !== null) console.error(`cluster-dev: ${signal} to ${run.launch.name} (process group ${run.child.pid}) failed: ${problem}`);
 }
 
 /**

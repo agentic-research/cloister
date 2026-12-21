@@ -30,6 +30,7 @@ import { realpathSync, statSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { basename, dirname, join, resolve } from "node:path";
 
+import { STOP_GRACE_MS, endedWithin } from "../child-processes.mjs";
 import { LaunchUsageError, PreconditionError } from "./types.mjs";
 
 /**
@@ -472,20 +473,19 @@ export function makeScratch(dir, mkdir) {
  * remove, it names.
  *
  * @param {string} dir
- * @param {{kill(signal?: string): boolean, once(event: "exit", cb: () => void): void,
- *   exitCode: number | null, signalCode: string | null, pid?: number} | null} agent
+ * @param {import("../child-processes.mjs").ChildLike | null} agent
  * @param {{log: (message: string) => void, graceMs?: number,
  *   removeTree?: (dir: string) => {status: number | null, error?: Error}}} io
  */
-export async function removeScratch(dir, agent, { log, graceMs = 5_000, removeTree = systemRemove }) {
+export async function removeScratch(dir, agent, { log, graceMs = STOP_GRACE_MS, removeTree = systemRemove }) {
   // What this removes is a directory a run made: a guard on the one call here
   // that deletes a tree.
   if (!basename(dir).startsWith(SCRATCH_PREFIX)) {
     throw new Error(`refusing to remove ${dir}: it is not a run's scratch directory`);
   }
-  if (agent && !(await ended(agent, graceMs))) {
+  if (agent && !(await endedWithin(agent, graceMs))) {
     agent.kill("SIGKILL");
-    if (!(await ended(agent, graceMs))) {
+    if (!(await endedWithin(agent, graceMs))) {
       log(`cloister — the agent has not ended, so its scratch directory is left at ${dir}`);
       return;
     }
@@ -497,25 +497,6 @@ export async function removeScratch(dir, agent, { log, graceMs = 5_000, removeTr
       `${result.error ? result.error.message : `rm exited ${result.status}`}`,
     );
   }
-}
-
-/**
- * Resolves true once `child` has ended, or never started, or false after `ms`.
- *
- * @param {{once(event: "exit", cb: () => void): void, exitCode: number | null,
- *   signalCode: string | null, pid?: number}} child
- * @param {number} ms
- * @returns {Promise<boolean>}
- */
-function ended(child, ms) {
-  // A child the system could not start has no pid, and no exit to wait for.
-  if (child.exitCode !== null || child.signalCode !== null || child.pid === undefined) {
-    return Promise.resolve(true);
-  }
-  return new Promise((done) => {
-    const timer = setTimeout(() => done(false), ms);
-    child.once("exit", () => { clearTimeout(timer); done(true); });
-  });
 }
 
 /** @param {string} dir */

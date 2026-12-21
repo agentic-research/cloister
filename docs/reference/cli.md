@@ -76,6 +76,8 @@ Executes a harness with the named repositories as its ONLY readable and writable
 
 `--repo` repeats. The first is the primary workspace and becomes the harness's working directory. WHICH repos you name does not change the attested confinement digest — the manifest holds symbolic paths — but HOW MANY does, because more writable roots is a wider boundary and the cert commits to the shape.
 
+A run ends when the harness does, with the harness's status, and with 1 when cloister's router or the harness shim ends first or a process the run starts cannot start. SIGTERM and SIGHUP stop a run, as SIGINT (Ctrl-C) and SIGQUIT do before the harness starts: while it runs, cloister leaves those two to the harness, which the terminal sends them to as well. A run a signal stopped ends with 128 plus the signal's number. However it ends, it stops what it started, each process with what that process started (SIGTERM, then SIGKILL after five seconds), and removes the files it wrote.
+
 | Flag | | |
 |---|---|---|
 | `--repo <abs>` | **required**, repeatable | a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: they would make the attested shape claim more roots than the confinement has |
@@ -108,7 +110,7 @@ Creates or refreshes the gitignored .env.local file needed by the local Worker. 
 cloister dev serve [--dir <checkout>]
 ```
 
-Loads .env.local without a shell, checks for conflicting configuration sources, and runs the local Worker directly. Run `cloister dev bootstrap` first.
+Loads .env.local without a shell, checks for conflicting configuration sources, and runs the local Worker directly, in a process group of its own. SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop that group (SIGTERM, then SIGKILL after five seconds), and it ends with 0 once the group has ended, or 1 when the group had to be killed. A Worker that ends by itself ends it with the Worker's status, or 1 when a signal ended the Worker. Run `cloister dev bootstrap` first.
 
 | Flag | | |
 |---|---|---|
@@ -120,7 +122,7 @@ Loads .env.local without a shell, checks for conflicting configuration sources, 
 cloister dev wasm [--dir <checkout>]
 ```
 
-Fetches LLO's leyline_sign.wasm, checked against the digest schema-bridge.lock.json pins, and builds cloister_cas.wasm for wasm32 with cargo, which rebuilds only what changed. Run it before a tool that bundles the Worker (wrangler, vitest's Workers pool); `cloister dev serve` runs it itself.
+Fetches LLO's leyline_sign.wasm, checked against the digest schema-bridge.lock.json pins, and builds cloister_cas.wasm for wasm32 with cargo, which rebuilds only what changed. Run it before a tool that bundles the Worker (wrangler, vitest's Workers pool); `cloister dev serve` runs it itself. cargo runs in a process group of its own: SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop it and the download, and end the command with 128 plus the signal's number.
 
 | Flag | | |
 |---|---|---|

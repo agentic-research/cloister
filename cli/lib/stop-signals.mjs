@@ -7,8 +7,9 @@
  * with nothing to stop it. So a command that starts processes listens for
  * all four, and stops what it started before it ends: `cloister cluster up`
  * its runs (cli/lib/cluster/up.mjs), the dev launcher its bundles
- * (dev/cluster-dev.mjs), and a run of the Node tests its tests
- * (cli/lib/dev/test-runner.mjs).
+ * (dev/cluster-dev.mjs), a run of the Node tests its tests
+ * (cli/lib/dev/test-runner.mjs), and `cloister run` and `cloister dev` what
+ * they start (`listenForStop`, ./child-processes.mjs).
  *
  * SIGKILL is not one: no process hears it, so a command that is killed
  * outright stops nothing.
