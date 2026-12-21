@@ -33,13 +33,19 @@
 // `from` written as a dotted key (`llo.from = ...` under `[inputs]`) or in an
 // inline table (`llo = { from = ... }`), both of which every TOML reader,
 // cloister's own included, reads as the input's `from`.
+//
+// It reads every cluster.toml git tracks, wherever it is, and no other
+// (lint/lib/tracked-files.mjs): a cluster.toml git does not track is an
+// operator's own, which may hold a `from`, and nobody who checks the tree out
+// reads it.
 
-import { readdirSync, readFileSync, lstatSync } from "node:fs";
-import { resolve, dirname, relative } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { trackedFiles } from "./lib/tracked-files.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
@@ -59,37 +65,14 @@ export function findDevEscapes(rel, text) {
   return violations;
 }
 
-// Directories that are not repo source: build output, deps, and the libkrun
-// spike's VM rootfs (which contains dangling symlinks — `stat` on those throws
-// ENOENT, so the walk uses `lstat` and never follows a link out of the tree).
-const SKIP_DIRS = new Set(["node_modules", ".git", "target", "dist", "rootfs", ".task", "workspace"]);
-
-/** Every cluster.toml in the tree (repo root + recipes/). */
-function listClusterTomls(dir, out = []) {
-  let entries;
-  try { entries = readdirSync(dir); } catch { return out; }
-  for (const name of entries) {
-    if (SKIP_DIRS.has(name)) continue;
-    const abs = resolve(dir, name);
-    let st;
-    // lstat, not stat: a broken symlink must not abort the whole walk, and a
-    // symlinked directory must not be recursed into.
-    try { st = lstatSync(abs); } catch { continue; }
-    if (st.isSymbolicLink()) continue;
-    if (st.isDirectory()) listClusterTomls(abs, out);
-    else if (name === "cluster.toml") out.push(abs);
-  }
-  return out;
+/** Every cluster.toml git tracks, at the root and beneath it, relative to `root`. */
+export function clusterTomls(root = REPO_ROOT) {
+  return trackedFiles(root, "cluster.toml", "*/cluster.toml");
 }
 
-/** Walk the committed cluster.toml surface and collect violations. */
+/** Read the committed cluster.toml surface and collect violations. */
 export function collectDevEscapes(rootDir = REPO_ROOT) {
-  const violations = [];
-  for (const abs of listClusterTomls(rootDir)) {
-    const rel = relative(rootDir, abs).split("\\").join("/");
-    violations.push(...findDevEscapes(rel, readFileSync(abs, "utf8")));
-  }
-  return violations;
+  return clusterTomls(rootDir).flatMap((rel) => findDevEscapes(rel, readFileSync(resolve(rootDir, rel), "utf8")));
 }
 
 // ── CLI ──
@@ -104,7 +87,7 @@ if (startedAsScript(import.meta)) {
     console.error("  silently overrides the durable content-addressed ref for everyone who checks");
     console.error("  the tree out — and an absolute path resolves on exactly one machine.");
     console.error("  Fix: delete the `from` key (the `ref` already resolves), or keep it in a");
-    console.error("  local uncommitted overlay. See manifest/cluster.capnp `from @4` + ADR-0026.");
+    console.error("  cluster.toml git does not track. See manifest/cluster.capnp `from @4` + ADR-0026.");
     process.exit(1);
   }
   console.log("lint-dev-escape: OK — no committed [inputs.*] dev-escape overrides.");

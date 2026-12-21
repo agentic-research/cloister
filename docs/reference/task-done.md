@@ -18,9 +18,11 @@ Each default is right for its tool, so this is a deliberate divergence
 rather than a defect. It is kept honest by
 `lint/smell-rule-kinship.mjs`, which records both vocabularies
 and fails when either side's source stops matching the record. The mache
-half needs a checkout (`MACHE_REPO`, or a sibling `../mache`); when
-absent it reports `UNKNOWN` and never `satisfied`, so the lint cannot
-pass by having had nothing to compare.
+half needs a checkout (`MACHE_REPO`, or a sibling `../mache`) whose
+history reaches the commit the record was observed at, and reads the
+file from the commit checked out there. Otherwise it reports `UNKNOWN`
+and never `satisfied`, so the lint cannot pass by having had nothing
+to compare, and an older checkout cannot read as drift.
 
 ## Usage
 
