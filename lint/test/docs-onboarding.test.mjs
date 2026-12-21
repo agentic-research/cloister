@@ -38,25 +38,25 @@ test("the README leads a new user through the installed CLI", () => {
 test("operator docs name the product command and label the compatibility runtime", () => {
   const running = read("docs/RUNNING.md");
   const readme = read("README.md");
-  // Anchored on the FIRST runtime heading, which is now the LLO path — the
-  // section was reordered so the page stops leading with the shell-out
-  // (cloister-17e502). Both headings live between this anchor and the next `##`,
-  // so the slice still covers the whole runtime surface.
+  // What the README must say of execution is who owns it: cloister declares
+  // and checks, and ley-line-open runs. The README says it in its table of the
+  // family's repositories, so the test reads that section: from its heading to
+  // the next `##` after it.
   //
-  // The old anchor was the literal "### Experimental: run an external tool".
-  // When that heading was renamed, indexOf returned -1 and slice(-1, n) produced
-  // an EMPTY string — so every assertion below passed vacuously except the one
-  // that happened to be a positive match. A heading-text anchor fails open,
-  // which is worth knowing about the shape rather than just fixing.
-  // Re-anchored after the orientation rewrite (cloister-0cc05e). The README no
-  // longer carries a runtime walkthrough — that moved to RUNNING.md — so the
-  // section this once sliced does not exist. What the README must still say is
-  // that it does not execute, and the guard stays explicit.
-  const runtimeStart = readme.indexOf("## How it fits together");
-  assert.notEqual(runtimeStart, -1, "runtime section heading not found — anchor is stale");
-  const runtimeSection = readme.slice(runtimeStart, readme.indexOf("## What it is not"));
-  assert.ok(runtimeSection.length > 0, "runtime slice is empty — anchors crossed");
-  assert.match(runtimeSection, /ley-line-open/, "the README must name who owns execution");
+  // A heading-text anchor fails open: when a heading this test once sliced at
+  // was renamed, indexOf returned -1 and the slice was empty or the whole file,
+  // so the assertions passed vacuously. Both ends are guarded, so a stale
+  // anchor fails here instead.
+  const familyStart = readme.indexOf("\n## The rest of the family\n");
+  assert.notEqual(familyStart, -1, "family section heading not found — anchor is stale");
+  const familyEnd = readme.indexOf("\n## ", familyStart + 1);
+  assert.notEqual(familyEnd, -1, "family section has no end — anchors crossed");
+  const family = readme.slice(familyStart, familyEnd);
+  assert.match(
+    family,
+    /^\| \[ley-line-open\]\([^)]+\) \| Execution\b/m,
+    "the README must name who owns execution",
+  );
 
   // `compatibility provider` is gone rather than renamed: the krunvm shell-out
   // it described was deleted in 681a58f. A rail asserting a deleted subject is
@@ -64,7 +64,7 @@ test("operator docs name the product command and label the compatibility runtime
 
   assert.match(running, /node bin\/cloister\.mjs/);
   assert.doesNotMatch(running, /node scripts\/cloister-cli\.mjs/);
-  assert.doesNotMatch(runtimeSection, /task runtime:/);
+  assert.doesNotMatch(readme, /task runtime:/);
 });
 
 test("Work Board and recorder guidance do not overstate the boundary", () => {
