@@ -74,3 +74,20 @@ export class JsonRpcInvocationError extends Error {
     this.name = "JsonRpcInvocationError";
   }
 }
+
+/**
+ * The value a tool's text result stands for, which a backend returns for the
+ * edge to write back as JSON: the JSON the text holds, the text itself when it
+ * holds none, and null for no text. Every backend kind that reads a text
+ * result reads it through this, so a result of one text reads the same
+ * through each.
+ */
+export function toolTextValue(text: string): unknown {
+  if (text === "") return null;
+  try {
+    return JSON.parse(text);
+  } catch {
+    // Not JSON: the upstream wrote prose, which is the value as it stands.
+    return text;
+  }
+}

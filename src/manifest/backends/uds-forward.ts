@@ -13,22 +13,19 @@
  * companion — a process with full kernel access — opens the actual UDS,
  * proxies the bytes, and returns the capnp ToolResult.
  *
- * Wire pattern mirrors `LeylineNetToolBackend` exactly:
+ * The call is the one `LeylineNetToolBackend` makes (`callThroughCompanion`,
+ * `companion.ts`), through the `COMPANION` binding under workerd and
+ * `env.COMPANION_URL` on Cloudflare. What this kind hands it:
  *
- *   1. Encode the call as a capnp `ToolCall`. `upstreamId` is the backend's
- *      tool-name prefix (or the explicit tool name when the prefix is
- *      empty) — companion uses it as an opaque routing tag for logs.
- *   2. POST the bytes to the companion — the `COMPANION` binding under
- *      workerd, `env.COMPANION_URL` on Cloudflare (`companion.ts`) — with content-type
- *      `application/x-capnp; type=ToolCall`. Two extra headers tell
- *      companion this is a UDS transport rather than the default
- *      network-bound leyline-net path:
+ *   - an `upstreamId` that is the backend's tool-name prefix (or the tool's
+ *     name when the prefix is empty); companion uses it as an opaque routing
+ *     tag for logs;
+ *   - two headers that tell companion this is a UDS transport rather than
+ *     the default network-bound leyline-net path:
  *         X-Cloister-Transport: uds
  *         X-Cloister-Socket-Path: <socketPath>
- *      Companion routes by these headers to a local `connect("AF_UNIX",
- *      socketPath)` and forwards the ToolCall bytes to the backend.
- *   3. Read the response, decode as capnp ToolResult, surface the result
- *      to the MCP edge.
+ *     Companion routes by these headers to a local `connect("AF_UNIX",
+ *     socketPath)` and forwards the ToolCall bytes to the backend.
  *
  * Companion ↔ UDS-backend bytes are **plain capnp** today (see
  * `docs/deployment/cluster-in-a-pod.md`: "capnp ToolCall over a Unix
@@ -50,16 +47,10 @@ import type { Env, McpTool } from "../../types.ts";
 import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
 import type { UdsForwardBackend } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
-import { canonical, type CanonicalValue } from "../../storage/canonical.ts";
-import { encodeToolCall } from "../../wire/tool-call.ts";
-import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.ts";
-import { companionSender, companionUnconfigured } from "./companion.ts";
+import { callThroughCompanion, companionSender, companionUnconfigured } from "./companion.ts";
 import { boundText } from "../../core-env.ts";
-import { base64Encode } from "../../wire/base64.ts";
 
 type FetchFn = typeof fetch;
-
-const TEXT_DECODER = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
 
 export class UdsForwardToolBackend implements ToolBackend {
   private readonly spec: UdsForwardBackend;
@@ -117,100 +108,14 @@ export class UdsForwardToolBackend implements ToolBackend {
     // backend distinguishable without adding a new schema field.
     const upstreamId = this.handlesPrefix !== "" ? this.handlesPrefix.replace(/_$/, "") : toolName;
 
-    const argumentsJson = canonical(args as CanonicalValue);
-    const requestBytes = encodeToolCall({
+    return callThroughCompanion(send, {
       upstreamId,
       toolName,
-      argumentsJson,
+      args,
+      headers: {
+        "X-Cloister-Transport":   "uds",
+        "X-Cloister-Socket-Path": this.spec.socketPath,
+      },
     });
-
-    let res: Response;
-    try {
-      res = await send({
-        method:  "POST",
-        headers: {
-          "Content-Type":            "application/x-capnp; type=ToolCall",
-          "X-Cloister-Transport":    "uds",
-          "X-Cloister-Socket-Path":  this.spec.socketPath,
-        },
-        body: requestBytes,
-      });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new JsonRpcInvocationError(-32603, `companion unreachable: ${msg}`);
-    }
-
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      const snippet = body.length > 200 ? body.slice(0, 200) + "…" : body;
-      throw new JsonRpcInvocationError(
-        -32603,
-        snippet ? `companion HTTP ${res.status}: ${snippet}` : `companion HTTP ${res.status}`,
-      );
-    }
-
-    let respBytes: Uint8Array;
-    try {
-      respBytes = new Uint8Array(await res.arrayBuffer());
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new JsonRpcInvocationError(-32603, `companion returned non-binary body: ${msg}`);
-    }
-
-    let result: ToolResult;
-    try {
-      result = decodeToolResult(respBytes);
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      throw new JsonRpcInvocationError(-32603, `companion response not valid capnp ToolResult: ${msg}`);
-    }
-
-    if (result.isError) {
-      throw new JsonRpcInvocationError(-32000, errorMessageFromContent(result.content, toolName));
-    }
-
-    // Single-text fast path: parse-as-JSON-or-raw-text. Mirrors
-    // McpProxyToolBackend + LeylineNetToolBackend so callers see the
-    // same shape regardless of backend kind.
-    if (result.content.length === 1 && result.content[0]!.kind === "text") {
-      const text = (result.content[0] as { kind: "text"; text: string }).text;
-      try {
-        return text === "" ? null : JSON.parse(text);
-      } catch {
-        return text;
-      }
-    }
-
-    // Multiple or non-text content: return the full content array, with
-    // binary/resource bytes base64-encoded so the edge's JSON.stringify
-    // doesn't lose them.
-    return result.content.map(contentToJsonShape);
-  }
-}
-
-// ── Helpers ──────────────────────────────────────────────────────────────
-
-function errorMessageFromContent(content: readonly Content[], toolName: string): string {
-  for (const c of content) {
-    if (c.kind === "text") {
-      const parsed = tryJsonParse(c.text);
-      if (parsed && typeof parsed === "object" && "error" in (parsed as object)) {
-        return String((parsed as { error: unknown }).error);
-      }
-      return c.text;
-    }
-  }
-  return `tool ${toolName} failed`;
-}
-
-function tryJsonParse(s: string): unknown {
-  try { return JSON.parse(s); } catch { return undefined; }
-}
-
-function contentToJsonShape(c: Content): unknown {
-  switch (c.kind) {
-    case "text":     return { type: "text", text: c.text };
-    case "binary":   return { type: "image", data: base64Encode(c.binary.data), mimeType: c.binary.mimeType };
-    case "resource": return { type: "resource", text: TEXT_DECODER.decode(c.resource), bytes: base64Encode(c.resource) };
   }
 }
