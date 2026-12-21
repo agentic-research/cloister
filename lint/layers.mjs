@@ -21,8 +21,13 @@
 //     the CLI can load what it imports with no loader (tsconfig.json);
 //   - core larger than the `core-budget` in ADR-0081's frontmatter (§4).
 //
+// The code is every tracked script (lint/lib/scripts.mjs), Rust file and Cap'n
+// Proto schema, less a test's files and declaration files, which hold types
+// and no code (lint/lib/tracked-files.mjs lists the tree, and says which
+// files are a test's).
+//
 // Imports are read by a parser where there is one: TypeScript's own
-// pre-processor for .ts, .mjs and .js. Rust has none here, so `mod`
+// pre-processor for every script. Rust has none here, so `mod`
 // declarations and `crate::` and workspace-crate paths are read after
 // comments and strings are removed. `super::` is not followed, since it names
 // the enclosing module, which may be an inline one the text does not show.
@@ -32,7 +37,6 @@
 //
 // `task lint:layers` prints the inventory.
 
-import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, posix, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -42,6 +46,8 @@ import ts from "typescript";
 import { parse as parseYaml } from "yaml";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { SCRIPT_PATHSPECS, isScript } from "./lib/scripts.mjs";
+import { isTestFile, trackedFiles } from "./lib/tracked-files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -383,17 +389,17 @@ export const OUTWARD = Object.freeze([
 /** ADR-0081, whose frontmatter states core's ceiling in lines. */
 export const BUDGET_ADR = "docs/adr/0081-cloister-is-a-core-drivers-and-features.md";
 
-const CODE = /\.(ts|mjs|js|rs|capnp)$/;
-const EXCLUDED = /(^|\/)(test|tests)\/|\.test\.|\/vendor\/|\.d\.ts$/;
+/** Whether the file at `path` is code: a script, Rust or Cap'n Proto. */
+export const isCode = (path) => isScript(path) || [".rs", ".capnp"].includes(posix.extname(path));
 
-/** Every tracked file, for resolving imports. */
-function trackedFiles(root) {
-  return execFileSync("git", ["ls-files", "-z"], { cwd: root, encoding: "utf8" }).split("\0").filter(Boolean);
-}
-
-/** Every tracked code file the map must classify: tests and vendored code are not. */
+/**
+ * Every tracked code file the map must classify, which git lists by the
+ * pathspecs of code: every script's, Rust's and Cap'n Proto's. A test's files
+ * are not classified, and neither is a declaration file, which holds types
+ * and no code.
+ */
 export function codeFiles(root = ROOT) {
-  return trackedFiles(root).filter((f) => CODE.test(f) && !EXCLUDED.test(f));
+  return trackedFiles(root, ...SCRIPT_PATHSPECS, "*.rs", "*.capnp").filter((f) => !isTestFile(f) && !ts.isDeclarationFileName(f));
 }
 
 /** A generated file is classified, and counted by the source it is generated from. */
@@ -497,7 +503,7 @@ export function resolveScript(importer, spec, tracked) {
   const base = posix.normalize(posix.join(posix.dirname(importer), spec));
   if (tracked.has(base)) return base;
   // Data (JSON) and build artifacts (wasm) are not code; a missing script is.
-  return CODE.test(base) || posix.extname(base) === "" ? { unresolved: base } : null;
+  return isCode(base) || posix.extname(base) === "" ? { unresolved: base } : null;
 }
 
 /** A Cap'n Proto import, resolved: `/cloister/…` is this repository; other absolute paths are include paths outside it. */
