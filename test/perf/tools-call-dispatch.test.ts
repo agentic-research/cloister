@@ -36,7 +36,7 @@ import { describe, it } from "vitest";
 
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../src/types.ts";
-import type { ToolBackend } from "../../src/backends.ts";
+import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { okResponse } from "../../src/types.ts";
 
 // ── Iteration counts ─────────────────────────────────────────────────
@@ -78,7 +78,7 @@ function makeStubBackend(prefix: string, names: string[]): ToolBackend {
       // map size + a monotonic counter so the optimizer can't constant-
       // fold this away.
       counter++;
-      return { name, argc: Object.keys(args).length, n: counter };
+      return valueResult({ name, argc: Object.keys(args).length, n: counter });
     },
   };
 }

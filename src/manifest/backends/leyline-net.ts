@@ -19,7 +19,7 @@
  */
 
 import type { Env, McpTool } from "../../types.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, type CallToolResult, type ToolBackend } from "../../backends.ts";
 import type { LeylineNetBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
 import { callThroughCompanion, companionSender, companionUnconfigured } from "./companion.ts";
@@ -52,7 +52,7 @@ export class LeylineNetToolBackend implements ToolBackend {
     toolName: string,
     args: Record<string, unknown>,
     env: Env,
-  ): Promise<unknown> {
+  ): Promise<CallToolResult> {
     const send = companionSender(env, bindingText(env, this.spec.companionUrlBinding), this.fetchImpl);
     if (!send) {
       throw new JsonRpcInvocationError(

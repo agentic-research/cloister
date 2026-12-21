@@ -64,7 +64,7 @@
 
 import type { Env, JsonRpcRequest, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.ts";
 import { addressed } from "../core-env.ts";
-import { JsonRpcInvocationError } from "../backends.ts";
+import { JsonRpcInvocationError, boundedUpstreamText, isTextBlock, textOf, upstreamToolResult } from "../backends.ts";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
@@ -473,8 +473,11 @@ async function createBeadViaBeadStoreDO(
  * `rs/rosary/src/dolt/migrate.rs`). The audit chain reconstitutes via
  * the bead_id column on `peer_attestations` (sub-bead 1, cloister-dea77c).
  *
- * MCP response unwrap: `tools/call` returns `result.content[0].text` as a
- * JSON-serialized payload — we parse and re-shape to `{id, title, state}`.
+ * rsry's result is read as any MCP upstream's is (`upstreamToolResult`). Its
+ * `isError` stops the handoff with rsry's own text, bounded, before an
+ * attestation is written. The bead row is its `structuredContent`, else the
+ * JSON of its one text block, re-shaped to `{id, title, state}` (ADR-0015,
+ * amendment 2026-12-21).
  */
 export async function createBeadViaRsry(
   env:    Env,
@@ -542,27 +545,41 @@ export async function createBeadViaRsry(
     );
   }
 
-  // MCP `tools/call` response shape: `result.content` is an array of
-  // content blocks. The first block's `text` carries the tool's serialized
-  // return value — for rsry_bead_create that's the new bead row as JSON.
-  const result = body2.result as
-    | { content?: Array<{ type?: string; text?: string }> }
-    | undefined;
-  const text = result?.content?.[0]?.text;
-  if (typeof text !== "string") {
+  // rsry_bead_create's result, held to MCP's schema (`upstreamToolResult`).
+  // A result whose `isError` is set is the tool's own failure: no row was
+  // written, so the chain stops here, with rsry's words. Otherwise the row is
+  // the tool's structured result, or, from a tool that writes none, the JSON
+  // its one text block holds (MCP has a tool that writes both write the
+  // second as the first's serialization).
+  const result = upstreamToolResult(body2.result);
+  if (result.isError === true) {
     throw new JsonRpcInvocationError(
       -32603,
-      "bead_create rsry-mode: rsry response missing result.content[0].text",
+      `bead_create: rsry_bead_create failed: ${boundedUpstreamText(textOf(result)) || "it wrote no text"}`,
     );
   }
   let parsed: { id?: string; title?: string; state?: BeadState };
-  try {
-    parsed = JSON.parse(text) as { id?: string; title?: string; state?: BeadState };
-  } catch (e) {
-    throw new JsonRpcInvocationError(
-      -32603,
-      `bead_create rsry-mode: rsry returned non-JSON tool result: ${e instanceof Error ? e.message : String(e)}`,
-    );
+  if (result.structuredContent !== undefined) {
+    parsed = result.structuredContent as { id?: string; title?: string; state?: BeadState };
+  } else {
+    const texts = result.content.filter(isTextBlock);
+    if (texts.length !== 1 || result.content.length !== 1) {
+      throw new JsonRpcInvocationError(
+        -32603,
+        "bead_create rsry-mode: rsry's result holds no structured content and not one text block",
+      );
+    }
+    try {
+      parsed = JSON.parse(texts[0]!.text) as { id?: string; title?: string; state?: BeadState };
+    } catch (e) {
+      throw new JsonRpcInvocationError(
+        -32603,
+        `bead_create rsry-mode: rsry returned non-JSON tool result: ${e instanceof Error ? e.message : String(e)}`,
+      );
+    }
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new JsonRpcInvocationError(-32603, "bead_create rsry-mode: rsry's result is not a bead row");
   }
   if (typeof parsed.id !== "string") {
     throw new JsonRpcInvocationError(

@@ -178,7 +178,9 @@ struct ToolCall {
 
 # What cloister-companion sends back. Mirrors the MCP `tools/call` result
 # shape — content array + isError flag — so cloister can re-emit it as
-# JSON-RPC at the public face with no semantic translation.
+# JSON-RPC at the public face with no semantic translation: each item is
+# the content block of its type, and isError is the result's
+# (src/manifest/backends/companion.ts, ADR-0015 amendment 2026-12-21).
 struct ToolResult {
   content @0 :List(Content);
   isError @1 :Bool;
@@ -188,10 +190,14 @@ struct ToolResult {
 # as a capnp union so each variant carries exactly the right shape.
 struct Content {
   body :union {
-    text     @0 :Text;            # type:"text"     — JSON-stringified or prose
+    text     @0 :Text;            # type:"text"     — the block's text
     binary   @1 :BinaryContent;   # type:"image"    — bytes + MIME
-    resource @2 :Data;            # type:"resource" — opaque to cloister; the
-                                  # client decodes it. Forwarded verbatim.
+    resource @2 :Data;            # type:"resource" — the UTF-8 JSON of the
+                                  # block's `resource`: MCP's resource
+                                  # contents (a URI with its text or its
+                                  # base64 blob), as argumentsJson carries
+                                  # a call's arguments. Bytes that are not
+                                  # one are refused.
   }
 }
 

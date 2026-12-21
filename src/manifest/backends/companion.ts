@@ -25,7 +25,7 @@
 
 import type { Env } from "../../types.ts";
 import { addressed } from "../../core-env.ts";
-import { JsonRpcInvocationError, toolTextValue } from "../../backends.ts";
+import { JsonRpcInvocationError, type CallToolResult } from "../../backends.ts";
 import { canonical, type CanonicalValue } from "../../storage/canonical.ts";
 import { base64Encode } from "../../wire/base64.ts";
 import { encodeToolCall } from "../../wire/tool-call.ts";
@@ -77,7 +77,8 @@ const TOOL_CALL_CONTENT_TYPE = "application/x-capnp; type=ToolCall";
 /** How much of a refusing companion's body its refusal passes on. */
 const REFUSAL_SNIPPET_CHARS = 200;
 
-const TEXT_DECODER = new TextDecoder("utf-8", { fatal: false, ignoreBOM: false });
+/** Reads a resource item's bytes, which are UTF-8 JSON: invalid UTF-8 is refused, not replaced. */
+const RESOURCE_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 
 /** One tool call made through the companion. */
 export interface CompanionCall {
@@ -90,20 +91,20 @@ export interface CompanionCall {
 }
 
 /**
- * Makes `call` through `send` and returns the value the edge writes back.
+ * Makes `call` through `send` and returns the tool's result.
  *
  * The request carries a capnp `ToolCall` whose `argumentsJson` is the
  * arguments' canonical JSON, and the companion answers with a capnp
- * `ToolResult` (ADR-0005, amended 2026-04-30). A result of one text is that
- * text's value (`toolTextValue`), as every backend kind returns one; any other
- * is its content, each item's bytes written in base64, so the edge's JSON
- * keeps them.
+ * `ToolResult` (ADR-0005, amended 2026-04-30), which mirrors MCP's
+ * `CallToolResult`: each item is the MCP content block it stands for
+ * (`contentBlock`), and `isError` is the tool's own failure, which MCP has the
+ * model read, so it is passed on as the upstream set it.
  *
- * A failure is a `JsonRpcInvocationError`: -32603 when the companion cannot be
- * reached, refuses the request, or answers with no `ToolResult`, and -32000,
- * with the upstream's own message, when the result is an error.
+ * A failure of the call itself is a `JsonRpcInvocationError` -32603: the
+ * companion cannot be reached, refuses the request, or answers with no
+ * `ToolResult`, or with an item MCP does not define.
  */
-export async function callThroughCompanion(send: CompanionSend, call: CompanionCall): Promise<unknown> {
+export async function callThroughCompanion(send: CompanionSend, call: CompanionCall): Promise<CallToolResult> {
   // canonical() refuses a value JSON cannot carry: a function, a symbol, NaN
   // or Infinity.
   const requestBytes = encodeToolCall({
@@ -150,41 +151,31 @@ export async function callThroughCompanion(send: CompanionSend, call: CompanionC
     throw new JsonRpcInvocationError(-32603, `companion response not valid capnp ToolResult: ${msg}`);
   }
 
-  if (result.isError) {
-    throw new JsonRpcInvocationError(-32000, errorMessageFromContent(result.content, call.toolName));
-  }
-
-  const [first] = result.content;
-  if (result.content.length === 1 && first?.kind === "text") return toolTextValue(first.text);
-  return result.content.map(contentToJsonShape);
+  return {
+    content: result.content.map(contentBlock),
+    ...(result.isError ? { isError: true } : {}),
+  };
 }
 
 /**
- * An error result's message: the first text item's, the `error` of the JSON
- * object it holds when it holds one, else the text itself; a generic one when
- * no item is text.
+ * The MCP content block a `ToolResult` item stands for (wire/cloister.capnp):
+ * a text is a text, a binary item an image, its data in base64, and a resource
+ * item's bytes the UTF-8 JSON of an embedded resource's contents, its `uri`
+ * and its `text` or `blob`.
  */
-function errorMessageFromContent(content: readonly Content[], toolName: string): string {
-  for (const c of content) {
-    if (c.kind === "text") {
-      const parsed = tryJsonParse(c.text);
-      if (parsed && typeof parsed === "object" && "error" in (parsed as object)) {
-        return String((parsed as { error: unknown }).error);
-      }
-      return c.text;
-    }
-  }
-  return `tool ${toolName} failed`;
-}
-
-function tryJsonParse(s: string): unknown {
-  try { return JSON.parse(s); } catch { return undefined; }
-}
-
-function contentToJsonShape(c: Content): unknown {
+function contentBlock(c: Content): unknown {
   switch (c.kind) {
     case "text":     return { type: "text", text: c.text };
     case "binary":   return { type: "image", data: base64Encode(c.binary.data), mimeType: c.binary.mimeType };
-    case "resource": return { type: "resource", text: TEXT_DECODER.decode(c.resource), bytes: base64Encode(c.resource) };
+    case "resource": return { type: "resource", resource: resourceContents(c.resource) };
+  }
+}
+
+function resourceContents(bytes: Uint8Array): unknown {
+  try {
+    return JSON.parse(RESOURCE_DECODER.decode(bytes));
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    throw new JsonRpcInvocationError(-32603, `companion's resource item is not the UTF-8 JSON of a resource's contents: ${msg}`);
   }
 }

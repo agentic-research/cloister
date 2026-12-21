@@ -4,7 +4,7 @@ import { originsDigest } from "../../src/wire/origin.ts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
-import type { ToolBackend } from "../../src/backends.ts";
+import { valueResult, type ToolBackend } from "../../src/backends.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
 import { signedMcpRequest } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
@@ -87,7 +87,7 @@ function envWith(over: Partial<Env>, notmeResponder?: (req: Request) => Promise<
 const NOOP_BACKEND: ToolBackend = {
   handles: () => false,
   tools(): McpTool[] { return []; },
-  async invoke() { return {}; },
+  async invoke() { return valueResult({}); },
 };
 
 describe("integration: receipt emission on POST /mcp", () => {
@@ -421,7 +421,7 @@ const ORIGIN_BACKEND: ToolBackend = {
   // `invoke()`.
   handles: (n: string) => n === "bead_create",
   tools(): McpTool[] { return []; },
-  async invoke() { return { ok: true }; },
+  async invoke() { return valueResult({ ok: true }); },
   contentOrigin() { return [{ uri: "http://localhost:8384/mcp", vouchedBy: "cloister/lease-gate" }]; },
 };
 

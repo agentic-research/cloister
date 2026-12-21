@@ -80,7 +80,7 @@ describe("LeylineNetToolBackend — configuration", () => {
     } as unknown as Env;
     const unused: typeof fetch = async () => { throw new Error("fetched COMPANION_URL although the COMPANION binding is set"); };
     const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", unused);
-    expect(await b.invoke("rsry_status", {}, env)).toEqual({ phase: "ready" });
+    expect(await b.invoke("rsry_status", {}, env)).toEqual({ content: [{ type: "text", text: '{"phase":"ready"}' }] });
 
     expect(seen).toHaveLength(1);
     expect(seen[0].method).toBe("POST");
@@ -127,28 +127,18 @@ describe("LeylineNetToolBackend — configuration", () => {
 // ── Success paths ─────────────────────────────────────────────────────────
 
 describe("LeylineNetToolBackend — success paths", () => {
-  it("single-text result: returns parsed JSON when text is valid JSON", async () => {
-    const upstream = encodeToolResult({
-      content: [{ kind: "text", text: '{"ok":true,"count":3}' }],
-      isError: false,
-    });
-    const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
-    const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
-    const result = await b.invoke("rsry_status", {}, envWith("http://x/"));
-    expect(result).toEqual({ ok: true, count: 3 });
+  // The result is the tool's, as MCP writes it: a text is passed on as the
+  // tool wrote it, JSON or prose, and nothing is parsed or re-serialized.
+  it("single-text result: returns the text as the tool wrote it", async () => {
+    for (const text of ['{"ok":true,"count":3}', "free-form prose"]) {
+      const upstream = encodeToolResult({ content: [{ kind: "text", text }], isError: false });
+      const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
+      const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
+      expect(await b.invoke("rsry_status", {}, envWith("http://x/"))).toEqual({ content: [{ type: "text", text }] });
+    }
   });
 
-  it("single-text result: returns raw text when text is not JSON", async () => {
-    const upstream = encodeToolResult({
-      content: [{ kind: "text", text: "free-form prose" }],
-      isError: false,
-    });
-    const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
-    const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
-    expect(await b.invoke("rsry_status", {}, envWith("http://x/"))).toBe("free-form prose");
-  });
-
-  it("multi-content result: returns content array verbatim with binary base64-encoded", async () => {
+  it("multi-content result: returns every item, binary as an image in base64", async () => {
     const upstream = encodeToolResult({
       content: [
         { kind: "text", text: "first" },
@@ -159,45 +149,33 @@ describe("LeylineNetToolBackend — success paths", () => {
     });
     const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
     const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
-    const result = await b.invoke("rsry_status", {}, envWith("http://x/")) as Array<Record<string, unknown>>;
-    expect(result).toHaveLength(3);
-    expect(result[0]).toEqual({ type: "text", text: "first" });
-    expect(result[1].type).toBe("image");
-    expect(result[1].mimeType).toBe("application/octet-stream");
-    expect(result[1].data).toBe("AQID"); // base64 of [1,2,3]
-    expect(result[2]).toEqual({ type: "text", text: "third" });
+    expect(await b.invoke("rsry_status", {}, envWith("http://x/"))).toEqual({
+      content: [
+        { type: "text", text: "first" },
+        { type: "image", data: "AQID", mimeType: "application/octet-stream" },
+        { type: "text", text: "third" },
+      ],
+    });
+  });
+
+  // MCP has the model read a tool's own failure, so it is the tool's result,
+  // with `isError` set, not a protocol error.
+  it("isError=true: returns the failure as the tool's result", async () => {
+    for (const content of [[{ kind: "text" as const, text: '{"error":"bead not found: foo"}' }], [{ kind: "text" as const, text: "tool died" }], []]) {
+      const upstream = encodeToolResult({ content, isError: true });
+      const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
+      const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
+      expect(await b.invoke("rsry_status", {}, envWith("http://x/"))).toEqual({
+        content: content.map((c) => ({ type: "text", text: c.text })),
+        isError: true,
+      });
+    }
   });
 });
 
 // ── Error paths ───────────────────────────────────────────────────────────
 
 describe("LeylineNetToolBackend — error paths", () => {
-  it("isError=true: throws -32000 with the upstream's error message", async () => {
-    const upstream = encodeToolResult({
-      content: [{ kind: "text", text: '{"error":"bead not found: foo"}' }],
-      isError: true,
-    });
-    const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
-    const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
-    await expect(b.invoke("rsry_status", {}, envWith("http://x/"))).rejects.toMatchObject({
-      name: "JsonRpcInvocationError",
-      code: -32000,
-      message: "bead not found: foo",
-    });
-  });
-
-  it("isError=true with raw text: throws -32000 with the raw text as message", async () => {
-    const upstream = encodeToolResult({
-      content: [{ kind: "text", text: "tool died" }],
-      isError: true,
-    });
-    const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
-    const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
-    await expect(b.invoke("rsry_status", {}, envWith("http://x/"))).rejects.toMatchObject({
-      code: -32000, message: "tool died",
-    });
-  });
-
   it("companion HTTP non-2xx: throws -32603 with status + body snippet", async () => {
     const { fetcher } = captureFetch(() => new Response("companion is down", { status: 502 }));
     const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
@@ -223,16 +201,6 @@ describe("LeylineNetToolBackend — error paths", () => {
     await expect(b.invoke("rsry_status", {}, envWith("http://x/"))).rejects.toMatchObject({
       code: -32603,
       message: expect.stringContaining("not valid capnp"),
-    });
-  });
-
-  it("isError but empty content: throws -32000 with generic message", async () => {
-    const upstream = encodeToolResult({ content: [], isError: true });
-    const { fetcher } = captureFetch(() => new Response(bin(upstream), { status: 200 }));
-    const b = new LeylineNetToolBackend(BASE_SPEC, "rsry_", fetcher);
-    await expect(b.invoke("rsry_status", {}, envWith("http://x/"))).rejects.toMatchObject({
-      code: -32000,
-      message: expect.stringContaining("rsry_status failed"),
     });
   });
 });

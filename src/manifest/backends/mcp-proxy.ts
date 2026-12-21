@@ -40,9 +40,11 @@
  *                              legacy for the lifetime of the binding.
  *
  * Forwards `tools/call` JSON-RPC verbatim to the upstream MCP HTTP endpoint
- * (after stripping `stripPrefix` from the name); unwraps `content[0].text`
- * as JSON when possible, falling back to raw text for upstreams that emit
- * prose. isError responses surface as -32000.
+ * (after stripping `stripPrefix` from the name), and the upstream's result
+ * back whole, once MCP's schema holds it (`upstreamToolResult`): every
+ * content block, `structuredContent`, and `isError`, which MCP has the model
+ * read, so a tool's own failure reaches the caller as the tool wrote it. A
+ * JSON-RPC error is the upstream's refusal of the call, and is passed on as one.
  *
  * Fetch-injection pattern: tests pass a stub fetcher; production uses the
  * global `fetch` wrapped to preserve `this` binding under workerd. The
@@ -58,7 +60,7 @@ import { fetchedOrigin } from "../../wire/origin.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
-import { JsonRpcInvocationError, toolTextValue, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, upstreamToolResult, type CallToolResult, type ToolBackend } from "../../backends.ts";
 import type { HttpForwardBackend } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
@@ -113,11 +115,6 @@ const InitializeResponseSchema = z.object({
  */
 interface Upstream {
   fetch: (init: RequestInit) => Promise<Response>;
-}
-
-interface UpstreamMcpResult {
-  content: Array<{ type: string; text?: string }>;
-  isError?: boolean;
 }
 
 interface UpstreamToolsListResult {
@@ -194,9 +191,6 @@ interface JsonRpcStreamMessage {
   result?: unknown;
   error?:  { code: number; message: string; data?: unknown };
 }
-
-/** The most of an upstream's error text passed on to the caller. */
-const MAX_UPSTREAM_ERROR_CHARS = 2000;
 
 export class McpProxyToolBackend implements ToolBackend {
   private readonly spec: HttpForwardBackend;
@@ -739,7 +733,7 @@ export class McpProxyToolBackend implements ToolBackend {
     args: Record<string, unknown>,
     env: Env,
     peerFp?: string,
-  ): Promise<unknown> {
+  ): Promise<CallToolResult> {
     const up = this.resolveUpstream(env);
     if (!up) {
       // Distinguish the two failure modes in the error message so an
@@ -863,41 +857,7 @@ export class McpProxyToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(body.error.code, body.error.message);
     }
 
-    const result = body.result as UpstreamMcpResult | undefined;
-    if (!result || !Array.isArray(result.content) || result.content.length === 0) {
-      throw new JsonRpcInvocationError(-32603, "upstream returned no MCP content");
-    }
-
-    const parsed = toolTextValue(result.content[0]!.text ?? "");
-
-    let isError = result.isError === true;
-    if (!isError && parsed && typeof parsed === "object") {
-      const p = parsed as Record<string, unknown>;
-      if (p.ok === false || p.error !== undefined) {
-        isError = true;
-      }
-    }
-
-    if (isError) {
-      // What the upstream said, in the order it is most likely to have said
-      // it: a JSON `{ "error": ... }`, or plain text. An upstream's own
-      // sentence is usually the remedy ("start with --path", "run init"), and
-      // replacing it with "tool X failed" leaves the caller to guess. The
-      // leylineNet backend has always passed the text through; this one
-      // dropped it. Bounded, so a runaway upstream cannot fill a response.
-      let err = `tool ${toolName} failed`;
-      if (parsed && typeof parsed === "object" && "error" in (parsed as object)) {
-        err = String((parsed as { error: unknown }).error);
-      } else if (typeof parsed === "string" && parsed.trim() !== "") {
-        err = parsed;
-      }
-      if (err.length > MAX_UPSTREAM_ERROR_CHARS) {
-        err = `${err.slice(0, MAX_UPSTREAM_ERROR_CHARS)}… (truncated)`;
-      }
-      throw new JsonRpcInvocationError(-32000, err);
-    }
-
-    return parsed;
+    return upstreamToolResult(body.result);
   }
 
   /**

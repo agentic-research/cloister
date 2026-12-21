@@ -182,19 +182,45 @@ describe("createBeadViaRsry: rsry MCP path (cloister-decf0d)", () => {
     );
   });
 
-  it("throws when rsry returns no content[0].text (defensive against MCP wire shape drift)", async () => {
-    const broken: Fetcher = {
+  /** A ROSARY_BUNDLE binding that answers every call with `result`. */
+  const answering = (result: unknown): Env => ({
+    ROSARY_BUNDLE: {
       async fetch(): Promise<Response> {
-        return new Response(
-          JSON.stringify({ jsonrpc: "2.0", id: 0, result: { content: [] } }),
-          { status: 200, headers: { "content-type": "application/json" } },
-        );
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 0, result }), {
+          status: 200, headers: { "content-type": "application/json" },
+        });
       },
-    } as unknown as Fetcher;
-    const env = { ROSARY_BUNDLE: broken } as unknown as Env;
-    await expect(createBeadViaRsry(env, { repo: "/tmp", title: "x" })).rejects.toThrow(
-      /missing result\.content\[0\]\.text/,
+    } as unknown as Fetcher,
+  }) as unknown as Env;
+
+  it("throws when rsry's result holds no structured content and not one text block", async () => {
+    for (const content of [[], [{ type: "text", text: "{}" }, { type: "text", text: "{}" }], [{ type: "image", data: "AA==", mimeType: "image/png" }]]) {
+      await expect(createBeadViaRsry(answering({ content }), { repo: "/tmp", title: "x" })).rejects.toThrow(
+        /no structured content and not one text block/,
+      );
+    }
+  });
+
+  it("throws when rsry's result is not one MCP defines", async () => {
+    await expect(createBeadViaRsry(answering({ content: [{ type: "text" }] }), { repo: "/tmp", title: "x" })).rejects.toThrow(
+      /not one MCP defines/,
     );
+  });
+
+  // rsry_bead_create's own failure is a result with `isError` set: no row was
+  // written, so the chain stops, with rsry's words.
+  it("throws with rsry's words when rsry_bead_create reports its own failure", async () => {
+    const env = answering({ content: [{ type: "text", text: "title is required" }], isError: true });
+    await expect(createBeadViaRsry(env, { repo: "/tmp", title: "" })).rejects.toMatchObject({
+      code: -32603,
+      message: "bead_create: rsry_bead_create failed: title is required",
+    });
+  });
+
+  it("reads the row from rsry's structured result when it writes one", async () => {
+    const row = { id: "cloister-structured", title: "x", state: "open" };
+    const env = answering({ content: [{ type: "text", text: JSON.stringify(row) }], structuredContent: row });
+    await expect(createBeadViaRsry(env, { repo: "/tmp", title: "x" })).resolves.toEqual(row);
   });
 
   it("throws when rsry's tool result is non-JSON (defensive)", async () => {

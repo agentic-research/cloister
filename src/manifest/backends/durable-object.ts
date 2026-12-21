@@ -17,7 +17,7 @@
 
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../types.ts";
 import { bindingNamed } from "../../core-env.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, valueResult, type CallToolResult, type ToolBackend } from "../../backends.ts";
 import type { DoBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
 
@@ -42,7 +42,7 @@ export class DurableObjectToolBackend implements ToolBackend {
     toolName: string,
     args: Record<string, unknown>,
     env: Env,
-  ): Promise<unknown> {
+  ): Promise<CallToolResult> {
     const ns = bindingNamed(env, this.spec.binding);
     if (!isNamespace(ns)) {
       throw new JsonRpcInvocationError(
@@ -71,7 +71,7 @@ export class DurableObjectToolBackend implements ToolBackend {
     if (body.error) {
       throw new JsonRpcInvocationError(body.error.code, body.error.message);
     }
-    return body.result;
+    return valueResult(body.result);
   }
 }
 
