@@ -499,7 +499,11 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   and where a credential is stored, and one function there writes every URL a
   request to an upstream is made with (`upstreamUrl`). Neither reads an
   address: where a request may go is the gateway's way out, which Inv 22
-  holds and `lint/test/workerd-outbound-addresses.test.mjs` watches.
+  holds and `lint/test/workerd-outbound-addresses.test.mjs` watches. Every
+  request to an upstream is computed in that file, the audit passthrough's
+  too: `forwardedHeaders` says which of the caller's headers it carries, and
+  `outboundRequest` makes it, following no redirect (ADR-0082, amended
+  2026-12-21).
 - **What cloister sends LLO's execution provider is checked in one place:
   `callLloJson` (`cli/lib/runtime/llo-client.mjs`)** (ADR-0063 §1). Before it
   connects, it checks the line it writes, read back, against the pinned

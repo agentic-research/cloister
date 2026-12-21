@@ -6,11 +6,17 @@
 // Given the declared service (its injection strategy and upstream base), the
 // stored credential (the secret, and a username for Basic) and the caller's
 // request, `injectCredential` computes the request the upstream receives. It
-// does no I/O and uses no platform types, so the vault's Durable Object, the
-// in-memory path the route tests use and, later, the egress boundary's Wasm
-// module (ADR-0082, "The north star") compute the same request. LLO's
-// credential-isolation/v1 injection vectors are its acceptance test, run
-// through the Durable Object in test/routes/credential-isolation-conformance.test.ts.
+// does no I/O, and only `outboundRequest` uses a platform type, so the
+// vault's Durable Object, the in-memory path the route tests use and, later,
+// the egress boundary's Wasm module (ADR-0082, "The north star") compute the
+// same request. LLO's credential-isolation/v1 injection vectors are its
+// acceptance test, run through the Durable Object in
+// test/routes/credential-isolation-conformance.test.ts.
+//
+// An audit passthrough injects nothing and carries the caller's own
+// credential (`passthroughRequest`). Its request is computed here too, from
+// the same URL and the same headers, so every request the gateway makes to
+// an upstream is one this file computes.
 //
 // Like the rest of vault/src, it imports nothing from src/.
 
@@ -23,20 +29,19 @@ export type Injection =
   | { kind: "bodyField"; path: string };
 
 /**
- * Headers a caller sent that never reach the upstream, by lowercase name.
- * Some are the caller's own identity material. Others are network facts the
- * platform adds, or hop-by-hop headers. `content-length` is recomputed for the
- * body actually sent.
+ * Headers of the caller's hop to the gateway, which no request to an
+ * upstream carries, whatever the service's strategy, by lowercase name.
  */
-export const STRIPPED_HEADERS: readonly string[] = Object.freeze([
-  // The caller's identity: its lease (`Authorization: Signet …`), client
-  // certificates, proof of possession, cookies, and a harness's own credential.
+export const HOP_HEADERS: readonly string[] = Object.freeze([
+  // The caller's lease rides in `Authorization: Signet …`. A harness's own
+  // `Authorization` reaches an upstream only as `X-Harness-Authorization`,
+  // and only in an audit passthrough (`CALLER_CREDENTIAL_HEADERS`).
   "authorization",
-  "x-client-cert",
-  "dpop",
-  "cookie",
-  "x-harness-authorization",
-  // Network facts the platform adds: the caller's address, location and route.
+  // Credentials for a proxy, which apply to the next inbound proxy alone
+  // (RFC 9110 §11.7.2): the gateway.
+  "proxy-authorization",
+  // What the platform, or a TLS terminator in front of the gateway, says of
+  // the caller's hop: its address, location, route and client certificate.
   "cf-connecting-ip",
   "cf-ray",
   "cf-visitor",
@@ -45,13 +50,18 @@ export const STRIPPED_HEADERS: readonly string[] = Object.freeze([
   "x-forwarded-for",
   "x-forwarded-proto",
   "x-real-ip",
-  // Hop-by-hop, and the length of a body this module may rewrite.
-  "host",
+  "x-client-cert",
+  // Hop-by-hop fields, which a proxy does not forward (RFC 9110 §7.6.1),
+  // with each field the caller's `Connection` names (`forwardedHeaders`).
   "connection",
+  "proxy-connection",
   "keep-alive",
-  "transfer-encoding",
   "te",
+  "transfer-encoding",
   "upgrade",
+  // The URL names the upstream's host, and the length is the body's as sent,
+  // which `bodyField` rewrites.
+  "host",
   "content-length",
 ]);
 
@@ -61,6 +71,22 @@ export const STRIPPED_HEADERS: readonly string[] = Object.freeze([
  * credential-isolation/v1 says the proxy MUST strip both.
  */
 export const STRIPPED_PREFIXES: readonly string[] = Object.freeze(["x-signet-", "x-interlace-"]);
+
+/**
+ * The caller's own credentials toward an upstream, by lowercase name: its
+ * cookies, a DPoP proof, and a harness's `Authorization`, which reaches the
+ * gateway as `X-Harness-Authorization` because the lease holds the
+ * `Authorization` of that hop. A request that carries the vault's credential
+ * carries none of these: the upstream sees the identity the vault holds for
+ * the service and no other. An audit passthrough carries them, since the
+ * caller's own credential is the call's (credential-isolation/v1,
+ * injection-strategies.md, `passthrough`).
+ */
+export const CALLER_CREDENTIAL_HEADERS: readonly string[] = Object.freeze([
+  "cookie",
+  "dpop",
+  "x-harness-authorization",
+]);
 
 /**
  * What the declaration says about the service a call is for (ADR-0082 §2).
@@ -209,6 +235,62 @@ export function upstreamUrl(base: string, upstreamPath: string, search: string):
   return url;
 }
 
+/**
+ * The caller's headers that a request to an upstream carries: lowercase
+ * names, in the caller's order. None of the caller's hop to the gateway is
+ * carried: `HOP_HEADERS`, `STRIPPED_PREFIXES`, and each field the caller's
+ * `Connection` names, which RFC 9110 §7.6.1 has a proxy remove with it.
+ *
+ * Whose credential the request carries decides the rest. With the vault's,
+ * none of the caller's own is carried (`CALLER_CREDENTIAL_HEADERS`). With the
+ * caller's own, in an audit passthrough, its cookies and DPoP proof are
+ * carried as sent, and `X-Harness-Authorization` as the `Authorization` it
+ * is. Every request to an upstream takes its headers from here, so the two
+ * strategies cannot differ on what a hop's field is.
+ */
+export function forwardedHeaders(
+  headers: Iterable<[string, string]>,
+  credential: "vault" | "caller",
+): Array<[string, string]> {
+  const entries = [...headers].map(([name, value]): [string, string] => [name.toLowerCase(), value]);
+  const connectionOptions = new Set(
+    entries
+      .filter(([name]) => name === "connection")
+      .flatMap(([, value]) => value.split(","))
+      .map((option) => option.trim().toLowerCase())
+      .filter((option) => option !== ""),
+  );
+  const forwarded: Array<[string, string]> = [];
+  for (const [name, value] of entries) {
+    if (HOP_HEADERS.includes(name) || connectionOptions.has(name)) continue;
+    if (STRIPPED_PREFIXES.some((prefix) => name.startsWith(prefix))) continue;
+    if (CALLER_CREDENTIAL_HEADERS.includes(name)) {
+      if (credential === "vault") continue;
+      forwarded.push([name === "x-harness-authorization" ? "authorization" : name, value]);
+      continue;
+    }
+    forwarded.push([name, value]);
+  }
+  return forwarded;
+}
+
+/**
+ * The request an audit passthrough makes (credential-isolation/v1,
+ * injection-strategies.md, `passthrough`; ADR-0040 as amended): the caller's
+ * own request at the URL a call to the declared base is made at
+ * (`upstreamUrl`), carrying the caller's own credential (`forwardedHeaders`).
+ * The vault holds no credential for the service, so none is injected: the
+ * call is audited, not held.
+ */
+export function passthroughRequest(input: { upstreamBase: string; request: CallerRequest }): Outbound {
+  const { request } = input;
+  return {
+    method: request.method,
+    url: upstreamUrl(input.upstreamBase, request.upstreamPath, request.search),
+    headers: forwardedHeaders(request.headers, "caller"),
+  };
+}
+
 /** Compute the upstream request (ADR-0082 §1). */
 export function injectCredential(input: {
   injection: Injection;
@@ -219,12 +301,7 @@ export function injectCredential(input: {
   request: CallerRequest;
 }): Outbound {
   const { injection, credential, request } = input;
-  const headers: Array<[string, string]> = [];
-  for (const [name, value] of request.headers) {
-    const lower = name.toLowerCase();
-    if (STRIPPED_HEADERS.includes(lower) || STRIPPED_PREFIXES.some((p) => lower.startsWith(p))) continue;
-    headers.push([lower, value]);
-  }
+  const headers = forwardedHeaders(request.headers, "vault");
   // An injected header overwrites one the caller sent: the caller never
   // controls the credential field (injection-collision.json). A line break in
   // the value would end the header, so it is refused rather than sent.
@@ -273,11 +350,22 @@ export function injectCredential(input: {
  * The `Request` for an `Outbound`: the caller's body streamed as it is, or
  * rewritten for `bodyField`. Throws `InjectionRefused` when a `bodyField` body
  * is not a JSON object.
+ *
+ * The request follows no redirect (ADR-0082, amended 2026-12-21). A 3xx is
+ * the upstream's response, which the caller receives as a reverse proxy
+ * relays one, and may follow itself. A credential is sent to the upstream it
+ * was stored for and to no other address (§2), and a redirect followed here
+ * would send it to the address the upstream names: a header's credential
+ * with the request made there, and after a 307 or 308 the body as well, with
+ * a `bodyField` credential in it. A passthrough's request carries the
+ * caller's own credential, which goes to the declared upstream alone in the
+ * same way.
  */
 export async function outboundRequest(out: Outbound, caller: Request): Promise<Request> {
   const init: RequestInit & { duplex?: "half" } = {
     method: out.method,
     headers: out.headers,
+    redirect: "manual",
     signal: caller.signal,
   };
   if (out.rewriteBody !== undefined) {

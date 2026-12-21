@@ -27,7 +27,9 @@ in exactly one place, and that is solved properly now, with an egress boundary
 implementer's.
 
 Amended 2026-12-20, below: what an upstream base is, and one function that
-writes an upstream's URL.
+writes an upstream's URL. Amended 2026-12-21, below: a request to an
+upstream follows no redirect, and one function says which headers it
+carries.
 
 ## Amendment 2026-12-20 — what an upstream base is, is one rule, and one function writes an upstream's URL
 
@@ -178,6 +180,84 @@ reaches either caller.
   `validateServiceName`): the Durable Object and the route do each
   themselves. Whether they stay is the divergence plan's
   (`cloister-9ad9eb`).
+
+## Amendment 2026-12-21 — a request to an upstream follows no redirect, and one function says which headers it carries
+
+**§2 holds a credential to the upstream it was stored for, and holds the URL
+a request is made at. Two things the request carries were not held.**
+
+- **Where a redirect leads.** A fetch follows a redirect unless its request
+  says otherwise, and no request to an upstream said otherwise: the vault's
+  Durable Object, the audit passthrough and the route's in-memory path each
+  left the default. Following one makes the request again at the address the
+  response names, with the request's headers, and after a 307 or a 308 with
+  its body. That address is the upstream's to choose, not the declaration's.
+- **Which headers.** The injection dropped the caller's hop to the gateway
+  (`STRIPPED_HEADERS`). The audit passthrough
+  ([ADR-0040](0040-harness-in-cloister.md)) kept its own list, of the lease
+  and `Host`, so what the platform says of the hop (`CF-Connecting-IP`,
+  `X-Forwarded-For`, `X-Real-IP`, `X-Client-Cert`) and the hop-by-hop fields
+  reached the upstream. Neither list had `Proxy-Authorization` or
+  `Proxy-Connection`, nor a field the caller's `Connection` names.
+
+### Decision
+
+**A request to an upstream follows no redirect.** `outboundRequest`
+(`vault/src/inject.ts`) makes the `Request` for every request to an upstream,
+the passthrough's included, and sets `redirect: "manual"`. A 3xx is the
+upstream's response, and the caller receives it, as a reverse proxy relays
+one. A caller that follows it makes a request of its own, which carries the
+vault's credential only if it is a call through the gateway, to the declared
+base.
+
+**One function says which of the caller's headers a request carries:
+`forwardedHeaders` (`vault/src/inject.ts`).**
+
+- *The caller's hop to the gateway, never.* That is the lease
+  (`Authorization: Signet …`, `X-Signet-*`, `X-Interlace-*`); credentials for
+  a proxy, which apply to the next inbound proxy alone, the gateway (RFC 9110
+  §11.7.2); what the platform or a TLS terminator says of the hop; the
+  hop-by-hop fields, with each field `Connection` names, which a proxy
+  removes (RFC 9110 §7.6.1); and `Host` and `Content-Length`, which the URL
+  and the body sent decide (`HOP_HEADERS`, `STRIPPED_PREFIXES`).
+- *The caller's own credentials, only in an audit passthrough.* `Cookie`,
+  `DPoP`, and `X-Harness-Authorization`, carried as the `Authorization` it is
+  (`CALLER_CREDENTIAL_HEADERS`). A request with the vault's credential
+  carries none of them, so the upstream sees the identity the vault holds for
+  the service and no other.
+
+The passthrough's request is computed beside the injection's
+(`passthroughRequest`): the URL by `upstreamUrl`, the headers by
+`forwardedHeaders`. So every request the gateway makes to an upstream is one
+that file computes, and the two strategies cannot differ on what a hop's
+field is.
+
+### What holds it
+
+- `test/routes/vault-upstream-hop.test.ts` calls through the route. The test
+  network answers a request to `redirect.test` with a 307 to a host it
+  echoes (`vitest.config.ts`), so a path that followed it would answer 200.
+  The vault's Durable Object, with each strategy and each method that
+  strategy carries a credential on, the passthrough, and the in-memory path
+  each return the 307. The same file holds what the upstream receives
+  through the Durable Object and through the passthrough.
+- `vault/src/__tests__/vault.test.ts` holds `forwardedHeaders` for each hop
+  field, a `Connection` option among them, and for the caller's own
+  credentials, `passthroughRequest`, and `redirect: "manual"` on the request
+  each strategy makes.
+
+### What is still open
+
+- **The redirect's `Location`, from the Durable Object.** The vault's Durable
+  Object returns an upstream's response through an allow list of eleven
+  headers (`sanitizeResponse`, `vault/src/vault.ts`), which has no
+  `Location`. So a redirect reaches the caller from that path without the
+  address it names. credential-isolation/v1 has the proxy return every
+  header of the upstream's but its two reserved ones unchanged
+  (`proxy-envelope.md`, "Response"), and that is the next change.
+- **The spec.** credential-isolation/v1 says nothing of redirects. A second
+  implementation that follows them is conformant by the vectors, so the spec
+  should say that a proxy follows none.
 
 ## Context
 
