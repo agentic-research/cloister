@@ -37,11 +37,26 @@ export function capnpSchema() {
 
 const REF_PREFIX = "#/$defs/";
 
+/** The definition a cluster.toml is one of. */
+export const ROOT = "Cluster";
+
+/**
+ * Definitions the published cluster.toml schema adds, by name: each a capnp
+ * struct written without some of its fields. `[inputs.<name>]` is an
+ * InputSpec whose name is the table's key, so its row holds no `name` of its
+ * own (TOML_SUGAR reads the key back as the name). gen/cluster-toml-schema.mjs
+ * writes each one, and toml-schema.mjs reads a key in one as a field of the
+ * struct it comes from.
+ */
+export const TOML_DERIVED = Object.freeze({
+  InputSpecByName: Object.freeze({ from: "InputSpec", without: Object.freeze(["name"]) }),
+});
+
 /**
  * Follow `$ref` to the definition it names, and say which one it is: null
  * for a node written in place. Only local definitions exist in these schemas.
  */
-function resolveNamed(schema, root) {
+export function resolveNamed(schema, root) {
   let node = schema;
   let name = null;
   while (typeof node?.$ref === "string") {
@@ -197,5 +212,5 @@ export function capnpShape(value, root = CAPNP_SCHEMA) {
     for (const [key, v] of Object.entries(written)) if (!read.has(key)) out[key] = v;
     return out;
   };
-  return walk(value, { $ref: `${REF_PREFIX}Cluster` }, "");
+  return walk(value, { $ref: `${REF_PREFIX}${ROOT}` }, "");
 }

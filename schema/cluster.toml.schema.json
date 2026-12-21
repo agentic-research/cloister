@@ -885,19 +885,8 @@
         "mode": {
           "type": "string"
         },
-        "workerdId": {
-          "type": "string",
-          "description": "Retired: a value is refused. Write host."
-        },
         "trustedTier": {
           "type": "boolean"
-        },
-        "sharesWorkerdWith": {
-          "type": "array",
-          "items": {
-            "type": "string"
-          },
-          "description": "Retired: a value is refused. Write sharesHostWith."
         },
         "host": {
           "type": "string",
@@ -949,10 +938,6 @@
       "properties": {
         "binding": {
           "type": "string"
-        },
-        "upstreamHost": {
-          "type": "string",
-          "description": "Retired: a value is refused. A request through the binding names the authority the gateway's host dials."
         },
         "stripPrefix": {
           "type": "string"
