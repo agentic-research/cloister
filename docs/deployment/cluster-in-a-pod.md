@@ -82,14 +82,26 @@ The compose file is OCI-spec; works with **containerd directly** (no
 docker daemon required), podman (daemonless), or docker if you have
 it. The auto-detector tries them in that order.
 
-### K8s — deferred
+### Kubernetes and Knative
 
-A k8s Pod-manifest emitter was scoped for be0607c but deferred —
-mac-dev + compose cover the operator paths we care about today, and
-k8s adds operational weight (kubelet, etcd, networking) that most
-self-hosters don't want. The schema permits adding `scripts/emit-pod.mjs`
-later without touching anything else; file a follow-up bead if you
-need it.
+A bundle placed `kubernetes` or `knative` for an env runs on a Kubernetes
+cluster ([ADR-0070](../adr/0070-placements-and-channel-strength.md)):
+
+```sh
+cloister cluster lower --env prod             # the manifest each placement row names
+cloister cluster k8s --env prod --out k8s     # checked, with namespaces and NetworkPolicies
+```
+
+`cluster lower` writes each manifest from the bundle as `cluster.toml`
+declares it: a Deployment and a Service on Kubernetes (a Job instead, for
+a bundle declared `runs = "job"`), or a Knative Service. It never
+overwrites a manifest that exists. `cluster k8s` holds each manifest to
+the declared ports and connections, copies it unchanged, and adds its
+namespace and, for a bundle on Kubernetes, its NetworkPolicies. Beside
+them it writes `apply.sh`, which applies each directory, and `kind.conf`,
+for a local kind cluster. Neither command applies anything. The
+[CLI reference](../reference/cli.md#cloister-cluster-k8s) says what
+`cluster k8s` checks and refuses.
 
 ## Where inputs run (ADR-0030 §A5, ADR-0089 §5)
 
