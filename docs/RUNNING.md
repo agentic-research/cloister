@@ -274,8 +274,8 @@ writes `.harness-skills.json`, which records the skills loaded at launch and
 their fingerprints. Cloister does not yet record every attempted file,
 environment-variable, process, or network access. Denials are still enforced
 by the operating system and normally appear in the coding tool's own error
-output. A fuller recorder is tracked as `cloister-879a5a`; until it exists,
-these launch records should not be read as a complete access log.
+output. No recorder of each access exists yet, so these launch records are
+not a complete access log.
 
 ---
 

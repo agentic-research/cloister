@@ -1,16 +1,18 @@
 # Wire an MCP client to cloister
 
 Cloister exposes a single MCP endpoint at `/mcp` — JSON-RPC over HTTP
-with `text/event-stream` server-push (Streamable-HTTP transport). Any
-MCP-compatible client connects to it the same way it would connect to
-any other MCP server — there's nothing cloister-specific about the
-wiring.
+with `text/event-stream` server-push (Streamable-HTTP transport). An
+MCP-compatible client connects to it the way it connects to any other MCP
+server, with one difference: every request carries a lease, a signature
+by a certificate the cluster's authority issued
+([Auth](#auth-every-call-carries-a-lease)). A client that cannot sign goes
+through the harness shim, which signs for it.
 
 This doc covers:
 - The three ways cloister is reachable (local single-worker, local cluster,
   hosted) and what URL to point at in each.
 - Client configuration snippets for the most common clients.
-- The lease/auth layer, when it's on and what changes on the client side.
+- The lease every call carries, and how a client sends one.
 - Common failure modes and how to read them.
 
 ## TL;DR
@@ -21,15 +23,17 @@ This doc covers:
   "mcpServers": {
     "cloister": {
       "transport": "http",
-      "url": "http://localhost:8787/mcp"
+      "url": "http://127.0.0.1:8799/mcp"
     }
   }
 }
 ```
 
 Start cloister with `task dev` (Path A in [GETTING-STARTED.md §4](../../GETTING-STARTED.md#4-run-cloister-locally)),
-restart your client, and `bead_*`, `lsp_*`, `mache_*`, `reparse`, `enrich`,
-`status` should appear in its tool list.
+start the harness shim in front of it with a certificate notme minted
+([Auth](#auth-every-call-carries-a-lease)), restart your client, and
+`bead_*`, `lsp_*`, `mache_*`, `reparse`, `enrich`, `status` should appear in
+its tool list.
 
 For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 [`docs/deployment/secure-art-tools.md`](../deployment/secure-art-tools.md).
@@ -42,6 +46,10 @@ For the ART tool runbook (`mache` and `rosary` / `rsry`), see
 | `task cluster:up` (full topology — cloister + notme + ley-line-open + mache + rosary) | `http://localhost:8787/mcp` (cloister-router is the public face) |
 | `pnpm exec wrangler deploy` (Cloudflare Workers production) | `https://<your-subdomain>.<account>.workers.dev/mcp` |
 | `task image:run` (self-hosted OCI image, serving the cluster directory's `gateway/`) | `http://<host>:8787/mcp`, typically behind a tunnel — see [`docs/deployment/off-platform-peers.md`](../deployment/off-platform-peers.md) for the CF Tunnel / WARP shape |
+
+A client that signs its own requests points at one of these. One that does
+not points at the shim, `http://127.0.0.1:8799/mcp`, which forwards each
+request to the URL in its `CLOISTER_BASE_URL`.
 
 The MCP-spec rule cloister enforces: servers MUST bind to loopback, not
 `0.0.0.0`. That means a self-hosted OCI image isn't directly internet-
@@ -59,7 +67,7 @@ Project-level `.mcp.json` at the repo root (auto-discovered):
   "mcpServers": {
     "cloister": {
       "transport": "http",
-      "url": "http://localhost:8787/mcp"
+      "url": "http://127.0.0.1:8799/mcp"
     }
   }
 }
@@ -72,41 +80,61 @@ Restart the Claude Code session to pick up the change. Verify with
 
 ### Cursor / Continue / other Claude-API MCP clients
 
-Same shape — point at `http://localhost:8787/mcp` with `transport: "sse"`
-in whatever the client's MCP block is called. The MCP protocol is
-client-agnostic; only the config-file location differs.
+Same shape — point at `http://127.0.0.1:8799/mcp` with the client's
+Streamable HTTP transport, in whatever its MCP block is called. The legacy
+HTTP+SSE transport is deprecated. The MCP protocol is client-agnostic; only
+the config-file location differs.
 
 ### Raw curl (sanity check before wiring a client)
 
 ```sh
-# Initialise + list tools
-curl -s -X POST http://localhost:8787/mcp \
+# List tools, through the shim
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | jq '.result.tools[].name'
 ```
 
-You should see `bead_create`, `bead_search`, `lsp_hover`, `mache_get_overview`,
+Sent straight to `:8787`, the same request carries no lease, and the gateway
+answers HTTP 401 with JSON-RPC error `-32001`. Through the shim you should see
+`bead_create`, `bead_search`, `lsp_hover`, `mache_get_overview`,
 `rsry_status`, … If the list is empty, the upstream backends are unwired (see
 [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need)).
 
-## Auth: when leases are on
+## Auth: every call carries a lease
 
-Cloister's lease pipeline runs **always-on** when `INTERLACE_ROOT_PUBKEY`
-is set in the deployment config. When unset (dev/test default), the gate
-short-circuits and requests pass through. This is **deployment-binding
-granularity**, not per-request bypass — once set, the substrate validates
-every authenticated route.
+The gateway checks a lease on every `POST /mcp`
+([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)). The check is off
+in one configuration only: `CLOISTER_MODE=dev` with no authority key, neither
+`DEV_CA_MASTER` nor `INTERLACE_ROOT_PUBKEY`. Every other configuration
+enforces it, and one with no authority key refuses every call with `-32005`
+(CA bundle unavailable). Unsetting `INTERLACE_ROOT_PUBKEY` does not turn the
+check off.
 
-With leases on, the client needs to send an `X-Interlace-Lease` header
-on each `POST /mcp`. The lease is a short-lived (≤5 min by manifest
-policy) signed token minted by [notme](https://github.com/agentic-research/notme)
-against the cluster's root pubkey. See:
+A client signs each request with a certificate the authority issued for a key
+of the client's own:
+
+| Header | Value |
+|---|---|
+| `Authorization` | `Signet <certificate>`, the certificate's DER in base64url |
+| `X-Signet-Sig` | an Ed25519 signature by the certificate's key over `<method>\n<URL>\n<timestamp>\n<nonce>\n<body>`, in base64url |
+| `X-Signet-Ts` | the timestamp signed, in Unix milliseconds |
+| `X-Signet-Nonce` | at least 16 random bytes in base64url, used once |
+
+The signed bytes are `canonicalRequestBytes` in
+[`src/routes/lease-middleware.ts`](../../src/routes/lease-middleware.ts), with
+the nonce written there in base64url without padding. The certificate's scope
+must cover the call: `tools:list` for `tools/list`, and `<tool>:<repo>` or
+`<tool>:*` for `tools/call`. See:
 
 - [ADR-0007 (Interlace substrate)](../adr/0007-interlace-substrate.md) — the lease + attestation + discovery design.
 - [docs/security/threat-model.md §13.2](../security/threat-model.md) — the "silence is evidence" invariant the lease chain provides.
-- The lease-mint flow in [notme/README](https://github.com/agentic-research/notme) — how a client gets a dev cert.
+- The lease-mint flow in [notme/README](https://github.com/agentic-research/notme) — how a client gets a certificate.
 
-For local dev, leave `INTERLACE_ROOT_PUBKEY` unset and skip auth entirely.
+A client that cannot sign can send its requests through the harness shim
+([src/harness-shim](../../src/harness-shim/README.md)). The shim signs each
+request it forwards with a certificate notme minted, whatever its path, so
+point the client at `http://127.0.0.1:8799/mcp`. `cloister run` starts one
+for its agent.
 
 ## Common failure modes
 
@@ -114,10 +142,10 @@ For local dev, leave `INTERLACE_ROOT_PUBKEY` unset and skip auth entirely.
 |---|---|---|
 | `connection refused` on `/mcp` | Cloister isn't running, or it's bound to a different port | `task dev` (port 8787) or `task cluster:up`; check `lsof -i :8787` |
 | `tools/list` returns empty | Upstream backends (notme, llo, mache, rosary) aren't wired | [GETTING-STARTED.md §6](../../GETTING-STARTED.md#6-wire-upstreams-only-what-you-need) — set `*_MCP_URL` env vars |
-| 401 / lease-required | `INTERLACE_ROOT_PUBKEY` is set on the deployment, but the client didn't send `X-Interlace-Lease` | Either unset the env (dev) or wire notme to mint leases (prod) |
+| HTTP 401 with JSON-RPC error `-32001` | The request carries no lease: the client sent it straight to the gateway | Send it through the harness shim, or sign it ([Auth](#auth-every-call-carries-a-lease)) |
+| HTTP 503 with JSON-RPC error `-32005` | The gateway has no authority key to check a lease against | Give it the authority's public key as `INTERLACE_ROOT_PUBKEY` ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)) |
 | 503 on `/identity/*` | notme isn't listening where the run reaches it | `cd ../notme/worker && wrangler dev --port 8788` (GETTING-STARTED.md §6b), the address `task serve:local` gives `cloister.NOTME`; run standalone, only `/identity/*` fails |
 | Tool calls hang | Backend (mache, ley-line-open) is unreachable | Check the specific `*_MCP_URL` env — `curl $URL` should return a response |
-| `bead_create` returns `peer_lease_counters not found` | TrustStore DO didn't migrate; happens on fresh installs in dev when SQL schema is rolled forward | Tear down and recreate the cluster volume: `task cluster:down -- DESTROY=1` then `task cluster:up` |
 
 ## What tools are exposed
 
@@ -203,10 +231,11 @@ The Registry endpoint tells you *what* tenants cloister proxies; the
 
 Only externally-shaped backends appear in the Registry surface:
 
-- **`httpForward`** (mache, ley-line-open, …) — yes
+- **`mcpProxy`** (mache, ley-line-open, …) — yes
 - **`leylineNet`** (companion-mediated upstreams) — yes
 - **`durableObject`** (BeadStore) — no, intra-cluster
 - **`serviceBinding`** (notme) — no, workerd Fetcher binding
+- **`udsForward`** (a same-host Unix socket) — no
 
 This matches the spec's intent: a Registry entry should be something a
 host application could *reach* with the right network placement, not an
@@ -216,6 +245,6 @@ implementation detail of the proxy.
 
 - [`GETTING-STARTED.md`](../../GETTING-STARTED.md) — full local-dev walkthrough.
 - [`docs/ARCHITECTURE.md`](../ARCHITECTURE.md) — what the components are and how they fit.
-- [`docs/security/threat-model.md`](../security/threat-model.md) — auth model in detail; what `X-Interlace-Lease` actually proves.
+- [`docs/security/threat-model.md`](../security/threat-model.md) — auth model in detail; what a lease proves.
 - [`docs/adr/0016-cloister-as-private-mcp-registry.md`](../adr/0016-cloister-as-private-mcp-registry.md) — registry-surface design.
 - [`interlace-spec/0.1.0/`](../../interlace-spec/0.1.0/README.md) — vendor-neutral wire spec if you're building a non-cloister implementation.

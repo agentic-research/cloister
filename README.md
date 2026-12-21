@@ -1,59 +1,84 @@
 # cloister
 
-Cloister checks that a set of services may only reach what you said they may,
-and runs them that way.
+Cloister makes the services you run reach only what you said they may.
 
-You write the intent in one file, `cluster.toml`: what services there are,
-which ports they open, and which of them may connect to which. Cloister holds
-your existing deployment to that file, and it can run the same services
-locally with everything else blocked.
+You declare the services in one file, `cluster.toml`: the ports each one
+opens, which of them may call which, and where each runs. The `cloister`
+command then does three things with it:
 
-It does the same for an AI coding tool: the tool gets the folders and services
-you name, and nothing else.
+- It writes the files each place reads to run them: a Docker Compose file,
+  Kubernetes manifests with a `NetworkPolicy` for each declared call, and a
+  launch plan for each microVM.
+- It checks what you already deploy against the file: a Terraform plan,
+  wrangler configs, or the Kubernetes manifests you render.
+- It runs a coding agent (Claude Code or Codex) that the kernel confines to
+  the repositories you name. The agent reaches its model provider only
+  through cloister, which can hold the API key for it.
+
+Cloister is also a gateway, a Worker that runs under `workerd` and on
+Cloudflare Workers. It serves your MCP tools at one endpoint and keeps API
+keys in a vault. It refuses a call to either unless the call is signed with a
+certificate from the authority the gateway trusts.
 
 ## Contents
 
-- [What you can do with it](#what-you-can-do-with-it)
-- [Start from what you already have](#start-from-what-you-already-have)
-- [Install](#install)
-- [Run a coding tool inside it](#run-a-coding-tool-inside-it)
-- [Serve your tools to an editor](#serve-your-tools-to-an-editor)
+- [What is in this repository](#what-is-in-this-repository)
+- [What each command does](#what-each-command-does)
+- [Check what you already deploy](#check-what-you-already-deploy)
+- [Run the same services locally](#run-the-same-services-locally)
 - [Describe a cluster](#describe-a-cluster)
-- [What a run leaves behind](#what-a-run-leaves-behind)
+- [What holds a connection](#what-holds-a-connection)
+- [The gateway](#the-gateway)
+- [Run a coding agent inside it](#run-a-coding-agent-inside-it)
+- [Install](#install)
+- [What is not built yet](#what-is-not-built-yet)
 - [Things that will bite you](#things-that-will-bite-you)
-- [How it fits together](#how-it-fits-together)
-- [What it is not](#what-it-is-not)
+- [Where things are](#where-things-are)
 - [The rest of the family](#the-rest-of-the-family)
 - [Where to go next](#where-to-go-next)
-- [Development](#development)
 
-## What you can do with it
+## What is in this repository
 
-| You have | You want | Command |
+| Part | What it is | Where |
 |---|---|---|
-| A Terraform or OpenTofu plan | To see which service calls which, and who may invoke it | `cloister inspect --terraform` |
-| A Terraform or OpenTofu plan | A first `cluster.toml` without writing it | `cloister inspect --terraform --draft` |
-| A Terraform or OpenTofu plan | The same services on a local cluster | `inspect --draft --local`, then `cloister cluster lower` |
-| A `cluster.toml` | A Kubernetes manifest per service | `cloister cluster lower` |
-| That plan and a `cluster.toml` | To know where the two disagree | `cloister inspect --terraform --dir` |
-| Kubernetes or Knative manifests | Each service held to its declared connections, plus network policies | `cloister cluster k8s` |
-| A `cluster.toml` | Every declared edge, and what actually stops an undeclared caller | `cloister cluster graph` |
-| A repository and a coding tool | The tool confined to that repository | `cloister run --harness` |
-| Tools that speak MCP | One local address for all of them | `cloister dev serve` |
+| The declaration | `cluster.toml`. A *bundle* is a service: its image or command, its ports and its environment. A *connection* says a bundle may call a port of another. A *placement* says where a bundle runs in one environment: `compose`, `microvm`, `kubernetes`, `knative` or `cloudRun` | Schema in [`manifest/cluster.capnp`](manifest/cluster.capnp), published for editors as [`schema/cluster.toml.schema.json`](schema/cluster.toml.schema.json) |
+| The command | `cloister`, a Node program. It reads `cluster.toml`, writes what each placement runs from, checks plans and manifests against it, starts the two local placements, and runs a confined coding agent | [`cli/`](cli/), started by [`bin/cloister.mjs`](bin/cloister.mjs) |
+| The gateway | A Worker written in TypeScript. It runs under `workerd`, locally and in an OCI image, and on Cloudflare Workers. It serves MCP at `/mcp` and a vault at `/vault/proxy`, and checks a lease on each call to either | [`src/`](src/), with the vault's injection and sealing in [`vault/src/`](vault/src/) |
 
-None of these needs the others. Start with the row that matches what you have.
+The gateway is a bundle like any other. This repository's own
+[`cluster.toml`](cluster.toml) declares it as `cloister-router`, beside
+mache, rosary, notme and ley-line-open.
 
-## Start from what you already have
+## What each command does
 
-Most people arrive with infrastructure that already works. Cloister reads what
-your tools render. It does not read templates, and it does not run your tools.
+| Command | Reads | Writes or does |
+|---|---|---|
+| `cloister cluster generate` | `cluster.toml`, `cluster.lock.toml` | `gateway/gateway.json`, `gateway/config.capnp` and `cluster.compose.yaml`. With `--check` it writes nothing and reports drift |
+| `cloister cluster resolve` | `[inputs.*]` in `cluster.toml` | Records each input's content digest, and each image's registry digest, in `cluster.lock.toml` |
+| `cloister cluster graph --env <env>` | `cluster.toml` | Each connection, what carries it, and its strength (`none`, `policy` or `capability`) with the reason |
+| `cloister cluster up` | `cluster.compose.yaml` | Starts it with nerdctl, Podman or Docker, whichever is present. Refuses a compose file `cluster generate` would not write now. Each image runs by its digest, or by the ID of the copy the engine holds |
+| `cloister cluster up --env <env>` | `cluster.toml`, `cluster.lock.toml` | Starts each bundle placed `microvm`, each connection's target before its caller, from a root filesystem `cloister runtime import` made from its image. macOS on arm64 only |
+| `cloister cluster lower --env <env>` | `cluster.toml` | A Deployment and a Service (or a Job) for each bundle placed `kubernetes`, and a Knative Service for each bundle placed `knative`. Never overwrites a file |
+| `cloister cluster k8s --env <env> --out <dir>` | The manifests those placements name | Checks every address a container starts with against the connections, then writes a namespace per bundle, a default-deny `NetworkPolicy`, one policy per connection, `apply.sh` and `kind.conf`. Applies nothing |
+| `cloister inspect --terraform <plan.json>` | A Terraform or OpenTofu JSON document (plan or state), and wrangler configs with `--wrangler` | A report of each service, what it dials and who may invoke it. With `--dir` and `--env` it compares them with `cluster.toml`; with `--draft --env` it prints a `cluster.toml` |
+| `cloister run --harness <name> --repo <abs>` | The harness rows in `cluster.toml` | Runs the agent confined to the repositories, reaching its provider through the gateway's vault |
+| `cloister init --recipe <name> --out <dir>` | [`recipes/`](recipes/) | A cluster directory to start from |
+| `cloister add <ref>` | An MCP `server.json` reference | An `[inputs.*]` row, resolved into `cluster.lock.toml` |
+
+`inspect` and `cluster k8s` run no `terraform` and no `kubectl`, and no
+command applies a Kubernetes manifest. Two of these commands start processes:
+`cluster up` starts the services of the two local placements, and `run` starts
+the gateway, its signer and the agent. Every
+command and flag is in [docs/reference/cli.md](docs/reference/cli.md),
+generated from the declaration the command reads its flags from.
+
+## Check what you already deploy
 
 ### A Terraform or OpenTofu plan
 
 > **Only want this?** The plan checker also builds as one file that needs
-> only Node 22, with nothing else from cloister installed. See
-> [Check a Terraform plan](docs/plan-checker.md): a sample to try, and a
-> guide to this one job.
+> only Node, with nothing else from cloister installed. See
+> [Check a Terraform plan](docs/plan-checker.md).
 
 ```sh
 terraform show -json plan.out > plan.json
@@ -61,36 +86,42 @@ cloister inspect --terraform plan.json
 ```
 
 The report lists each service, what it is started with, the other services it
-dials, and who may invoke it. A plan is enough: nothing has to be deployed.
-When a value is marked sensitive, the report says which environment variable
-the edge comes from and does not print the value.
+dials, and who may invoke it. It reads the rendered JSON, not HCL, and a plan
+is enough: nothing has to be deployed. Only an allowlist of attributes that
+hold no secret is read. The file must not be tracked by git, since a rendered
+plan prints secrets in plain text.
 
-Add `--dir` to compare the plan with a `cluster.toml`:
+Add `--dir` and `--env` to compare the plan with a `cluster.toml`:
 
 ```sh
 cloister inspect --terraform plan.json --dir . --env prod
 ```
 
 Each declared connection is reported as `evidenced` or `unknown`. An edge the
-plan implies with no connection declared for it is reported as `undeclared`.
-A port you declared internal on a service the plan leaves reachable from
-outside is reported as `contradicted`.
+plan implies with no connection declared for it is `undeclared`. A port you
+declared internal on a service the plan leaves reachable from outside is
+`contradicted`. `--fail-on undeclared,contradicted` exits 3 when one is found.
 
-You do not have to write that `cluster.toml` yourself. `--draft` prints one
-from the plan:
+`--draft` prints a `cluster.toml` from the plan, for you to read and commit:
 
 ```sh
 cloister inspect --terraform plan.json --draft --env prod > cluster.toml
 ```
 
-Each service becomes a bundle and each edge becomes a connection. The top of
-the draft lists what the plan did not show, so read that first. Nothing is
-adopted until you commit the file.
+Each service becomes a bundle and each edge a connection. The draft's header
+lists what the plan did not show: an env block marked sensitive, a port that
+was assumed, an edge whose target is not a service, a resource type no mapping
+reads.
 
-What it reads today: Cloud Run services and jobs, their IAM invoker rows, and
-Cloudflare resources. A resource type it does not read is listed as skipped.
-An address that arrives through a secret reference is not in the plan, so that
-edge shows as `unknown`. `inspect` reports and never changes anything.
+The resource types `inspect` reads are in
+[`cli/lib/facts/mappings/`](cli/lib/facts/mappings/): Cloudflare Workers,
+routes, KV namespaces, R2 buckets, D1 databases, tunnels, Access applications
+and DNS records; Cloud Run services and jobs with their invoker IAM rows,
+Cloud SQL instances and Cloud Tasks queues; and Kubernetes workloads, Services
+and namespaces, as the Kubernetes provider's resources or in a
+`kubernetes_manifest`, Knative Services included. The report counts each type
+it does not read as skipped. An address that arrives through a secret
+reference is not in the plan, so that edge shows as `unknown`.
 
 ### Kubernetes or Knative manifests
 
@@ -98,18 +129,20 @@ edge shows as `unknown`. `inspect` reports and never changes anything.
 cloister cluster k8s --env local --out ./out
 ```
 
-For each service placed on Kubernetes, cloister checks the rendered manifest
+For each bundle placed `kubernetes`, cloister checks the manifest you rendered
 against the ports you declared, copies it unchanged, and writes a namespace
 with a default-deny `NetworkPolicy` and one policy per declared connection.
+It reads rendered YAML, not Helm charts.
 
-It also reads the addresses each container is started with: environment
-(through `envFrom`, `valueFrom` and `$(VAR)` references), args and command. An
-address that names another service with no declared connection fails the
-build. So do a cluster address no connection declares and a cluster
-address in a service's own namespace that is not that service.
+It reads the addresses each container starts with: its environment (through
+`envFrom`, `valueFrom` and `$(VAR)` references), args and command. An address
+is any host, in a URL, a DSN or a bare `host:port`. The build fails on an
+address that names another bundle with no declared connection, or a port no
+connection reaches; on a cluster DNS name no connection declares; and on a
+name in a bundle's own namespace that is not that bundle's Service.
 
-A Service cloister does not place, such as one another team runs, is
-declared as a connection's target by its name, namespace and port:
+A Service cloister does not place, such as one another team runs, is a
+connection's target by its name, namespace and port:
 
 ```toml
 [[connections]]
@@ -126,12 +159,12 @@ namespace = "ops"
 port = 8080
 ```
 
-Cloister writes no policy in that namespace, so `cluster graph` says the
-edge's strength is `none`: who else may reach that Service is up to policies
-cluster.toml does not state.
+Cloister writes no policy in that namespace, so `cluster graph` gives the edge
+the strength `none`: who else may reach that Service is up to policies
+`cluster.toml` does not state.
 
-A service's manifest may be several files. A ConfigMap or Secret kept in a
-file of its own is read when the placement row lists the file:
+A ConfigMap or Secret kept in a file of its own is read when the placement row
+lists the file:
 
 ```toml
 [[bundles.placements]]
@@ -141,14 +174,10 @@ manifest = "orders.yaml"
 extraManifests = ["orders-config.yaml"]
 ```
 
-The files are read as one manifest, and each is copied unchanged under a name
-that keeps the order to apply them in: a file that declares a Namespace, then
-the listed files as written, then `manifest`. A value is never printed, only
-the host and port recognised in it.
-
-What the check could not read is printed as a note that starts with its
-kind, and the run still exits 0. `unknown` is a ConfigMap or Secret no file
-read defines, or a connection no value names. To refuse them in CI:
+A value is never printed, only the host and port found in it. What the check
+cannot read is printed as a note that starts with its kind: a reference that
+resolves to nothing, or a declared connection that no value names. The run
+still exits 0. To refuse those in CI:
 
 ```sh
 cloister cluster k8s --env local --out ./out --fail-on unknown
@@ -156,23 +185,23 @@ cloister cluster k8s --env local --out ./out --fail-on unknown
 
 It prints each one, exits 3 and writes nothing.
 
-A Knative Service is checked the same way. Its manifest is copied, and no
-policy is written for it.
+A Knative Service is checked the same way, and so are its route's visibility
+and port. Its manifest is copied, and no policy is written for it.
 
-Beside the directories it writes `apply.sh`, which applies each one in its
-namespace, and `kind.conf`, a kind cluster to apply them to. It prints how to
-run them, and runs neither:
+`apply.sh` applies each directory in its namespace, and `kind.conf` describes a
+kind cluster to apply them to. Cloister prints how to run them and runs
+neither:
 
 ```sh
 kind create cluster --name cloister --config ./out/kind.conf
 sh ./out/apply.sh --context kind-cloister
 ```
 
-The script gives its arguments to every `kubectl apply`, so it applies to any
+The script passes its arguments to every `kubectl apply`, so it applies to any
 cluster you name. Loading a locally built image into the cluster, and
-installing Knative Serving, are yours.
+installing Knative Serving, are yours to do.
 
-### Run the same services on a local cluster
+## Run the same services locally
 
 ```sh
 cloister inspect --terraform plan.json --draft --env prod --local local > cluster.toml
@@ -180,17 +209,20 @@ cloister cluster lower --env local
 cloister cluster k8s --env local --out k8s
 ```
 
-1. **Draft.** `cluster.toml` now describes each service once: its image, args
-   and environment, placed `cloudRun` for `prod` and `kubernetes` for `local`.
-2. **Lower.** Writes one Kubernetes manifest per service from `cluster.toml`.
+1. **Draft.** `cluster.toml` describes each service once: its image, args and
+   environment, placed `cloudRun` for `prod` and `kubernetes` for `local`.
+2. **Lower.** Writes a Kubernetes manifest for each service from
+   `cluster.toml`: the image by digest, the entry point, args, literal
+   environment, CPU and memory limits, each connection's address for this
+   placement, and a `secretKeyRef` for each secret. Its header says which
+   Secrets you create.
 3. **Check.** Holds those manifests to the declared connections, adds the
-   network policies, and writes `k8s/kind.conf` and `k8s/apply.sh`. Create
-   the cluster from the one and apply with the other, as it prints.
+   network policies, and writes `k8s/kind.conf` and `k8s/apply.sh`.
 
-`cluster.toml` is the only thing step 2 reads, so it works the same on a file
-you wrote by hand.
+Step 2 reads only `cluster.toml`, so it works the same on a file you wrote by
+hand.
 
-An environment variable is declared as what it is, because only one kind is
+An environment variable is declared as what it is, because only a literal is
 the same everywhere:
 
 ```toml
@@ -209,66 +241,14 @@ secret = "orders-db"        # a reference: the value is never in this file
 ```
 
 A value the plan takes from a variable cannot be drafted. It is listed at the
-top of the draft with where it comes from. Nothing is applied for you, and a
-manifest that already exists is never overwritten.
+top of the draft with where it comes from.
 
-### What is not built yet
-
-Both outputs are applied to a real cluster in CI. For a microVM, an address is written into the
-launch plan and a secret is refused: the credential path into a microVM is the vault. Probes, resource limits,
-volumes and service accounts are not carried. [ADR-0074](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)
-records the direction and what exists.
-
-## Install
-
-You need a Node.js release that `engines.node` in [package.json](package.json)
-admits (the install refuses another, and names the range), Rust,
-[Task](https://taskfile.dev) 3.55 or newer,
-and the Cap'n Proto compiler with its standard schemas (`brew install capnp` on macOS;
-`apt-get install capnproto libcapnp-dev` on Debian/Ubuntu, where the compiler
-and the schemas are separate packages). On Linux the install also links
-libdbus (`libdbus-1-dev pkg-config`). The gate, `task lint`, also runs
-[ShellCheck](https://www.shellcheck.net) (`brew install shellcheck`,
-`apt-get install shellcheck`).
-
-```sh
-task install             # dependencies + the `cloister` command
-cloister dev bootstrap   # one-time local setup
-```
-
-## Run a coding tool inside it
-
-```sh
-cloister run --harness claude-code --repo /abs/path/to/repo
-```
-
-That command can read and write the repository you name. Everything else is
-blocked: other repositories, SSH keys, cloud credentials, the open internet.
-
-Add `--dry-run` to see what would be allowed, and whether each declared skill
-is where a run needs it, without starting anything.
-
-It works with Claude Code, Codex, and anything else that speaks MCP.
-
-Credentials work two ways. **Custody** vaults your API key: the tool never
-sees it, cloister makes the call and returns the result. **Audit** lets a
-Claude subscription through and records what it did, because a subscription
-token cannot be vaulted. Set `ANTHROPIC_API_KEY` for custody; see
-[docs/RUNNING.md](docs/RUNNING.md) for audit.
-
-## Serve your tools to an editor
-
-```sh
-cloister dev serve       # http://localhost:8787/mcp
-```
-
-Point any MCP client at that URL. Every tool in `cluster.toml` is there.
+CI applies what `cluster lower` writes to a kind cluster, and to one running
+Knative, and reads the values back from inside the running containers.
 
 ## Describe a cluster
 
-`cluster.toml` is the one file you edit. A service is a *bundle*. An allowed
-edge between two bundles is a *connection*. Where a bundle runs in a given
-environment is its *placement*.
+`cluster.toml` is the one file you edit:
 
 ```toml
 [metadata]
@@ -319,48 +299,12 @@ bundle = "payments"
 port = "http"
 ```
 
-The file has a published schema,
-[`schema/cluster.toml.schema.json`](schema/cluster.toml.schema.json), so an
-editor can complete and check it as you type. A key the schema does not define
-is refused, not dropped.
+The published schema,
+[`schema/cluster.toml.schema.json`](schema/cluster.toml.schema.json), lets an
+editor complete and check the file as you type, and the parser refuses a key
+the schema does not define.
 [docs/reference/cluster-toml-schema.md](docs/reference/cluster-toml-schema.md)
 explains how to turn that on.
-
-### Placements
-
-A connection is only as strong as the weaker of its two ends. If you set
-`minStrength` and the placements cannot meet it, the build fails.
-
-| Placement | What holds a connection | Strength |
-|---|---|---|
-| `microvm` | The service has only the sockets it was granted | `capability` |
-| `kubernetes` | A `NetworkPolicy` per connection | `policy` |
-| `knative` | Knative's own label keeps it off outside routes. Which in-cluster caller may reach it is not enforced | `none` |
-| `cloudRun` | Checked against a plan by `inspect`; nothing enforces it | `none` |
-
-A `NetworkPolicy` holds for callers inside the cluster's network. A microVM
-dials a Kubernetes service from the host, through a node port its Service
-publishes, and a policy cannot tell that caller from any other. So every
-connection into a service a microVM dials reads `none`. Any other service
-must keep its ports inside the cluster: `cluster k8s` refuses `NodePort`,
-`LoadBalancer`, `externalIPs` and a container `hostPort` there. A pod with
-`hostNetwork` is refused in every service, because what it sends comes from
-its node, and a policy admits the node
-([ADR-0070 §3](docs/adr/0070-placements-and-channel-strength.md)).
-
-`workerd` is not a placement. It is a program that a placed bundle's process
-runs: the gateway is such a bundle. A bundle of kind `workerd` is a Worker
-inside another bundle's workerd. It names that bundle in
-`[bundles.workerd] host`, has no placement row, and runs wherever its host is
-placed. A connection between two bundles of one host is a service binding
-inside that workerd. To a Worker the gateway's host runs for another bundle
-it reads `capability`: the binding is in the config `cloister cluster
-generate` renders for that host, which every placement of it serves, and
-which the host starts workerd on with nothing that opens another way in. To
-the host's own Worker it reads `none`, because the host's ports serve that
-Worker. Inside any other host it reads `none` as well: nothing renders that
-host's config, so nothing holds the binding
-([ADR-0089](docs/adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4).
 
 A port can be a unix socket instead of a number: `socket = "/run/app/app.sock"`
 in place of `port`. Only `compose` carries one. It mounts the socket's
@@ -368,91 +312,279 @@ directory into the bundle and into each bundle with a connection to the port,
 and into nothing else
 ([ADR-0075 §11](docs/adr/0075-one-graph.md#11-amendment-2026-12-03-only-compose-carries-a-port-served-on-a-unix-socket)).
 
-### Commands
+`workerd` is not a placement. It is a program a placed bundle runs, as the
+gateway's bundle does. A bundle of kind `workerd` is a Worker inside another
+bundle's `workerd`: it names that bundle in `[bundles.workerd] host`, and runs
+wherever its host is placed
+([ADR-0089](docs/adr/0089-workerd-is-a-runtime-inside-a-placed-bundle.md)).
+
+## What holds a connection
+
+A connection's *strength* says whether a bundle that is not its declared
+caller has any way to reach the target. It is what cloister writes for that
+placement today, never what is intended. `cloister cluster graph` prints it
+for every connection, with the reason, and the command that writes a
+placement's files fails when the placement gives a connection less than its
+`minStrength`.
+
+| Placement | What holds a connection | Strength |
+|---|---|---|
+| `microvm` | The guest holds only the sockets its connections grant | `capability` |
+| `compose`, over a port | A network that only the connection's two ends are on | `capability` |
+| `compose`, over a unix socket | The socket's directory, mounted only into the bundle that binds it and its declared callers | `capability` |
+| `compose`, sharing a network namespace or a socket directory with another bundle | That bundle can reach the port too | `none` |
+| `kubernetes` | A `NetworkPolicy` on the target, which the cluster's network plugin must enforce | `policy` |
+| `knative` | Calls into it arrive through Knative's ingress, which no policy describes | `none` |
+| `cloudRun` | Read from a plan and compared by `inspect`. Nothing is enforced | `none` |
+
+A compose `capability` rests on the host's kernel, which the containers share;
+each microVM has its own. Two placements meet in two places. `kubernetes` and
+`knative` share a cluster network: a `knative` caller is admitted by its
+`kubernetes` target's policy, and a call the other way is `none`. A `microvm`
+bundle may name a `kubernetes` Service's node port, and `cluster up` refuses
+that edge until ley-line-open's broker carries it. Every other edge between two
+placements is refused by name.
+
+A `NetworkPolicy` admits whatever comes from a pod's node, so `cluster k8s`
+refuses a Service of type `NodePort` or `LoadBalancer`, `externalIPs`, a
+container `hostPort` and `hostNetwork`, except the node port a `microvm`
+bundle is declared to dial
+([ADR-0070](docs/adr/0070-placements-and-channel-strength.md)).
+[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) has the full table, including
+edges between Workers inside one `workerd`.
+
+## The gateway
+
+The gateway serves the routes `cluster.toml` declares. This repository's
+cluster declares these:
+
+| Path | What it serves | Lease |
+|---|---|---|
+| `/mcp` | MCP over Streamable HTTP: one `tools/list` and `tools/call` across every backend the route names | Required |
+| `/vault/proxy/<service>/<path>` | A request to the upstream a service declares, with the stored API key added | Required |
+| `/interlace/peers/<fp>` | A peer's attestation history, as JSON lines | Required |
+| `/oauth/token` | A JWT in the caller's own name, for one scope its lease covers | Required |
+| `/v2/` | An OCI registry: blobs from the blob store, tags from the trust store | To push |
+| `/identity/*` | notme, the identity authority, through a service binding | notme's own |
+| `/interlace/ca-bundle` | The authority's public keys by epoch, for checking old receipts | None |
+| `/.well-known/…` | Discovery: the Interlace index, OpenID configuration and JWKS, WebFinger, NIP-05 and an MCP registry listing | None |
+| `/health` | Liveness | None |
+
+**Backends.** `/mcp` merges the tools of five kinds of backend: a Durable
+Object, another MCP server over HTTP, a service binding, a unix socket, and
+ley-line-open's wire protocol
+([docs/reference/backend-kinds.md](docs/reference/backend-kinds.md)). Here
+that is the bead store's `bead_*` tools, ley-line-open's daemon tools
+(`lsp_*`, `hdc_*`, `sheaf_*`, `llo_execution_*` and others), mache's
+`mache_*`, rosary's `rsry_*`, and canonical-hours. Each input is pinned by
+its content digest in `cluster.lock.toml`.
+
+**State.** Four Durable Objects, each a SQLite database: `BeadStore` (work
+items, one per repository), `TrustStore` (one per cluster: lease counters,
+seen nonces, attestations, the registry's tags and membership, and the
+authority's keys by epoch), `BlobStore` (content-addressed bytes) and
+`CredentialVault` (sealed API keys and each caller's rate limit).
+
+**The lease.** A caller signs each request. It sends its certificate as
+`Authorization: Signet <base64url DER>`, and an Ed25519 signature over the
+method, URL, timestamp, nonce and body as `X-Signet-Sig`, with `X-Signet-Ts`
+and `X-Signet-Nonce`. The gateway checks the certificate chain against the
+authority's key (`INTERLACE_ROOT_PUBKEY`), the signature, the clock, the
+certificate's scope, and that the nonce is new, then records the call in the
+trust store. The check is off in one case only: `CLOISTER_MODE=dev` with no
+authority key at all. Every other configuration enforces it, including one
+with no key, which then refuses every call
+([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)).
+
+**The vault.** It implements `cloister/credential-isolation/v1`, which
+ley-line-open specifies
+([ADR-0024](docs/adr/0024-credential-isolation-capability.md)). A service
+names one upstream and how its key is presented: a bearer token, basic auth, a
+named header, a query parameter or a JSON body field. The vault seals each key
+with AES-GCM under a key it derives from `VAULT_KEK_SOURCE`, sends a key only
+to the upstream it was stored for, and follows no redirect. It returns the
+upstream's answer as the upstream wrote it, except the cookies set for the
+vault's key. Its own refusals take one of two fixed shapes
+([ADR-0082](docs/adr/0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
+This repository declares two services, `anthropic` and `openai`.
+
+**Receipts.** A successful response to a leased call carries an
+`Interlace-Receipt` header: a signature over the request and the response, made
+with `RECEIPT_SIGNING_KEY` or by notme's receipt signer. With neither
+configured, no receipt is written, and the gateway logs that once.
+
+The same code runs on Cloudflare Workers (`wrangler.toml`) and under
+`workerd` (`gateway/config.capnp`), and `lint:binding-parity` holds the two to
+the same bindings.
+
+## Run a coding agent inside it
 
 ```sh
-cloister init --recipe <name> --out <dir>   # start from a known-good example
-cloister add <ref>                          # add a tool to cluster.toml
-cloister cluster generate                   # validate, then write the generated files
-cloister cluster up --env local             # start the microVM-placed bundles
-cloister cluster k8s --env local --out out  # check and write the Kubernetes side
+cloister run --harness claude-code --repo /abs/path/to/repo
 ```
 
-Every command is in [docs/reference/cli.md](docs/reference/cli.md).
+What happens, in order:
 
-## What a run leaves behind
+1. **Choose how the agent authenticates.** The harnesses are the
+   `[[gateway.harnessTargets]]` rows in `cluster.toml`: `claude-code` and
+   `codex`. In *custody* mode the gateway's vault holds the provider's API key,
+   read from `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, and adds it to each
+   request. In *audit* mode the vault forwards the agent's own sign-in, such as
+   a Claude subscription. Only `claude-code` declares audit mode, and a run of
+   it uses audit when `--audit` is given or no key is set; otherwise a run uses
+   custody, and refuses to start without the key. The run prints which mode it
+   chose.
+2. **Mint an identity.** A throwaway authority, and a certificate for this run,
+   minted with `cargo`. The certificate commits to the digest of the
+   confinement manifest, and the confinement helper checks that digest again
+   before it confines.
+3. **Start the gateway and a signer.** `wrangler dev` serves the gateway at
+   `127.0.0.1:8787`. A small proxy, the shim, listens at `127.0.0.1:8799` and
+   signs each request with the run's certificate
+   ([src/harness-shim](src/harness-shim/README.md)).
+4. **Confine the agent.** The agent runs under
+   [nono](https://github.com/always-further/nono): Seatbelt on macOS, Landlock
+   on Linux. It may read and write the repositories you name, its own state
+   directory and a scratch directory for the run, and read the system's
+   program and library directories
+   ([`system-grants.mjs`](cli/lib/harness/system-grants.mjs)). `~/.ssh`,
+   `~/.aws` and `~/.config/gcloud` are denied by name. Its network is blocked
+   except for the shim's port.
+5. **Point the agent at the vault.** Its provider base URL (such as
+   `ANTHROPIC_BASE_URL`) becomes `http://127.0.0.1:8799/vault/proxy/<service>`,
+   and the key variables are removed from its environment.
+6. **Clean up.** When the agent exits, the run stops what it started and
+   removes the files it wrote for the run.
 
-A coding-tool run writes `.harness-skills.json` in the first repo you named:
-which skills loaded, their fingerprints, and whether they matched
-`cluster.toml`.
+`--repo` repeats, and the first is the agent's working directory. `--dry-run`
+prints what a run would be held to and the state of each declared skill, and
+starts nothing.
 
-It does not yet record every file, process, or network attempt. The operating
-system still blocks them, and your tool reports the failure its own way. A
-recorder is tracked as `cloister-879a5a`. The docs will not claim that coverage
-before the runtime can prove it.
+A run writes `.harness-skills.json` in the cloister checkout: each declared
+skill it found, with its digest and whether `cluster.toml` pins it, and each
+skill present that `cluster.toml` does not declare. The skills are checked when
+the run starts, not while it runs. Nothing records the files, processes or
+network calls the agent made: the kernel refuses what is not granted, and the
+agent reports the refusal its own way. [docs/RUNNING.md](docs/RUNNING.md) has
+the full walkthrough.
+
+## Install
+
+You need:
+
+- Node.js, a release `engines.node` in [package.json](package.json) admits;
+- pnpm, the release `packageManager` in package.json names (any pnpm 10 or
+  newer switches to it by itself);
+- Rust, through `rustup`: the install builds two programs, and a run mints its
+  certificate with `cargo`;
+- [Task](https://taskfile.dev) 3.55 or newer;
+- on macOS, Cap'n Proto (`brew install capnp`), and for a microVM, an arm64
+  Mac and libkrunfw (`brew install libkrunfw`);
+- on Debian or Ubuntu, `build-essential capnproto libcapnp-dev libdbus-1-dev
+  pkg-config`, the packages the install test's image adds
+  ([test/install-image/Dockerfile](test/install-image/Dockerfile));
+- for the gate, `task lint`, also [ShellCheck](https://www.shellcheck.net).
+
+```sh
+task install             # dependencies, the runtime, and the `cloister` command
+cloister dev bootstrap   # local settings in .env.local
+```
+
+`task install` installs the locked Node dependencies, writes the generated
+files, builds `cloister-harness` (the confinement helper, in
+[`tools/harness-sandbox`](tools/harness-sandbox)) and `cloister-host-runtime`
+(the microVM launcher, in [`rs/`](rs/)) and checks their digests, and links
+`cloister` into `~/.local/bin` (or `CLOISTER_BIN_DIR`). On macOS arm64 it also
+installs ley-line-open's `leyline-krun-worker`, pinned by digest. CI runs it
+in a clean image on every pull request.
+
+`cloister dev bootstrap` writes `.env.local`: a random vault key, and the
+authority's public key when it can fetch one from a local notme or from signet.
+It reuses what is already there, so run it again once notme is up.
+`cloister dev serve` then runs the gateway with `wrangler dev` on port 8787.
+A client of `/mcp` must sign each request as above; `cloister run` does that
+for its agent through the shim.
+
+## What is not built yet
+
+- **A microVM needs macOS on arm64.** ley-line-open publishes its krun worker
+  for that platform only.
+- **The runtime is a stand-in.** `cloister-host-runtime` and
+  `cloister-harness` are cloister's own Rust, installed as an experimental
+  compatibility runtime. Each is listed with the ley-line-open work that
+  replaces it in [`lint/rust-exits.mjs`](lint/rust-exits.mjs)
+  ([ADR-0084](docs/adr/0084-cloister-keeps-no-rust.md)).
+- **A microVM cannot call a Kubernetes service yet.** The edge is declared and
+  checked, and waits on ley-line-open's broker.
+- **A secret reaches a microVM only through the vault.** A launch plan carries
+  no secret, so a secret env row on a microVM bundle is refused.
+- **`knative` and `cloudRun` are checked, not enforced.**
+- **Launch plans are pinned by digest**, not signed.
+- **Receipts go back to the caller.** The gateway keeps no copy.
+- **An editor has no signer of its own.** Outside `cloister run`, a client of
+  `/mcp` must produce the lease headers itself.
+
+[ADR-0074](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)
+records the direction, and [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) what
+exists.
 
 ## Things that will bite you
 
-**The allow-list was built by hitting errors.** It covers `git` and Claude Code.
-A tool needing something else will fail, and on macOS that can look like a
-developer-tools install prompt and not like "permission denied".
+**The allow-list was built by hitting errors.** It covers `git`, Claude Code
+and Codex. A tool that needs another path fails, and on macOS that can look
+like a developer-tools install prompt rather than "permission denied".
 
-**Isolation differs by platform.** macOS uses Seatbelt, Linux uses Landlock.
-What each can enforce is not the same, and the differences are written down.
-See [docs/security/threat-model.md](docs/security/threat-model.md).
+**Isolation differs by platform.** Seatbelt and Landlock cannot enforce the
+same things. A Linux kernel whose Landlock ABI is below 4 cannot filter the
+network by port, so a run there is refused. See
+[docs/reference/confinement-model.md](docs/reference/confinement-model.md).
 
-**Local databases are not encrypted at rest.** Beads, trust state, and blob
-digests sit in plain SQLite files wherever you point the runtime. Vault
-ciphertexts inside those files are encrypted; the rest is not. Don't put
-production-sensitive data in a dev install.
+**Local databases are not encrypted at rest.** Beads, trust state and blobs
+sit in plain SQLite files where the runtime keeps them. The vault's keys
+inside them are sealed; the rest is not. On macOS, `task dev:securevol` puts
+them on an encrypted volume
+([ADR-0039](docs/adr/0039-local-do-sqlite-security.md)).
 
 **Names must match exactly.** A bundle and a resource in a plan are the same
-thing only when they have the same name. A service named differently in the
-cloud and locally shows up as not found.
+only when their names are. A service named differently in the cloud and
+locally shows up as not found, unless `inspect --draft --bundle` names it.
 
-**A checked placement is not an enforced one.** Nothing cloister writes stops
-one in-cluster caller reaching a `knative` bundle, and `cloudRun` is only read
-and compared.
+## Where things are
 
-## How it fits together
+| Directory | Holds |
+|---|---|
+| `src/` | The gateway: routes, backends, the lease check, the Durable Objects (tests in `test/`) |
+| `vault/src/` | The vault's injection and sealing |
+| `cli/`, `bin/` | The `cloister` command (tests in `cli/test/`) |
+| `manifest/`, `schema/` | The `cluster.toml` schema and what is published from it |
+| `gateway/` | The gateway's declaration and `workerd` config, generated from `cluster.toml` |
+| `lint/` | The checks `task lint` runs |
+| `gen/` | Code generators and build steps |
+| `dev/` | Local launchers, smoke tests, benchmarks, git hooks |
+| `rs/` | Rust that remains: the wasm bridge to ley-line-open's content hashing, the dev certificate minter, the microVM launcher |
+| `tools/` | The confinement helper (Rust), a microVM edge probe (Rust), and a Dolt demo (Go) |
+| `recipes/` | Starter clusters for `cloister init` |
+| `docs/` | The architecture, the ADRs, the security model, references |
 
-Cloister declares, checks and routes. It does not own a sandbox.
+```sh
+task lint      # the gate, run before every commit
+task test      # the gateway's tests against real Durable Objects
+task verify    # the strict CI gate
+```
 
-Its router and built-in tools run on `workerd`. External tools are reached as
-native processes, OCI services, UDS peers, or HTTP services.
-
-For isolated execution, cloister writes a signed plan and hands it to
-[ley-line-open](https://github.com/agentic-research/ley-line-open), which owns
-the sandbox: rootfs, confinement, lifecycle, receipts. `cloister cluster up
---env` starts each microVM-placed bundle that way, in connection order.
-
-For Kubernetes, cloister writes policy and your cluster enforces it. For a
-cloud deployment, it reads the rendered plan and reports.
-
-Identity, credential vaulting, and the signed audit trail sit below the tool
-layer, so a new tool inherits them without asking.
-
-## What it is not
-
-**Not an MCP server.** MCP is the most visible thing it serves, not what it is.
-Other protocols plug into the same router.
-
-**Not a deployment tool.** It runs no `terraform` and no `kubectl`. It reads
-what they render, and writes files for you to apply.
-
-**Not a template parser.** It reads a rendered plan or manifest. It does not
-read HCL or Helm charts.
-
-**Not a sandbox you can forget about.** It blocks what it says it blocks, on the
-platforms it says, and the gaps are written down.
+`task dev` runs the gateway with hot reload, `task serve:local` runs it under
+the `workerd` binary as its image does, and `task cluster:dev` runs the whole
+cluster as native processes. [GETTING-STARTED.md](GETTING-STARTED.md) has the
+details. Before contributing, read [CLAUDE.md](CLAUDE.md): it is the house
+style.
 
 ## The rest of the family
 
 | Repo | Role |
 |---|---|
-| cloister | Declared connections, checks, edge router (this repo) |
-| [ley-line-open](https://github.com/agentic-research/ley-line-open) | Execution, confinement, content addressing |
-| [notme](https://github.com/agentic-research/notme) | Identity authority |
+| cloister | Declared connections, the checks, the gateway (this repo) |
+| [ley-line-open](https://github.com/agentic-research/ley-line-open) | Execution, confinement, content addressing, the credential-isolation spec |
+| [notme](https://github.com/agentic-research/notme) | Identity authority: certificates and receipt signing |
 | [mache](https://github.com/agentic-research/mache) | Code intelligence |
 | rosary | Orchestration and work tracking |
 | signet | Key exchange |
@@ -460,7 +592,7 @@ platforms it says, and the gaps are written down.
 ## Where to go next
 
 - **Set it up**: [GETTING-STARTED.md](GETTING-STARTED.md)
-- **Run a coding tool, in full**: [docs/RUNNING.md](docs/RUNNING.md)
+- **Run a coding agent, in full**: [docs/RUNNING.md](docs/RUNNING.md)
 - **Every command**: [docs/reference/cli.md](docs/reference/cli.md)
 - **The `cluster.toml` schema**:
   [docs/reference/cluster-toml-schema.md](docs/reference/cluster-toml-schema.md)
@@ -471,32 +603,3 @@ platforms it says, and the gaps are written down.
 - **Why things are the way they are**: [docs/adr/](docs/adr/), with a
   [generated index](docs/adr/INDEX.md). Start at 0001 → 0002 → 0007 → 0011.
 - **Every doc**: [docs/README.md](docs/README.md)
-
-## Development
-
-```sh
-task lint      # the gate, run before every commit
-task test      # workerd integration, real DOs
-task verify    # strict CI gate
-```
-
-Three ways to start the server locally: `task dev` (hot reload),
-`task serve:local` (raw workerd), `task cluster:dev` (native topology). Same
-code, different hosts. [GETTING-STARTED.md](GETTING-STARTED.md) has the details
-and the one macOS path caveat.
-
-Where things are:
-
-| Directory | Holds |
-|---|---|
-| `src/` | The router that runs on `workerd` (tests in `test/`) |
-| `cli/` | The `cloister` command (tests in `cli/test/`) |
-| `manifest/`, `schema/` | The `cluster.toml` schema and what is published from it |
-| `lint/` | The checks `task lint` runs |
-| `gen/` | Code generators and build steps |
-| `dev/` | Local launchers, smoke tests, benchmarks, git hooks |
-| `rs/` | Rust: wasm verifiers and the host runtime |
-| `recipes/` | Starter clusters for `cloister init` |
-
-Contributions: read [CLAUDE.md](CLAUDE.md) first. It is short, and it is the
-house style.
