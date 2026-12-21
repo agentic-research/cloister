@@ -87,8 +87,7 @@ export type Confidence =
    * enforces that these literals appear only in this module, and a bare
    * "unknown" collides with author fields, error codes and HTTP shapes all over
    * `src/`. An un-prefixed vocabulary made that rail fire seven times, every one
-   * a false positive — the same under-catch/over-catch trap `lint:schema-claim`
-   * hit when LLO adopted a name cloister already owned.
+   * a false positive.
    */
   | "origin-attested"
   /** Origins exist, but only unvouched or untrusted authorities stand behind them. */

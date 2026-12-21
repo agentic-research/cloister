@@ -40,11 +40,6 @@ tasks:
     cmds:
       - node lint/no-dev-mode.mjs
 
-  lint:schema-claim:
-    desc: "ADR-0063 rail (cloister-3e86e8) — a leyline contract identifier written as a STRING LITERAL is a wire claim, and its field names are owned by ley-line-open. A file that makes the claim must import generated types rather than restate the shape. PR #260 shipped `{ schema: \"execution/v1\", ... }` over a hand-written ten-field list against an eleven-field canonical RunSpec sharing NONE of those names, and the full gate passed green — lint:spec-citation polices prose citations, type-duplication polices cluster.capnp only, and nothing looked at code-level claims. Prose in a comment DISCUSSES a contract; a literal SPEAKS it, so the rail strips comments before scanning."
-    cmds:
-      - node lint/schema-claim.mjs
-
   lint:lease-gate-source:
     desc: "ADR-0053 / cloister-220c9d single-source guard (cloister-bd7210 Phase 1) — the lease-gate trust anchor `env.INTERLACE_ROOT_PUBKEY` may only be read where the gate is resolved (src/routes/lease-gate.ts) or the CA bundle is (src/storage/ca-bundle-source.ts). Any other file of the gateway's code reading it, as TypeScript's checker finds the reads, is a re-scattered gate check; routes must go through resolveLeaseGate / leaseEnforced / gateAndVerify."
     cmds:

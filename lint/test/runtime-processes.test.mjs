@@ -2,20 +2,34 @@
 //
 // lint:runtime-processes (ADR-0063, cloister-17e502): the modules the runtime
 // commands reach start a process only where PROCESS_STARTERS lists them, with
-// their exit, and every list only shrinks.
+// their exit, and every list only shrinks. The modules the CLI runs connect to
+// a unix socket only where SOCKET_MODULES lists them, and to LLO's in the one
+// function that checks what it sends (ADR-0063 §1, amended 2026-12-21).
 //
 // Run with: node --test lint/test/runtime-processes.test.mjs
 
 import assert from "node:assert/strict";
+import { rmSync } from "node:fs";
+import { connect as http2Connect } from "node:http2";
+import { request as httpRequest } from "node:http";
+import { request as httpsRequest } from "node:https";
+import { createConnection, createServer } from "node:net";
+import { join } from "node:path";
 import { test } from "node:test";
+import { connect as tlsConnect } from "node:tls";
 
+import { makeChannelDir } from "../../cli/lib/cluster/up.mjs";
 import {
   INERT,
   PROCESS_STARTERS,
   ROOT_HANDS,
   ROOT_VALUES,
   RUNTIME_GROUP,
+  SOCKET_BUILTINS,
+  SOCKET_MODULES,
+  railReport,
   runtimeProcessProblems,
+  socketProblems,
 } from "../runtime-processes.mjs";
 import { repository } from "./fixtures/repository.mjs";
 
@@ -164,4 +178,134 @@ test("the root itself imports nothing that could start a process", (t) => {
   assert.deepEqual(problems, [
     "cli/index.mjs imports node:child_process: a value it makes and hands cli/commands/runtime.mjs could start a process. Make it in a module, and hand it through ROOT_HANDS",
   ]);
+});
+
+test("an import that names no tracked file is refused", (t) => {
+  assert.deepEqual(problemsOf(t, { ...TREE, "cli/lib/reader.mjs": 'import { parse } from "yaml";\nimport "./gone.mjs";\nexport const reader = parse;\n' }), [
+    "cli/lib/reader.mjs imports cli/lib/gone.mjs, which is no tracked file",
+  ]);
+});
+
+const CLI_TREE = {
+  "bin/cloister.mjs": 'import { main } from "../cli/index.mjs";\nawait main();\n',
+  "cli/index.mjs": 'export async function main() {\n  const { run } = await import("./commands/x.mjs");\n  return run();\n}\n',
+  "cli/commands/x.mjs": 'import { send } from "../lib/client.mjs";\nexport const run = send;\n',
+  "cli/lib/client.mjs": 'import { createConnection } from "node:net";\nexport const send = (path) => createConnection(path);\n',
+  "cli/lib/unrun.mjs": 'import net from "node:net";\nexport default net;\n',
+};
+
+const CLI_LISTS = { entry: "bin/cloister.mjs", modules: { "cli/lib/client.mjs": "A socket." } };
+
+function socketProblemsOf(t, files, lists = CLI_LISTS) {
+  return socketProblems(repository(t, files), lists).problems;
+}
+
+test("the CLI connects to a unix socket only where SOCKET_MODULES lists it, and to LLO's in the client", () => {
+  const { problems, connecting } = socketProblems();
+  assert.deepEqual(problems, []);
+  assert.deepEqual([...connecting].sort(), Object.keys(SOCKET_MODULES).sort());
+  assert.ok("cli/lib/runtime/llo-client.mjs" in SOCKET_MODULES);
+});
+
+test("a fixture whose one socket module is listed passes, and a module the CLI does not run is not read", (t) => {
+  const { problems, connecting } = socketProblems(repository(t, CLI_TREE), CLI_LISTS);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(connecting, ["cli/lib/client.mjs"]);
+});
+
+test("a module the CLI runs that imports a builtin that connects to a socket is refused until listed, however it is named", (t) => {
+  for (const spec of ["node:net", "net", "node:tls", "http", "node:https", "node:http2"]) {
+    const problems = socketProblemsOf(t, {
+      ...CLI_TREE,
+      "cli/commands/x.mjs": 'import { send } from "../lib/client.mjs";\nimport { other } from "../lib/other.mjs";\nexport const run = [send, other];\n',
+      "cli/lib/other.mjs": `import * as m from "${spec}";\nexport const other = m;\n`,
+    });
+    const name = spec.startsWith("node:") ? spec : `node:${spec}`;
+    assert.equal(problems.length, 1, `${spec}: ${problems.join("\n")}`);
+    assert.ok(
+      problems[0].startsWith(`cli/lib/other.mjs imports ${name}, so it may connect to LLO's execution socket, and SOCKET_MODULES does not list it.`),
+      problems[0],
+    );
+  }
+});
+
+test("a socket module no longer needed is refused, so SOCKET_MODULES lists only what connects", (t) => {
+  assert.deepEqual(socketProblemsOf(t, CLI_TREE, { ...CLI_LISTS, modules: { ...CLI_LISTS.modules, "cli/lib/unrun.mjs": "A socket." } }), [
+    "SOCKET_MODULES lists cli/lib/unrun.mjs, which the CLI does not run; remove it",
+  ]);
+  assert.deepEqual(socketProblemsOf(t, { ...CLI_TREE, "cli/lib/client.mjs": "export const send = () => 0;\n" }), [
+    "SOCKET_MODULES lists cli/lib/client.mjs, which imports none of SOCKET_BUILTINS; remove it",
+  ]);
+});
+
+test("a module the CLI runs whose imports the rail cannot read is refused, as is one that names no tracked file", (t) => {
+  assert.deepEqual(socketProblemsOf(t, {
+    ...CLI_TREE,
+    "cli/lib/client.mjs": 'import { createConnection } from "node:net";\nconst m = await import(process.env.X);\nexport const send = [createConnection, m];\n',
+  }), [
+    "cli/lib/client.mjs import() of a computed specifier (cli/lib/client.mjs:2), so this rail cannot read whether it connects to a socket; write each import as a literal",
+  ]);
+  assert.deepEqual(socketProblemsOf(t, {
+    ...CLI_TREE,
+    "cli/commands/x.mjs": 'import { send } from "../lib/client.mjs";\nimport "../lib/gone.mjs";\nexport const run = send;\n',
+  }), [
+    "cli/commands/x.mjs imports cli/lib/gone.mjs, which is no tracked file",
+  ]);
+});
+
+/** How the test connects with each builtin SOCKET_BUILTINS lists, to the unix socket at `path`. */
+const CONNECTORS = {
+  "node:net": (path) => createConnection(path),
+  "node:tls": (path) => tlsConnect(path),
+  "node:http": (path) => httpRequest({ socketPath: path }).end(),
+  "node:https": (path) => httpsRequest({ socketPath: path }).end(),
+  "node:http2": (path) => http2Connect("http://localhost", { path }),
+};
+
+test("each builtin SOCKET_BUILTINS lists connects to a unix socket by its path", { timeout: 30_000 }, async (t) => {
+  assert.deepEqual(Object.keys(CONNECTORS).sort(), Object.keys(SOCKET_BUILTINS).sort());
+  const dir = makeChannelDir();
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const path = join(dir, "s.sock");
+  const server = createServer((socket) => socket.destroy());
+  await new Promise((listening, failed) => server.once("error", failed).listen(path, listening));
+  t.after(() => new Promise((closed) => server.close(closed)));
+  for (const [name, connect] of Object.entries(CONNECTORS)) {
+    let timer;
+    const accepted = new Promise((done, failed) => {
+      timer = setTimeout(() => failed(new Error(`${name} did not connect to ${path} within 5s`)), 5_000);
+      server.once("connection", done);
+    });
+    const client = connect(path);
+    client.on("error", () => {});
+    try {
+      await accepted;
+    } finally {
+      clearTimeout(timer);
+      client.destroy();
+    }
+  }
+});
+
+test("the rail reports both readings: the runtime commands' processes and the CLI's sockets", (t) => {
+  const shipped = railReport();
+  assert.deepEqual(shipped.problems, []);
+  assert.match(
+    shipped.summary,
+    /^of \d+ modules the runtime commands reach, \d+ start a process or may, each listed with its exit; of the modules the CLI runs, \d+ may connect to a unix socket, each listed with what it connects to$/,
+  );
+  const root = repository(t, {
+    ...TREE,
+    "bin/cloister.mjs": 'import { main } from "../cli/index.mjs";\nawait main([]);\n',
+    "cli/index.mjs": `import "./lib/net.mjs";\n${ROOT_TEXT}`,
+    "cli/lib/net.mjs": 'import net from "node:net";\nexport default net;\n',
+    "cli/lib/start.mjs": "export const start = () => 0;\n",
+  });
+  const { problems } = railReport(root, { processes: LISTS, sockets: { entry: "bin/cloister.mjs", modules: {} } });
+  assert.equal(problems.length, 2, problems.join("\n"));
+  assert.equal(
+    problems[0],
+    "PROCESS_STARTERS lists cli/lib/start.mjs, which imports only tracked files and INERT's, and runs no code by a value it computes; remove it (the list only shrinks)",
+  );
+  assert.ok(problems[1].startsWith("cli/lib/net.mjs imports node:net, so it may connect to LLO's execution socket"), problems[1]);
 });

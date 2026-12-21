@@ -30,6 +30,20 @@
 // the cloister binary is rosary's (cloister-fb0b09). It does not read a
 // package's code: an INERT entry is a reviewer's reading of it.
 //
+// It also reads where the CLI connects to a unix socket (ADR-0063 §1, amended
+// 2026-12-21). execution/v1 is a line of JSON on LLO's socket, and
+// `callLloJson` (cli/lib/runtime/llo-client.mjs) checks each line it writes
+// against the pinned artifact before it connects, so a module that wrote the
+// socket itself would send what nothing checked. Node's builtins that connect
+// to a unix socket by its path are the ones SOCKET_BUILTINS lists: the rail's
+// test connects with each, and that no other does is a reading of Node's
+// documentation, as an INERT entry is of a package. So each module the CLI
+// runs, CLI_ENTRY's imports in turn, that imports one is listed in
+// SOCKET_MODULES with what it connects to, and one connects to LLO's. A module
+// whose imports the rail cannot read is refused, and so is an entry no longer
+// needed. What a process the CLI starts writes is not read: what the runtime
+// commands start is PROCESS_STARTERS's.
+//
 // Exit 0 clean, 1 on violations.
 
 import { readFileSync } from "node:fs";
@@ -95,6 +109,32 @@ export const PROCESS_STARTERS = Object.freeze({
   "cli/lib/runtime/install-compatibility.mjs":
     "Builds cloister-host-runtime and cloister-harness with cargo, and provisions the CAS with the first. It " +
     "goes with the Rust trees it builds, rs/crates/host-runtime and tools/harness-sandbox (ADR-0084).",
+});
+
+/** The CLI's entry. Every module the CLI runs is one it imports, in turn. */
+export const CLI_ENTRY = "bin/cloister.mjs";
+
+/** Node's builtins that connect to a unix socket by its path, each with how. The rail's test connects with each. */
+export const SOCKET_BUILTINS = Object.freeze({
+  "node:net": "createConnection(path)",
+  "node:tls": "connect(path)",
+  "node:http": "request({ socketPath })",
+  "node:https": "request({ socketPath })",
+  "node:http2": "connect(authority, { path })",
+});
+
+/**
+ * Each module the CLI runs that imports a builtin SOCKET_BUILTINS lists, with
+ * what it connects to. One connects to LLO's execution socket, and checks each
+ * request before it does.
+ */
+export const SOCKET_MODULES = Object.freeze({
+  "cli/lib/runtime/llo-client.mjs":
+    "LLO's execution socket, in callLloJson, which checks the line it writes against the pinned artifact " +
+    "before it connects, and the reply after (ADR-0063 §1).",
+  "cli/lib/cluster/edge-relay.mjs":
+    "A bundle's bind socket, for each connection `cluster up` takes at a port the bundle exposes at the edge " +
+    "(ADR-0069 §2). It passes on what each end writes, and writes nothing of its own.",
 });
 
 /** Whether `name` is a parameter of the function `node` lies in. */
@@ -188,6 +228,34 @@ export function rootHands(root = ROOT, { cliRoot = CLI_ROOT, group = RUNTIME_GRO
 }
 
 /**
+ * The tracked scripts `entries` import, in turn, each with what it loads as
+ * `readImports` reads it (a data file loads nothing), and a sentence for each
+ * relative import that names no tracked file.
+ *
+ * @returns {{modules: Map<string, {specifiers: string[], loaders: string[]}>, problems: string[]}}
+ */
+function importClosure(root, entries, tracked) {
+  const modules = new Map();
+  const problems = [];
+  const queue = [...entries];
+  while (queue.length > 0) {
+    const file = queue.shift();
+    if (modules.has(file)) continue;
+    const read = extname(file) === ".json"
+      ? { specifiers: [], loaders: [] }
+      : readImports(file, readFileSync(resolve(root, file), "utf8"));
+    modules.set(file, read);
+    for (const spec of read.specifiers) {
+      if (!spec.startsWith(".")) continue;
+      const target = resolveScript(file, spec, tracked);
+      if (typeof target === "string") queue.push(target);
+      else if (target !== null) problems.push(`${file} imports ${target.unresolved}, which is no tracked file`);
+    }
+  }
+  return { modules, problems };
+}
+
+/**
  * Every way the runtime commands break ADR-0063's ratchet, as one sentence
  * each; the modules they reach; and each module held as starting a process,
  * with why.
@@ -241,24 +309,15 @@ export function runtimeProcessProblems(root = ROOT, {
     }
   }
 
-  const reached = new Set();
+  const { modules, problems: unresolved } = importClosure(root, [group, ...Object.values(hands)], tracked);
+  problems.push(...unresolved);
+  const reached = new Set(modules.keys());
   const held = new Map();
   const used = new Set();
-  const queue = [group, ...Object.values(hands)];
-  while (queue.length > 0) {
-    const file = queue.shift();
-    if (reached.has(file)) continue;
-    reached.add(file);
-    if (extname(file) === ".json") continue;
-    const { specifiers, loaders } = readImports(file, readFileSync(resolve(root, file), "utf8"));
+  for (const [file, { specifiers, loaders }] of modules) {
     const reasons = [...loaders];
     for (const spec of specifiers) {
-      if (spec.startsWith(".")) {
-        const target = resolveScript(file, spec, tracked);
-        if (typeof target === "string") queue.push(target);
-        else if (target !== null) problems.push(`${file} imports ${target.unresolved}, which is no tracked file`);
-        continue;
-      }
+      if (spec.startsWith(".")) continue;
       const name = moduleName(spec);
       if (name !== null && name in inert) used.add(name);
       else reasons.push(`imports ${spec}`);
@@ -294,16 +353,74 @@ export function runtimeProcessProblems(root = ROOT, {
   return { problems, reached, held };
 }
 
+/**
+ * Every way the CLI breaks where it connects to a unix socket (ADR-0063 §1),
+ * as one sentence each, and the modules it runs that may.
+ *
+ * @returns {{problems: string[], connecting: string[]}}
+ */
+export function socketProblems(root = ROOT, {
+  entry = CLI_ENTRY,
+  builtins = SOCKET_BUILTINS,
+  modules: listed = SOCKET_MODULES,
+} = {}) {
+  const { modules, problems } = importClosure(root, [entry], new Set(trackedFiles(root)));
+  const connecting = [];
+  for (const [file, { specifiers, loaders }] of modules) {
+    if (loaders.length > 0) {
+      problems.push(
+        `${file} ${loaders.join("; ")}, so this rail cannot read whether it connects to a socket; ` +
+        "write each import as a literal",
+      );
+    }
+    const names = new Set(specifiers.filter((spec) => !spec.startsWith(".")).map(moduleName)
+      .filter((name) => name !== null && name in builtins));
+    if (names.size === 0) continue;
+    connecting.push(file);
+    if (!(file in listed)) {
+      problems.push(
+        `${file} imports ${[...names].join(", ")}, so it may connect to LLO's execution socket, and SOCKET_MODULES ` +
+        "does not list it. Send LLO a request through callLloJson (cli/lib/runtime/llo-client.mjs), which checks " +
+        "it against the pinned artifact before it connects (ADR-0063 §1); list a module that connects to another " +
+        "socket with what it connects to",
+      );
+    }
+  }
+  for (const file of Object.keys(listed)) {
+    if (!modules.has(file)) {
+      problems.push(`SOCKET_MODULES lists ${file}, which the CLI does not run; remove it`);
+    } else if (!connecting.includes(file)) {
+      problems.push(`SOCKET_MODULES lists ${file}, which imports none of SOCKET_BUILTINS; remove it`);
+    }
+  }
+  return { problems, connecting };
+}
+
+/**
+ * What the rail says of `root`: every problem of both readings, the runtime
+ * commands' processes and the CLI's sockets, and a line saying what it read.
+ *
+ * @returns {{problems: string[], summary: string}}
+ */
+export function railReport(root = ROOT, { processes = {}, sockets = {} } = {}) {
+  const run = runtimeProcessProblems(root, processes);
+  const connect = socketProblems(root, sockets);
+  return {
+    problems: [...run.problems, ...connect.problems],
+    summary:
+      `of ${run.reached.size} modules the runtime commands reach, ${run.held.size} start a process or may, each ` +
+      `listed with its exit; of the modules the CLI runs, ${connect.connecting.length} may connect to a unix ` +
+      "socket, each listed with what it connects to",
+  };
+}
+
 function main() {
-  const { problems, reached, held } = runtimeProcessProblems();
+  const { problems, summary } = railReport();
   if (problems.length > 0) {
     for (const problem of problems) console.error(`lint-runtime-processes: ${problem}`);
     process.exit(1);
   }
-  console.log(
-    `lint-runtime-processes: OK — of ${reached.size} modules the runtime commands reach, ${held.size} start a ` +
-    "process or may, each listed with its exit",
-  );
+  console.log(`lint-runtime-processes: OK — ${summary}`);
 }
 
 if (startedAsScript(import.meta)) main();

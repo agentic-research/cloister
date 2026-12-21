@@ -185,3 +185,35 @@ sharper than "look before you build": the sibling contract was not merely
 where cloister assumed one, a stated non-authority posture, and an explicit
 hand-off point for APAS. Guessing did not just duplicate work; it produced a
 weaker model.
+
+## Amendment 2026-12-21 — §1 is held where a request crosses to LLO
+
+§1 was held by a rail, `lint:schema-claim` (`cloister-3e86e8`), that guessed
+from a file's text whether it restated the contract: three or more of the
+field names of `RunSpec`, `RunGrant` and `RunReceipt` written as object keys,
+counted only where the file named the contract or held two names with a
+capital letter inside them, and excused in a test that imported the contract
+module. Each condition was a guess, and the guesses moved when one failed:
+LLO naming a field `confinementManifest`, a name cloister already used for a
+spec of its own, made the count read files that build no request. A guess
+misses the next shape it did not foresee, and it misses quietly.
+
+PR #260's defect was not that a file named these fields. A request the
+contract refuses reached the code that sends it, and nothing put the request
+next to the contract first. So §1 is held where a request crosses to LLO:
+
+- `callLloJson` (`cli/lib/runtime/llo-client.mjs`) checks the line it writes,
+  read back, against the pinned artifact before it connects, and each reply
+  against the same artifact, with the validator ADR-0067's checks use
+  (`cli/lib/runtime/json-schema-subset.mjs`). The validator refuses a keyword
+  it does not implement, and a test holds every schema the artifact carries to
+  the keywords it implements, so a schema it cannot read fails the gate
+  instead of admitting everything.
+- A request reaches LLO's socket only through that function.
+  `lint:runtime-processes` lists each module the CLI runs that imports one of
+  Node's builtins that connect to a unix socket by its path, with what it
+  connects to (`SOCKET_MODULES`), and one connects to LLO's.
+
+A request built by hand fails the first test that sends it, whatever its
+fields are called, and a run refuses it before LLO sees it. The field-name
+count is removed.
