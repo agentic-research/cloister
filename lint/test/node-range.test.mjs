@@ -21,9 +21,10 @@
 //
 // pnpm checks only the Node it runs on. These tests hold the rest:
 //
-//   - the range is one pnpm reads: pnpm, with the pnpm-workspace.yaml this
-//     repository installs with, refuses an install on a release below the
-//     range and runs one on its lowest release. Both are run here;
+//   - the range is one pnpm reads: the pnpm this repository pins
+//     (`pinnedPnpm`), with the pnpm-workspace.yaml it installs with, refuses
+//     an install on a release below the range and runs one on its lowest
+//     release. Both are run here;
 //   - every locked package that installs on a platform package.json names
 //     (its `os` and `cpu`) runs, as it declares, on every Node the range
 //     admits. An optional one is counted too: on a Node it does not declare,
@@ -42,6 +43,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import semver from "semver";
 
+import { pinnedPnpm } from "../lib/pinned-pnpm.mjs";
 import { projectLockfile } from "../lib/pnpm-lock.mjs";
 
 const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -102,9 +104,10 @@ test("pnpm refuses an install below the range and runs one at its lowest release
   assert.ok(!semver.satisfies(below, RANGE, AS_PNPM_READS), `${below} is outside ${RANGE}`);
 
   // A project of no dependencies, with the range package.json states and the
-  // settings this repository installs with. `--no-frozen-lockfile`: in CI,
-  // pnpm's default is a frozen install, which this project, with no lockfile,
-  // could not make. CI=true: no update check.
+  // settings this repository installs with, installed by the pnpm it pins.
+  // `--no-frozen-lockfile`: in CI, pnpm's default is a frozen install, which
+  // this project, with no lockfile, could not make. CI=true: no update check.
+  const pnpm = pinnedPnpm(REPO);
   const dir = mkdtempSync(join(tmpdir(), "node-range-"));
   try {
     writeFileSync(
@@ -113,7 +116,7 @@ test("pnpm refuses an install below the range and runs one at its lowest release
     );
     copyFileSync(join(REPO, "pnpm-workspace.yaml"), join(dir, "pnpm-workspace.yaml"));
     const install = (node) =>
-      spawnSync("pnpm", ["install", "--no-frozen-lockfile", `--config.node-version=${node}`], {
+      spawnSync(pnpm.file, [...pnpm.args, "install", "--no-frozen-lockfile", `--config.node-version=${node}`], {
         cwd: dir,
         encoding: "utf8",
         env: { ...process.env, CI: "true" },
