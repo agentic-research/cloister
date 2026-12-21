@@ -28,9 +28,13 @@ carries the schema that matches it, at `schema/cluster.toml.schema.json`.
 - **Another tool** can read or write a `cluster.toml` without copying
   cloister's parser.
 
-- **Cloister's own parser** refuses any key the schema does not define. A
-  typo'd key is an error that names the key. Before, some tables dropped a key
-  they did not recognise, and the setting silently did not apply.
+- **Cloister's own parser** reads a `cluster.toml` by the rules this schema
+  is written by (`cli/lib/cluster/toml-shape.mjs`). It refuses a key the
+  schema does not define, a union's word that names none of its variants,
+  and a value of the wrong type, each named by where it is in the file.
+  Before, some tables dropped a key they did not recognise, and some values
+  of the wrong type read as the field's default (`perTenant = "yes"` read as
+  `false`), so the setting silently did not apply.
 
 ## What it does not check
 
@@ -76,19 +80,34 @@ Step 1 is LLO's `capnpc-schema-bridge-jsonschema`, the same generator family
 that produces `cluster.zod.ts`, pinned by digest in `schema-bridge.lock.json`.
 Its output describes the capnp shape: one named definition per struct.
 
-Step 2 exists because a `cluster.toml` is not quite that shape. Three things
-differ, and the script applies each:
+Step 2 exists because a `cluster.toml` is not quite that shape. The
+differences are stated once, in `cli/lib/cluster/toml-shape.mjs`: the script
+writes the schema by them, the parser reads a `cluster.toml` by them, and the
+script refuses to build a schema that offers a shape the parser does not
+read.
 
 | In the capnp schema | In cluster.toml | In the JSON Schema |
 |---|---|---|
 | A union: `kind: { external: {...} }` | `kind = "external"` beside a `[bundles.external]` table | The tag is an `enum` and each variant's table is a field. A `oneOf` forbids the tables of the variants not chosen. |
 | A union whose variants carry nothing: `transport: { uds: null }` | `transport = "uds"` | A string with an `enum` |
 | A list of inputs, each with a `name` | `[inputs.<name>]` | A table keyed by name, or the list form |
+| An allowed path: `allow: [{ path: "/srv", mode: "" }]` | `allow = ["/srv"]`, a bare path, which is read-only | Each entry is a string or the typed row |
+
+A union is read as capnp reads it. Its word names one of its variants, and the
+table of a variant the word does not name is refused. A union left out is its
+first variant when no variant carries a table, so `transport` left out is
+`unset`. A union whose variants carry tables is written, and the schema says
+so by requiring its word. A variant's table left out is that struct with
+every field at its default, as is any struct a file leaves out.
 
 capnp has no required fields: every field has a value on the wire, which is
 why LLO's output marks them all required. A hand-written file omits most of
 them, so the TOML schema requires only what such a file must state:
 `[metadata]` with a `name` and a `version`.
+
+A field capnp keeps only for its ordinal (ADR-0004), which a `cluster.toml`
+may no longer write, is left out (`RETIRED` in the script). The parser
+refuses each one and says what to write instead.
 
 The struct names survive as definitions (`#/$defs/Bundle`,
 `#/$defs/PortSpec`), so a tool can refer to one part of the schema. Types
@@ -116,9 +135,9 @@ because of taplo: with a full copy of the struct in each `oneOf` branch, a
 typo failed every branch and the message could only say the whole table was
 "not valid under any of the schemas".
 
-One message is still vague: a table for a variant the bundle is not (a
-`[bundles.workerd]` on an `external` bundle) is reported as a `oneOf` failure
-on the whole bundle.
+One message is still vague in both: a table for a variant the bundle is not
+(a `[bundles.workerd]` on an `external` bundle) is reported as a `oneOf`
+failure on the whole bundle. Cloister's parser names the table and the word.
 
 ## Known limits
 

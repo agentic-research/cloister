@@ -5,42 +5,27 @@
 //
 // schema/cluster.toml.schema.json is generated from manifest/cluster.capnp
 // (LLO's schema-bridge, then gen/cluster-toml-schema.mjs). It names
-// every key a cluster.toml may hold. toml-to-cluster.mjs rebuilds several
-// tables field by field before it validates, and a rebuild keeps only the
-// fields it lists: a key it does not list was DROPPED, so a typo parsed clean
-// and the setting silently did not apply. Each such table needed its own
-// guard, and the ones without a guard leaked.
+// every key a cluster.toml may hold.
 //
-// `undeclaredKeys` is the one guard for all of them: every key in the file the
-// operator wrote must be a key the schema defines. It reports paths, never
-// values.
+// `undeclaredKeys` is the parser's one check of keys: every key in the file
+// the operator wrote must be a key the schema defines, and each one that is
+// not is named by its path in the file, before anything reads the file. The
+// parser used to rebuild several tables field by field, and a rebuild kept
+// only the fields it listed: a typo parsed clean and the setting silently did
+// not apply, and each table needed a guard of its own. It reports paths,
+// never values.
 
 // Imported, not read from disk next to this file, so a bundler carries it:
 // the plan checker ships as one file (gen/bundle.mjs) with no `schema/`
 // directory beside it.
 import TOML_SCHEMA from "../../../schema/cluster.toml.schema.json" with { type: "json" };
+import { isTable, resolve } from "./toml-shape.mjs";
 
 /** The published schema. */
 export function tomlSchema() {
   return TOML_SCHEMA;
 }
 
-const REF_PREFIX = "#/$defs/";
-
-/** Follow `$ref` to the definition it names. Only local definitions exist in this schema. */
-export function resolve(schema, root) {
-  let node = schema;
-  while (typeof node?.$ref === "string") {
-    const name = node.$ref.startsWith(REF_PREFIX) ? node.$ref.slice(REF_PREFIX.length) : null;
-    if (name === null || !Object.hasOwn(root.$defs ?? {}, name)) {
-      throw new Error(`the cluster.toml schema refers to ${node.$ref}, which it does not define`);
-    }
-    node = root.$defs[name];
-  }
-  return node;
-}
-
-const isTable = (v) => v !== null && typeof v === "object" && !Array.isArray(v);
 const kindOf = (v) => (Array.isArray(v) ? "array" : isTable(v) ? "object" : typeof v);
 const fits = (schema, value) => {
   if (schema.type === undefined) return true;
@@ -52,8 +37,8 @@ const fits = (schema, value) => {
  * The branch of a `oneOf` this value is written as, or null when that cannot
  * be told. Branches differ by type (a bare path or a table) or by the word in
  * a tag field (`kind = "external"`). A value that fits no branch, or several,
- * is left alone: the schema validation before this has already refused it, or
- * will name it better than this could.
+ * is left alone: the parser refuses it once it reads the file, and names it
+ * better than this could.
  */
 function branchFor(branches, value, root) {
   const typed = branches.map((b) => resolve(b, root)).filter((b) => fits(b, value));

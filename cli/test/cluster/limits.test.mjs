@@ -142,7 +142,10 @@ test("cluster.toml is refused for a limit that is not exact, naming the bundle a
     parseTomlToCluster(toml({ limits: "cpu = 2" })),
     /bundle "tool" \[bundles\.external\.limits\] cpu must be a string: quote it, as cpu = "2"/,
   );
-  await assert.rejects(parseTomlToCluster(toml({ limits: 'cpus = "2"' })), /Unrecognized key: "cpus"/);
+  await assert.rejects(
+    parseTomlToCluster(toml({ limits: 'cpus = "2"' })),
+    /cluster\.toml declares "bundles\[\d+\]\.external\.limits\.cpus", which the cluster\.toml schema does not define/,
+  );
   const notATable = toml().replace('executionMode = "process"', 'executionMode = "process"\nlimits = "2"');
   await assert.rejects(parseTomlToCluster(notATable), /\[bundles\.external\] limits must be a table/);
 });

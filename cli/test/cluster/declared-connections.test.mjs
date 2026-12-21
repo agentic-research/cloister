@@ -480,10 +480,10 @@ test("the emitter keeps its process refusal as defense in depth", () => {
 // ── runtime plan validates the whole file (S2) ───────────────────────────
 
 const typos = [
-  ["a typo'd port key (expsoe)", (t) => t.replace('expose = "cluster"', 'expsoe = "cluster"'), /cluster schema validation failed/],
+  ["a typo'd port key (expsoe)", (t) => t.replace('expose = "cluster"', 'expsoe = "cluster"'), /cluster\.toml declares "bundles\[\d+\]\.ports\[\d+\]\.expsoe", which the cluster\.toml schema does not define/],
   ["a duplicate bundle name", (t) => t.replace('name = "orders"', 'name = "dolt"'), /bundle name "dolt" is declared more than once/],
   ["a string port", (t) => t.replace("port = 3306", 'port = "3306"'), /cluster schema validation failed/],
-  ["a misspelled [[connection]] table", (t) => t.replace("[[connections]]", "[[connection]]").replace("[[connections.targets]]", "[[connection.targets]]"), /cluster schema validation failed[\s\S]*connection/],
+  ["a misspelled [[connection]] table", (t) => t.replace("[[connections]]", "[[connection]]").replace("[[connections.targets]]", "[[connection.targets]]"), /cluster\.toml declares "connection", which the cluster\.toml schema does not define/],
 ];
 for (const [label, edit, pattern] of typos) {
   test(`runtime plan refuses ${label}, exactly as cluster:toml does`, async () => {

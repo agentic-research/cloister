@@ -191,7 +191,7 @@ test("planFromToml is the cluster.toml entry point and applies the full schema",
     planFromToml(CLUSTER_TOML.replace("entryPoint", "entryPiont"), lock, {
       bundle: "mache", workspace: "/workspace", controlSocket: "/tmp/mache.sock", rootfsInCas: inCas, guestPlatform: () => "linux/arm64", platformAdmits: ADMITS,
     }),
-    /\[bundles.external\] declares unknown field "entryPiont"/,
+    /cluster\.toml declares "bundles\[\d+\]\.external\.entryPiont", which the cluster\.toml schema does not define/,
   );
 });
 

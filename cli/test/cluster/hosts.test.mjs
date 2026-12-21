@@ -412,13 +412,18 @@ test("a Worker's name is private to its host: two hosts may each have one of a n
 
 test("a hosted Worker declares no limits: they are its host's, and the schema has nowhere to write them", async () => {
   // Limits live under [bundles.external.limits]. A kind-workerd bundle has
-  // no such table, and the strict schema refuses any key it does not define:
+  // no such table, and the parser refuses any key the schema does not define:
   // a process's limits, image and execution mode among them.
-  const unrecognized = (where, key) => literal(`cluster schema validation failed:\n  - ${where}: Unrecognized key: "${key}"`);
-  await assert.rejects(parse(host(), hosted({ after: '\n[bundles.workerd.limits]\ncpu = "1"\n' })), unrecognized("bundles.1.kind.workerd", "limits"));
-  await assert.rejects(parse(host(), hosted({ after: '\n[bundles.external.limits]\ncpu = "1"\n' })), unrecognized("bundles.1", "external"));
-  await assert.rejects(parse(host(), hosted({ table: 'image = "example.com/tool:1"\n' })), unrecognized("bundles.1.kind.workerd", "image"));
-  await assert.rejects(parse(host(), hosted({ table: 'executionMode = "microvm"\n' })), unrecognized("bundles.1.kind.workerd", "executionMode"));
+  const undefinedKey = (path) =>
+    literal(`cluster.toml declares "${path}", which the cluster.toml schema does not define (schema/cluster.toml.schema.json); refusing rather than dropping it`);
+  await assert.rejects(parse(host(), hosted({ after: '\n[bundles.workerd.limits]\ncpu = "1"\n' })), undefinedKey("bundles[1].workerd.limits"));
+  await assert.rejects(parse(host(), hosted({ table: 'image = "example.com/tool:1"\n' })), undefinedKey("bundles[1].workerd.image"));
+  await assert.rejects(parse(host(), hosted({ table: 'executionMode = "microvm"\n' })), undefinedKey("bundles[1].workerd.executionMode"));
+  // The table of a kind the bundle is not.
+  await assert.rejects(
+    parse(host(), hosted({ after: '\n[bundles.external.limits]\ncpu = "1"\n' })),
+    literal('bundles[1].external is the table of kind = "external", and bundles[1].kind is "workerd": remove the table, or set kind = "external"'),
+  );
 });
 
 // ── §3: a hosted Worker's env rows are bindings ─────────────────────────

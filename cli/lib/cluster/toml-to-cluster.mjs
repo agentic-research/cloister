@@ -14,9 +14,10 @@
  *       ▼
  *   { metadata, bundles, connections, … }   (TOML-flat shape)
  *       │
- *       │  refuse a retired `[[wires]]` row, naming the connection to write,
- *       │  and a retired `[storage]` table, naming the state to declare
- *       │  un-flatten discriminated unions to the zod-expected shape
+ *       │  refuse a retired `[[wires]]` row, `[storage]` table or input key,
+ *       │  naming what to write instead, and any key the published schema
+ *       │  (schema/cluster.toml.schema.json) does not define
+ *       │  read each union's word and table as capnp's member (toml-shape.mjs)
  *       ▼
  *   { …, kind: { external: {…} } }
  *       │
@@ -52,6 +53,7 @@ import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNoNamespaceByName,
 } from "./connections.mjs";
 import { undeclaredKeys } from "./toml-schema.mjs";
+import { capnpShape, isTable } from "./toml-shape.mjs";
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -61,10 +63,13 @@ import { undeclaredKeys } from "./toml-schema.mjs";
  *
  * Throws on:
  *   - TOML parse errors (malformed syntax)
- *   - zod schema violations (wrong shape, missing fields)
+ *   - a key the published cluster.toml schema does not define
+ *   - a union's word that is left out, or names none of its members
+ *   - zod schema violations (a value of the wrong type, a missing field)
  *   - semantic violations (a connection names a port no bundle declares)
  *   - a `[[wires]]` row, retired by ADR-0075 §9
  *   - a `[storage]` table, retired by ADR-0078 §4
+ *   - an input's `requiresSessionRetired`, retired by cloister-553c39
  *   - a route's `upstreamHost` with a value, retired by ADR-0075 §18
  *
  * @param {string} tomlString
@@ -78,41 +83,18 @@ export async function parseTomlToCluster(tomlString) {
   } catch (e) {
     throw new Error(`TOML parse error: ${e.message}`);
   }
+  // A key a person may write that the published schema does not define,
+  // because it is retired (gen/cluster-toml-schema.mjs, RETIRED) or cloister
+  // derives it, is refused by name, with what to write instead.
   refuseWires(raw);
   refuseRetiredStorage(raw);
+  refuseRetiredInputKeys(raw);
+  refuseHandWrittenGrants(raw);
 
-  // 2. Un-flatten discriminated unions: TOML uses `kind = "<tag>"` +
-  //    `[parent.<tag>]` sibling; zod expects `kind: { <tag>: payload }`.
-  // Loaded BEFORE the transform: assertDeclaredInputKeys runs inside the
-  // synchronous unflatten pass and cannot await, and a shape that arrives
-  // afterwards would leave that guard silently inert.
-  const { ClusterSchema, InputSpecSchema, HarnessTargetSchema, ExternalBundleSchema } = await loadClusterSchema();
-  inputShape = InputSpecSchema?._def?.getter?.()?.shape
-    ?? InputSpecSchema?.def?.getter?.()?.shape
-    ?? null;
-  harnessTargetShape = HarnessTargetSchema?._def?.getter?.()?.shape
-    ?? HarnessTargetSchema?.def?.getter?.()?.shape
-    ?? null;
-  externalShape = ExternalBundleSchema?._def?.getter?.()?.shape
-    ?? ExternalBundleSchema?.def?.getter?.()?.shape
-    ?? null;
-
-  const transformed = unflattenForSchema(raw);
-
-  // 3. Schema validate via zod (single source of truth, per ADR-0025).
-  let validated;
-  try {
-    validated = ClusterSchema.parse(transformed);
-  } catch (e) {
-    throw new Error(`cluster schema validation failed:\n${formatZodError(e)}`);
-  }
-
-  // 3b. Every key the operator wrote must be one the published schema defines
-  //     (schema/cluster.toml.schema.json). Several tables above are rebuilt
-  //     field by field, and a rebuild keeps only the fields it lists: a typo'd
-  //     key there was dropped, the strict schema then saw a clean object, and
-  //     the setting silently did not apply. Checked against the RAW file, after
-  //     validation, so a mistake the steps above already name keeps its message.
+  // 1b. Every key the operator wrote is one the published schema defines
+  //     (schema/cluster.toml.schema.json), or the file is refused, naming
+  //     each key by its path in the file. Read before anything else reads
+  //     the file, so a typo is named as a typo.
   const undeclared = undeclaredKeys(raw);
   if (undeclared.length > 0) {
     throw new Error(
@@ -120,6 +102,23 @@ export async function parseTomlToCluster(tomlString) {
         `schema does not define (schema/cluster.toml.schema.json); refusing rather than dropping ` +
         `${undeclared.length === 1 ? "it" : "them"}`,
     );
+  }
+
+  // 2. Read the file in the capnp shape (toml-shape.mjs): each union's word,
+  //    `kind = "external"`, and its member's table, `[bundles.external]`,
+  //    become the member capnp writes, `kind: { external: {…} }`. Every value
+  //    is carried as written, so the schema below refuses a value of the
+  //    wrong type, by its field, and fills in a field the file leaves out.
+  const shaped = capnpShape(raw);
+  refuseExternalShapes(shaped.bundles);
+
+  // 3. Schema validate via zod (single source of truth, per ADR-0025).
+  const { ClusterSchema } = await loadClusterSchema();
+  let validated;
+  try {
+    validated = ClusterSchema.parse(shaped);
+  } catch (e) {
+    throw new Error(`cluster schema validation failed:\n${formatZodError(e)}`);
   }
 
   // 4. Semantic checks the schema can't express:
@@ -165,6 +164,10 @@ export async function parseTomlToCluster(tomlString) {
     }
   }
 
+  //    4x. The actor's fingerprint is the cluster's published identity: empty,
+  //        which opts out of Interlace discovery, or a sha256 digest (see
+  //        assertActorFingerprint).
+  assertActorFingerprint(validated.gateway.actor.fingerprint);
 
   //    4a. Bundle names are unique. Two bundles with the same name
   //        collapse to one entry at runtime; the cluster emitters
@@ -469,522 +472,60 @@ export const cluster: Cluster = ${body} as const;
 // ── Internal helpers ──────────────────────────────────────────────────────
 
 /**
- * Un-flatten the TOML-side discriminated-union shape into the
- * zod-side nested shape. Idempotent — passing through already-nested
- * input is a no-op.
- *
- * TOML side: `{ kind: "external", external: {...}, ...rest }`
- * Zod side:  `{ kind: { external: {...} }, ...rest }`
+ * Refuse an input that sets `requiresSessionRetired` (cloister-553c39).
+ * Whether a server needs the MCP session handshake is derived from the
+ * transport its server.json declares, and written on the generated backend
+ * rows; capnp keeps the field for its ordinal (ADR-0004). The parser used to
+ * overwrite a value with false without a word.
  */
-function unflattenForSchema(raw) {
-  const out = { ...raw };
-  if (Array.isArray(raw.bundles)) {
-    out.bundles = raw.bundles.map(unflattenBundleKind);
-  }
-  // ADR-0026 / cloister-cf7a3b Phase 1a — `[inputs.<name>]` TOML blocks
-  // parse into an OBJECT keyed by name; zod expects an ARRAY of
-  // InputSpec where `name` is a first-class field. Convert here.
-  // Back-compat: missing/empty `inputs` table → empty array.
-  out.inputs = unflattenInputs(raw.inputs);
-  // cloister-345ad1 / ADR-0031 Phase 2 — `[[routes]]` TOML blocks parse
-  // as an array-of-tables; each row's discriminated-union (kind = "...")
-  // needs un-flattening into the zod-nested shape. Back-compat: missing
-  // `[[routes]]` → empty array.
-  out.routes = unflattenRoutes(raw.routes);
-  // cloister-c919d7 / ADR-0031 Phase 4a — `[gateway]` TOML block carries
-  // operator-authored Gateway-level surface (metadata + actor + policy).
-  // Missing `[gateway]` → all-empty value (the emitter falls through to
-  // its ART-default template + emits a warning). Per the back-compat
-  // contract: pre-Phase-4a cluster.toml files keep working.
-  out.gateway = normalizeGateway(raw.gateway);
-  // ADR-0030 §A2 + §A4 / cloister-0e3004 — `[[edges]]` TOML array of
-  // cross-tenant edge declarations. Missing → empty array (back-compat:
-  // pre-ADR-0030 cluster.toml has no edges; single-tenant deployments
-  // never declare any).
-  out.edges = unflattenEdges(raw.edges);
-  // ADR-0073, amendment of 2026-11-24 — `[inspect]`: the CRDs and mapping
-  // files the checkout supplies to `cloister inspect`. Missing → empty
-  // (cloister's own schemas and entries only); the schema gives each field
-  // its default, and refuses a key it does not define.
-  out.inspect = raw.inspect === undefined ? {} : raw.inspect;
-  return out;
-}
-
-/**
- * ADR-0030 §A2 + §A4 (cloister-0e3004): normalize `[[edges]]` TOML
- * array-of-tables into the zod-expected EdgeSpec[] shape. Defaults
- * every field to "" so partial declarations parse cleanly.
- */
-function unflattenEdges(raw) {
-  if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) return [];
-  return raw.map((e) => ({
-    from:        typeof e.from        === "string" ? e.from        : "",
-    to:          typeof e.to          === "string" ? e.to          : "",
-    appProtocol: typeof e.appProtocol === "string" ? e.appProtocol : "",
-    transport:   typeof e.transport   === "string" ? e.transport   : "",
-  }));
-}
-
-/**
- * Phase 2 (Commit 2): un-flatten `[[routes]]` rows into the zod-nested
- * Route shape. Per cloister-345ad1 / ADR-0031.
- *
- * TOML side carries the discriminated union as `kind = "<variant>"` +
- * (for payload variants) a sibling `<variant> = {...}` table; the
- * zod ClusterSchema expects `kind: { <variant>: <payload> }` where
- * void variants set the payload to `null`. Same shape pattern the
- * Bundle.kind un-flattener already uses.
- *
- * `mcp` is the deepest nesting: route.kind.mcp.backends[] each carry
- * their own union (BackendKind) which we delegate to the bundle-style
- * un-flattener (kind = "<variant>" + sibling payload table).
- */
-function unflattenRoutes(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.map(unflattenRoute);
-}
-
-/** Void route variants (no payload table) — must un-flatten to `{ <variant>: null }`. */
-const VOID_ROUTE_KINDS = new Set([
-  "health",
-  "wellKnownInterlace",
-  "disclosure",
-  "wellKnownIdentityBridge",
-  "ociRegistry",
-  "wellKnownMcpRegistry",
-  "caBundle",
-]);
-
-function unflattenRoute(r) {
-  // Already-nested form (e.g. constructed in JS, not from TOML).
-  if (r && typeof r === "object" && r.kind && typeof r.kind === "object" && !Array.isArray(r.kind)) {
-    return r;
-  }
-  if (!r || typeof r.kind !== "string") {
-    // Let zod surface the precise error.
-    return r;
-  }
-  const tag = r.kind;
-  const { kind: _kind, [tag]: payload, ...rest } = r;
-  if (VOID_ROUTE_KINDS.has(tag)) {
-    // Void variant — zod expects `null` payload.
-    return { ...rest, kind: { [tag]: null } };
-  }
-  // Payload variant — recurse for `mcp` (backends carry their own union).
-  if (tag === "mcp") {
-    return { ...rest, kind: { mcp: unflattenMcpRouteSpec(payload) } };
-  }
-  return { ...rest, kind: { [tag]: payload } };
-}
-
-function unflattenMcpRouteSpec(spec) {
-  if (!spec || typeof spec !== "object") return spec;
-  const backends = Array.isArray(spec.backends) ? spec.backends.map(unflattenBackend) : [];
-  return { ...spec, backends };
-}
-
-function unflattenBackend(b) {
-  if (b && typeof b === "object" && b.kind && typeof b.kind === "object" && !Array.isArray(b.kind)) {
-    return b;
-  }
-  if (!b || typeof b.kind !== "string") {
-    return b;
-  }
-  const tag = b.kind;
-  const { kind: _kind, [tag]: payload, ...rest } = b;
-  return { ...rest, kind: { [tag]: payload } };
-}
-
-/** InputSpec's declared shape, cached from the generated schema. */
-let inputShape = null;
-let harnessTargetShape = null;
-let externalShape = null;
-
-function unflattenInputs(raw) {
-  if (raw === undefined || raw === null) return [];
-  if (Array.isArray(raw)) {
-    // Already-array shape (e.g. operator wrote `[[inputs]]` with explicit
-    // `name = ...` instead of the `[inputs.<name>]` table-key sugar).
-    return raw.map(normalizeInputDefaults);
-  }
-  if (typeof raw !== "object") return [];
-  // TOML `[inputs.<name>]` → { <name>: { ref, version, ... } }
-  return Object.entries(raw).map(([name, spec]) => {
-    assertDeclaredInputKeys(name, spec, inputShape);
-    return normalizeInputDefaults({
-      name,
-      ...(spec && typeof spec === "object" ? spec : {}),
-    });
-  });
-}
-
-/**
- * Phase 4a (cloister-c919d7 / ADR-0031): normalize the `[gateway]` TOML
- * block into the zod-expected Gateway shape. Missing block → all-empty
- * value (zod still validates; the emitter's fall-through rule treats it
- * as "use ART-default template").
- *
- * Every field defaults to the canonical "unspecified" shape per the
- * schema's `$comment`:
- *   - Text → "" (empty string)
- *   - Bool → false
- *   - UInt32 → 0
- *
- * Operators only need to supply the fields they want to override; the
- * absent ones get the empty default. The emitter then chooses between
- * (a) using TOML values when present, or (b) falling through to the
- * ART-default template when the gateway is all-empty.
- */
-function normalizeGateway(raw) {
-  const g = (raw && typeof raw === "object" && !Array.isArray(raw)) ? raw : {};
-  const metadata = (g.metadata && typeof g.metadata === "object") ? g.metadata : {};
-  const actor    = (g.actor    && typeof g.actor    === "object") ? g.actor    : {};
-  const policy   = (g.policy   && typeof g.policy   === "object") ? g.policy   : {};
-  return {
-    metadata: {
-      name:    typeof metadata.name    === "string" ? metadata.name    : "",
-      version: typeof metadata.version === "string" ? metadata.version : "",
-      metaNamespace: typeof metadata.metaNamespace === "string" ? metadata.metaNamespace : "",
-    },
-    actor: {
-      fingerprint:     assertActorFingerprint(typeof actor.fingerprint === "string" ? actor.fingerprint : ""),
-      algorithm:       typeof actor.algorithm       === "string" ? actor.algorithm       : "",
-      pubkeyBinding:   typeof actor.pubkeyBinding   === "string" ? actor.pubkeyBinding   : "",
-      attestationRepo: typeof actor.attestationRepo === "string" ? actor.attestationRepo : "",
-      tunnelEndpoint:  typeof actor.tunnelEndpoint  === "string" ? actor.tunnelEndpoint  : "",
-    },
-    policy: {
-      maxCertLifetimeSeconds:
-        typeof policy.maxCertLifetimeSeconds === "number" ? policy.maxCertLifetimeSeconds : 0,
-      requireInterlock:
-        typeof policy.requireInterlock === "boolean" ? policy.requireInterlock : false,
-      minAlgorithm:
-        typeof policy.minAlgorithm === "string" ? policy.minAlgorithm : "",
-    },
-    vaultProxyServices: normalizeVaultProxyServices(g.vaultProxyServices),
-    harnessTargets: normalizeHarnessTargets(g.harnessTargets),
-    skills: normalizeSkills(g.skills),
-  };
-}
-
-// Harness profiles (cloister-742e19, ADR-0057). Injection strategy and upstream
-// are deliberately ABSENT: they are read from the named vaultProxyServices
-// entry, so the two declarations cannot drift apart.
-function normalizeHarnessTargets(raw) {
-  if (!Array.isArray(raw)) return [];
-  // FIELD LIST DERIVED FROM THE SCHEMA, not restated here. This function used
-  // to enumerate eleven keys by hand, and adding a twelfth to cluster.capnp
-  // (`subscriptionTokenEnv`, ADR-0064) left it declarable and INVISIBLE: the
-  // operator could write it in cluster.toml, `task cluster:emit` would drop it,
-  // and nothing said so. CLAUDE.md names this exact shape — it is how
-  // ADR-0051's `connection` shipped, and how a typo'd `[inputs.*]` key was
-  // silently erased by the round-trip.
-  //
-  // Falls back to the hand list ONLY if the shape is unavailable, and says so
-  // loudly rather than silently narrowing the projection.
-  const keys = harnessTargetShape ? Object.keys(harnessTargetShape) : null;
-  if (!keys) {
-    throw new Error(
-      "cannot derive harness-target fields: HarnessTargetSchema shape unavailable. " +
-      "Refusing to project from a hand-written key list — that is how a declared " +
-      "field becomes invisible.",
-    );
-  }
-  return raw.map((t) => {
-    const h = t && typeof t === "object" && !Array.isArray(t) ? t : {};
-    const out = {};
-    for (const key of keys) {
-      const v = h[key];
-      // Arrays and strings are the only two shapes HarnessTarget carries. The
-      // default mirrors the field's kind so an absent value normalizes the way
-      // capnp would, rather than becoming undefined and vanishing downstream.
-      out[key] = Array.isArray(v) ? v
-        : typeof v === "string" ? v
-        : Array.isArray(h[key]) ? [] : (typeof v === "boolean" ? v : (v ?? defaultFor(key)));
-    }
-    return out;
-  });
-}
-
-/**
- * Zero value for a harness-target field whose declaration is absent.
- *
- * Derived from the zod shape's own type rather than a per-field table: a list
- * defaults to `[]`, everything else to `""`. Getting this from the schema is
- * what keeps a newly added field from defaulting to `undefined` and disappearing
- * between the projection and the consumer.
- */
-function defaultFor(key) {
-  const def = harnessTargetShape?.[key];
-  const typeName = def?._def?.typeName ?? def?.def?.type ?? "";
-  return /array/i.test(String(typeName)) ? [] : "";
-}
-
-// ADR-0061. Skills admitted to the trust boundary. An absent [[gateway.skills]]
-// normalizes to [] — declaring none is a valid posture (confinement still
-// applies), and is distinct from declaring one with no digest, which is
-// "admitted but unpinned" and says so on every run.
-function normalizeSkills(raw) {
-  if (!Array.isArray(raw)) return [];
-  return raw.map((t) => {
-    const k = t && typeof t === "object" && !Array.isArray(t) ? t : {};
-    return {
-      name: typeof k.name === "string" ? k.name : "",
-      digest: typeof k.digest === "string" ? k.digest : "",
-    };
-  });
-}
-
-// ADR-0051. An absent [inputs.*.connection] table normalizes to the `unset`
-// transport, which the resolver treats exactly as today (mcpProxy via
-// urlBinding). That is what makes the field backward-compatible: existing
-// manifests parse and resolve unchanged.
-//
-// `transport` is a string in TOML and a tagged union in the schema, the same
-// asymmetry `injection` has on vaultProxyServices — TOML has no unions.
-function normalizeConnection(raw) {
-  const c = raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {};
-  const t = typeof c.transport === "string" ? c.transport.trim() : "";
-  return {
-    transport: t === "uds" ? { uds: null } : { unset: null },
-    socketPath: typeof c.socketPath === "string" ? c.socketPath : "",
-    vaultSlice: typeof c.vaultSlice === "string" ? c.vaultSlice : "",
-  };
-}
-
-function normalizeVaultProxyServices(raw) {
-  if (raw === undefined || raw === null) return [];
-  if (!Array.isArray(raw)) return [];
-  return raw.map((svc) => {
-    const s = svc && typeof svc === "object" && !Array.isArray(svc) ? svc : {};
-    return {
-      name: typeof s.name === "string" ? s.name : "",
-      upstreamBaseUrl: typeof s.upstreamBaseUrl === "string" ? s.upstreamBaseUrl : "",
-      defaultAllowedSubs: Array.isArray(s.defaultAllowedSubs) ? s.defaultAllowedSubs : [],
-      rateLimitPerMinute: typeof s.rateLimitPerMinute === "number" ? s.rateLimitPerMinute : 0,
-      injection: normalizeVaultProxyInjection(s),
-    };
-  });
-}
-
-function normalizeVaultProxyInjection(svc) {
-  if (svc && typeof svc.injection === "object" && !Array.isArray(svc.injection)) {
-    return svc.injection;
-  }
-  const tag = typeof svc?.injection === "string" ? svc.injection : "";
-  if (tag === "authorizationBearer") return { authorizationBearer: null };
-  if (tag === "authorizationBasic") return { authorizationBasic: null };
-  if (tag === "headerNamed") {
-    const payload = svc.headerNamed && typeof svc.headerNamed === "object" ? svc.headerNamed : {};
-    return { headerNamed: { name: typeof payload.name === "string" ? payload.name : "" } };
-  }
-  if (tag === "queryParam") {
-    const payload = svc.queryParam && typeof svc.queryParam === "object" ? svc.queryParam : {};
-    return { queryParam: { name: typeof payload.name === "string" ? payload.name : "" } };
-  }
-  if (tag === "bodyField") {
-    const payload = svc.bodyField && typeof svc.bodyField === "object" ? svc.bodyField : {};
-    return { bodyField: { path: typeof payload.path === "string" ? payload.path : "" } };
-  }
-  // Let zod/build-time validation surface malformed declarations.
-  return { [tag]: null };
-}
-
-/**
- * Reject an [inputs.*] key that InputSpec does not declare (cloister-71a9f4).
- *
- * This must run BEFORE normalizeInputDefaults, because that function rebuilds
- * the object from a fixed field list and therefore DROPS anything unknown.
- * The strict ClusterSchema downstream then sees a clean object and passes.
- * Net effect before this guard: `urlBindingg = "TYPO"` was silently deleted
- * from the operator's own cluster.toml when generation wrote it back in
- * canonical form (clusterToToml) — not merely ignored, erased.
- *
- * The declared key list is read from the generated schema, so a new capnp
- * field is accepted here without anyone editing this file.
- */
-function assertDeclaredInputKeys(name, spec, inputShape) {
-  if (!inputShape) return; // introspection unavailable — do not fail the build on that alone
-  const declared = Object.keys(inputShape);
-  for (const key of Object.keys(spec ?? {})) {
-    if (!declared.includes(key)) {
+function refuseRetiredInputKeys(raw) {
+  const inputs = raw?.inputs;
+  const rows = isTable(inputs)
+    ? Object.entries(inputs)
+    : Array.isArray(inputs)
+      ? inputs.map((row, i) => [typeof row?.name === "string" ? row.name : String(i), row])
+      : [];
+  for (const [name, row] of rows) {
+    if (isTable(row) && Object.hasOwn(row, "requiresSessionRetired")) {
       throw new Error(
-        `[inputs.${name}] declares unknown field ${JSON.stringify(key)} — ` +
-        `manifest/cluster.capnp's InputSpec declares: ${declared.slice().sort().join(", ")}. ` +
-        `(Left unchecked this key is dropped and then erased from cluster.toml by the ` +
-        `cluster-to-toml round-trip.)`,
+        `[inputs.${name}] sets requiresSessionRetired, which is retired: whether a server needs the MCP session ` +
+          `handshake is derived from the transport its server.json declares (cloister-553c39). Remove it`,
       );
     }
   }
 }
 
-function normalizeInputDefaults(spec) {
-  // Zod's strict shape requires every Text field + List field to be
-  // present. Empty-string / empty-array defaults are the canonical
-  // "unspecified" shape per the schema's $comment.
-  // `urlBinding` / `serviceBinding` (cloister-05334b, P1 of LLO arc)
-  // thread through to the [[generated_backends]] rows the resolver
-  // writes — see cli/lib/cluster/resolve-inputs.mjs.
-  // `tenancy` (ADR-0030 §A5, cloister-0e3004) defaults to all-empty
-  // when absent: the input runs in the bundle of its own name, if one is
-  // declared (ADR-0089 §5). The retired keys are carried so that
-  // `inputHosts` can refuse a value by name.
-  const rawTenancy = (spec.tenancy && typeof spec.tenancy === "object" && !Array.isArray(spec.tenancy))
-    ? spec.tenancy
-    : {};
-  return {
-    name:           typeof spec.name === "string" ? spec.name : "",
-    ref:            typeof spec.ref === "string" ? spec.ref : "",
-    version:        typeof spec.version === "string" ? spec.version : "",
-    digest:         typeof spec.digest === "string" ? spec.digest : "",
-    from:           typeof spec.from === "string" ? spec.from : "",
-    provides:       Array.isArray(spec.provides) ? spec.provides : [],
-    requires:       Array.isArray(spec.requires) ? spec.requires : [],
-    urlBinding:     typeof spec.urlBinding === "string" ? spec.urlBinding : "",
-    serviceBinding: typeof spec.serviceBinding === "string" ? spec.serviceBinding : "",
-    // RETIRED ordinal (cloister-553c39). Always false: the value is DERIVED
-    // from the server's declared transport by resolve-inputs and lives on the
-    // generated backend rows. Kept in the shape because capnp ordinals are
-    // append-only (ADR-0004); an operator can no longer state it.
-    requiresSessionRetired: false,
-    connection: normalizeConnection(spec.connection),
-    mutableTagReason: typeof spec.mutableTagReason === "string" ? spec.mutableTagReason : "",
-    tenancy: {
-      mode:              typeof rawTenancy.mode      === "string" ? rawTenancy.mode      : "",
-      workerdId:         typeof rawTenancy.workerdId === "string" ? rawTenancy.workerdId : "",
-      trustedTier:       typeof rawTenancy.trustedTier === "boolean" ? rawTenancy.trustedTier : false,
-      sharesWorkerdWith: Array.isArray(rawTenancy.sharesWorkerdWith) ? rawTenancy.sharesWorkerdWith : [],
-      host:              typeof rawTenancy.host === "string" ? rawTenancy.host : "",
-      sharesHostWith:    Array.isArray(rawTenancy.sharesHostWith) ? rawTenancy.sharesHostWith : [],
-    },
-  };
-}
-
-function unflattenBundleKind(b) {
-  // Pass-through if already in zod-nested form. Still applies the
-  // `perTenant` default below for forward-compat with pre-cedcf3 fixtures.
-  let result;
-  if (b && typeof b === "object" && b.kind && typeof b.kind === "object" && !Array.isArray(b.kind)) {
-    result = b;
-  } else if (!b || typeof b.kind !== "string") {
-    // Leave malformed input alone; zod will reject it with a clear error.
-    return b;
-  } else {
-    const tag = b.kind;
-    // A hosted Worker with no [bundles.workerd] table names no host, and
-    // `assertHosts` says so; an absent table is not a schema error.
-    const payload = b[tag] ?? (tag === "workerd" ? {} : undefined);
-    const remaining = { ...b };
-    delete remaining[tag];
-    delete remaining.kind;
-    result = { ...remaining, kind: { [tag]: payload } };
-  }
-  // cloister-cedcf3 Phase 1: `perTenant` defaults to false for back-compat
-  // with pre-ADR-0034 cluster.toml. Operators opt in by declaring it
-  // explicitly. Zod requires the field per the regen'd schema; this
-  // default makes the requirement transparent to existing configs.
-  if (typeof result.perTenant !== "boolean") {
-    result = { ...result, perTenant: false };
-  }
-  return normalizeBundleDefaults(result);
-}
-
-// cloister-a34edc: normalize the §1 confinement facet (cloister/confinement/v1).
-// Missing → the empty deny-all manifest (fail-closed). fs.allow entries may be a
-// bare string (read-only) or `{path, mode:"rw"}`; both normalize to the typed
-// {path, mode} shape the capnp schema uses. Empty every dimension = DENY.
-// Keys the facet declares. A key outside this set used to be DROPPED here
-// without a word — the declarable-and-invisible failure CLAUDE.md records —
-// so it is refused instead (cloister-991e65).
-const CONFINEMENT_KEYS = ["fs", "network", "port", "credentialSource"];
-
-function normalizeConfinement(c, bundleName) {
-  const src = c && typeof c === "object" ? c : {};
-  for (const key of Object.keys(src)) {
-    if (key === "unixSocket") {
+/**
+ * Refuse a bundle's hand-written `confinement.unixSocket` (ADR-0070 §4). A §6
+ * grant is derived from the bundle's ports and connections by `cloister
+ * runtime plan`, so the schema does not define the key; this says what to
+ * declare instead.
+ */
+function refuseHandWrittenGrants(raw) {
+  for (const bundle of Array.isArray(raw?.bundles) ? raw.bundles : []) {
+    if (isTable(bundle?.confinement) && Object.hasOwn(bundle.confinement, "unixSocket")) {
       throw new Error(
-        `bundle "${bundleName}" declares confinement.unixSocket by hand. §6 grants are ` +
+        `bundle "${bundle.name}" declares confinement.unixSocket by hand. §6 grants are ` +
           `derived from [[bundles.ports]] and [[connections]] by \`cloister runtime plan\` ` +
           `(ADR-0070 §4), never written directly — declare the port or connection instead`,
       );
     }
-    if (!CONFINEMENT_KEYS.includes(key)) {
-      throw new Error(
-        `bundle "${bundleName}" confinement declares unknown key ${JSON.stringify(key)} ` +
-          `(declared: ${CONFINEMENT_KEYS.join(", ")}); refusing rather than dropping it`,
-      );
-    }
   }
-  const fs = src.fs && typeof src.fs === "object" ? src.fs : {};
-  const network = src.network && typeof src.network === "object" ? src.network : {};
-  const port = src.port && typeof src.port === "object" ? src.port : {};
-  return {
-    fs: {
-      allow: (Array.isArray(fs.allow) ? fs.allow : []).map((e) =>
-        typeof e === "string"
-          ? { path: e, mode: "" }
-          : {
-              path: typeof e?.path === "string" ? e.path : "",
-              mode: e?.mode === "rw" ? "rw" : "",
-            },
-      ),
-    },
-    network: { allowHosts: Array.isArray(network.allowHosts) ? network.allowHosts : [] },
-    port: {
-      bind: typeof port.bind === "number" ? port.bind : 0,
-      address: typeof port.address === "string" ? port.address : "",
-    },
-    credentialSource: typeof src.credentialSource === "string" ? src.credentialSource : "",
-  };
 }
 
-function normalizeBundleDefaults(bundle) {
-  if (!bundle || typeof bundle !== "object") return bundle;
-
-  let result = {
-    ...bundle,
-    description:         typeof bundle.description === "string" ? bundle.description : "",
-    holdsCredential:     Array.isArray(bundle.holdsCredential) ? bundle.holdsCredential : [],
-    workerdServiceName:  typeof bundle.workerdServiceName === "string" ? bundle.workerdServiceName : "",
-    hypervisorRationale: typeof bundle.hypervisorRationale === "string" ? bundle.hypervisorRationale : "",
-    perTenant:           typeof bundle.perTenant === "boolean" ? bundle.perTenant : false,
-    // cloister-a34edc: the §1 confinement facet. Defaults to the empty
-    // (deny-all) manifest for bundles that don't declare one — which is the
-    // fail-closed baseline (Inv 10). Operators opt in by declaring `[bundles.X.confinement]`.
-    confinement:         normalizeConfinement(bundle.confinement, bundle.name),
-  };
-
-  if (result.kind && typeof result.kind === "object" && !Array.isArray(result.kind) && result.kind.external) {
-    const external = result.kind.external && typeof result.kind.external === "object"
-      ? result.kind.external
-      : {};
-    // The object below is hand-enumerated, so a key outside it was DROPPED
-    // without a word — `entryPiont = "/bin/x"` vanished and the plan failed
-    // later for a "missing" entryPoint (found by cloister-991e65's
-    // runtime-plan-validates-the-whole-file tests). Refuse it by name instead.
-    // The declared key list is read from the generated ExternalBundleSchema,
-    // so a new capnp field is accepted here without editing this file.
-    const declared = externalShape ? Object.keys(externalShape) : null;
-    if (!declared) {
-      throw new Error(
-        "cannot check [bundles.external] keys: ExternalBundleSchema shape unavailable. " +
-          "Refusing to project from a hand-written key list.",
-      );
-    }
-    for (const key of Object.keys(external)) {
-      if (!declared.includes(key)) {
-        throw new Error(
-          `bundle "${bundle.name}" [bundles.external] declares unknown field ${JSON.stringify(key)} ` +
-            `(manifest/cluster.capnp's ExternalBundle declares: ${declared.slice().sort().join(", ")}); ` +
-            `refusing rather than dropping it`,
-        );
-      }
-    }
-    // `env` is rows of { name, value }. Any other shape used to be coerced to
-    // [] below, so `[bundles.external.env]` with `KEY = "v"` pairs (the shape
-    // most TOML tools use) parsed clean and the workload started without the
-    // variables. Refused here, by bundle and variable name and never by value
+/**
+ * Refuse an external bundle's `env` or `limits` written in a shape a person
+ * is likely to reach for, naming the shape to write. The schema validation
+ * refuses each too, as a value of the wrong type; this says what to write
+ * instead. It names bundles and variables, never values.
+ */
+function refuseExternalShapes(bundles) {
+  for (const bundle of Array.isArray(bundles) ? bundles : []) {
+    const external = bundle?.kind?.external;
+    if (!isTable(external)) continue;
+    // `env` is rows of { name, value }. `[bundles.external.env]` with
+    // `KEY = "v"` pairs is the shape most TOML tools use, and the parser used
+    // to read it as no variables, so the workload started without them
     // (cloister-2af426).
     if (external.env !== undefined) {
       const rows = `write one [[bundles.external.env]] row per variable, with name = "..." and one of value, connection or secret`;
@@ -1038,18 +579,7 @@ function normalizeBundleDefaults(bundle) {
         }
       }
     }
-    // Every key the operator wrote is a declared one (checked above), and it
-    // passes through as written: ClusterSchema (step 3) gives each omitted
-    // field its capnp default and refuses a value of the wrong type. This
-    // object used to be rebuilt from a hand list of fields, which made a new
-    // capnp field DECLARABLE AND INVISIBLE until someone added it here: the
-    // forward leg dropped it, the reverse leg wrote back "", and the edit was
-    // erased from the operator's own file (cloister-8ae1f2). It also turned a
-    // wrong type into a default without a word: `httpPort = "80"` became 0.
-    result = { ...result, kind: { ...result.kind, external: { ...external } } };
   }
-
-  return result;
 }
 
 /**
@@ -1128,7 +658,26 @@ function refuseWires(raw) {
  */
 function formatZodError(err) {
   if (!Array.isArray(err?.issues)) return String(err);
-  return err.issues
-    .map((i) => `  - ${i.path.join(".") || "<root>"}: ${i.message}`)
-    .join("\n");
+  return issueLines(err.issues, []).join("\n");
+}
+
+/**
+ * One line per issue, at its full path. A capnp union is a choice of strict
+ * objects, each keyed by its member, and the value the parser hands it holds
+ * one member (toml-shape.mjs). zod reports a mistake inside that member as the
+ * union's own "Invalid input", with each member's issues beside it, and the
+ * member that defines the value's key is the one whose issues say what is
+ * wrong: every other member reports that key as one it does not recognise.
+ */
+function issueLines(issues, prefix) {
+  return issues.flatMap((issue) => {
+    const path = [...prefix, ...issue.path];
+    if (issue.code === "invalid_union" && Array.isArray(issue.errors)) {
+      const defining = issue.errors.filter(
+        (member) => !member.some((i) => i.code === "unrecognized_keys" && i.path.length === 0),
+      );
+      if (defining.length === 1) return issueLines(defining[0], path);
+    }
+    return [`  - ${path.join(".") || "<root>"}: ${issue.message}`];
+  });
 }

@@ -475,7 +475,7 @@ test("extraManifests that is not a list of strings is refused by the schema", as
   // And a key that is not this one is not read as it.
   await refuses(
     parseTomlToCluster(toml().replace("extraManifests = ", "extraManifest = ")),
-    /^cluster schema validation failed:\n {2}- bundles\.1\.placements\.0: Unrecognized key: "extraManifest"$/,
+    /^cluster\.toml declares "bundles\[1\]\.placements\[0\]\.extraManifest", which the cluster\.toml schema does not define/,
   );
 });
 
