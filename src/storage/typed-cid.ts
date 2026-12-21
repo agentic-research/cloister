@@ -29,6 +29,7 @@ import {
   canonical,
   digestBytes,
 } from "./canonical.ts";
+import { hexDecode, hexEncode } from "../wire/hex.ts";
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
@@ -103,7 +104,7 @@ export async function digestTyped(
   return {
     codec,
     typeFingerprint: await fingerprintOf(portSignature),
-    contentHash:     hexToBytes(contentDigest),
+    contentHash:     hexDecode(contentDigest),
   };
 }
 
@@ -136,39 +137,20 @@ export function interfaceRefMatches(ref: InterfaceRef, cid: Cid): boolean {
 /** Hex encoding — round-trips with `Digest` storage tables. */
 export function encodeCidHex(cid: Cid): string {
   return cid.codec.toString(16).padStart(2, "0")
-       + bytesToHex(cid.typeFingerprint)
-       + bytesToHex(cid.contentHash);
+       + hexEncode(cid.typeFingerprint)
+       + hexEncode(cid.contentHash);
 }
 
 export function decodeCidHex(hex: string): Cid {
   if (hex.length !== CID_HEX_CHARS) {
     throw new Error(`invalid CID hex length ${hex.length}, expected ${CID_HEX_CHARS}`);
   }
-  // parseInt("zz", 16) silently returns NaN; without explicit alphabet check
-  // a malformed CID would silently coerce to a different valid-looking Cid.
-  if (!/^[0-9a-f]+$/i.test(hex)) {
-    throw new Error(`invalid CID hex: contains non-hex characters`);
-  }
+  // hexDecode refuses a character that is not a hex digit, so a malformed CID
+  // is never read as another one.
+  const bytes = hexDecode(hex);
   return {
-    codec:           parseInt(hex.slice(0, 2), 16),
-    typeFingerprint: hexToBytes(hex.slice(2, 2 + FINGERPRINT_BYTES * 2)),
-    contentHash:     hexToBytes(hex.slice(2 + FINGERPRINT_BYTES * 2)),
+    codec:           bytes[0]!,
+    typeFingerprint: bytes.slice(1, 1 + FINGERPRINT_BYTES),
+    contentHash:     bytes.slice(1 + FINGERPRINT_BYTES),
   };
-}
-
-// ── Hex helpers (private) ──────────────────────────────────────────────────
-
-function bytesToHex(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += b.toString(16).padStart(2, "0");
-  return s;
-}
-
-function hexToBytes(hex: string): Uint8Array {
-  if (hex.length % 2 !== 0) throw new Error(`odd-length hex: ${hex.length}`);
-  const out = new Uint8Array(hex.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  }
-  return out;
 }

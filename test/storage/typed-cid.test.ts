@@ -96,6 +96,10 @@ describe("encodeCidHex / decodeCidHex", () => {
   it("rejects malformed hex (wrong length)", () => {
     expect(() => decodeCidHex("ab")).toThrow(/length/);
   });
+
+  it("rejects a character that is not a hex digit", () => {
+    expect(() => decodeCidHex("zz" + "0".repeat(CID_HEX_CHARS - 2))).toThrow(SyntaxError);
+  });
 });
 
 // ── InterfaceRef ───────────────────────────────────────────────────────────

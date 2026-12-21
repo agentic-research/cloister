@@ -35,6 +35,7 @@ import { leaseEnforced } from "./lease-gate.ts";
 import { logEvent } from "../obs/log.ts";
 import { verifyCertChain, type CertClaims } from "../wire/signet-verify.ts";
 import { base64Decode, base64UrlDecode, base64UrlEncode } from "../wire/base64.ts";
+import { hexEncode } from "../wire/hex.ts";
 import { trustStoreStub } from "../trust-store.ts";
 
 // ── Error codes ──────────────────────────────────────────────────────────
@@ -272,9 +273,7 @@ export function leaseErrorResponse(
  */
 export async function certFingerprint(certDer: Uint8Array): Promise<string> {
   const hash = await crypto.subtle.digest("SHA-256", certDer);
-  return Array.from(new Uint8Array(hash))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  return hexEncode(new Uint8Array(hash));
 }
 
 // ── Verify orchestrator ──────────────────────────────────────────────────

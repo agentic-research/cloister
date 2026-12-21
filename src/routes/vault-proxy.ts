@@ -21,6 +21,7 @@ import {
 import type { VerifiedLease } from "../routes/lease-middleware.ts";
 import { findForbiddenReceiptField } from "./receipt-guard.ts";
 import { logEvent } from "../obs/log.ts";
+import { hexEncode } from "../wire/hex.ts";
 
 /**
  * Discriminated union of injection strategies per
@@ -425,9 +426,7 @@ function peekResponseSize(r: Response): number {
 }
 
 function generateNonceHex(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return hexEncode(crypto.getRandomValues(new Uint8Array(16)));
 }
 
 /**
