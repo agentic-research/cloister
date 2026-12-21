@@ -12,9 +12,9 @@
 
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint } from "../../core-env.ts";
-import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
+import { JsonRpcInvocationError, toolTextValue, type ToolBackend } from "../../backends.ts";
 import type { ServiceBindingBackend } from "../types.ts";
-import { toolsFromSpecs } from "../spec.ts";
+import { DeclaredTools } from "../spec.ts";
 
 interface UpstreamMcpResult {
   content: Array<{ type: string; text?: string }>;
@@ -24,30 +24,16 @@ interface UpstreamMcpResult {
 export class ServiceBindingToolBackend implements ToolBackend {
   private readonly spec: ServiceBindingBackend;
 
-  private readonly handlesPrefix: string;
-
-  private readonly toolList: McpTool[];
-
-  private readonly toolNames: Set<string>;
+  private readonly declared: DeclaredTools;
 
   constructor(spec: ServiceBindingBackend, handlesPrefix: string) {
     this.spec = spec;
-    this.handlesPrefix = handlesPrefix;
-    this.toolList = toolsFromSpecs(spec.tools);
-    this.toolNames = new Set(this.toolList.map(t => t.name));
+    this.declared = new DeclaredTools(spec.tools, handlesPrefix);
   }
 
-  tools(): McpTool[] { return this.toolList; }
+  tools(): McpTool[] { return this.declared.list; }
 
-  /**
-   * Empty prefix → exact-match against advertised tool names.
-   * Non-empty prefix → standard prefix match.
-   */
-  handles(toolName: string): boolean {
-    return this.handlesPrefix === ""
-      ? this.toolNames.has(toolName)
-      : toolName.startsWith(this.handlesPrefix);
-  }
+  handles(toolName: string): boolean { return this.declared.handles(toolName); }
 
   async invoke(
     toolName: string,
@@ -101,11 +87,6 @@ export class ServiceBindingToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(-32603, "upstream returned no MCP content");
     }
 
-    const text = result.content[0]!.text ?? "";
-    try {
-      return text === "" ? null : JSON.parse(text);
-    } catch {
-      return text;
-    }
+    return toolTextValue(result.content[0]!.text ?? "");
   }
 }
