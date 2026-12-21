@@ -16,6 +16,7 @@
  */
 
 import { blake3Hex } from "../wire/cas-hash.ts";
+import { hexEncode } from "../wire/hex.ts";
 
 import { type Digest, asDigest } from "./types.ts";
 
@@ -35,7 +36,7 @@ export function canonical(value: CanonicalValue): Uint8Array {
 /** Hash arbitrary bytes; returns a Digest (hex-encoded SHA-256). */
 export async function digestBytes(bytes: Uint8Array): Promise<Digest> {
   const hashBuf = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
-  return asDigest(toHex(new Uint8Array(hashBuf)));
+  return asDigest(hexEncode(new Uint8Array(hashBuf)));
 }
 
 /** Convenience: canonicalize then hash. */
@@ -93,10 +94,4 @@ function stringify(value: CanonicalValue): string {
     default:
       throw new TypeError(`canonical: unsupported value of type ${typeof value}`);
   }
-}
-
-function toHex(bytes: Uint8Array): string {
-  let hex = "";
-  for (const b of bytes) hex += b.toString(16).padStart(2, "0");
-  return hex;
 }
