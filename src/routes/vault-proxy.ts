@@ -15,7 +15,7 @@ import {
   InjectionRefused,
   injectCredential,
   outboundRequest,
-  upstreamUrl,
+  passthroughRequest,
   type Injection,
 } from "../../vault/src/inject.ts";
 import type { VerifiedLease } from "../routes/lease-middleware.ts";
@@ -481,19 +481,22 @@ async function proxyToUpstream(
 
 /**
  * Audit passthrough (ADR-0040 amendment) — forward the caller's OWN request to
- * the service upstream, **preserving its auth headers** (e.g. Claude Code Max's
- * OAuth credential in `anthropic-beta` / a bearer), injecting NOTHING. Strips
- * only cloister-internal `x-interlace-*` headers and `host` (the upstream URL
- * sets its own). Streams the response through. The route wraps this in
- * `forwardWithReceipt`, so the call is still on the receipt chain — this is
- * **audit, not custody**: cloister observes + records but holds no credential.
+ * the service upstream, carrying its own credential (e.g. Claude Code Max's
+ * OAuth bearer, sent as `X-Harness-Authorization` because the lease holds the
+ * `Authorization` of the caller's hop), injecting NOTHING. Streams the
+ * response through. The route wraps this in `forwardWithReceipt`, so the call
+ * is still on the receipt chain — this is **audit, not custody**: cloister
+ * observes + records but holds no credential.
  *
- * The upstream's URL is written by the function the custody path's is
- * (`upstreamUrl`, ADR-0082 as amended 2026-12-20): the declared base, then the
- * path and the query the caller sent. This function once wrote its own and
- * left the query out, so a call that carried one reached the upstream as
- * another request. A path or a query that could name another host is refused
- * there, and nothing is requested.
+ * The request is computed where the custody path's is
+ * (`passthroughRequest`, vault/src/inject.ts): the URL by `upstreamUrl`
+ * (ADR-0082 as amended 2026-12-20), the declared base with the path and the
+ * query the caller sent, and the headers by `forwardedHeaders`, which carries
+ * none of the caller's hop to the gateway. It follows no redirect
+ * (`outboundRequest`). This function once wrote its own URL and left the
+ * query out, and stripped only the lease and `host`, so the caller's address
+ * and the platform's hop fields reached the upstream. A path or a query that
+ * could name another host is refused, and nothing is requested.
  */
 export async function passthroughToUpstream(
   cfg: VaultProxyService,
@@ -501,48 +504,23 @@ export async function passthroughToUpstream(
   request: Request,
   upstream: UpstreamFetcher,
 ): Promise<Response> {
-  let url: string;
+  let upstreamRequest: Request;
   try {
-    url = upstreamUrl(cfg.upstreamBaseUrl, upstreamPath, new URL(request.url).search);
+    const out = passthroughRequest({
+      upstreamBase: cfg.upstreamBaseUrl,
+      request: {
+        method:       request.method,
+        upstreamPath,
+        search:       new URL(request.url).search,
+        headers:      request.headers,
+      },
+    });
+    upstreamRequest = await outboundRequest(out, request);
   } catch (e) {
     if (!(e instanceof InjectionRefused)) throw e;
     return errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message }));
   }
-  const headers = new Headers(request.headers);
-  for (const key of Array.from(headers.keys())) {
-    const k = key.toLowerCase();
-    // Strip cloister-internal lease + hop-by-hop headers — the upstream must
-    // NEVER see the Signet lease (`Authorization: Signet`, `x-signet-*`) or the
-    // interlace headers. `host` is set by the upstream URL.
-    if (
-      k.startsWith("x-interlace-") ||
-      k.startsWith("x-signet-") ||
-      k === "authorization" ||
-      k === "host"
-    ) {
-      headers.delete(key);
-    }
-  }
-  // Restore the harness's own credential: the shim side-channels it to
-  // `x-harness-authorization` so it doesn't collide with `Authorization: Signet`
-  // on the shim→cloister hop. Put it back on `Authorization` for the upstream.
-  const harnessAuth = request.headers.get("x-harness-authorization");
-  if (harnessAuth) {
-    headers.set("authorization", harnessAuth);
-    headers.delete("x-harness-authorization");
-  }
-  const init: RequestInit = {
-    method: request.method,
-    headers,
-    signal: request.signal,
-  };
-  if (methodCanHaveBody(request.method)) init.body = request.body;
-  return upstream.fetch(new Request(url, init));
-}
-
-function methodCanHaveBody(method: string): boolean {
-  const m = method.toUpperCase();
-  return m !== "GET" && m !== "HEAD";
+  return upstream.fetch(upstreamRequest);
 }
 
 function rejection(status: 401 | 403 | 404): Response {

@@ -258,3 +258,90 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
     }
   });
 });
+
+describe("a request to an upstream goes to it alone (ADR-0082, amended 2026-12-21)", () => {
+  // Fields of the caller's hop to the gateway: its lease, credentials for a
+  // proxy, what the platform says of the hop, and hop-by-hop fields, with one
+  // the caller's `Connection` names.
+  const hop: Array<[string, string]> = [
+    ["Authorization", "Signet MIIB"],
+    ["X-Signet-Sig", "sig"],
+    ["X-Interlace-Peer", "fp"],
+    ["Proxy-Authorization", "Basic cHJveHk6cGFzcw=="],
+    ["CF-Connecting-IP", "203.0.113.7"],
+    ["X-Forwarded-For", "203.0.113.7"],
+    ["X-Real-IP", "203.0.113.7"],
+    ["X-Client-Cert", "PEM-data"],
+    ["Connection", "keep-alive, X-Hop-Option"],
+    ["X-Hop-Option", "1"],
+    ["Keep-Alive", "timeout=5"],
+    ["Proxy-Connection", "keep-alive"],
+    ["TE", "trailers"],
+    ["Upgrade", "websocket"],
+    ["Host", "gateway.example.com"],
+    ["Content-Length", "2"],
+  ];
+  const own: Array<[string, string]> = [
+    ["Cookie", "session=1"],
+    ["DPoP", "proof"],
+    ["X-Harness-Authorization", "Bearer own-oauth"],
+  ];
+  const content: Array<[string, string]> = [["Content-Type", "application/json"]];
+
+  it("carries none of the caller's hop, whichever credential the request carries", async () => {
+    const { forwardedHeaders } = await import("../inject.ts");
+    for (const credential of ["vault", "caller"] as const) {
+      expect(forwardedHeaders([...hop, ...content], credential), credential).toEqual([["content-type", "application/json"]]);
+    }
+  });
+
+  it("carries the caller's own credential in an audit passthrough alone, as the Authorization it is", async () => {
+    const { forwardedHeaders } = await import("../inject.ts");
+    expect(forwardedHeaders([...hop, ...own, ...content], "vault")).toEqual([["content-type", "application/json"]]);
+    expect(forwardedHeaders([...hop, ...own, ...content], "caller")).toEqual([
+      ["cookie", "session=1"],
+      ["dpop", "proof"],
+      ["authorization", "Bearer own-oauth"],
+      ["content-type", "application/json"],
+    ]);
+  });
+
+  it("makes a passthrough's request where a call to the declared base is made, with the caller's own credential", async () => {
+    const { passthroughRequest, InjectionRefused } = await import("../inject.ts");
+    const out = passthroughRequest({
+      upstreamBase: "https://api.example.com/v1/",
+      request: { method: "POST", upstreamPath: "/messages", search: "?beta=true", headers: [...hop, ...own, ...content] },
+    });
+    expect(out).toEqual({
+      method: "POST",
+      url: "https://api.example.com/v1/messages?beta=true",
+      headers: [
+        ["cookie", "session=1"],
+        ["dpop", "proof"],
+        ["authorization", "Bearer own-oauth"],
+        ["content-type", "application/json"],
+      ],
+    });
+    expect(() => passthroughRequest({
+      upstreamBase: "https://api.example.com/v1",
+      request: { method: "GET", upstreamPath: "/../../admin", search: "", headers: [] },
+    })).toThrow(InjectionRefused);
+  });
+
+  it("follows no redirect, with the vault's credential or the caller's own", async () => {
+    const { injectCredential, outboundRequest, passthroughRequest } = await import("../inject.ts");
+    const caller = new Request("https://gateway.example.com/vault/proxy/svc/data", { method: "POST", body: "{}" });
+    const request = { method: "POST", upstreamPath: "/data", search: "", headers: content };
+    const custody = injectCredential({
+      injection: { kind: "bodyField", path: "key" },
+      credential: "s",
+      username: "svc",
+      upstreamBase: "https://api.example.com",
+      request,
+    });
+    const passthrough = passthroughRequest({ upstreamBase: "https://api.example.com", request });
+    for (const out of [custody, passthrough]) {
+      expect((await outboundRequest(out, caller.clone())).redirect).toBe("manual");
+    }
+  });
+});

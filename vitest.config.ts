@@ -26,15 +26,26 @@ const ECHO_HOSTS = new Set(
       .vectors.map((v) => new URL(v.inputs.upstream_base).host)),
 );
 
+// An upstream that answers every request with a 307 to an echoed host
+// (ADR-0082, amended 2026-12-21). A request that followed it would be made
+// again at the echo, credential and body included, and answered 200, so a
+// test that receives the 307 knows the gateway followed nothing.
+const REDIRECT_HOST = "redirect.test";
+const REDIRECT_TARGET = "https://api.openai.com/v1/redirected";
+
 /**
  * The worker's outbound network in tests (ADR-0082 §5). A request to a host
  * the injection vectors name is echoed back as JSON: its method, URL,
  * headers and body. That lets the conformance test compare what the vault
- * actually sent upstream with what a vector pins. Every other outbound
- * request is answered 502, so no test reaches the real network.
+ * actually sent upstream with what a vector pins. A request to
+ * `REDIRECT_HOST` is answered with a redirect to an echoed host. Every other
+ * outbound request is answered 502, so no test reaches the real network.
  */
 async function testOutbound(request: Request): Promise<Response> {
   const url = new URL(request.url);
+  if (url.host === REDIRECT_HOST) {
+    return new Response(null, { status: 307, headers: { location: REDIRECT_TARGET } });
+  }
   if (!ECHO_HOSTS.has(url.host)) {
     return new Response(`no network in tests: ${url.host}`, { status: 502 });
   }
