@@ -22,6 +22,8 @@
 // 20+ (the shim) and in workerd (the vitest proof). No Node built-ins here —
 // keep it importable from `test/`. Per cloister-caab2d / ADR-0040.
 
+import { base64UrlEncode } from "../wire/base64.ts";
+
 /**
  * An ephemeral lease identity: the X.509 cert the cluster master minted, plus
  * the Ed25519 keypair whose public half is embedded in that cert. The private
@@ -75,7 +77,7 @@ export async function signLeaseHeaders(args: {
 }): Promise<SignetHeaders> {
   const tsMs = args.tsMs ?? Date.now();
   const nonce = args.nonce ?? randomNonce();
-  const nonceB64 = b64uEncode(nonce);
+  const nonceB64 = base64UrlEncode(nonce);
 
   const canonical = new TextEncoder().encode(
     `${args.method}\n${args.url}\n${tsMs}\n${nonceB64}\n${args.body}`,
@@ -88,7 +90,7 @@ export async function signLeaseHeaders(args: {
 
   return {
     authorization:    `Signet ${args.identity.certB64}`,
-    "x-signet-sig":   b64uEncode(sig),
+    "x-signet-sig":   base64UrlEncode(sig),
     "x-signet-ts":    String(tsMs),
     "x-signet-nonce": nonceB64,
   };
@@ -119,11 +121,4 @@ function randomNonce(): Uint8Array {
   const out = new Uint8Array(16);
   crypto.getRandomValues(out);
   return out;
-}
-
-/** base64url encode (no padding) — matches the lease middleware's decoder. */
-export function b64uEncode(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }

@@ -33,6 +33,7 @@ import {
   type StreamOpenEnvelope,
   type StreamCloseEnvelope,
 } from "./receipts.ts";
+import { base64UrlDecode } from "./base64.ts";
 
 export interface PLiveVerifyArgs {
   /** Receipt envelope value from the `Interlace-Receipt` HTTP header. */
@@ -315,13 +316,4 @@ function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
   let diff = 0;
   for (let i = 0; i < a.length; i++) diff |= (a[i]! ^ b[i]!);
   return diff === 0;
-}
-
-function base64UrlDecode(s: string): Uint8Array {
-  const padded = s.replace(/-/g, "+").replace(/_/g, "/")
-    + "===".slice((s.length + 3) % 4);
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }

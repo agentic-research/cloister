@@ -95,6 +95,7 @@ import type { Backend, Gateway, McpToolSpec, Route } from "../manifest/types.ts"
 import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { logEvent } from "../obs/log.ts";
+import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
 export type TokenGate = typeof gateAndVerify;
@@ -421,8 +422,8 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       scope: requestedScope,
     };
 
-    const headerB64u   = base64UrlEncodeUtf8(JSON.stringify(header));
-    const payloadB64u  = base64UrlEncodeUtf8(JSON.stringify(payload));
+    const headerB64u   = base64UrlEncode(new TextEncoder().encode(JSON.stringify(header)));
+    const payloadB64u  = base64UrlEncode(new TextEncoder().encode(JSON.stringify(payload)));
     const signingInput = `${headerB64u}.${payloadB64u}`;
 
     // Delegate the Ed25519 sign to notme over the `NOTME_JWT` RPC entrypoint
@@ -563,9 +564,7 @@ export async function fetchJwtSignature(
     // diagnosable than here.
     if (!(sig instanceof Uint8Array) || sig.length !== 64) return null;
 
-    let bin = "";
-    for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
-    return base64StdToBase64Url(btoa(bin));
+    return base64UrlEncode(sig);
   } catch (error) {
     // Surfaced to the operator, constant to the caller — see the note above.
     logEvent("warn", {
@@ -632,35 +631,16 @@ function jwkFor(pubkeyB64: string, kid: string) {
   return {
     kty: "OKP",
     crv: "Ed25519",
-    x: base64StdToBase64Url(pubkeyB64),
+    x: base64ToBase64Url(pubkeyB64),
     kid,
     alg: "EdDSA",
     use: "sig",
   };
 }
 
-/** Convert base64-standard (with `+`, `/`, `=`) to base64url (no pad). */
-function base64StdToBase64Url(s: string): string {
-  return s.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
 /** base64-standard → lowercase hex. */
 function base64StdToHex(s: string): string {
-  const bin = atob(s);
   let out = "";
-  for (let i = 0; i < bin.length; i++) {
-    out += bin.charCodeAt(i).toString(16).padStart(2, "0");
-  }
+  for (const byte of base64Decode(s)) out += byte.toString(16).padStart(2, "0");
   return out;
-}
-
-/** UTF-8 encode a string, then base64url (no pad). */
-function base64UrlEncodeUtf8(s: string): string {
-  const bytes = new TextEncoder().encode(s);
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return btoa(bin)
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
 }

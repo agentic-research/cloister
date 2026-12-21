@@ -22,6 +22,8 @@
 // comes from `INTERLACE_DISCLOSURE_HMAC_KEY` (env binding, base64-std,
 // 32+ bytes recommended).
 
+import { base64UrlDecode, base64UrlEncode } from "../wire/base64.ts";
+
 const CURSOR_VERSION = 1;
 
 /** Decoded cursor payload — what the caller asked for. */
@@ -50,7 +52,7 @@ export async function signCursor(
 ): Promise<string> {
   const body = canonicalJSON(payload as unknown as Record<string, unknown>);
   const bodyBytes = new TextEncoder().encode(body);
-  const bodyB64 = b64uEncode(bodyBytes);
+  const bodyB64 = base64UrlEncode(bodyBytes);
   const headerAndBody = `v${CURSOR_VERSION}.${bodyB64}`;
   const sig = new Uint8Array(
     (await crypto.subtle.sign(
@@ -59,7 +61,7 @@ export async function signCursor(
       new TextEncoder().encode(headerAndBody) as BufferSource,
     )) as ArrayBuffer,
   );
-  return `${headerAndBody}.${b64uEncode(sig)}`;
+  return `${headerAndBody}.${base64UrlEncode(sig)}`;
 }
 
 /**
@@ -82,7 +84,7 @@ export async function verifyCursor(
 
     const bodyB64 = parts[1]!;
     const sigB64  = parts[2]!;
-    const sig = b64uDecode(sigB64);
+    const sig = base64UrlDecode(sigB64);
     const headerAndBody = `${parts[0]}.${bodyB64}`;
 
     const ok = await crypto.subtle.verify(
@@ -93,7 +95,7 @@ export async function verifyCursor(
     );
     if (!ok) return null;
 
-    const body = JSON.parse(new TextDecoder().decode(b64uDecode(bodyB64))) as Record<string, unknown>;
+    const body = JSON.parse(new TextDecoder().decode(base64UrlDecode(bodyB64))) as Record<string, unknown>;
     if (typeof body["peerFp"]  !== "string") return null;
     if (typeof body["fromSeq"] !== "number") return null;
     if (typeof body["ts"]      !== "number") return null;
@@ -115,14 +117,9 @@ export async function verifyCursor(
  * the key the same across all replicas of the cluster.
  */
 export async function importHmacKey(rawKeyB64: string): Promise<CryptoKey> {
-  const norm = rawKeyB64.replace(/-/g, "+").replace(/_/g, "/");
-  const pad = (4 - (norm.length % 4)) % 4;
-  const binary = atob(norm + "=".repeat(pad));
-  const bytes = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   return crypto.subtle.importKey(
     "raw",
-    bytes as BufferSource,
+    base64UrlDecode(rawKeyB64) as BufferSource,
     { name: "HMAC", hash: "SHA-256" },
     false,
     ["sign", "verify"],
@@ -156,21 +153,6 @@ export function constantTimeErrorResponse(_kind: "not_found" | "denied" | "bad_c
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────
-
-function b64uEncode(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function b64uDecode(s: string): Uint8Array {
-  const norm = s.replace(/-/g, "+").replace(/_/g, "/");
-  const pad = (4 - (norm.length % 4)) % 4;
-  const binary = atob(norm + "=".repeat(pad));
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-}
 
 /**
  * Canonical JSON — sorted keys, no whitespace. Stable input for the

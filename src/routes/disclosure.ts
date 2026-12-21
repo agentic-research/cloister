@@ -49,6 +49,7 @@ import {
   verifyCursor,
 } from "../storage/disclosure-cursor.ts";
 import { gateAndVerify } from "./lease-middleware.ts";
+import { base64Encode } from "../wire/base64.ts";
 
 /** Default page size for the JSONL stream. */
 const DEFAULT_PAGE_SIZE = 100;
@@ -316,10 +317,7 @@ export class DisclosureRoute implements EdgeRoute {
 function b64Std(bytes: Uint8Array | ArrayBuffer): string {
   // Workerd RPC may deliver bytes as ArrayBuffer rather than Uint8Array;
   // SqlStorage row reads can do the same. Normalize before iterating.
-  const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
-  let bin = "";
-  for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]!);
-  return btoa(bin);
+  return base64Encode(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes));
 }
 
 // Re-export the constant-time body length so tests can assert on it.

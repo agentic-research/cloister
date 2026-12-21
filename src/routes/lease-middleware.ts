@@ -34,6 +34,7 @@ import { resolveCABundle } from "../storage/ca-bundle-source.ts";
 import { leaseEnforced } from "./lease-gate.ts";
 import { logEvent } from "../obs/log.ts";
 import { verifyCertChain, type CertClaims } from "../wire/signet-verify.ts";
+import { base64Decode, base64UrlDecode, base64UrlEncode } from "../wire/base64.ts";
 import { trustStoreStub } from "../trust-store.ts";
 
 // ── Error codes ──────────────────────────────────────────────────────────
@@ -123,18 +124,18 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
 
   const certB64 = authz.slice(space + 1).trim();
   let certDer: Uint8Array;
-  try { certDer = b64decode(certB64); }
+  try { certDer = base64UrlDecode(certB64); }
   catch {
-    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which bad_base64 names.
+    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which bad_base64 names.
     return { kind: "bad_base64", field: "Authorization" };
   }
 
   const sigB64 = req.headers.get("x-signet-sig");
   if (!sigB64) return { kind: "missing_signature" };
   let sig: Uint8Array;
-  try { sig = b64decode(sigB64); }
+  try { sig = base64UrlDecode(sigB64); }
   catch {
-    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which bad_base64 names.
+    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which bad_base64 names.
     return { kind: "bad_base64", field: "X-Signet-Sig" };
   }
 
@@ -146,9 +147,9 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
   const nonceB64 = req.headers.get("x-signet-nonce");
   if (!nonceB64) return { kind: "missing_nonce" };
   let nonce: Uint8Array;
-  try { nonce = b64decode(nonceB64); }
+  try { nonce = base64UrlDecode(nonceB64); }
   catch {
-    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which bad_base64 names.
+    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which bad_base64 names.
     return { kind: "bad_base64", field: "X-Signet-Nonce" };
   }
 
@@ -184,7 +185,7 @@ export function canonicalRequestBytes(
   nonce:  Uint8Array,
   body:   string,
 ): Uint8Array {
-  const nonceB64 = b64encode(nonce);
+  const nonceB64 = base64UrlEncode(nonce);
   const text = `${method}\n${url}\n${ts}\n${nonceB64}\n${body}`;
   return new TextEncoder().encode(text);
 }
@@ -327,10 +328,12 @@ export type VerifyError = {
  * the previous key (rotation window). Caller does the retry.
  */
 function bundleMasterPubkeys(bundle: CABundle): { active: Uint8Array; prev?: Uint8Array } {
-  const active = b64StdDecode(bundle.keys[bundle.keyId] ?? "");
+  // notme writes the bundle's keys in base64 (RFC 4648 §4), as Go's
+  // encoding/json writes bytes (notme:worker/src/revocation.ts).
+  const active = base64Decode(bundle.keys[bundle.keyId] ?? "");
   if (bundle.prevKeyId !== undefined) {
     const prev = bundle.keys[bundle.prevKeyId];
-    if (prev !== undefined) return { active, prev: b64StdDecode(prev) };
+    if (prev !== undefined) return { active, prev: base64Decode(prev) };
   }
   return { active };
 }
@@ -516,7 +519,7 @@ export async function verifyAndUpsertLease(args: {
   // replay attempts as legitimate calls). Per cloister-c5c846 / threat-
   // model §6.2.3 + §6.2.8.
   const certFp = await certFingerprint(headers.certDer);
-  const nonceB64 = b64encode(headers.nonce);
+  const nonceB64 = base64UrlEncode(headers.nonce);
   const trustStore = trustStoreStub(args.env);
 
   const result = await trustStore.verifyLeaseAndAdvanceChain({
@@ -543,40 +546,6 @@ export async function verifyAndUpsertLease(args: {
     sig:      headers.sig,
     confinementDigest: claims.confinementDigest,
   };
-}
-
-// ── base64url helpers (no padding) ───────────────────────────────────────
-//
-// Inlined here to avoid an extra import. Same shape as vault/crypto.ts's
-// inlined helpers (also added during this session's cross-tree decoupling).
-
-function b64encode(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-function b64decode(s: string): Uint8Array {
-  const padded = s.replace(/-/g, "+").replace(/_/g, "/")
-    + "===".slice((s.length + 3) % 4);
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-/**
- * base64-STANDARD decode (with `+`/`/` and `=` padding). The CA bundle's
- * `keys` map encodes raw 32-byte Ed25519 pubkeys this way (per
- * notme/worker/src/revocation.ts), so we need a separate decoder from
- * the base64url path used for headers.
- */
-function b64StdDecode(s: string): Uint8Array {
-  if (s === "") return new Uint8Array(0);
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }
 
 // Used by isCertEpochCurrent's caller — re-exported for downstream
@@ -779,7 +748,7 @@ export function canonicalRequestBytesV2_prototype(
   nonce:       Uint8Array,
   body:        string,
 ): Uint8Array {
-  const nonceB64 = b64encode(nonce);
+  const nonceB64 = base64UrlEncode(nonce);
   const text = `${method}\n${pathSuffix}\n${ts}\n${nonceB64}\n${body}`;
   return new TextEncoder().encode(text);
 }

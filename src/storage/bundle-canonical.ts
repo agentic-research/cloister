@@ -21,16 +21,7 @@
 
 import { Encoder } from "cbor-x";
 import type { CABundle } from "./ca-bundle-cache.ts";
-
-/** Decode base64url-or-standard with optional padding. */
-function b64Decode(s: string): Uint8Array {
-  const norm = s.replace(/-/g, "+").replace(/_/g, "/");
-  const pad = (4 - (norm.length % 4)) % 4;
-  const binary = atob(norm + "=".repeat(pad));
-  const out = new Uint8Array(binary.length);
-  for (let i = 0; i < binary.length; i++) out[i] = binary.charCodeAt(i);
-  return out;
-}
+import { base64UrlDecode } from "../wire/base64.ts";
 
 // CBOR encoder configured to match signet/Go's fxamacker/cbor canonical
 // output byte-for-byte. Three settings matter:
@@ -87,7 +78,7 @@ function sortStringKeysCanonical(
  */
 export function bundleCanonical(bundle: CABundle): Uint8Array {
   const keysEntries = sortStringKeysCanonical(
-    Object.entries(bundle.keys).map(([kid, b64]) => [kid, b64Decode(b64)]),
+    Object.entries(bundle.keys).map(([kid, b64]) => [kid, base64UrlDecode(b64)]),
   );
   const keysMap = new Map<string, Uint8Array>(keysEntries);
 
@@ -125,7 +116,7 @@ export async function verifyBundleSignature(
   rootPublicKeyB64: string,
 ): Promise<boolean> {
   try {
-    const keyBytes = b64Decode(rootPublicKeyB64);
+    const keyBytes = base64UrlDecode(rootPublicKeyB64);
     if (keyBytes.length !== 32) return false;
     const key = await crypto.subtle.importKey(
       "raw",
@@ -137,7 +128,7 @@ export async function verifyBundleSignature(
     return await crypto.subtle.verify(
       "Ed25519",
       key,
-      b64Decode(bundle.signature) as BufferSource,
+      base64UrlDecode(bundle.signature) as BufferSource,
       bundleCanonical(bundle) as BufferSource,
     );
   } catch {

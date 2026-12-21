@@ -46,6 +46,7 @@
 // the wasm memory, call the function, copy outputs back, free.
 
 import wasmModule from "../../rs/target/llo-wasm/leyline_sign.wasm";
+import { base64UrlDecode } from "./base64.ts";
 
 // ── wasm exports — must match rs/ll-open/sign/src/ffi.rs (LLO) ────────
 
@@ -411,9 +412,10 @@ export function _parseClaimsJson(json: string): CertChainResult {
 
   let ephemeralPubkey: Uint8Array;
   try {
-    ephemeralPubkey = b64decode(epkRaw);
+    // The wasm writes the ephemeral key as base64url without padding.
+    ephemeralPubkey = base64UrlDecode(epkRaw);
   } catch {
-    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which this reason names.
+    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which this reason names.
     return { ok: false, reason: "claims epk not valid base64url" };
   }
   if (ephemeralPubkey.length !== 32) {
@@ -447,9 +449,9 @@ export function _parseClaimsJson(json: string): CertChainResult {
     }
     let confinementDigest: Uint8Array;
     try {
-      confinementDigest = b64decode(cd);
+      confinementDigest = base64UrlDecode(cd);
     } catch {
-      // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which this reason names.
+      // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which this reason names.
       return { ok: false, reason: "claims cd not valid base64url" };
     }
     if (confinementDigest.length !== 32) {
@@ -459,16 +461,4 @@ export function _parseClaimsJson(json: string): CertChainResult {
   }
 
   return { ok: true, claims };
-}
-
-// ── base64url helpers (no padding) ──────────────────────────────────────
-
-/** base64url decode (no padding) — matches the wasm's epk encoding. */
-function b64decode(s: string): Uint8Array {
-  const padded = s.replace(/-/g, "+").replace(/_/g, "/")
-    + "===".slice((s.length + 3) % 4);
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }
