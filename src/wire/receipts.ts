@@ -64,6 +64,7 @@
 // CA bundle's epoch index. See §2.2 of RECEIPTS.md.
 
 import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
+import { base64UrlDecode, base64UrlEncode } from "./base64.ts";
 
 // ── Spec constants ────────────────────────────────────────────────────────
 
@@ -332,7 +333,7 @@ export function encodeStreamCloseEnvelope(env: StreamCloseEnvelope): Uint8Array 
 export function decodeReceiptHeader(headerValue: string): DecodeResult<ReceiptEnvelope> {
   let bytes: Uint8Array;
   try {
-    bytes = b64urlDecode(headerValue);
+    bytes = base64UrlDecode(headerValue);
   } catch (err) {
     return { ok: false, reason: `base64url decode failed: ${(err as Error).message}` };
   }
@@ -687,7 +688,7 @@ export async function signCommitmentToHeader(
   const signature = await signer.sign(canon);
   const envelopeBytes = encodeReceiptEnvelope({ commitment: c, signature });
   return {
-    headerValue: b64urlEncode(envelopeBytes),
+    headerValue: base64UrlEncode(envelopeBytes),
     envelopeBytes,
     signature,
   };
@@ -702,7 +703,7 @@ export async function signStreamOpenToHeader(
   const signature = await signer.sign(canon);
   const envelopeBytes = encodeStreamOpenEnvelope({ kind: "stream-open", commitment: c, signature });
   const commitmentHash = await sha256(canon);
-  return { headerValue: b64urlEncode(envelopeBytes), envelopeBytes, signature, commitmentHash };
+  return { headerValue: base64UrlEncode(envelopeBytes), envelopeBytes, signature, commitmentHash };
 }
 
 /** Sign a stream-close commitment + return the base64url payload string for the close-event. */
@@ -714,7 +715,7 @@ export async function signStreamCloseToEventPayload(
   const signature = await signer.sign(canon);
   const envelopeBytes = encodeStreamCloseEnvelope({ commitment: c, signature });
   return {
-    payload: b64urlEncode(envelopeBytes),
+    payload: base64UrlEncode(envelopeBytes),
     envelopeBytes,
     signature,
   };
@@ -744,30 +745,4 @@ export async function eventChainStep(
     seq,
   });
   return sha256(canon);
-}
-
-// ── base64url helpers ─────────────────────────────────────────────────────
-
-export function b64urlEncode(bytes: Uint8Array): string {
-  let bin = "";
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-}
-
-export function b64urlDecode(s: string): Uint8Array {
-  const padded = s.replace(/-/g, "+").replace(/_/g, "/")
-    + "===".slice((s.length + 3) % 4);
-  const bin = atob(padded);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
-}
-
-/** Decode base64-STANDARD (with `+`/`/` and `=` padding). */
-export function b64stdDecode(s: string): Uint8Array {
-  if (s === "") return new Uint8Array(0);
-  const bin = atob(s);
-  const out = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-  return out;
 }

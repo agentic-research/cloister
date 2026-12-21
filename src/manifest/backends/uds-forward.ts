@@ -55,6 +55,7 @@ import { encodeToolCall } from "../../wire/tool-call.ts";
 import { decodeToolResult, type ToolResult, type Content } from "../../wire/tool-result.ts";
 import { companionSender, companionUnconfigured } from "./companion.ts";
 import { boundText } from "../../core-env.ts";
+import { base64Encode } from "../../wire/base64.ts";
 
 type FetchFn = typeof fetch;
 
@@ -209,13 +210,7 @@ function tryJsonParse(s: string): unknown {
 function contentToJsonShape(c: Content): unknown {
   switch (c.kind) {
     case "text":     return { type: "text", text: c.text };
-    case "binary":   return { type: "image", data: bytesToBase64(c.binary.data), mimeType: c.binary.mimeType };
-    case "resource": return { type: "resource", text: TEXT_DECODER.decode(c.resource), bytes: bytesToBase64(c.resource) };
+    case "binary":   return { type: "image", data: base64Encode(c.binary.data), mimeType: c.binary.mimeType };
+    case "resource": return { type: "resource", text: TEXT_DECODER.decode(c.resource), bytes: base64Encode(c.resource) };
   }
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += String.fromCharCode(b);
-  return btoa(s);
 }

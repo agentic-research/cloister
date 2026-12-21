@@ -39,8 +39,8 @@ import {
   sha256,
   signCommitmentToHeader,
   type ReceiptCommitment,
-  b64stdDecode,
 } from "../wire/receipts.ts";
+import { base64Decode } from "../wire/base64.ts";
 import {
   type DelegatedReceiptSigner,
   delegatedReceiptSignerFrom,
@@ -200,7 +200,7 @@ export async function loadReceiptSigner(env: CoreEnv): Promise<ReceiptSigner | n
     return null;
   }
   try {
-    const kp = b64stdDecode(raw);
+    const kp = base64Decode(raw);
     if (kp.length !== 64) {
       // Wrong shape — treat as misconfigured (don't crash the deploy;
       // log via thrown-then-caught in the receipt-emitter wrap).

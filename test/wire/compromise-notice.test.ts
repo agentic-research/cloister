@@ -9,7 +9,7 @@ import {
   verifyCompromiseNotice,
   type CompromiseNoticeCommitment,
 } from "../../src/wire/compromise-notice.ts";
-import { makeReceiptSignerFromKeypair, b64urlDecode } from "../../src/wire/receipts.ts";
+import { makeReceiptSignerFromKeypair } from "../../src/wire/receipts.ts";
 
 // Two distinct keypairs — sk_N (compromised) and sk_N+1 (signs the notice).
 const SEED_N = new Uint8Array([
@@ -152,6 +152,3 @@ describe("compromise-notice & receipt trust transition (§2.7)", () => {
     expect(trustedUnderCompromise(1700000005001)).toBe(false); // 1ms after
   });
 });
-
-// Touch unused import
-void b64urlDecode;

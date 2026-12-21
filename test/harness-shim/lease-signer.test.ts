@@ -6,7 +6,8 @@
 // signer↔gate proof lives in test/routes/vault-proxy-lease-gate.test.ts.
 
 import { describe, expect, it } from "vitest";
-import { b64uEncode, signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import { base64UrlEncode } from "../../src/wire/base64.ts";
 import { EPHEMERAL_PRIV_SEED_B64, EPHEMERAL_PUBKEY_B64, CERT_ADMIN_B64 } from "../wire/fixtures/cert-chain.ts";
 
 const IDENTITY: EphemeralIdentity = {
@@ -43,14 +44,14 @@ describe("harness-shim lease-signer", () => {
     const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     expect(h.authorization).toBe(`Signet ${CERT_ADMIN_B64}`);
     expect(h["x-signet-ts"]).toBe(String(TS));
-    expect(h["x-signet-nonce"]).toBe(b64uEncode(NONCE));
+    expect(h["x-signet-nonce"]).toBe(base64UrlEncode(NONCE));
     expect(h["x-signet-sig"]).toMatch(/^[A-Za-z0-9_-]+$/);
   });
 
   it("produces a signature that verifies over the canonical bytes", async () => {
     const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     const canonical = new TextEncoder().encode(
-      `POST\n${URL_}\n${TS}\n${b64uEncode(NONCE)}\n${BODY}`,
+      `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY}`,
     );
     const ok = await crypto.subtle.verify(
       "Ed25519", await importVerifyKey(), b64uDecode(h["x-signet-sig"]) as BufferSource, canonical as BufferSource,
@@ -61,7 +62,7 @@ describe("harness-shim lease-signer", () => {
   it("signature does NOT verify if the body changes (binds the body)", async () => {
     const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     const tamperedCanonical = new TextEncoder().encode(
-      `POST\n${URL_}\n${TS}\n${b64uEncode(NONCE)}\n${BODY}TAMPERED`,
+      `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY}TAMPERED`,
     );
     const ok = await crypto.subtle.verify(
       "Ed25519", await importVerifyKey(), b64uDecode(h["x-signet-sig"]) as BufferSource, tamperedCanonical as BufferSource,

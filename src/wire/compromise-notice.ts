@@ -12,7 +12,8 @@
 // pattern as receipts.
 
 import { canonicalCbor, decodeCanonicalCbor, type ReceiptCborMap, type ReceiptCborValue } from "./receipts-cbor.ts";
-import { sha256, verifyEd25519, b64urlEncode } from "./receipts.ts";
+import { sha256, verifyEd25519 } from "./receipts.ts";
+import { base64UrlEncode } from "./base64.ts";
 import type { ReceiptSigner } from "./receipts.ts";
 
 export interface CompromiseNoticeCommitment {
@@ -64,7 +65,7 @@ export async function signCompromiseNotice(
   const signature = await nextEpochSigner.sign(canon);
   const envelope: CompromiseNoticeEnvelope = { commitment: c, signature };
   const envelopeBytes = encodeCompromiseNoticeEnvelope(envelope);
-  return { envelope, envelopeBytes, headerB64u: b64urlEncode(envelopeBytes) };
+  return { envelope, envelopeBytes, headerB64u: base64UrlEncode(envelopeBytes) };
 }
 
 type DecodeResult<T> = { ok: true; value: T } | { ok: false; reason: string };

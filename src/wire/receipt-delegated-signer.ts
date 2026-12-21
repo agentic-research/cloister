@@ -41,7 +41,8 @@
 // fast.
 
 import type { ReceiptCommitment } from "./receipts.ts";
-import { b64urlEncode, encodeCommitment, encodeReceiptEnvelope } from "./receipts.ts";
+import { encodeCommitment, encodeReceiptEnvelope } from "./receipts.ts";
+import { base64UrlEncode } from "./base64.ts";
 
 /**
  * The subset of notme's `ReceiptSigner` entrypoint this module uses.
@@ -227,5 +228,5 @@ export async function signDelegatedCommitmentToHeader(
 ): Promise<{ headerValue: string; envelopeBytes: Uint8Array; signature: Uint8Array; commitment: ReceiptCommitment }> {
   const { signature, commitment } = await signer.signCommitment(c);
   const envelopeBytes = encodeReceiptEnvelope({ commitment, signature });
-  return { headerValue: b64urlEncode(envelopeBytes), envelopeBytes, signature, commitment };
+  return { headerValue: base64UrlEncode(envelopeBytes), envelopeBytes, signature, commitment };
 }
