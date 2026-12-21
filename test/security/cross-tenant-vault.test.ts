@@ -7,7 +7,10 @@
 //   - VAULT_KEK_TENANT_SCOPED opt-in: when set, each vault DO derives
 //     a DIFFERENT KEK from the shared cluster master via HKDF using
 //     `this.ctx.id.name` as the tenantName. Two tenants' KEKs are
-//     independent (HKDF property).
+//     independent (HKDF property). workerd gives a vault its name when the
+//     stub that woke it was made by name; one woken through an id with no
+//     name derives no key (ADR-0030 §A3, amended 2026-12-21). The last
+//     block reads both inside the Durable Object.
 //   - Cross-tenant decrypt fails: a credential written under tenant
 //     A's KEK cannot be read by tenant B's vault DO even if B
 //     somehow obtained A's ciphertext (would require V8 escape or
@@ -25,9 +28,11 @@
 // but cross-tenant reads STILL fail because each DO's KEK is bound
 // to its tenantName.
 
-import { env } from "cloudflare:test";
+import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
+import type { Env } from "../../src/types.ts";
+import { type CredentialVault, vaultKekSource } from "../../src/vault-store.ts";
 import { deriveClusterTenantKek } from "../../vault/src/kek-scope.ts";
 
 // Two tenant id-names — what `ctx.id.name` would be inside each
@@ -153,19 +158,55 @@ describe("§13.7.3 threat-model contract — KEK derivation makes cross-tenant c
   });
 });
 
-describe("VAULT_KEK_TENANT_SCOPED env flag", () => {
-  it("documented as opt-in (default unset) so existing deployments don't lose data", () => {
-    // The wiring in src/vault-store.ts#resolveKekSource gates HKDF-
-    // derivation behind `env.VAULT_KEK_TENANT_SCOPED === "1"`. This
-    // test pins the contract by reading the source comment that
-    // operators rely on: "OPT-IN to preserve data-recoverability".
-    //
-    // We don't import src/vault-store.ts here (it's a Worker entry
-    // point); the property tests above exercise deriveClusterTenantKek
-    // directly. The wiring's correctness is verified by:
-    //   - lint:bundle-isolation gates (ADR-0013 substrate-property)
-    //   - the kek-scope.test.ts unit tests
-    //   - this file's storage-layer isolation tests
-    expect(true).toBe(true);
+describe("a vault's tenant key is its name's, and a vault with no name has none (ADR-0030 §A3, amended 2026-12-21)", () => {
+  // The test Worker's environment leaves VAULT_KEK_TENANT_SCOPED unset, as a
+  // deployment's default does. This one turns it on.
+  const scoped: Env = { ...env, VAULT_KEK_TENANT_SCOPED: "1" };
+  const ns = () => env.VAULT_STORE!;
+
+  /**
+   * What the vault `stub` reaches reads its key from, in `environment`: the
+   * key, or why it has none. It is read inside the Durable Object, from the
+   * id workerd gave the instance, and an error is caught there: one that
+   * crosses the stub is counted as an error of the run.
+   */
+  function keyOf(stub: DurableObjectStub<CredentialVault>, environment: Env): Promise<{ key: string } | { refused: string }> {
+    return runInDurableObject(stub, async (_instance, state) => {
+      try {
+        return { key: await vaultKekSource(environment, state.id).resolve() };
+      } catch (e) {
+        return { refused: e instanceof Error ? e.message : String(e) };
+      }
+    });
+  }
+
+  /** The refusal of a tenant-scoped vault that has no name. */
+  const NAMELESS = { refused: expect.stringContaining("this vault was woken through an id with none (idFromString or newUniqueId), so it derives no key") };
+
+  it("a vault reached by name reads it, and its key is the HKDF of the root for that name", async () => {
+    const root = await keyOf(ns().get(ns().idFromName(TENANT_ALICE)), env);
+    if (!("key" in root)) throw new Error(`the test Worker's vault reads no key: ${root.refused}`);
+
+    const alice = await keyOf(ns().get(ns().idFromName(TENANT_ALICE)), scoped);
+    const bob = await keyOf(ns().getByName(TENANT_BOB), scoped);
+    expect(alice).toEqual({ key: await deriveClusterTenantKek(root.key, TENANT_ALICE) });
+    expect(bob).toEqual({ key: await deriveClusterTenantKek(root.key, TENANT_BOB) });
+    expect(alice).not.toEqual(bob);
+  });
+
+  it("a vault woken through an id with no name derives no key, even when the id is a name's", async () => {
+    expect(await keyOf(ns().get(ns().newUniqueId()), scoped)).toEqual(NAMELESS);
+
+    const named = ns().idFromName("woken-by-its-id").toString();
+    expect(await keyOf(ns().get(ns().idFromString(named)), scoped)).toEqual(NAMELESS);
+    // With the scope off, the same instance reads the one key every vault shares.
+    expect(await keyOf(ns().get(ns().idFromString(named)), env)).toHaveProperty("key");
+  });
+
+  it("a vault woken by name keeps the name while it runs, whatever stub reaches it next", async () => {
+    const woken = await keyOf(ns().get(ns().idFromName("woken-by-name")), scoped);
+    expect(woken).toHaveProperty("key");
+    const byItsId = ns().idFromString(ns().idFromName("woken-by-name").toString());
+    expect(await keyOf(ns().get(byItsId), scoped)).toEqual(woken);
   });
 });

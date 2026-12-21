@@ -7,22 +7,19 @@
 //
 // Each rail listed its files itself, by the ending `.ts`, and the two lists
 // differed: log-shape read the two Durable Objects and silent-swallow did not.
-// Both then matched the text, line by line. The files are now the gateway's
-// program's (lint/lib/gateway-program.mjs), the ones the gate's tsc
-// type-checks, each read as its syntax tree with the checker beside it. A
-// tracked script on the surface that the program does not hold is named, so a
-// rail refuses it rather than leave it unread.
+// Both then matched the text, line by line. The files are now the part of the
+// gateway's code on the surface (`gatewayCode`, lint/lib/gateway-program.mjs),
+// the files the gate's tsc type-checks, each read as its syntax tree with the
+// checker beside it. A tracked script on the surface that the program does not
+// hold is named, so a rail refuses it rather than leave it unread.
 //
 // A log line reaches the platform's console, which the checker resolves
 // (`namesConsole`). What the checker cannot resolve, a value typed `any`, is
 // outside what this reads.
 
-import { relative, resolve, sep } from "node:path";
-
 import ts from "typescript";
 
-import { gatewayProgram } from "./gateway-program.mjs";
-import { trackedScripts } from "./scripts.mjs";
+import { gatewayCode } from "./gateway-program.mjs";
 
 /** The surface: each directory (ending `/`) and file, relative to the checkout. */
 export const TRUST_SURFACE = Object.freeze(["src/storage/", "src/wire/", "src/routes/", "src/trust-store.ts", "src/vault-store.ts"]);
@@ -41,14 +38,12 @@ export function onTrustSurface(rel) {
  * @returns {{ root: string, checker: import("typescript").TypeChecker, files: { rel: string, sourceFile: import("typescript").SourceFile }[], unread: string[] }}
  */
 export function trustSurface(root) {
-  const { program, checker } = gatewayProgram(root);
-  const all = program.getSourceFiles().map((sourceFile) => ({ rel: relativePath(root, sourceFile.fileName), sourceFile }));
-  const held = new Set(all.map(({ rel }) => rel));
+  const { checker, files, unread } = gatewayCode(root);
   return {
     root,
     checker,
-    files: all.filter(({ rel, sourceFile }) => !sourceFile.isDeclarationFile && onTrustSurface(rel)),
-    unread: trackedScripts(root).filter((rel) => onTrustSurface(rel) && !held.has(rel)),
+    files: files.filter(({ rel }) => onTrustSurface(rel)),
+    unread: unread.filter((rel) => onTrustSurface(rel)),
   };
 }
 
@@ -119,9 +114,4 @@ export function unwrapped(expression) {
 export function lineOf(node) {
   const sourceFile = node.getSourceFile();
   return sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1;
-}
-
-/** `file` relative to `root`, with `/` between its parts. */
-function relativePath(root, file) {
-  return relative(resolve(root), resolve(file)).split(sep).join("/");
 }

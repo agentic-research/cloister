@@ -37,11 +37,11 @@
 // `BindingName<K, P> | ""` may be left out: its reader takes no name as the
 // binding unset, as it takes an empty value.
 
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 
 import ts from "typescript";
 
-import { gatewayProgram } from "./gateway-program.mjs";
+import { gatewayProgram, isGatewayPath } from "./gateway-program.mjs";
 
 /** The interfaces the environment is, by file and name. */
 export const ENV_INTERFACES = Object.freeze([
@@ -51,9 +51,6 @@ export const ENV_INTERFACES = Object.freeze([
 
 /** The function that reads a binding by a computed name: the one erasure. */
 export const COMPUTED_READER = Object.freeze({ file: "src/core-env.ts", name: "bindingNamed" });
-
-/** The directories whose files are read: the gateway's code, the vault's included, without their tests. */
-export const READ_DIRS = Object.freeze(["src", "vault/src"]);
 
 /** The types a binding's name is written as: one the declaration gives, and one a configuration value gives. */
 export const NAME_TYPES = Object.freeze({ file: "src/core-env.ts", declared: "BindingName", configured: "ConfiguredName" });
@@ -341,13 +338,12 @@ function readProgram(root) {
   const configured = [];
   const declared = new Set();
   let readerFound = false;
-  const inside = (file) => READ_DIRS.some((dir) => file.startsWith(`${resolve(root, dir)}/`)) && !file.includes("/__tests__/");
 
   for (const sourceFile of program.getSourceFiles()) {
     const file = resolve(sourceFile.fileName);
     for (const node of sourceFile.statements) if (isEnvInterface(node)) declared.add(`${file}\0${node.name.text}`);
-    if (!inside(file) || sourceFile.isDeclarationFile) continue;
     const rel = relative(root, file);
+    if (!isGatewayPath(rel.split(sep).join("/")) || sourceFile.isDeclarationFile) continue;
     const at = (node) => `${rel}:${sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile)).line + 1}`;
     const read = (symbol, node) => {
       const declaration = envDeclaration(symbol);
