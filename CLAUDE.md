@@ -450,7 +450,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   by the capnp one (`cli/lib/cluster/toml-shape.mjs`). Hand-enumerating is
   how ADR-0051's `connection` shipped declarable-and-invisible, and how a
   typo'd `[inputs.*]` key was silently *erased* from cluster.toml by the
-  round-trip. capnp's native `= value` defaults are honoured as of LLO f72fca,
+  round-trip. The writer (`cluster-to-toml.mjs`) still lists fields by hand,
+  so a test holds it to the parser's read for every key the published schema
+  offers, at each value it takes (`cli/test/cluster/roundtrip-every-key.test.mjs`).
+  capnp's native `= value` defaults are honoured as of LLO f72fca,
   so a default is declared once in the schema and nowhere else. The exception
   that proves it: required-ness. capnp has no required fields, so
   `toml-to-cluster`'s check 4z states what the schema structurally *cannot* —
