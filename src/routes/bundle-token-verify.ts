@@ -9,6 +9,8 @@
 // `authenticateBundleRequest` composes over that verify: scope-grant matching and
 // the vault subject_fp derivation.
 
+import { hexEncode } from "../wire/hex.ts";
+
 /**
  * Does the `granted` scope claim cover `requested`? OAuth `scope` is a
  * SPACE-DELIMITED set (notme mints it via `scopes.join(" ")`), so we test each
@@ -28,6 +30,5 @@ export function scopeGrants(granted: string, requested: string): boolean {
 /** `sha256:<first-12-bytes-hex>` of the verified sub — the vault's subject_fp shape. */
 export async function deriveSubjectFp(sub: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(sub)));
-  const hex = Array.from(digest.slice(0, 12), (b) => b.toString(16).padStart(2, "0")).join("");
-  return `sha256:${hex}`;
+  return `sha256:${hexEncode(digest.slice(0, 12))}`;
 }

@@ -26,6 +26,7 @@
 //     leyline-cas-ffi, carried through by the bridge crate's `pub use`).
 
 import wasmModule from "../../rs/target/wasm32-unknown-unknown/release/cloister_cas.wasm";
+import { hexEncode } from "./hex.ts";
 
 // ── wasm exports — must match rs/crates/cas/src/lib.rs + leyline-cas-ffi ─
 
@@ -151,8 +152,5 @@ export function blake3Hash(bytes: Uint8Array): Uint8Array {
  * working as drop-in.
  */
 export function blake3Hex(bytes: Uint8Array): string {
-  const digest = blake3Hash(bytes);
-  let hex = "";
-  for (const b of digest) hex += b.toString(16).padStart(2, "0");
-  return hex;
+  return hexEncode(blake3Hash(bytes));
 }

@@ -47,6 +47,7 @@
 // `env.INTERLACE_ACTOR_FP` reads would be that same shape at a smaller scale.
 
 import type { CoreEnv } from "../core-env.ts";
+import { hexEncode } from "../wire/hex.ts";
 
 /** Manifest-declared fingerprint wins; env is the fallback. */
 export const ACTOR_FP_BINDING = "INTERLACE_ACTOR_FP";
@@ -108,6 +109,5 @@ export class ActorFingerprintError extends Error {
  */
 export async function fingerprintFromPubkey(pubkey: Uint8Array): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", pubkey));
-  const hex = [...digest].map((b) => b.toString(16).padStart(2, "0")).join("");
-  return `sha256:${hex}`;
+  return `sha256:${hexEncode(digest)}`;
 }

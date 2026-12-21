@@ -34,6 +34,8 @@
 // BeadStore DO). Keeping the chain logic out of the DO class makes it
 // independently testable.
 
+import { hexEncode } from "../wire/hex.ts";
+
 /** Genesis hash (256 zero bits, hex). Used when no prior counter exists. */
 export const ZERO_HASH = "0".repeat(64);
 
@@ -85,9 +87,7 @@ export async function nextChainHash(
 ): Promise<string> {
   const data = new TextEncoder().encode(`${prevHash}${certFp}${nonce}${ts}`);
   const hash = await crypto.subtle.digest("SHA-256", data);
-  return Array.from(new Uint8Array(hash))
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
+  return hexEncode(new Uint8Array(hash));
 }
 
 /**

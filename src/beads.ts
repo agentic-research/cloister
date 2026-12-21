@@ -10,6 +10,7 @@
 
 import type { Bead, BeadState, BeadPriority, JsonRpcRequest, JsonRpcResponse } from "./types.ts";
 import { okResponse, errResponse } from "./types.ts";
+import { hexEncode } from "./wire/hex.ts";
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
 //
@@ -280,8 +281,7 @@ export class BeadStore implements DurableObject {
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 function generateId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(4));
-  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return hexEncode(crypto.getRandomValues(new Uint8Array(4)));
 }
 
 function cursorToBeads(cursor: SqlStorageCursor<Record<string, SqlStorageValue>>): Bead[] {

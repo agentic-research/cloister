@@ -96,6 +96,7 @@ import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { logEvent } from "../obs/log.ts";
 import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
+import { hexEncode } from "../wire/hex.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
 export type TokenGate = typeof gateAndVerify;
@@ -640,7 +641,5 @@ function jwkFor(pubkeyB64: string, kid: string) {
 
 /** base64-standard → lowercase hex. */
 function base64StdToHex(s: string): string {
-  let out = "";
-  for (const byte of base64Decode(s)) out += byte.toString(16).padStart(2, "0");
-  return out;
+  return hexEncode(base64Decode(s));
 }

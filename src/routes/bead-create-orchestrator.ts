@@ -70,6 +70,7 @@ import type { Digest } from "../storage/types.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
 import { trustStoreStub } from "../trust-store.ts";
 import { logEvent } from "../obs/log.ts";
+import { hexEncode } from "../wire/hex.ts";
 import {
   MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH, OriginBoundsError,
   declaredOrigin, serializeOrigins, unionOrigins,
@@ -111,8 +112,7 @@ export interface BeadCreateContext {
  * still get a DO-generated id when they don't supply one.)
  */
 function generateBeadId(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(4));
-  return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
+  return hexEncode(crypto.getRandomValues(new Uint8Array(4)));
 }
 
 /**
