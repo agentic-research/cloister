@@ -635,7 +635,8 @@ is tracked in the `mcp-spec-alignment` thread; draft SEP at
 - **`perTenant: Bool` on BundleSpec** (cluster.toml, default false) —
   per ADR-0034 + cloister-cedcf3. Operator declares a bundle as
   tenant-scoped, and the compose file runs it as one service per tenant
-  (`tenantInstances`); the other placements read no tenant yet. Lint Inv 8 +
+  (`tenantInstances`); every other placement runs a bundle once, so the
+  parser refuses a perTenant bundle placed there (ADR-0078 §6). Lint Inv 8 +
   Inv 9 enforce that perTenant=true requires a matching `tenantDispatch`
   route + binding chain. An input that runs once per tenant runs in such a
   bundle: `tenancy.mode` is withheld (ADR-0030 §A5). See

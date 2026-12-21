@@ -52,6 +52,7 @@ import { assertWorkerHosts } from "./worker-connections.mjs";
 import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNamespaces,
   assertNoNamespaceByName,
+  assertTenantPlacements,
 } from "./connections.mjs";
 import { WITHHELD } from "./withheld-fields.mjs";
 import { connectionProblem } from "./input-connection.mjs";
@@ -255,7 +256,11 @@ async function checkCluster(validated) {
   //    4c-1d-i. Declared state is one every placement of the bundle gives it
   //        at /data, under a name no other bundle keeps (ADR-0078 §4).
   assertStates(validated.bundles);
-  //    4c-1d-ii. The bundle that runs the gateway's Worker starts the image's
+  //    4c-1d-ii. A bundle that runs once per tenant is placed only where each
+  //        tenant is given an instance of its own (ADR-0078 §6): any other
+  //        placement starts one, which every tenant would reach.
+  assertTenantPlacements(validated.bundles.map(checkableBundle));
+  //    4c-1d-iii. The bundle that runs the gateway's Worker starts the image's
   //        workerd on the config a placement gives it, keeps its state, and is
   //        placed where it is given its gateway/ directory (ADR-0090 §4).
   assertGatewayHost(validated);

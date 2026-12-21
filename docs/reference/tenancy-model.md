@@ -284,8 +284,10 @@ handles the rest.
 `BundleSpec`. Operators declare a bundle as tenant-scoped by setting
 `perTenant = true`, and the compose file runs it as one service per
 `tenantDispatch` row that reaches it instead of one cluster-wide service
-(`tenantInstances`, `cli/lib/cluster/connections.mjs`). The other placements
-(Kubernetes, Knative, microVM) read no tenant yet.
+(`tenantInstances`, `cli/lib/cluster/connections.mjs`). Every other placement
+(microVM, Kubernetes, Knative, Cloud Run) runs a bundle once, so the parser
+refuses a perTenant bundle placed there, and `runtime plan` refuses one
+([ADR-0078 §6](../adr/0078-needs-are-declared-once-every-placement-provides-them.md)).
 
 > **Vault auth for a per-tenant bundle** is specified in
 > [ADR-0047](../adr/0047-vault-bundle-identity.md): the bundle reaches a

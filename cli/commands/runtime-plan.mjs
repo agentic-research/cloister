@@ -39,6 +39,7 @@ import {
   listenAddresses,
   lowerBridgedConnections,
   lowerChannels,
+  perTenantRefusal,
   startOf,
 } from "../lib/cluster/connections.mjs";
 import { workspaceAccess } from "../lib/cluster/workspace.mjs";
@@ -140,6 +141,9 @@ export function buildLaunchPlan(cluster, lock, options) {
   // (ADR-0078 §4), and the host runtime cannot give one yet.
   const stateRefusal = stateRefusalForPlan(bundle, external.executionMode);
   if (stateRefusal !== null) throw new Error(stateRefusal);
+  // A bundle that runs once per tenant is given an instance per tenant where
+  // its placement can (ADR-0078 §6), and a launch plan starts one.
+  if (bundle.perTenant === true) throw new Error(perTenantRefusal(bundle.name, "a launch plan runs it once"));
   if (typeof external.entryPoint !== "string" || !isAbsolute(external.entryPoint)) {
     throw new Error(
       `bundle ${JSON.stringify(options.bundle)} requires an absolute external.entryPoint`,

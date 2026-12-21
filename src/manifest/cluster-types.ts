@@ -423,13 +423,12 @@ export interface Bundle {
    */
   hypervisorRationale: string;
   /**
-   * When true, the emit-compose pipeline (Phase 2 piece 2, deferred)
-   * emits one bundle instance per tenant declared in `tenantDispatch`
-   * route, instead of a single cluster-wide bundle. Lint Invariants 8 + 9
-   * (`lint/bundle-isolation.mjs`) enforce that `perTenant=true`
-   * is paired with a `tenantDispatch` route + binding chain to the
-   * bundle. Default false for back-compat. Per ADR-0034 §Sequencing
-   * item #3 / cloister-cedcf3 Phase 1.
+   * When true, the bundle runs once per tenant: compose writes an instance
+   * per tenant a `tenantDispatch` row reaches it for, and every other
+   * placement, which runs a bundle once, is refused (ADR-0078 §6). Lint
+   * Invariants 8 + 9 (`lint/bundle-isolation.mjs`) enforce that
+   * `perTenant=true` is paired with a `tenantDispatch` route + binding
+   * chain to the bundle. Default false. Per ADR-0034 / cloister-cedcf3.
    */
   perTenant: boolean;
 
