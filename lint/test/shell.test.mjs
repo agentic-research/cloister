@@ -9,30 +9,16 @@
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { checkShell, shebangProgram, shellScripts } from "../shell.mjs";
+import { gitIn, repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-/** A git repository holding `files`, each tracked unless named in `untracked`. */
-function repository(t, files, { untracked = [] } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "lint-shell-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, stdio: "pipe" });
-  git("init", "-q");
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  }
-  const tracked = Object.keys(files).filter((path) => !untracked.includes(path));
-  if (tracked.length > 0) git("add", "--", ...tracked);
-  return dir;
-}
 
 test("a shebang names the program it runs, through env too", () => {
   assert.equal(shebangProgram("#!/bin/sh"), "sh");
@@ -62,7 +48,7 @@ test("a script is found by its name or its first line, and only a tracked file",
     { untracked: ["scratch.sh"] },
   );
   symlinkSync("hook", join(dir, "hook-link"));
-  execFileSync("git", ["add", "hook-link"], { cwd: dir });
+  gitIn(dir, "add", "hook-link");
   const { scripts, unchecked } = shellScripts(dir);
   assert.deepEqual(scripts.sort(), ["a.sh", "deep/b.bash", "hook", "tool"]);
   assert.deepEqual(unchecked, []);

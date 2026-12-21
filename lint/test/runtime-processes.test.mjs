@@ -7,10 +7,6 @@
 // Run with: node --test lint/test/runtime-processes.test.mjs
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
 import { test } from "node:test";
 
 import {
@@ -21,21 +17,7 @@ import {
   RUNTIME_GROUP,
   runtimeProcessProblems,
 } from "../runtime-processes.mjs";
-
-function fixture(files, run) {
-  const dir = mkdtempSync(join(tmpdir(), "cloister-runtime-processes-"));
-  try {
-    execFileSync("git", ["init", "-q"], { cwd: dir });
-    for (const [path, text] of Object.entries(files)) {
-      mkdirSync(dirname(join(dir, path)), { recursive: true });
-      writeFileSync(join(dir, path), text);
-    }
-    execFileSync("git", ["add", "."], { cwd: dir });
-    return run(dir);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
+import { repository } from "./fixtures/repository.mjs";
 
 const ROOT_TEXT = [
   'import { reader } from "./lib/reader.mjs";',
@@ -61,8 +43,8 @@ const LISTS = {
   values: { log: "The output." },
 };
 
-function problemsOf(files, lists = LISTS) {
-  return fixture(files, (dir) => runtimeProcessProblems(dir, lists).problems);
+function problemsOf(t, files, lists = LISTS) {
+  return runtimeProcessProblems(repository(t, files), lists).problems;
 }
 
 test("the shipped tree starts a process only where PROCESS_STARTERS lists it, each with its exit", () => {
@@ -74,17 +56,15 @@ test("the shipped tree starts a process only where PROCESS_STARTERS lists it, ea
   assert.ok(Object.keys(INERT).length > 0 && Object.keys(ROOT_VALUES).length > 0);
 });
 
-test("a fixture that keeps to its lists passes", () => {
-  fixture(TREE, (dir) => {
-    const { problems, reached, held } = runtimeProcessProblems(dir, LISTS);
-    assert.deepEqual(problems, []);
-    assert.deepEqual([...reached].sort(), ["cli/commands/runtime.mjs", "cli/lib/reader.mjs", "cli/lib/start.mjs"]);
-    assert.deepEqual([...held], [["cli/lib/start.mjs", ["imports node:child_process"]]]);
-  });
+test("a fixture that keeps to its lists passes", (t) => {
+  const { problems, reached, held } = runtimeProcessProblems(repository(t, TREE), LISTS);
+  assert.deepEqual(problems, []);
+  assert.deepEqual([...reached].sort(), ["cli/commands/runtime.mjs", "cli/lib/reader.mjs", "cli/lib/start.mjs"]);
+  assert.deepEqual([...held], [["cli/lib/start.mjs", ["imports node:child_process"]]]);
 });
 
-test("a module that starts a process, reached through another, is refused until listed", () => {
-  const problems = problemsOf({
+test("a module that starts a process, reached through another, is refused until listed", (t) => {
+  const problems = problemsOf(t, {
     ...TREE,
     "cli/commands/runtime.mjs": 'import { start } from "../lib/start.mjs";\nimport { fork } from "../lib/fork.mjs";\nimport { readFileSync } from "node:fs";\n',
     "cli/lib/fork.mjs": 'import { helper } from "./helper.mjs";\nexport const fork = helper;\n',
@@ -94,15 +74,15 @@ test("a module that starts a process, reached through another, is refused until 
   assert.match(problems[0], /^cli\/lib\/helper\.mjs imports node:cluster, so the runtime commands could start a process PROCESS_STARTERS does not list\./);
 });
 
-test("a builtin or package INERT does not name is held, whatever it is", () => {
+test("a builtin or package INERT does not name is held, whatever it is", (t) => {
   for (const spec of ["child_process", "node:vm", "worker_threads", "node:module", "execa", "@scope/runner/sub"]) {
-    const problems = problemsOf({ ...TREE, "cli/lib/reader.mjs": `import x from "${spec}";\nimport { parse } from "yaml";\nexport const reader = parse;\n` });
+    const problems = problemsOf(t, { ...TREE, "cli/lib/reader.mjs": `import x from "${spec}";\nimport { parse } from "yaml";\nexport const reader = parse;\n` });
     assert.deepEqual(problems.length, 1, `${spec}: ${problems.join("\n")}`);
     assert.ok(problems[0].startsWith(`cli/lib/reader.mjs imports ${spec}, so the runtime commands could start a process`), problems[0]);
   }
 });
 
-test("code run by a value the module computes is held as starting a process", () => {
+test("code run by a value the module computes is held as starting a process", (t) => {
   const forms = {
     "const m = await import(name);": "import() of a computed specifier",
     "const m = require(name);": "require() of a computed specifier",
@@ -116,53 +96,53 @@ test("code run by a value the module computes is held as starting a process", ()
     "process.dlopen(module, path);": "process.dlopen",
   };
   for (const [line, phrase] of Object.entries(forms)) {
-    const problems = problemsOf({ ...TREE, "cli/lib/reader.mjs": `import { parse } from "yaml";\n${line}\nexport const reader = parse;\n` });
+    const problems = problemsOf(t, { ...TREE, "cli/lib/reader.mjs": `import { parse } from "yaml";\n${line}\nexport const reader = parse;\n` });
     assert.equal(problems.length, 1, `${line}: ${problems.join("\n")}`);
     assert.ok(problems[0].startsWith(`cli/lib/reader.mjs ${phrase} (cli/lib/reader.mjs:2), so`), `${line}: ${problems[0]}`);
   }
 });
 
-test("an entry no longer needed is refused, so each list only shrinks", () => {
+test("an entry no longer needed is refused, so each list only shrinks", (t) => {
   const quiet = { ...TREE, "cli/lib/start.mjs": "export const start = () => 0;\n" };
-  assert.deepEqual(problemsOf(quiet), [
+  assert.deepEqual(problemsOf(t, quiet), [
     "PROCESS_STARTERS lists cli/lib/start.mjs, which imports only tracked files and INERT's, and runs no code by a value it computes; remove it (the list only shrinks)",
   ]);
   const unreached = { ...TREE, "cli/commands/runtime.mjs": 'import { readFileSync } from "node:fs";\n' };
-  assert.deepEqual(problemsOf(unreached), [
+  assert.deepEqual(problemsOf(t, unreached), [
     "PROCESS_STARTERS lists cli/lib/start.mjs, which the runtime commands do not reach; remove it (the list only shrinks)",
   ]);
-  assert.deepEqual(problemsOf(TREE, { ...LISTS, inert: { ...LISTS.inert, zod: "Checks values." } }), [
+  assert.deepEqual(problemsOf(t, TREE, { ...LISTS, inert: { ...LISTS.inert, zod: "Checks values." } }), [
     "INERT lists zod, which no module the runtime commands reach imports; remove it",
   ]);
 });
 
-test("a listed starter names its exit", () => {
-  assert.deepEqual(problemsOf(TREE, { ...LISTS, starters: { "cli/lib/start.mjs": "Starts a process." } }), [
+test("a listed starter names its exit", (t) => {
+  assert.deepEqual(problemsOf(t, TREE, { ...LISTS, starters: { "cli/lib/start.mjs": "Starts a process." } }), [
     "PROCESS_STARTERS's entry for cli/lib/start.mjs names no exit: a bead, an issue in a named repository (repo#N) or an ADR",
   ]);
 });
 
-test("each name the root hands the group is listed, with the module it comes from", () => {
+test("each name the root hands the group is listed, with the module it comes from", (t) => {
   const handing = (call) => ({ ...TREE, "cli/index.mjs": ROOT_TEXT.replace("{ ...context, log, reader }", () => call) });
-  assert.deepEqual(problemsOf(handing("{ ...context, log }")), [
+  assert.deepEqual(problemsOf(t, handing("{ ...context, log }")), [
     "ROOT_HANDS names reader from cli/lib/reader.mjs, which cli/index.mjs does not hand cli/commands/runtime.mjs; remove it",
   ]);
-  assert.deepEqual(problemsOf(handing("{ ...context, reader }")), [
+  assert.deepEqual(problemsOf(t, handing("{ ...context, reader }")), [
     "ROOT_VALUES lists log, which cli/index.mjs does not make and hand cli/commands/runtime.mjs; remove it",
   ]);
-  assert.deepEqual(problemsOf(handing("{ ...context, log, reader, env: log }"), { ...LISTS }), [
+  assert.deepEqual(problemsOf(t, handing("{ ...context, log, reader, env: log }"), { ...LISTS }), [
     "cli/index.mjs hands cli/commands/runtime.mjs env, a value it makes itself, which ROOT_VALUES does not list; list it with what it is",
   ]);
-  assert.deepEqual(problemsOf(handing("{ ...context, log, reader, run: () => 0 }")), [
+  assert.deepEqual(problemsOf(t, handing("{ ...context, log, reader, run: () => 0 }")), [
     "cli/index.mjs hands cli/commands/runtime.mjs run as run: () => 0, which this rail does not read; name a value",
   ]);
-  assert.deepEqual(problemsOf(handing("{ ...context, ...log, log, reader }")), [
+  assert.deepEqual(problemsOf(t, handing("{ ...context, ...log, log, reader }")), [
     "cli/index.mjs spreads log into what it hands cli/commands/runtime.mjs; name each value",
   ]);
 });
 
-test("a function the root hands from a module ROOT_HANDS does not name is refused, and the module is not read", () => {
-  const problems = problemsOf({
+test("a function the root hands from a module ROOT_HANDS does not name is refused, and the module is not read", (t) => {
+  const problems = problemsOf(t, {
     ...TREE,
     "cli/index.mjs": `import { runner } from "./lib/runner.mjs";\n${ROOT_TEXT.replace("{ ...context, log, reader }", () => "{ ...context, log, reader, runner }")}`,
     "cli/lib/runner.mjs": 'import { spawn } from "node:child_process";\nexport const runner = spawn;\n',
@@ -170,17 +150,17 @@ test("a function the root hands from a module ROOT_HANDS does not name is refuse
   assert.deepEqual(problems, [
     "cli/index.mjs hands cli/commands/runtime.mjs runner from cli/lib/runner.mjs, which ROOT_HANDS does not name; add it, so the rail reads that module",
   ]);
-  const listed = fixture({
+  const listed = problemsOf(t, {
     ...TREE,
     "cli/index.mjs": `import { runner } from "./lib/runner.mjs";\n${ROOT_TEXT.replace("{ ...context, log, reader }", () => "{ ...context, log, reader, runner }")}`,
     "cli/lib/runner.mjs": 'import { spawn } from "node:child_process";\nexport const runner = spawn;\n',
-  }, (dir) => runtimeProcessProblems(dir, { ...LISTS, hands: { ...LISTS.hands, runner: "cli/lib/runner.mjs" } }).problems);
+  }, { ...LISTS, hands: { ...LISTS.hands, runner: "cli/lib/runner.mjs" } });
   assert.equal(listed.length, 1, listed.join("\n"));
   assert.match(listed[0], /^cli\/lib\/runner\.mjs imports node:child_process, so the runtime commands could start a process/);
 });
 
-test("the root itself imports nothing that could start a process", () => {
-  const problems = problemsOf({ ...TREE, "cli/index.mjs": `import { execFileSync } from "node:child_process";\n${ROOT_TEXT}` });
+test("the root itself imports nothing that could start a process", (t) => {
+  const problems = problemsOf(t, { ...TREE, "cli/index.mjs": `import { execFileSync } from "node:child_process";\n${ROOT_TEXT}` });
   assert.deepEqual(problems, [
     "cli/index.mjs imports node:child_process: a value it makes and hands cli/commands/runtime.mjs could start a process. Make it in a module, and hand it through ROOT_HANDS",
   ]);

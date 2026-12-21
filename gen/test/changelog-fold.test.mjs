@@ -8,15 +8,15 @@
 // Run with: node --test gen/test/changelog-fold.test.mjs
 
 import assert from "node:assert/strict";
-import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { devNull, tmpdir } from "node:os";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join, posix, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { changelogFragmentProblems, changelogProblems, readFragment } from "../../lint/changelog-fragments.mjs";
 import { readImports } from "../../lint/lib/script-imports.mjs";
+import { gitEnv, gitIn, repository } from "../../lint/test/fixtures/repository.mjs";
 import { fold, foldedChangelog } from "../changelog-fold.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -59,30 +59,6 @@ const fragment = (name, text) => {
   assert.deepEqual(problems, [], name);
   return { file: `changes/${name}`, name, month, heading, body };
 };
-
-/** A git command in `dir`, read by no configuration but the repository's own. */
-const GIT_ENV = {
-  ...process.env,
-  GIT_CONFIG_GLOBAL: devNull,
-  GIT_CONFIG_SYSTEM: devNull,
-  GIT_CONFIG_NOSYSTEM: "1",
-  GIT_AUTHOR_NAME: "t",
-  GIT_AUTHOR_EMAIL: "t@example.invalid",
-  GIT_COMMITTER_NAME: "t",
-  GIT_COMMITTER_EMAIL: "t@example.invalid",
-};
-const gitIn = (dir) => (...args) => execFileSync("git", args, { cwd: dir, encoding: "utf8", stdio: "pipe", env: GIT_ENV });
-
-/** A git repository holding `files`, all tracked, removed when `t` ends. */
-function repository(t, files) {
-  const dir = mkdtempSync(join(tmpdir(), "changelog-fold-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = gitIn(dir);
-  git("init", "-q", "--initial-branch=main");
-  write(dir, files);
-  git("add", "-A");
-  return dir;
-}
 
 function write(dir, files) {
   for (const [path, text] of Object.entries(files)) {
@@ -206,7 +182,7 @@ test("a fold writes the tracked entries into CHANGELOG.md and deletes their file
   assert.equal(readFileSync(join(root, "CHANGELOG.md"), "utf8"), folded);
 
   // Staged with everything else, the entry that was not tracked is the next fold's.
-  gitIn(root)("add", "-A");
+  gitIn(root, "add", "-A");
   assert.deepEqual(changelogFragmentProblems(root).fragments.map((entry) => entry.file), ["changes/cloister-ffffff.md"]);
   assert.deepEqual(fold(root), ["changes/cloister-ffffff.md"]);
   assert.equal(readFileSync(join(root, "CHANGELOG.md"), "utf8"), folded.replace("## 2026-12\n\n", "## 2026-12\n\n### 2026-12 — Not tracked yet\n\n- What changed.\n\n"));
@@ -281,7 +257,7 @@ test("the command folds this tree's entries, or says there are none", (t) => {
   assert.equal(second.stdout, "changelog-fold: nothing to fold — changes/ holds no entry\n");
 
   write(root, { "changes/cloister-abc124.md": "no heading\n" });
-  gitIn(root)("add", "-A");
+  gitIn(root, "add", "-A");
   const refused = run();
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /^changelog-fold: nothing is folded: lint:changelog-fragments refuses the tree\n {2}✘ changes\/cloister-abc124\.md: /);
@@ -289,7 +265,7 @@ test("the command folds this tree's entries, or says there are none", (t) => {
 
 test("two changes that each add an entry merge in either order, where two edits of CHANGELOG.md conflict", (t) => {
   const root = repository(t, { "CHANGELOG.md": LOG, "changes/README.md": "# Pending CHANGELOG entries\n" });
-  const git = gitIn(root);
+  const git = (...args) => gitIn(root, ...args);
   git("commit", "-q", "-m", "base");
 
   /** A branch off `main` that makes `change` and commits it. */
@@ -310,7 +286,7 @@ test("two changes that each add an entry merge in either order, where two edits 
   const merged = (into, ...names) => {
     git("checkout", "-q", "-b", into, "main");
     for (const name of names) {
-      const merge = spawnSync("git", ["merge", "-q", "--no-edit", name], { cwd: root, encoding: "utf8", env: GIT_ENV });
+      const merge = spawnSync("git", ["merge", "-q", "--no-edit", name], { cwd: root, encoding: "utf8", env: gitEnv(), timeout: 30_000 });
       if (merge.status !== 0) {
         const conflicts = git("diff", "--name-only", "--diff-filter=U").trim().split("\n");
         git("merge", "--abort");

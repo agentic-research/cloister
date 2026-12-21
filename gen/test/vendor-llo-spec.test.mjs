@@ -8,13 +8,13 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { gitIn, repository } from "../../lint/test/fixtures/repository.mjs";
 import { LLO_SPECS, parseVectors, pinnedTag, vendorLloSpecs, vendoredFrom } from "../vendor-llo-spec.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -43,21 +43,17 @@ test("each vendored directory holds exactly the files the table lists, each at i
 
 /** A stand-in for ley-line-open: one spec, one tagged release, removed when the test `t` ends. */
 function standIn(t, { tamper = false } = {}) {
-  const repo = mkdtempSync(join(tmpdir(), "llo-standin-"));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", ["-C", repo, ...args], { encoding: "utf8", env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@example.invalid", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@example.invalid" } });
-  git("init", "-q");
-  const spec = join(repo, "rs/ll-core/schema-spec/demo/v1");
-  mkdirSync(join(spec, "test-vectors"), { recursive: true });
+  const spec = "rs/ll-core/schema-spec/demo/v1";
   const vector = '{"case":"one"}\n';
-  writeFileSync(join(spec, "test-vectors/one.json"), vector);
-  writeFileSync(join(spec, "schema.json"), '{"type":"object"}\n');
-  // LLO's own digest list covers the vector, not the schema, as confinement/v1's does.
-  writeFileSync(join(spec, "VECTORS.sha256"), `${tamper ? "0".repeat(64) : sha256(Buffer.from(vector))}  test-vectors/one.json\n`);
-  git("add", "-A");
-  git("commit", "-q", "-m", "release");
-  git("tag", "v9.9.9");
-  return { repo, commit: git("rev-parse", "HEAD").trim() };
+  const repo = repository(t, {
+    [`${spec}/test-vectors/one.json`]: vector,
+    [`${spec}/schema.json`]: '{"type":"object"}\n',
+    // LLO's own digest list covers the vector, not the schema, as confinement/v1's does.
+    [`${spec}/VECTORS.sha256`]: `${tamper ? "0".repeat(64) : sha256(Buffer.from(vector))}  test-vectors/one.json\n`,
+  });
+  gitIn(repo, "commit", "-q", "-m", "release");
+  gitIn(repo, "tag", "v9.9.9");
+  return { repo, commit: gitIn(repo, "rev-parse", "HEAD").trim() };
 }
 
 const DEMO = [{ spec: "demo/v1", into: "fixtures/llo-demo-v1", files: ["schema.json", "test-vectors/one.json"] }];
