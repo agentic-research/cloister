@@ -2,16 +2,20 @@
 //
 // Contract tests for local git hooks. The hook is read as text on purpose:
 // it should stay a small shell script, while the test pins the operational
-// invariants that caused real push friction. The Taskfile is read by its
-// parser (`taskGraph`).
+// invariants that caused real push friction. One test runs it, with
+// stand-ins for pnpm and Task, to see what the gate is given. The Taskfile is
+// read by its parser (`taskGraph`).
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
-import { readFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { execFileSync, spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { taskGraph } from "../../lint/lib/taskfiles.mjs";
+import { gitEnv } from "../tree-stamp.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -60,6 +64,65 @@ test("pre-push hook honors package.json packageManager before running Task", () 
   // cloister-8e40ad, cloister-ca2582.
   assert.ok(hook.includes("task pre-push"), "hook runs the pre-push Taskfile target");
   assert.ok(!hook.includes("task --force pre-push"), "hook must NOT force every task to run again");
+});
+
+test("the gate is given no variable that names a repository, so git run in a fixture writes the fixture's", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "pre-push-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repo = join(dir, "repo");
+  const stubs = join(dir, "bin");
+  const record = join(dir, "record");
+  for (const d of [repo, stubs, record]) mkdirSync(d);
+  const clean = gitEnv();
+  const git = (cwd, ...args) => execFileSync("git", args, { cwd, env: clean, encoding: "utf8" }).split("\n").filter(Boolean);
+
+  // The checkout being pushed: the pnpm package.json names, and one file in its index.
+  const { packageManager } = JSON.parse(read("package.json"));
+  writeFileSync(join(repo, "package.json"), `${JSON.stringify({ packageManager })}\n`);
+  git(repo, "init", "-q");
+  git(repo, "add", "package.json");
+
+  // A pnpm that reports that version, and a Task that records what it is
+  // given, then does what a test does in a fixture of its own.
+  const stub = (name, lines) => {
+    writeFileSync(join(stubs, name), `#!/bin/sh\n${lines.join("\n")}\n`);
+    chmodSync(join(stubs, name), 0o755);
+  };
+  stub("pnpm", [`echo ${packageManager.slice("pnpm@".length)}`]);
+  stub("task", [
+    "set -e",
+    `node -e 'process.stdout.write(JSON.stringify({ cwd: process.cwd(), env: process.env }))' > "$HOOK_RECORD/run.json"`,
+    'mkdir "$HOOK_RECORD/fixture"',
+    'cd "$HOOK_RECORD/fixture"',
+    "git init -q",
+    "echo planted > planted",
+    "git add -A",
+  ]);
+
+  // What git exports to a hook: run from a worktree, GIT_DIR names the
+  // worktree's directory, and a commit's hooks are given GIT_INDEX_FILE.
+  const run = spawnSync(join(REPO_ROOT, "dev/git-hooks/pre-push"), [], {
+    cwd: repo,
+    env: {
+      ...clean,
+      PATH: `${stubs}${delimiter}${process.env.PATH}`,
+      HOOK_RECORD: record,
+      GIT_DIR: join(repo, ".git"),
+      GIT_INDEX_FILE: join(repo, ".git", "index"),
+      GIT_PREFIX: "",
+    },
+    input: "",
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  assert.equal(run.status, 0, `${run.stdout}${run.stderr}`);
+
+  const given = JSON.parse(readFileSync(join(record, "run.json"), "utf8"));
+  const local = git(repo, "rev-parse", "--local-env-vars");
+  assert.deepEqual(local.filter((name) => name in given.env), [], "no variable git names as local to a repository reaches the gate");
+  assert.equal(given.cwd, realpathSync(repo), "the gate runs at the checkout's root");
+  assert.deepEqual(git(repo, "ls-files"), ["package.json"], "the checkout's index is as it was");
+  assert.deepEqual(git(join(record, "fixture"), "ls-files"), ["planted"], "the fixture's git wrote the fixture's own repository");
 });
 
 test("Taskfile pre-push runs the strict gate once instead of lint plus verify twice", () => {
