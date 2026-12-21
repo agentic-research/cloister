@@ -201,10 +201,10 @@ tree satisfies it*, so the rail cannot pass vacuously.
 
 | Rail | Invariant | Origin |
 |---|---|---|
-| `lint:lease-gate-source` | `env.INTERLACE_ROOT_PUBKEY` is read only in the gate resolver + CA-bundle source | ADR-0053 / `cloister-220c9d` |
-| `lint:trust-env-locality` | every other trust-secret env var is read only in its own resolver | `cloister-21e42e` |
-| `lint:silent-swallow` | a bare `catch {}` on the trust/IO surface must surface the error or carry `lint-allow-silent: <reason>` | `cloister-bd7210` |
-| `lint:log-shape` | operational logs on the trust surface are structured (`logEvent`), never ad-hoc strings | `cloister-bd7e51` |
+| `lint:lease-gate-source` | `INTERLACE_ROOT_PUBKEY` is read only in the gate resolver and the CA-bundle source. A read is one TypeScript's checker finds in the gateway's code, however it is written (a property, a destructured name, an element access), through `envReads` (`lint/lib/env-locality.mjs`); each file the table lists reads it, and no cluster directory's declaration names it, since `bindingNamed` would read it anywhere | ADR-0053 / `cloister-220c9d` |
+| `lint:trust-env-locality` | every other trust-secret binding is read only in its own resolver, held the same way | `cloister-21e42e` |
+| `lint:silent-swallow` | on the trust/IO surface (`lint/lib/trust-surface.mjs`: storage, wire, routes and the two trust Durable Objects, read in the gateway's program), a catch clause that binds no error and returns a silent default (nothing, or what the checker types as `null`, `undefined`, `void` or `false`) throws, logs, or carries `lint-allow-silent: <reason>` inside it. A script on the surface that the program does not hold is refused | `cloister-bd7210` |
+| `lint:log-shape` | on the trust/IO surface, every use of the platform's console is a structured log: a method called with one argument, `JSON.stringify` of an object (`logEvent`, `src/obs/log.ts`, is the one to write). Using `console` as a value is refused too, and `lint-allow-string-log: <reason>` on the use's line or up to three lines above exempts one | `cloister-bd7e51` |
 | `lint:dev-escape` | no committed `[inputs.*] from =` dev-escape (it wins over `ref`) | ADR-0026 |
 | `lint:no-dev-mode` | no configuration this repository ships turns dev mode on: `CLOISTER_MODE` is unset or the literal `prod`, and no `DEV_*` key is set. Each is read by its parser: the gateway's workerd config each cluster directory renders, `gateway/config.capnp` (evaluated with a `code.capnp` written from the template), `wrangler.toml` (its `keep_vars` refused), and every bundle's env rows in `cluster.toml` and each recipe's. A Cloudflare secret is outside what it reads | ADR-0042 / ADR-0053 |
 | `config:check` | no `.env.local` value silently shadowed by `.dev.vars` under `wrangler dev` | `cloister-21f273` |

@@ -41,6 +41,8 @@ import { relative, resolve } from "node:path";
 
 import ts from "typescript";
 
+import { gatewayProgram } from "./gateway-program.mjs";
+
 /** The interfaces the environment is, by file and name. */
 export const ENV_INTERFACES = Object.freeze([
   Object.freeze({ file: "src/core-env.ts", name: "CoreEnv" }),
@@ -105,12 +107,7 @@ export function envReads(root) {
 }
 
 function readProgram(root) {
-  const configPath = resolve(root, "tsconfig.json");
-  const config = ts.readConfigFile(configPath, ts.sys.readFile);
-  if (config.error) throw new Error(`env-reads: ${ts.flattenDiagnosticMessageText(config.error.messageText, "\n")}`);
-  const parsed = ts.parseJsonConfigFileContent(config.config, ts.sys, root, undefined, configPath);
-  const program = ts.createProgram({ rootNames: parsed.fileNames, options: { ...parsed.options, noEmit: true } });
-  const checker = program.getTypeChecker();
+  const { program, checker } = gatewayProgram(root);
 
   const interfaces = new Set(ENV_INTERFACES.map(({ file, name }) => `${resolve(root, file)}\0${name}`));
   const isEnvInterface = (node) =>
