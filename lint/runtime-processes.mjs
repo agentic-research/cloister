@@ -40,6 +40,7 @@ import ts from "typescript";
 import { resolveScript } from "./layers.mjs";
 import { namedExits } from "./lib/citations.mjs";
 import { moduleName, readImports } from "./lib/script-imports.mjs";
+import { parseScript } from "./lib/scripts.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -113,7 +114,7 @@ function isParameterOfEnclosing(node, name) {
  */
 export function rootHands(root = ROOT, { cliRoot = CLI_ROOT, group = RUNTIME_GROUP, tracked } = {}) {
   const text = readFileSync(resolve(root, cliRoot), "utf8");
-  const source = ts.createSourceFile(cliRoot, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.JS);
+  const source = parseScript(cliRoot, text);
   const files = tracked ?? new Set(trackedFiles(root));
   const imported = new Map();
   const mains = [];

@@ -35,26 +35,13 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { trackedFiles } from "./lib/tracked-files.mjs";
+import { parseScript, trackedScripts } from "./lib/scripts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const NAMES = new Set(["replace", "replaceAll"]);
 const PASSED_ON = new Set(["call", "apply", "bind"]);
-const PATHSPECS = ["*.mjs", "*.cjs", "*.js", "*.jsx", "*.ts", "*.mts", "*.cts", "*.tsx"];
 
 export const FIX = "pass it as a function, () => value, since replace reads `$&`, `$1`, `$$` and the like in replacement text";
-
-/** Every tracked script the rail reads, relative to `root`. */
-export function scripts(root = ROOT) {
-  return trackedFiles(root, ...PATHSPECS);
-}
-
-function scriptKind(path) {
-  if (path.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (/\.[cm]?ts$/.test(path)) return ts.ScriptKind.TS;
-  if (path.endsWith(".jsx")) return ts.ScriptKind.JSX;
-  return ts.ScriptKind.JS;
-}
 
 /** The member a property or element access names, or null. */
 function memberName(node) {
@@ -78,7 +65,7 @@ export function writtenAtCall(node) {
  * @returns {{line: number, column: number, text: string, reason: string}[]}
  */
 export function refusedIn(path, text) {
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
+  const source = parseScript(path, text);
   const out = [];
   const refuse = (node, reason) => {
     const { line, character } = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -109,7 +96,7 @@ export function refusedIn(path, text) {
 /** Every refusal across the tracked tree: [{file, line, column, text, reason}]. */
 export function problems(root = ROOT) {
   const out = [];
-  for (const file of scripts(root)) {
+  for (const file of trackedScripts(root)) {
     let text;
     try {
       text = readFileSync(resolve(root, file), "utf8");
@@ -131,5 +118,5 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     for (const p of found) console.error(`  ${p.file}:${p.line}:${p.column}: ${p.text}\n    ${p.reason}`);
     process.exit(1);
   }
-  console.log(`lint-replacement-text: every replacement in ${scripts().length} tracked scripts is written at its call ✓`);
+  console.log(`lint-replacement-text: every replacement in ${trackedScripts(ROOT).length} tracked scripts is written at its call ✓`);
 }

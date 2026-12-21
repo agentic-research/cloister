@@ -78,6 +78,7 @@ import { posix } from "node:path";
 import ts from "typescript";
 
 import { captureEndings, globEndings, pathspecEndings, regexEndings } from "./name-patterns.mjs";
+import { parseScript } from "./scripts.mjs";
 
 /** The functions that read a file, as `node:fs` and `node:fs/promises` name them. */
 const READS = new Set(["readFileSync", "readFile"]);
@@ -177,13 +178,6 @@ const isPlace = (step) => step !== undefined && /^\[\d+\]$/.test(step);
 const placeOf = (step) => Number(step.slice(1, -1));
 /** Whether a step is an element of a list: any (`[]`), or one at a place. */
 const isElement = (step) => step === "[]" || isPlace(step);
-
-function scriptKind(path) {
-  if (path.endsWith(".tsx")) return ts.ScriptKind.TSX;
-  if (path.endsWith(".ts") || path.endsWith(".mts") || path.endsWith(".cts")) return ts.ScriptKind.TS;
-  if (path.endsWith(".jsx")) return ts.ScriptKind.JSX;
-  return ts.ScriptKind.JS;
-}
 
 /** The expression a parenthesis, a type assertion or `await` wraps. */
 function unwrap(node) {
@@ -355,7 +349,7 @@ export function readFlow(files) {
   const moduleOfSource = new Map();
   const sources = new Map();
   for (const [path, text] of files) {
-    const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
+    const source = parseScript(path, text);
     const module = { path, text, source };
     modules.set(path, module);
     moduleOfSource.set(source, module);

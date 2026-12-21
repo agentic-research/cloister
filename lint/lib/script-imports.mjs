@@ -10,8 +10,9 @@
 // and cannot tell a computed specifier from a written one.
 
 import { isBuiltin } from "node:module";
-import { extname } from "node:path";
 import ts from "typescript";
+
+import { parseScript } from "./scripts.mjs";
 
 /**
  * `process`'s functions that load code by a name or a path given at run time,
@@ -35,8 +36,7 @@ function isProcess(node) {
  * @returns {{specifiers: string[], loaders: string[]}}
  */
 export function readImports(file, text) {
-  const kind = [".ts", ".mts", ".cts"].includes(extname(file)) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
-  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, kind);
+  const source = parseScript(file, text);
   const specifiers = [];
   const loaders = [];
   const at = (node) => `${file}:${source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1}`;
