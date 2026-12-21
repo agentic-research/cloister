@@ -12,7 +12,8 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, unlinkSync, wri
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { begin, check, commit, gitEnv } from "../tree-stamp.mjs";
+import { withoutRepositoryVariables } from "../../cli/lib/git-env.mjs";
+import { begin, check, commit } from "../tree-stamp.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = join(ROOT, "dev/tree-stamp.mjs");
@@ -22,7 +23,7 @@ const NODE = { version: "v22.0.0", platform: "linux", arch: "x64" };
 function repository(t) {
   const dir = mkdtempSync(join(tmpdir(), "tree-stamp-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", args, { cwd: dir, env: gitEnv(), stdio: "pipe" });
+  const git = (...args) => execFileSync("git", args, { cwd: dir, env: withoutRepositoryVariables(), stdio: "pipe" });
   git("init", "-q");
   writeFileSync(join(dir, ".gitignore"), "ignored/\n.task/\n");
   writeFileSync(join(dir, "a.txt"), "a\n");
@@ -160,6 +161,6 @@ test("the command reads the checkout it is run in, inside a git hook too", (t) =
 });
 
 test("this checkout ignores where the stamps are kept, so keeping one does not change the tree", () => {
-  const ignored = spawnSync("git", ["check-ignore", "-q", ".task/stamps/test%3Anode"], { cwd: ROOT, env: gitEnv() });
+  const ignored = spawnSync("git", ["check-ignore", "-q", ".task/stamps/test%3Anode"], { cwd: ROOT, env: withoutRepositoryVariables() });
   assert.equal(ignored.status, 0);
 });

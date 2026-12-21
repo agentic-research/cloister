@@ -12,7 +12,8 @@ import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
-import { main as inspectMain, isGitTracked, withoutGitEnv } from "../../commands/inspect.mjs";
+import { main as inspectMain, isGitTracked } from "../../commands/inspect.mjs";
+import { repositoryVariables, withoutRepositoryVariables } from "../../lib/git-env.mjs";
 import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, CLOUDFLARE_TYPES, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource, reasonOf, withheldSpots } from "../../lib/facts/cloudflare.mjs";
 import { validateMapping, validateWranglerKeys } from "../../lib/facts/validate.mjs";
 import { WRANGLER_MAPPING, importWrangler } from "../../lib/facts/wrangler.mjs";
@@ -32,7 +33,7 @@ import { changeOf, withChanges } from "../fixtures/plan-changes.mjs";
 // A git hook exports GIT_DIR and GIT_INDEX_FILE. A `git add` here that
 // inherited them staged this test's file into the repository being pushed
 // (cloister-10804d).
-const GIT_CLEAN = withoutGitEnv();
+const GIT_CLEAN = withoutRepositoryVariables();
 
 const FIXTURE = fileURLToPath(new URL("../../../test/fixtures/terraform/cloudflare-state.show.json", import.meta.url));
 const WRANGLER_FIXTURE = fileURLToPath(new URL("../../../test/fixtures/terraform/wrangler.toml", import.meta.url));
@@ -872,7 +873,11 @@ test("the tracked-file check ignores an inherited git environment", () => {
 
     const index = execFileSync("git", ["ls-files"], { cwd: other, env: GIT_CLEAN, encoding: "utf8" });
     assert.equal(index, "state.json\n", "the other repository's index is unchanged");
-    assert.deepEqual(Object.keys(withoutGitEnv(hookEnv)).filter((k) => k.startsWith("GIT_")), []);
+    // What is cleared is what git names as local to a repository; a variable
+    // of git's that names no repository is kept.
+    const cleared = withoutRepositoryVariables({ ...hookEnv, GIT_EDITOR: "true" });
+    assert.deepEqual(Object.keys(cleared).filter((k) => repositoryVariables().includes(k)), []);
+    assert.equal(cleared.GIT_EDITOR, "true");
   } finally {
     rmSync(other, { recursive: true, force: true });
     rmSync(dir, { recursive: true, force: true });
