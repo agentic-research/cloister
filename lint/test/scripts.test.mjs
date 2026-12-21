@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { SCRIPT_PATHSPECS, isScript, parseScript, scriptKind, trackedScripts } from "../lib/scripts.mjs";
+import { SCRIPT_PATHSPECS, codeText, isScript, parseScript, scriptKind, trackedScripts } from "../lib/scripts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -49,4 +49,11 @@ test("the tracked scripts are the tree's files of those endings, and each has a 
   }
   assert.ok(!scripts.includes("package.json") && !scripts.includes("dev/git-hooks/pre-push"), "only scripts are listed");
   for (const path of scripts) scriptKind(path);
+});
+
+test("codeText keeps each token and each line's end, and blanks the rest", () => {
+  const text = 'const a = "x"; // b\n/* c\n */ let d = `e${f}`;\n';
+  const code = codeText("cli/lib/harness/launch.mjs", text);
+  assert.equal(code.length, text.length);
+  assert.deepEqual(code.split("\n").map((line) => line.trimEnd()), ['const a = "x";', "", "    let d = `e${f}`;", ""]);
 });

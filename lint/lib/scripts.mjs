@@ -59,3 +59,38 @@ export function scriptKind(path) {
 export function parseScript(path, text) {
   return ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, scriptKind(path));
 }
+
+/**
+ * The text of the script `file`, each character that is no part of a token
+ * blanked; a line ends where it ended, so line numbers hold.
+ *
+ * What is a token is the parser's to say, not a scan of the text's: the `//`
+ * in `"https://api.anthropic.com"` is part of a string, and a scan that read
+ * it as a comment let exactly the literal lint:harness-target-literals exists
+ * for pass clean (cloister-742e19). The tokens are the leaves of the tree the
+ * parser builds, and what lies between them is whitespace and comments. A
+ * JSDoc comment the parser keeps as a node of its own is a comment all the
+ * same. The CLI's boundary test reads the product's code through it too.
+ *
+ * @param {string} file
+ * @param {string} text
+ * @returns {string}
+ */
+export function codeText(file, text) {
+  const source = parseScript(file, text);
+  const kept = new Uint8Array(text.length);
+  const visit = (node) => {
+    if (ts.isJSDoc(node)) return;
+    const children = node.getChildren(source);
+    if (children.length === 0) {
+      const start = node.getStart(source);
+      if (start < node.end) kept.fill(1, start, node.end);
+      return;
+    }
+    for (const child of children) visit(child);
+  };
+  visit(source);
+  let code = "";
+  for (let at = 0; at < text.length; at += 1) code += kept[at] === 1 || text[at] === "\n" ? text[at] : " ";
+  return code;
+}
