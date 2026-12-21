@@ -357,12 +357,10 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // Kept as read: the lease gate verifies the caller's signature over these
     // exact bytes.
     const bodyText = await request.text();
-    let form: URLSearchParams;
-    try {
-      form = new URLSearchParams(bodyText);
-    } catch {
-      return oauthError("invalid_request", "could not parse form body", 400);
-    }
+    // Reading a string as a form never fails: the URL Standard's
+    // application/x-www-form-urlencoded parser decodes what it cannot read
+    // as U+FFFD.
+    const form = new URLSearchParams(bodyText);
     const grantType = form.get("grant_type");
     if (grantType !== "client_credentials") {
       // RFC 6749 §5.2 — `unsupported_grant_type` is the canonical code.

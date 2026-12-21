@@ -143,6 +143,7 @@ export async function authenticateBundleRequest(ctx: BundleAuthContext): Promise
   try {
     publicKey = await crypto.subtle.importKey("raw", ctx.notmePub as BufferSource, { name: "Ed25519" }, false, ["verify"]);
   } catch {
+    // lint-allow-silent: importing raw Ed25519 bytes to verify fails only when they are not 32 bytes (a DataError), which this reason names.
     return { ok: false, reason: "bad notme key" };
   }
 

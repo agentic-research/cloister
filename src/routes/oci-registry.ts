@@ -785,9 +785,9 @@ function pickManifestMediaType(bytes: Uint8Array): string {
       return obj.mediaType;
     }
   } catch {
-    // Fall through to default - non-JSON manifest bytes are not spec-
-    // compliant, but we still want to serve them with a reasonable
-    // type rather than fail the pull.
+    // lint-allow-silent: a manifest that is not a JSON object has no mediaType to read, and the default below is its type.
+    // Non-JSON manifest bytes are not spec-compliant, but we still want to
+    // serve them with a reasonable type rather than fail the pull.
   }
   return DEFAULT_MANIFEST_MEDIA_TYPE;
 }

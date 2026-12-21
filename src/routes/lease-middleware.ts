@@ -124,13 +124,19 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
   const certB64 = authz.slice(space + 1).trim();
   let certDer: Uint8Array;
   try { certDer = b64decode(certB64); }
-  catch { return { kind: "bad_base64", field: "Authorization" }; }
+  catch {
+    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which bad_base64 names.
+    return { kind: "bad_base64", field: "Authorization" };
+  }
 
   const sigB64 = req.headers.get("x-signet-sig");
   if (!sigB64) return { kind: "missing_signature" };
   let sig: Uint8Array;
   try { sig = b64decode(sigB64); }
-  catch { return { kind: "bad_base64", field: "X-Signet-Sig" }; }
+  catch {
+    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which bad_base64 names.
+    return { kind: "bad_base64", field: "X-Signet-Sig" };
+  }
 
   const tsRaw = req.headers.get("x-signet-ts");
   if (!tsRaw) return { kind: "missing_timestamp" };
@@ -141,7 +147,10 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
   if (!nonceB64) return { kind: "missing_nonce" };
   let nonce: Uint8Array;
   try { nonce = b64decode(nonceB64); }
-  catch { return { kind: "bad_base64", field: "X-Signet-Nonce" }; }
+  catch {
+    // lint-allow-silent: b64decode throws only atob's error, for text that is not base64, which bad_base64 names.
+    return { kind: "bad_base64", field: "X-Signet-Nonce" };
+  }
 
   return { certDer, sig, ts, nonce };
 }
