@@ -36,12 +36,12 @@ import { logEvent } from "../obs/log.ts";
 import {
   CONSTANT_TIME_ERROR_BODY,
   SHAPE_U_ERROR_BODY,
-  collapseWireShape,
   errorResponse,
-  forwardWithReceipt,
   parseVaultProxyPath,
   passthroughToUpstream,
+  proxiedResponse,
   vaultProxyHandler,
+  wireResponse,
   type MetricEmitter,
   type ReceiptEmitter,
   type UpstreamFetcher,
@@ -223,7 +223,7 @@ export class VaultProxyRoute implements EdgeRoute {
         reason: "pre-auth IP burst limit (lease-verify protection)",
         retryAfterSec: preAuth.retryAfterSec,
       })));
-      return errorResponse(429, CONSTANT_TIME_ERROR_BODY, {
+      return refused(429, CONSTANT_TIME_ERROR_BODY, {
         "retry-after": String(preAuth.retryAfterSec),
       });
     }
@@ -245,7 +245,7 @@ export class VaultProxyRoute implements EdgeRoute {
         service: parsed?.service,
         reason: `lease verifier status ${verdict.status}`,
       })));
-      return errorResponse(verdict.status, CONSTANT_TIME_ERROR_BODY);
+      return refused(verdict.status, CONSTANT_TIME_ERROR_BODY);
     }
     const verifiedLease = verdict.lease;
 
@@ -267,7 +267,7 @@ export class VaultProxyRoute implements EdgeRoute {
         callerSub: verifiedLease.peerFp,
         service,
       })));
-      return errorResponse(404, CONSTANT_TIME_ERROR_BODY);
+      return refused(404, CONSTANT_TIME_ERROR_BODY);
     }
 
     // Manifest defaultAllowedSubs gate (Bundle F1 / cloister-6ed9ae —
@@ -289,7 +289,7 @@ export class VaultProxyRoute implements EdgeRoute {
         callerSub: verifiedLease.peerFp,
         service,
       })));
-      return errorResponse(404, CONSTANT_TIME_ERROR_BODY);
+      return refused(404, CONSTANT_TIME_ERROR_BODY);
     }
 
     // Audit passthrough (ADR-0040 amendment) — for OAuth-subscription
@@ -300,16 +300,21 @@ export class VaultProxyRoute implements EdgeRoute {
     // AFTER lease + service-declaration + allowedSubs gates, so cloister's
     // own access control still applies.
     if (serviceConfig !== null && serviceConfig.injection.kind === "passthrough") {
-      const res = await forwardWithReceipt({
+      return proxiedResponse({
         receipts:         this.receipts,
         metrics:          this.metrics,
         peerFp:           verifiedLease.peerFp,
         cfg:              serviceConfig,
         upstreamPath,
         requestSizeBytes: Number.parseInt(request.headers.get("content-length") ?? "0", 10) || 0,
-        forward: () => passthroughToUpstream(serviceConfig, upstreamPath, request, this.upstream),
+        request: () => passthroughToUpstream(
+          serviceConfig,
+          upstreamPath,
+          request,
+          this.upstream,
+          verifiedLease.peerFp,
+        ),
       });
-      return collapseWireShape(res);
     }
 
     // Fail-closed on missing credential store (Obs O-OBS-3): when
@@ -324,7 +329,7 @@ export class VaultProxyRoute implements EdgeRoute {
         callerSub: verifiedLease.peerFp,
         service,
       })));
-      return errorResponse(503, SHAPE_U_ERROR_BODY);
+      return refused(503, SHAPE_U_ERROR_BODY);
     }
 
     // Production forward path: when the store supports `forward`
@@ -340,26 +345,19 @@ export class VaultProxyRoute implements EdgeRoute {
         upstreamBaseUrl: serviceConfig.upstreamBaseUrl,
         upstreamPath:    parsed.upstreamPath,
       };
-      // Production forward path. Two invariants enforced here:
-      //
-      //   1. forwardWithReceipt — emits ProxyCallReceipt + vault_proxy_call
-      //      metric exactly once per call (success OR upstream-error)
-      //      via the route's receipts/metrics emitters. Closes X-1 (the
-      //      forward path used to emit nothing — cloister-6e888b).
-      //   2. collapseWireShape — vault DO's debug-friendly error bodies
-      //      rewrap to the canonical cred-iso/v1 wire shapes before
-      //      returning to the client. Closes X-2 / Oracle O1+O2+O4.
-      //
-      // Vault DO still emits structured shapes for direct DO callers;
-      // both invariants are cred-iso/v1 route-boundary concerns.
-      const res = await forwardWithReceipt({
+      // Production forward path. The vault's Durable Object says what the
+      // call came to (`VaultOutcome`), and `proxiedResponse` writes from it
+      // the call's receipt and metric (X-1, cloister-6e888b) and the wire's
+      // response: the upstream's answer unchanged, the vault's own refusal
+      // in the canonical cred-iso/v1 shape (X-2 / Oracle O1+O2+O4).
+      return proxiedResponse({
         receipts:         this.receipts,
         metrics:          this.metrics,
         peerFp:           verifiedLease.peerFp,
         cfg:              serviceConfig,
         upstreamPath:     parsed.upstreamPath,
         requestSizeBytes: Number.parseInt(request.headers.get("content-length") ?? "0", 10) || 0,
-        forward: () => credentialStore.forward!(
+        request: () => credentialStore.forward!(
           verifiedLease.peerFp,
           service,
           verifiedLease.peerFp,
@@ -367,7 +365,6 @@ export class VaultProxyRoute implements EdgeRoute {
           declared,
         ),
       });
-      return collapseWireShape(res);
     }
 
     const lookup = service !== ""
@@ -388,6 +385,19 @@ export class VaultProxyRoute implements EdgeRoute {
     };
     return vaultProxyHandler(proxyReq);
   }
+}
+
+/**
+ * A refusal of the route's own: a gate refused the call before any request
+ * was made. It is written as the wire writes the vault's (`wireResponse`), so
+ * it has the canonical shape of its class and the reserved headers.
+ */
+function refused(
+  status: number,
+  body: string,
+  extraHeaders: Record<string, string> = {},
+): Promise<Response> {
+  return wireResponse({ kind: "refused", response: errorResponse(status, body, extraHeaders) });
 }
 
 /**

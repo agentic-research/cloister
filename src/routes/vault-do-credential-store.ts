@@ -14,10 +14,10 @@
 //     no-plaintext-RPC invariant holds end-to-end.
 //
 //   - `forward` — hands the entire Request to vault DO's `proxyRequest`,
-//     which decrypts + injects + fetches upstream inside the DO. The
-//     response is returned to the caller verbatim. Failures (404, 403,
-//     429) come back through the same channel; vault DO RPC throws
-//     collapse to a constant-shape 502.
+//     which decrypts + injects + fetches upstream inside the DO, and
+//     returns what the call came to (`VaultOutcome`): the vault's own
+//     refusal (404, 429, 400) or the upstream's answer. A vault DO RPC
+//     throw is `unknown`: whether a request was sent is not known.
 //
 // Per-bundle keying: the constructor takes `bundleIdName: string`. That
 // string is what `env.VAULT_STORE.idFromName(...)` is called with —
@@ -31,7 +31,7 @@ import type {
   CredentialLookup,
   CredentialStore,
 } from "./vault-proxy-credential-store.ts";
-import { errorResponse } from "./vault-proxy.ts";
+import { errorResponse, type VaultOutcome } from "./vault-proxy.ts";
 
 export interface VaultDoCredentialStoreDeps {
   /** Cloister env, must include `VAULT_STORE` binding for production use. */
@@ -116,10 +116,13 @@ export class VaultDoCredentialStore implements CredentialStore {
     callerSub: string,
     request:   Request,
     declared:  DeclaredService,
-  ): Promise<Response> {
+  ): Promise<VaultOutcome> {
     const ns = this.env.VAULT_STORE;
     if (!ns) {
-      return errorResponse(503, JSON.stringify({ error: "vault_unavailable" }));
+      return {
+        kind:     "refused",
+        response: errorResponse(503, JSON.stringify({ error: "vault_unavailable" })),
+      };
     }
 
     try {
@@ -131,9 +134,9 @@ export class VaultDoCredentialStore implements CredentialStore {
       // operators internally even though the wire-side 502 was
       // visible to clients. Now we emit a structured error log
       // capturing the exception class + message so wrangler tail /
-      // CF Workers Logs surface the failure for triage. The wire
-      // response stays the constant SHAPE_U_ERROR_BODY (no internal
-      // detail leaks to the caller).
+      // CF Workers Logs surface the failure for triage. The call's
+      // outcome is `unknown`, which the wire writes as the constant
+      // SHAPE_U_ERROR_BODY (no internal detail leaks to the caller).
       //
       // Bounded-cardinality fields only:
       // - service / bundleIdName: deploy-static identifiers
@@ -159,7 +162,7 @@ export class VaultDoCredentialStore implements CredentialStore {
         bead:            "cloister-6e6bfb",
         c5_bead:         "cloister-938b32",
       }));
-      return errorResponse(502, JSON.stringify({ error: "upstream_unavailable" }));
+      return { kind: "unknown" };
     }
   }
 }

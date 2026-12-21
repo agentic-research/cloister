@@ -25,29 +25,23 @@ const NVD_CRED = {
 };
 
 // ═══════════════════════════════════════════════════════════════════════════
-// ATTACK 1: Credential exfiltration via reflected headers
-// Attacker's goal: get the vault to send the API key back in the response
+// ATTACK 1: A session for the credential, returned to the caller
+// Attacker's goal: have the upstream set a cookie in answer to the credential
+// the vault injected, and use it with no vault between it and the upstream
 // ═══════════════════════════════════════════════════════════════════════════
 
-describe("ATTACK: credential exfiltration via headers", () => {
-  it("credential headers do NOT appear in sanitized response", async () => {
-    const { sanitizeResponse } = await getVault();
-
-    // Imagine upstream echoes back all request headers (some APIs do this in debug mode)
-    const upstream = new Response('{"debug": true}', {
-      headers: {
-        "Content-Type": "application/json",
-        "apiKey": SECRET_KEY,  // upstream echoes back the key we sent
-        "X-Echo-Authorization": "Bearer " + SECRET_KEY,
-        "X-Debug-Headers": JSON.stringify({ apiKey: SECRET_KEY }),
-      },
-    });
-
-    const safe = sanitizeResponse(upstream);
-    // None of the echoed credential headers should make it through
-    expect(safe.headers.get("apiKey")).toBeNull();
-    expect(safe.headers.get("X-Echo-Authorization")).toBeNull();
-    expect(safe.headers.get("X-Debug-Headers")).toBeNull();
+describe("ATTACK: a session the upstream sets for the vault's credential", () => {
+  it("stays in the vault: no Set-Cookie or Set-Cookie2 reaches the caller", async () => {
+    const { returnedResponse } = await import("../inject.ts");
+    const headers = new Headers({ "content-type": "application/json" });
+    headers.append("set-cookie", "session=granted-for-the-api-key; Path=/; HttpOnly");
+    headers.append("set-cookie", "csrf=abc; Path=/");
+    headers.append("set-cookie2", "session2=granted; Version=1");
+    const returned = returnedResponse(new Response('{"ok": true}', { headers }), "vault");
+    expect(returned.headers.get("set-cookie")).toBeNull();
+    expect(returned.headers.get("set-cookie2")).toBeNull();
+    expect(returned.headers.get("content-type")).toBe("application/json");
+    expect(await returned.text()).toBe('{"ok": true}');
   });
 });
 
@@ -334,13 +328,49 @@ describe("ATTACK: header injection via stored credential", () => {
 
   it("and refused again if one reaches the injection, instead of ending the header", async () => {
     const { injectCredential, InjectionRefused } = await import("../inject.ts");
-    expect(() => injectCredential({
-      injection: { kind: "headerNamed", name: "X-Api-Key" },
-      credential: "legit-key\r\nX-Injected: evil-value",
-      username: "svc",
-      upstreamBase: "https://api.example.com",
-      request: { method: "GET", upstreamPath: "", search: "", headers: [] },
-    })).toThrow(InjectionRefused);
+    let thrown: unknown;
+    try {
+      injectCredential({
+        injection: { kind: "headerNamed", name: "X-Api-Key" },
+        credential: "legit-key\r\nX-Injected: evil-value",
+        username: "svc",
+        upstreamBase: "https://api.example.com",
+        request: { method: "GET", upstreamPath: "", search: "", headers: [] },
+      });
+    } catch (e) {
+      thrown = e;
+    }
+    // The vault holds a secret to `secretRefusal` before it injects one, so
+    // one reaching the injection is the vault's broken invariant, not the
+    // caller's request: an Error, never an `InjectionRefused`, whose reason a
+    // caller is told.
+    expect(thrown).toBeInstanceOf(Error);
+    expect(thrown).not.toBeInstanceOf(InjectionRefused);
+    expect((thrown as Error).message).toBe("the credential holds a CR, LF or NUL, which a header cannot carry");
+  });
+
+  // The Durable Object holds a secret it has decrypted to `secretRefusal`
+  // before it injects one, and refuses the call as its own failure when it
+  // fails (test/vault-store.test.ts). A secret is a value the store would
+  // refuse exactly when the use refuses it, so the two cannot differ.
+  it("is the same rule when the vault stores a secret and when it is about to use one", async () => {
+    const { secretRefusal, validateCredentialPayload } = await getVault();
+    const secrets: Array<{ credential: string; username?: string }> = [
+      { credential: "" },
+      { credential: "a\r\nb" },
+      { credential: "a\u0000b" },
+      { credential: "ok", username: "u\nser" },
+      { credential: "x".repeat(8 * 1024 + 1) },
+      { credential: "ok", username: "u".repeat(257) },
+      { credential: "ok" },
+      { credential: "ok", username: "user" },
+    ];
+    for (const secret of secrets) {
+      const stored = validateCredentialPayload({ upstream: "https://api.example.com", allowedSubs: ["*"], ...secret });
+      expect(stored.ok ? null : stored.reason, JSON.stringify(secret).slice(0, 60)).toBe(secretRefusal(secret));
+    }
+    expect(secretRefusal({ credential: "ok", username: 7 })).toBe("username must be a string");
+    expect(secretRefusal({})).toBe("credential must be a non-empty string");
   });
 });
 

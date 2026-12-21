@@ -28,6 +28,7 @@
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 import type { DeclaredService } from "../../vault/src/inject.ts";
+import { refusal } from "../helpers/vault-outcome.ts";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {
@@ -126,13 +127,13 @@ describe("vault binding layer — distinct DO IDs per bundle", () => {
     // "correct" subject_fp (forged from somewhere) and "correct"
     // callerSub, the binding layer means there's no row in this DO.
     const probe = new Request("https://anything.invalid/", { method: "GET" });
-    const response = await stubB.proxyRequest(
+    const response = refusal(await stubB.proxyRequest(
       SUBJECT_FP_BUNDLE_A,            // forged subject_fp
       "binding-proxy-target",
       "bundle:a:legitimate",          // satisfies A's allowedSubs grammar
       probe,
       ANY_DECLARED,
-    );
+    ));
 
     expect(response.status).toBe(404);
     const body = await response.text();
@@ -218,13 +219,13 @@ describe("vault SQL row layer — subject_fp filter inside a shared DO", () => {
     // "proxy-shared-svc") row doesn't exist; clean 404 with no
     // credential leak.
     const probe = new Request("https://anything.invalid/", { method: "GET" });
-    const response = await stub.proxyRequest(
+    const response = refusal(await stub.proxyRequest(
       SUBJECT_FP_BUNDLE_A,
       "proxy-shared-svc",
       "bundle:b:legitimate",
       probe,
       ANY_DECLARED,
-    );
+    ));
 
     expect(response.status).toBe(404);
     const body = await response.text();
@@ -291,13 +292,13 @@ describe("vault composite — subject_fp forge + manifest mistake", () => {
     // enumeration oracle — the no-payload-leak invariant survives the
     // shape collapse.
     const probe = new Request("https://anything.invalid/", { method: "GET" });
-    const response = await stub.proxyRequest(
+    const response = refusal(await stub.proxyRequest(
       SUBJECT_FP_BUNDLE_B,             // forged
       "composite-target",
       "bundle:a:malicious-payload",    // fails B's allowedSubs
       probe,
       ANY_DECLARED,
-    );
+    ));
 
     expect(response.status).toBe(404);
     const body = await response.text();

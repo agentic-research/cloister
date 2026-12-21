@@ -16,11 +16,14 @@ import {
   injectCredential,
   outboundRequest,
   passthroughRequest,
+  returnedResponse,
+  type CarriedCredential,
   type Injection,
 } from "../../vault/src/inject.ts";
+import { buildDenialAuditEntry } from "../../vault/src/handler.ts";
 import type { VerifiedLease } from "../routes/lease-middleware.ts";
 import { findForbiddenReceiptField } from "./receipt-guard.ts";
-import { logEvent } from "../obs/log.ts";
+import { describeError, logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
 
 /**
@@ -69,6 +72,59 @@ export interface VaultProxyService {
  */
 export interface UpstreamFetcher {
   fetch: (request: Request) => Promise<Response>;
+}
+
+/**
+ * What a call through the vault came to. Each path that makes a request to
+ * an upstream returns one: the vault's Durable Object, the audit
+ * passthrough, and the route's own gates. The route writes the wire's
+ * response from it (`wireResponse`) and the call's receipt
+ * (`proxiedResponse`), so the vault's own refusal and the upstream's answer
+ * are told apart by what happened, never by a status, which both may give
+ * (credential-isolation/v1, `wire/error-responses.md` "Upstream
+ * pass-through"; ADR-0082, amended 2026-12-21).
+ *
+ * - `refused`: the vault sent no request. A gate refused the call, or the
+ *   vault could not make it. `response` is the vault's own.
+ * - `answered`: the upstream answered. `response` is its answer, unchanged.
+ * - `unreached`: the request was sent and failed before an answer.
+ * - `unknown`: the vault failed, so whether a request was sent is not known.
+ */
+export type VaultOutcome =
+  | { readonly kind: "refused";   readonly response: Response }
+  | { readonly kind: "answered";  readonly response: Response }
+  | { readonly kind: "unreached" }
+  | { readonly kind: "unknown" };
+
+/**
+ * Make a request to an upstream: what it answered, as the caller receives it
+ * (`returnedResponse`, by whose credential the request carried), or
+ * `unreached` when the request failed before an answer. Every path that
+ * sends one sends it here, the vault's Durable Object's included, so a
+ * failed request is one outcome however it was made.
+ *
+ * The failure is logged by its type alone. A fetch error's message can name
+ * the URL, and the URL's query can hold the credential (`queryParam`) or the
+ * caller's own secrets.
+ */
+export async function requestUpstream(
+  request: Request,
+  fetcher: (request: Request) => Promise<Response>,
+  credential: CarriedCredential,
+): Promise<VaultOutcome> {
+  let answer: Response;
+  try {
+    answer = await fetcher(request);
+  } catch (err) {
+    logEvent("error", {
+      target:   "vault-proxy",
+      op:       "upstream-request",
+      outcome:  "unreached",
+      err_type: describeError(err).type,
+    });
+    return { kind: "unreached" };
+  }
+  return { kind: "answered", response: returnedResponse(answer, credential) };
 }
 
 /**
@@ -250,17 +306,28 @@ async function proxyWithReceipt(
 }
 
 /**
- * Forward-path telemetry shim — mirrors `proxyWithReceipt`'s emit
- * shape for the production composition where the route delegates the
- * full Request to vault DO via `CredentialStore.forward`. Closes
- * X-1 from the 2026-05-18 adversarial cycle: pre-shim the forward
- * branch emitted NO receipts + NO metrics, leaving master claim #3
- * (audit-by-receipt) FALSE in production.
+ * The response the route writes for a call through the vault, and the
+ * call's receipt and metric. The production paths, the vault's Durable
+ * Object (`CredentialStore.forward`) and the audit passthrough, both come
+ * through here. Closes X-1 from the 2026-05-18 adversarial cycle, where the
+ * forward branch emitted no receipt (cloister-6e888b).
  *
- * Per cloister-6e888b. Receipt shape per
- * `leyline-schema-spec/credential-isolation/v1/wire/receipt-commitment.md`.
+ * A receipt records each call that sent the upstream a request, or may have
+ * (`leyline-schema-spec/credential-isolation/v1/wire/receipt-commitment.md`:
+ * "every proxy call (success OR upstream error)"). Its `upstreamStatus` is
+ * the upstream's status when it `answered`, 502 when the request was
+ * `unreached` (the spec's "connection-failed proxied as 502"), and 0 when
+ * the outcome is `unknown`: a request may have been made and its status is
+ * not known, which a missing receipt could not say (Interlace §13.2,
+ * silence is evidence). A call the vault `refused` sent nothing, so it has
+ * no upstream status to record; the gate that refused it logs the denial
+ * (`buildDenialAuditEntry`).
+ *
+ * `request` throwing is a defect, never an outcome: it is logged by the
+ * error's type and written as `unknown`, so the caller gets the wire's 502
+ * and not the platform's own error page.
  */
-export async function forwardWithReceipt(
+export async function proxiedResponse(
   args: {
     receipts?:         ReceiptEmitter;
     metrics?:          MetricEmitter;
@@ -268,18 +335,24 @@ export async function forwardWithReceipt(
     cfg:               VaultProxyService;
     upstreamPath:      string;
     requestSizeBytes:  number;
-    forward:           () => Promise<Response>;
+    request:           () => Promise<VaultOutcome>;
   },
 ): Promise<Response> {
   const startMs = Date.now();
-  let status = 0;
-  let respSize = 0;
+  let outcome: VaultOutcome;
   try {
-    const res = await args.forward();
-    status = res.status;
-    respSize = peekResponseSize(res);
-    return res;
-  } finally {
+    outcome = await args.request();
+  } catch (err) {
+    logEvent("error", {
+      target:   "vault-proxy",
+      op:       "proxy-call",
+      outcome:  "unknown",
+      err_type: describeError(err).type,
+    });
+    outcome = { kind: "unknown" };
+  }
+  const status = receiptStatus(outcome);
+  if (status !== null) {
     emitProxyCallTelemetry(args.receipts, args.metrics, {
       peerFp:            args.peerFp,
       cfg:               args.cfg,
@@ -287,12 +360,23 @@ export async function forwardWithReceipt(
       startMs,
       status,
       requestSizeBytes:  args.requestSizeBytes,
-      responseSizeBytes: respSize,
+      responseSizeBytes: outcome.kind === "answered" ? peekResponseSize(outcome.response) : 0,
     });
+  }
+  return wireResponse(outcome);
+}
+
+/** The status a receipt records for an outcome, or null when it gets none. */
+function receiptStatus(outcome: VaultOutcome): number | null {
+  switch (outcome.kind) {
+    case "answered":  return outcome.response.status;
+    case "unreached": return 502;
+    case "unknown":   return 0;
+    case "refused":   return null;
   }
 }
 
-/** Shared between `proxyWithReceipt` + `forwardWithReceipt` — single
+/** Shared between `proxyWithReceipt` + `proxiedResponse` — single
  *  source of truth for receipt + metric field shape. */
 function emitProxyCallTelemetry(
   receipts: ReceiptEmitter | undefined,
@@ -484,7 +568,7 @@ async function proxyToUpstream(
  * the service upstream, carrying its own credential (e.g. Claude Code Max's
  * OAuth bearer, sent as `X-Harness-Authorization` because the lease holds the
  * `Authorization` of the caller's hop), injecting NOTHING. Streams the
- * response through. The route wraps this in `forwardWithReceipt`, so the call
+ * response through. The route wraps this in `proxiedResponse`, so the call
  * is still on the receipt chain — this is **audit, not custody**: cloister
  * observes + records but holds no credential.
  *
@@ -497,13 +581,17 @@ async function proxyToUpstream(
  * query out, and stripped only the lease and `host`, so the caller's address
  * and the platform's hop fields reached the upstream. A path or a query that
  * could name another host is refused, and nothing is requested.
+ *
+ * It returns what the call came to (`VaultOutcome`), as the vault's Durable
+ * Object does, and sends the request through `requestUpstream`.
  */
 export async function passthroughToUpstream(
   cfg: VaultProxyService,
   upstreamPath: string,
   request: Request,
   upstream: UpstreamFetcher,
-): Promise<Response> {
+  callerSub: string,
+): Promise<VaultOutcome> {
   let upstreamRequest: Request;
   try {
     const out = passthroughRequest({
@@ -518,9 +606,18 @@ export async function passthroughToUpstream(
     upstreamRequest = await outboundRequest(out, request);
   } catch (e) {
     if (!(e instanceof InjectionRefused)) throw e;
-    return errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message }));
+    console.log(JSON.stringify(buildDenialAuditEntry({
+      event:   "request_refused",
+      callerSub,
+      service: cfg.name,
+      reason:  e.message,
+    })));
+    return {
+      kind:     "refused",
+      response: errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message })),
+    };
   }
-  return upstream.fetch(upstreamRequest);
+  return requestUpstream(upstreamRequest, (r) => upstream.fetch(r), "caller");
 }
 
 function rejection(status: 401 | 403 | 404): Response {
@@ -590,45 +687,17 @@ export const CONSTANT_TIME_ERROR_BODY = JSON.stringify({
 });
 
 /**
- * Canonical body for upstream-failure outcomes (502 / 503). By the
- * time an attacker sees a U-shape they've already passed every
- * access check (lease, scope, service-declaration, allowedSubs), so
- * collapsing 502 (upstream unreachable) + 503 (vault unavailable) +
- * any other 5xx-class transient does NOT leak access info. The
- * collapse closes Oracle O2 (the undocumented `vault_unavailable`
- * shape) from the 2026-05-18 adversarial cycle.
- *
- * Status codes still differentiate the operator signal (502 = we
- * tried + upstream failed; 503 = substrate transient). Only the
- * body bytes collapse.
+ * Canonical body for the upstream class (502 / 503, Shape U): the call could
+ * not be served, because the vault could not make or send its request,
+ * something the call needs was unavailable, or the upstream answered 502 or
+ * 503 itself. The body is the same bytes for each, and closes Oracle O2 (the
+ * undocumented `vault_unavailable` shape) from the 2026-05-18 adversarial
+ * cycle.
  */
 export const SHAPE_U_ERROR_BODY = JSON.stringify({
   error: "upstream_unavailable",
 });
 
-/**
- * Wire-shape collapse for cred-iso/v1 responses. The route layer
- * owns the wire contract; vault DO emits its own debug-friendly
- * bodies (`{error: "not_found", service: ...}`, etc.) which are
- * appropriate for direct DO callers but leak substrate identity +
- * registry membership when forwarded verbatim to the wire (Oracle
- * O1 + O4, 2026-05-18 cycle).
- *
- * Two canonical wire shapes, picked by status code class:
- *
- *   - 401 / 403 / 404 / 429 → CONSTANT_TIME_ERROR_BODY
- *     ("access failure" class — byte-equal so an attacker who
- *     lacks credential context can't distinguish which failure
- *     gate fired)
- *   - 502 / 503 → SHAPE_U_ERROR_BODY ("upstream failure" class —
- *     byte-equal across substrate-vs-network-transient outcomes)
- *
- * 2xx + other statuses pass through verbatim — those are
- * upstream-authored bodies the route just relays.
- *
- * Retry-After + other forward-relevant headers from the source
- * Response are preserved.
- */
 /**
  * Response headers the proxy CONTROLS on every response it emits — never
  * copied from upstream. Per credential-isolation/v1
@@ -653,30 +722,83 @@ export const RESERVED_RESPONSE_HEADERS: readonly string[] = Object.freeze([
  */
 export const PROXY_SERVER_HEADER_VALUE = "cloister/credential-isolation/v1";
 
-export async function collapseWireShape(res: Response): Promise<Response> {
+/**
+ * The response the wire carries for what a call came to
+ * (`leyline-schema-spec/credential-isolation/v1/wire/error-responses.md`).
+ * The route owns the wire contract. The vault's Durable Object writes
+ * bodies for direct callers (`{error: "not_found", service: ...}`), which
+ * would name the substrate and the registry's members on the wire (Oracle
+ * O1 + O4, 2026-05-18 cycle), so its refusals are collapsed here.
+ *
+ * - `answered`: the upstream's answer, unchanged, with the proxy's `Server`
+ *   ("All other upstream response headers MUST pass through unchanged",
+ *   `proxy-envelope.md`). Its own 401, 404 or 429 is its authored error and
+ *   reaches the caller whole. Its 502 or 503 is written as Shape U, the one
+ *   upstream status the spec has the proxy collapse.
+ * - `refused`: the vault's own response in the shape of its class. 401,
+ *   403, 404 and 429 are Shape R, byte-equal so a caller cannot tell which
+ *   gate refused it; 502 and 503 are Shape U. Any other status, such as the
+ *   400 of a request the injection refuses, is the vault's own body.
+ * - `unreached` and `unknown`: Shape U's 502.
+ *
+ * A collapsed response keeps its status, and Shape R its `Retry-After`
+ * (`collapsed`). Every response carries the reserved headers
+ * (`stampReservedHeaders`).
+ */
+export async function wireResponse(outcome: VaultOutcome): Promise<Response> {
+  switch (outcome.kind) {
+    case "answered":
+      return stampReservedHeaders(isUpstreamFailure(outcome.response.status)
+        ? await collapsed(outcome.response)
+        : outcome.response);
+    case "refused":
+      return stampReservedHeaders(await collapsed(outcome.response));
+    case "unreached":
+    case "unknown":
+      return stampReservedHeaders(errorResponse(502, SHAPE_U_ERROR_BODY));
+  }
+}
+
+/** The access class: a gate refused the caller (Shape R). */
+function isAccessFailure(status: number): boolean {
+  return status === 401 || status === 403 || status === 404 || status === 429;
+}
+
+/** The upstream class: no upstream could answer (Shape U). */
+function isUpstreamFailure(status: number): boolean {
+  return status === 502 || status === 503;
+}
+
+/**
+ * A response in the canonical shape of its class, or the response itself when
+ * its status is in neither class. The body it replaces is cancelled, never
+ * read. Shape R keeps the status and `Retry-After`, which the spec keeps on a
+ * 429. Shape U keeps the status alone: it is written for the vault's own
+ * failures and the upstream's 502 and 503 alike, and only a caller the gates
+ * admitted reaches the upstream, so a header the upstream wrote, its
+ * `Retry-After` among them, would vary with the caller's authorization, which
+ * no header on an error path may do (error-responses.md, "Header invariants
+ * on error paths").
+ */
+async function collapsed(res: Response): Promise<Response> {
   const status = res.status;
-  if (status >= 200 && status < 400) return stampReservedHeaders(res);
-
-  const isAccessFailure   = status === 401 || status === 403 || status === 404 || status === 429;
-  const isUpstreamFailure = status === 502 || status === 503;
-  if (!isAccessFailure && !isUpstreamFailure) return res;
-
-  // Drain the upstream body so its plaintext doesn't leak via any
-  // mistake at a later layer.
-  await res.arrayBuffer().catch(() => {});
-
-  const canonicalBody = isAccessFailure ? CONSTANT_TIME_ERROR_BODY : SHAPE_U_ERROR_BODY;
-  const extra: Record<string, string> = {};
-  const retryAfter = res.headers.get("retry-after");
-  if (retryAfter) extra["retry-after"] = retryAfter;
-  return stampReservedHeaders(errorResponse(status, canonicalBody, extra));
+  if (isAccessFailure(status)) {
+    await res.body?.cancel();
+    const retryAfter = res.headers.get("retry-after");
+    return errorResponse(status, CONSTANT_TIME_ERROR_BODY, retryAfter === null ? {} : { "retry-after": retryAfter });
+  }
+  if (isUpstreamFailure(status)) {
+    await res.body?.cancel();
+    return errorResponse(status, SHAPE_U_ERROR_BODY);
+  }
+  return res;
 }
 
 /**
  * Set the proxy-controlled response headers, overwriting anything upstream
- * sent under the same names. Every other header passes through untouched —
- * the vector calls out Content-Type / Content-Length / Transfer-Encoding /
- * Set-Cookie specifically, because body framing breaks if any are mutated.
+ * sent under the same names. Every other header the caller receives passes
+ * through untouched: what it receives of the upstream's is
+ * `returnedResponse`'s to say (vault/src/inject.ts).
  *
  * Applied to error responses too. The vector's cases are success-shaped, but
  * `Server` identifies the proxy on every response it emits; a FIXED value

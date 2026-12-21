@@ -19,6 +19,7 @@ export type VaultDenialEvent =
   | "credential_missing"    // no row + no row→ACL leakage (both branches collapse to 404)
   | "credential_denied"     // row exists, callerSub not in allowedSubs (wire-collapsed to 404)
   | "credential_upstream_mismatch" // the declared upstream is not the one the credential was stored for (wire 404, ADR-0082 §2)
+  | "request_refused"       // the request cannot be made as the service declares it, so none is sent (wire 400, ADR-0082 §1)
   | "lease_failed"          // verifyAndUpsertLease returned non-ok (wire 401)
   | "service_undeclared"    // service not in manifest (wire 404)
   | "manifest_deny"         // serviceConfig.defaultAllowedSubs rejected peerFp (wire 404)

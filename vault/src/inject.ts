@@ -89,6 +89,24 @@ export const CALLER_CREDENTIAL_HEADERS: readonly string[] = Object.freeze([
 ]);
 
 /**
+ * Whose credential a request to an upstream carries: the one the vault holds
+ * for the service, or the caller's own, in an audit passthrough. It decides
+ * which of the caller's headers the request carries (`forwardedHeaders`) and
+ * which of the upstream's the answer returns (`returnedResponse`).
+ */
+export type CarriedCredential = "vault" | "caller";
+
+/**
+ * The upstream's response fields that set state its client presents back as
+ * who it is, by lowercase name: a cookie (RFC 6265 §4.1), and `Set-Cookie2`,
+ * which RFC 6265 obsoletes and an older client still reads (RFC 2965).
+ */
+export const UPSTREAM_STATE_HEADERS: readonly string[] = Object.freeze([
+  "set-cookie",
+  "set-cookie2",
+]);
+
+/**
  * What the declaration says about the service a call is for (ADR-0082 §2).
  * The route passes it to the vault, which applies it to the credential it holds.
  */
@@ -124,7 +142,11 @@ export interface Outbound {
   rewriteBody?: (callerBody: string) => string;
 }
 
-/** A request this injection cannot serve, such as a `bodyField` call whose body is not a JSON object. */
+/**
+ * A request this injection cannot serve, such as a `bodyField` call whose body
+ * is not a JSON object. Its message is the reason the caller is told, in a 400,
+ * so it says what is wrong with the request and nothing of the credential.
+ */
 export class InjectionRefused extends Error {
   override readonly name = "InjectionRefused";
 }
@@ -250,7 +272,7 @@ export function upstreamUrl(base: string, upstreamPath: string, search: string):
  */
 export function forwardedHeaders(
   headers: Iterable<[string, string]>,
-  credential: "vault" | "caller",
+  credential: CarriedCredential,
 ): Array<[string, string]> {
   const entries = [...headers].map(([name, value]): [string, string] => [name.toLowerCase(), value]);
   const connectionOptions = new Set(
@@ -272,6 +294,32 @@ export function forwardedHeaders(
     forwarded.push([name, value]);
   }
   return forwarded;
+}
+
+/**
+ * The upstream's answer as the caller receives it: unchanged, but for the
+ * state the upstream sets for the identity the request carried
+ * (`UPSTREAM_STATE_HEADERS`) when that identity is the vault's.
+ *
+ * A cookie the upstream sets in answer to the vault's credential is its
+ * session for that credential, and a caller that held it could act as the
+ * credential with no vault between it and the upstream. The vault holds the
+ * credential so that no caller does (ADR-0082 §2), so it returns none, as a
+ * request with its credential carries none of the caller's cookies
+ * (`forwardedHeaders`), and keeps none: each request authenticates with the
+ * credential afresh. With the caller's own credential, in an audit
+ * passthrough, the state is the caller's, and the answer returns whole.
+ */
+export function returnedResponse(response: Response, credential: CarriedCredential): Response {
+  if (credential === "caller") return response;
+  if (!UPSTREAM_STATE_HEADERS.some((name) => response.headers.has(name))) return response;
+  const headers = new Headers(response.headers);
+  for (const name of UPSTREAM_STATE_HEADERS) headers.delete(name);
+  return new Response(response.body, {
+    status:     response.status,
+    statusText: response.statusText,
+    headers,
+  });
 }
 
 /**
@@ -304,10 +352,13 @@ export function injectCredential(input: {
   const headers = forwardedHeaders(request.headers, "vault");
   // An injected header overwrites one the caller sent: the caller never
   // controls the credential field (injection-collision.json). A line break in
-  // the value would end the header, so it is refused rather than sent.
+  // the value would end the header, so it is refused rather than sent. The
+  // vault holds a secret to `secretRefusal` before it injects one, so this is
+  // a broken invariant, never the caller's request: an Error, and never an
+  // `InjectionRefused`, whose reason a caller is told.
   const setHeader = (name: string, value: string): void => {
     if (/[\r\n\0]/.test(value)) {
-      throw new InjectionRefused("the credential holds a CR, LF or NUL, which a header cannot carry");
+      throw new Error("the credential holds a CR, LF or NUL, which a header cannot carry");
     }
     const lower = name.toLowerCase();
     for (let i = headers.length - 1; i >= 0; i--) if (headers[i][0] === lower) headers.splice(i, 1);
@@ -339,8 +390,10 @@ export function injectCredential(input: {
       return { method, url, headers, rewriteBody: (body) => setJsonField(body, path, credential) };
     }
     default: {
+      // The declaration's reader admits no other kind, so this is a broken
+      // invariant too, not the caller's request.
       const unknown: never = injection;
-      throw new InjectionRefused(`unknown injection ${JSON.stringify(unknown)}`);
+      throw new Error(`unknown injection ${JSON.stringify(unknown)}`);
     }
   }
   return { method, url, headers };
@@ -378,6 +431,28 @@ export async function outboundRequest(out: Outbound, caller: Request): Promise<R
 }
 
 /**
+ * Why a dotted path is not one a `bodyField` injection sets, or null when it
+ * is: a segment that is empty, which would set a field named "", or one that
+ * is `__proto__`, `constructor` or `prototype`, which reaches an object's
+ * prototype rather than a field of it. The declaration's reader holds a
+ * declared path to it, and the injection again before it sets a field, so the
+ * two cannot differ on what a path is.
+ */
+export function bodyFieldPathRefusal(path: string): string | null {
+  const segments = path.split(".");
+  if (segments.some((segment) => segment === "")) {
+    return "must not contain empty dotted segments (split on '.' yields no empty parts)";
+  }
+  if (segments.some((segment) => PROTOTYPE_SEGMENTS.includes(segment))) {
+    return `must not name ${PROTOTYPE_SEGMENTS.join(", ")}, which reach an object's prototype rather than a field`;
+  }
+  return null;
+}
+
+/** The segments that reach an object's prototype through a property access. */
+const PROTOTYPE_SEGMENTS: readonly string[] = Object.freeze(["__proto__", "constructor", "prototype"]);
+
+/**
  * Set the field at a dotted `path` in a JSON object body, creating missing
  * intermediate objects, and serialize it with sorted keys. LLO's vectors pin
  * sorted keys (injection-fixtures.json, injection-collision.json), although
@@ -397,12 +472,12 @@ function setJsonField(body: string, path: string, value: string): string {
     }
   }
   if (!isObject(doc)) throw new InjectionRefused("bodyField: the request body is not a JSON object");
+  // The declaration's reader holds a declared path to `bodyFieldPathRefusal`,
+  // so a path it refuses here is a broken invariant, never the caller's
+  // request, whose reason a caller would be told.
+  const refusal = bodyFieldPathRefusal(path);
+  if (refusal !== null) throw new Error(`bodyField: the path ${JSON.stringify(path)} ${refusal}`);
   const segments = path.split(".");
-  // The path is declared and checked at manifest load; this keeps a segment
-  // from ever reaching an object's prototype instead of a field.
-  if (segments.some((s) => s === "__proto__" || s === "constructor" || s === "prototype")) {
-    throw new InjectionRefused(`bodyField: the path ${JSON.stringify(path)} names a prototype, not a field`);
-  }
   let cursor = doc;
   for (const segment of segments.slice(0, -1)) {
     const next = cursor[segment];

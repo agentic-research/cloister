@@ -217,13 +217,25 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
   it("refuses a credential that would end a header, instead of sending it", async () => {
     const { injectCredential, InjectionRefused } = await import("../inject.ts");
     for (const injection of [{ kind: "authorizationBearer" as const }, { kind: "headerNamed" as const, name: "x-api-key" }]) {
-      expect(() => injectCredential({
-        injection,
-        credential: "legit-key\r\nX-Injected: evil-value",
-        username: "svc",
-        upstreamBase: "https://api.example.com",
-        request: caller({}),
-      })).toThrow(InjectionRefused);
+      let thrown: unknown;
+      try {
+        injectCredential({
+          injection,
+          credential: "legit-key\r\nX-Injected: evil-value",
+          username: "svc",
+          upstreamBase: "https://api.example.com",
+          request: caller({}),
+        });
+      } catch (e) {
+        thrown = e;
+      }
+      // The vault holds a secret to `secretRefusal` before it injects one, so
+      // one reaching the injection is the vault's broken invariant, not the
+      // caller's request: an Error, never an `InjectionRefused`, whose reason
+      // a caller is told.
+      expect(thrown).toBeInstanceOf(Error);
+      expect(thrown).not.toBeInstanceOf(InjectionRefused);
+      expect((thrown as Error).message).toBe("the credential holds a CR, LF or NUL, which a header cannot carry");
     }
   });
 
@@ -255,6 +267,31 @@ describe("injectCredential (the one injection, ADR-0082 §1)", () => {
     expect(rewrite("")).toBe('{"auth":{"client_secret":"s"}}');
     for (const notAnObject of ["[1]", "\"text\"", "not json", '{"id":12345678901234567890}']) {
       expect(() => rewrite(notAnObject)).toThrow(InjectionRefused);
+    }
+  });
+
+  // The declaration's reader refuses such a path (bodyFieldPathRefusal,
+  // test/manifest/vault-proxy-services.test.ts), so one reaching the
+  // injection is a broken invariant: an Error, never the caller's 400.
+  it("refuses a declared path that reaches a prototype, as its own failure and not the caller's", async () => {
+    const { injectCredential, InjectionRefused } = await import("../inject.ts");
+    for (const path of ["__proto__.polluted", "auth.constructor", "a..b"]) {
+      const rewrite = injectCredential({
+        injection: { kind: "bodyField", path },
+        credential: "s",
+        username: "svc",
+        upstreamBase: "https://api.example.com",
+        request: { ...caller({ "Content-Type": "application/json" }), method: "POST" },
+      }).rewriteBody!;
+      let thrown: unknown;
+      try {
+        rewrite('{"auth":{}}');
+      } catch (e) {
+        thrown = e;
+      }
+      expect(thrown, path).toBeInstanceOf(Error);
+      expect(thrown, path).not.toBeInstanceOf(InjectionRefused);
+      expect(({} as Record<string, unknown>).polluted).toBeUndefined();
     }
   });
 });

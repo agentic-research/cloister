@@ -33,18 +33,43 @@ const ECHO_HOSTS = new Set(
 const REDIRECT_HOST = "redirect.test";
 const REDIRECT_TARGET = "https://api.openai.com/v1/redirected";
 
+// An upstream that answers with the status its path names (`/status/<code>`)
+// and the headers an upstream sends: its cookies, a rate limit, its server, a
+// link to its next page and a request id, and `Retry-After` with a 429. Its
+// body lists the headers it sent, so a test compares what the caller receives
+// with what the upstream answered (ADR-0082, amended 2026-12-21).
+const ANSWER_HOST = "answer.test";
+const ANSWER_HEADERS: Array<[string, string]> = [
+  ["content-type", "application/json"],
+  ["set-cookie", "session=opaque-FAKE; Path=/; HttpOnly"],
+  ["set-cookie", "region=eu; Path=/"],
+  ["x-ratelimit-remaining", "59"],
+  ["server", "envoy"],
+  ["link", `<https://${ANSWER_HOST}/status/200?page=2>; rel="next"`],
+  ["x-request-id", "answer-request-1"],
+];
+
 /**
  * The worker's outbound network in tests (ADR-0082 §5). A request to a host
  * the injection vectors name is echoed back as JSON: its method, URL,
  * headers and body. That lets the conformance test compare what the vault
  * actually sent upstream with what a vector pins. A request to
- * `REDIRECT_HOST` is answered with a redirect to an echoed host. Every other
- * outbound request is answered 502, so no test reaches the real network.
+ * `REDIRECT_HOST` is answered with a redirect to an echoed host, and one to
+ * `ANSWER_HOST` with the status its path names. Every other outbound request
+ * is answered 502, so no test reaches the real network.
  */
 async function testOutbound(request: Request): Promise<Response> {
   const url = new URL(request.url);
   if (url.host === REDIRECT_HOST) {
     return new Response(null, { status: 307, headers: { location: REDIRECT_TARGET } });
+  }
+  if (url.host === ANSWER_HOST) {
+    const named = /^\/status\/([2-5][0-9][0-9])$/.exec(url.pathname);
+    const status = named === null ? 200 : Number(named[1]);
+    const headers = new Headers(ANSWER_HEADERS);
+    if (status === 429) headers.set("retry-after", "7");
+    const sent = [...headers];
+    return new Response(JSON.stringify({ answeredBy: ANSWER_HOST, status, headers: sent }), { status, headers });
   }
   if (!ECHO_HOSTS.has(url.host)) {
     return new Response(`no network in tests: ${url.host}`, { status: 502 });

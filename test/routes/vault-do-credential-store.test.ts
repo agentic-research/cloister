@@ -10,14 +10,17 @@
 //     Request to vault DO so plaintext bytes never cross the trust boundary.
 //
 // These tests pin the wiring of the production impl: that it calls
-// `idFromName(bundleIdName)` faithfully, threads args + body, propagates
-// non-2xx upstream responses, and degrades gracefully when the DO RPC
-// throws. Integration against a REAL vault DO is D3 (cloister-e2d38a).
+// `idFromName(bundleIdName)` faithfully, threads args + body, returns what
+// the vault says the call came to (`VaultOutcome`) as it came, and reads a
+// DO RPC throw as `unknown`. Integration against a REAL vault DO is D3
+// (cloister-e2d38a).
 
 import { describe, expect, it } from "vitest";
 import { VaultDoCredentialStore } from "../../src/routes/vault-do-credential-store.ts";
+import type { VaultOutcome } from "../../src/routes/vault-proxy.ts";
 import type { Env } from "../../src/types.ts";
 import type { DeclaredService } from "../../vault/src/inject.ts";
+import { answer, refusal } from "../helpers/vault-outcome.ts";
 
 const TEST_PEER_FP = "sha256:test-peer-d1";
 const TEST_SERVICE = "openai";
@@ -40,7 +43,7 @@ interface ProxyRequestCall {
 }
 
 interface FakeStubBehavior {
-  respondWith?: Response;
+  respondWith?: VaultOutcome;
   throwWith?:   Error;
 }
 
@@ -64,10 +67,10 @@ function fakeNamespace(behavior: FakeStubBehavior): {
           callerSub: string,
           incomingRequest: Request,
           declared: DeclaredService,
-        ): Promise<Response> {
+        ): Promise<VaultOutcome> {
           calls.push({ subjectFp, service, callerSub, incomingRequest, declared });
           if (behavior.throwWith) throw behavior.throwWith;
-          return behavior.respondWith ?? new Response("ok", { status: 200 });
+          return behavior.respondWith ?? { kind: "answered", response: new Response("ok", { status: 200 }) };
         },
       } as unknown as DurableObjectStub;
     },
@@ -105,14 +108,17 @@ describe("VaultDoCredentialStore.forward — delegation", () => {
     expect(calls[0].declared).toBe(TEST_DECLARED);
   });
 
-  it("returns the vault-DO Response faithfully (200 + body)", async () => {
+  it("returns the upstream's answer as the vault gave it (200 + body)", async () => {
     const upstreamBody = JSON.stringify({ choices: [{ text: "ok" }] });
     const { ns } = fakeNamespace({
-      respondWith: new Response(upstreamBody, { status: 200, headers: { "x-foo": "bar" } }),
+      respondWith: {
+        kind:     "answered",
+        response: new Response(upstreamBody, { status: 200, headers: { "x-foo": "bar" } }),
+      },
     });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    const res = answer(await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED));
     expect(res.status).toBe(200);
     expect(res.headers.get("x-foo")).toBe("bar");
     expect(await res.text()).toBe(upstreamBody);
@@ -120,40 +126,48 @@ describe("VaultDoCredentialStore.forward — delegation", () => {
 });
 
 describe("VaultDoCredentialStore.forward — failure propagation", () => {
-  it("propagates 404 (constant-shape collapsed) from vault DO unchanged", async () => {
+  it("returns the vault's 404 refusal as it came (the route collapses it)", async () => {
     const body = JSON.stringify({ error: "not_found" });
-    const { ns } = fakeNamespace({ respondWith: new Response(body, { status: 404 }) });
+    const { ns } = fakeNamespace({ respondWith: { kind: "refused", response: new Response(body, { status: 404 }) } });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    const res = refusal(await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED));
     expect(res.status).toBe(404);
     expect(await res.text()).toBe(body);
   });
 
-  it("propagates 429 rate-limit responses from vault DO unchanged (preserves retry-after)", async () => {
+  it("returns the vault's 429 refusal as it came (preserves retry-after)", async () => {
     const { ns } = fakeNamespace({
-      respondWith: new Response(JSON.stringify({ error: "rate_limited" }), {
-        status: 429,
-        headers: { "retry-after": "7" },
-      }),
+      respondWith: {
+        kind:     "refused",
+        response: new Response(JSON.stringify({ error: "rate_limited" }), {
+          status: 429,
+          headers: { "retry-after": "7" },
+        }),
+      },
     });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    const res = refusal(await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED));
     expect(res.status).toBe(429);
     expect(res.headers.get("retry-after")).toBe("7");
   });
 
-  it("returns a 502 with no internals when vault DO RPC throws", async () => {
+  // The RPC may fail after the vault made its request, so whether one was
+  // sent is not known. The outcome carries nothing of the error; the route
+  // writes Shape U's 502 for it (`wireResponse`).
+  it("reads a vault DO RPC throw as unknown, carrying nothing of the error", async () => {
     const { ns } = fakeNamespace({ throwWith: new Error("DO RPC: connection reset by peer") });
     const store = new VaultDoCredentialStore({ env: envWith(ns), bundleIdName: "router" });
 
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
-    expect(res.status).toBe(502);
-    const body = await res.json() as { error: string; message?: string };
-    expect(body.error).toBe("upstream_unavailable");
-    expect(JSON.stringify(body)).not.toContain("connection reset");
-    expect(JSON.stringify(body)).not.toContain("DO RPC");
+    const orig = console.error;
+    console.error = () => {};
+    try {
+      const outcome = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+      expect(outcome).toEqual({ kind: "unknown" });
+    } finally {
+      console.error = orig;
+    }
   });
 
   it("emits a structured console.error capturing the exception class + message on RPC throw (Obs O-OBS-4 + cloister-938b32)", async () => {
@@ -279,9 +293,9 @@ describe("VaultDoCredentialStore — per-bundle isolation seam", () => {
 });
 
 describe("VaultDoCredentialStore — missing binding", () => {
-  it("returns 503 from forward when env.VAULT_STORE is unset (defensive: composition should not build this in that case)", async () => {
+  it("refuses with 503 when env.VAULT_STORE is unset (defensive: composition should not build this in that case)", async () => {
     const store = new VaultDoCredentialStore({ env: envWith(undefined), bundleIdName: "router" });
-    const res = await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED);
+    const res = refusal(await store.forward(TEST_PEER_FP, TEST_SERVICE, TEST_CALLER, new Request("https://x/"), TEST_DECLARED));
     expect(res.status).toBe(503);
     const body = await res.json() as { error: string };
     expect(body.error).toBe("vault_unavailable");
