@@ -259,9 +259,10 @@ struct Bundle $Traits.doc("One unit of deployment in the cluster.") {
   # ── confinement (cloister-a34edc / cloister/confinement/v1) ─────────────
   #
   # This bundle's kernel-confinement declaration, conformant to LLO's
-  # cloister/confinement/v1 §1 ConfinementManifest (leyline-schema-spec @
-  # v0.32.0). All four dimensions cloister mirrors are fail-closed default-DENY
-  # — enforced at build time by lint:bundle-isolation Inv 11. The BLAKE3-256 of
+  # cloister/confinement/v1 §1 ConfinementManifest at the release cluster.toml
+  # pins (`struct Confinement` below says which of its fields it takes). All
+  # four dimensions cloister mirrors are fail-closed default-DENY — enforced at
+  # build time by lint:bundle-isolation Inv 11. The BLAKE3-256 of
   # the §7-canonical form is the `confinementDigest` committed to the bundle's
   # Interlace identity (lane-2) as cert extension OID 1.3.6.1.4.1.99999.1.7
   # (LLO v0.7.6). cloister parses + length-checks that claim at lease-verify
@@ -695,7 +696,8 @@ struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the
 # ── Confinement: cloister/confinement/v1 §1 ConfinementManifest ────────────
 #
 # The vendor-neutral kernel-confinement contract (LLO leyline-schema-spec
-# confinement/v1 @ v0.32.0). Every dimension is fail-closed default-DENY:
+# confinement/v1), at the release cluster.toml pins, whose schema is vendored in
+# test/fixtures/llo-confinement-v1. Every dimension is fail-closed default-DENY:
 # anything not explicitly allowed is denied at the kernel boundary; there is no
 # "unrestricted" mode. Cloister writes the §7-canonical JSON with
 # cli/lib/harness/confinement-canonical.mjs, and its BLAKE3-256
@@ -703,20 +705,24 @@ struct EnvVar $Traits.doc("One environment variable. Its value is a literal, the
 # is test/wire/confinement-digest.test.ts, against the vectors vendored in
 # test/fixtures/llo-confinement-v1.
 #
-# FOUR OF THE SPEC'S FIVE. §6 `unixSocket.allow` is deliberately absent from
-# this struct, and the absence is a statement rather than an oversight. LLO
-# delivers §6 on both tiers as of PR #333, released before the pinned v0.21.1;
-# the field lands appended at a new ordinal, per ADR-0004's append-only rule,
-# tracked on cloister-d303b2. v0.21.1 also lets §4 `port` and §3
-# `connectLocal` be lists (ley-line-open-e2c33f); the single-grant form this
-# struct mirrors keeps its meaning and its digest (§7 rule 5), so the mirror is
-# a conformant subset and every committed confinementDigest is unchanged.
+# THE SPEC'S FIELDS, LESS THREE. This struct takes §2 `fs`, §3
+# `network.allowHosts`, §4 `port` and §5 `credentialSource`. It leaves out the
+# document's `version`, which the document writer adds; §6 `unixSocket`, whose
+# grants `cloister runtime plan` derives from the bundle's ports and
+# connections (ADR-0070 §4), and which the parser refuses written by hand; and
+# §3 `connectLocal`, a loopback dial no placement lowers an edge to, so a
+# document grants no loopback port, which §3 denies. The spec lets §4 `port` be
+# a list (ley-line-open-e2c33f); the single grant this struct takes keeps its
+# meaning and its digest (§7 rule 5).
 #
-# The version above is checked, not asserted: `lint:spec-citation` compares it
-# against the ley-line-open version `lint:upstream-pins` resolves, so this
-# declaration cannot drift from the tree again. It sat at v0.7.3 through nine
+# The fields are compared, not a version number:
+# lint/test/confinement-fields.test.mjs reads the fields the published
+# cluster.toml schema takes beneath bundles.confinement and the ones the pinned
+# schema defines. It fails on a field the facet takes that the spec does not
+# define, and on one the spec defines that the facet does not take, unless its
+# NOT_CARRIED says why. A version written here once sat at v0.7.3 through nine
 # minor releases, during which the spec gained §6 and renumbered §6→§7→§8→§9
-# underneath ~20 citations that all silently became wrong.
+# underneath ~20 citations.
 struct Confinement $Traits.doc("What a bundle may touch. Every dimension denies by default.") {
   fs               @0 :ConfinementFs $Traits.doc("Filesystem access.");
   network          @1 :ConfinementNetwork $Traits.doc("Outbound network access.");

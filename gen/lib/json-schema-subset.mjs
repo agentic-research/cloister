@@ -29,8 +29,8 @@ const ANNOTATIONS = new Set(["$schema", "$id", "title", "description", "$comment
 const IMPLEMENTED = new Set([
   "type", "const", "enum", "pattern", "minLength", "minimum", "maximum",
   "required", "properties", "additionalProperties", "minProperties", "items", "oneOf", "$ref", "$defs",
-  // confinement/v1 @ LLO v0.21.1: §4 `port` and §3 `connectLocal` became
-  // "one value or a non-empty list of distinct values" (ley-line-open-e2c33f).
+  // confinement/v1's §4 `port` and §3 `connectLocal` are each one value or a
+  // non-empty list of distinct values (ley-line-open-e2c33f).
   "minItems", "uniqueItems",
 ]);
 
@@ -76,6 +76,28 @@ function admitsType(value, branch, root) {
   return branch.type === undefined || matchesType(value, branch.type);
 }
 
+/** Whether `value` is a schema written as an object, not as a boolean. */
+const isSchemaObject = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+
+/**
+ * Refuses a schema written as neither an object nor a boolean, and one that
+ * uses a keyword this file does not implement.
+ */
+function refuseUnimplemented(schema, path) {
+  if (!isSchemaObject(schema)) {
+    throw new UnsupportedSchemaError(`schema at ${path} is ${JSON.stringify(schema)}, neither an object nor a boolean`);
+  }
+  for (const key of Object.keys(schema)) {
+    if (!ANNOTATIONS.has(key) && !IMPLEMENTED.has(key)) {
+      throw new UnsupportedSchemaError(
+        `schema at ${path} uses unimplemented keyword ${JSON.stringify(key)}. ` +
+        `Implement it in gen/lib/json-schema-subset.mjs rather than ignoring it — ` +
+        `an ignored constraint is a check that reports valid without looking.`,
+      );
+    }
+  }
+}
+
 function resolveRef(ref, root) {
   const m = /^#\/\$defs\/([A-Za-z0-9_-]+)$/.exec(ref);
   if (!m) {
@@ -105,16 +127,7 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
   if (schema === false) return [`${path}: not allowed here`];
 
   const errors = [];
-
-  for (const key of Object.keys(schema)) {
-    if (!ANNOTATIONS.has(key) && !IMPLEMENTED.has(key)) {
-      throw new UnsupportedSchemaError(
-        `schema at ${path} uses unimplemented keyword ${JSON.stringify(key)}. ` +
-        `Implement it in gen/lib/json-schema-subset.mjs rather than ignoring it — ` +
-        `an ignored constraint is a check that reports valid without looking.`,
-      );
-    }
-  }
+  refuseUnimplemented(schema, path);
 
   if (schema.$ref !== undefined) {
     return validate(value, resolveRef(schema.$ref, root), { root, path });
@@ -179,7 +192,7 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
         // A schema here applies to every property `properties` does not name.
         // It used to be read as "anything goes", which is the ignored
         // constraint this file exists to refuse: a map's values went unchecked.
-        if (schema.additionalProperties === null || typeof schema.additionalProperties !== "object" || Array.isArray(schema.additionalProperties)) {
+        if (!isSchemaObject(schema.additionalProperties)) {
           throw new UnsupportedSchemaError(`schema at ${path} has an additionalProperties that is neither a boolean nor a schema`);
         }
         errors.push(...validate(v, schema.additionalProperties, { root, path: `${path}.${k}` }));
@@ -210,4 +223,66 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
   }
 
   return errors;
+}
+
+/**
+ * The property paths `schema` names, as `validate` reads it: each a dotted
+ * path of names from the root (`fs.allow.path`), sorted. `properties` names a
+ * segment; a `$ref`, each `oneOf` branch and an array's `items` name none of
+ * their own. A schema `additionalProperties` gives every name `properties`
+ * does not list is read beneath `*`.
+ *
+ * What `validate` never reads names nothing: a name `properties` forbids
+ * (`false`), what is beside a `$ref`, `properties` and `additionalProperties`
+ * beside a `type` other than `object`, and `items` beside one other than
+ * `array`. An object that admits a name it does not list (`additionalProperties`
+ * absent or `true`) names no path for it.
+ *
+ * Throws `UnsupportedSchemaError` where `validate` would, so a path list is
+ * never a schema read in part: a keyword it does not implement, a `$ref` it
+ * cannot resolve, an `additionalProperties` that is no schema. It also throws
+ * on a `$ref` that reaches itself, whose paths have no end, and on a name a
+ * dotted path cannot write (one holding `.`, or `*`).
+ */
+export function propertyPaths(schema, { root = schema } = {}) {
+  const paths = new Set();
+  const where = (at) => (at === "" ? "the root" : at);
+  const under = (at, name) => (at === "" ? name : `${at}.${name}`);
+  const visit = (node, at, refs) => {
+    if (typeof node === "boolean") return;
+    refuseUnimplemented(node, where(at));
+    if (node.$ref !== undefined) {
+      if (refs.includes(node.$ref)) {
+        throw new UnsupportedSchemaError(
+          `$ref ${JSON.stringify(node.$ref)} at ${where(at)} reaches itself, so the paths it names have no end`,
+        );
+      }
+      visit(resolveRef(node.$ref, root), at, [...refs, node.$ref]);
+      return;
+    }
+    if (node.type === undefined || node.type === "object") {
+      for (const [name, sub] of Object.entries(node.properties ?? {})) {
+        if (name.includes(".") || name === "*") {
+          throw new UnsupportedSchemaError(
+            `property ${JSON.stringify(name)} at ${where(at)} cannot be written as a segment of a dotted path`,
+          );
+        }
+        if (sub === false) continue;
+        paths.add(under(at, name));
+        visit(sub, under(at, name), refs);
+      }
+      const extra = node.additionalProperties;
+      if (extra !== undefined && typeof extra !== "boolean") {
+        if (!isSchemaObject(extra)) {
+          throw new UnsupportedSchemaError(`schema at ${where(at)} has an additionalProperties that is neither a boolean nor a schema`);
+        }
+        paths.add(under(at, "*"));
+        visit(extra, under(at, "*"), refs);
+      }
+    }
+    for (const branch of node.oneOf ?? []) visit(branch, at, refs);
+    if (node.items !== undefined && (node.type === undefined || node.type === "array")) visit(node.items, at, refs);
+  };
+  visit(schema, "", []);
+  return [...paths].sort();
 }

@@ -2121,9 +2121,10 @@ function confinementDocument(facet) {
  * path.
  *
  * A field `confinementDocument` does not read would be checked by nothing, so
- * it is refused. §6 unixSocket.allow is not in the facet: `struct Confinement`
- * cannot represent it (cloister-d303b2), and the parser refuses one written by
- * hand (ADR-0070 §4).
+ * it is refused. §6 unixSocket.allow is not in the facet: its grants are
+ * derived from the bundle's ports and connections (ADR-0070 §4), and the
+ * parser refuses one written by hand. Which of the spec's fields the facet
+ * takes, declared or not, is held by lint/test/confinement-fields.test.mjs.
  */
 function checkInvariant11(cluster, violations, schema) {
   let facets = 0;
