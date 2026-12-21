@@ -13,15 +13,13 @@
 
 import { strict as assert } from "node:assert";
 import { isUtf8 } from "node:buffer";
-import { spawnSync } from "node:child_process";
-import { lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
-import { withoutRepositoryVariables } from "../../cli/lib/git-env.mjs";
 import { trackedTextFiles } from "../lib/tracked-files.mjs";
+import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -80,18 +78,17 @@ test("a control character, a bidi control and bytes that are not UTF-8 are refus
 });
 
 test("a file .gitattributes says is not text is left out of the text, and every other tracked file is in it", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "tracked-text-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "store", "deep"), { recursive: true });
-  writeFileSync(join(root, ".gitattributes"), "store/** -text\n");
-  writeFileSync(join(root, "a.md"), "text\n");
-  writeFileSync(join(root, "store", "deep", "table"), Buffer.from([0, 1, 2]));
-  writeFileSync(join(root, "store.bin"), Buffer.from([0, 1, 2]));
-  writeFileSync(join(root, "untracked.md"), "never added\n");
-  for (const args of [["init", "-q"], ["add", ".gitattributes", "a.md", "store", "store.bin"]]) {
-    const run = spawnSync("git", args, { cwd: root, env: withoutRepositoryVariables(), encoding: "utf8", timeout: 30_000 });
-    assert.equal(run.status, 0, `git ${args.join(" ")}: ${run.error?.message ?? run.stderr}`);
-  }
+  const root = repository(
+    t,
+    {
+      ".gitattributes": "store/** -text\n",
+      "a.md": "text\n",
+      "store/deep/table": Buffer.from([0, 1, 2]),
+      "store.bin": Buffer.from([0, 1, 2]),
+      "untracked.md": "never added\n",
+    },
+    { untracked: ["untracked.md"] },
+  );
   const files = trackedTextFiles(root);
   assert.deepEqual(files, [".gitattributes", "a.md", "store.bin"]);
   // What the tree's test refuses of the one tracked file it reads as text and is not.

@@ -8,9 +8,7 @@
 // Run with: node --test lint/test/changelog-fragments.test.mjs
 
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -31,22 +29,9 @@ import {
   readFragments,
 } from "../changelog-fragments.mjs";
 import { isDatedRecord } from "../lib/dated-records.mjs";
+import { repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
-
-/** A git repository holding `files`, each tracked unless named in `untracked`, removed when `t` ends. */
-function repository(t, files, { untracked = [] } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "lint-changelog-fragments-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  execFileSync("git", ["init", "-q"], { cwd: dir, stdio: "pipe" });
-  for (const [path, text] of Object.entries(files)) {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), text);
-  }
-  const tracked = Object.keys(files).filter((path) => !untracked.includes(path));
-  if (tracked.length > 0) execFileSync("git", ["add", "--", ...tracked], { cwd: dir, stdio: "pipe" });
-  return dir;
-}
 
 const LOG = [
   "# Changelog",

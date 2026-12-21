@@ -10,12 +10,7 @@
 // @cloudflare/workers-types. Each file is tracked, since a rail lists the
 // scripts it reads by git.
 
-import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-
-import { withoutRepositoryVariables } from "../../../cli/lib/git-env.mjs";
+import { repository } from "./repository.mjs";
 
 const TSCONFIG = {
   compilerOptions: {
@@ -97,18 +92,7 @@ function baseFiles(env) {
  * @returns {string} the checkout
  */
 export function gatewayCheckout(after, { env = [], files }) {
-  const root = mkdtempSync(join(tmpdir(), "gateway-checkout-"));
-  after(() => rmSync(root, { recursive: true, force: true }));
-  for (const [rel, text] of Object.entries({ ...baseFiles(env), ...files })) {
-    mkdirSync(dirname(join(root, rel)), { recursive: true });
-    writeFileSync(join(root, rel), text);
-  }
-  const gitEnv = withoutRepositoryVariables();
-  for (const args of [["init", "-q"], ["add", "-A"]]) {
-    const run = spawnSync("git", args, { cwd: root, env: gitEnv, encoding: "utf8", timeout: 30_000 });
-    if (run.status !== 0) throw new Error(`git ${args.join(" ")} in ${root}: ${run.error?.message ?? run.stderr}`);
-  }
-  return root;
+  return repository({ after }, { ...baseFiles(env), ...files });
 }
 
 /** `lines` as a file's text: one line each, numbered from 1 as a rail reports them. */
