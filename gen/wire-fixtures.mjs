@@ -41,6 +41,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const FIXTURES_FILE = "wire/cross-check-fixtures.capnp";
@@ -167,4 +168,4 @@ function main(argv = process.argv.slice(2)) {
   return 0;
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) process.exitCode = main();
+if (startedAsScript(import.meta)) process.exitCode = main();

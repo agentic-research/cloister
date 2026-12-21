@@ -46,6 +46,7 @@ import { parseScript } from "./lib/scripts.mjs";
 import { listedTasks } from "./lib/task-list.mjs";
 import { testsIn } from "./lib/test-registrations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const GUARANTEES_ADR = "docs/adr/0081-cloister-is-a-core-drivers-and-features.md";
@@ -624,4 +625,4 @@ function main() {
   );
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (startedAsScript(import.meta)) main();

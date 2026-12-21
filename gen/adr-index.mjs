@@ -17,7 +17,9 @@
 //                                            lint-doc-counts's ADR-count policing)
 import { readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { join, dirname } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
+
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 // Ordered so the FIRST match wins when a status line names more than one state
 // (e.g. "Amended … was Proposed" → Amended; "Accepted (Phase 1)" → Accepted).
@@ -114,7 +116,7 @@ ${rows}
 }
 
 // ── CLI (only when invoked directly, not when imported by the test) ──────────
-const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
+const isMain = startedAsScript(import.meta);
 if (isMain) {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
   const adrDir = join(root, "docs/adr");

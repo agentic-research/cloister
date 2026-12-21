@@ -67,6 +67,7 @@ import ts from "typescript";
 
 import { readFlow } from "./lib/read-flow.mjs";
 import { trackedScripts } from "./lib/scripts.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -239,7 +240,7 @@ export function problems(root = ROOT) {
   return refusals(program(root));
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const files = program();
   const found = refusals(files);
   if (found.length > 0) {

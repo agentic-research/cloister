@@ -34,6 +34,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { trackedFiles } from "./lib/tracked-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -128,7 +129,7 @@ export function checkShell(root = ROOT, { shellcheck = "shellcheck", env = proce
   return { ok: problems.length === 0 && run.status === 0, scripts, problems, findings };
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const { ok, scripts, problems, findings } = checkShell();
   if (!ok) {
     console.error(`lint-shell: ${scripts.length} tracked shell script(s), not all clean:`);

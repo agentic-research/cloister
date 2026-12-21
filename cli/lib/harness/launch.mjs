@@ -79,7 +79,7 @@ const DEFAULT_SHIM_PORT = "8799";
  * the CLI runs on and no loader: Node strips its types, as it does the rest of
  * src/ (cli/test/generated-typescript.test.mjs).
  */
-export const HARNESS_SHIM = "src/harness-shim/index.ts";
+export const HARNESS_SHIM = "src/harness-shim/main.ts";
 // Companion Workers start here, above cloister's 8787 and the shim's 8799.
 // wrangler dev defaults to 8787 for EVERY worker, so an unported companion
 // takes cloister's port and the run dies on `Address already in use`.

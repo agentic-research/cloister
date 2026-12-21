@@ -27,6 +27,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { trackedFiles } from "./lib/tracked-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const IDENT = "[A-Za-z_][A-Za-z0-9_-]*";
@@ -111,7 +112,7 @@ async function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   process.exit(await main(process.argv.slice(2)));
 }
 

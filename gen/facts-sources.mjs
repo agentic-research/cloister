@@ -35,6 +35,8 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const SPEC_DIR = join(ROOT, "cli/lib/facts/spec");
 
@@ -205,7 +207,7 @@ async function main(args) {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   main(process.argv.slice(2)).then(
     (code) => process.exit(code),
     (error) => {

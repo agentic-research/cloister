@@ -42,6 +42,7 @@ import { fileURLToPath } from "node:url";
 import { loadHarnessConfig, targetNames } from "../cli/lib/harness/targets.mjs";
 import { launch, LaunchUsageError, PreconditionError } from "../cli/lib/harness/launch.mjs";
 import { HARNESS_ENV } from "../cli/surface.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -171,7 +172,7 @@ export async function runBin(request, deps = {}) {
   }
 }
 
-if (process.argv[1] && import.meta.url === `file://${process.argv[1]}`) {
+if (startedAsScript(import.meta)) {
   let request;
   try {
     request = requestFromEnv();

@@ -245,6 +245,6 @@ export function main(_argv = [], deps = {}) {
 }
 
 // `task config:check` runs this file. Imported, it does nothing.
-if (startedAsScript(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   process.exit(main(process.argv.slice(2)));
 }

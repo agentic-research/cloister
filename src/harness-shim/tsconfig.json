@@ -13,5 +13,5 @@
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["index.ts", "lease-signer.ts", "node-shims.d.ts"]
+  "include": ["index.ts", "lease-signer.ts", "main.ts", "node-shims.d.ts"]
 }

@@ -58,6 +58,7 @@ import TOML from "smol-toml";
 
 import { upstreamChannels, collectLloPins, lloWorkspaces } from "../lint/upstream-pins.mjs";
 import { LLO_SPECS, vendorLloSpecs } from "./vendor-llo-spec.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const REPO = "agentic-research/ley-line-open";
@@ -413,6 +414,6 @@ function main(argv) {
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (startedAsScript(import.meta)) {
   process.exit(main(process.argv.slice(2)));
 }

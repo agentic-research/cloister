@@ -38,6 +38,7 @@ const REPO = resolve(__dirname, "..");
 // (cloister-991e65). Re-exported here for existing importers.
 
 import { validateAppProtocol } from "../cli/lib/app-protocol.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 export { BLESSED_LABELS, validateAppProtocol } from "../cli/lib/app-protocol.mjs";
 
 // ── Cluster loader (mirrors lint-capability-scheme pattern) ───────────────
@@ -115,7 +116,7 @@ async function runLint() {
   console.log(`  ${edgeCount} edge(s) walked (all conformant)`);
 }
 
-const invokedDirectly = import.meta.url === pathToFileURL(process.argv[1] ?? "").href;
+const invokedDirectly = startedAsScript(import.meta);
 if (invokedDirectly) {
   runLint();
 }

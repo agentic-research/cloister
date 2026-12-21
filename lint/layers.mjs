@@ -41,6 +41,8 @@ import { parse as parseToml } from "smol-toml";
 import ts from "typescript";
 import { parse as parseYaml } from "yaml";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /**
@@ -662,4 +664,4 @@ function main() {
   console.log(`  core lives in: ${homes}`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (startedAsScript(import.meta)) main();

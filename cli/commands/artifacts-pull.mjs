@@ -335,7 +335,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
   return 0;
 }
 
-const invokedAsScript = startedAsScript(import.meta.url);
+const invokedAsScript = startedAsScript(import.meta);
 if (invokedAsScript) {
   main().then(
     (code) => process.exit(code),

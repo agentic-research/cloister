@@ -55,6 +55,8 @@ import { execFileSync } from "node:child_process";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 /** Where ley-line-open is checked out, if it is. Mirrors lint-spec-citation. */
 export function lloRoot(env = process.env) {
   return env.CLOISTER_LLO_ROOT || join(homedir(), "remotes/art/ley-line-open");
@@ -226,6 +228,6 @@ export function main({
   return 0;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (startedAsScript(import.meta)) {
   process.exit(main());
 }

@@ -20,6 +20,8 @@ import { readdirSync, readFileSync, statSync } from "node:fs";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 const SRC = resolve(REPO_ROOT, "src");
@@ -86,7 +88,7 @@ export function collectViolations() {
 }
 
 // ── CLI ──
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const violations = collectViolations();
   if (violations.length > 0) {
     console.error("lint-lease-gate-source: FAIL — the lease-gate decision must have ONE home (ADR-0053):");

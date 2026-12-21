@@ -57,10 +57,10 @@
 // and this generator project with the same code.
 
 import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
 
 import { expandMapping, objectKind } from "../cli/lib/facts/mapping.mjs";
 import { mappedPaths, projectObjectMeta, projectObjectSpec, readCrds, renderSpec, sortKeys } from "../cli/lib/facts/object-spec.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const REGISTRY = "registry.opentofu.org/";
 
@@ -130,7 +130,7 @@ export function projectSpec(providersSchema, version, mapping, providerSuffix = 
   return sortKeys({ provider: mapping.provider, version, resources });
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const args = process.argv.slice(2);
   const flags = {};
   const positional = [];

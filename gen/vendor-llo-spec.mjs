@@ -39,6 +39,7 @@ import { fileURLToPath } from "node:url";
 
 import { writeGeneratedFile } from "../cli/lib/atomic-write.mjs";
 import { vendorNetVectors } from "./vendor-llo-net-vectors.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const SPEC_ROOT = "rs/ll-core/schema-spec";
@@ -223,4 +224,4 @@ function main(argv) {
   console.log(`vendor-llo-spec: ${written.length ? `wrote ${written.join(", ")}` : "every vendored file already current"} (ley-line-open ${tag}, ${commit.slice(0, 12)})`);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (startedAsScript(import.meta)) main(process.argv.slice(2));

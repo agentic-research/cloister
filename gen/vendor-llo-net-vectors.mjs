@@ -85,7 +85,7 @@ export function vendorNetVectors(lloRoot, { tag, commit, dry = false }) {
   return { count: names.length, unchanged: previous === body };
 }
 
-if (startedAsScript(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const lloRoot = process.argv[2];
   if (!lloRoot) {
     console.error("usage: node gen/vendor-llo-net-vectors.mjs <ley-line-open checkout>");

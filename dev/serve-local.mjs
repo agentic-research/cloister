@@ -365,4 +365,4 @@ async function main(argv) {
   child.on("exit", (code, signal) => process.exit(code ?? 128 + (constants.signals[signal] ?? 0)));
 }
 
-if (startedAsScript(import.meta.url)) await main(process.argv.slice(2));
+if (startedAsScript(import.meta)) await main(process.argv.slice(2));

@@ -42,6 +42,7 @@ import { namedExits } from "./lib/citations.mjs";
 import { moduleName, readImports } from "./lib/script-imports.mjs";
 import { parseScript } from "./lib/scripts.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -305,4 +306,4 @@ function main() {
   );
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) main();
+if (startedAsScript(import.meta)) main();

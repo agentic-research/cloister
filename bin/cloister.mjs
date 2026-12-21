@@ -1,14 +1,15 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 
 import { FlagsError, parseFlags } from "../cli/lib/flags.mjs";
 import { GlobalOptionsError, parseGlobalOptions } from "../cli/lib/global-options.mjs";
 import { helpFor } from "../cli/help.mjs";
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -102,11 +103,6 @@ export async function run(argv = process.argv.slice(2), io = process) {
   }
 }
 
-const invokedDirectly = process.argv[1] && (
-  import.meta.url === pathToFileURL(process.argv[1]).href ||
-  realpathSync(process.argv[1]) === realpathSync(new URL(import.meta.url))
-);
-
-if (invokedDirectly) {
+if (startedAsScript(import.meta)) {
   process.exitCode = await run();
 }

@@ -38,6 +38,8 @@ import { builtinModules } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 /** The one thing the bundle runs: the CLI, as bin/cloister.mjs runs it. */
@@ -88,7 +90,7 @@ export async function bundleCli(out = resolve(ROOT, "dist/cloister.mjs")) {
   return { out, bytes: outputs[0].bytes, inputs: Object.keys(result.metafile.inputs).length };
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (startedAsScript(import.meta)) {
   const at = process.argv.indexOf("--out");
   const { out, bytes, inputs } = await bundleCli(at > 0 ? resolve(process.argv[at + 1]) : undefined);
   console.log(`bundle: wrote ${out.replace(`${ROOT}/`, "")} (${(bytes / 1024).toFixed(0)} KiB, ${inputs} inputs)`);
