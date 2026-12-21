@@ -6,6 +6,21 @@
 // The vector pins two things a second implementation gets wrong in opposite
 // directions: passing upstream's `Server: nginx/1.23` through (leaking which
 // upstream answered), or failing to stamp the proxy's own identity at all.
+// The upstream's other headers reach the caller as it wrote them
+// (`returnedResponse`, then `wireResponse`, the path every answer takes).
+//
+// ── Set-Cookie: returned in a passthrough, kept by the vault ────────────────
+//
+// The vector expects the upstream's Set-Cookie returned, and lists it among
+// the headers "body framing" needs, which it is not. When the vault injected
+// the credential it holds, a cookie the upstream sets in answer is a session
+// for that credential, which a caller could use with no vault between it and
+// the upstream; and the vault forwards none of the caller's cookies, so one
+// returned is of use only around it. So the vault keeps it, and returns it
+// in an audit passthrough, where the credential was the caller's own
+// (ADR-0082, amended 2026-12-21). credential-isolation/v1 does not say yet
+// what a proxy that holds the credential does with cookies; the two cases
+// below hold each half.
 //
 // ── Scope: `Server` here, `Interlace-Receipt` NOT here ───────────────────────
 //
@@ -28,12 +43,22 @@
 import { describe, expect, it } from "vitest";
 import reservedVectors from "../fixtures/llo-credential-isolation-v1/test-vectors/reserved-response-headers.json";
 import {
-  collapseWireShape,
+  errorResponse,
   PROXY_SERVER_HEADER_VALUE,
   RESERVED_RESPONSE_HEADERS,
+  wireResponse,
+  type VaultOutcome,
 } from "../../src/routes/vault-proxy.ts";
+import { returnedResponse, type CarriedCredential } from "../../vault/src/inject.ts";
 
 const [reservedSet, passThrough] = reservedVectors.vectors;
+
+/** The caller's response to an upstream's answer, as every answer reaches it. */
+function answered(upstream: Response, credential: CarriedCredential): Promise<Response> {
+  return wireResponse({ kind: "answered", response: returnedResponse(upstream, credential) });
+}
+
+const UPSTREAM_STATE = new Set(["set-cookie", "set-cookie2"]);
 
 describe("LLO reserved-response-headers vectors", () => {
   it("vendors the cases this suite claims to drive", () => {
@@ -52,64 +77,77 @@ describe("LLO reserved-response-headers vectors", () => {
     expect(PROXY_SERVER_HEADER_VALUE).toBe(reservedSet.expected_server_header_value);
   });
 
-  it(`${passThrough.name}: upstream headers survive, Server is overwritten`, async () => {
-    const upstream = new Response("{}", {
-      status: 200,
-      headers: passThrough.inputs.upstream_response_headers as Record<string, string>,
-    });
+  const expected = Object.entries(passThrough.expected_proxy_response_headers as Record<string, string>)
+    .filter(([name]) => name.toLowerCase() !== "interlace-receipt"); // see header note
+  const upstream = () => new Response("{}", {
+    status: 200,
+    headers: passThrough.inputs.upstream_response_headers as Record<string, string>,
+  });
 
-    const out = await collapseWireShape(upstream);
-    const expected = passThrough.expected_proxy_response_headers as Record<string, string>;
-
-    for (const [name, want] of Object.entries(expected)) {
-      if (name.toLowerCase() === "interlace-receipt") continue; // see header note
+  it(`${passThrough.name}: in an audit passthrough, every upstream header survives, and Server is overwritten`, async () => {
+    const out = await answered(upstream(), "caller");
+    for (const [name, want] of expected) {
       expect(out.headers.get(name), `${name} must be ${want}`).toBe(want);
+    }
+  });
+
+  it(`${passThrough.name}: with the vault's credential, the same but for the upstream's cookie, which the vault keeps`, async () => {
+    const out = await answered(upstream(), "vault");
+    expect(expected.some(([name]) => UPSTREAM_STATE.has(name.toLowerCase()))).toBe(true);
+    for (const [name, want] of expected) {
+      const kept = UPSTREAM_STATE.has(name.toLowerCase());
+      expect(out.headers.get(name), kept ? `${name} must stay in the vault` : `${name} must be ${want}`)
+        .toBe(kept ? null : want);
     }
   });
 });
 
-describe("the load-bearing pass-through headers", () => {
-  // The vector calls out why these four matter: "body framing breaks if any of
-  // these get mutated". Asserted individually so a failure names the header.
+describe("the body-framing headers", () => {
+  // Asserted one by one so a failure names the header, for each credential
+  // a request to an upstream can carry.
   it.each([
     ["Content-Type", "application/json"],
     ["Content-Length", "348"],
     ["Transfer-Encoding", "chunked"],
-    ["Set-Cookie", "session=opaque-FAKE; Path=/; HttpOnly"],
   ])("passes %s through unchanged", async (name, value) => {
-    const out = await collapseWireShape(
-      new Response("{}", { status: 200, headers: { [name]: value } }),
-    );
-    expect(out.headers.get(name)).toBe(value);
+    for (const credential of ["vault", "caller"] as const) {
+      const out = await answered(new Response("{}", { status: 200, headers: { [name]: value } }), credential);
+      expect(out.headers.get(name), credential).toBe(value);
+    }
   });
 });
 
 describe("Server is the proxy's identity, not the upstream's", () => {
   it("overwrites an upstream Server header", async () => {
-    const out = await collapseWireShape(
-      new Response("{}", { status: 200, headers: { Server: "envoy" } }),
-    );
+    const out = await answered(new Response("{}", { status: 200, headers: { Server: "envoy" } }), "vault");
     expect(out.headers.get("server")).toBe(PROXY_SERVER_HEADER_VALUE);
   });
 
   it("sets Server even when upstream sent none", async () => {
-    const out = await collapseWireShape(new Response("{}", { status: 200 }));
+    const out = await answered(new Response("{}", { status: 200 }), "caller");
     expect(out.headers.get("server")).toBe(PROXY_SERVER_HEADER_VALUE);
   });
 
-  it("stamps Server on error responses too", async () => {
+  it("stamps Server on error responses too, the vault's own and the upstream's", async () => {
     // The vector's cases are success-shaped, but `Server` identifies the
     // proxy on *every* response it emits. A fixed value cannot leak anything
     // through the constant-time error path, and omitting it there would make
     // the header a success-only signal.
-    const out = await collapseWireShape(new Response("upstream detail", { status: 502 }));
-    expect(out.headers.get("server")).toBe(PROXY_SERVER_HEADER_VALUE);
+    const outcomes: VaultOutcome[] = [
+      { kind: "answered", response: new Response("upstream detail", { status: 502, headers: { Server: "envoy" } }) },
+      { kind: "answered", response: new Response("upstream detail", { status: 404, headers: { Server: "envoy" } }) },
+      { kind: "refused", response: errorResponse(404, "{}") },
+      { kind: "unreached" },
+    ];
+    for (const outcome of outcomes) {
+      expect((await wireResponse(outcome)).headers.get("server"), outcome.kind).toBe(PROXY_SERVER_HEADER_VALUE);
+    }
   });
 });
 
 describe("known gap — Interlace-Receipt", () => {
   it("is not yet emitted, and this test is the record of that", async () => {
-    const out = await collapseWireShape(new Response("{}", { status: 200 }));
+    const out = await answered(new Response("{}", { status: 200 }), "vault");
     // Deliberately asserting the CURRENT state. When the signing key is wired
     // (cloister-0c8173 / trust-root thread), this flips to `not.toBeNull()`
     // and the header note above comes out.

@@ -12,23 +12,25 @@
 //
 // Spec: leyline-schema-spec/credential-isolation/v1/
 
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   parseVaultProxyPath,
   vaultProxyHandler,
   CONSTANT_TIME_ERROR_BODY,
+  PROXY_SERVER_HEADER_VALUE,
   SHAPE_U_ERROR_BODY,
   REQUIRED_ERROR_HEADERS,
   __resetRateBuckets,
-  collapseWireShape,
   consoleMetricEmitter,
   consoleReceiptEmitter,
   errorResponse,
-  forwardWithReceipt,
+  proxiedResponse,
+  wireResponse,
   type MetricEmitter,
   type ProxyCallReceipt,
   type ReceiptEmitter,
   type UpstreamFetcher,
+  type VaultOutcome,
   type VaultProxyRequest,
   type VaultProxyService,
 } from "../../src/routes/vault-proxy.ts";
@@ -760,83 +762,152 @@ describe("errorResponse — required headers per wire/error-responses.md", () =>
   });
 });
 
-// ── cloister-6eba0a sub-fix: wire-shape collapse (X-2 body unification) ─
+// ── The wire's response for what a call came to (error-responses.md) ──────
+//
+// cloister-6eba0a (X-2): the vault's own refusals reach the wire in one
+// shape per class, so a caller cannot tell which gate refused it. The
+// upstream's own answer is not the vault's refusal, and reaches the caller as
+// the upstream wrote it, but for its 502 and 503 ("The collapse therefore
+// applies ONLY to statuses the proxy itself emits", error-responses.md;
+// ADR-0082, amended 2026-12-21).
 
-describe("collapseWireShape — body unification at the route boundary", () => {
-  async function collapsed(upstream: Response): Promise<{ status: number; body: string; cacheControl: string | null; retryAfter: string | null }> {
-    const res = await collapseWireShape(upstream);
+describe("wireResponse — the wire's response for what a call came to", () => {
+  async function read(res: Response): Promise<{
+    status: number; body: string; cacheControl: string | null; retryAfter: string | null;
+  }> {
     return {
-      status: res.status,
-      body: await res.text(),
+      status:       res.status,
+      body:         await res.text(),
       cacheControl: res.headers.get("cache-control"),
-      retryAfter: res.headers.get("retry-after"),
+      retryAfter:   res.headers.get("retry-after"),
     };
   }
+  const refusedWith  = async (response: Response) => read(await wireResponse({ kind: "refused", response }));
+  const answeredWith = async (response: Response) => read(await wireResponse({ kind: "answered", response }));
 
-  it("collapses vault DO's `{error:not_found, service:...}` 404 to CONSTANT_TIME_ERROR_BODY", async () => {
-    const result = await collapsed(new Response('{"error":"not_found","service":"openai"}', { status: 404, headers: { "content-type": "application/json" } }));
+  it("writes the vault DO's `{error:not_found, service:...}` 404 as Shape R", async () => {
+    const result = await refusedWith(new Response('{"error":"not_found","service":"openai"}', {
+      status: 404, headers: { "content-type": "application/json" },
+    }));
     expect(result.status).toBe(404);
     expect(result.body).toBe(CONSTANT_TIME_ERROR_BODY);
     expect(result.cacheControl).toBe("no-store");
   });
 
-  it("collapses 401 to CONSTANT_TIME_ERROR_BODY", async () => {
-    const result = await collapsed(new Response('{"error":"foo"}', { status: 401 }));
+  it.each([401, 403])("writes a refused %i as Shape R", async (status) => {
+    const result = await refusedWith(new Response('{"error":"foo"}', { status }));
+    expect(result.status).toBe(status);
     expect(result.body).toBe(CONSTANT_TIME_ERROR_BODY);
   });
 
-  it("collapses 403 to CONSTANT_TIME_ERROR_BODY", async () => {
-    const result = await collapsed(new Response('{"error":"bar"}', { status: 403 }));
-    expect(result.body).toBe(CONSTANT_TIME_ERROR_BODY);
-  });
-
-  it("collapses 429 to CONSTANT_TIME_ERROR_BODY AND preserves retry-after", async () => {
-    const result = await collapsed(new Response('{"error":"rate_limited","service":"openai"}', { status: 429, headers: { "retry-after": "7" } }));
+  it("writes a refused 429 as Shape R, keeping its retry-after", async () => {
+    const result = await refusedWith(new Response('{"error":"rate_limited","service":"openai"}', {
+      status: 429, headers: { "retry-after": "7" },
+    }));
     expect(result.status).toBe(429);
     expect(result.body).toBe(CONSTANT_TIME_ERROR_BODY);
     expect(result.retryAfter).toBe("7");
   });
 
-  it("collapses 502 to SHAPE_U_ERROR_BODY (upstream failure class)", async () => {
-    const result = await collapsed(new Response('{"error":"upstream_unavailable"}', { status: 502 }));
+  it("refused 404, 401, 403 and 429 are byte-equal (the X-2 invariant)", async () => {
+    const results = await Promise.all([
+      refusedWith(new Response('{"error":"not_found","service":"a"}', { status: 404 })),
+      refusedWith(new Response('{"error":"foo"}', { status: 401 })),
+      refusedWith(new Response('{"error":"bar"}', { status: 403 })),
+      refusedWith(new Response('{"error":"rate_limited","service":"b"}', { status: 429 })),
+    ]);
+    expect(new Set(results.map((r) => r.body))).toEqual(new Set([CONSTANT_TIME_ERROR_BODY]));
+  });
+
+  it.each([502, 503])("writes a refused %i (vault_unavailable, Oracle O2) as Shape U", async (status) => {
+    const result = await refusedWith(new Response('{"error":"vault_unavailable"}', { status }));
+    expect(result.status).toBe(status);
+    expect(result.body).toBe(SHAPE_U_ERROR_BODY);
+    expect(result.cacheControl).toBe("no-store");
+  });
+
+  it("keeps the vault's own body for a refusal in neither class: the injection's 400 says what is wrong with the request", async () => {
+    const body = JSON.stringify({ error: "bad_request", reason: "bodyField: the request body is not JSON" });
+    const result = await refusedWith(errorResponse(400, body));
+    expect(result.status).toBe(400);
+    expect(result.body).toBe(body);
+    expect(result.cacheControl).toBe("no-store");
+  });
+
+  it("passes the upstream's 2xx and 3xx through unchanged", async () => {
+    for (const [status, extra] of [[200, {}], [201, {}], [307, { location: "https://elsewhere.test/x" }]] as const) {
+      const upstreamBody = JSON.stringify({ choices: [{ text: "hi" }], status });
+      const res = await wireResponse({ kind: "answered", response: new Response(upstreamBody, {
+        status, headers: { "content-type": "application/json", "x-foo": "bar", ...extra },
+      }) });
+      expect(res.status).toBe(status);
+      expect(res.headers.get("x-foo")).toBe("bar");
+      expect(res.headers.get("location")).toBe("location" in extra ? extra.location : null);
+      expect(await res.text()).toBe(upstreamBody);
+    }
+  });
+
+  // An upstream's 401 is the upstream refusing the credential the vault
+  // holds, and its 429 says which limit was hit: the caller needs both, and
+  // neither is the vault's gate (error-responses.md, "Upstream pass-through").
+  it.each([400, 401, 403, 404, 429, 500, 504])(
+    "passes the upstream's own %i through unchanged: its authored error is not the vault's refusal",
+    async (status) => {
+      const body = JSON.stringify({ error: { type: "upstream_authored", status } });
+      const res = await wireResponse({ kind: "answered", response: new Response(body, {
+        status, headers: { "retry-after": "3", "x-upstream": "yes", "content-type": "application/json" },
+      }) });
+      expect(res.status).toBe(status);
+      expect(await res.text()).toBe(body);
+      expect(res.headers.get("x-upstream")).toBe("yes");
+      expect(res.headers.get("retry-after")).toBe("3");
+      expect(res.headers.get("cache-control")).toBeNull();
+    },
+  );
+
+  // Shape U is the one upstream status the spec has the proxy collapse, and
+  // it carries the status alone: a header of the upstream's, its
+  // Retry-After among them, would tell a caller which subclass fired, which
+  // the body is collapsed so as not to ("Header invariants on error paths").
+  it.each([502, 503])("writes the upstream's %i as Shape U, with nothing of its headers", async (status) => {
+    const res = await wireResponse({ kind: "answered", response: new Response("<html>bad gateway at 10.0.0.7</html>", {
+      status, headers: { "retry-after": "5", "x-upstream": "yes", "content-type": "text/html" },
+    }) });
+    const result = await read(res);
+    expect(result.status).toBe(status);
+    expect(result.body).toBe(SHAPE_U_ERROR_BODY);
+    expect(result.cacheControl).toBe("no-store");
+    expect(result.retryAfter).toBeNull();
+    expect(res.headers.get("x-upstream")).toBeNull();
+    expect(res.headers.get("content-type")).toBe("application/json");
+  });
+
+  it.each(["unreached", "unknown"] as const)("writes %s as Shape U's 502", async (kind) => {
+    const result = await read(await wireResponse({ kind }));
     expect(result.status).toBe(502);
     expect(result.body).toBe(SHAPE_U_ERROR_BODY);
     expect(result.cacheControl).toBe("no-store");
   });
 
-  it("collapses 503 vault_unavailable (Oracle O2) to SHAPE_U_ERROR_BODY", async () => {
-    const result = await collapsed(new Response('{"error":"vault_unavailable"}', { status: 503 }));
-    expect(result.status).toBe(503);
-    expect(result.body).toBe(SHAPE_U_ERROR_BODY);
-  });
-
-  it("passes 2xx responses through verbatim (upstream-authored body)", async () => {
-    const upstreamBody = JSON.stringify({ choices: [{ text: "hi" }] });
-    const result = await collapsed(new Response(upstreamBody, { status: 200, headers: { "content-type": "application/json", "x-foo": "bar" } }));
-    expect(result.status).toBe(200);
-    expect(result.body).toBe(upstreamBody);
-  });
-
-  it("preserves 5xx outside the collapse set (e.g. 504, 500) verbatim", async () => {
-    const result = await collapsed(new Response('{"error":"gateway_timeout"}', { status: 504 }));
-    expect(result.status).toBe(504);
-    expect(result.body).toBe('{"error":"gateway_timeout"}');
-  });
-
-  it("404 + 401 + 403 + 429 all produce IDENTICAL body bytes (the X-2 invariant)", async () => {
-    const r404 = await collapsed(new Response('{"error":"not_found","service":"a"}', { status: 404 }));
-    const r401 = await collapsed(new Response('{"error":"foo"}', { status: 401 }));
-    const r403 = await collapsed(new Response('{"error":"bar"}', { status: 403 }));
-    const r429 = await collapsed(new Response('{"error":"rate_limited","service":"b"}', { status: 429 }));
-    expect(r404.body).toBe(r401.body);
-    expect(r401.body).toBe(r403.body);
-    expect(r403.body).toBe(r429.body);
+  it("stamps the proxy's Server on every outcome, over the upstream's own", async () => {
+    const outcomes: VaultOutcome[] = [
+      { kind: "answered",  response: new Response("ok", { headers: { server: "envoy" } }) },
+      { kind: "answered",  response: new Response("x", { status: 404, headers: { server: "envoy" } }) },
+      { kind: "answered",  response: new Response("x", { status: 503, headers: { server: "envoy" } }) },
+      { kind: "refused",   response: errorResponse(404, "{}") },
+      { kind: "refused",   response: errorResponse(400, "{}") },
+      { kind: "unreached" },
+      { kind: "unknown" },
+    ];
+    for (const outcome of outcomes) {
+      expect((await wireResponse(outcome)).headers.get("server"), outcome.kind).toBe(PROXY_SERVER_HEADER_VALUE);
+    }
   });
 });
 
-// ── cloister-6e888b / X-1 sub-fix: forwardWithReceipt shim ──────────────
+// ── cloister-6e888b / X-1: a receipt for each call that sent a request ───────
 
-describe("forwardWithReceipt — emits ProxyCallReceipt + metric on the forward path", () => {
+describe("proxiedResponse — the wire's response, and a receipt for each call that sent a request", () => {
   const TEST_PEER = "1111111111111111111111111111111111111111111111111111111111111111";
   const TEST_CFG: VaultProxyService = {
     name:               "openai",
@@ -858,16 +929,27 @@ describe("forwardWithReceipt — emits ProxyCallReceipt + metric on the forward 
     };
   }
 
-  it("emits exactly one receipt on a successful forward (status 200)", async () => {
-    const sp = spyEmitters();
-    await forwardWithReceipt({
+  function call(
+    sp: ReturnType<typeof spyEmitters>,
+    request: () => Promise<VaultOutcome>,
+    over: { upstreamPath?: string; requestSizeBytes?: number } = {},
+  ): Promise<Response> {
+    return proxiedResponse({
       receipts:         sp.receipts,
       metrics:          sp.metrics,
       peerFp:           TEST_PEER,
       cfg:              TEST_CFG,
-      upstreamPath:     "/v1/chat",
+      upstreamPath:     over.upstreamPath ?? "/v1/chat",
+      requestSizeBytes: over.requestSizeBytes ?? 0,
+      request,
+    });
+  }
+  const answered = (response: Response) => async (): Promise<VaultOutcome> => ({ kind: "answered", response });
+
+  it("records exactly one receipt when the upstream answers 200", async () => {
+    const sp = spyEmitters();
+    await call(sp, answered(new Response("ok", { status: 200, headers: { "content-length": "2" } })), {
       requestSizeBytes: 42,
-      forward: async () => new Response("ok", { status: 200, headers: { "content-length": "2" } }),
     });
     expect(sp.receipts.calls.length).toBe(1);
     const r = sp.receipts.calls[0];
@@ -882,32 +964,69 @@ describe("forwardWithReceipt — emits ProxyCallReceipt + metric on the forward 
     expect(r.nonceHex.length).toBeGreaterThan(0);
   });
 
-  it("emits exactly one receipt on a forward-error (status 502) — claim #3 invariant", async () => {
+  // receipt-commitment.md: "Upstream 4xx/5xx → one receipt with the upstream
+  // status". The upstream's 502 is recorded as it answered, though the wire
+  // writes it as Shape U.
+  it.each([401, 404, 429, 500, 502, 503])("records the upstream's own %i", async (status) => {
     const sp = spyEmitters();
-    await forwardWithReceipt({
-      receipts:         sp.receipts,
-      metrics:          sp.metrics,
-      peerFp:           TEST_PEER,
-      cfg:              TEST_CFG,
-      upstreamPath:     "/v1/chat",
-      requestSizeBytes: 0,
-      forward: async () => new Response('{"error":"upstream_unavailable"}', { status: 502 }),
-    });
-    expect(sp.receipts.calls.length).toBe(1);
-    expect(sp.receipts.calls[0].upstreamStatus).toBe(502);
+    const res = await call(sp, answered(new Response("upstream says", { status })));
+    expect(sp.receipts.calls.map((r) => r.upstreamStatus)).toEqual([status]);
+    expect(res.status).toBe(status);
   });
 
-  it("emits exactly one vault_proxy_call metric per forward call", async () => {
+  it("records a request that failed before an answer as 502, the spec's connection failure, and writes Shape U", async () => {
     const sp = spyEmitters();
-    await forwardWithReceipt({
-      receipts:         sp.receipts,
-      metrics:          sp.metrics,
-      peerFp:           TEST_PEER,
-      cfg:              TEST_CFG,
-      upstreamPath:     "/v1/chat",
-      requestSizeBytes: 0,
-      forward: async () => new Response("ok", { status: 200 }),
-    });
+    const res = await call(sp, async () => ({ kind: "unreached" }));
+    expect(sp.receipts.calls.map((r) => r.upstreamStatus)).toEqual([502]);
+    expect(sp.receipts.calls[0].responseSizeBytes).toBe(0);
+    expect(res.status).toBe(502);
+    expect(await res.text()).toBe(SHAPE_U_ERROR_BODY);
+  });
+
+  // Silence is evidence (Interlace §13.2): a call that may have sent a
+  // request leaves a receipt, and 0 says its status is not known.
+  it("records an unknown outcome as 0 and writes Shape U's 502", async () => {
+    const sp = spyEmitters();
+    const res = await call(sp, async () => ({ kind: "unknown" }));
+    expect(sp.receipts.calls.map((r) => r.upstreamStatus)).toEqual([0]);
+    expect(sp.metrics.calls.map((m) => m.labels.status)).toEqual([0]);
+    expect(res.status).toBe(502);
+    expect(await res.text()).toBe(SHAPE_U_ERROR_BODY);
+  });
+
+  it("reads a request() that throws as unknown: a receipt of 0, Shape U's 502, and the error logged by its type alone", async () => {
+    const sp = spyEmitters();
+    const logged: string[] = [];
+    const spy = vi.spyOn(console, "error").mockImplementation((line: unknown) => { logged.push(String(line)); });
+    let res: Response;
+    try {
+      res = await call(sp, async () => { throw new TypeError("fetch https://api.openai.test/v1/chat?api_key=sk-LEAK failed"); });
+    } finally {
+      spy.mockRestore();
+    }
+    expect(sp.receipts.calls.map((r) => r.upstreamStatus)).toEqual([0]);
+    expect(sp.metrics.calls.length).toBe(1);
+    expect(res.status).toBe(502);
+    expect(await res.text()).toBe(SHAPE_U_ERROR_BODY);
+    expect(logged.length).toBe(1);
+    expect(JSON.parse(logged[0])).toMatchObject({ target: "vault-proxy", op: "proxy-call", outcome: "unknown", err_type: "TypeError" });
+    expect(logged[0]).not.toContain("sk-LEAK");
+  });
+
+  // receipt-commitment.md: a constant-shape 404 and a 429 get "no receipt
+  // (the request never reached the upstream)". The gate that refused the
+  // call logs the denial instead.
+  it.each([404, 429, 400, 503])("records nothing for the vault's own %i: it sent no request", async (status) => {
+    const sp = spyEmitters();
+    const res = await call(sp, async () => ({ kind: "refused", response: errorResponse(status, '{"error":"x"}') }));
+    expect(sp.receipts.calls).toEqual([]);
+    expect(sp.metrics.calls).toEqual([]);
+    expect(res.status).toBe(status);
+  });
+
+  it("emits exactly one vault_proxy_call metric per call that sent a request", async () => {
+    const sp = spyEmitters();
+    await call(sp, answered(new Response("ok", { status: 200 })));
     expect(sp.metrics.calls.length).toBe(1);
     const m = sp.metrics.calls[0];
     expect(m.name).toBe("vault_proxy_call");
@@ -919,14 +1038,8 @@ describe("forwardWithReceipt — emits ProxyCallReceipt + metric on the forward 
 
   it("strips query string from upstreamUrlPath (no-leak invariant)", async () => {
     const sp = spyEmitters();
-    await forwardWithReceipt({
-      receipts:         sp.receipts,
-      metrics:          sp.metrics,
-      peerFp:           TEST_PEER,
-      cfg:              TEST_CFG,
-      upstreamPath:     "/v1/chat?secret=abc&user_token=xyz",
-      requestSizeBytes: 0,
-      forward: async () => new Response("ok", { status: 200 }),
+    await call(sp, answered(new Response("ok", { status: 200 })), {
+      upstreamPath: "/v1/chat?secret=abc&user_token=xyz",
     });
     expect(sp.receipts.calls[0].upstreamUrlPath).toBe("/v1/chat");
     expect(JSON.stringify(sp.receipts.calls[0])).not.toContain("secret=");
@@ -935,70 +1048,36 @@ describe("forwardWithReceipt — emits ProxyCallReceipt + metric on the forward 
 
   it("metric labels do NOT include credential bytes (no-leak invariant)", async () => {
     const sp = spyEmitters();
-    await forwardWithReceipt({
-      receipts:         sp.receipts,
-      metrics:          sp.metrics,
-      peerFp:           TEST_PEER,
-      cfg:              TEST_CFG,
-      upstreamPath:     "/v1/chat",
-      requestSizeBytes: 0,
-      forward: async () => new Response("ok", { status: 200 }),
-    });
+    await call(sp, answered(new Response("ok", { status: 200 })));
     const serialized = JSON.stringify(sp.metrics.calls[0]);
-    // Credential value would have looked like "Bearer sk-..." in
-    // headers if leaked. The metric label IS allowed to contain
-    // "authorizationBearer" (strategy NAME, not credential bytes).
+    // The metric label IS allowed to contain "authorizationBearer" (the
+    // strategy's NAME, not credential bytes).
     expect(serialized).not.toContain("Bearer sk-");
     expect(serialized).not.toContain("sk-");
   });
 
-  it("propagates the forward Response verbatim (status + body)", async () => {
+  it("returns the upstream's answer unchanged (status, headers and body), with the proxy's Server", async () => {
     const sp = spyEmitters();
     const upstreamBody = JSON.stringify({ choices: [{ text: "hi" }] });
-    const res = await forwardWithReceipt({
-      receipts:         sp.receipts,
-      metrics:          sp.metrics,
-      peerFp:           TEST_PEER,
-      cfg:              TEST_CFG,
-      upstreamPath:     "/v1/chat",
-      requestSizeBytes: 0,
-      forward: async () => new Response(upstreamBody, { status: 200, headers: { "content-type": "application/json" } }),
-    });
+    const res = await call(sp, answered(new Response(upstreamBody, {
+      status: 200, headers: { "content-type": "application/json", "x-ratelimit-remaining": "59" },
+    })));
     expect(res.status).toBe(200);
+    expect(res.headers.get("x-ratelimit-remaining")).toBe("59");
+    expect(res.headers.get("server")).toBe(PROXY_SERVER_HEADER_VALUE);
     expect(await res.text()).toBe(upstreamBody);
   });
 
-  it("emits in finally{} even when forward() rejects (no-receipt-on-throw would break §13.2 silence-is-evidence)", async () => {
-    const sp = spyEmitters();
-    await expect(forwardWithReceipt({
-      receipts:         sp.receipts,
-      metrics:          sp.metrics,
+  it("returns the response when the caller passes no emitters", async () => {
+    const res = await proxiedResponse({
       peerFp:           TEST_PEER,
       cfg:              TEST_CFG,
       upstreamPath:     "/v1/chat",
       requestSizeBytes: 0,
-      forward: async () => { throw new Error("DO eviction"); },
-    })).rejects.toThrow();
-    // Throw propagation: status remains 0 (uninitialized), but receipt
-    // + metric STILL emit because finally{} runs. Operator sees the
-    // signature of "request happened, status unknown" — distinguishable
-    // from "no receipt emitted" via the 0 vs >=100 status.
-    expect(sp.receipts.calls.length).toBe(1);
-    expect(sp.receipts.calls[0].upstreamStatus).toBe(0);
-    expect(sp.metrics.calls.length).toBe(1);
-  });
-
-  it("emits NO receipt/metric when emitters are undefined (caller opted out)", async () => {
-    await forwardWithReceipt({
-      // receipts + metrics omitted
-      peerFp:           TEST_PEER,
-      cfg:              TEST_CFG,
-      upstreamPath:     "/v1/chat",
-      requestSizeBytes: 0,
-      forward: async () => new Response("ok", { status: 200 }),
+      request:          answered(new Response("ok", { status: 200 })),
     });
-    // No throw, no assertion fail — opt-out path is silent.
-    expect(true).toBe(true);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("ok");
   });
 });
 

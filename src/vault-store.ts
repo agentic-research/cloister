@@ -128,7 +128,7 @@ import { logEvent } from "./obs/log.ts";
 import {
   buildErrorResponse,
   checkAccess,
-  sanitizeResponse,
+  secretRefusal,
   validateCredentialPayload,
   type StoredCredential,
   type VaultStorage,
@@ -150,7 +150,12 @@ import {
 import { buildKekSource, HELPER_SCHEMES, type KekSource, type KekSourceEnv } from "../vault/src/kek-source.ts";
 import { buildKekScopeSource } from "../vault/src/kek-scope.ts";
 import { RATE_LIMITS, refillBucket, tryConsume } from "../vault/src/rate-bucket.ts";
-import { errorResponse } from "./routes/vault-proxy.ts";
+import {
+  errorResponse,
+  requestUpstream,
+  SHAPE_U_ERROR_BODY,
+  type VaultOutcome,
+} from "./routes/vault-proxy.ts";
 
 /**
  * SQLite row shape. `sealed_secret` is the JSON-serialized SealedCredential
@@ -169,7 +174,8 @@ interface StoredRow {
  * The DO RPC contract intentionally omits a "get the decrypted credential"
  * method. Plaintext credential bytes never cross the RPC boundary —
  * `proxyRequest` decrypts inside the DO and performs the upstream fetch
- * from here. Callers see the proxied response, never the credential.
+ * from here. Callers see what the call came to (`VaultOutcome`): the
+ * vault's refusal or the upstream's answer, never the credential.
  *
  * Every method takes a `subjectFp` argument — the verified caller's cert
  * fingerprint. Callers MUST derive this from `VerifiedLease.peerFp` (or
@@ -201,7 +207,7 @@ export interface VaultStoreRpc {
     callerSub: string,
     incomingRequest: Request,
     declared: DeclaredService,
-  ): Promise<Response>;
+  ): Promise<VaultOutcome>;
 }
 
 // Per-caller rate budget (cloister-211b68 / dos-friend F1). The bucket
@@ -515,7 +521,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     callerSub: string,
     incomingRequest: Request,
     declared: DeclaredService,
-  ): Promise<Response> {
+  ): Promise<VaultOutcome> {
     assertSubjectFp(subjectFp);
 
     // Dev boot-seed (ADR-0042) — ingest DEV_VAULT_SEED on first use when
@@ -524,9 +530,9 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     await this.#maybeDevSeed();
 
     // F1 burst gate: concurrent in-flight proxies are capped because
-    // each one holds the DO during upstream fetch. Reject overflow with
-    // a 429 (web-shaped — proxyRequest returns Response, unlike the
-    // other RPC methods which throw).
+    // each one holds the DO during upstream fetch. Refuse overflow with
+    // a 429 (proxyRequest returns what the call came to, `VaultOutcome`,
+    // unlike the other RPC methods, which throw).
     const inflight = this.#checkInflight(subjectFp);
     if (!inflight.ok) {
       // denial-audit emit (cloister-fb1ea2): structured log on the denial
@@ -539,11 +545,14 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         service,
         retryAfterSec: 1,
       })));
-      return errorResponse(
-        429,
-        JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
-        { "retry-after": "1" },
-      );
+      return {
+        kind:     "refused",
+        response: errorResponse(
+          429,
+          JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
+          { "retry-after": "1" },
+        ),
+      };
     }
 
     // F1 sustained gate: token-bucket budget. Proxy cost (5) is the
@@ -557,11 +566,14 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         service,
         retryAfterSec: budget.retryAfterSec,
       })));
-      return errorResponse(
-        429,
-        JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
-        { "retry-after": String(budget.retryAfterSec) },
-      );
+      return {
+        kind:     "refused",
+        response: errorResponse(
+          429,
+          JSON.stringify(buildErrorResponse("rate_limited", callerSub, service, null)),
+          { "retry-after": String(budget.retryAfterSec) },
+        ),
+      };
     }
 
     this.#incInflight(subjectFp);
@@ -578,7 +590,7 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     callerSub: string,
     incomingRequest: Request,
     declared: DeclaredService,
-  ): Promise<Response> {
+  ): Promise<VaultOutcome> {
     const row = this.ctx.storage.sql.exec(
       "SELECT upstream, sealed_secret, allowed_subs_json FROM credentials WHERE subject_fp = ? AND service = ?",
       subjectFp,
@@ -618,10 +630,13 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         callerSub,
         service,
       })));
-      return errorResponse(
-        404,
-        JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
-      );
+      return {
+        kind:     "refused",
+        response: errorResponse(
+          404,
+          JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
+        ),
+      };
     }
 
     const sealedJson = row[0].sealed_secret;
@@ -639,10 +654,13 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         callerSub,
         service,
       })));
-      return errorResponse(
-        404,
-        JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
-      );
+      return {
+        kind:     "refused",
+        response: errorResponse(
+          404,
+          JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
+        ),
+      };
     }
 
     // A credential is only ever sent to the upstream it was stored for
@@ -655,17 +673,36 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
         callerSub,
         service,
       })));
-      return errorResponse(
-        404,
-        JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
-      );
+      return {
+        kind:     "refused",
+        response: errorResponse(
+          404,
+          JSON.stringify(buildErrorResponse("not_found", callerSub, service, null)),
+        ),
+      };
     }
 
     const kek = await this.#getKEK();
     const sealed = JSON.parse(sealedJson) as SealedCredential;
     const secret = await decrypt(sealed, kek);
-    if (typeof secret.credential !== "string" || secret.credential === "") {
-      throw new Error("vault: a stored credential holds no secret");
+    // The vault carries only a secret it would store (`secretRefusal`, the
+    // rule `putCredential` holds it to). One stored before a rule, or read
+    // back damaged, is the vault's failure and not the caller's request: the
+    // call is refused before anything is sent, with the 502 the spec gives a
+    // vault that could not make the request (Shape U), and the reason, which
+    // names a rule and never the value, stays in the vault's log (ADR-0082,
+    // amended 2026-12-21).
+    const unusable = secretRefusal(secret);
+    if (unusable !== null) {
+      logEvent("error", {
+        target:     "vault",
+        op:         "proxy_request",
+        outcome:    "stored_secret_refused",
+        subject_fp: subjectFp,
+        service,
+        reason:     unusable,
+      });
+      return { kind: "refused", response: errorResponse(502, SHAPE_U_ERROR_BODY) };
     }
 
     // The one injection (ADR-0082 §1): the declared strategy, the declared
@@ -687,10 +724,22 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
       proxyReq = await outboundRequest(out, incomingRequest);
     } catch (e) {
       if (!(e instanceof InjectionRefused)) throw e;
-      return errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message }));
+      console.log(JSON.stringify(buildDenialAuditEntry({
+        event:  "request_refused",
+        subjectFp,
+        callerSub,
+        service,
+        reason: e.message,
+      })));
+      return {
+        kind:     "refused",
+        response: errorResponse(400, JSON.stringify({ error: "bad_request", reason: e.message })),
+      };
     }
-    const upstreamResponse = await fetch(proxyReq);
-    return sanitizeResponse(upstreamResponse);
+    // The upstream's answer returns as it gave it, but for the state it
+    // sets for the credential, which stays here (`returnedResponse`,
+    // ADR-0082, amended 2026-12-21).
+    return requestUpstream(proxyReq, (r) => fetch(r), "vault");
   }
 
   override async fetch(_request: Request): Promise<Response> {

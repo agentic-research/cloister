@@ -273,82 +273,75 @@ describe("an upstream base", () => {
 
 // ── No credential exposure in errors ───────────────────────────────────────
 
-// ── Response sanitization: strip upstream info leaks ────────────────────────
+// ── The upstream's response: what the caller receives of it ─────────────────
 
-describe("response sanitization", () => {
-  it("strips upstream infrastructure headers", async () => {
-    const { sanitizeResponse } = await getVault();
+describe("the upstream's response, as the caller receives it", () => {
+  // credential-isolation/v1 proxy-envelope.md: "All other upstream response
+  // headers MUST pass through unchanged ... The proxy is wire-transparent."
+  // The one exception is the state an upstream sets for the vault's
+  // credential, a cookie, which stays in the vault (`returnedResponse`,
+  // vault/src/inject.ts; ADR-0082, amended 2026-12-21). An allowlist kept
+  // seven headers before, and dropped every other, the rate-limit and
+  // pagination headers a caller needs among them.
+  const UPSTREAM_HEADERS: ReadonlyArray<[string, string]> = [
+    ["content-type", "application/json"],
+    ["server", "nginx/1.24.0"],
+    ["x-powered-by", "Express"],
+    ["x-request-id", "abc-123-internal"],
+    ["x-amzn-requestid", "aws-internal-id"],
+    ["via", "1.1 proxy.upstream.com"],
+    ["alt-svc", 'h3=":443"'],
+    ["strict-transport-security", "max-age=31536000"],
+    ["x-cache", "HIT"],
+    ["etag", '"abc123"'],
+    ["x-ratelimit-remaining", "99"],
+    ["link", '<https://api.example.com/items?page=2>; rel="next"'],
+    ["x-totally-custom", "kept"],
+  ];
+  const COOKIES: ReadonlyArray<[string, string]> = [
+    ["set-cookie", "upstream_session=abc; Path=/; HttpOnly"],
+    ["set-cookie", "region=eu; Path=/"],
+    ["set-cookie2", "legacy=1; Version=1"],
+  ];
+  const upstream = (status = 200, body = '{"data": "ok"}') => {
+    const headers = new Headers();
+    for (const [name, value] of [...UPSTREAM_HEADERS, ...COOKIES]) headers.append(name, value);
+    return new Response(body, { status, statusText: "Upstream Says", headers });
+  };
 
-    const upstream = new Response('{"data": "ok"}', {
-      status: 200,
-      headers: {
-        "Content-Type": "application/json",
-        "Server": "nginx/1.24.0",
-        "X-Powered-By": "Express",
-        "X-Request-Id": "abc-123-internal",
-        "X-Amzn-RequestId": "aws-internal-id",
-        "Set-Cookie": "upstream_session=abc; Path=/",
-        "Via": "1.1 proxy.upstream.com",
-        "Alt-Svc": 'h3=":443"',
-        "Strict-Transport-Security": "max-age=31536000",
-        "X-Cache": "HIT",
-      },
-    });
-
-    const safe = sanitizeResponse(upstream);
-    expect(safe.headers.get("Content-Type")).toBe("application/json");
-    expect(safe.headers.get("Server")).toBeNull();
-    expect(safe.headers.get("X-Powered-By")).toBeNull();
-    expect(safe.headers.get("X-Request-Id")).toBeNull();
-    expect(safe.headers.get("X-Amzn-RequestId")).toBeNull();
-    expect(safe.headers.get("Set-Cookie")).toBeNull();
-    expect(safe.headers.get("Via")).toBeNull();
-    expect(safe.headers.get("Alt-Svc")).toBeNull();
-    expect(safe.headers.get("Strict-Transport-Security")).toBeNull();
-    expect(safe.headers.get("X-Cache")).toBeNull();
+  it("keeps every header but a cookie, when the vault's credential made the request", async () => {
+    const { returnedResponse } = await import("../inject.ts");
+    const returned = returnedResponse(upstream(), "vault");
+    for (const [name, value] of UPSTREAM_HEADERS) expect(returned.headers.get(name), name).toBe(value);
+    expect(returned.headers.get("set-cookie")).toBeNull();
+    expect(returned.headers.get("set-cookie2")).toBeNull();
   });
 
-  it("preserves status code from upstream", async () => {
-    const { sanitizeResponse } = await getVault();
-
-    const r404 = sanitizeResponse(new Response("not found", { status: 404 }));
-    expect(r404.status).toBe(404);
-
-    const r200 = sanitizeResponse(new Response("ok", { status: 200 }));
-    expect(r200.status).toBe(200);
+  it("keeps the status, its text and the body", async () => {
+    const { returnedResponse } = await import("../inject.ts");
+    for (const status of [200, 201, 307, 401, 404, 429, 500]) {
+      const body = JSON.stringify({ status, cves: [{ id: "CVE-2026-1234" }] });
+      const returned = returnedResponse(upstream(status, body), "vault");
+      expect(returned.status).toBe(status);
+      expect(returned.statusText).toBe("Upstream Says");
+      expect(await returned.text()).toBe(body);
+    }
   });
 
-  it("preserves response body", async () => {
-    const { sanitizeResponse } = await getVault();
-
-    const body = JSON.stringify({ cves: [{ id: "CVE-2026-1234" }] });
-    const safe = sanitizeResponse(new Response(body, {
-      status: 200,
-      headers: { "Content-Type": "application/json", "Server": "gunicorn" },
-    }));
-
-    const text = await safe.text();
-    expect(text).toBe(body);
+  it("returns the response itself when it sets no cookie", async () => {
+    const { returnedResponse } = await import("../inject.ts");
+    const answer = new Response("ok", { headers: { "x-ratelimit-remaining": "99" } });
+    expect(returnedResponse(answer, "vault")).toBe(answer);
   });
 
-  it("only allows explicit safe headers through", async () => {
-    const { sanitizeResponse } = await getVault();
-
-    const upstream = new Response("ok", {
-      headers: {
-        "Content-Type": "text/plain",
-        "Content-Length": "2",
-        "Cache-Control": "no-cache",
-        "ETag": '"abc123"',
-        "X-RateLimit-Remaining": "99",
-        "X-Totally-Custom": "should-be-stripped",
-      },
-    });
-
-    const safe = sanitizeResponse(upstream);
-    expect(safe.headers.get("Content-Type")).toBe("text/plain");
-    // Unknown headers should be stripped
-    expect(safe.headers.get("X-Totally-Custom")).toBeNull();
+  it("returns the response itself, cookies and all, when the caller's own credential made the request", async () => {
+    const { returnedResponse } = await import("../inject.ts");
+    const answer = upstream();
+    const returned = returnedResponse(answer, "caller");
+    expect(returned).toBe(answer);
+    // Headers joins the values of one name with ", " when it is read by `get`.
+    expect(returned.headers.get("set-cookie")).toBe("upstream_session=abc; Path=/; HttpOnly, region=eu; Path=/");
+    expect(returned.headers.get("set-cookie2")).toBe("legacy=1; Version=1");
   });
 });
 

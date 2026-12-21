@@ -114,6 +114,9 @@ describe("a request to an upstream follows no redirect", () => {
         const res = await route(peer, service(name, REDIRECTING_BASE, injection))
           .handle(call(name, [], method), env as unknown as Env);
         expect(res.status).toBe(307);
+        // The upstream's Location reaches the caller as it wrote it: the
+        // vault returns the answer's headers unchanged (vault-upstream-answer.test.ts).
+        expect(res.headers.get("location")).toBe("https://api.openai.com/v1/redirected");
       });
     }
   });

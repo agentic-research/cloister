@@ -23,6 +23,7 @@
 // ADR: docs/adr/0024-credential-isolation-capability.md
 
 import type { DeclaredService } from "../../vault/src/inject.ts";
+import type { VaultOutcome } from "./vault-proxy.ts";
 
 /**
  * What the route entry hands to `vaultProxyHandler` for the
@@ -58,18 +59,19 @@ export interface CredentialLookup {
  *     trust boundary. When defined, the route composition (D2,
  *     cloister-e2a12a) prefers this path over `resolve + inject`.
  *
- * Both methods return wire-shape-compatible responses. The branch is
- * a composition-root concern, not a handler concern.
+ * The branch is a composition-root concern, not a handler concern.
  */
 export interface CredentialStore {
   resolve(peerFp: string, service: string): Promise<CredentialLookup | null>;
   /**
    * Production seam — delegate the full Request to vault DO. Returns
-   * the proxied upstream Response. When implemented, the composition
-   * root should prefer this path to preserve the ADR-0013 slice-grant
-   * invariant (plaintext stays inside the DO trust boundary). Optional
-   * because `InMemoryCredentialStore` doesn't have a meaningful
-   * upstream-delegation path.
+   * what the call came to (`VaultOutcome`): the vault's refusal, the
+   * upstream's answer, or that no answer came. The route writes the
+   * wire's response and the call's receipt from it. When implemented,
+   * the composition root should prefer this path to preserve the
+   * ADR-0013 slice-grant invariant (plaintext stays inside the DO trust
+   * boundary). Optional because `InMemoryCredentialStore` doesn't have a
+   * meaningful upstream-delegation path.
    *
    * `declared` is what the declaration says about the service: its
    * injection, its upstream base and the parsed path. The vault applies it
@@ -81,7 +83,7 @@ export interface CredentialStore {
     callerSub: string,
     request: Request,
     declared: DeclaredService,
-  ): Promise<Response>;
+  ): Promise<VaultOutcome>;
 }
 
 /**

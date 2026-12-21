@@ -29,7 +29,9 @@ implementer's.
 Amended 2026-12-20, below: what an upstream base is, and one function that
 writes an upstream's URL. Amended 2026-12-21, below: a request to an
 upstream follows no redirect, and one function says which headers it
-carries.
+carries. Amended again 2026-12-21, below: the upstream's answer returns as
+it was written, and what the vault refused is told apart from what the
+upstream answered.
 
 ## Amendment 2026-12-20 — what an upstream base is, is one rule, and one function writes an upstream's URL
 
@@ -254,10 +256,118 @@ field is.
   `Location`. So a redirect reaches the caller from that path without the
   address it names. credential-isolation/v1 has the proxy return every
   header of the upstream's but its two reserved ones unchanged
-  (`proxy-envelope.md`, "Response"), and that is the next change.
+  (`proxy-envelope.md`, "Response"), and that is the next change. Closed by the
+  amendment below.
 - **The spec.** credential-isolation/v1 says nothing of redirects. A second
   implementation that follows them is conformant by the vectors, so the spec
   should say that a proxy follows none.
+
+## Amendment 2026-12-21 — the upstream's answer returns as it was written, and what the vault refused is told apart from what the upstream answered
+
+**credential-isolation/v1 has the proxy return the upstream's answer, and
+write its own failures in two constant shapes (`error-responses.md`): Shape
+R, `{"error":"unauthorized",…}`, when a gate refuses the caller, and Shape U,
+`{"error":"upstream_unavailable"}`, when no upstream could answer. The vault
+did neither as the spec says.**
+
+- **The answer.** The vault's Durable Object returned an upstream's response
+  through a list of eleven headers (`sanitizeResponse`). Every other header
+  was dropped: a redirect's `Location`, which the amendment above returns the
+  3xx for; `WWW-Authenticate`; `Link`; a request id; each rate-limit header
+  the list did not name. The spec returns every header of the upstream's but
+  the two it reserves for the proxy (`proxy-envelope.md`, "Response").
+- **Whose failure.** The route wrote every 401, 403, 404, 429, 502 and 503
+  the vault returned in the constant shape of its class, whoever wrote it, so
+  an upstream's own 401 reached the caller as the vault's refusal. The spec
+  collapses only what the proxy itself emits, and passes an upstream's other
+  errors through (`error-responses.md`). The route also recorded a receipt
+  for the vault's own 404 and 429, which the spec records none for
+  (`receipt-commitment.md`, "Emission ordering").
+- **The vault's own failures.** A secret the vault decrypted and could not
+  use reached the injection, whose refusal was the caller's 400, with a
+  reason that described the secret. A `bodyField` path the injection refuses
+  was refused only when a call came.
+
+### Decision
+
+**One type says what happened to a call: `VaultOutcome`
+(`src/routes/vault-proxy.ts`).** The vault's Durable Object, the store that
+calls it and the audit passthrough each return one, and `wireResponse` writes
+it for the wire:
+
+| Outcome | What happened | The caller receives | Receipt |
+|---|---|---|---|
+| `refused` | The vault sent nothing: a gate refused, or the request could not be made | 401, 403, 404 and 429 in Shape R, a 429 keeping its `Retry-After`; 502 and 503 in Shape U; any other status (the 400 a caller's request earns) as the vault wrote it | none |
+| `answered` | The upstream answered | its status, headers (`returnedResponse`) and body, but a 502 or 503, which take Shape U | the upstream's status |
+| `unreached` | The request failed before an answer | 502 in Shape U | 502 |
+| `unknown` | The vault failed, so whether a request was sent is not known | 502 in Shape U | 0 |
+
+Every response carries the proxy's `Server`. Shape U keeps the status alone,
+with no header the upstream wrote, its `Retry-After` among them: only a
+caller the gates admitted reaches the upstream, so such a header would vary
+with the caller's authorization, which no header on an error path may do
+(`error-responses.md`, "Header invariants on error paths"). A refusal records
+no receipt and no metric; its gate logs the denial. The route's own gates refuse through `wireResponse` too, so they
+carry `Server`, and the lease verifier's 503 is Shape U, the body the spec
+writes for it.
+
+**What of an answer returns: `returnedResponse` (`vault/src/inject.ts`).**
+Every header, but the session an upstream opens for the vault's credential:
+with that credential, `Set-Cookie` and `Set-Cookie2` are withheld. The
+session is the vault's, and a caller holding its cookie would act as the
+vault's identity outside the vault's gates and its audit. With the caller's
+own credential, in an audit passthrough, every header returns: the session
+is the caller's. The spec says nothing of cookies.
+
+**The vault's own failures are never the caller's 400.** `InjectionRefused`
+means a request the injection cannot serve as the caller wrote it, such as a
+`bodyField` call whose body is not a JSON object, and its reason is the
+caller's to read.
+
+- *A secret.* One rule says what secret the vault holds (`secretRefusal`,
+  `vault/src/vault.ts`): a non-empty credential and a username within their
+  bounds, neither holding CR, LF or NUL. A secret is stored by it
+  (`validateCredentialPayload`), and the Durable Object holds each secret it
+  decrypts to it. One it would not store is the vault's failure: a 502 in
+  Shape U, with no receipt, and a log that names the rule it broke
+  (`stored_secret_refused`), never the secret.
+- *A path.* One rule says what `bodyField` path the injection writes
+  (`bodyFieldPathRefusal`, `vault/src/inject.ts`): no empty segment, and no
+  `__proto__`, `constructor` or `prototype`, which reach an object's
+  prototype rather than a field. The declaration's reader refuses a path by
+  it when the gateway starts.
+- *What is left.* Where the injection still meets either, or a strategy it
+  does not know, it throws an `Error`: the vault's broken invariant, which
+  the store reads as `unknown`.
+
+### What holds it
+
+- `test/routes/vault-upstream-answer.test.ts` calls through the route and the
+  vault's Durable Object, against a test upstream that answers with the
+  status a path names and a set of headers, two cookies among them
+  (`answer.test`, `vitest.config.ts`). Each status's headers return but the
+  cookies, which the passthrough returns; an upstream's 401, 403, 404, 429,
+  500 and 504 pass with their body; its 502 and 503 are Shape U with none of
+  its headers; a receipt records what answered, and a refusal records none.
+- `test/routes/vault-proxy.test.ts` holds `wireResponse` for each outcome and
+  status, and `proxiedResponse`'s receipts and metrics;
+  `test/routes/vault-proxy-route.test.ts` holds the route's own refusals.
+- `test/vault-store.test.ts` seals each secret the vault would refuse into
+  its store, then calls: a 502 in Shape U, the rule logged, the secret in no
+  log. `vault/src/__tests__/vault-adversarial.test.ts` holds `secretRefusal`
+  to the reason `validateCredentialPayload` gives, and
+  `test/manifest/vault-proxy-services.test.ts` holds the declared path.
+
+### What is still open
+
+- **The spec.** It says nothing of cookies. Its error page says that a status
+  the proxy does not list came from the upstream, while its injection page
+  has the route answer a `bodyField` call it cannot serve with a 400. And it
+  does not say whether Shape U carries a `Retry-After`. Each is asked of LLO.
+- **The route's in-memory path** (`vaultProxyHandler`), which only a test
+  that hands the route its own store reaches, still makes its own request and
+  writes its own response. It goes next, so that the vault's Durable Object
+  is the one path.
 
 ## Context
 

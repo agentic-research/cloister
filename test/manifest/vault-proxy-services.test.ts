@@ -299,6 +299,30 @@ describe("buildServiceRegistry — pure-module conversion (cloister-8f57f0)", ()
     ])).toThrow(/must not contain empty dotted segments/);
   });
 
+  // A segment that reaches an object's prototype was refused only by the
+  // injection, on every call, as the caller's 400. It is the declaration's
+  // mistake, so it is refused where the path is declared, by the rule the
+  // injection holds a path to (`bodyFieldPathRefusal`).
+  it.each(["__proto__", "constructor.x", "auth.prototype", "a.__proto__.b"])(
+    "rejects bodyField.path %j, which reaches an object's prototype",
+    (path) => {
+      expect(() => buildServiceRegistry([
+        { name: "svc", upstreamBaseUrl: "https://x.test",
+          defaultAllowedSubs: [], rateLimitPerMinute: 60,
+          injection: { bodyField: { path } } },
+      ])).toThrow(/must not name __proto__, constructor, prototype/);
+    },
+  );
+
+  it("accepts a bodyField.path whose segments only contain a prototype's name", () => {
+    const r = buildServiceRegistry([
+      { name: "svc", upstreamBaseUrl: "https://x.test",
+        defaultAllowedSubs: [], rateLimitPerMinute: 60,
+        injection: { bodyField: { path: "auth.__proto__x.constructors" } } },
+    ]);
+    expect(r.get("svc")!.injection).toEqual({ kind: "bodyField", path: "auth.__proto__x.constructors" });
+  });
+
   it("Copilot #7 — defaultAllowedSubs is structurally optional in the TS mirror", () => {
     // The TS interface field is `defaultAllowedSubs?:` so this compiles
     // without a cast. If the field were required, this would be a tsc

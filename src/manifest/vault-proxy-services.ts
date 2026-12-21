@@ -12,7 +12,7 @@
 
 import type { VaultProxyServiceConfig, VaultProxyInjection } from "./types.ts";
 import type { VaultProxyService as RouteVaultProxyService } from "../routes/vault-proxy.ts";
-import { upstreamBaseRefusal } from "../../vault/src/inject.ts";
+import { bodyFieldPathRefusal, upstreamBaseRefusal } from "../../vault/src/inject.ts";
 
 /**
  * Build a Map-backed service registry from the manifest's
@@ -160,11 +160,14 @@ function toRouteInjection(
       );
     }
     // Copilot #15 — `.foo` or `auth..secret` would deep-set under an
-    // empty-string key. Reject so the handler's split('.') never
-    // observes an empty segment.
-    if (p.split(".").some((seg) => seg === "")) {
+    // empty-string key, and `__proto__.x` would reach the body's prototype.
+    // The injection holds a path to the same rule (`bodyFieldPathRefusal`),
+    // so what it refuses is refused here, where the path is declared, and
+    // never becomes a caller's 400.
+    const refusal = bodyFieldPathRefusal(p);
+    if (refusal !== null) {
       throw new TypeError(
-        `manifest: vaultProxyService "${serviceName}".injection.bodyField.path "${p}" must not contain empty dotted segments (split on '.' yields no empty parts)`,
+        `manifest: vaultProxyService "${serviceName}".injection.bodyField.path "${p}" ${refusal}`,
       );
     }
     return { kind: "bodyField", path: p };

@@ -28,6 +28,7 @@ import {
   type VaultProxyService,
 } from "../../src/routes/vault-proxy.ts";
 import type { Env } from "../../src/types.ts";
+import { answer, refusal } from "../helpers/vault-outcome.ts";
 import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
 import {
   CERT_ADMIN_B64,
@@ -294,12 +295,13 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
     };
     const cfg: VaultProxyService = { ...anthropicService(), injection: { kind: "passthrough" } };
     for (const path of ["@evil.example/x", ".evil.example", ":8443/x", "evil.example"]) {
-      const res = await passthroughToUpstream(
+      const res = refusal(await passthroughToUpstream(
         cfg,
         path,
         new Request("https://cloister.test/vault/proxy/anthropic/x"),
         upstream,
-      );
+        "sha256:dev-mode-caller",
+      ));
       expect(res.status, path).toBe(400);
       expect(await res.json(), path).toEqual({
         error:  "bad_request",
@@ -324,16 +326,21 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
       upstreamBaseUrl: "https://api.anthropic.com/v1",
       injection:       { kind: "passthrough" },
     };
-    const call = (path: string) =>
-      passthroughToUpstream(cfg, path, new Request("https://cloister.test/vault/proxy/anthropic/x"), upstream);
+    const call = (path: string) => passthroughToUpstream(
+      cfg,
+      path,
+      new Request("https://cloister.test/vault/proxy/anthropic/x"),
+      upstream,
+      "sha256:dev-mode-caller",
+    );
     for (const path of ["/../admin", "/%2e%2e/admin", "/x/../../admin"]) {
-      const res = await call(path);
+      const res = refusal(await call(path));
       expect(res.status, path).toBe(400);
       expect(await res.json(), path).toEqual({ error: "bad_request", reason: "the upstream path leaves the declared base" });
     }
     expect(requested).toEqual([]);
     // Beneath the base, the request is made.
-    expect((await call("/messages")).status).toBe(200);
+    expect(answer(await call("/messages")).status).toBe(200);
     expect(requested).toEqual(["https://api.anthropic.com/v1/messages"]);
   });
 });

@@ -31,7 +31,11 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import type { DeclaredService } from "../vault/src/inject.ts";
-import { kekSourceSpec, kekTenantScoped } from "../src/vault-store.ts";
+import { kekSourceSpec, kekTenantScoped, vaultKekSource } from "../src/vault-store.ts";
+import { SHAPE_U_ERROR_BODY, type VaultOutcome } from "../src/routes/vault-proxy.ts";
+import { deriveKEK, encrypt } from "../vault/src/crypto.ts";
+import { secretRefusal } from "../vault/src/vault.ts";
+import { refusal } from "./helpers/vault-outcome.ts";
 
 /** The declaration a call carries (ADR-0082 §2). These tests pin denials that come before it is read. */
 const ANY_DECLARED: DeclaredService = {
@@ -152,13 +156,13 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
 
     // The compromised bundle's identity. allowedSubs is for trusted-tool only.
     const probe = new Request("https://anything.invalid/", { method: "GET" });
-    const response = await stub.proxyRequest(
+    const response = refusal(await stub.proxyRequest(
       SUBJECT_FP_A,
       "github-pat",
       "bundle:test-app:malicious",
       probe,
       ANY_DECLARED,
-    );
+    ));
 
     expect(response.status).toBe(404);
     const body = await response.text();
@@ -176,13 +180,13 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
     // to prove the wire-shape collapse (cloister-aa9376).
     const stub = vaultStub();
     const probe = new Request("https://anything.invalid/", { method: "GET" });
-    const response = await stub.proxyRequest(
+    const response = refusal(await stub.proxyRequest(
       SUBJECT_FP_A,
       "service-that-was-never-created",
       "bundle:test-app:doesnt-matter",
       probe,
       ANY_DECLARED,
-    );
+    ));
 
     expect(response.status).toBe(404);
   });
@@ -205,21 +209,21 @@ describe("CredentialVault DO — proxyRequest identity gate", () => {
     const probe = new Request("https://anything.invalid/", { method: "GET" });
 
     // 1. Unknown service: no row.
-    const r1 = await stub.proxyRequest(
+    const r1 = refusal(await stub.proxyRequest(
       SUBJECT_FP_A,
       "never-existed",
       "bundle:attacker:*",
       probe,
       ANY_DECLARED,
-    );
+    ));
     // 2. Service exists for this subject, but caller is out of scope.
-    const r2 = await stub.proxyRequest(
+    const r2 = refusal(await stub.proxyRequest(
       SUBJECT_FP_A,
       "exists",
       "bundle:attacker:*",
       probe,
       ANY_DECLARED,
-    );
+    ));
 
     expect(r1.status).toBe(404);
     expect(r2.status).toBe(404);
@@ -263,20 +267,101 @@ describe("CredentialVault DO — a refused injection", () => {
       allowedSubs: ["bundle:based:*"],
     });
     for (const upstreamPath of ["/../admin", "/%2e%2e/admin"]) {
-      const response = await stub.proxyRequest(
+      const response = refusal(await stub.proxyRequest(
         SUBJECT_FP_A,
         "based-svc",
         "bundle:based:caller",
         new Request("https://anything.invalid/", { method: "GET" }),
         { injection: { kind: "authorizationBearer" }, upstreamBaseUrl: "https://api.test.example/v1", upstreamPath },
-      );
-      // A request made would not answer this: `api.test.example` resolves
-      // to nothing, and a failed request is not a 400 with this body.
+      ));
+      // `refusal` reads only a call that sent nothing: a request made would
+      // be answered, since the tests' network answers every host
+      // (vitest.config.ts), or would fail, and neither is a refusal.
       expect(response.status, upstreamPath).toBe(400);
       expect(await response.text(), upstreamPath).toBe(
         JSON.stringify({ error: "bad_request", reason: "the upstream path leaves the declared base" }),
       );
     }
+  });
+});
+
+describe("CredentialVault DO — a stored secret it would refuse to store", () => {
+  // The vault holds a secret to the rule it stores one by (`secretRefusal`)
+  // before it carries it. One that fails, stored before a rule or read back
+  // damaged, is the vault's failure and not the caller's request: refused
+  // before anything is sent, with Shape U's 502, and the reason in the vault's
+  // log, which names the rule and never the value (ADR-0082, amended
+  // 2026-12-21). `putCredential` refuses such a secret, so the row is sealed
+  // here as the vault seals one, with the key it derives.
+  type Proxying = { proxyRequest: ReturnType<typeof vaultStub>["proxyRequest"] };
+  const ANSWERED: DeclaredService = {
+    injection:       { kind: "headerNamed", name: "x-api-key" },
+    upstreamBaseUrl: "https://answer.test",
+    upstreamPath:    "/status/200",
+  };
+
+  /**
+   * What a call came to, read in the vault's own context: a body the Durable
+   * Object wrote is its I/O, which workerd lets no other context read, and
+   * `runInDurableObject` hands back what its callback returns as it is.
+   */
+  type Read = { kind: VaultOutcome["kind"]; status?: number; body?: string };
+
+  async function proxiedWithStored(name: string, secret: Record<string, string>): Promise<{
+    read: Read; printed: string[];
+  }> {
+    const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(name));
+    await stub.putCredential(SUBJECT_FP_A, "answer-svc", {
+      upstream: "https://answer.test", credential: "stored-before", allowedSubs: ["*"],
+    });
+    const printed: string[] = [];
+    const print = (line: unknown) => { printed.push(String(line)); };
+    vi.spyOn(console, "log").mockImplementation(print);
+    vi.spyOn(console, "warn").mockImplementation(print);
+    vi.spyOn(console, "error").mockImplementation(print);
+    try {
+      const read = await runInDurableObject(stub, async (inst, state): Promise<Read> => {
+        const kek = await deriveKEK(await vaultKekSource(env, state.id).resolve());
+        state.storage.sql.exec(
+          "UPDATE credentials SET sealed_secret = ? WHERE subject_fp = ? AND service = ?",
+          JSON.stringify(await encrypt(secret, kek)), SUBJECT_FP_A, "answer-svc",
+        );
+        const outcome = await (inst as unknown as Proxying).proxyRequest(
+          SUBJECT_FP_A, "answer-svc", "anybody", new Request("https://gateway.test/", { method: "GET" }), ANSWERED,
+        );
+        if (outcome.kind !== "refused" && outcome.kind !== "answered") return { kind: outcome.kind };
+        return { kind: outcome.kind, status: outcome.response.status, body: await outcome.response.text() };
+      });
+      return { read, printed };
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+
+  it("carries a secret it would store: the upstream answers", async () => {
+    const { read } = await proxiedWithStored("stored-secret-ok", { credential: "fine-key" });
+    expect(read).toMatchObject({ kind: "answered", status: 200 });
+  });
+
+  it.each([
+    ["empty", { credential: "" }],
+    ["absent", {}],
+    ["holding a line break", { credential: "key-NOT-LOGGED\r\nX-Injected: evil" }],
+    ["with a username holding a NUL", { credential: "key-NOT-LOGGED", username: "us\u0000er" }],
+    ["too long", { credential: "k".repeat(8 * 1024 + 1) }],
+  ] as Array<[string, Record<string, string>]>)("refuses one %s as its own failure: Shape U's 502, and nothing sent", async (label, secret) => {
+    const { read, printed } = await proxiedWithStored(`stored-secret ${label}`, secret);
+    // A request made to answer.test is answered, so a refusal is a call
+    // that sent nothing.
+    expect(read).toEqual({ kind: "refused", status: 502, body: SHAPE_U_ERROR_BODY });
+    const logged = printed.map((line) => JSON.parse(line) as Record<string, unknown>)
+      .filter((line) => line.target === "vault" && line.op === "proxy_request");
+    expect(logged).toEqual([{
+      target: "vault", op: "proxy_request", outcome: "stored_secret_refused",
+      subject_fp: SUBJECT_FP_A, service: "answer-svc", reason: secretRefusal(secret),
+    }]);
+    expect(printed.join("\n")).not.toContain("NOT-LOGGED");
+    expect(printed.join("\n")).not.toContain("X-Injected");
   });
 });
 
@@ -415,13 +500,13 @@ describe("CredentialVault DO — (subject_fp, service) isolation", () => {
     // callerSub bundle B's allowedSubs would normally accept — must
     // miss because (subject_fp, service) doesn't match.
     const probe = new Request("https://anything.invalid/", { method: "GET" });
-    const response = await stub.proxyRequest(
+    const response = refusal(await stub.proxyRequest(
       SUBJECT_FP_A,
       "proxy-isolation-svc",
       "bundle:b:legitimate", // matches B's allowedSubs but A's subject_fp wins the row lookup
       probe,
       ANY_DECLARED,
-    );
+    ));
 
     expect(response.status).toBe(404);
     const body = await response.text();
@@ -460,10 +545,10 @@ describe("CredentialVault DO — (subject_fp, service) isolation", () => {
 // vault/src/__tests__/rate-bucket.test.ts (no RPC, no harness errors).
 // Here we only cover the DO's persistence + dispatch shim, and only via
 // non-throwing paths — workerd's vitest pool surfaces DO-side throws as
-// "errors" even when caught, so we use proxyRequest's 429 Response
-// (Response-shaped reject) and a realistic-load happy path.
+// "errors" even when caught, so we use proxyRequest's 429 refusal
+// (an outcome, not a throw) and a realistic-load happy path.
 
-describe("CredentialVault DO — F1 rate budget (Response-shaped paths only)", () => {
+describe("CredentialVault DO — F1 rate budget (refusals, not throws)", () => {
   const fpFor = (slot: string) =>
     `f1${slot.replace(/[^a-f0-9]/g, "0")}`.padEnd(64, "0").slice(0, 64);
 
@@ -477,7 +562,7 @@ describe("CredentialVault DO — F1 rate budget (Response-shaped paths only)", (
     });
   }
 
-  it("proxyRequest rejects with 429 Response when bucket is empty", async () => {
+  it("proxyRequest refuses with a 429 when the bucket is empty", async () => {
     const v = vaultStub();
     const fp = fpFor("proxy429");
     await v.putCredential(fp, "test-svc", {
@@ -487,7 +572,7 @@ describe("CredentialVault DO — F1 rate budget (Response-shaped paths only)", (
     });
     await seedBucket(fp, 0, Date.now());
     const probe = new Request("https://example.test/proxy/endpoint", { method: "GET" });
-    const resp = await v.proxyRequest(fp, "test-svc", "anybody", probe, ANY_DECLARED);
+    const resp = refusal(await v.proxyRequest(fp, "test-svc", "anybody", probe, ANY_DECLARED));
     expect(resp.status).toBe(429);
     expect(resp.headers.get("retry-after")).toBeTruthy();
     const body = await resp.json() as { error: string; service: string };

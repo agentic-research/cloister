@@ -117,23 +117,9 @@ export function validateCredentialPayload(
   const refusal = upstreamBaseRefusal(cred.upstream);
   if (refusal !== null) return { ok: false, reason: `upstream ${refusal}` };
 
-  if (typeof cred.credential !== "string" || cred.credential.length === 0) {
-    return { ok: false, reason: "credential must be a non-empty string" };
-  }
-  const cBytes = enc.encode(cred.credential).byteLength;
-  if (cBytes > CREDENTIAL_LIMITS.MAX_CREDENTIAL_BYTES) {
-    return { ok: false, reason: `credential too long (${cBytes} > ${CREDENTIAL_LIMITS.MAX_CREDENTIAL_BYTES} bytes)` };
-  }
-  if (cred.username !== undefined) {
-    if (typeof cred.username !== "string") return { ok: false, reason: "username must be a string" };
-    const uBytes = enc.encode(cred.username).byteLength;
-    if (uBytes > CREDENTIAL_LIMITS.MAX_USERNAME_BYTES) {
-      return { ok: false, reason: `username too long (${uBytes} > ${CREDENTIAL_LIMITS.MAX_USERNAME_BYTES} bytes)` };
-    }
-  }
-  if (/[\r\n\0]/.test(cred.credential) || (cred.username !== undefined && /[\r\n\0]/.test(cred.username))) {
-    return { ok: false, reason: "credential and username must not contain CR, LF or NUL" };
-  }
+  const secret = secretRefusal(cred);
+  if (secret !== null) return { ok: false, reason: secret };
+
   if (subs.length > CREDENTIAL_LIMITS.MAX_ALLOWED_SUBS_COUNT) {
     return { ok: false, reason: `too many allowedSubs (${subs.length} > ${CREDENTIAL_LIMITS.MAX_ALLOWED_SUBS_COUNT})` };
   }
@@ -144,6 +130,36 @@ export function validateCredentialPayload(
     }
   }
   return { ok: true };
+}
+
+/**
+ * Why a secret and its username are not ones the vault holds, or null when
+ * they are: the half of `validateCredentialPayload` that reads the secret. The
+ * vault holds a secret to it twice, when it stores one and when it is about to
+ * use one, so a secret it would refuse to store, stored before a rule or read
+ * back damaged, is never carried (ADR-0082, amended 2026-12-21). A reason
+ * names a rule and a size, never the value.
+ */
+export function secretRefusal(secret: { credential?: unknown; username?: unknown }): string | null {
+  const enc = new TextEncoder();
+  if (typeof secret.credential !== "string" || secret.credential.length === 0) {
+    return "credential must be a non-empty string";
+  }
+  const cBytes = enc.encode(secret.credential).byteLength;
+  if (cBytes > CREDENTIAL_LIMITS.MAX_CREDENTIAL_BYTES) {
+    return `credential too long (${cBytes} > ${CREDENTIAL_LIMITS.MAX_CREDENTIAL_BYTES} bytes)`;
+  }
+  if (secret.username !== undefined) {
+    if (typeof secret.username !== "string") return "username must be a string";
+    const uBytes = enc.encode(secret.username).byteLength;
+    if (uBytes > CREDENTIAL_LIMITS.MAX_USERNAME_BYTES) {
+      return `username too long (${uBytes} > ${CREDENTIAL_LIMITS.MAX_USERNAME_BYTES} bytes)`;
+    }
+  }
+  if (/[\r\n\0]/.test(secret.credential) || (secret.username !== undefined && /[\r\n\0]/.test(secret.username))) {
+    return "credential and username must not contain CR, LF or NUL";
+  }
+  return null;
 }
 
 // ── Error responses — never leak credentials ────────────────────────────────
@@ -201,41 +217,4 @@ function globMatch(pattern: string, value: string): boolean {
   }
 
   return true;
-}
-
-// ── Response sanitization ───────────────────────────────────────────────────
-
-/**
- * Response headers allowed through from upstream. Allowlist approach:
- * anything not explicitly listed is stripped. This prevents leaking upstream
- * infrastructure info (Server, X-Powered-By, cloud provider headers)
- * and prevents upstream cookies from reaching the caller.
- */
-const ALLOWED_RESPONSE_HEADERS = new Set([
-  "content-type",
-  "content-length",
-  "content-encoding",
-  "cache-control",
-  "etag",
-  "last-modified",
-  "date",
-  "x-ratelimit-limit",
-  "x-ratelimit-remaining",
-  "x-ratelimit-reset",
-  "retry-after",
-]);
-
-/** Sanitize an upstream response — only allow safe headers through. */
-export function sanitizeResponse(upstream: Response): Response {
-  const headers = new Headers();
-  for (const [key, value] of upstream.headers) {
-    if (ALLOWED_RESPONSE_HEADERS.has(key.toLowerCase())) {
-      headers.set(key, value);
-    }
-  }
-  return new Response(upstream.body, {
-    status: upstream.status,
-    statusText: upstream.statusText,
-    headers,
-  });
 }
