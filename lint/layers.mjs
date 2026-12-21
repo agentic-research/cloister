@@ -63,6 +63,7 @@ export const LAYERS = Object.freeze({
   "cli/lib/cluster/cluster-schema.mjs": "core/declaration",
   "cli/lib/cluster/toml-schema.mjs": "core/declaration",
   "cli/lib/cluster/toml-shape.mjs": "core/declaration",
+  "cli/lib/cluster/retired-fields.mjs": "core/declaration",
   "cli/lib/cluster/cluster-to-toml.mjs": "core/declaration",
   "cli/lib/cluster/capability-matchmaker.mjs": "core/declaration",
   "cli/lib/cluster/connections.mjs": "core/declaration",

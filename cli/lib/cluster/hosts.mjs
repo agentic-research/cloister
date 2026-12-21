@@ -432,6 +432,21 @@ const list = (v) => (Array.isArray(v) ? v : []);
  *   `hosts` maps each input that runs in a bundle of the cluster to that
  *   bundle, and `byHost` each such bundle to its inputs, in declared order
  */
+/**
+ * The refusal of each tenancy key ADR-0089 §5 retired, by key: what it said,
+ * and what to write instead. The parser refuses either key where a
+ * cluster.toml writes it (toml-to-cluster.mjs, RETIRED), and inputHosts a
+ * value of one in a Cluster read from anywhere else.
+ *
+ * @type {Readonly<Record<string, (table: string, value: unknown) => string>>}
+ */
+export const RETIRED_TENANCY = Object.freeze({
+  workerdId: (table, value) =>
+    `${table} sets workerdId, which is retired: it named the bundle the input runs in, and that bundle need not run workerd. Write host = ${JSON.stringify(text(value))} (ADR-0089 §5)`,
+  sharesWorkerdWith: (table, value) =>
+    `${table} sets sharesWorkerdWith, which is retired. Write sharesHostWith = ${JSON.stringify(list(value))} (ADR-0089 §5)`,
+});
+
 export function inputHosts(inputs, bundles) {
   const declaredBundles = new Set(bundles.map((b) => b.name));
   const names = new Set(inputs.map((i) => i.name));
@@ -441,13 +456,8 @@ export function inputHosts(inputs, bundles) {
   const at = (input) => `[inputs.${input.name}.tenancy]`;
   for (const input of inputs) {
     const t = input.tenancy ?? {};
-    const retired = text(t.workerdId);
-    if (retired !== "") {
-      problems.push(`${at(input)} sets workerdId, which is retired: it named the bundle the input runs in, and that bundle need not run workerd. Write host = ${JSON.stringify(retired)} (ADR-0089 §5)`);
-    }
-    if (list(t.sharesWorkerdWith).length > 0) {
-      problems.push(`${at(input)} sets sharesWorkerdWith, which is retired. Write sharesHostWith = ${JSON.stringify(list(t.sharesWorkerdWith))} (ADR-0089 §5)`);
-    }
+    if (text(t.workerdId) !== "") problems.push(RETIRED_TENANCY.workerdId(at(input), t.workerdId));
+    if (list(t.sharesWorkerdWith).length > 0) problems.push(RETIRED_TENANCY.sharesWorkerdWith(at(input), t.sharesWorkerdWith));
     const declared = text(t.host);
     if (declared === "") {
       if (declaredBundles.has(input.name)) hosts.set(input.name, input.name);

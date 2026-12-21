@@ -20,7 +20,7 @@
 // the one bundle named "cloister-router", and one into each tenant's instance
 // of every perTenant bundle, whether it kept anything or not, at the path a
 // cluster-wide `[storage]` table named. The parser refuses that table and
-// says which line keeps each store it gave (refuseRetiredStorage).
+// says which line keeps each store it gave (retiredStorageRefusal).
 
 import { dnsLabelProblem } from "./connections.mjs";
 
@@ -115,8 +115,8 @@ export function assertStates(bundles) {
 }
 
 /**
- * Refuse a `[storage]` table, retired by ADR-0078 §4, saying which line keeps
- * each store it gave.
+ * Why a `[storage]` table is refused (ADR-0078 §4), and which line keeps each
+ * store it gave.
  *
  * It said where compose mounted the store the retired rule gave: the volume
  * "cloister-do" to the bundle named "cloister-router", and one volume per
@@ -129,10 +129,10 @@ export function assertStates(bundles) {
  * Reads the parsed TOML (`[bundles.external]` is `bundle.external`), before
  * anything else reads it.
  *
- * @param {object} raw the parsed cluster.toml
+ * @param {object} raw the parsed cluster.toml, which writes `[storage]`
+ * @returns {string} the refusal
  */
-export function refuseRetiredStorage(raw) {
-  if (raw?.storage === undefined) return;
+export function retiredStorageRefusal(raw) {
   const bundles = (Array.isArray(raw.bundles) ? raw.bundles : []).filter((b) => b?.kind === "external");
   const declared = (b) => typeof b?.external?.state === "string" && b.external.state !== "";
   const path = typeof raw.storage?.doStoragePath === "string" && raw.storage.doStoragePath !== ""
@@ -157,10 +157,8 @@ export function refuseRetiredStorage(raw) {
   const head =
     `[storage] is retired (ADR-0078 §4): it said where compose mounted a store it gave by name, at ${path}. ` +
     `A bundle that keeps state declares it, and is given it at ${STATE_PATH} in every placement. Remove [storage]`;
-  throw new Error(
-    lines.length === 0
-      ? `${head}; it gave no bundle here a store that the bundle does not now declare.`
-      : `${head}, and declare each store it gave that the bundle keeps:\n${lines.join("\n")}\n` +
-          `The image then reads its state at ${STATE_PATH}, where it read ${path}.`,
-  );
+  return lines.length === 0
+    ? `${head}; it gave no bundle here a store that the bundle does not now declare.`
+    : `${head}, and declare each store it gave that the bundle keeps:\n${lines.join("\n")}\n` +
+        `The image then reads its state at ${STATE_PATH}, where it read ${path}.`;
 }

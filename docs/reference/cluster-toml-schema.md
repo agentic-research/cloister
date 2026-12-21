@@ -106,8 +106,12 @@ them, so the TOML schema requires only what such a file must state:
 `[metadata]` with a `name` and a `version`.
 
 A field capnp keeps only for its ordinal (ADR-0004), which a `cluster.toml`
-may no longer write, is left out (`RETIRED` in the script). The parser
-refuses each one and says what to write instead.
+may no longer write, is left out. One table states them, `RETIRED` in
+`cli/lib/cluster/retired-fields.mjs`: the decision that retired each field
+and what to write instead. The script leaves each one out of the schema, and
+the parser, which finds it as a key the schema does not define, refuses it
+whatever its value and says what to write. A test holds each entry to a field
+`cluster.capnp` declares and gives each a file that writes it.
 
 The struct names survive as definitions (`#/$defs/Bundle`,
 `#/$defs/PortSpec`), so a tool can refer to one part of the schema. Types

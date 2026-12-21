@@ -39,11 +39,10 @@
  */
 
 import { parse as parseToml } from "smol-toml";
-import { posix } from "node:path";
 import { loadClusterSchema } from "./cluster-schema.mjs";
 import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
-import { assertStates, refuseRetiredStorage } from "./state.mjs";
+import { assertStates } from "./state.mjs";
 import { assertGatewayHost } from "./gateway-host.mjs";
 import { assertLimits } from "./limits.mjs";
 import { assertHosts, inputHosts } from "./hosts.mjs";
@@ -52,7 +51,8 @@ import { assertEnvBindings, assertPortsAndConnections, checkableBundle,
   assertNamespaces,
   assertNoNamespaceByName,
 } from "./connections.mjs";
-import { undeclaredKeys } from "./toml-schema.mjs";
+import { RETIRED } from "./retired-fields.mjs";
+import { undeclared } from "./toml-schema.mjs";
 import { capnpShape, isTable } from "./toml-shape.mjs";
 
 // ── Public API ────────────────────────────────────────────────────────────
@@ -67,10 +67,8 @@ import { capnpShape, isTable } from "./toml-shape.mjs";
  *   - a union's word that is left out, or names none of its members
  *   - zod schema violations (a value of the wrong type, a missing field)
  *   - semantic violations (a connection names a port no bundle declares)
- *   - a `[[wires]]` row, retired by ADR-0075 §9
- *   - a `[storage]` table, retired by ADR-0078 §4
- *   - an input's `requiresSessionRetired`, retired by cloister-553c39
- *   - a route's `upstreamHost` with a value, retired by ADR-0075 §18
+ *   - a retired key (RETIRED), or one cloister derives (DERIVED_KEYS), each
+ *     with what to write instead
  *
  * @param {string} tomlString
  * @returns {Promise<object>} validated Cluster
@@ -83,24 +81,23 @@ export async function parseTomlToCluster(tomlString) {
   } catch (e) {
     throw new Error(`TOML parse error: ${e.message}`);
   }
-  // A key a person may write that the published schema does not define,
-  // because it is retired (gen/cluster-toml-schema.mjs, RETIRED) or cloister
-  // derives it, is refused by name, with what to write instead.
-  refuseWires(raw);
-  refuseRetiredStorage(raw);
-  refuseRetiredInputKeys(raw);
-  refuseHandWrittenGrants(raw);
-
   // 1b. Every key the operator wrote is one the published schema defines
-  //     (schema/cluster.toml.schema.json), or the file is refused, naming
-  //     each key by its path in the file. Read before anything else reads
-  //     the file, so a typo is named as a typo.
-  const undeclared = undeclaredKeys(raw);
-  if (undeclared.length > 0) {
+  //     (schema/cluster.toml.schema.json), or the file is refused. A key
+  //     cloister knows, because it is retired (RETIRED) or derived
+  //     (DERIVED_KEYS), is refused with what to write instead; any other is
+  //     named by its path in the file. Read before anything else reads the
+  //     file, so a typo is named as a typo.
+  const unknown = undeclared(raw);
+  for (const key of unknown) {
+    const path = `${key.definition}.${key.key}`;
+    const known = Object.hasOwn(RETIRED, path) ? RETIRED[path] : Object.hasOwn(DERIVED_KEYS, path) ? DERIVED_KEYS[path] : null;
+    if (known) throw new Error(known.refusal(key, raw));
+  }
+  if (unknown.length > 0) {
     throw new Error(
-      `cluster.toml declares ${undeclared.map((k) => JSON.stringify(k)).join(", ")}, which the cluster.toml ` +
+      `cluster.toml declares ${unknown.map((k) => JSON.stringify(k.at)).join(", ")}, which the cluster.toml ` +
         `schema does not define (schema/cluster.toml.schema.json); refusing rather than dropping ` +
-        `${undeclared.length === 1 ? "it" : "them"}`,
+        `${unknown.length === 1 ? "it" : "them"}`,
     );
   }
 
@@ -145,21 +142,6 @@ export async function parseTomlToCluster(tomlString) {
       throw new Error(
         `${path} is required and must be non-empty — capnp defaults it to "", so ` +
           `the generated schema cannot reject its absence (see 4z).`,
-      );
-    }
-  }
-
-  //    4y. A route sets no retired key. A serviceBindingProxy route's
-  //        `upstreamHost` named the host of the upstream URL, which the route
-  //        wrote as a literal, and a request through the binding now names
-  //        the authority the gateway's host dials (ADR-0075 §18). The
-  //        gateway's declaration reader refuses it in gateway/gateway.json.
-  for (const route of validated.routes ?? []) {
-    const proxy = route.kind?.serviceBindingProxy;
-    if (proxy && proxy.upstreamHost !== "") {
-      throw new Error(
-        `route ${JSON.stringify(route.path)} sets upstreamHost, which is retired: nothing read it. A request ` +
-          `through the binding names the authority the gateway's host dials. Remove upstreamHost (ADR-0075 §18)`,
       );
     }
   }
@@ -472,46 +454,21 @@ export const cluster: Cluster = ${body} as const;
 // ── Internal helpers ──────────────────────────────────────────────────────
 
 /**
- * Refuse an input that sets `requiresSessionRetired` (cloister-553c39).
- * Whether a server needs the MCP session handshake is derived from the
- * transport its server.json declares, and written on the generated backend
- * rows; capnp keeps the field for its ordinal (ADR-0004). The parser used to
- * overwrite a value with false without a word.
+ * Keys cloister derives, which a person may reach for, as `<struct>.<field>`.
+ * The schema does not define them; the refusal says what to declare instead.
+ *
+ * @type {Readonly<Record<string, import("./retired-fields.mjs").KnownKey>>}
  */
-function refuseRetiredInputKeys(raw) {
-  const inputs = raw?.inputs;
-  const rows = isTable(inputs)
-    ? Object.entries(inputs)
-    : Array.isArray(inputs)
-      ? inputs.map((row, i) => [typeof row?.name === "string" ? row.name : String(i), row])
-      : [];
-  for (const [name, row] of rows) {
-    if (isTable(row) && Object.hasOwn(row, "requiresSessionRetired")) {
-      throw new Error(
-        `[inputs.${name}] sets requiresSessionRetired, which is retired: whether a server needs the MCP session ` +
-          `handshake is derived from the transport its server.json declares (cloister-553c39). Remove it`,
-      );
-    }
-  }
-}
-
-/**
- * Refuse a bundle's hand-written `confinement.unixSocket` (ADR-0070 §4). A §6
- * grant is derived from the bundle's ports and connections by `cloister
- * runtime plan`, so the schema does not define the key; this says what to
- * declare instead.
- */
-function refuseHandWrittenGrants(raw) {
-  for (const bundle of Array.isArray(raw?.bundles) ? raw.bundles : []) {
-    if (isTable(bundle?.confinement) && Object.hasOwn(bundle.confinement, "unixSocket")) {
-      throw new Error(
-        `bundle "${bundle.name}" declares confinement.unixSocket by hand. §6 grants are ` +
-          `derived from [[bundles.ports]] and [[connections]] by \`cloister runtime plan\` ` +
-          `(ADR-0070 §4), never written directly — declare the port or connection instead`,
-      );
-    }
-  }
-}
+const DERIVED_KEYS = Object.freeze({
+  // A §6 grant is derived from the bundle's ports and connections by
+  // `cloister runtime plan` (ADR-0070 §4).
+  "Confinement.unixSocket": {
+    refusal: ({ row }) =>
+      `bundle ${JSON.stringify(isTable(row) ? row.name : undefined)} declares confinement.unixSocket by hand. §6 grants are ` +
+      `derived from [[bundles.ports]] and [[connections]] by \`cloister runtime plan\` ` +
+      `(ADR-0070 §4), never written directly — declare the port or connection instead`,
+  },
+});
 
 /**
  * Refuse an external bundle's `env` or `limits` written in a shape a person
@@ -580,75 +537,6 @@ function refuseExternalShapes(bundles) {
       }
     }
   }
-}
-
-/**
- * Refuse a `[[wires]]` row, naming the connection to write instead
- * (ADR-0075 §9). A wire and a connection are one statement, and two
- * declarations of one edge are two places for it to drift.
- *
- * What a wire declared is a connection, exactly:
- *
- *   - its `binding` is an env row on the source, bound to the connection;
- *   - its `transport` has no row: a connection's carrier is derived from
- *     where its two ends run;
- *   - its target is a port: the `[[bundles.ports]]` row the target declares
- *     for its `ipcSocket` path or its `httpPort` number. A connection's
- *     appProtocol is its port's, so where the target declares no such row
- *     the refusal says to declare one. What the listener speaks is the
- *     operator's to state, not this parser's to guess.
- *
- * The connection is named after the binding, in lowercase with "-" for "_":
- * a binding was unique per source, and so is that name. Its one target is in
- * env "compose", where a wire was carried (`cloister cluster up`).
- */
-function refuseWires(raw) {
-  if (raw?.wires === undefined) return;
-  const wires = Array.isArray(raw.wires) ? raw.wires : [];
-  const bundles = Array.isArray(raw.bundles) ? raw.bundles : [];
-  const text = (v) => (typeof v === "string" ? v : "");
-  const rows = wires.map((w, i) => {
-    const binding = text(w?.binding);
-    const from = text(w?.from);
-    const to = text(w?.to);
-    const name = binding.toLowerCase().replaceAll("_", "-") || `wire-${i}`;
-    const head = `  [[wires]] row ${i} (${binding || "no binding"}: ${from || "?"} → ${to || "?"})`;
-    const target = bundles.find((b) => b?.name === to);
-    if (!target) return `${head} names "${to}", which is not a declared bundle. Remove it, or declare the bundle and write the connection below for it`;
-    const ipcSocket = text(target.external?.ipcSocket);
-    const httpPort = Number.isInteger(target.external?.httpPort) ? target.external.httpPort : 0;
-    const ports = Array.isArray(target.ports) ? target.ports : [];
-    const normal = (path) => posix.normalize(path);
-    const port = ipcSocket !== ""
-      ? ports.find((p) => text(p?.socket) !== "" && normal(p.socket) === normal(ipcSocket))
-      : httpPort > 0 ? ports.find((p) => text(p?.socket) === "" && p?.port === httpPort) : undefined;
-    const listener = ipcSocket !== "" ? `its ipcSocket ${JSON.stringify(ipcSocket)}` : httpPort > 0 ? `its httpPort ${httpPort}` : "";
-    const missing = port
-      ? ""
-      : listener === ""
-        ? `\n      "${to}" declares neither an ipcSocket nor an httpPort, so the wire named no listener: declare the [[bundles.ports]] row "${to}" serves`
-        : `\n      "${to}" declares no [[bundles.ports]] row for ${listener}: declare one, with ${ipcSocket !== "" ? `socket = ${JSON.stringify(ipcSocket)}` : `port = ${httpPort}`}, expose = "cluster" and the appProtocol it speaks`;
-    return [
-      `${head} is written as:${missing}`,
-      `      [[connections]]`,
-      `      from = ${JSON.stringify(from)}`,
-      `      name = ${JSON.stringify(name)}`,
-      `      appProtocol = ${JSON.stringify(text(port?.appProtocol) || "<what the port speaks>")}`,
-      `      [[connections.targets]]`,
-      `      env = "compose"`,
-      `      bundle = ${JSON.stringify(to)}`,
-      `      port = ${JSON.stringify(text(port?.name) || "<the port's name>")}`,
-      `    and, in bundle ${JSON.stringify(from)}'s [bundles.external]:`,
-      `      [[bundles.external.env]]`,
-      `      name = ${JSON.stringify(binding)}`,
-      `      connection = ${JSON.stringify(name)}`,
-    ].join("\n");
-  });
-  throw new Error(
-    `cluster.toml declares [[wires]], which are retired: every edge is a [[connections]] row, ` +
-      `and the name a wire's source read is an env row bound to it (ADR-0075 §9).` +
-      (rows.length ? `\n${rows.join("\n")}` : ` Remove the empty \`wires\` key`),
-  );
 }
 
 /**

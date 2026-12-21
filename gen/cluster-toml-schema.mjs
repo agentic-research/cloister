@@ -32,10 +32,12 @@
 //      each entry in REQUIRED is something the parser enforces.
 //   4. Retired fields. capnp keeps a field's ordinal for good (ADR-0004), so
 //      a field cluster.toml may no longer write stays in the capnp schema.
-//      The parser refuses each one in RETIRED, so this schema does not offer it.
+//      One table states them, RETIRED (cli/lib/cluster/retired-fields.mjs):
+//      this script leaves each one out, and the parser refuses each one. The
+//      script never imports the parser, which loads the schema it writes.
 //
-// Descriptions come through when the capnp schema carries `$Doc` annotations,
-// which LLO's generator turns into `description`. cluster.capnp has none yet.
+// Descriptions come through from the `$Traits.doc` annotations on
+// cluster.capnp, which LLO's generator turns into `description`.
 //
 // Only keywords gen/lib/json-schema-subset.mjs implements are emitted, so
 // the repo's own validator can hold every committed cluster.toml to this file.
@@ -45,14 +47,12 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isVoid, taggedUnion, TOML_SUGAR } from "../cli/lib/cluster/toml-shape.mjs";
+import { RETIRED } from "../cli/lib/cluster/retired-fields.mjs";
+import { isVoid, ROOT, taggedUnion, TOML_DERIVED, TOML_SUGAR } from "../cli/lib/cluster/toml-shape.mjs";
 
 export const SOURCE_PATH = fileURLToPath(new URL("../src/generated/cluster.schema.json", import.meta.url));
 export const SCHEMA_PATH = fileURLToPath(new URL("../schema/cluster.toml.schema.json", import.meta.url));
 export const SCHEMA_ID = "https://raw.githubusercontent.com/agentic-research/cloister/main/schema/cluster.toml.schema.json";
-
-/** The definition a cluster.toml is one of. */
-const ROOT = "Cluster";
 
 /**
  * Fields a hand-written cluster.toml must state, by definition name.
@@ -64,23 +64,6 @@ const ROOT = "Cluster";
 const REQUIRED = Object.freeze({
   Cluster: ["metadata"],
   ClusterMetadata: ["name", "version"],
-});
-
-/**
- * Fields the capnp schema keeps for their ordinals that a cluster.toml may no
- * longer write, as `<Definition>.<field>` → the decision that retired it. The
- * parser refuses each one and names what to write instead.
- */
-const RETIRED = Object.freeze({
-  // toml-to-cluster refuseWires: a wire is a connection, written as a
-  // [[connections]] row and an env row bound to it.
-  "Cluster.wires": "ADR-0075 §9",
-  // toml-to-cluster refuseRetiredStorage: state kept across runs is a need
-  // the bundle that keeps it declares, as `state` in its [bundles.external].
-  "Cluster.storage": "ADR-0078 §4",
-  // toml-to-cluster refuseRetiredInputKeys: whether a server needs the MCP
-  // session handshake is derived from the transport its server.json declares.
-  "InputSpec.requiresSessionRetired": "cloister-553c39",
 });
 
 /**
@@ -104,14 +87,8 @@ const SUGAR = Object.freeze({
   }),
 });
 
-/** The definition for an `[inputs.<name>]` row: an InputSpec without `name`. */
+/** The definition for an `[inputs.<name>]` row (TOML_DERIVED). */
 const BY_NAME = "InputSpecByName";
-const DERIVED = Object.freeze({
-  [BY_NAME]: (defs) => {
-    const { name: _name, ...properties } = defs.InputSpec.properties;
-    return { ...defs.InputSpec, properties };
-  },
-});
 
 /** Rewrite one struct definition into the shape its TOML table has. */
 function structToToml(name, def) {
@@ -204,11 +181,14 @@ export function buildTomlSchema(source = JSON.parse(readFileSync(SOURCE_PATH, "u
       throw new Error(`RETIRED names ${path}, which the source schema does not define`);
     }
   }
+  if (!Object.hasOwn(TOML_DERIVED, BY_NAME)) throw new Error(`TOML_DERIVED does not declare ${BY_NAME}, which [inputs.<name>] rows are`);
   const defs = {};
   for (const [name, def] of Object.entries(source.$defs)) defs[name] = structToToml(name, def);
-  for (const [name, derive] of Object.entries(DERIVED)) {
+  for (const [name, { from, without }] of Object.entries(TOML_DERIVED)) {
     if (Object.hasOwn(defs, name)) throw new Error(`derived definition ${name} collides with one in the source schema`);
-    defs[name] = derive(defs);
+    if (!Object.hasOwn(defs, from)) throw new Error(`derived definition ${name} comes from ${from}, which the source schema does not define`);
+    const properties = Object.fromEntries(Object.entries(defs[from].properties).filter(([key]) => !without.includes(key)));
+    defs[name] = { ...defs[from], properties };
   }
 
   // Only what a cluster.toml can reach. cluster.capnp also declares types that

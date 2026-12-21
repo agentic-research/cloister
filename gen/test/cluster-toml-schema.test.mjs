@@ -12,15 +12,18 @@ import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { buildTomlSchema, renderSchema, SCHEMA_ID, SCHEMA_PATH, SOURCE_PATH } from "../cluster-toml-schema.mjs";
 import { validate } from "../lib/json-schema-subset.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
+import { RETIRED } from "../../cli/lib/cluster/retired-fields.mjs";
 import { clusterToToml } from "../../cli/lib/cluster/cluster-to-toml.mjs";
 import { undeclaredKeys } from "../../cli/lib/cluster/toml-schema.mjs";
+import { TOML_DERIVED } from "../../cli/lib/cluster/toml-shape.mjs";
+import { readImports } from "../../lint/lib/script-imports.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const schema = JSON.parse(readFileSync(SCHEMA_PATH, "utf8"));
@@ -162,42 +165,108 @@ test("the TOML-only shapes are written the way an operator writes them", () => {
   }
 });
 
-test("a retired field is not offered, and the parser refuses it, naming what to write", async () => {
-  // capnp keeps the field for its ordinal (ADR-0004); a cluster.toml may not
-  // write it (ADR-0075 §9).
-  const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
-  assert.ok(Object.hasOwn(source.$defs.Cluster.properties, "wires"));
-  assert.equal(Object.hasOwn(schema.properties, "wires"), false);
-  assert.equal(Object.hasOwn(schema.$defs, "Wire"), false, "nothing a cluster.toml can write reaches it");
-  const withWire = `${BASE}\n[[wires]]\nfrom = "mache"\nto = "mache"\nbinding = "SELF"\ntransport = "uds"\n`;
-  assert.deepEqual(errorsFor(withWire), ['$: unexpected property "wires"']);
-  await assert.rejects(parseTomlToCluster(withWire), /\[\[wires\]\], which are retired[\s\S]*ADR-0075 §9[\s\S]*\[\[connections\]\]/);
+// Each retired field, written where a cluster.toml would write it, and what
+// the schema and the parser say of it. The keys are RETIRED's, so a field
+// retired without a case here fails the test below. A value the parser once
+// let through (`workerdId = ""`) is refused all the same: the key is retired.
+const RETIRED_CASES = {
+  "Cluster.wires": {
+    toml: `${BASE}\n[[wires]]\nfrom = "mache"\nto = "mache"\nbinding = "SELF"\ntransport = "uds"\n`,
+    schemaErrors: ['$: unexpected property "wires"'],
+    refusal: /\[\[wires\]\], which are retired[\s\S]*ADR-0075 §9[\s\S]*\[\[connections\]\]/,
+    // Nothing a cluster.toml can write reaches the struct it held.
+    unreached: "Wire",
+  },
+  "Cluster.storage": {
+    toml: `${BASE}\n[storage]\ndoStoragePath = "/data/do"\n`,
+    schemaErrors: ['$: unexpected property "storage"'],
+    refusal: /\[storage\] is retired \(ADR-0078 §4\)/,
+    unreached: "StoragePolicy",
+  },
+  "InputSpec.requiresSessionRetired": {
+    toml: `${BASE}\n[inputs.probe]\nref = "x"\nrequiresSessionRetired = true\n`,
+    schemaErrors: ['$.inputs.probe: unexpected property "requiresSessionRetired"'],
+    refusal: /^\[inputs\.probe\] sets requiresSessionRetired, which is retired: whether a server needs the MCP session handshake is derived from the transport its server\.json declares \(cloister-553c39\)\. Remove it$/,
+  },
+  "TenancySpec.workerdId": {
+    toml: `${BASE}\n[inputs.probe]\nref = "x"\n[inputs.probe.tenancy]\nworkerdId = ""\n`,
+    schemaErrors: ['$.inputs.probe.tenancy: unexpected property "workerdId"'],
+    refusal: /^\[inputs\.probe\.tenancy\] sets workerdId, which is retired: it named the bundle the input runs in, and that bundle need not run workerd\. Write host = "" \(ADR-0089 §5\)$/,
+  },
+  "TenancySpec.sharesWorkerdWith": {
+    toml: `${BASE}\n[inputs.probe]\nref = "x"\n[inputs.probe.tenancy]\nsharesWorkerdWith = ["other"]\n`,
+    schemaErrors: ['$.inputs.probe.tenancy: unexpected property "sharesWorkerdWith"'],
+    refusal: /^\[inputs\.probe\.tenancy\] sets sharesWorkerdWith, which is retired\. Write sharesHostWith = \["other"\] \(ADR-0089 §5\)$/,
+  },
+  "ServiceBindingProxySpec.upstreamHost": {
+    toml: `${BASE}\n[[routes]]\npath = "/identity"\nkind = "serviceBindingProxy"\n[routes.serviceBindingProxy]\nbinding = "NOTME"\nstripPrefix = "/identity"\nupstreamHost = ""\n`,
+    schemaErrors: ['$.routes[0].serviceBindingProxy: unexpected property "upstreamHost"'],
+    refusal: /^route "\/identity" sets upstreamHost, which is retired: nothing read it\. A request through the binding names the authority the gateway's host dials\. Remove upstreamHost \(ADR-0075 §18\)$/,
+  },
+};
+
+test("every retired field has a case, and only a retired field does", () => {
+  assert.deepEqual(Object.keys(RETIRED_CASES).sort(), Object.keys(RETIRED).sort());
 });
 
-test("an input's requiresSessionRetired is retired: not offered, and the parser refuses it, saying what decides it", async () => {
-  // capnp keeps the field for its ordinal (ADR-0004); whether a server needs
-  // the MCP session handshake is derived from the transport its server.json
-  // declares (cloister-553c39).
-  const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
-  assert.ok(Object.hasOwn(source.$defs.InputSpec.properties, "requiresSessionRetired"));
-  assert.equal(Object.hasOwn(def("InputSpec").properties, "requiresSessionRetired"), false);
-  assert.equal(Object.hasOwn(def("InputSpecByName").properties, "requiresSessionRetired"), false);
-  const withField = `${BASE}\n[inputs.probe]\nref = "x"\nrequiresSessionRetired = true\n`;
-  assert.deepEqual(errorsFor(withField), ['$.inputs.probe: unexpected property "requiresSessionRetired"']);
-  await assert.rejects(parseTomlToCluster(withField), /\[inputs\.probe\] sets requiresSessionRetired, which is retired[\s\S]*cloister-553c39/);
+for (const [field, { toml, schemaErrors, refusal, unreached }] of Object.entries(RETIRED_CASES)) {
+  test(`a retired field is kept by capnp, offered by no table, and refused by the parser: ${field}`, async () => {
+    const [struct, key] = field.split(".");
+    // capnp keeps the field for its ordinal (ADR-0004), so the source schema
+    // has it: a name here that the source lacks is a mistake in the table.
+    const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
+    assert.ok(Object.hasOwn(source.$defs[struct].properties, key), `${field} is a field of cluster.capnp`);
+    // No table a cluster.toml writes offers it: neither the struct's, nor one
+    // the published schema derives from it (TOML_DERIVED).
+    const tables = [struct === "Cluster" ? schema : def(struct), ...Object.entries(TOML_DERIVED).filter(([, d]) => d.from === struct).map(([name]) => def(name))];
+    for (const table of tables) assert.equal(Object.hasOwn(table.properties, key), false, `${field} is not offered`);
+    if (unreached) assert.equal(Object.hasOwn(schema.$defs, unreached), false, "nothing a cluster.toml can write reaches it");
+    // The decision that retired it is a citation the refusal makes.
+    assert.match(RETIRED[field].decision, /^(ADR-\d{4} §\d+|cloister-[0-9a-f]{6})$/);
+    assert.notEqual(toml, BASE, "the case writes the field");
+    assert.deepEqual(errorsFor(toml), schemaErrors);
+    await assert.rejects(parseTomlToCluster(toml), (err) => {
+      assert.match(err.message, refusal);
+      assert.ok(err.message.includes(RETIRED[field].decision), "the refusal names the decision");
+      return true;
+    });
+  });
+}
+
+/** Every tracked file `start` loads, by its imports, and each load no reader can follow. */
+function reach(start) {
+  const reached = new Set();
+  const loaders = [];
+  const visit = (file) => {
+    if (reached.has(file)) return;
+    reached.add(file);
+    if (![".mjs", ".js", ".ts"].includes(posix.extname(file))) return;
+    const read = readImports(file, readFileSync(resolve(ROOT, file), "utf8"));
+    loaders.push(...read.loaders);
+    for (const spec of read.specifiers) {
+      if (spec.startsWith(".")) visit(posix.normalize(posix.join(posix.dirname(file), spec)));
+    }
+  };
+  visit(start);
+  return { reached, loaders };
+}
+
+test("the generator loads nothing it writes, so it can write the schema afresh", () => {
+  // The parser loads the published schema when it is imported
+  // (toml-schema.mjs), so a generator that imported it could not run where
+  // the file is missing or does not parse, which is when it is needed.
+  const written = relative(ROOT, SCHEMA_PATH);
+  const generator = reach("gen/cluster-toml-schema.mjs");
+  assert.deepEqual(generator.loaders, [], "every module it reaches writes its imports as literals");
+  assert.equal(generator.reached.has(written), false, `the generator does not load ${written}`);
+  // The walk follows the graph: it reaches what the generator does read, and
+  // from the parser it finds the load.
+  assert.ok(generator.reached.has("cli/lib/cluster/retired-fields.mjs"));
+  assert.ok(generator.reached.has(relative(ROOT, SOURCE_PATH)));
+  assert.ok(reach("cli/lib/cluster/toml-to-cluster.mjs").reached.has(written));
 });
 
-test("[storage] is retired: not offered, and the parser refuses it, naming the state to declare", async () => {
-  // capnp keeps the field for its ordinal (ADR-0004); a cluster.toml declares
-  // state on the bundle that keeps it instead (ADR-0078 §4).
-  const source = JSON.parse(readFileSync(SOURCE_PATH, "utf8"));
-  assert.ok(Object.hasOwn(source.$defs.Cluster.properties, "storage"));
-  assert.equal(Object.hasOwn(schema.properties, "storage"), false);
-  assert.equal(Object.hasOwn(schema.$defs, "StoragePolicy"), false, "nothing a cluster.toml can write reaches it");
-  const withStorage = `${BASE}\n[storage]\ndoStoragePath = "/data/do"\n`;
-  assert.deepEqual(errorsFor(withStorage), ['$: unexpected property "storage"']);
-  await assert.rejects(parseTomlToCluster(withStorage), /\[storage\] is retired \(ADR-0078 §4\)/);
-  // What replaces it is offered, where the bundle's image is.
+test("what replaces [storage] is offered, where the bundle's image is", () => {
   assert.equal(def("ExternalBundle").properties.state.type, "string");
 });
 
