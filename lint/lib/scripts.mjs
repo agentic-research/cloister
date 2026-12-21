@@ -28,16 +28,20 @@ export function trackedScripts(root) {
   return trackedFiles(root, ...SCRIPT_PATHSPECS);
 }
 
+/** Whether the file at `path` is a script: its name ends as a pathspec names. */
+export function isScript(path) {
+  return SCRIPT_PATHSPECS.includes(`*${extname(path)}`);
+}
+
 /**
  * How the parser reads the script at `path`, by its ending: one the pathspecs
  * name, or it is refused.
  */
 export function scriptKind(path) {
-  const ending = extname(path);
-  if (!SCRIPT_PATHSPECS.includes(`*${ending}`)) {
+  if (!isScript(path)) {
     throw new Error(`${path} is not a script: a script's name ends in ${SCRIPT_PATHSPECS.map((spec) => spec.slice(1)).join(", ")}`);
   }
-  switch (ending) {
+  switch (extname(path)) {
     case ".jsx":
       return ts.ScriptKind.JSX;
     case ".tsx":

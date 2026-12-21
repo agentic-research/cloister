@@ -25,8 +25,8 @@
 // Stryker cannot drive `vitest-pool-workers`, which executes tests inside real
 // workerd. That puts the entire ~20k-line src/ surface — every fail-closed
 // security property, i.e. the only place a surviving mutant is a FINDING — out
-// of its reach. It could only mutate the ~4k-line scripts/ rails, which already
-// kill 9/9 hand-written mutants. Broad, noisy coverage of the well-tested half
+// of its reach. It could only mutate the rails in lint/, which the curated
+// mutants below already reach. Broad, noisy coverage of the well-tested half
 // and nothing on the half that matters.
 //
 // So the mutants here are CURATED rather than generated: each one is a specific
@@ -41,26 +41,38 @@
 // held in memory.
 //
 // Opt-in by design: `task mutate`, never a dependency of `task lint`. It runs
-// a suite for each mutant, and the inner-loop gate must stay quick.
+// a suite for each mutant, and the inner-loop gate must stay quick. What the
+// gate does run is the check the probe makes of a mutant before it runs one
+// (`mutantProblems`), over every mutant (`dev/test/mutation-probe.test.mjs`),
+// so a mutant stops applying in the change that moves its anchor, not at the
+// next opt-in run.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
+
+import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { isScript } from "../lint/lib/scripts.mjs";
+import { trackedFiles } from "../lint/lib/tracked-files.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 
-const NODE_TEST = (suite) => ["node", ["--test", suite]];
-const VITEST = (file) => ["pnpm", ["exec", "vitest", "run", file]];
+/** A suite Node's test runner runs: the one test file. */
+const node = (file) => ({ file, command: ["node", ["--test", file]] });
+
+/** The worker tests vitest runs in workerd: the one test file, or every one when none is named. */
+const vitest = (file) => ({ file, command: ["pnpm", ["exec", "vitest", "run", ...(file === undefined ? [] : [file])]] });
 
 /**
  * Each mutant names a behaviour and breaks it. `anchor` must appear EXACTLY
  * once in `file` — if it doesn't, the probe fails loudly rather than silently
  * testing nothing (a mutant that fails to apply is the worst outcome: it looks
- * like a pass).
+ * like a pass). `suite` is the tests that must notice.
  */
-const MUTANTS = [
+export const MUTANTS = [
   // ── the lint rails: does a no-op finder get caught, or do the live-tree
   // guards (which assert "no violations in the shipped tree") pass vacuously?
   {
@@ -68,7 +80,7 @@ const MUTANTS = [
     file: "lint/lib/env-locality.mjs",
     anchor: "export function ownedReadViolations(root, owned) {",
     replace: "export function ownedReadViolations(root, owned) {\n  return [];",
-    run: () => NODE_TEST("lint/test/lease-gate-source.test.mjs"),
+    suite: node("lint/test/lease-gate-source.test.mjs"),
     why: "a finder that reports nothing must fail the positive unit cases, not just satisfy the live-tree guard",
   },
   {
@@ -76,7 +88,7 @@ const MUTANTS = [
     file: "lint/silent-swallow.mjs",
     anchor: "export function silentSwallows(rel, sourceFile, checker, root) {",
     replace: "export function silentSwallows(rel, sourceFile, checker, root) {\n  return [];",
-    run: () => NODE_TEST("lint/test/silent-swallow.test.mjs"),
+    suite: node("lint/test/silent-swallow.test.mjs"),
     why: "same — a no-op silent-swallow detector must be caught",
   },
   {
@@ -84,7 +96,7 @@ const MUTANTS = [
     file: "lint/log-shape.mjs",
     anchor: "export function unstructuredLogs(rel, sourceFile, checker) {",
     replace: "export function unstructuredLogs(rel, sourceFile, checker) {\n  return [];",
-    run: () => NODE_TEST("lint/test/log-shape.test.mjs"),
+    suite: node("lint/test/log-shape.test.mjs"),
     why: "same — a no-op string-log detector must be caught",
   },
   {
@@ -92,7 +104,7 @@ const MUTANTS = [
     file: "lint/lib/env-locality.mjs",
     anchor: "export function ownedReadViolations(root, owned) {",
     replace: "export function ownedReadViolations(root, owned) {\n  return [];",
-    run: () => NODE_TEST("lint/test/trust-env-locality.test.mjs"),
+    suite: node("lint/test/trust-env-locality.test.mjs"),
     why: "same — a no-op trust-env locality detector must be caught",
   },
   {
@@ -100,7 +112,7 @@ const MUTANTS = [
     file: "lint/dev-escape.mjs",
     anchor: "export function findDevEscapes(rel, text) {",
     replace: "export function findDevEscapes(rel, text) {\n  return [];",
-    run: () => NODE_TEST("lint/test/dev-escape.test.mjs"),
+    suite: node("lint/test/dev-escape.test.mjs"),
     why: "same — a no-op dev-escape detector must be caught",
   },
 
@@ -108,17 +120,17 @@ const MUTANTS = [
   {
     id: "rail/dev-escape:section-scope",
     file: "lint/dev-escape.mjs",
-    anchor: 'inInputsSection = line.startsWith("[inputs.") || line.startsWith("[[inputs");',
-    replace: "inInputsSection = true;",
-    run: () => NODE_TEST("lint/test/dev-escape.test.mjs"),
-    why: "`from` is overloaded — [[connections]] from is a bundle name. Losing the [inputs.*] scoping must fail",
+    anchor: "for (const [input, spec] of Object.entries(parse(text).inputs ?? {})) {",
+    replace: "for (const [input, spec] of Object.entries({ ...parse(text).inputs, ...parse(text).connections })) {",
+    suite: node("lint/test/dev-escape.test.mjs"),
+    why: "`from` is overloaded — [[connections]] from is a bundle name. Reading a connection's `from` as an input's must fail",
   },
   {
     id: "rail/lease-gate-source:destructuring",
     file: "lint/lib/env-reads.mjs",
     anchor: "} else if (ts.isBindingElement(node) && ts.isObjectBindingPattern(node.parent) && !node.dotDotDotToken) {",
     replace: "} else if (false) {",
-    run: () => NODE_TEST("lint/test/lease-gate-source.test.mjs"),
+    suite: node("lint/test/lease-gate-source.test.mjs"),
     why: "a destructured binding is a read: `const { INTERLACE_ROOT_PUBKEY } = env` got past the rail while it matched text",
   },
   {
@@ -126,7 +138,7 @@ const MUTANTS = [
     file: "lint/lib/env-locality.mjs",
     anchor: 'if (!at.some((site) => fileOf(site) === file)) violations.push({ name, allow, problem: "unread", at: file });',
     replace: "void file;",
-    run: () => NODE_TEST("lint/test/trust-env-locality.test.mjs"),
+    suite: node("lint/test/trust-env-locality.test.mjs"),
     why: "an owner that reads its binding nowhere leaves the table naming a resolver that is not one",
   },
   {
@@ -134,7 +146,7 @@ const MUTANTS = [
     file: "lint/log-shape.mjs",
     anchor: "const marked = markers.some((marker) => marker.line <= line && line - marker.line <= ALLOW_LOOKBACK);",
     replace: "const marked = true;",
-    run: () => NODE_TEST("lint/test/log-shape.test.mjs"),
+    suite: node("lint/test/log-shape.test.mjs"),
     why: "treating every site as allow-marked silently disables the rail",
   },
   {
@@ -142,7 +154,7 @@ const MUTANTS = [
     file: "lint/log-shape.mjs",
     anchor: "if (call.arguments.length !== 1) return false;",
     replace: "if (call.arguments.length === 0) return false;",
-    run: () => NODE_TEST("lint/test/log-shape.test.mjs"),
+    suite: node("lint/test/log-shape.test.mjs"),
     why: "a second argument is logged as console writes it, unstructured, beside the one JSON object",
   },
   {
@@ -150,7 +162,7 @@ const MUTANTS = [
     file: "lint/silent-swallow.mjs",
     anchor: "let surfaced = false;",
     replace: "let surfaced = true;",
-    run: () => NODE_TEST("lint/test/silent-swallow.test.mjs"),
+    suite: node("lint/test/silent-swallow.test.mjs"),
     why: "assuming every catch surfaces its error silently disables the rail",
   },
   {
@@ -158,7 +170,7 @@ const MUTANTS = [
     file: "lint/silent-swallow.mjs",
     anchor: "if (ts.isFunctionLike(child) || ts.isClassLike(child)) return;",
     replace: "",
-    run: () => NODE_TEST("lint/test/silent-swallow.test.mjs"),
+    suite: node("lint/test/silent-swallow.test.mjs"),
     why: "a log in a function the clause only makes surfaces nothing, and a nested function's return is not the clause's",
   },
 
@@ -168,7 +180,7 @@ const MUTANTS = [
     file: "cli/lib/cluster/toml-to-cluster.mjs",
     anchor: "export function assertActorFingerprint(fp) {",
     replace: "export function assertActorFingerprint(fp) {\n  return fp;",
-    run: () => NODE_TEST("cli/test/cluster/cluster-toml-roundtrip.test.mjs"),
+    suite: node("cli/test/cluster/cluster-toml-roundtrip.test.mjs"),
     why: "a non-empty fingerprint is PUBLISHED on /.well-known — accepting a malformed one advertises a fabricated identity",
   },
 
@@ -177,7 +189,7 @@ const MUTANTS = [
     file: "cli/lib/cluster/capability-matchmaker.mjs",
     anchor: '        throw new MatchError(\n          "unsatisfied",',
     replace: '        bindings.push({ consumer: input.name, capability: cap, provider: null }); if (false) throw new MatchError(\n          "unsatisfied",',
-    run: () => NODE_TEST("cli/test/cluster/capability-matchmaker.test.mjs"),
+    suite: node("cli/test/cluster/capability-matchmaker.test.mjs"),
     why: "ADR-0054's whole claim is that an unsatisfiable request is REJECTED, not approximated — silently binding null is the failure mode the neural experiment had",
   },
 
@@ -187,7 +199,7 @@ const MUTANTS = [
     file: "src/routes/lease-gate.ts",
     anchor: '  if (isDev && !hasAuthority) return { mode: "off" };',
     replace: '  return { mode: "off" };',
-    run: () => VITEST(""),
+    suite: vitest(),
     why: "THE security property: if the gate always resolves off, auth is never enforced on any request",
   },
   {
@@ -196,10 +208,35 @@ const MUTANTS = [
     anchor: "throw new CaUnavailableError(",
     replace:
       'return await getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey: "" }); throw new CaUnavailableError(',
-    run: () => VITEST("test/storage/ca-bundle-source.test.ts"),
+    suite: vitest("test/storage/ca-bundle-source.test.ts"),
     why: "falling through with an empty rootPubkey SKIPS signature verification — this survived 1396 tests until a test was written for it",
   },
 ];
+
+/**
+ * What keeps a mutant from testing what it names, on the tree at `root`: a
+ * file or a suite that is not tracked, a file that is not a script, an anchor
+ * the file holds other than once, or a replacement that changes nothing or
+ * that the parser refuses. Each is an error, never a kill: a mutant that does
+ * not apply tests nothing, and one that breaks the file's syntax fails its
+ * suite whatever the suite checks.
+ */
+export function mutantProblems(m, root = REPO_ROOT, tracked = new Set(trackedFiles(root))) {
+  const problems = [];
+  if (m.suite.file !== undefined && !tracked.has(m.suite.file)) problems.push(`its suite, ${m.suite.file}, is not a tracked file`);
+  if (!tracked.has(m.file)) return [...problems, `${m.file} is not a tracked file`];
+  if (!isScript(m.file)) return [...problems, `${m.file} is not a script, so whether the mutant parses cannot be read`];
+  const original = readFileSync(resolve(root, m.file), "utf8");
+  const count = original.split(m.anchor).length - 1;
+  if (count !== 1) return [...problems, `its anchor occurs ${count} times in ${m.file}, not once`];
+  const mutated = original.replace(m.anchor, () => m.replace);
+  if (mutated === original) return [...problems, "its replacement is its anchor, so it changes nothing"];
+  const { diagnostics = [] } = ts.transpileModule(mutated, { fileName: m.file, reportDiagnostics: true });
+  return [
+    ...problems,
+    ...diagnostics.map((d) => `the mutated ${m.file} does not parse: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`),
+  ];
+}
 
 function gitIsClean() {
   const r = spawnSync("git", ["status", "--porcelain"], { cwd: REPO_ROOT, encoding: "utf8" });
@@ -219,10 +256,10 @@ function gitIsClean() {
 // mutant reported "killed" on a branch where its test file did not yet exist.
 const baselineCache = new Map();
 function baselinePasses(m) {
-  const [cmd, args] = m.run();
+  const [cmd, args] = m.suite.command;
   const key = [cmd, ...args].join(" ");
   if (!baselineCache.has(key)) {
-    const r = spawnSync(cmd, args.filter((a) => a !== ""), {
+    const r = spawnSync(cmd, args, {
       cwd: REPO_ROOT, encoding: "utf8", stdio: "pipe", timeout: 15 * 60 * 1000,
     });
     baselineCache.set(key, r.status === 0);
@@ -230,13 +267,9 @@ function baselinePasses(m) {
   return baselineCache.get(key);
 }
 
-function runMutant(m) {
-  const abs = resolve(REPO_ROOT, m.file);
-  const original = readFileSync(abs, "utf8");
-  const count = original.split(m.anchor).length - 1;
-  if (count !== 1) {
-    return { id: m.id, status: "ERROR", detail: `anchor matched ${count}× (expected exactly 1) in ${m.file}` };
-  }
+function runMutant(m, tracked) {
+  const problems = mutantProblems(m, REPO_ROOT, tracked);
+  if (problems.length > 0) return { id: m.id, status: "ERROR", detail: problems.join("; ") };
   if (!baselinePasses(m)) {
     return {
       id: m.id,
@@ -244,10 +277,12 @@ function runMutant(m) {
       detail: "test command FAILS on unmutated code (missing file? broken suite?) — a 'killed' here would be meaningless",
     };
   }
+  const abs = resolve(REPO_ROOT, m.file);
+  const original = readFileSync(abs, "utf8");
   try {
     writeFileSync(abs, original.replace(m.anchor, () => m.replace));
-    const [cmd, args] = m.run();
-    const r = spawnSync(cmd, args.filter((a) => a !== ""), {
+    const [cmd, args] = m.suite.command;
+    const r = spawnSync(cmd, args, {
       cwd: REPO_ROOT,
       encoding: "utf8",
       stdio: "pipe",
@@ -260,46 +295,50 @@ function runMutant(m) {
   }
 }
 
-const only = process.argv.slice(2).find((a) => a.startsWith("--only="));
-const selected = only ? MUTANTS.filter((m) => m.id.includes(only.slice("--only=".length))) : MUTANTS;
+// ── CLI ──
+if (startedAsScript(import.meta)) {
+  const only = process.argv.slice(2).find((a) => a.startsWith("--only="));
+  const selected = only ? MUTANTS.filter((m) => m.id.includes(only.slice("--only=".length))) : MUTANTS;
 
-const { clean, dirty } = gitIsClean();
-if (!clean) {
-  console.error("mutation-probe: REFUSING to run — the working tree has uncommitted changes.");
-  console.error("  Mutants rewrite real files; a crash mid-run could clobber your work. Commit or stash first.");
-  for (const d of dirty.slice(0, 10)) console.error(`    ${d}`);
-  process.exit(2);
+  const tracked = new Set(trackedFiles(REPO_ROOT));
+  const { clean, dirty } = gitIsClean();
+  if (!clean) {
+    console.error("mutation-probe: REFUSING to run — the working tree has uncommitted changes.");
+    console.error("  Mutants rewrite real files; a crash mid-run could clobber your work. Commit or stash first.");
+    for (const d of dirty.slice(0, 10)) console.error(`    ${d}`);
+    process.exit(2);
+  }
+
+  console.log(`mutation-probe: ${selected.length} curated mutant(s). A SURVIVOR means a missing test.\n`);
+  const results = [];
+  for (const m of selected) {
+    process.stdout.write(`  ${m.id.padEnd(42)} … `);
+    const r = runMutant(m, tracked);
+    results.push(r);
+    const label =
+      r.status === "killed" ? "\x1b[32mkilled\x1b[0m" :
+      r.status === "SURVIVED" ? "\x1b[31mSURVIVED\x1b[0m" : "\x1b[33mERROR\x1b[0m";
+    console.log(label + (r.detail ? ` — ${r.detail}` : ""));
+  }
+
+  const survived = results.filter((r) => r.status === "SURVIVED");
+  const errored = results.filter((r) => r.status === "ERROR");
+  const killed = results.filter((r) => r.status === "killed").length;
+
+  console.log(`\nmutation score: ${killed}/${results.length} killed`);
+  for (const s of survived) {
+    console.log(`\n  \x1b[31mSURVIVED\x1b[0m ${s.id}`);
+    console.log(`    ${s.why}`);
+    console.log(`    → write a test that fails when this behaviour is removed.`);
+  }
+  for (const e of errored) console.log(`\n  \x1b[33mERROR\x1b[0m ${e.id}: ${e.detail}`);
+
+  const post = gitIsClean();
+  if (!post.clean) {
+    console.error("\nmutation-probe: tree NOT restored after run — inspect immediately:");
+    for (const d of post.dirty) console.error(`    ${d}`);
+    process.exit(2);
+  }
+  console.log("tree restored cleanly.");
+  process.exit(survived.length > 0 || errored.length > 0 ? 1 : 0);
 }
-
-console.log(`mutation-probe: ${selected.length} curated mutant(s). A SURVIVOR means a missing test.\n`);
-const results = [];
-for (const m of selected) {
-  process.stdout.write(`  ${m.id.padEnd(42)} … `);
-  const r = runMutant(m);
-  results.push(r);
-  const label =
-    r.status === "killed" ? "\x1b[32mkilled\x1b[0m" :
-    r.status === "SURVIVED" ? "\x1b[31mSURVIVED\x1b[0m" : "\x1b[33mERROR\x1b[0m";
-  console.log(label + (r.detail ? ` — ${r.detail}` : ""));
-}
-
-const survived = results.filter((r) => r.status === "SURVIVED");
-const errored = results.filter((r) => r.status === "ERROR");
-const killed = results.filter((r) => r.status === "killed").length;
-
-console.log(`\nmutation score: ${killed}/${results.length} killed`);
-for (const s of survived) {
-  console.log(`\n  \x1b[31mSURVIVED\x1b[0m ${s.id}`);
-  console.log(`    ${s.why}`);
-  console.log(`    → write a test that fails when this behaviour is removed.`);
-}
-for (const e of errored) console.log(`\n  \x1b[33mERROR\x1b[0m ${e.id}: ${e.detail}`);
-
-const post = gitIsClean();
-if (!post.clean) {
-  console.error("\nmutation-probe: tree NOT restored after run — inspect immediately:");
-  for (const d of post.dirty) console.error(`    ${d}`);
-  process.exit(2);
-}
-console.log("tree restored cleanly.");
-process.exit(survived.length > 0 || errored.length > 0 ? 1 : 0);

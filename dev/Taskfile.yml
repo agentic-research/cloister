@@ -224,7 +224,7 @@ tasks:
       - task: do:harden
 
   mutate:
-    desc: "Targeted mutation testing (cloister-dab35a). OPT-IN — deliberately NOT a `task lint` dep: it runs a suite for each mutant, and the inner-loop gate must stay quick. Applies curated mutants to real files (reverting each in a finally, and refusing to run against a dirty tree) and asserts the suite NOTICES. A SURVIVOR is a missing test, not a style nit. `task mutate -- --only=src/` to filter."
+    desc: "Targeted mutation testing (cloister-dab35a). OPT-IN — deliberately NOT a `task lint` dep: it runs a suite for each mutant, and the inner-loop gate must stay quick. Applies curated mutants to real files (reverting each in a finally, and refusing to run against a dirty tree) and asserts the suite NOTICES. A SURVIVOR is a missing test, not a style nit. The gate holds every mutant to the tree (dev/test/mutation-probe.test.mjs), so each one applies. `task mutate -- --only=src/` to filter."
     cmds:
       - node dev/mutation-probe.mjs {{.CLI_ARGS}}
 

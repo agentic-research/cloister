@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
-import { SCRIPT_PATHSPECS, parseScript, scriptKind, trackedScripts } from "../lib/scripts.mjs";
+import { SCRIPT_PATHSPECS, isScript, parseScript, scriptKind, trackedScripts } from "../lib/scripts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -36,8 +36,10 @@ test("each ending is read as the language it names", () => {
 
 test("a file of any other ending is refused, not read as JavaScript", () => {
   for (const path of ["package.json", "cluster.toml", "dev/git-hooks/pre-push", "a.sh", "a.ts.bak"]) {
+    assert.equal(isScript(path), false, path);
     assert.throws(() => scriptKind(path), /is not a script: a script's name ends in \.js, \.mjs/, path);
   }
+  for (const path of ["a.mjs", "a.d.ts", "src/index.ts"]) assert.equal(isScript(path), true, path);
 });
 
 test("the tracked scripts are the tree's files of those endings, and each has a kind", () => {
