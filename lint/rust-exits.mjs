@@ -32,14 +32,19 @@ export const BUDGET_ADR = "docs/adr/0084-cloister-keeps-no-rust.md";
 export const RUST_EXITS = Object.freeze({
   "rs/": "The workspace, its lock and its audit configuration. It goes with the last crate in it (ADR-0084).",
   "rs/crates/cas/":
-    "LLO publishes leyline-cas-ffi built for wasm32 (ley-line-open#605), and cloister pins that artifact by " +
-    "digest (ADR-0084).",
+    "Two parts, which go separately (ADR-0084 §6). The wasm32 bridge goes when cloister pins, by digest, an " +
+    "LLO release of leyline-cas-ffi built for wasm32 with the exports ley-line-open#605 adds. The dev " +
+    "certificate minter (examples/mint-dev-cert.rs, ADR-0042) goes when LLO's certificate minting can be " +
+    "reached without Rust.",
   "rs/crates/host-runtime/":
-    "Runs go through LLO's execution daemon (ADR-0079; ley-line-open#602, ley-line-open#603), and LLO gives " +
-    "a caller that is not Rust a way to build a run's spec, grant and evidence (ley-line-open#606).",
+    "Runs go through LLO's execution daemon (ADR-0079), and cloister builds a run's spec, grant and evidence " +
+    "with LLO's authoring commands instead of its Rust builders, from a release that carries " +
+    "ley-line-open#602, ley-line-open#603 and ley-line-open#606.",
   "tools/harness-sandbox/":
-    "LLO ports its kernel-level confinement assertions (ley-line-open-704853). Until then, deleting it trades " +
-    "proof for convention (ADR-0049).",
+    "`cloister run` confines the harness through LLO's native backend, reached as the host runtime's runs " +
+    "will be (ADR-0049's 2026-07-31 amendment, ley-line-open#606), and checks the certificate against " +
+    "cloister's trust root with LLO's wasm verifier before it issues the run, as the lease gate does. LLO " +
+    "already holds the confinement assertions it took from here (ley-line-open-704853; ADR-0084 §6).",
   "tools/edge-probe/":
     "The witness becomes a script run in a pinned image, once a microVM boots in CI to prove the swap (ADR-0084).",
 });

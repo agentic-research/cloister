@@ -41,8 +41,9 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  meet, ratchet, leq, normalize, bottom, canonicalJson, CONFINEMENT_VERSION,
+  meet, ratchet, leq, normalize, bottom, CONFINEMENT_VERSION,
 } from "../../lib/harness/confinement-lattice.mjs";
+import { canonicalJson } from "../../lib/harness/confinement-canonical.mjs";
 import { confinementManifest } from "../../lib/harness/launch.mjs";
 import { validate } from "../../../gen/lib/json-schema-subset.mjs";
 

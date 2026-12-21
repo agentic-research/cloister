@@ -74,14 +74,6 @@ leyline-sign = { git = "https://github.com/agentic-research/ley-line-open", rev 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 leyline-sign = { git = "https://github.com/agentic-research/ley-line-open", rev = "c5a14f6039c1071912d8d21a9f311b90cd004761", version = "0.32.0", package = "leyline-sign", features = ["host"] }
 
-# serde_json backs `confinement_canonical` (the §7 canonical serializer for
-# cloister/confinement/v1 ConfinementManifests, cloister-a34edc), shared by the
-# conformance test and examples. Keys are sorted explicitly there, so the result
-# does not depend on serde_json's `preserve_order` feature (cloister-d95ff5);
-# to_string_pretty gives 2-space indent. Native-only, like the module itself, so
-# the wasm32 dep graph and cloister_cas.wasm are unchanged.
-serde_json = "1"
-
 # NOTE: leyline-schema-bridge is deliberately NOT a dependency.
 #
 # It used to be anchored here so `cargo build -p leyline-schema-bridge --bin
@@ -114,13 +106,3 @@ ed25519-dalek = "3"
 rand = "0.8"
 sha2 = "0.11"
 base64 = "0.22"
-
-# Tests and examples build serde_json with `preserve_order` ON, so `Map` keeps
-# insertion order and `confinement_canonical`'s explicit key sort is the only
-# thing ordering the keys. Without this, `cargo test -p cloister-cas` runs with
-# an already-sorted map: the sort is a no-op there and deleting it passes. The
-# workspace-wide run in `task rs:verify` only covers it while some other crate
-# happens to enable the feature (cloister-d95ff5). Dev-only and native-only:
-# resolver 2 keeps it out of normal builds and out of the wasm graph.
-[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-serde_json = { version = "1", features = ["preserve_order"] }

@@ -20,6 +20,12 @@ tasks:
   # authorization, audit and the CLI; LLO owns the execution runtime. Do not
   # re-add a spike here; extend LLO's backend and consume it over execution/v1.
 
+  harness:sandbox:test:
+    desc: "The cloister-harness crate's own tests: the §8 commitment check (a manifest that matches the certificate's digest runs, a widened one, a certificate that commits no digest and a wrong master are refused), and its §7 canonicalizer held to every case of the confinement/v1 vectors vendored in test/fixtures/llo-confinement-v1. `cargo test` in the crate's own directory, which no other task runs: test:harness-binary drives the built binary with no commitment. Same release profile and target directory as harness:sandbox:build, so the dependencies build once."
+    dir: tools/harness-sandbox
+    cmds:
+      - cargo test --release
+
   test:harness-binary:
     desc: "Kernel-confinement tests for the cloister-harness BINARY — the artifact that actually ships (cloister-e22a56). Distinct from `nono-isolation`, which drives the `nono` CLI: that is a different artifact at a different version, so it says nothing about the library pinned in tools/harness-sandbox/Cargo.toml. Measured: the installed CLI was 0.56.0 while the pin moved to 0.70, and the CLI suite stayed green throughout. DEPENDS on harness:sandbox:build so the binary exists — wiring this into `lint` instead would make it skip forever, because `lint` is ordered before the build."
     deps: [harness:sandbox:build]

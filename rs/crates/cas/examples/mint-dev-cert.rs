@@ -76,25 +76,21 @@ fn jstr(s: &str) -> String {
 
 /// Compute the §8 `confinementDigest` this cert should commit to, if a
 /// confinement/v1 manifest is declared via `CLOISTER_CONFINEMENT_MANIFEST`
-/// (a path to the manifest JSON). Returns `None` when unset — a dev cert
-/// with no confinement commitment (legacy shape; the runner's §8 check is a
-/// no-op when the policy carries no commitment).
+/// (a path to the manifest's canonical bytes). Returns `None` when unset — a
+/// dev cert with no confinement commitment (legacy shape; the runner's §8
+/// check is a no-op when the policy carries no commitment).
 ///
-/// The digest is BLAKE3-256 of the §7-CANONICAL manifest bytes (ASCII-sorted
-/// keys at every level, 2-space indent, no trailing newline), computed via
-/// cloister's substrate hash — the SAME algorithm `examples/confinement-digest.rs`
-/// and the CLI's `canonicalJson` (pinned in test/wire/confinement-digest.test.ts)
-/// use, so the runner (which recomputes over the manifest it is about to
-/// enforce) reaches a byte-identical value.
+/// The digest is BLAKE3-256 of the file's bytes, as written, through
+/// cloister's substrate hash. The launcher writes them in §7 canonical form
+/// with the CLI's `canonicalJson` (cli/lib/harness/confinement-canonical.mjs,
+/// held to every vector LLO pins by test/wire/confinement-digest.test.ts), so
+/// this is one canonicalizer's bytes, not a second opinion on the form. The
+/// runner recomputes the digest from the manifest it is about to enforce and
+/// refuses a mismatch.
 fn confinement_digest_from_env() -> Option<[u8; 32]> {
     let path = std::env::var("CLOISTER_CONFINEMENT_MANIFEST").ok()?;
-    let raw = std::fs::read_to_string(&path)
-        .unwrap_or_else(|e| panic!("read confinement manifest {path}: {e}"));
-    // §7 canonicalization via the shared library function: keys sorted
-    // explicitly (independent of serde_json's `preserve_order`), 2-space indent,
-    // trailing newline stripped so the last byte is `}`.
-    let canonical = cloister_cas::canonical_confinement_json(&raw)
-        .expect("confinement manifest is not valid JSON");
+    let canonical =
+        std::fs::read(&path).unwrap_or_else(|e| panic!("read confinement manifest {path}: {e}"));
     let mut out = [0u8; 32];
     // SAFETY: valid input slice; 32-byte output buffer matches BLAKE3-256.
     let rc = unsafe {

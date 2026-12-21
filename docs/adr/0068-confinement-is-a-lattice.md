@@ -110,7 +110,7 @@ documents are compared *with*.
   `normalize`, `bottom`. Beside the emitter, under the same
   `lint:harness-types` strictness, per ADR-0067's finding that a check agreeing
   with a document nobody emits proves nothing.
-- `scripts/test/confinement-lattice.test.mjs` — 21 tests. The laws are
+- `cli/test/harness/confinement-lattice.test.mjs`. The laws are
   quantified over a corpus that includes the **real emitted documents**; the
   closure property drives each meet through the vendored confinement/v1 schema
   using ADR-0067's L1 validator, so a narrowed state no runner would accept

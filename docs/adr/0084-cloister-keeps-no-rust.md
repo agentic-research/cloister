@@ -60,6 +60,8 @@ needs LLO's Rust, it asks LLO for a surface that is not Rust.
   release artifact (ley-line-open#605), and cloister pins that artifact by
   digest, as it pins LLO's spec files. The reason for the bridge holds: LLO's source enforces the
   substrate hash, and a digest pin cannot drift the way a semver range can.
+  The crate also holds ADR-0042's dev certificate minter, which goes on its
+  own (§6).
 - **`rs/crates/host-runtime`** has two parts:
   - runs go through LLO's execution daemon (ADR-0079), which waits on
     ley-line-open#602 and ley-line-open#603;
@@ -68,9 +70,10 @@ needs LLO's Rust, it asks LLO for a surface that is not Rust.
     TypeScript builders, a wasm32 build of the builders, or the daemon
     accepting the request and building it itself. Cloister then builds them
     without a copy of the wire format, as ADR-0063 §1 requires.
-- **`tools/harness-sandbox`**: LLO ports its kernel-level confinement
-  assertions (`ley-line-open-704853`). Until that closes, deleting this tree
-  would trade proof for convention (ADR-0049).
+- **`tools/harness-sandbox`**: `cloister run` confines the harness through
+  LLO's native backend, and checks the certificate against cloister's trust
+  root before it issues the run (§6). LLO already holds the confinement
+  assertions it took from this tree (`ley-line-open-704853`).
 - **`tools/edge-probe`**: the witness becomes a script run in a pinned image,
   as compose-hold's workloads are. That waits for a microVM boot in CI, so the
   swap is proven rather than assumed.
@@ -142,6 +145,52 @@ bridge with §4's three limits:
 - **The budget does not rise.** The plan's field, the copy and their tests
   fit under 6700.
 
+### 6. Amendment (2026-12-21): one canonicalizer per language, and each tree's exit as upstream stands
+
+Two of §2's exits no longer said what ends their tree, and a third
+implementation of confinement/v1 §7 had grown in the cas crate.
+
+- **The cas crate's confinement canonicalizer is deleted.** Cloister had
+  three implementations of §7's canonical form. The JavaScript one writes the
+  manifest a harness run is confined by (`cli/lib/harness/launch.mjs`). The
+  harness runner's recomputes the digest before it confines. The third, in
+  `cloister-cas`, was called only by the dev certificate minter, to hash a
+  manifest it serialized again. The minter now hashes the bytes the launcher
+  wrote, so the digest the certificate commits is the digest of the bytes the
+  runner is given. The third copy, its example and its test are gone. The two
+  that remain each implement all of §7, including rule 5's list forms, and
+  each is tested against every case of LLO's vectors, which
+  `gen/vendor-llo-spec.mjs` vendors: `cli/lib/harness/confinement-canonical.mjs`
+  in `test/wire/confinement-digest.test.ts` and
+  `cli/test/harness/confinement-canonical.test.mjs`, and the runner's in its
+  own `cargo test`, which no task ran until `harness:sandbox:test` joined
+  `verify:strict`.
+- **The harness runner's exit moved.** §2 said the tree goes when LLO ports
+  its kernel-level confinement assertions (`ley-line-open-704853`). LLO did:
+  the commitment checks in v0.15.0
+  (`ley-line-open:rs/ll-open/runtime/tests/confinement_commitment.rs`), and in
+  v0.21.0 a proof at the kernel that its native nono backend confines
+  (`ley-line-open:rs/ll-open/runtime/tests/native_confinement.rs`). Two of the
+  runner's assertions stay with cloister by design, since they verify a Signet
+  certificate against a trust root and LLO holds none: a certificate that
+  commits no digest, and one signed by another master. What is left is the run
+  and those two checks. `cloister run` will confine the harness through LLO's
+  native backend, reached as the host runtime's runs will be (ADR-0049's
+  2026-07-31 amendment), and check the certificate with LLO's wasm verifier
+  before it issues the run, as the lease gate already does.
+- **The cas crate has a second part.** §2 named only the wasm32 bridge. The
+  crate also holds ADR-0042's dev certificate minter, which mints with
+  `leyline_sign`'s test helper. It goes when LLO's certificate minting can be
+  reached without Rust, which §1 asks of LLO. On this date nothing filed
+  tracks that ask.
+- **LLO has merged the asks.** ley-line-open#602, #603, #605 and #606 are in
+  LLO's v0.33.0 promotion to its main branch (2026-12-03). On this date no
+  release tag carries them, and cloister pins releases, so the cas bridge and
+  the host runtime wait on that release and then on cloister's port.
+
+The budget does not change. No crate left, and cloister's Rust came down from
+6,564 lines to 6,473.
+
 ## Consequences
 
 - ADR-0035's "bridge crates stay in cloister" ends with the cas crate's exit.
@@ -150,8 +199,10 @@ bridge with §4's three limits:
   wasm build, and `cargo audit` and `cargo deny`.
 - Until then, a change to cloister's Rust is a fix, the connections bridge
   (§4), the limits bridge (§5), or one of these exits.
-- The two asks of LLO are filed: the published wasm32 build is
-  ley-line-open#605, and a non-Rust way to build a run is ley-line-open#606.
+- Cloister's asks of LLO are the published wasm32 build
+  (ley-line-open#605), a non-Rust way to build a run (ley-line-open#606), and,
+  for the dev certificate minter, a way to reach LLO's certificate minting
+  without Rust (§6).
 
 ## Alternatives considered
 
