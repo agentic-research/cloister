@@ -52,8 +52,6 @@ function workerWasmImports() {
       const p = join(d, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.name.endsWith(".ts")) {
-        // lint-allow-rawparse: collecting import specifier strings only; no
-        // TypeScript semantics are needed to know which file path is named.
         for (const m of readFileSync(p, "utf8").matchAll(/rs\/target\/llo-wasm\/([\w.-]+\.wasm)/g)) out.add(m[1]);
       }
     }

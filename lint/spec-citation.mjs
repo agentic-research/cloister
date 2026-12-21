@@ -128,6 +128,7 @@ export function collectMirrorVersions(root = ROOT) {
   // what this kind of rail is: a tripwire for the obvious case, not a proof.
   const verRe = /@[\s#*/>-]*v?(\d+\.\d+\.\d+)/;
   for (const abs of files) {
+    // lint-allow-rawparse: a declaration is written in a comment, which a parser drops.
     const lines = readFileSync(abs, "utf8").split("\n");
     const seen = new Set();
     lines.forEach((text, i) => {
@@ -231,6 +232,7 @@ export function findCitations(root = ROOT) {
   // periods, parens and quotes — none of which belong to the path.
   const re = new RegExp(`${SPEC_ALIAS.replace("/", "\\/")}[A-Za-z0-9._/-]*`, "g");
   for (const abs of files) {
+    // lint-allow-rawparse: a citation is written in a comment or in prose, which a parser drops.
     const lines = readFileSync(abs, "utf8").split("\n");
     lines.forEach((text, i) => {
       for (const m of text.matchAll(re)) {

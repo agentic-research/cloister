@@ -20,6 +20,7 @@ import { join } from "node:path";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { freePorts } from "./free-ports.mjs";
+import { bundleIn, editToml, named } from "../fixtures/parsed.mjs";
 
 const HERE = import.meta.dirname;
 const DRIVER = join(HERE, "fixtures/cluster-up/driver.mjs");
@@ -29,8 +30,11 @@ const TSX = import.meta.resolve("tsx");
 // The demo publishes its ports on fixed host ports (expose = "edge"). These
 // tests must not bind the host's 3306/50051, so the default cluster keeps
 // them socket-only; the edge tests below publish on free ports instead.
-const SOCKET_ONLY_TOML = DEMO_TOML.replace(/^expose = "edge".*$/gm, 'expose = "cluster"');
-assert.ok(!SOCKET_ONLY_TOML.includes('"edge"'), "the socket-only rewrite must remove every edge port");
+const SOCKET_ONLY_TOML = editToml(DEMO_TOML, (doc) => {
+  for (const bundle of doc.bundles) {
+    for (const port of bundle.ports ?? []) if (port.expose === "edge") port.expose = "cluster";
+  }
+});
 
 // The image each demo bundle declares. Each names neither a registry nor a
 // digest, so the lock pins it as a local build, in [[localBuilds]] (ADR-0083 §2).
@@ -226,8 +230,10 @@ test("a stderr line written in several small pieces is relayed whole, never spli
 
 /** The demo, publishing dolt.mysql and orders.grpc on the given host ports. */
 function edgeToml(mysql, grpc) {
-  assert.ok(DEMO_TOML.includes("port = 3306") && DEMO_TOML.includes("port = 50051"));
-  return DEMO_TOML.replace("port = 3306", () => `port = ${mysql}`).replace("port = 50051", () => `port = ${grpc}`);
+  return editToml(DEMO_TOML, (doc) => {
+    named(bundleIn(doc, "dolt").ports, "mysql", "ports").port = mysql;
+    named(bundleIn(doc, "orders").ports, "grpc", "ports").port = grpc;
+  });
 }
 
 /** TCP to 127.0.0.1:port: send, half-close, collect until close. Rejects on ECONNREFUSED. */

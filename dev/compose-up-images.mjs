@@ -35,6 +35,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse as parseYaml } from "yaml";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const CLI = join(ROOT, "bin/cloister.mjs");
@@ -186,8 +187,8 @@ try {
   ].join("\n"));
   r = inSecrets({}, "generate");
   check(r.status === 0, `generate writes the gateway's host reading a secret (exit ${r.status})`);
-  const file = readFileSync(join(secrets, "cluster.compose.yaml"), "utf8");
-  check(file.includes(`"RECEIPT_SIGNING_KEY=\${${SECRET_VARIABLE}:?`), "the compose file names the variable that holds the secret");
+  const environment = parseYaml(readFileSync(join(secrets, "cluster.compose.yaml"), "utf8")).services?.gw?.environment ?? [];
+  check(environment.some((entry) => entry.startsWith(`RECEIPT_SIGNING_KEY=\${${SECRET_VARIABLE}:?`)), "the compose file names the variable that holds the secret");
   r = inSecrets({}, "up", "-d");
   check(r.status !== 0 && r.stderr.includes(`required variable ${SECRET_VARIABLE} is missing a value`),
     `up without the variable is refused by compose, naming it (exit ${r.status})`);

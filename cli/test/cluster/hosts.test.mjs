@@ -21,7 +21,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parseAllDocuments } from "yaml";
 
 import { emitK8sDir, lowerDir } from "../../commands/cluster.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
@@ -48,6 +47,7 @@ import {
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { startOrder } from "../../lib/cluster/up.mjs";
 import { addressFlags, authorityOf, workerConnections } from "../../lib/cluster/worker-connections.mjs";
+import { objectsIn, stringsIn, wordsOf, writtenYaml } from "../fixtures/parsed.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 // ── The fixture ──────────────────────────────────────────────────────────
@@ -853,11 +853,15 @@ function inDir(toml, run) {
   return Promise.resolve(run(dir)).finally(() => rmSync(dir, { recursive: true, force: true }));
 }
 
-const objectsOf = (yaml) => parseAllDocuments(yaml).map((d) => d.toJS());
-/** A lowered file's comment header. */
-const headerOf = (yaml) => yaml.split("\n").filter((line) => line.startsWith("#")).join("\n");
-/** What the host's lowered file says of its row bound to the edge inside it: the one thing the Worker adds. */
-const INSIDE_SECTION = '# Nothing written here:\n#   - binding TOOL: connection "tool" stays inside this bundle\'s workerd, so it is a service binding in its workerd config\n';
+/** What the host's lowered file says in its header of its row bound to the edge inside it: the one thing the Worker adds. */
+const INSIDE_SECTION = ["Nothing written here:", '  - binding TOOL: connection "tool" stays inside this bundle\'s workerd, so it is a service binding in its workerd config'];
+
+/** `lines` without the one run of them that is `section`: a section that is not there once is refused. */
+function withoutSection(lines, section) {
+  const at = lines.flatMap((_, i) => (section.every((line, j) => lines[i + j] === line) ? [i] : []));
+  assert.equal(at.length, 1, `expected ${JSON.stringify(section)} once in:\n${lines.join("\n")}`);
+  return [...lines.slice(0, at[0]), ...lines.slice(at[0] + section.length)];
+}
 
 for (const kind of ["kubernetes", "knative"]) {
   test(`cluster lower (${kind}): the host's workload is the one written without the Worker, and the header names the binding`, async () => {
@@ -871,19 +875,16 @@ for (const kind of ["kubernetes", "knative"]) {
         lowered[which] = Object.fromEntries(written.map((file) => [file, readFileSync(join(dir, file), "utf8")]));
       });
     }
-    for (const file of ["edge.yaml", "api.yaml"]) {
-      assert.deepEqual(objectsOf(lowered.with[file]), objectsOf(lowered.without[file]), file);
-    }
     // api's file is the same to the byte: the Worker is not among its callers.
     assert.equal(lowered.with["api.yaml"], lowered.without["api.yaml"]);
     // The host's differs by one section of its header, which says where the row went.
-    assert.ok(lowered.with["edge.yaml"].includes(INSIDE_SECTION), headerOf(lowered.with["edge.yaml"]));
-    assert.equal(lowered.with["edge.yaml"].replace(INSIDE_SECTION, ""), lowered.without["edge.yaml"]);
-    assert.doesNotMatch(lowered.with["edge.yaml"], /name: TOOL|name: EDGE/);
+    const [host, hostWithout] = [lowered.with["edge.yaml"], lowered.without["edge.yaml"]].map(writtenYaml);
+    assert.deepEqual({ ...host, header: withoutSection(host.header, INSIDE_SECTION) }, hostWithout);
+    assert.equal(stringsIn(host.documents).some((s) => s === "TOOL" || s === "EDGE"), false);
     // The binding that leaves the host is given to workerd after its args, at
     // the address of the connection's target, and no variable holds it
     // (ADR-0075 §14). Before, it was a variable, which workerd never reads.
-    const [container] = objectsOf(lowered.with["edge.yaml"])[0].spec.template.spec.containers;
+    const [container] = host.documents[0].spec.template.spec.containers;
     assert.deepEqual(container.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=edge.API=api.api.svc.cluster.local:9000"]);
     assert.equal(container.env, undefined);
   });
@@ -908,12 +909,16 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
   const FILES = ["edge/00-namespace.yaml", "edge/10-edge.yaml", "edge/20-networkpolicy.yaml", "api/00-namespace.yaml", "api/10-api.yaml", "api/20-networkpolicy.yaml"];
   assert.deepEqual(Object.keys(emitted.with.files), FILES);
   assert.deepEqual(Object.keys(emitted.without.files), FILES);
-  // The host's workload is carried as `cluster lower` wrote it, header included.
+  // The host's workload is carried as `cluster lower` wrote it, header
+  // included, and every other file is the same to the byte.
   const HOST_FILE = "edge/10-edge.yaml";
-  assert.ok(emitted.with.files[HOST_FILE].includes(INSIDE_SECTION));
-  assert.deepEqual({ ...emitted.with.files, [HOST_FILE]: emitted.with.files[HOST_FILE].replace(INSIDE_SECTION, "") }, emitted.without.files);
+  const { [HOST_FILE]: hostText, ...rest } = emitted.with.files;
+  const { [HOST_FILE]: hostTextWithout, ...restWithout } = emitted.without.files;
+  assert.deepEqual(rest, restWithout);
+  const [host, hostWithout] = [hostText, hostTextWithout].map(writtenYaml);
+  assert.deepEqual({ ...host, header: withoutSection(host.header, INSIDE_SECTION) }, hostWithout);
   // The host's policy admits no one: the Worker that calls it is in its pod.
-  assert.deepEqual(objectsOf(emitted.with.files["edge/20-networkpolicy.yaml"]).map((o) => [o.metadata.name, o.spec.policyTypes, o.spec.ingress]), [
+  assert.deepEqual(objectsIn(emitted.with.files["edge/20-networkpolicy.yaml"]).map((o) => [o.metadata.name, o.spec.policyTypes, o.spec.ingress]), [
     ["cloister-default-deny-ingress", ["Ingress"], undefined],
   ]);
   // The one address the host's container holds is its connection to `api`,
@@ -921,8 +926,8 @@ test("cluster k8s: no policy admits a Worker inside the pod, and what it writes 
   assert.deepEqual(emitted.with.references.map((r) => [r.bundle, r.where, r.to, r.connections]), [["edge", "args", "api", ["api"]]]);
   assert.deepEqual(emitted.with.references, emitted.without.references);
   assert.deepEqual([emitted.with.unreferenced, emitted.without.unreferenced], [[], []]);
-  // Nothing else names the Worker, as a caller or as a target.
-  for (const [file, text] of Object.entries(emitted.with.files)) if (file !== HOST_FILE) assert.doesNotMatch(text, /\btool\b/, file);
+  // Nothing else names the Worker, as a caller or as a target, in a header or a document.
+  for (const [file, text] of Object.entries(rest)) assert.equal(wordsOf(writtenYaml(text)).some((s) => /\btool\b/.test(s)), false, file);
 });
 
 const ADMITS = tableAdmits({
@@ -998,16 +1003,28 @@ function outPair({ edgePlaced, apiPlaced, env, edgeMode = "", apiMode = "", runs
 }
 
 /**
- * What a placement writes for cluster A, with each name that says the Worker
- * declared the edge replaced by what it writes for B. Each must be written:
- * a name A does not write is not a difference the comparison holds.
+ * What a placement writes for cluster A, as data, with each name that says
+ * the Worker declared the edge replaced by what it writes for B, in every
+ * string, key or value. Each must be written: a name A does not write is not
+ * a difference the comparison holds.
  */
-function asHostDeclared(text, names) {
-  let out = text;
-  for (const [worker, host] of names) {
-    assert.ok(out.includes(worker), `expected ${JSON.stringify(worker)} in:\n${text}`);
-    out = out.replaceAll(worker, () => host);
-  }
+function asHostDeclared(written, names) {
+  const found = new Set();
+  const replaced = (value) => {
+    if (typeof value === "string") {
+      let out = value;
+      for (const [worker, host] of names) {
+        if (out.includes(worker)) found.add(worker);
+        out = out.replaceAll(worker, () => host);
+      }
+      return out;
+    }
+    if (Array.isArray(value)) return value.map(replaced);
+    if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [replaced(k), replaced(v)]));
+    return value;
+  };
+  const out = replaced(written);
+  for (const [worker] of names) assert.ok(found.has(worker), `expected ${JSON.stringify(worker)} in:\n${JSON.stringify(written, null, 2)}`);
   return out;
 }
 /** The binding is the Worker's, and its external service is named for it. */
@@ -1024,10 +1041,10 @@ test("compose: a Worker's edge out of its host is its host's, and only the bindi
     const warnings = [];
     emitted[which] = { yaml: emitCompose(await parseTomlToCluster(toml), new Map(), { warn: (m) => warnings.push(m) }), warnings };
   }
-  assert.equal(asHostDeclared(emitted.worker.yaml, [BINDING]), emitted.host.yaml);
+  assert.deepEqual(asHostDeclared(writtenYaml(emitted.worker.yaml), [BINDING]), writtenYaml(emitted.host.yaml));
   assert.deepEqual(emitted.worker.warnings, emitted.host.warnings);
   // The host's container is on the network to the target, and is given the address.
-  const { edge } = objectsOf(emitted.worker.yaml)[0].services;
+  const { edge } = objectsIn(emitted.worker.yaml)[0].services;
   assert.deepEqual([edge.command, edge.networks], [["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api:9000"], ["edge-edge-api"]]);
 });
 
@@ -1039,7 +1056,7 @@ test("compose: a Worker's edge out of its host is its host's, and only the bindi
 // list fails this test until it is started below.
 const GATEWAY_STARTS = {
   compose: async (toml) => {
-    const { edge } = objectsOf(emitCompose(await parseTomlToCluster(toml), new Map(), { warn: () => {} }))[0].services;
+    const { edge } = objectsIn(emitCompose(await parseTomlToCluster(toml), new Map(), { warn: () => {} }))[0].services;
     const environment = Object.fromEntries((edge.environment ?? []).map((e) => [e.slice(0, e.indexOf("=")), e.slice(e.indexOf("=") + 1)]));
     return { args: edge.command, environment };
   },
@@ -1067,9 +1084,9 @@ for (const kind of ["kubernetes", "knative"]) {
         lowered[which] = Object.fromEntries(written.map((file) => [file, readFileSync(join(dir, file), "utf8")]));
       });
     }
-    assert.equal(asHostDeclared(lowered.worker["edge.yaml"], [BINDING]), lowered.host["edge.yaml"]);
-    assert.equal(asHostDeclared(lowered.worker["api.yaml"], [CALLER]), lowered.host["api.yaml"]);
-    const [container] = objectsOf(lowered.worker["edge.yaml"])[0].spec.template.spec.containers;
+    assert.deepEqual(asHostDeclared(writtenYaml(lowered.worker["edge.yaml"]), [BINDING]), writtenYaml(lowered.host["edge.yaml"]));
+    assert.deepEqual(asHostDeclared(writtenYaml(lowered.worker["api.yaml"]), [CALLER]), writtenYaml(lowered.host["api.yaml"]));
+    const [container] = objectsIn(lowered.worker["edge.yaml"])[0].spec.template.spec.containers;
     assert.deepEqual(container.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=api.api.svc.cluster.local:9000"]);
   });
 }
@@ -1085,11 +1102,12 @@ test("cluster k8s: a Worker's edge out of its host admits its host's pods, by a 
       emitted[which] = { files: Object.fromEntries(written.files.map((f) => [f, readFileSync(join(out, f), "utf8")])), references: written.references, unreferenced: written.unreferenced };
     });
   }
-  const all = (files) => Object.entries(files).map(([file, text]) => `--- ${file}\n${text}`).join("");
-  assert.equal(asHostDeclared(all(emitted.worker.files), [BINDING, CALLER, POLICY]), all(emitted.host.files));
+  const all = (files) => Object.fromEntries(Object.entries(files).map(([file, text]) => [file, writtenYaml(text)]));
+  assert.deepEqual(Object.keys(emitted.worker.files), Object.keys(emitted.host.files));
+  assert.deepEqual(asHostDeclared(all(emitted.worker.files), [BINDING, CALLER, POLICY]), all(emitted.host.files));
   // The policy admits the pods that run the Worker, which are its host's, at
   // the port the edge reaches.
-  const allow = objectsOf(emitted.worker.files["api/20-networkpolicy.yaml"]).find((o) => o.metadata.name === "cloister-allow-tool-api");
+  const allow = objectsIn(emitted.worker.files["api/20-networkpolicy.yaml"]).find((o) => o.metadata.name === "cloister-allow-tool-api");
   assert.deepEqual(allow.spec.ingress, [{
     from: [{ namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "edge" } }, podSelector: { matchLabels: { "app.kubernetes.io/name": "edge" } } }],
     ports: [{ protocol: "TCP", port: 9000 }],
@@ -1102,7 +1120,9 @@ test("cluster k8s: a Worker's edge out of its host admits its host's pods, by a 
 
 test("runtime plan (microvm): a Worker's edge out of its host is granted to its host's guest, at the port its flag gives", async () => {
   const both = outPair({ env: "local", edgePlaced: [], apiPlaced: [], edgeMode: "microvm", apiMode: "microvm" });
-  assert.equal(asHostDeclared(JSON.stringify(await plan(both.worker, "edge")), [BINDING]), JSON.stringify(await plan(both.host, "edge")));
+  // Each plan as JSON carries it to the runtime.
+  const asJson = async (toml, bundle) => JSON.parse(JSON.stringify(await plan(toml, bundle)));
+  assert.deepEqual(asHostDeclared(await asJson(both.worker, "edge"), [BINDING]), await asJson(both.host, "edge"));
   assert.deepEqual(await plan(both.worker, "api"), await plan(both.host, "api"));
   const edge = await plan(both.worker, "edge");
   assert.deepEqual(edge.artifact.args, ["serve", "/etc/workerd/config.capnp", "--external-addr=tool.API=127.0.0.1:9000"]);

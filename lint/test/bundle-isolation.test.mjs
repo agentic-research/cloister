@@ -28,6 +28,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join as tmpResolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { BUILT_MODULES_MARKER, GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
@@ -3190,20 +3191,13 @@ test("Inv 14 FIRES when the operator's value disagrees with the producer's", asy
   const dir = mkdtempSync(tmpResolve(tmpdir(), "inv14-"));
   try {
     const lockPath = tmpResolve(dir, "cluster.lock.toml");
-    // Round-tripping through a TOML parser and writer just to produce a
-    // deliberately-WRONG file would add a serializer dependency to say the
-    // same thing.
-    //
-    // lint-allow-rawparse: this CORRUPTS a fixture rather than reading a fact.
-    // The lint guards against an under-matching pattern silently reporting
-    // CLEAN; here under-matching makes the flip a no-op, which the
-    // assert.notEqual below catches loudly.
-    const lock = readFileSync(resolve(REPO_ROOT, "cluster.lock.toml"), "utf8");
     // Flip the PRODUCER's side, leaving cluster.toml untouched — so the
     // disagreement is unambiguous and the operator surface is not mutated.
-    const flipped = lock.replace(/declaredHttpPort = [0-9_]+/, "declaredHttpPort = 9999");
-    assert.notEqual(flipped, lock, "the fixture must actually contain a declared port to flip");
-    writeFileSync(lockPath, flipped);
+    const lock = parseToml(readFileSync(resolve(REPO_ROOT, "cluster.lock.toml"), "utf8"));
+    const declaring = Object.values(lock.inputs ?? {}).flatMap((input) => input.ociBundles ?? []).filter((row) => "declaredHttpPort" in row);
+    assert.ok(declaring.length > 0, "the fixture must actually contain a declared port to flip");
+    declaring[0].declaredHttpPort = 9999;
+    writeFileSync(lockPath, stringifyToml(lock));
 
     const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
       cwd: REPO_ROOT, encoding: "utf8", env: { ...process.env, CLOISTER_LOCKFILE: lockPath },
@@ -3226,14 +3220,17 @@ test("Inv 14 treats an ABSENT fact as not-stated, never as disagreement", async 
   const dir = mkdtempSync(tmpResolve(tmpdir(), "inv14-absent-"));
   try {
     const lockPath = tmpResolve(dir, "cluster.lock.toml");
-    // lint-allow-rawparse: same as above — this STRIPS lines to build a
-    // deliberately-incomplete fixture, rather than reading a fact to decide
-    // something. Under-matching here weakens the fixture, and the assertion it
-    // feeds would then fail rather than silently pass.
-    const lock = readFileSync(resolve(REPO_ROOT, "cluster.lock.toml"), "utf8");
-    const stripped = lock.replace(/^\s*declared[A-Za-z]+ = .*$/gm, "");
-    assert.notEqual(stripped, lock, "the fixture must actually have declared facts to strip");
-    writeFileSync(lockPath, stripped);
+    const lock = parseToml(readFileSync(resolve(REPO_ROOT, "cluster.lock.toml"), "utf8"));
+    const rows = Object.values(lock.inputs ?? {}).flatMap((input) => input.ociBundles ?? []);
+    let stripped = 0;
+    for (const row of rows) {
+      for (const key of Object.keys(row).filter((k) => /^declared[A-Z]/.test(k))) {
+        delete row[key];
+        stripped += 1;
+      }
+    }
+    assert.ok(stripped > 0, "the fixture must actually have declared facts to strip");
+    writeFileSync(lockPath, stringifyToml(lock));
 
     const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
       cwd: REPO_ROOT, encoding: "utf8", env: { ...process.env, CLOISTER_LOCKFILE: lockPath },

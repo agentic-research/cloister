@@ -1,8 +1,9 @@
 // dev/test/git-hooks.test.mjs
 //
-// Contract tests for local git hooks. These are text-level tests on
-// purpose: the hook should stay a small shell script, while the test pins
-// the operational invariants that caused real push friction.
+// Contract tests for local git hooks. The hook is read as text on purpose:
+// it should stay a small shell script, while the test pins the operational
+// invariants that caused real push friction. The Taskfile is read by its
+// parser (`taskGraph`).
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -10,17 +11,13 @@ import { readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { taskGraph } from "../../lint/lib/taskfiles.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 
 function read(rel) {
   return readFileSync(resolve(REPO_ROOT, rel), "utf8");
-}
-
-function taskBlock(taskfile, name) {
-  const match = taskfile.match(new RegExp(`^  ${name}:\\n([\\s\\S]*?)(?=^  [\\w:-]+:|^\\S)`, "m"));
-  assert.ok(match, `Taskfile must contain ${name}:`);
-  return match[1];
 }
 
 test("pre-push hook honors package.json packageManager before running Task", () => {
@@ -66,23 +63,19 @@ test("pre-push hook honors package.json packageManager before running Task", () 
 });
 
 test("Taskfile pre-push runs the strict gate once instead of lint plus verify twice", () => {
-  const taskfile = read("Taskfile.yml");
-  const ci = taskBlock(taskfile, "ci");
-  const prePush = taskBlock(taskfile, "pre-push");
+  const graph = taskGraph(REPO_ROOT);
+  const ci = graph.get("ci");
+  const prePush = graph.get("pre-push");
+  assert.ok(ci && prePush, "the root Taskfile must declare ci and pre-push");
 
-  assert.doesNotMatch(
-    ci,
-    /task:\s*lint[\s\S]*task:\s*verify/,
+  const ciRuns = [...ci.deps, ...ci.calls];
+  assert.ok(
+    !(ciRuns.includes("lint") && ciRuns.includes("verify")),
     "ci must not invoke lint and then verify; verify already depends on lint",
   );
-  assert.match(
-    prePush,
-    /deps:\s*\[verify\]/,
-    "pre-push should depend directly on the strict verify gate",
-  );
-  assert.doesNotMatch(
-    prePush,
-    /deps:\s*\[ci\]/,
+  assert.deepEqual(prePush.deps, ["verify"], "pre-push should depend directly on the strict verify gate");
+  assert.ok(
+    ![...prePush.deps, ...prePush.calls].includes("ci"),
     "pre-push should not route through ci when ci exists for human/CI mirroring",
   );
 });

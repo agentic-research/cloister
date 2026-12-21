@@ -1,15 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The root Taskfile and every Taskfile it includes flat, as one text.
+// The root Taskfile and every Taskfile it includes, read by the yaml parser.
 //
 // lint/, gen/ and dev/ own their tasks and are included with `flatten: true`,
 // so a task keeps its name wherever it is defined. A rail that asks "which
 // tasks exist" or "which command runs this file" has to read all of them: one
 // that read only the root would pass on the tasks that moved out, having
-// stopped looking at them.
+// stopped looking at them. `taskGraph` reads every include, namespaced ones
+// too, and is how a rail or test reads a task: a text match on Taskfile lines
+// saw only the flat files, and read include names as tasks.
 //
 // The list is read from the root's `includes:`, not restated here, so a new
-// flat include is covered the day it is added.
+// include is covered the day it is added.
 
 import { readFileSync } from "node:fs";
 import { join, normalize, resolve } from "node:path";
@@ -22,11 +24,6 @@ export function flatTaskfiles(root) {
     .filter((entry) => entry && typeof entry === "object" && entry.flatten === true)
     .map((entry) => entry.taskfile.replace(/^\.\//, ""));
   return ["Taskfile.yml", ...flat];
-}
-
-/** Their contents, joined. Task blocks keep their two-space indent. */
-export function readFlatTaskfiles(root) {
-  return flatTaskfiles(root).map((path) => readFileSync(resolve(root, path), "utf8")).join("\n");
 }
 
 /**

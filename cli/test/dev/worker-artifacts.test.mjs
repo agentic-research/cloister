@@ -25,8 +25,6 @@ function srcWasmImports() {
       const p = join(d, e.name);
       if (e.isDirectory()) walk(p);
       else if (e.name.endsWith(".ts")) {
-        // lint-allow-rawparse: collecting import specifier strings only; the
-        // property is "which file does this module name", not TS semantics.
         for (const m of readFileSync(p, "utf8").matchAll(/from\s+"([^"]+\.wasm)"/g)) {
           out.add(resolve(dirname(p), m[1]).slice(ROOT.length + 1));
         }

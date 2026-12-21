@@ -60,6 +60,7 @@ export function scanTree(root = ROOT) {
   for (const file of trackedFiles(root)) {
     let buf;
     try {
+      // lint-allow-rawparse: git writes a conflict marker as a line, into a file of any format.
       buf = readFileSync(resolve(root, file));
     } catch (error) {
       // A tracked path deleted in the working tree is not a marker; anything

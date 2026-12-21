@@ -226,7 +226,11 @@ test("every tracked file in changes/ but its README is an entry, named for a bea
 
   assert.deepEqual(fragmentFiles(root), [...good, ...bad].sort());
   const { fragments, problems } = readFragments(root);
-  assert.deepEqual(fragments.map((fragment) => fragment.file), [...good, ...bad].sort());
+  assert.deepEqual(
+    fragments.map((fragment) => fragment.file),
+    [...good].sort(),
+    "a misnamed file is refused by its name, and what it holds is not read as an entry",
+  );
   assert.deepEqual(
     problems.map((problem) => problem.split(": ")[0]).sort(),
     [...bad].sort(),

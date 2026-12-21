@@ -32,7 +32,7 @@
 // being the Node 20 test-runner failure and `image:check` needing melange/apko).
 
 import { test } from "node:test";
-import { readFlatTaskfiles } from "../lib/taskfiles.mjs";
+import { taskGraph } from "../lib/taskfiles.mjs";
 import assert from "node:assert/strict";
 import { readFileSync, existsSync } from "node:fs";
 import { resolve, dirname } from "node:path";
@@ -40,10 +40,10 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-/** Scripts that dynamically import a .ts module, so they need the loader. */
-function scriptsNeedingLoader(taskfile) {
+/** Scripts the command lines run that dynamically import a .ts module, so they need the loader. */
+function scriptsNeedingLoader(lines) {
   const named = new Set(
-    [...taskfile.matchAll(/\b((?:lint|gen|dev|cli)\/[\w/-]+\.mjs)/g)].map((m) => m[1]),
+    lines.flatMap((line) => [...line.matchAll(/\b((?:lint|gen|dev|cli)\/[\w/-]+\.mjs)/g)].map((m) => m[1])),
   );
   const out = [];
   for (const name of named) {
@@ -60,10 +60,14 @@ function scriptsNeedingLoader(taskfile) {
 }
 
 test("every Taskfile command running a TS-importing script uses the TS loader", () => {
-  // lint-allow-rawparse: reads Taskfile TEXT because the assertion is about the
-  // literal command string an invocation uses, which is what the shell runs.
-  const taskfile = readFlatTaskfiles(ROOT);
-  const needLoader = scriptsNeedingLoader(taskfile);
+  // Every line of every command Task runs, its status commands' included, as
+  // Task reads them: what the shell runs. A line that starts with `#` is a
+  // comment in the script.
+  const lines = [...taskGraph(ROOT).values()]
+    .flatMap((task) => [...task.cmds, ...task.status])
+    .flatMap((cmd) => cmd.split("\n"))
+    .filter((line) => !line.trimStart().startsWith("#"));
+  const needLoader = scriptsNeedingLoader(lines);
 
   assert.ok(
     needLoader.length > 0,
@@ -73,13 +77,10 @@ test("every Taskfile command running a TS-importing script uses the TS loader", 
   const violations = [];
   for (const script of needLoader) {
     // Every command line that invokes this script.
-    const re = new RegExp(`^\\s*-?\\s*"?([^\\n"]*${script.replace(".", "\\.")}[^\\n"]*)`, "gm");
-    for (const m of taskfile.matchAll(re)) {
-      const cmd = m[1];
-      if (/^\s*#/.test(cmd)) continue;            // a comment mentioning it
-      if (!/\bnode\b/.test(cmd)) continue;        // `sources:` entries etc.
-      if (cmd.includes("{{.NODE_TSX}}") || cmd.includes("--import tsx")) continue;
-      violations.push(`${script}: ${cmd.trim()}`);
+    for (const line of lines) {
+      if (!line.includes(script) || !/\bnode\b/.test(line)) continue;
+      if (line.includes("{{.NODE_TSX}}") || line.includes("--import tsx")) continue;
+      violations.push(`${script}: ${line.trim()}`);
     }
   }
 

@@ -10,7 +10,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { parseAllDocuments } from "yaml";
 
 import { emitK8sDir, FindingsRefusal, lowerDir, main as clusterMain } from "../../commands/cluster.mjs";
 import { FAIL_ON_KINDS } from "../../commands/inspect.mjs";
@@ -29,6 +28,7 @@ import { kubeletExpand } from "../../lib/cluster/kubelet-values.mjs";
 import { YAML_VERSIONS, readYamlDocuments } from "../../lib/yaml-text.mjs";
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 import { importFacts } from "../../lib/facts/import.mjs";
+import { admittedFrom, bundleIn, editToml, editYaml, headerOf, named, objectIn, objectsIn, peersIn, stringsIn, wordsOf, writtenYaml } from "../fixtures/parsed.mjs";
 import { buildReport } from "../../lib/facts/report.mjs";
 
 // Written by hand: no plan is involved in lowering.
@@ -124,8 +124,9 @@ bundle = "payments"
 port = "http"
 `;
 
-const objectsOf = (yaml) => parseAllDocuments(yaml).map((d) => d.toJS());
-const containerOf = (yaml) => objectsOf(yaml).find((o) => o.spec?.template).spec.template.spec.containers[0];
+const containerOf = (yaml) => objectsIn(yaml).find((o) => o.spec?.template).spec.template.spec.containers[0];
+// What a lowered manifest's header says, its lines joined (headerOf).
+const header = (yaml) => headerOf(yaml).join("\n");
 // A container's command and args as kubelet starts it. A reference it would
 // expand reads as "<NAME from the environment>", so an item matches only when
 // nothing in it is expanded.
@@ -160,11 +161,11 @@ test("a hand-written bundle is lowered: Deployment and Service, or a Job, at the
   await inDir(HAND, async (dir) => {
     const { written, kept } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual([written, kept], [["orders.yaml", "payments.yaml", "jobs/nightly.yaml"], []]);
-    assert.deepEqual(objectsOf(readFileSync(join(dir, "payments.yaml"), "utf8")).map((o) => o.kind), ["Deployment", "Service"]);
+    assert.deepEqual(objectsIn(readFileSync(join(dir, "payments.yaml"), "utf8")).map((o) => o.kind), ["Deployment", "Service"]);
     // orders exposes no port, so it has no Service; nightly runs to completion.
-    assert.deepEqual(objectsOf(readFileSync(join(dir, "orders.yaml"), "utf8")).map((o) => o.kind), ["Deployment"]);
-    assert.deepEqual(objectsOf(readFileSync(join(dir, "jobs/nightly.yaml"), "utf8")).map((o) => o.kind), ["Job"]);
-    const service = objectsOf(readFileSync(join(dir, "payments.yaml"), "utf8"))[1];
+    assert.deepEqual(objectsIn(readFileSync(join(dir, "orders.yaml"), "utf8")).map((o) => o.kind), ["Deployment"]);
+    assert.deepEqual(objectsIn(readFileSync(join(dir, "jobs/nightly.yaml"), "utf8")).map((o) => o.kind), ["Job"]);
+    const service = objectsIn(readFileSync(join(dir, "payments.yaml"), "utf8"))[1];
     assert.deepEqual(service.spec.ports, [{ name: "http", port: 8080, targetPort: 8080, appProtocol: "art.http" }]);
   });
 });
@@ -184,9 +185,9 @@ test("an env row is written by what it is: a literal, an address for this placem
         { name: "DB_PASSWORD", valueFrom: { secretKeyRef: { name: "orders-db", key: "latest" } } },
       ],
     });
-    assert.match(orders, /# Written for this placement:\n# {3}- env PAYMENTS_URL: the address of connection "payments", with "\/v1" appended\n/);
-    assert.match(orders, /# For you to provide:\n# {3}- env DB_PASSWORD: create Secret "orders-db" with key "latest" in namespace "orders"/);
-    assert.match(readFileSync(join(dir, "payments.yaml"), "utf8"), /admits only its declared callers: orders, nightly\./);
+    assert.match(header(orders), /^Written for this placement:\n {2}- env PAYMENTS_URL: the address of connection "payments", with "\/v1" appended$/m);
+    assert.match(header(orders), /^For you to provide:\n {2}- env DB_PASSWORD: create Secret "orders-db" with key "latest" in namespace "orders"/m);
+    assert.match(header(readFileSync(join(dir, "payments.yaml"), "utf8")), /admits only its declared callers: orders, nightly\./);
   });
 });
 
@@ -221,20 +222,21 @@ test("a variable that reads the secret cluster.toml declares for it is declared,
 });
 
 test("a secret reference that is not the declared one is unknown: another name, another key, a whole Secret", async () => {
-  const declared = "name: orders-db\n                  key: latest";
   // What cluster.toml declares for the variable, said under a reference that is not it.
   const pointer = 'cluster.toml declares key "latest" of secret "orders-db" for DB_PASSWORD';
-  for (const [what, from, to, note, more] of [
-    ["another Secret", declared, "name: other-db\n                  key: latest", '"orders" container "orders" env DB_PASSWORD comes from key "latest" of Secret "other-db", which no manifest read here defines in namespace "orders"; not read', pointer],
-    ["another key", declared, "name: orders-db\n                  key: previous", '"orders" container "orders" env DB_PASSWORD comes from key "previous" of Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
-    ["a ConfigMap of that name", "secretKeyRef:\n                  " + declared, "configMapKeyRef:\n                  " + declared, '"orders" container "orders" env DB_PASSWORD comes from key "latest" of ConfigMap "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
-    ["a whole Secret", "          env:\n", "          envFrom:\n            - secretRef:\n                name: orders-db\n          env:\n", '"orders" container "orders" envFrom comes from Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', undefined],
+  // The variable's row in the lowered container's env.
+  const row = (container) => named(container.env, "DB_PASSWORD", "env rows");
+  for (const [what, change, note, more] of [
+    ["another Secret", (container) => { row(container).valueFrom.secretKeyRef.name = "other-db"; }, '"orders" container "orders" env DB_PASSWORD comes from key "latest" of Secret "other-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["another key", (container) => { row(container).valueFrom.secretKeyRef.key = "previous"; }, '"orders" container "orders" env DB_PASSWORD comes from key "previous" of Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["a ConfigMap of that name", (container) => { row(container).valueFrom = { configMapKeyRef: row(container).valueFrom.secretKeyRef }; }, '"orders" container "orders" env DB_PASSWORD comes from key "latest" of ConfigMap "orders-db", which no manifest read here defines in namespace "orders"; not read', pointer],
+    ["a whole Secret", (container) => { container.envFrom = [{ secretRef: { name: "orders-db" } }]; }, '"orders" container "orders" envFrom comes from Secret "orders-db", which no manifest read here defines in namespace "orders"; not read', undefined],
   ]) {
     await inDir(HAND, async (dir) => {
       await lowerDir({ root: dir, env: "local" });
-      const before = readFileSync(join(dir, "orders.yaml"), "utf8");
-      const after = before.replace(from, () => to);
-      assert.notEqual(after, before, `${what}: the lowered manifest is not written the way this test rewrites`);
+      const after = editYaml(readFileSync(join(dir, "orders.yaml"), "utf8"), (docs) => {
+        change(named(objectIn(docs, "Deployment", "orders").spec.template.spec.containers, "orders", "containers"));
+      });
       writeFileSync(join(dir, "orders.yaml"), after);
       const lenient = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
       const expected = { kind: "unknown", text: note, ...(more ? { more } : {}) };
@@ -326,7 +328,7 @@ test("a bundle lowered with a Service has a name Kubernetes creates a Service un
   const job = HAND.replace('name = "nightly"\nkind = "external"', 'name = "9nightly"\nkind = "external"').replace('from = "nightly"', 'from = "9nightly"');
   await inDir(job, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
-    const objects = objectsOf(readFileSync(join(dir, "jobs/nightly.yaml"), "utf8"));
+    const objects = objectsIn(readFileSync(join(dir, "jobs/nightly.yaml"), "utf8"));
     assert.deepEqual(objects.map((o) => [o.kind, o.metadata.name, o.metadata.namespace]), [["Job", "9nightly", "9nightly"]]);
   });
   // A Knative Service is served at a Kubernetes Service of its name.
@@ -378,8 +380,14 @@ test("plan to running manifests in three commands, on the plan the real tool wro
     ]);
     const written = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
     assert.deepEqual(written.references.map((r) => [r.bundle, r.to]), [["workqueue", "reconciler"], ["sweep", "reconciler"]]);
-    for (const file of readdirSync(dir, { recursive: true })) {
-      if (String(file).endsWith(".yaml") || String(file).endsWith(".toml")) assert.ok(!readFileSync(join(dir, String(file)), "utf8").includes("FIXTURE-SENSITIVE-VALUE"), String(file));
+    // A value cloister must not write is in no comment and no value of what it wrote.
+    for (const file of readdirSync(dir, { recursive: true }).map(String)) {
+      if (file.endsWith(".yaml")) {
+        assert.equal(wordsOf(writtenYaml(readFileSync(join(dir, file), "utf8"))).some((s) => s.includes("FIXTURE-SENSITIVE-VALUE")), false, file);
+      } else if (file.endsWith(".toml")) {
+        // lint-allow-rawparse: smol-toml keeps no comment, and the value is looked for in the draft's comments as much as in its values.
+        assert.ok(!readFileSync(join(dir, file), "utf8").includes("FIXTURE-SENSITIVE-VALUE"), file);
+      }
     }
   });
 });
@@ -442,14 +450,14 @@ test("the same bundle lowers to a Knative Service: dialled on 80, listening on i
   await inDir(KNATIVE, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(written, ["orders.yaml", "payments.yaml"]);
-    const [payments] = objectsOf(readFileSync(join(dir, "payments.yaml"), "utf8"));
+    const [payments] = objectsIn(readFileSync(join(dir, "payments.yaml"), "utf8"));
     assert.deepEqual([payments.apiVersion, payments.kind, payments.metadata.namespace], ["serving.knative.dev/v1", "Service", "payments"]);
     // expose = "cluster" is Knative's own label for no route from outside.
     assert.equal(payments.metadata.labels["networking.knative.dev/visibility"], "cluster-local");
     assert.deepEqual(payments.spec.template.spec.containers[0].ports, [{ name: "http1", containerPort: 8080 }]);
     // The address is the dialled one: port 80, which http implies.
     assert.deepEqual(containerOf(readFileSync(join(dir, "orders.yaml"), "utf8")).env[0], { name: "PAYMENTS_URL", value: "http://payments.payments.svc.cluster.local/v1" });
-    assert.match(readFileSync(join(dir, "payments.yaml"), "utf8"), /# Peers dial it on port 80; its container listens on 8080\.\n# It has no route from outside the cluster \(networking\.knative\.dev\/visibility: cluster-local\)\.\n# Inside the cluster nothing enforces which caller may reach it/);
+    assert.match(header(readFileSync(join(dir, "payments.yaml"), "utf8")), /^Peers dial it on port 80; its container listens on 8080\.\nIt has no route from outside the cluster \(networking\.knative\.dev\/visibility: cluster-local\)\.\nInside the cluster nothing enforces which caller may reach it/m);
     // And the existing Knative check accepts it, tying the address to its connection.
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
     // A directory per bundle to apply: the namespace and the manifest, and no policy.
@@ -464,14 +472,15 @@ test("on Kubernetes a dialled port becomes the Service port, and the bundle's po
   const mapped = HAND.replace('manifest = "payments.yaml"', 'manifest = "payments.yaml"\n\n[[bundles.placements.ports]]\nname = "http"\nport = 80');
   await inDir(mapped, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
-    const objects = objectsOf(readFileSync(join(dir, "payments.yaml"), "utf8"));
+    const objects = objectsIn(readFileSync(join(dir, "payments.yaml"), "utf8"));
     assert.deepEqual(objects[1].spec.ports, [{ name: "http", port: 80, targetPort: 8080, appProtocol: "art.http" }]);
     assert.deepEqual(objects[0].spec.template.spec.containers[0].ports, [{ name: "http", containerPort: 8080 }]);
     assert.equal(containerOf(readFileSync(join(dir, "orders.yaml"), "utf8")).env[0].value, "http://payments.payments.svc.cluster.local/v1");
     const written = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
     assert.deepEqual(written.references.map((r) => [r.bundle, r.to]), [["orders", "payments"], ["nightly", "payments"]]);
     // The NetworkPolicy admits the pod-side port, which is the targetPort.
-    assert.match(readFileSync(join(dir, "k8s/payments/20-networkpolicy.yaml"), "utf8"), /port: 8080/);
+    const admitted = objectsIn(readFileSync(join(dir, "k8s/payments/20-networkpolicy.yaml"), "utf8")).flatMap((policy) => policy.spec?.ingress ?? []).flatMap((rule) => rule.ports);
+    assert.deepEqual([...new Set(admitted.map((port) => port.port))], [8080], JSON.stringify(admitted));
   });
 });
 
@@ -523,7 +532,7 @@ test("a plan with services and a job lowers whole to Knative: the job is a Kuber
   await inDir(draft.toml, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(written, ["reconciler.yaml", "workqueue.yaml", "sweep.yaml"]);
-    assert.deepEqual(objectsOf(readFileSync(join(dir, "sweep.yaml"), "utf8")).map((o) => o.kind), ["Job"]);
+    assert.deepEqual(objectsIn(readFileSync(join(dir, "sweep.yaml"), "utf8")).map((o) => o.kind), ["Job"]);
     // The job dials the Knative Service where a peer dials it: port 80.
     assert.deepEqual(containerOf(readFileSync(join(dir, "sweep.yaml"), "utf8")).env, [{ name: "TARGET", value: "http://reconciler.reconciler.svc.cluster.local" }]);
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
@@ -538,8 +547,8 @@ test("a Knative bundle exposed at the edge is lowered with a route from outside,
   await inDir(edge, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const text = readFileSync(join(dir, "payments.yaml"), "utf8");
-    assert.equal(objectsOf(text)[0].metadata.labels["networking.knative.dev/visibility"], undefined);
-    assert.match(text, /# It has a route from outside the cluster \(expose = "edge"\)\./);
+    assert.equal(objectsIn(text)[0].metadata.labels["networking.knative.dev/visibility"], undefined);
+    assert.match(header(text), /^It has a route from outside the cluster \(expose = "edge"\)\./m);
     await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
   });
 });
@@ -562,7 +571,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // Lowering writes a ClusterIP Service for published, and its header says
     // the node port is the operator's to give it. Until it is given one,
     // cluster k8s refuses the bridged edge and writes nothing.
-    assert.match(readFileSync(join(dir, "published.yaml"), "utf8"), /# The node port is yours to choose, in this file \(ADR-0070 §2\): give the Service `type: NodePort`\n# and a `nodePort` on port "http"\./);
+    assert.match(header(readFileSync(join(dir, "published.yaml"), "utf8")), /^The node port is yours to choose, in this file \(ADR-0070 §2\): give the Service `type: NodePort`\nand a `nodePort` on port "http"\./m);
     await assert.rejects(
       emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s"), failOn: STRICT }),
       /Service "published" port "http": Service type is "ClusterIP"; an edge from a microvm needs the port published on the host/,
@@ -597,8 +606,8 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.ok(smokeScript().includes('k apply -f "$WORK/ledger.yaml"'), "dev/lowered-kind.sh does not apply the Service cloister does not place");
     // The smoke's claims, as policy: caller, probe and reader are admitted, and stranger is not.
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
-    assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]), ["caller", "probe", "reader"]);
-    assert.ok(!policy.includes("stranger"));
+    assert.deepEqual(admittedFrom(policy), ["caller", "probe", "reader"]);
+    assert.ok(!stringsIn(objectsIn(policy)).some((s) => s.includes("stranger")));
     // The smoke reads the caller's address back from this field.
     assert.equal(containerOf(readFileSync(join(dir, "caller.yaml"), "utf8")).env[0].value, "http://server.server.svc.cluster.local:8080");
     // And caller's address for ledger: the Service's cluster DNS name, at the
@@ -606,7 +615,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     assert.deepEqual(containerOf(readFileSync(join(dir, "caller.yaml"), "utf8")).env[1], { name: "LEDGER_URL", value: "http://ledger.ops.svc.cluster.local:8080" });
     assert.ok(smokeScript().includes('[ "$ledger_hostport" = "ledger.ops.svc.cluster.local:8080" ]'), "dev/lowered-kind.sh does not hold caller's LEDGER_URL to what lowering writes");
     // The operator's file holds that Service, in that namespace, at that port.
-    const ledger = objectsOf(before["ledger.yaml"]);
+    const ledger = objectsIn(before["ledger.yaml"]);
     assert.deepEqual(ledger.map((o) => [o.kind, o.metadata.name, o.metadata.namespace ?? null]), [["Namespace", "ops", null], ["Deployment", "ledger", "ops"], ["Service", "ledger", "ops"]]);
     assert.deepEqual(ledger[2].spec.ports.map((p) => p.port), [8080]);
     // reader's manifest holds a reference to the Secret and no address, so the
@@ -620,14 +629,14 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
       assert.equal(readFileSync(join(dir, "k8s/reader", copy), "utf8"), readFileSync(join(dir, source), "utf8"), `${copy} is not ${source}, byte for byte`);
     }
     // The label the smoke looks for on the Namespace is the one the operator's file gives it.
-    const [namespace] = objectsOf(before["reader-namespace.yaml"]);
+    const [namespace] = objectsIn(before["reader-namespace.yaml"]);
     assert.deepEqual([namespace.kind, namespace.metadata.name, namespace.metadata.labels], ["Namespace", "reader", { purpose: "lowered-kind-smoke" }]);
     assert.ok(smokeScript().includes('"lowered-kind-smoke"'), "dev/lowered-kind.sh does not look for the label the operator's Namespace carries");
     // The bridged edge: kind.conf publishes the node port vm dials on the
     // host's loopback, where the smoke looks for it and dials it.
     const { nodePort } = KIND_SMOKE_NODE_PORT;
     assert.deepEqual(checked.bridged, [{ connection: "published", from: "vm", dialer: "vm", to: "published", port: "http", hostPort: nodePort }]);
-    const [kind] = objectsOf(readFileSync(join(dir, "k8s/kind.conf"), "utf8"));
+    const [kind] = objectsIn(readFileSync(join(dir, "k8s/kind.conf"), "utf8"));
     assert.deepEqual(kind.nodes.map((n) => n.extraPortMappings), [[{ containerPort: nodePort, hostPort: nodePort, listenAddress: "127.0.0.1", protocol: "TCP" }]]);
     assert.ok(smokeScript().includes(`docker port "\${CLUSTER_NAME}-control-plane" ${nodePort}/tcp`), "dev/lowered-kind.sh does not look where the node port is bound");
     assert.ok(smokeScript().includes(`[ "$bound" = "127.0.0.1:${nodePort}" ]`), "dev/lowered-kind.sh does not hold the node port to loopback");
@@ -635,7 +644,7 @@ test("the kind smoke's cluster.toml lowers and passes cluster k8s, with the grap
     // What the smoke observes there, as policy: published's policy admits
     // every source on the port vm dials, so stranger gets in, and the graph
     // says "none" of every edge into published and "policy" of those into server.
-    const bridge = objectsOf(readFileSync(join(dir, "k8s/published/20-networkpolicy.yaml"), "utf8")).find((p) => p.metadata.name === "cloister-bridge-vm-published");
+    const bridge = objectsIn(readFileSync(join(dir, "k8s/published/20-networkpolicy.yaml"), "utf8")).find((p) => p.metadata.name === "cloister-bridge-vm-published");
     assert.deepEqual(bridge.spec.ingress, [{ ports: [{ protocol: "TCP", port: 8080 }] }]);
     assert.ok(smokeScript().includes("connects stranger deployment/stranger published.published.svc.cluster.local:8080"), "dev/lowered-kind.sh does not try stranger → published");
     const graph = clusterGraph(await parseTomlToCluster(readFileSync(join(dir, "cluster.toml"), "utf8")), "local");
@@ -706,8 +715,13 @@ test("the kind smoke's values reach its process as declared, with kubelet's expa
     // Written as cluster.toml states them, with no `$` doubled, kubelet
     // expands the references and reads each `$$` as one `$`, and the check
     // names each value it changed.
-    const asStated = text.replaceAll("$$", () => "$");
-    const { cmdline, environ } = asKubeletStarts(containerIn(asStated, "1.1"));
+    const undoubled = (value) => {
+      if (typeof value === "string") return value.replaceAll("$$", () => "$");
+      if (Array.isArray(value)) return value.map(undoubled);
+      if (value !== null && typeof value === "object") return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, undoubled(v)]));
+      return value;
+    };
+    const { cmdline, environ } = asKubeletStarts(undoubled(containerIn(text, "1.1")));
     const findings = processFindings(declared, cmdline, environ);
     for (const [value, held] of [["$(FIRST)", "first"], ["$(KUBERNETES_SERVICE_HOST)", "10.96.0.1"], ["$$", "$"], ["$$(id)", "$(id)"]]) {
       const line = `argv[${declared.argv.indexOf(value)}]: cluster.toml declares "${value}", and the process holds "${held}"`;
@@ -722,9 +736,11 @@ test("the kind smoke's values reach its process as declared, with kubelet's expa
 // and unobserved, and the smoke's flags refuse it before anything is applied.
 test("the kind smoke's reader is evidenced only because its placement row lists the Secret's file", async () => {
   await inCopyOf(KIND_SMOKE, async (dir) => {
-    const toml = readFileSync(join(dir, "cluster.toml"), "utf8");
-    const unlisted = toml.replace('extraManifests = ["reader-secret.yaml", "reader-namespace.yaml"]', 'extraManifests = ["reader-namespace.yaml"]');
-    assert.notEqual(unlisted, toml);
+    const unlisted = editToml(readFileSync(join(dir, "cluster.toml"), "utf8"), (doc) => {
+      const [row] = bundleIn(doc, "reader").placements.filter((placement) => placement.env === "local");
+      assert.deepEqual(row.extraManifests, ["reader-secret.yaml", "reader-namespace.yaml"]);
+      row.extraManifests = ["reader-namespace.yaml"];
+    });
     writeFileSync(join(dir, "cluster.toml"), unlisted);
     await lowerDir({ root: dir, env: "local" });
     asTheKindSmokeEdits(dir);
@@ -742,10 +758,13 @@ test("the kind smoke's reader is evidenced only because its placement row lists 
 test("a cluster name in the namespace of a bundle that exposes no port is refused: nothing answers there", async () => {
   await inCopyOf(KIND_SMOKE, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
-    assert.ok(!readFileSync(join(dir, "stranger.yaml"), "utf8").includes("kind: Service"), "stranger was lowered with a Service");
-    const before = readFileSync(join(dir, "caller.yaml"), "utf8");
-    const after = before.replace("http://server.server.svc.cluster.local:8080", "http://stranger.stranger.svc.cluster.local:8080");
-    assert.notEqual(after, before);
+    assert.ok(!objectsIn(readFileSync(join(dir, "stranger.yaml"), "utf8")).some((o) => o.kind === "Service"), "stranger was lowered with a Service");
+    const after = editYaml(readFileSync(join(dir, "caller.yaml"), "utf8"), (docs) => {
+      const container = named(objectIn(docs, "Deployment", "caller").spec.template.spec.containers, "caller", "containers");
+      const row = named(container.env, "SERVER_URL", "env rows");
+      assert.equal(row.value, "http://server.server.svc.cluster.local:8080");
+      row.value = "http://stranger.stranger.svc.cluster.local:8080";
+    });
     writeFileSync(join(dir, "caller.yaml"), after);
     await assert.rejects(
       emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") }),
@@ -814,16 +833,19 @@ test("the drafted smoke's plan drafts, lowers and passes cluster k8s with no edi
     // Every edge is an env binding the lowering wrote: nothing is typed by hand.
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]).sort(), [["batch", "env SERVER_URL", "server"], ["caller", "env SERVER_URL", "server"], ["probe", "env SERVER_URL", "server"]]);
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
-    assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]).sort(), ["batch", "caller", "probe"]);
-    assert.ok(!policy.includes("stranger"));
+    assert.deepEqual(admittedFrom(policy).sort(), ["batch", "caller", "probe"]);
+    assert.ok(!stringsIn(objectsIn(policy)).some((s) => s.includes("stranger")));
     // The smoke reads the caller's address back from this field, and the Jobs
     // dial the same one: the server by its bundle's name, never GCP's.
     for (const file of ["batch.yaml", "caller.yaml", "probe.yaml"]) {
       assert.equal(containerOf(readFileSync(join(dir, file), "utf8")).env.find((e) => e.name === "SERVER_URL").value, "http://server.server.svc.cluster.local:8080");
     }
-    for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) assert.ok(!readFileSync(join(dir, file), "utf8").includes("-prod"), file);
+    // A name GCP gives is in no comment and no value of a lowered file.
+    for (const file of readdirSync(dir).filter((f) => f.endsWith(".yaml"))) {
+      assert.equal(wordsOf(writtenYaml(readFileSync(join(dir, file), "utf8"))).some((s) => s.includes("-prod")), false, file);
+    }
     // batch's Job runs main, and only main: the sidecar is not in it.
-    const batch = objectsOf(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
+    const batch = objectsIn(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
     assert.deepEqual(batch.spec.template.spec.containers.map(startedWith), [MAIN_RUN]);
     // The server is given the limits the plan gives server-prod, as written,
     // and no other workload is given any.
@@ -908,10 +930,10 @@ test("the drafted smoke's two-container job: undrafted without --container, and 
     const checked = await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
     // The server's policy admits batch, and nothing in batch dials the server.
     const policy = readFileSync(join(dir, "k8s/server/20-networkpolicy.yaml"), "utf8");
-    assert.deepEqual([...policy.matchAll(/kubernetes\.io\/metadata\.name: (\S+)/g)].map((m) => m[1]).sort(), ["batch", "caller", "probe"]);
+    assert.deepEqual(admittedFrom(policy).sort(), ["batch", "caller", "probe"]);
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.where, r.to]).sort(), [["caller", "env SERVER_URL", "server"], ["probe", "env SERVER_URL", "server"]]);
     // Its Job runs the sidecar's command, which never exits, with no env.
-    const batch = objectsOf(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
+    const batch = objectsIn(readFileSync(join(dir, "batch.yaml"), "utf8")).find((o) => o.kind === "Job");
     assert.deepEqual(batch.spec.template.spec.containers.map((c) => [c.command, c.args, c.env ?? []]), [[["/agnhost"], ["pause"], []]]);
   });
 });
@@ -973,7 +995,7 @@ test("on Knative the placement's expose decides the visibility label", async () 
   const draft = draftCluster(importFacts(OPEN_PLAN()), { env: "prod", local: "local", localKind: "knative" });
   await inDir(draft.toml, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
-    const [service] = objectsOf(readFileSync(join(dir, "reconciler.yaml"), "utf8"));
+    const [service] = objectsIn(readFileSync(join(dir, "reconciler.yaml"), "utf8"));
     // Public in the plan, internal here: the label that keeps it off outside routes.
     assert.equal(service.metadata.labels["networking.knative.dev/visibility"], "cluster-local");
     await emitK8sDir({ root: dir, env: "local", out: join(dir, "k8s") });
@@ -1007,7 +1029,7 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
   await inDir(input, async (dir) => {
     const { written } = await lowerDir({ root: dir, env: "local" });
     assert.deepEqual(written, ["web.yaml", "api.yaml", "client.yaml", "outsider.yaml"]);
-    const [web] = objectsOf(readFileSync(join(dir, "web.yaml"), "utf8"));
+    const [web] = objectsIn(readFileSync(join(dir, "web.yaml"), "utf8"));
     assert.deepEqual([web.apiVersion, web.metadata.namespace, web.metadata.labels["networking.knative.dev/visibility"]], ["serving.knative.dev/v1", "web", "cluster-local"]);
     // The two addresses the smoke reads back: kubernetes → knative on 80, knative → kubernetes on 8080.
     assert.equal(containerOf(readFileSync(join(dir, "client.yaml"), "utf8")).env[0].value, "http://web.web.svc.cluster.local");
@@ -1016,8 +1038,10 @@ test("the Knative smoke's cluster.toml lowers and passes cluster k8s, with the g
     assert.deepEqual(checked.references.map((r) => [r.bundle, r.to]).sort(), [["client", "web"], ["web", "api"]]);
     // api admits web's Knative pods and nothing else. web gets a directory to apply, with no policy in it.
     const policy = readFileSync(join(dir, "k8s/api/20-networkpolicy.yaml"), "utf8");
-    assert.match(policy, /kubernetes\.io\/metadata\.name: web\n\s+podSelector:\n\s+matchLabels:\n\s+serving\.knative\.dev\/service: web/);
-    assert.ok(!policy.includes("outsider") && !policy.includes("client"));
+    assert.deepEqual(peersIn(policy), [
+      { namespaceSelector: { matchLabels: { "kubernetes.io/metadata.name": "web" } }, podSelector: { matchLabels: { "serving.knative.dev/service": "web" } } },
+    ]);
+    assert.ok(!stringsIn(objectsIn(policy)).some((s) => s.includes("outsider") || s.includes("client")));
     assert.deepEqual(checked.files.filter((f) => f.startsWith("web/")), ["web/00-namespace.yaml", "web/10-web.yaml"]);
     assert.deepEqual(checked.applies.find((a) => a.bundle === "web"), { bundle: "web", namespace: "web" });
   });
@@ -1048,8 +1072,8 @@ test("a secret that holds a connection's address is lowered as a secret, and the
     // The whole line: what to create, what goes in it, and how `cluster k8s`
     // comes to read it.
     assert.ok(
-      text.split("\n").includes(
-        '#   - env PAYMENTS_URL: create Secret "payments-url" with key "latest" in namespace "orders". Its value is not in cluster.toml. ' +
+      headerOf(text).includes(
+        '  - env PAYMENTS_URL: create Secret "payments-url" with key "latest" in namespace "orders". Its value is not in cluster.toml. ' +
           'cluster.toml says it holds the address of connection "payments": write the address for this placement into it. ' +
           "If you keep that Secret in a file, list the file in this placement row's extraManifests: " +
           "`cloister cluster k8s` then reads the address and holds it to the connection",
@@ -1057,7 +1081,7 @@ test("a secret that holds a connection's address is lowered as a secret, and the
       text,
     );
     // A secret that holds no address is a credential: the line stops at what to create.
-    assert.ok(text.split("\n").includes('#   - env DB_PASSWORD: create Secret "orders-db" with key "latest" in namespace "orders". Its value is not in cluster.toml'), text);
+    assert.ok(headerOf(text).includes('  - env DB_PASSWORD: create Secret "orders-db" with key "latest" in namespace "orders". Its value is not in cluster.toml'), text);
   });
 });
 
@@ -1099,7 +1123,7 @@ test("the edge is still enforced, and is reported as declared, not observed", as
     // The declared caller is admitted exactly as before: the policy comes
     // from the connection, not from where its address is kept.
     const policy = readFileSync(join(dir, "k8s/payments/20-networkpolicy.yaml"), "utf8");
-    assert.ok(policy.includes("kubernetes.io/metadata.name: orders"));
+    assert.ok(admittedFrom(policy).includes("orders"), policy);
     // No value names the target, and the command knows why.
     const unseen = out.unreferenced.find((c) => c.from === "orders" && c.name === "payments");
     assert.deepEqual(unseen.declaredIn, { secret: "payments-url", env: "PAYMENTS_URL" });
@@ -1202,8 +1226,11 @@ test("a secret named differently in this environment is lowered as its placement
       await lowerDir({ root: dir, env: "local" });
       const text = readFileSync(join(dir, "orders.yaml"), "utf8");
       assert.deepEqual(containerOf(text).env.find((e) => e.name === "DB_PASSWORD"), { name: "DB_PASSWORD", valueFrom: { secretKeyRef: { name: "orders-db", key: "password" } } }, label);
-      assert.match(text, /env DB_PASSWORD: create Secret "orders-db" with key "password" in namespace "orders"/, label);
-      assert.ok(!text.includes("ORDERS_DB") && !text.includes('key: "3"'), label);
+      assert.match(header(text), /env DB_PASSWORD: create Secret "orders-db" with key "password" in namespace "orders"/, label);
+      const keysRead = objectsIn(text).flatMap((o) => o.spec?.template?.spec?.containers ?? []).flatMap((c) => c.env ?? []).map((row) => row.valueFrom?.secretKeyRef?.key);
+      assert.ok(!keysRead.includes("3"), label);
+      // The name the secret has elsewhere is in no comment and no value of the file.
+      assert.equal(wordsOf(writtenYaml(text)).some((s) => s.includes("ORDERS_DB")), false, label);
     });
   }
   // What the row leaves empty is the env row's: here the key, "3".

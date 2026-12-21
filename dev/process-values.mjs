@@ -134,6 +134,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
   }
   const [toml, bundle, env, cmdline, environ] = process.argv.slice(2);
   const declared = declaredProcess(await parseTomlToCluster(readFileSync(toml, "utf8")), bundle, env);
+  // lint-allow-rawparse: these are what /proc gives for a command line and an environment, NUL-terminated entries in no format a parser reads.
   const findings = processFindings(declared, readFileSync(cmdline), readFileSync(environ));
   if (findings.length > 0) {
     console.error(`"${bundle}"'s process does not hold what cluster.toml declares:`);

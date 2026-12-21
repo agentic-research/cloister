@@ -91,6 +91,9 @@ function resolveTargets() {
 const VIOLATION_RE = /\.newUniqueId\s*\(/g;
 
 function scanFile(absPath) {
+  if (!absPath.endsWith(".ts")) {
+    throw new Error(`${absPath} is not TypeScript, and the rail reads the TypeScript files that derive vault ids`);
+  }
   if (!existsSync(absPath)) {
     throw new Error(`monitored file not found: ${absPath}`);
   }

@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
+import { parse as parseToml } from "smol-toml";
 
 import { main as inspectMain, isGitTracked, withoutGitEnv } from "../../commands/inspect.mjs";
 import { CLOUDFLARE_MAPPING, CLOUDFLARE_SPEC, CLOUDFLARE_TYPES, GOOGLE_MAPPING, GOOGLE_SPEC, KUBERNETES_MAPPING, KUBERNETES_SPEC, importResource, reasonOf, withheldSpots } from "../../lib/facts/cloudflare.mjs";
@@ -25,6 +26,7 @@ import { resolveRelations } from "../../lib/facts/cloudflare.mjs";
 import { buildReport, renderReport } from "../../lib/facts/report.mjs";
 import { configuredRows, readShowJson, resourceReferences } from "../../lib/facts/terraform.mjs";
 import { trimPlan } from "../../../gen/trim-plan-fixture.mjs";
+import { stringsIn } from "../fixtures/parsed.mjs";
 import { changeOf, withChanges } from "../fixtures/plan-changes.mjs";
 
 // A git hook exports GIT_DIR and GIT_INDEX_FILE. A `git add` here that
@@ -66,13 +68,6 @@ const CLUSTER = {
   ],
 };
 
-/** Every string anywhere inside a value. */
-function strings(value, out = []) {
-  if (typeof value === "string") out.push(value);
-  else if (value && typeof value === "object") for (const v of Object.values(value)) strings(v, out);
-  return out;
-}
-
 test("a fact has no key that could carry authority, and makeFact refuses one by name", () => {
   for (const key of ["grant", "grants", "connection", "connections", "edge", "edges", "wire", "wires", "allow"]) {
     assert.ok(!FACT_KEYS.includes(key));
@@ -96,12 +91,11 @@ test("every imported fact has exactly the fact keys and is frozen", () => {
 });
 
 test("no secret, source or identity value in the document reaches a fact or the report", () => {
-  const raw = readFileSync(FIXTURE, "utf8");
-  const planted = raw.match(/FIXTURE-[A-Z-]+-MUST-NOT-BE-READ/g);
+  const planted = stringsIn(fixture()).flatMap((s) => s.match(/FIXTURE-[A-Z-]+-MUST-NOT-BE-READ/g) ?? []);
   assert.equal(new Set(planted).size, 4, "the fixture plants a worker source, a secret, a json var and a tunnel secret");
   const imported = importFacts(fixture());
   const report = buildReport(imported, CLUSTER);
-  const seen = [...strings(imported.facts), ...strings(report), renderReport(report)].join("\n");
+  const seen = [...stringsIn(imported.facts), ...stringsIn(report), renderReport(report)].join("\n");
   for (const marker of planted) assert.ok(!seen.includes(marker), `${marker} leaked`);
   assert.ok(!seen.includes("fixture@example.com"), "who an Access policy admits is not read");
   assert.ok(!seen.includes("origin.example.com\",") && !/CNAME.*origin\.example\.com/.test(renderReport(report)), "a DNS record's content is not read");
@@ -202,7 +196,7 @@ test("the mapping reads only scalars it names: a fact holds no nested value it w
       values: { unexpected_secret: "FIXTURE-UNLISTED", nested: { deep: "FIXTURE-UNLISTED" } },
       markers: {},
     }, CLOUDFLARE_TYPES[type]);
-    assert.ok(!strings(fact).some((s) => s.includes("FIXTURE-UNLISTED")), type);
+    assert.ok(!stringsIn(fact).some((s) => s.includes("FIXTURE-UNLISTED")), type);
   }
 });
 
@@ -225,8 +219,7 @@ test("committed fixtures are synthetic: reserved names and repeated-digit ids on
   assert.ok(hosts.length >= 4, "the fixture has hostnames to check");
   for (const host of hosts) assert.match(host, /(^|\.)example\.com$/, `${host} is not a reserved example name`);
 
-  const raw = readFileSync(FIXTURE, "utf8");
-  const ids = raw.match(/[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) ?? [];
+  const ids = stringsIn(doc).flatMap((s) => s.match(/[0-9a-f]{32}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/g) ?? []);
   assert.ok(ids.length >= 6, "the fixture has ids to check");
   for (const id of ids) assert.equal(new Set(id.replaceAll("-", "")).size, 1, `${id} does not look synthetic`);
 });
@@ -339,7 +332,7 @@ test("wrangler mapping keys all exist in wrangler's config schema, and a bad key
 });
 
 test("a wrangler.toml's bindings are read, and its vars never reach a fact or the report", () => {
-  assert.match(readFileSync(WRANGLER_FIXTURE, "utf8"), /FIXTURE-VAR-MUST-NOT-BE-READ/);
+  assert.equal(parseToml(readFileSync(WRANGLER_FIXTURE, "utf8")).vars.API_TOKEN, "FIXTURE-VAR-MUST-NOT-BE-READ");
   const fact = importWrangler(WRANGLER_FIXTURE);
   assert.equal(fact.type, "wrangler_worker");
   assert.equal(fact.source, "wrangler");
@@ -348,7 +341,7 @@ test("a wrangler.toml's bindings are read, and its vars never reach a fact or th
     ["MACHE_MCP", "service"], ["BILLING", "service"], ["SESSIONS", "kv_namespace"], ["LEDGER", "d1"],
   ]);
   const report = buildReport({ facts: [fact], skipped: {} }, CLUSTER);
-  const seen = [...strings(fact), ...strings(report), renderReport(report)].join("\n");
+  const seen = [...stringsIn(fact), ...stringsIn(report), renderReport(report)].join("\n");
   assert.ok(!seen.includes("FIXTURE-VAR-MUST-NOT-BE-READ"));
   assert.deepEqual(report.findings.map((f) => f.kind), ["evidenced", "unknown", "undeclared"]);
 });
@@ -582,7 +575,7 @@ test("a resource or binding type named after an Object.prototype member is not m
     assert.equal(imported.skipped[type], 1, `${type} is counted as not read`);
     assert.ok(!imported.facts.some((f) => f.type === type));
     const report = buildReport(imported, CLUSTER);
-    assert.ok(!strings(report).some((s) => s.includes("FIXTURE-PROTO")));
+    assert.ok(!stringsIn(report).some((s) => s.includes("FIXTURE-PROTO")));
     assert.ok(!report.findings.some((f) => f.binding?.name === "ODD"), "an unmapped binding type is not a workload edge");
   }
 });
@@ -693,14 +686,12 @@ test("jsr plan: no id-shaped string, project id or plain_text value in text or J
   for (const fact of imported.facts) for (const [key, id] of Object.entries(fact.attrs.ids ?? {})) {
     if (key !== "project" && id.length >= 8) assert.ok(!out.replace(/serviceAccount:\S+/g, "").includes(id), `id ${id.slice(0, 4)}... printed`);
   }
-  const raw = readFileSync(JSR_FIXTURE, "utf8");
-  assert.ok(!raw.includes('"text"'), "the fixture holds no binding value");
-  assert.ok(!JSON.stringify(imported.facts).includes('"text"'));
+  assert.ok(!stringsIn(jsrDoc()).includes("text"), "the fixture holds no binding value");
+  assert.ok(!stringsIn(imported.facts).includes("text"));
 });
 
 test("jsr fixture: only mapped attributes and no placeholder credential text", () => {
-  const raw = readFileSync(JSR_FIXTURE, "utf8");
-  assert.ok(!/dummy/i.test(raw));
+  assert.ok(!stringsIn(jsrDoc()).some((s) => /dummy/i.test(s)));
   assertMappedKeysOnly(jsrDoc());
 });
 
@@ -1068,7 +1059,7 @@ test("nested blocks: a sensitive env value is dropped, and a marker that cannot 
   assert.deepEqual(fact.attrs.env, [{ name: "TOKEN", "(withheld)": { value: "marked sensitive" } }, { name: "PLAIN", value: "ok" }]);
   assert.equal(Object.hasOwn(fact.attrs.containers[0], "args"), false);
   assert.deepEqual(fact.attrs.containers[0]["(withheld)"], { args: "marked sensitive" });
-  assert.ok(!strings(fact).includes("s3cret-value"));
+  assert.ok(!stringsIn(fact).includes("s3cret-value"));
   // A marker list shorter than the rows: the unmarked row is not known to be public.
   resource.sensitive_values = { template: [{ containers: [{ env: [{}] }] }] };
   [fact] = importFacts(doc).facts;
@@ -1079,7 +1070,7 @@ test("nested blocks: a sensitive env value is dropped, and a marker that cannot 
   [fact] = importFacts(doc).facts;
   assert.deepEqual([fact.attrs.containers, fact.attrs.env, fact.attrs.ports], [[], [], []]);
   assert.equal(listWithheld(fact, "env"), "marked sensitive");
-  assert.ok(!strings(fact).includes("s3cret-value"));
+  assert.ok(!stringsIn(fact).includes("s3cret-value"));
 });
 
 test("state: a service that holds another's address in its env or args dials it, and values are never printed", () => {
@@ -1215,7 +1206,7 @@ test("real plan: edges come from the configuration, by env var name, with the en
   assert.match(text, / {2}workqueue {2}us-central1 {2}INGRESS_TRAFFIC_INTERNAL_ONLY\n {4}env: withheld \(the document marks it sensitive, so it was not read\)\n {4}ports: withheld \(the plan knows it only after apply, so it was not read\)\n {4}resources: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
   assert.match(text, / {2}sweep {2}us-central1\n {4}env: withheld \(the plan knows it only after apply, so it was not read\)\n {4}resources: withheld \(the plan knows it only after apply, so it was not read\)\n {4}dials: reconciler/);
   // The fixture does hold the sensitive value, as a real plan does. It is never read.
-  assert.ok(readFileSync(GOOGLE_PLAN_FIXTURE, "utf8").includes("FIXTURE-SENSITIVE-VALUE"));
+  assert.ok(stringsIn(googlePlan()).some((s) => s.includes("FIXTURE-SENSITIVE-VALUE")));
   assert.ok(!`${text}${JSON.stringify(report)}${JSON.stringify(imported.facts)}`.includes("FIXTURE-SENSITIVE-VALUE"));
 });
 

@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { parse as parseToml } from "smol-toml";
+import { parse as parseYaml } from "yaml";
 
 import {
   NOT_READ_BY_DOWN, parseArgs, clusterComposePath, resolveComposeCmd, main, ClusterUsageError,
@@ -59,8 +60,8 @@ test("generate makes what a cluster directory runs from, from cluster.toml, and 
   assert.ok(first["cluster.toml"].length > 0, "canonical cluster.toml must be retained");
   assert.ok(Array.isArray(JSON.parse(first["gateway/gateway.json"]).routes), "the gateway's declaration holds its routes");
   // The config the gateway's image serves, which imports the image's code (ADR-0090 §2).
-  assert.match(first["gateway/config.capnp"], /^using Code = import "\/cloister\/code\.capnp";$/m);
-  assert.match(first["cluster.compose.yaml"], /^services:/m);
+  assert.match(readFileSync(join(root, "gateway/config.capnp"), "utf8"), /^using Code = import "\/cloister\/code\.capnp";$/m);
+  assert.ok(Object.keys(parseYaml(first["cluster.compose.yaml"]).services).length > 0, "the compose file runs the cluster's services");
   // src/generated/cluster.ts is this repository's own file, written by
   // gen/cluster-ts.mjs (ADR-0087), and nothing a cluster runs reads it.
   assert.equal(existsSync(join(root, "src")), false, "generate writes nothing a cluster directory does not run from");

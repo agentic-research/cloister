@@ -162,6 +162,7 @@ export function readFragments(root = ROOT) {
       problems.push(
         `${file}: its name must be <bead-id>.md or <bead-id>-<slug>.md (cloister-<6 hex>[-slug].md, the slug in lower case, digits and hyphens)`,
       );
+      continue; // what it holds is read once its name says it is an entry
     }
     const fragment = readFragment(readFileSync(join(root, file), "utf8"));
     for (const problem of fragment.problems) problems.push(`${file}: ${problem}`);

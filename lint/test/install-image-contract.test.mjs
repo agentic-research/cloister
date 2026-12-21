@@ -2,6 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { parse as parseYaml } from "yaml";
+
+import { taskGraph } from "../lib/taskfiles.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const read = (path) => readFileSync(resolve(root, path), "utf8");
@@ -43,6 +46,11 @@ test("the binary conformance test can require an installed binary without skips"
 });
 
 test("Task and CI expose the clean image gate", () => {
-  assert.match(read("Taskfile.yml"), /test:install:image:[\s\S]*docker build/);
-  assert.match(read(".github/workflows/ci.yml"), /install-image:[\s\S]*task test:install:image/);
+  const task = taskGraph(root).get("test:install:image");
+  assert.ok(task?.cmds.some((cmd) => cmd.startsWith("docker build ")), "test:install:image builds the image");
+  const steps = parseYaml(read(".github/workflows/ci.yml")).jobs?.["install-image"]?.steps ?? [];
+  assert.ok(
+    steps.some((step) => typeof step?.run === "string" && step.run.trim() === "task test:install:image"),
+    "CI's install-image job runs it",
+  );
 });
