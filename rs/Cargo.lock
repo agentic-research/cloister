@@ -604,7 +604,6 @@ dependencies = [
  "leyline-core",
  "leyline-sign",
  "rand 0.8.6",
- "serde_json",
  "sha2 0.11.0",
 ]
 

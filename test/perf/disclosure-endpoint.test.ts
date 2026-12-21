@@ -37,22 +37,8 @@ const MASTER_PUBKEY = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=";
 const PEER_FP       = "sha256:bench-peer-disclosure";
 const NO_PEER_FP    = "sha256:bench-peer-does-not-exist";
 
-interface TrustStoreRpc {
-  applyAttestation(args: {
-    peerFingerprint: string;
-    contentHash:     string;
-    contentType:     string;
-    scope:           string;
-    cert:            Uint8Array;
-    sig:             Uint8Array;
-    prevSelfRef:     string | null;
-    prevPeerRef:     string | null;
-    nowMs:           number;
-  }): Promise<unknown>;
-}
-
-function getTrustStore(): DurableObjectStub & TrustStoreRpc {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & TrustStoreRpc;
+function getTrustStore() {
+  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
 }
 
 function percentile(sorted: number[], p: number): number {

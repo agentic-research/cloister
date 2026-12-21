@@ -83,6 +83,8 @@ import { type Digest, asDigest, isDigest } from "../storage/types.js";
 import { digestBytes, blake3HexBytes } from "../storage/canonical.js";
 import { gateAndVerify } from "./lease-middleware.js";
 import { logEvent } from "../obs/log.js";
+import { trustStoreStub } from "../trust-store.js";
+import { blobStoreStub } from "../blob-store.js";
 
 // ── URLPatterns (built once per instance) ─────────────────────────────────
 //
@@ -146,27 +148,6 @@ const REPO_NAME_RE = /^[a-z0-9][a-z0-9._/-]{0,254}$/;
 
 /** Tag validator - OCI spec § "Tags" grammar (lightened). */
 const TAG_RE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,127}$/;
-
-// ── TrustStore RPC surface used by this route ─────────────────────────────
-
-interface TrustStoreRpc {
-  getRegistryManifestDigestForTag(repo: string, tag: string): Promise<string | null>;
-  listRegistryTagsForRepo(repo: string): Promise<string[]>;
-  listRegistryRepos(): Promise<string[]>;
-  upsertRegistryTag(
-    repo: string, tag: string, manifestDigest: string, nowMs: number,
-  ): Promise<void>;
-  // ADR-0029 (cloister-7c0a0b): per-repo blob/manifest membership index.
-  // hasRegistryMembership gates pull paths; recordRegistryMembership
-  // is written on every successful push.
-  hasRegistryMembership(
-    repo: string, digest: string, kind: "blob" | "manifest",
-  ): Promise<boolean>;
-  recordRegistryMembership(
-    repo: string, digest: string, kind: "blob" | "manifest",
-    nowMs: number, peerFp?: string | null,
-  ): Promise<void>;
-}
 
 // ── Upload sessions (Phase 2) ─────────────────────────────────────────────
 //
@@ -1044,22 +1025,4 @@ function concatChunks(chunks: readonly Uint8Array[], size: number): Uint8Array {
  */
 function newUploadId(): string {
   return crypto.randomUUID();
-}
-
-// ── Stub helpers ──────────────────────────────────────────────────────────
-
-interface BlobStoreRpc {
-  has(digest: Digest): Promise<boolean>;
-  get(digest: Digest): Promise<Uint8Array | null>;
-  put(bytes: Uint8Array, key?: Digest): Promise<Digest>;
-}
-
-function blobStoreStub(env: Env): DurableObjectStub & BlobStoreRpc {
-  return env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as
-    DurableObjectStub & BlobStoreRpc;
-}
-
-function trustStoreStub(env: Env): DurableObjectStub & TrustStoreRpc {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as
-    DurableObjectStub & TrustStoreRpc;
 }

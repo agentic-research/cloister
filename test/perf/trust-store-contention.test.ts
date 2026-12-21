@@ -36,22 +36,8 @@ const CONTENTION_LEVELS  = [1, 10, 50, 100];
 
 // ── helpers ──────────────────────────────────────────────────────────
 
-interface TrustStoreRpc {
-  verifyLeaseAndAdvanceChain(args: {
-    peerFp: string;
-    certFp: string;
-    nonce:  string;
-    ts:     number;
-  }): Promise<
-    | { replayed: true }
-    | { replayed: false; seq: number; last_chain_hash: string }
-  >;
-  recordSeenNonce(certFp: string, nonce: string, tsMs: number): Promise<{ fresh: boolean }>;
-  upsertLeaseCounter(peerFp: string, certFp: string, nonce: string, ts: number): Promise<{ seq: number; last_chain_hash: string }>;
-}
-
-function getTrustStore(): DurableObjectStub & TrustStoreRpc {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & TrustStoreRpc;
+function getTrustStore() {
+  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
 }
 
 async function resetTrustStore(): Promise<void> {

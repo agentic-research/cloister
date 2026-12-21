@@ -6,7 +6,7 @@
   "compilerOptions": {
     // The pool's own module, `cloudflare:test`, beside the workers' runtime.
     "types": ["@cloudflare/workers-types", "@cloudflare/vitest-pool-workers/types"],
-    // A test that imports a CLI module (cli/lib/harness/confinement-lattice.mjs)
+    // A test that imports a CLI module (cli/lib/harness/confinement-canonical.mjs)
     // reads its types from the module's JSDoc. The module is checked by its
     // own config (`task lint:harness-types`), so its body is not checked here.
     "allowJs": true

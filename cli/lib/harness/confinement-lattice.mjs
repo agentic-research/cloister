@@ -52,6 +52,8 @@
 // nothing. Same directory means the same `lint:harness-types` strictness and no
 // way to drift from the producer.
 
+import { canonicalJson } from "./confinement-canonical.mjs";
+
 /**
  * @typedef {object} Confinement
  * @property {string}  version
@@ -384,41 +386,4 @@ export function normalize(d) {
  */
 export function leq(a, b) {
   return canonicalJson(meet(a, b)) === canonicalJson(normalize(a));
-}
-
-/**
- * §7 canonical JSON: keys ASCII-sorted at every level, 2-space indent, no
- * trailing newline, null/undefined omitted.
- *
- * Cloister's one copy of §7's canonical form. Nothing here hashes, so this
- * layer needs no BLAKE3 to compare two objects.
- * `test/wire/confinement-digest.test.ts` hashes this output with the substrate
- * BLAKE3 and pins LLO's confinementDigest, so two manifests this lattice calls
- * equal are two a certificate's digest calls equal.
- *
- * @param {unknown} value
- * @returns {string}
- */
-export function canonicalJson(value) {
-  return JSON.stringify(sortKeysDeep(value), null, 2);
-}
-
-/**
- * @param {unknown} value
- * @returns {unknown}
- */
-function sortKeysDeep(value) {
-  if (Array.isArray(value)) return value.map(sortKeysDeep);
-  if (value !== null && typeof value === "object") {
-    /** @type {Record<string, unknown>} */
-    const out = {};
-    const source = /** @type {Record<string, unknown>} */ (value);
-    for (const key of Object.keys(source).sort()) {
-      const v = source[key];
-      if (v === null || v === undefined) continue;
-      out[key] = sortKeysDeep(v);
-    }
-    return out;
-  }
-  return value;
 }

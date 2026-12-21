@@ -22,8 +22,8 @@
 //
 // ── Why vendored rather than read from a checkout ────────────────────────────
 //
-// Cloister CI has no ley-line-open checkout; rs/crates/cas/tests/confinement_digest.rs
-// inlines confinement/v1's manifest for exactly that reason. A vendored copy
+// Cloister CI has no ley-line-open checkout, which is why each spec cloister
+// tests against is vendored by gen/vendor-llo-spec.mjs. A vendored copy
 // under its upstream digest is not a second source of truth: if it drifts from
 // what LLO published, the assertion below fails loudly. That is the whole point.
 //

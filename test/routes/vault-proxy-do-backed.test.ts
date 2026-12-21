@@ -41,17 +41,8 @@ const PEER_B = "2222222222222222222222222222222222222222222222222222222222222222
 
 const ROUTER_BUNDLE = "router";
 
-interface VaultRpc {
-  putCredential(
-    subjectFp: string,
-    service: string,
-    cred: { upstream: string; credential: string; username?: string; allowedSubs: string[] },
-  ): Promise<void>;
-  deleteCredential(subjectFp: string, service: string): Promise<boolean>;
-}
-
-function vaultStub(idName: string): DurableObjectStub & VaultRpc {
-  return env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(idName)) as DurableObjectStub & VaultRpc;
+function vaultStub(idName: string) {
+  return env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(idName));
 }
 
 function fakeLeaseFor(peerFp: string): VerifiedLease {

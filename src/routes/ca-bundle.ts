@@ -19,7 +19,7 @@
 
 import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
-import type { ActorCaBundleEntry } from "../storage/actor-ca-bundle.js";
+import { trustStoreStub } from "../trust-store.js";
 
 const PATTERN_LIST   = "/interlace/ca-bundle";
 const PATTERN_LOOKUP = new URLPattern({ pathname: "/interlace/ca-bundle/:epoch" });
@@ -51,11 +51,6 @@ interface CaBundleEntryBody {
   compromise_notice?:     string;
 }
 
-interface TrustStoreRpc {
-  listCaBundleEpochs(): Promise<ActorCaBundleEntry[]>;
-  getCaBundle(epoch: number): Promise<ActorCaBundleEntry | null>;
-}
-
 export class CaBundleRoute implements EdgeRoute {
   match(request: Request): boolean {
     if (request.method !== "GET") return false;
@@ -66,7 +61,7 @@ export class CaBundleRoute implements EdgeRoute {
 
   async handle(request: Request, env: Env): Promise<Response> {
     const url = new URL(request.url);
-    const trust = trustStoreStub(env) as DurableObjectStub & TrustStoreRpc;
+    const trust = trustStoreStub(env);
 
     if (url.pathname === PATTERN_LIST) {
       const entries = await trust.listCaBundleEpochs();
@@ -132,8 +127,4 @@ function notFound(): Response {
       },
     },
   );
-}
-
-function trustStoreStub(env: Env): DurableObjectStub {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
 }

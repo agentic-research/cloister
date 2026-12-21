@@ -1,19 +1,10 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { Digest } from "../src/storage/types.js";
 import { asDigest } from "../src/storage/types.js";
 import { beadCanonicalBytesV1, beadCanonicalDigestV1 } from "../src/storage/bead-canonical.js";
 import type { Bead } from "../src/types.js";
-
-// Singleton-per-cluster keying: cloister-960f68 / ADR-0012.
-function blobStoreStub() {
-  return env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as DurableObjectStub & {
-    put(bytes: Uint8Array): Promise<Digest>;
-    get(digest: Digest): Promise<Uint8Array | null>;
-    has(digest: Digest): Promise<boolean>;
-  };
-}
+import { blobStoreStub } from "../src/blob-store.js";
 
 const enc = (s: string) => new TextEncoder().encode(s);
 const dec = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -22,13 +13,13 @@ const dec = (b: Uint8Array) => new TextDecoder().decode(b);
 
 describe("BlobStore DO — basic ops", () => {
   it("put returns a 64-char lowercase hex digest", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const d = await stub.put(enc("hello-blob-store"));
     expect(d).toMatch(/^[0-9a-f]{64}$/);
   });
 
   it("get round-trips bytes exactly", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const original = enc("round-trip payload — UTF-8 with extended chars: αβγ 🎲");
     const d = await stub.put(original);
     const round = await stub.get(d);
@@ -37,14 +28,14 @@ describe("BlobStore DO — basic ops", () => {
   });
 
   it("get returns null for a digest that was never put", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const fakeDigest = asDigest("0".repeat(64));
     const result = await stub.get(fakeDigest);
     expect(result).toBeNull();
   });
 
   it("has returns true for stored digest, false otherwise", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const d = await stub.put(enc("has-test"));
     expect(await stub.has(d)).toBe(true);
     expect(await stub.has(asDigest("f".repeat(64)))).toBe(false);
@@ -55,7 +46,7 @@ describe("BlobStore DO — basic ops", () => {
 
 describe("BlobStore DO — idempotency (ADR-0012 cross-DO recovery contract)", () => {
   it("put is idempotent: same bytes -> same digest, repeatedly", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const bytes = enc(`idempotent-test-${Math.random()}`);  // unique per run
     const d1 = await stub.put(bytes);
     const d2 = await stub.put(bytes);
@@ -65,7 +56,7 @@ describe("BlobStore DO — idempotency (ADR-0012 cross-DO recovery contract)", (
   });
 
   it("idempotent put doesn't corrupt the stored bytes", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const original = enc(`no-corrupt-${Math.random()}`);
     const d = await stub.put(original);
     // Repeat puts; readback must still match the original.
@@ -77,7 +68,7 @@ describe("BlobStore DO — idempotency (ADR-0012 cross-DO recovery contract)", (
   });
 
   it("digest is byte-stable across put/get/put: callers can compute it client-side", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const bytes = enc(`stable-${Math.random()}`);
     // Compute the digest WITHOUT calling the DO — same SHA-256 contract.
     const hashBuf = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -112,7 +103,7 @@ describe("BlobStore DO + bead canonical bytes (ADR-0012 handoff invariant)", () 
     // (per-repo) and TrustStore (singleton) must be able to compute the
     // SAME digest for the SAME Bead struct. BlobStore is the substrate;
     // bead-canonical.ts is the encoder. They must agree.
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const bead = fixtureBead();
 
     const expectedDigest = await beadCanonicalDigestV1(bead);
@@ -123,7 +114,7 @@ describe("BlobStore DO + bead canonical bytes (ADR-0012 handoff invariant)", () 
   });
 
   it("the same Bead struct produces a stable digest across runs (no random salts)", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const bead = fixtureBead({ id: "cloister-blob02" });
     const d1 = await stub.put(beadCanonicalBytesV1(bead));
     const d2 = await stub.put(beadCanonicalBytesV1(bead));
@@ -131,7 +122,7 @@ describe("BlobStore DO + bead canonical bytes (ADR-0012 handoff invariant)", () 
   });
 
   it("a different Bead struct produces a different digest (no collision)", async () => {
-    const stub = blobStoreStub();
+    const stub = blobStoreStub(env);
     const beadA = fixtureBead({ id: "cloister-blob03a" });
     const beadB = fixtureBead({ id: "cloister-blob03b" });
     const dA = await stub.put(beadCanonicalBytesV1(beadA));
@@ -145,8 +136,8 @@ describe("BlobStore DO + bead canonical bytes (ADR-0012 handoff invariant)", () 
     // probe) and read its contents. This test simulates that handoff
     // through two independent stub references — both resolve to the same
     // singleton.
-    const writer = blobStoreStub();
-    const reader = blobStoreStub();
+    const writer = blobStoreStub(env);
+    const reader = blobStoreStub(env);
     const bead = fixtureBead({ id: "cloister-handoff01" });
     const bytes = beadCanonicalBytesV1(bead);
 

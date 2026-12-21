@@ -20,6 +20,7 @@ import type { EdgeRoute } from "../router.js";
 import type { Env } from "../types.js";
 import { bindingText } from "../core-env.js";
 import { resolveActorFingerprint } from "./actor-fingerprint.js";
+import { trustStoreStub } from "../trust-store.js";
 import type {
   Backend,
   Gateway,
@@ -225,10 +226,6 @@ function weakEtag(body: InterlaceDoc): string {
 
 // ── TrustStore epoch fetch ────────────────────────────────────────────────
 
-interface TrustStoreRpc {
-  listCaBundleEpochs(): Promise<ActorCaBundleEntry[]>;
-}
-
 /**
  * Fetch the actor's CA bundle epochs from TrustStore. Returns an
  * empty array on any error (TrustStore binding missing, RPC throws,
@@ -236,11 +233,8 @@ interface TrustStoreRpc {
  * epochs[] so clients can rely on the field's presence.
  */
 async function fetchEpochSummaries(env: Env): Promise<readonly ActorCaBundleEntry[]> {
-  const trustBinding: DurableObjectNamespace | undefined = env.TRUST_STORE;
-  if (!trustBinding) return [];
   try {
-    const stub = trustBinding.get(trustBinding.idFromName("cluster")) as DurableObjectStub & TrustStoreRpc;
-    return await stub.listCaBundleEpochs();
+    return await trustStoreStub(env).listCaBundleEpochs();
   } catch {
     // TrustStore unreachable — degrade gracefully. The 0.2.0 shape
     // still lands; downstream readers see epochs: [].

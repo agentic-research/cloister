@@ -20,7 +20,7 @@
 //
 // This is the cheapest cross-impl gate available, and it needs no LLO checkout
 // — the vector is vendored under its upstream digest, the same way
-// `rs/crates/cloister-cas/tests/confinement_digest.rs` vendors confinement/v1's.
+// test/fixtures/llo-confinement-v1 vendors confinement/v1's.
 // When LLO republishes either artifact, bumping one pin without the other fails
 // here instead of in production.
 //

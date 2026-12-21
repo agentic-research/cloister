@@ -1,82 +1,17 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import type { PeerAttestation } from "../src/storage/peer-attestations.js";
-import type { PendingAttestation } from "../src/storage/pending-attestations.js";
+import type { ApplyAttestationArgs } from "../src/storage/peer-attestations.js";
 
 // TrustStore RPC integration — exercises the methods exposed on the DO
 // (vs. the pure helpers tested per-module). Uses unique idFromName per
 // test for isolation since these tests mutate state.
 
-interface TrustStoreRpc {
-  applyAttestation(args: {
-    peerFingerprint: string;
-    contentHash:     string;
-    contentType:     string;
-    scope:           string;
-    cert:            Uint8Array;
-    sig:             Uint8Array;
-    prevSelfRef:     string | null;
-    prevPeerRef:     string | null;
-    nowMs:           number;
-  }): Promise<import("../src/storage/peer-attestations.js").ApplyAttestationResult>;
-  lastAttestationForPeer(peerFp: string): Promise<PeerAttestation | null>;
-  listAttestationsForPeer(
-    peerFp: string,
-    options?: { fromSeq?: number; limit?: number },
-  ): Promise<PeerAttestation[]>;
-  findAttestationByContent(peerFp: string, contentHash: string): Promise<PeerAttestation | null>;
-  enqueuePendingAttestation(args: {
-    peerFp: string;
-    contentHash: string;
-    scope: string;
-    cert: Uint8Array;
-    sig: Uint8Array;
-    nowMs: number;
-  }): Promise<{ enqueued: boolean }>;
-  commitPendingAttestation(peerFp: string, contentHash: string): Promise<{ deleted: boolean }>;
-  recordPendingFailedAttempt(
-    peerFp: string,
-    contentHash: string,
-    nowMs: number,
-  ): Promise<{ newAttempts: number; nextRetryAt: number | null }>;
-  listPendingForPeer(peerFp: string): Promise<PendingAttestation[]>;
-  /** cloister-1c42ae — constant-cost existence probe. */
-  peerHasChain(peerFp: string): Promise<boolean>;
-  // cloister-ee51b8 — atomic replay-check + chain advance, replaces the
-  // recordSeenNonce + upsertLeaseCounter pair on the lease-middleware
-  // hot path.
-  verifyLeaseAndAdvanceChain(args: {
-    peerFp: string;
-    certFp: string;
-    nonce:  string;
-    ts:     number;
-  }): Promise<
-    | { replayed: true }
-    | { replayed: false; seq: number; last_chain_hash: string }
-  >;
-  // Legacy methods kept for benches + non-batched callers.
-  recordSeenNonce(certFp: string, nonce: string, tsMs: number): Promise<{ fresh: boolean }>;
-  upsertLeaseCounter(
-    peerFp:  string,
-    certFp:  string,
-    nonce:   string,
-    ts:      number,
-  ): Promise<{ seq: number; last_chain_hash: string }>;
-  getLeaseCounter(peerFp: string): Promise<{
-    peer_fingerprint: string;
-    seq:              number;
-    last_chain_hash:  string;
-    last_cert_fp:     string;
-    updated_at:       number;
-  } | null>;
-}
-
 let counter = 0;
 function freshStub() {
   return env.TRUST_STORE.get(
     env.TRUST_STORE.idFromName(`trust-store-rpc-test-${counter++}-${Math.random()}`),
-  ) as DurableObjectStub & TrustStoreRpc;
+  );
 }
 
 const PEER  = "sha256:abc123";
@@ -97,7 +32,7 @@ const baseApply = (over: Record<string, unknown> = {}) => ({
   prevPeerRef:     null as string | null,
   nowMs:           1_000,
   ...over,
-}) as Parameters<TrustStoreRpc["applyAttestation"]>[0];
+}) as ApplyAttestationArgs;
 
 // ── applyAttestation RPC ─────────────────────────────────────────────────
 

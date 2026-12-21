@@ -21,10 +21,9 @@
 // - `produce()`   — emit the artifact exactly as production does. NOT a fixture
 //                   hand-written to look like it. The whole failure mode being
 //                   closed is a check that agrees with a document cloister never
-//                   actually produced, which is what
-//                   `rs/crates/cas/tests/confinement_digest.rs` does: it proves
-//                   our canonicalizer matches LLO's on LLO's vector, and both
-//                   refusals sailed past it.
+//                   actually produced, which is what the canonicalizer's
+//                   conformance test was: it proved our canonicalizer matched
+//                   LLO's on LLO's vector, and both refusals sailed past it.
 // - `schema`      — a VENDORED schema path. Vendored is not convenience: CI has
 //                   no sibling checkout, so a check that needs one runs only on
 //                   machines where everything already works.
@@ -76,7 +75,7 @@ export const ARTIFACTS = [
  * Two-space JSON with a trailing newline — a readable diff, which is the point
  * of a golden. This is NOT the confinement/v1 §7 canonical form (that has no
  * trailing newline and is what the digest is taken over);
- * `canonicalJson` in cli/lib/harness/confinement-lattice.mjs owns that, and
+ * `canonicalJson` in cli/lib/harness/confinement-canonical.mjs owns that, and
  * conflating the two would make this file a second opinion on canonicalization.
  */
 export function goldenBytes(value) {

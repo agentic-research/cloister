@@ -55,6 +55,7 @@ import {
   RuntimeProviderError,
 } from "../runtime/provider-record.mjs";
 
+import { canonicalJson } from "./confinement-canonical.mjs";
 import { readSkills, skillRefusal, skillsDirOf } from "./skills.mjs";
 import {
   harnessConfigFile,
@@ -725,12 +726,14 @@ export function performSetup(plan, deps = {}) {
   const write = deps.writeFileSync ?? writeFileSync;
   const log = deps.errLog ?? ((/** @type {string} */ m) => process.stderr.write(`${m}\n`));
 
+  // The manifest's §7 canonical bytes, which the minter hashes as written: the
+  // cert commits their BLAKE3-256 (Interlace extension OID .1.7), and the runner
+  // recomputes it from the manifest in the policy before it confines (§8). One
+  // canonicalizer writes the bytes, so the digest is not the minter's opinion.
   const confinementManifestPath = resolve(plan.root, ".harness-confinement.json");
-  write(confinementManifestPath, JSON.stringify(plan.confinementManifest, null, 2));
+  write(confinementManifestPath, canonicalJson(plan.confinementManifest));
 
-  // CLOISTER_CONFINEMENT_MANIFEST points the minter at the manifest so the cert
-  // commits its §6/BLAKE3 digest (Interlace extension OID .1.7) — the anchor the
-  // runner's §7 check verifies against.
+  // CLOISTER_CONFINEMENT_MANIFEST points the minter at those bytes.
   log("cloister — minting a fresh ephemeral dev master + cert…");
   const identity = JSON.parse(
     run("cargo", ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"], {

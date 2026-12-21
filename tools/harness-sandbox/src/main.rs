@@ -242,28 +242,120 @@ fn verify_confinement_commitment(c: &ConfinementCommitment) -> Result<()> {
     Ok(())
 }
 
-/// BLAKE3-256 of the §7-canonical bytes of a confinement/v1 manifest. §7: object
-/// keys ASCII-sorted at every level, 2-space indent, no trailing newline (last
-/// byte `}`). Byte-identical to `mint-dev-cert`'s digest and the TS/`confinement-
-/// digest.rs` reference impls, so the runner and the minter agree.
+/// BLAKE3-256 of a confinement/v1 manifest's §7 canonical bytes.
 fn confinement_digest(manifest: &serde_json::Value) -> [u8; 32] {
-    // Sort keys explicitly (don't lean on serde_json's map-ordering feature, which
-    // cross-crate feature unification could flip to insertion-order) so §6.2 holds
-    // regardless of the resolved `serde_json` features in this binary's graph.
-    let sorted = sort_keys_deep(manifest);
-    let pretty = serde_json::to_string_pretty(&sorted).expect("serialize confinement manifest");
-    let canonical = pretty.trim_end_matches('\n');
-    *blake3::hash(canonical.as_bytes()).as_bytes()
+    *blake3::hash(canonical_bytes(manifest).as_bytes()).as_bytes()
 }
 
-/// Recursively rebuild a JSON value with ASCII-sorted object keys (§6.2). Array
-/// order is significant and preserved; scalars pass through.
+/// The §7 canonical text of a confinement/v1 manifest: every rule of README §7,
+/// as ley-line-open builds the canonical form (`ConfinementManifest::
+/// canonical_value`), and as the launcher writes the bytes the dev certificate
+/// commits to (cli/lib/harness/confinement-canonical.mjs). Keys sorted in byte
+/// order at every level, a two-space indent, no trailing newline, a null field
+/// omitted, and each clause in the form `canonical_clauses` gives it. The tests
+/// hold it to every case the vendored vectors pin.
+fn canonical_bytes(manifest: &serde_json::Value) -> String {
+    // Clauses first and keys last: with serde_json's `preserve_order`, which
+    // feature unification can turn on, removing a key moves another into its
+    // place, so nothing is removed once the keys are sorted.
+    let sorted = sort_keys_deep(&canonical_clauses(manifest));
+    let pretty = serde_json::to_string_pretty(&sorted).expect("serialize confinement manifest");
+    pretty.trim_end_matches('\n').to_owned()
+}
+
+/// The address §4 binds when a grant names none.
+const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1";
+
+/// The manifest with each clause in the form §7 writes it; keys are sorted
+/// afterwards. A `port` or `network.connectLocal` list of one element is that
+/// element, of two or more a list in canonical order, and of none omitted
+/// (rule 5). A block that grants nothing is omitted, as LLO omits it: an empty
+/// `fs.allow`, `unixSocket.allow` or `network.allowHosts`, and a `network` left
+/// with neither clause.
+fn canonical_clauses(manifest: &serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    let Value::Object(source) = manifest else {
+        return manifest.clone();
+    };
+    let mut doc = source.clone();
+    for block in ["fs", "unixSocket"] {
+        if doc
+            .get(block)
+            .and_then(|held| held.get("allow"))
+            .is_some_and(is_empty_list)
+        {
+            doc.remove(block);
+        }
+    }
+    let network_granted_nothing = match doc.get_mut("network") {
+        Some(Value::Object(network)) => {
+            if network.get("allowHosts").is_some_and(is_empty_list) {
+                network.remove("allowHosts");
+            }
+            list_clause(network, "connectLocal", |a, b| a.as_u64().cmp(&b.as_u64()));
+            network.is_empty()
+        }
+        _ => false,
+    };
+    if network_granted_nothing {
+        doc.remove("network");
+    }
+    list_clause(&mut doc, "port", |a, b| port_order(a).cmp(&port_order(b)));
+    Value::Object(doc)
+}
+
+fn is_empty_list(value: &serde_json::Value) -> bool {
+    value.as_array().is_some_and(Vec::is_empty)
+}
+
+/// A list clause in canonical form (§7 rule 5): one element is the element, two
+/// or more a list in `order`, none omitted. A value that is not a list stays.
+fn list_clause(
+    map: &mut serde_json::Map<String, serde_json::Value>,
+    key: &str,
+    order: impl Fn(&serde_json::Value, &serde_json::Value) -> std::cmp::Ordering,
+) {
+    let Some(serde_json::Value::Array(items)) = map.get(key) else {
+        return;
+    };
+    let mut items = items.clone();
+    match items.len() {
+        0 => {
+            map.remove(key);
+        }
+        1 => {
+            map.insert(key.to_owned(), items.remove(0));
+        }
+        _ => {
+            items.sort_by(|a, b| order(a, b));
+            map.insert(key.to_owned(), serde_json::Value::Array(items));
+        }
+    }
+}
+
+/// §7 rule 5's order for `port` grants: `bind`, then the address the grant
+/// binds, with §4's default applied. Each grant keeps its own spelling.
+fn port_order(grant: &serde_json::Value) -> (Option<u64>, &str) {
+    (
+        grant.get("bind").and_then(serde_json::Value::as_u64),
+        grant
+            .get("address")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or(DEFAULT_BIND_ADDRESS),
+    )
+}
+
+/// Rebuild a JSON value with its object keys in byte order (`String`'s own
+/// order) at every level, leaving out a null field (§7). Sorted explicitly, so
+/// the result does not depend on whether `preserve_order` is on. Array order
+/// is significant and kept; scalars pass through.
 fn sort_keys_deep(value: &serde_json::Value) -> serde_json::Value {
     use serde_json::Value;
     match value {
         Value::Object(map) => {
             let sorted: serde_json::Map<String, Value> = map
                 .iter()
+                .filter(|(_, v)| !v.is_null())
                 .map(|(k, v)| (k.clone(), sort_keys_deep(v)))
                 .collect::<std::collections::BTreeMap<_, _>>()
                 .into_iter()
@@ -415,10 +507,11 @@ fn main() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    //! §7 identity-digest verify (cloister-c80953). Proves the runner's own
-    //! canonicalizer conforms to the pinned confinement/v1 vector, then that a
-    //! cert-committed digest is enforced fail-closed: accept on match, reject on
-    //! manifest tamper, on a cert that commits no digest, and on a wrong master.
+    //! §8 identity-digest verify (cloister-c80953). Proves the runner's own
+    //! canonicalizer reaches every canonical form and digest confinement/v1
+    //! pins, then that a cert-committed digest is enforced fail-closed: accept
+    //! on match, reject on manifest tamper, on a cert that commits no digest,
+    //! and on a wrong master.
     use super::*;
     use ed25519_dalek::SigningKey;
     use leyline_sign::cert_chain::tests_helpers::mint_test_cert;
@@ -448,15 +541,32 @@ mod tests {
         base64::engine::general_purpose::STANDARD.encode(b)
     }
 
-    /// The confinement/v1 canonical vector (LLO CONFINEMENT_DIGESTS.blake3).
+    // LLO's confinement/v1 vectors and digest pin, vendored from the release
+    // cloister pins (test/fixtures/llo-confinement-v1, gen/vendor-llo-spec.mjs).
+    // The CLI's canonicalizer is held to the same files.
+    const CANONICAL_VECTOR: &str = include_str!(
+        "../../../test/fixtures/llo-confinement-v1/test-vectors/manifest-canonical.json"
+    );
+    const DIGEST_PINS: &str =
+        include_str!("../../../test/fixtures/llo-confinement-v1/CONFINEMENT_DIGESTS.blake3");
+    const CASE_FILES: [(&str, &str); 2] = [
+        (
+            "manifest-port-list.json",
+            include_str!(
+                "../../../test/fixtures/llo-confinement-v1/test-vectors/manifest-port-list.json"
+            ),
+        ),
+        (
+            "manifest-guest-port.json",
+            include_str!(
+                "../../../test/fixtures/llo-confinement-v1/test-vectors/manifest-guest-port.json"
+            ),
+        ),
+    ];
+
+    /// The confinement/v1 canonical vector, which CONFINEMENT_DIGESTS.blake3 pins.
     fn canonical_manifest() -> serde_json::Value {
-        serde_json::json!({
-            "version": "cloister/confinement/v1",
-            "fs": { "allow": ["/etc/hosts", { "path": "/var/lib/bundle-X/", "mode": "rw" }] },
-            "network": { "allowHosts": ["*.telemetry.example.com", "api.example.com"] },
-            "port": { "bind": 8443, "address": "127.0.0.1" },
-            "credentialSource": "keychain://bundle-X-credentials"
-        })
+        serde_json::from_str(CANONICAL_VECTOR).expect("the canonical vector is JSON")
     }
 
     /// Mint a currently-valid dev cert committing `digest`, wrapped as a commitment
@@ -484,8 +594,58 @@ mod tests {
 
     #[test]
     fn canonicalizer_reproduces_llo_v1_pin() {
-        const PIN: &str = "d9b5b7270bb6e5ec068aec92798dd76b0f71d1fe2640b3a09833b7742d51c617";
-        assert_eq!(hex(&confinement_digest(&canonical_manifest())), PIN);
+        let pin = DIGEST_PINS
+            .lines()
+            .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+            .find_map(|line| {
+                line.split_once("  ")
+                    .filter(|(_, path)| *path == "test-vectors/manifest-canonical.json")
+                    .map(|(digest, _)| digest)
+            })
+            .expect("CONFINEMENT_DIGESTS.blake3 pins manifest-canonical.json");
+        // The vector is written in canonical form, so the canonicalizer leaves
+        // it as it is.
+        assert_eq!(canonical_bytes(&canonical_manifest()), CANONICAL_VECTOR);
+        assert_eq!(hex(&confinement_digest(&canonical_manifest())), pin);
+    }
+
+    #[test]
+    fn canonicalizer_reaches_every_pinned_case() {
+        let mut checked = 0;
+        for (file, text) in CASE_FILES {
+            let vectors: serde_json::Value = serde_json::from_str(text).expect(file);
+            let cases = vectors["cases"].as_array().expect("a vector file carries cases");
+            assert!(!cases.is_empty(), "{file} carries no cases");
+            for case in cases {
+                let name = case["name"].as_str().unwrap_or("?");
+                let canonical = case["canonical"].as_str().expect("each case pins its text");
+                assert_eq!(canonical_bytes(&case["input"]), canonical, "{file} {name}");
+                let digest = case["confinementDigest"]
+                    .as_str()
+                    .and_then(|d| d.strip_prefix("blake3-256:"))
+                    .expect("each case pins a blake3-256 digest");
+                assert_eq!(hex(&confinement_digest(&case["input"])), digest, "{file} {name}");
+                checked += 1;
+            }
+        }
+        assert!(checked > 0);
+    }
+
+    #[test]
+    fn canonicalizer_omits_null_fields_and_blocks_that_grant_nothing() {
+        // LLO reads an empty allow list as no grant and builds the canonical form
+        // from what it read, so each of these digests as the bare document.
+        let bare = serde_json::json!({ "version": "cloister/confinement/v1" });
+        for doc in [
+            serde_json::json!({ "version": "cloister/confinement/v1", "workspace": null }),
+            serde_json::json!({ "version": "cloister/confinement/v1", "fs": { "allow": [] } }),
+            serde_json::json!({ "version": "cloister/confinement/v1", "unixSocket": { "allow": [] } }),
+            serde_json::json!({ "version": "cloister/confinement/v1", "network": { "allowHosts": [] } }),
+            serde_json::json!({ "version": "cloister/confinement/v1", "network": { "connectLocal": [] } }),
+            serde_json::json!({ "version": "cloister/confinement/v1", "port": [] }),
+        ] {
+            assert_eq!(canonical_bytes(&doc), canonical_bytes(&bare), "{doc}");
+        }
     }
 
     #[test]

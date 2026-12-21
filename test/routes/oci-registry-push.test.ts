@@ -9,39 +9,10 @@ import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.js";
 import { type Digest } from "../../src/storage/types.js";
+import { blobStoreStub } from "../../src/blob-store.js";
+import { trustStoreStub } from "../../src/trust-store.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
-
-interface BlobStoreRpc {
-  put(bytes: Uint8Array): Promise<Digest>;
-  get(digest: Digest): Promise<Uint8Array | null>;
-  has(digest: Digest): Promise<boolean>;
-}
-
-interface TrustStoreRegistryRpc {
-  upsertRegistryTag(
-    repo: string, tag: string, manifestDigest: string, nowMs: number,
-  ): Promise<void>;
-  getRegistryManifestDigestForTag(repo: string, tag: string): Promise<string | null>;
-  listRegistryTagsForRepo(repo: string): Promise<string[]>;
-  hasRegistryMembership(
-    repo: string, digest: string, kind: "blob" | "manifest",
-  ): Promise<boolean>;
-  recordRegistryMembership(
-    repo: string, digest: string, kind: "blob" | "manifest",
-    nowMs: number, peerFp?: string | null,
-  ): Promise<void>;
-}
-
-function blobStoreStub() {
-  return env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as
-    DurableObjectStub & BlobStoreRpc;
-}
-
-function trustStoreStub() {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as
-    DurableObjectStub & TrustStoreRegistryRpc;
-}
 
 async function sha256Hex(bytes: Uint8Array): Promise<string> {
   const buf = await crypto.subtle.digest("SHA-256", bytes as BufferSource);
@@ -121,7 +92,7 @@ describe("OciRegistryRoute — monolithic blob upload", () => {
     expect(res.headers.get("docker-content-digest")).toBe(`sha256:${digest}`);
 
     // Confirm blob is reachable via the BlobStore directly.
-    const stored = await blobStoreStub().get(digest as Digest);
+    const stored = await blobStoreStub(env).get(digest as Digest);
     expect(stored).not.toBeNull();
     expect(Array.from(stored!)).toEqual(Array.from(payload));
 
@@ -308,7 +279,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
     expect(put.headers.get("docker-content-digest")).toBe(`sha256:${digest}`);
 
     // Tag is in TrustStore.
-    const tagDigest = await trustStoreStub().getRegistryManifestDigestForTag("notme", "0.1.0");
+    const tagDigest = await trustStoreStub(env).getRegistryManifestDigestForTag("notme", "0.1.0");
     expect(tagDigest).toBe(`sha256:${digest}`);
 
     // GET by tag -> identical bytes.
@@ -330,7 +301,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
     expect(put.status).toBe(201);
 
     // No tag written.
-    const tags = await trustStoreStub().listRegistryTagsForRepo("notme");
+    const tags = await trustStoreStub(env).listRegistryTagsForRepo("notme");
     expect(tags).toEqual([]);
 
     // Manifest reachable by digest.
@@ -387,7 +358,7 @@ describe("OciRegistryRoute — manifest PUT", () => {
     await route.handle(mkReq("/v2/notme/manifests/latest", "PUT", { body: bytesA }), env);
     await route.handle(mkReq("/v2/notme/manifests/latest", "PUT", { body: bytesB }), env);
 
-    const cur = await trustStoreStub().getRegistryManifestDigestForTag("notme", "latest");
+    const cur = await trustStoreStub(env).getRegistryManifestDigestForTag("notme", "latest");
     expect(cur).toBe(`sha256:${digB}`);
     // Both manifests still readable by digest (BlobStore is idempotent +
     // additive). Pulled via /manifests/ since that's where they were
