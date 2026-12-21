@@ -24,10 +24,11 @@ import {
   DECLARED_ASYMMETRY,
   isDevModeName,
   keyVariables,
+  namespaceClassViolations,
   unreadBindingViolations,
 } from "../binding-parity.mjs";
 import { COMPUTED_READER, CONFIGURED_READS, envReads } from "../lib/env-reads.mjs";
-import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
+import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, WORKER_ENTRY, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER } from "../../cli/lib/cluster/gateway-host.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { bundleIn, editToml } from "../../cli/test/fixtures/parsed.mjs";
@@ -672,6 +673,161 @@ test("the variable the gateway's key source names is held on the workerd path, w
   await inCheckout({ wrangler, declaration, cluster, rendered: (t) => replaceOnce(t, '( name = "VAULT_KEK", fromEnvironment = "VAULT_KEK" )', '( name = "VAULT_KEK", json = "{}" )') }, async (dir) => {
     const directories = clusterDirectories(dir);
     assert.deepEqual(lines(unreadBindingViolations(dir, directories, reads, declaredNames, await keyVariables(dir, directories)).violations), [`VAULT_KEK in ${GATEWAY_CONFIG_FILE}: ${problem("workerd")}`]);
+  });
+});
+
+// ── A Durable Object binding binds one class (ADR-0090 §8, amended 2026-12-21, a second time) ──
+//
+// A binding names its class by the name the module its path runs exports it
+// under, so the rail follows that name to the class's declaration: the type
+// the code reads a namespace as may write its class, which types its stubs,
+// and lint:vault-id-source reads a namespace of another class than the
+// vault's as no way to the vault.
+
+test("the shipped tree's Durable Object bindings each bind one class, the one the code's type writes where it writes one", () => {
+  const { reads, exportedClass } = envReads(ROOT);
+  // Two are typed by their class (src/types.ts), and two are not.
+  assert.equal(reads.get("TRUST_STORE").class?.name, "TrustStore");
+  assert.match(reads.get("TRUST_STORE").class.at, /^src\/trust-store\.ts:\d+$/);
+  assert.equal(reads.get("VAULT_STORE").class?.name, "CredentialVault");
+  assert.equal(reads.get("BEAD_STORE").class, null);
+  assert.equal(reads.get("BLOB_STORE").class, null);
+  const directories = clusterDirectories(ROOT);
+  const { violations, held } = namespaceClassViolations(directories, reads, exportedClass);
+  assert.deepEqual(lines(violations), []);
+  // The four on both of the root's paths, and the two typed ones on each recipe's workerd path.
+  const recipes = directories.filter((d) => d.directory !== "." && d.paths.length > 0).length;
+  assert.ok(recipes > 0);
+  assert.equal(held, 8 + 2 * recipes);
+  // Each path names a class by the module it runs.
+  const [workerd, cloudflare] = directories[0].paths;
+  assert.deepEqual(workerd.classes.get("TRUST_STORE"), [{ name: "TrustStore", entry: WORKER_ENTRY, noEntry: null, elsewhere: null, where: GATEWAY_CONFIG_FILE }]);
+  assert.deepEqual(cloudflare.classes.get("TRUST_STORE"), [{ name: "TrustStore", entry: "src/cloudflare.ts", noEntry: null, elsewhere: null, where: "wrangler.toml" }]);
+});
+
+/** src/ghost.ts: two classes a namespace may bind. */
+const GHOSTS = "export class Ghost { haunt(): void {} }\nexport class Shade { fade(): void {} }\n";
+
+/** wrangler.toml whose `main` is src/main.ts, binding GHOST_BINDING to the class `className`. */
+const ghostWrangler = (className = "Ghost") => `main = "src/main.ts"\n\n[[durable_objects.bindings]]\nname = "GHOST_BINDING"\nclass_name = "${className}"\n`;
+
+/**
+ * Runs `check` on a checkout whose code reads GHOST_BINDING as a namespace of
+ * `written` (the bare type for null), with the classes of GHOSTS. src/index.ts,
+ * WORKER_ENTRY, exports `workerdExports` and src/main.ts, wrangler.toml's
+ * `main`, `cloudflareExports`. The template binds GHOST_BINDING to the class
+ * `onWorkerd`, a designator as capnp writes it, and wrangler.toml is
+ * `wrangler`. `reads: false` reads nothing.
+ */
+async function inGhostCheckout({
+  written = "Ghost", onWorkerd = '"Ghost"', wrangler = ghostWrangler(), reads = true, rendered,
+  workerdExports = 'export { Ghost, Shade } from "./ghost.js";\n', cloudflareExports = 'export { Ghost, Shade } from "./ghost.js";\n', files = {},
+}, check) {
+  const type = written === null ? "DurableObjectNamespace" : `DurableObjectNamespace<${written}>`;
+  await inCheckout({
+    env: reads ? { GHOST_BINDING: type } : {},
+    wrangler,
+    template: (text) => replaceOnce(text, '    ( name = "RECEIPT_EPOCH",', `    ( name = "GHOST_BINDING",\n      durableObjectNamespace = ${onWorkerd},\n    ),\n    ( name = "RECEIPT_EPOCH",`),
+    ...(rendered ? { rendered } : {}),
+    files: {
+      "src/types.ts": [
+        'import type { CoreEnv } from "./core-env.js";',
+        'import type { Ghost, Shade } from "./ghost.js";',
+        "export interface HttpEndpoint { fetch(request: unknown): Promise<unknown> }",
+        "export interface DurableObjectNamespace<T = undefined> { idFromName(name: string): unknown; get(id: unknown): T }",
+        `export interface Env extends CoreEnv { GHOST_BINDING?: ${type} }`,
+        "",
+      ].join("\n"),
+      "src/ghost.ts": GHOSTS,
+      [WORKER_ENTRY]: workerdExports,
+      "src/main.ts": cloudflareExports,
+      ...files,
+    },
+  }, check);
+}
+
+/** What the rail says of a path that binds the class `bound` where the code reads it as a namespace of Ghost. */
+const notGhost = (where, bound) => `GHOST_BINDING in ${where}: binds ${bound}, and the code reads it as a namespace of the class Ghost (src/ghost.ts:1), read at src/x.ts:2`;
+
+test("a Durable Object binding binds the class the code's type writes, on each path", async () => {
+  await inGhostCheckout({}, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), []);
+  });
+  await inGhostCheckout({ onWorkerd: '"Shade"' }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [notGhost(GATEWAY_CONFIG_FILE, "the class Shade (src/ghost.ts:2)")]);
+  });
+  await inGhostCheckout({ wrangler: ghostWrangler("Shade") }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [notGhost("wrangler.toml", "the class Shade (src/ghost.ts:2)")]);
+  });
+});
+
+test("a class is the declaration its name reaches through the module the path runs, not a class of that name", async () => {
+  // The workerd entry exports another class under the name the type writes.
+  await inGhostCheckout({ workerdExports: 'export { Shade as Ghost } from "./ghost.js";\n' }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [notGhost(GATEWAY_CONFIG_FILE, `the class Shade (src/ghost.ts:2), which ${WORKER_ENTRY} exports as Ghost`)]);
+  });
+  // The class the type writes, under another name, through a module that re-exports it all.
+  await inGhostCheckout({
+    wrangler: ghostWrangler("Phantom"),
+    cloudflareExports: 'export * from "./haunts.js";\n',
+    files: { "src/haunts.ts": 'export { Ghost as Phantom } from "./ghost.js";\n' },
+  }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), []);
+  });
+});
+
+test("where the type writes no class, every path binds one class, whether or not the code reads the binding", async () => {
+  const twoClasses = "GHOST_BINDING: binds the class Ghost (src/ghost.ts:1) in gateway/config.capnp, and the class Shade (src/ghost.ts:2) in wrangler.toml: a binding binds one class on every path";
+  await inGhostCheckout({ written: null }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), []);
+  });
+  await inGhostCheckout({ written: null, wrangler: ghostWrangler("Shade") }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [twoClasses]);
+  });
+  // A binding only a declaration names (a durableObject backend's) is one the code reads by no name.
+  await inGhostCheckout({ reads: false, wrangler: ghostWrangler("Shade") }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [twoClasses]);
+  });
+});
+
+test("a type that writes no one class is refused", async () => {
+  await inGhostCheckout({ written: "Ghost | Shade" }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [
+      "GHOST_BINDING: read at src/x.ts:2 as a Durable Object namespace of `Ghost | Shade`, which is no class: a binding's type writes the class each path binds, or none",
+    ]);
+  });
+});
+
+test("a class the rail cannot follow to its declaration is refused", async () => {
+  const refused = async (options, expected) => inGhostCheckout(options, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [expected]);
+  });
+  await refused({ wrangler: ghostWrangler("Wraith") }, "GHOST_BINDING in wrangler.toml: binds the class Wraith, and src/main.ts exports nothing named Wraith");
+  await refused({ cloudflareExports: "export const Ghost = 1;\n" }, "GHOST_BINDING in wrangler.toml: binds the class Ghost, and src/main.ts exports Ghost, which is no class");
+  await refused({ wrangler: ghostWrangler().replace('main = "src/main.ts"\n', () => "") }, "GHOST_BINDING in wrangler.toml: binds the class Ghost, and wrangler.toml names no `main`, the module that exports it");
+  await refused(
+    { wrangler: `${ghostWrangler()}script_name = "other"\n` },
+    "GHOST_BINDING in wrangler.toml: binds the class Ghost of the Worker other, which the rail does not read: it follows a class through the module this Worker runs",
+  );
+  await refused(
+    { onWorkerd: '(className = "Ghost", serviceName = "other")' },
+    `GHOST_BINDING in ${GATEWAY_CONFIG_FILE}: binds the class Ghost of the Worker other, which the rail does not read: it follows a class through the module this Worker runs`,
+  );
+  // workerd's main module is a Worker's first, and the build bundles WORKER_ENTRY into "worker".
+  await refused(
+    { rendered: (text) => replaceOnce(text, "  modules = Code.modules,\n", '  modules = [ ( name = "other", esModule = "" ) ],\n') },
+    `GHOST_BINDING in ${GATEWAY_CONFIG_FILE}: binds the class Ghost, and the gateway's Worker in ${GATEWAY_CONFIG_FILE} runs the module "other" first, ` +
+      `not the ES module "worker", which the image's build bundles from ${WORKER_ENTRY}`,
+  );
+});
+
+test("each [env.*] scope of wrangler.toml binds its class through its own main, or the top's", async () => {
+  const staging = (main) => `${ghostWrangler()}\n[env.staging]\n${main}\n[[env.staging.durable_objects.bindings]]\nname = "GHOST_BINDING"\nclass_name = "Ghost"\n`;
+  await inGhostCheckout({ wrangler: staging("") }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), []);
+  });
+  await inGhostCheckout({ wrangler: staging('main = "src/staging.ts"\n'), files: { "src/staging.ts": 'export { Shade as Ghost } from "./ghost.js";\n' } }, (dir) => {
+    assert.deepEqual(lines(findViolations(dir, {})), [notGhost("wrangler.toml [env.staging]", "the class Shade (src/ghost.ts:2), which src/staging.ts exports as Ghost")]);
   });
 });
 

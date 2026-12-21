@@ -36,6 +36,15 @@
 // gateway's type, `Gateway`, for the names those fields give. A field typed
 // `BindingName<K, P> | ""` may be left out: its reader takes no name as the
 // binding unset, as it takes an empty value.
+//
+// A Durable Object namespace's type may write its class,
+// `DurableObjectNamespace<TrustStore>`, which types the stubs it makes by that
+// class, and lint:vault-id-source reads a namespace of another class than the
+// vault's as no way to the vault. So a read of a namespace carries the class
+// its type writes, followed to the class's declaration, and `exportedClass`
+// follows the name a module exports a class under to that declaration, so
+// lint:binding-parity holds each deployment path to the class the code types
+// (ADR-0090 §8, amended 2026-12-21, a second time).
 
 import { relative, resolve, sep } from "node:path";
 
@@ -78,18 +87,31 @@ const found = new Map();
  *
  * @param {string} root the checkout, whose tsconfig.json builds the program
  * @returns {{
- *   reads: Map<string, { kind: "text" | "namespace" | "service" | null, at: string[] }>,
+ *   reads: Map<string, { kind: "text" | "namespace" | "service" | null, class: DeclaredClass | null, at: string[] }>,
  *   erasures: { at: string, text: string, to: string, allowed: boolean }[],
  *   names: { at: string, text: string, problem: string }[],
  *   configured: string[],
  *   declaredNames: (value: unknown, file: string) => DeclaredName[],
+ *   exportedClass: (entry: string, name: string) => { class: DeclaredClass } | { problem: string },
  * }} `kind` is the kind of value the property's declared type is: "text", a
  *   string; "namespace", a Durable Object namespace; "service", a value that
- *   answers `fetch`; or null, a type that is none of them. `at` is `file:line`.
+ *   answers `fetch`; or null, a type that is none of them. `class` is the
+ *   class a namespace's type writes (`DurableObjectNamespace<TrustStore>`), or
+ *   null where it writes none, the type parameter's default; a type it writes
+ *   that is no one class (a union, an interface) is given as written, with a
+ *   null `id`. `at` is `file:line`.
  *   An erasure is `allowed` inside `bindingNamed` alone. `names` are the places
  *   a binding's name comes from somewhere other than the declaration, and
  *   `configured` the reads of a name a configuration value gives, each in a
- *   file CONFIGURED_READS lists.
+ *   file CONFIGURED_READS lists. `exportedClass(entry, name)` is the class
+ *   the module `entry`, a path in the checkout, exports as `name`, followed
+ *   through each re-export to its declaration, or why there is none: the
+ *   program holds no module of that path, it exports nothing of that name, or
+ *   what it exports is no class.
+ *
+ * @typedef {{ name: string, at: string | null, id: string | null }} DeclaredClass
+ *   a class: its name; where it is declared, `file:line`; and an id no other
+ *   declaration has, so two classes are one only when their ids are
  *
  * @typedef {{ name: string, kind: string, paths: string[], leftOut: boolean, at: string, field: string }} DeclaredName
  *   one field of type `BindingName` in a declaration: the name it gives, empty
@@ -148,6 +170,45 @@ function readProgram(root) {
     const fetch = type.getProperty("fetch");
     if (fetch !== undefined && checker.getTypeOfSymbol(fetch).getCallSignatures().length > 0) return "service";
     return null;
+  };
+
+  /** A class, as `DeclaredClass` names it, by its symbol and its declaration. */
+  const describeClass = (symbol, declaration) => {
+    const sourceFile = declaration.getSourceFile();
+    const file = relative(root, resolve(sourceFile.fileName)).split(sep).join("/");
+    const start = declaration.getStart(sourceFile);
+    return { name: symbol.getName(), at: `${file}:${sourceFile.getLineAndCharacterOfPosition(start).line + 1}`, id: `${file}@${start}` };
+  };
+
+  /**
+   * The class the type of `declaration`, a Durable Object namespace, writes as
+   * its argument, or null where it writes none: the type parameter's default,
+   * `undefined`. An argument that is not one class's instance type is given as
+   * written, with no declaration.
+   */
+  const classOf = (declaration) => {
+    const [type] = nonNullish(checker.getTypeFromTypeNode(declaration.type));
+    const written = type.aliasSymbol !== undefined
+      ? type.aliasTypeArguments?.[0]
+      : type.flags & ts.TypeFlags.Object && type.objectFlags & ts.ObjectFlags.Reference ? checker.getTypeArguments(type)[0] : undefined;
+    if (written === undefined || written.flags & ts.TypeFlags.Undefined) return null;
+    const symbol = written.getSymbol();
+    const declared = symbol?.declarations?.find((d) => ts.isClassDeclaration(d));
+    if (declared !== undefined && checker.getDeclaredTypeOfSymbol(symbol) === written) return describeClass(symbol, declared);
+    return { name: checker.typeToString(written), at: null, id: null };
+  };
+
+  /** The class the module `entry` exports as `name`, followed through each re-export to its declaration, or why there is none. */
+  const exportedClass = (entry, name) => {
+    const sourceFile = program.getSourceFile(resolve(root, entry));
+    if (sourceFile === undefined) return { problem: `${entry} is no module of the program tsconfig.json builds` };
+    const module = checker.getSymbolAtLocation(sourceFile);
+    const exported = module === undefined ? undefined : checker.getExportsOfModule(module).find((symbol) => symbol.getName() === name);
+    if (exported === undefined) return { problem: `${entry} exports nothing named ${name}` };
+    const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported;
+    const declaration = symbol.declarations?.find((d) => ts.isClassDeclaration(d));
+    if (declaration === undefined) return { problem: `${entry} exports ${name}, which is no class` };
+    return { class: describeClass(symbol, declaration) };
   };
 
   // ── A binding's name: the two types it is written as, and the declaration's ──
@@ -349,8 +410,11 @@ function readProgram(root) {
       const declaration = envDeclaration(symbol);
       if (declaration === undefined) return;
       const name = declaration.name.getText();
-      const entry = reads.get(name) ?? reads.set(name, { kind: kindOf(declaration), at: [] }).get(name);
-      entry.at.push(at(node));
+      if (!reads.has(name)) {
+        const kind = kindOf(declaration);
+        reads.set(name, { kind, class: kind === "namespace" ? classOf(declaration) : null, at: [] });
+      }
+      reads.get(name).at.push(at(node));
     };
     /** Whether `node` lies in the body of `bindingNamed`, in the file that declares it. */
     const inReader = (node) => {
@@ -461,5 +525,5 @@ function readProgram(root) {
         "and the declaration's, without which no read of it can be found",
     );
   }
-  return { reads, erasures, names, configured, declaredNames };
+  return { reads, erasures, names, configured, declaredNames, exportedClass };
 }

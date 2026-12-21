@@ -523,6 +523,37 @@ holds, whose callers are read where they call. A field with an initializer,
 one the constructor sets twice or from anything but its parameter, and one
 that is not `readonly` are refused, as before.
 
+**Amended 2026-12-21, a second time: a Durable Object binding binds one
+class.** The rail held a Durable Object binding to its kind on each path, a
+namespace, and not to the class it binds. A path names that class by the
+name the module it runs exports it under: `class_name` in `wrangler.toml`,
+whose `main` is that module, and on workerd `className`, a class of the
+gateway's Worker's first module, which the image's build bundles from
+`src/index.ts` (`WORKER_ENTRY`, `cli/lib/cluster/gateway-config.mjs`, which
+the build reads too). `Env` types two bindings by their class,
+`DurableObjectNamespace<TrustStore>` and `<CredentialVault>`. The code's
+stubs are typed by that class, and `lint:vault-id-source` reads a namespace
+of another class than the vault's as no way to the vault. Nothing held either
+path to that type, or the two paths to each other.
+
+`lint:binding-parity` follows each path's name through its module's exports,
+re-exports included, to the class's declaration (`exportedClass`,
+`lint/lib/env-reads.mjs`). Two names are one class only where they reach one
+declaration, and a module that exports one class under another's name is
+read as the class it exports. Where the code's type writes a class, each path
+that declares the binding binds that class, in every cluster directory, and a
+type that writes no one class (a union, an interface) is refused. Where it
+writes none, or no code reads the binding by name (a `durableObject`
+backend's, which the declaration names), a binding every path of a directory
+declares binds one class on all of them (`namespaceClassViolations`). A class
+the rail compares and cannot follow is refused: one of another Worker
+(`script_name`, `serviceName`), a name its module exports no class under, and
+one whose module the rail cannot name (a scope with no `main`, or a gateway
+Worker whose first module is not the one the build writes). An
+`[env.*]` scope binds through its own `main`, or the top's, as wrangler reads
+it. The four bindings each bind one class on the root's two paths, and the
+two typed ones their class on each recipe's workerd path.
+
 ## Not decided here
 
 - **A Worker that a host runs for another bundle** has no code in any image
@@ -583,5 +614,5 @@ that is not `readonly` are refused, as before.
 | §4 Kubernetes and Knative | not built. The gateway's host declares state, which the Kubernetes lowering does not give yet ([ADR-0078](0078-needs-are-declared-once-every-placement-provides-them.md) §4, where a claim mounted at `/data` is that engineering), so the parser refuses the placement before the ConfigMap would matter. The ConfigMap is built with the claim |
 | §4 microVM | not built. It waits on the gateway running as a guest; until then the parser refuses a microVM placement of the gateway's host |
 | §5 configuration values | built (slice 3). Under compose a secret of the gateway's host is taken from compose's environment (ADR-0074 §4, amendment of 2026-12-09), and a microVM refuses one (§5, "As built"). `renderGatewayConfig` keeps a binding the template takes `fromEnvironment` when the gateway's host declares the value (`gatewayValueRows`, `cli/lib/cluster/hosts.mjs`) and binds it to the empty text otherwise, and `templateEnvironment` names them. Since §8's third amendment the actor's public key is not one of them: the render binds the text the declaration names for it the same way. Every placement sets the host's value rows through `placedEnvRows`: compose writes a literal, `task cluster:dev` passes one as `--var`, and `task serve:local` gives one to workerd with nothing else of the shell's environment, and a secret from the variable compose reads it from (ADR-0074 §4, amendment of 2026-12-19). `gen/test/emit-workerd-code.test.mjs` runs the image's workerd on three configs: a declared value it is given is read, a declared value its process lacks reads as unset, and the committed config, which declares none, reads none whatever the process has. Since 2026-12-20 the render binds the variable a literal `env://` key source of the host's names, a secret of the host's (§5, amended 2026-12-20), and `dev/test/serve-local.test.mjs` reads a key through it with the vault's own code |
-| §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. Since the amendment of 2026-12-09 it reads what the code reads by type, with each read's kind, which each path must declare (`lint/lib/env-reads.mjs`), and refuses a value of `CoreEnv` or `Env` that loses their properties anywhere but `bindingNamed`. Since its second amendment it holds each name a cluster directory's declaration gives on each path that binds it, as its kind, and refuses a name that reaches a reader from anywhere but the declaration. Since its third it refuses a binding a path declares that no code reads and the declaration names for no field of that path (`unreadBindingViolations`), and the render refuses an `httpProxy` route. The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge") |
+| §8 the rails read what runs | built. `lint:bundle-isolation` reads, for this repository's root and each recipe, the `gateway/config.capnp` its `cluster.toml` renders, evaluated with a `code.capnp` written from the template (`evalGatewayConfig`), and joins its Workers to the bundle that runs the gateway. It reads the template only for what a person writes there: Inv 16 (a), and Inv 19's names of a Worker the host runs for another bundle. A finding on the rendered file says whether the template declares what it found or the file is not what `cluster.toml` renders, and when the file is missing the rail runs the render to say why. A cluster directory whose gateway runs in no bundle renders no config, so no Worker is read for it, and an edge inside a host is refused there. `lint:no-dev-mode` reads each rendered config, and `lint:binding-parity` reads the gateway's Worker's bindings in the root's for the workerd path, in place of a pattern over the template and a model of the render. Since the amendment of 2026-12-09 it reads what the code reads by type, with each read's kind, which each path must declare (`lint/lib/env-reads.mjs`), and refuses a value of `CoreEnv` or `Env` that loses their properties anywhere but `bindingNamed`. Since its second amendment it holds each name a cluster directory's declaration gives on each path that binds it, as its kind, and refuses a name that reaches a reader from anywhere but the declaration. Since its third it refuses a binding a path declares that no code reads and the declaration names for no field of that path (`unreadBindingViolations`), and the render refuses an `httpProxy` route. The render writes the sockets, one for each port the host declares, and refuses one written in the template, which it would replace. `insideHostHold` and `leavingHostHold` name the config `cloister cluster generate` renders, and read an edge inside, or out of, any other host as `none`, since nothing renders or reads that host's config ([ADR-0089](0089-workerd-is-a-runtime-inside-a-placed-bundle.md) §4, "only a rendered config holds an edge"). Since its amendment of 2026-12-21, a second time, `lint:binding-parity` holds each Durable Object binding to one class, followed through the module each path runs to its declaration, and to the class the code's type writes where it writes one (`namespaceClassViolations`) |
 | The notes in ADR-0004, ADR-0017, ADR-0031 and ADR-0089 | written with this ADR |
