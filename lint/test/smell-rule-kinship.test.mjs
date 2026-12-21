@@ -13,6 +13,12 @@
 // exit. Both sides are synthesized rather than read from the real checkouts:
 // the mache half must be testable on a cold single-repo runner, which is the
 // whole property this lint exists to preserve.
+//
+// The mache half is read from a commit, and only where the checkout's history
+// reaches the commit the record names. No repository a test makes holds
+// mache's commits, so its tests make a repository of their own
+// (./fixtures/repository.mjs) and give the rail a record of one of its
+// commits: the recorded vocabulary, observed there.
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -22,7 +28,8 @@ import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { RECORDED, locateMache } from "../smell-rule-kinship.mjs";
+import { RECORDED, locateMache, macheResult } from "../smell-rule-kinship.mjs";
+import { gitEnv, gitIn, repository } from "./fixtures/repository.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
@@ -66,24 +73,17 @@ func (r *SmellRule) Effective() Severity {
 }
 `;
 
-function makeSandbox({ cloister = CLOISTER_SOURCE, mache = MACHE_SOURCE, runnerName = "done-runner.mjs" } = {}) {
+/**
+ * A runner source for the lint to read, and a directory that is no mache
+ * checkout for it to be pointed at: these runs read the cloister half, and
+ * the mache half's tests are further down.
+ */
+function makeSandbox({ cloister = CLOISTER_SOURCE, runnerName = "done-runner.mjs" } = {}) {
   const dir = mkdtempSync(resolve(tmpdir(), "kinship-lint-"));
   const cloisterFile = resolve(dir, runnerName);
   writeFileSync(cloisterFile, cloister);
-
-  let macheRoot = null;
-  if (mache !== null) {
-    macheRoot = resolve(dir, "mache");
-    const source = resolve(macheRoot, RECORDED.mache.source);
-    mkdirSync(dirname(source), { recursive: true });
-    writeFileSync(source, mache);
-  } else {
-    // An existing directory that is demonstrably not a mache checkout —
-    // exercises the unobservable-half branch.
-    macheRoot = resolve(dir, "not-mache");
-    mkdirSync(macheRoot, { recursive: true });
-  }
-
+  const macheRoot = resolve(dir, "not-mache");
+  mkdirSync(macheRoot, { recursive: true });
   return {
     cloisterFile,
     macheRoot,
@@ -100,6 +100,7 @@ function runLint(sandbox) {
       MACHE_REPO: sandbox.macheRoot,
     },
     encoding: "utf8",
+    timeout: 60_000,
   });
 }
 
@@ -114,12 +115,20 @@ function withSandbox(opts, fn) {
 
 // ── The recorded state holds ─────────────────────────────────────────────
 
-test("both halves match what is recorded → exit 0, both verified", () => {
-  withSandbox({}, (r) => {
+test("the cloister half matches what is recorded → exit 0, verified; a directory that is no mache checkout is UNKNOWN", () => {
+  withSandbox({}, (r, sandbox) => {
     assert.equal(r.status, 0, `expected pass; stderr:\n${r.stderr}`);
     assert.match(r.stdout, /clean/);
     assert.match(r.stdout, /cloister.*block \| warn.*verified/);
-    assert.match(r.stdout, /mache.*off \| warn \| error.*verified/);
+    assert.match(r.stdout, /mache.*UNKNOWN/);
+    assert.doesNotMatch(r.stdout, /mache.*verified/);
+    assert.ok(
+      r.stdout.includes(
+        `git cannot tell whether the history at ${sandbox.macheRoot} reaches mache ${RECORDED.mache.commit.slice(0, 7)}`,
+      ),
+      r.stdout,
+    );
+    assert.match(r.stdout, /never\n?\s*satisfied/);
   });
 });
 
@@ -127,46 +136,30 @@ test("the real tree passes — RECORDED describes the checked-in sources", () =>
   // No sandbox: this is the lint running against cloister's actual
   // done-runner.mjs. The mache half may be unknown here (no checkout on a
   // cold runner) and that is allowed; the cloister half must be verified.
-  const r = spawnSync("node", [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  const r = spawnSync("node", [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8", timeout: 60_000 });
   assert.equal(r.status, 0, `expected pass; stderr:\n${r.stderr}`);
   assert.match(r.stdout, /cloister.*verified/);
 });
 
-// ── An unobserved half is UNKNOWN, never satisfied ───────────────────────
-
-test("mache unreachable → exit 0 but reported UNKNOWN with a reason, not verified", () => {
-  withSandbox({ mache: null }, (r) => {
-    assert.equal(r.status, 0, `expected pass; stderr:\n${r.stderr}`);
-    assert.match(r.stdout, /mache.*UNKNOWN/);
-    assert.doesNotMatch(r.stdout, /mache.*verified/);
-    assert.ok(r.stdout.includes(`has no ${RECORDED.mache.source}`), r.stdout);
-    assert.match(r.stdout, /never\n?\s*satisfied/);
-  });
-});
-
-test("a checkout beside this one that lacks the recorded source is named as one, not as no checkout", () => {
-  // mache moved the file the record names, and the lint said there was no
-  // mache checkout beside one that was there.
+test("the checkout is the one MACHE_REPO names, else the directory beside this repository", (t) => {
   const dir = mkdtempSync(resolve(tmpdir(), "kinship-lint-"));
-  try {
-    const repoRoot = resolve(dir, "cloister");
-    mkdirSync(repoRoot);
-    assert.deepEqual(locateMache({ env: {}, repoRoot }), {
-      root: null,
-      why: `no MACHE_REPO set and no mache checkout at ${resolve(dir, "mache")}`,
-    });
-    mkdirSync(resolve(dir, "mache"));
-    assert.deepEqual(locateMache({ env: {}, repoRoot }), {
-      root: null,
-      why: `no MACHE_REPO set, and ${resolve(dir, "mache")} has no ${RECORDED.mache.source}`,
-    });
-    const source = resolve(dir, "mache", RECORDED.mache.source);
-    mkdirSync(dirname(source), { recursive: true });
-    writeFileSync(source, MACHE_SOURCE);
-    assert.deepEqual(locateMache({ env: {}, repoRoot }), { root: resolve(dir, "mache"), why: null });
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const repoRoot = resolve(dir, "cloister");
+  mkdirSync(repoRoot);
+  const sibling = resolve(dir, "mache");
+  assert.deepEqual(locateMache({ env: {}, repoRoot }), {
+    root: null,
+    why: `no MACHE_REPO set and no mache checkout at ${sibling}`,
+  });
+  mkdirSync(sibling);
+  assert.deepEqual(locateMache({ env: {}, repoRoot }), { root: sibling, why: null });
+  const named = resolve(dir, "elsewhere");
+  assert.deepEqual(locateMache({ env: { MACHE_REPO: named }, repoRoot }), {
+    root: null,
+    why: `MACHE_REPO=${named} names nothing`,
+  });
+  mkdirSync(named);
+  assert.deepEqual(locateMache({ env: { MACHE_REPO: named }, repoRoot }), { root: named, why: null });
 });
 
 // ── Drift on the cloister half ───────────────────────────────────────────
@@ -259,30 +252,6 @@ test("DONE_RUNNER_FILE naming no script → exit 2, not a crash", () => {
   });
 });
 
-// ── Drift on the mache half ──────────────────────────────────────────────
-
-test("mache drops a severity value → exit 1", () => {
-  const drifted = MACHE_SOURCE.replace('\tSeverityOff   Severity = "off"\n', "");
-  withSandbox({ mache: drifted }, (r) => {
-    assert.equal(r.status, 1, `expected drift exit 1; stdout:\n${r.stdout}`);
-    assert.match(r.stderr, /accepted severities/);
-    assert.match(r.stderr, /mache/);
-  });
-});
-
-test("mache flips its default arm to error → exit 1", () => {
-  const drifted = MACHE_SOURCE.replace(
-    "default:\n\t\treturn SeverityWarn",
-    "default:\n\t\treturn SeverityError",
-  );
-  withSandbox({ mache: drifted }, (r) => {
-    assert.equal(r.status, 1, `expected drift exit 1; stdout:\n${r.stdout}`);
-    assert.match(r.stderr, /default severity: recorded "warn", live source has "error"/);
-  });
-});
-
-// ── Unparseable sources are a toolchain error, not a pass ────────────────
-
 test("cloister source without the reject guard → exit 2, not a silent pass", () => {
   withSandbox({ cloister: "export const nothing = 1;\n" }, (r) => {
     assert.equal(r.status, 2, `expected toolchain exit 2; stdout:\n${r.stdout}`);
@@ -290,17 +259,158 @@ test("cloister source without the reject guard → exit 2, not a silent pass", (
   });
 });
 
-test("mache source without the const block → exit 2, not a silent pass", () => {
-  withSandbox({ mache: "package cmd\n" }, (r) => {
-    assert.equal(r.status, 2, `expected toolchain exit 2; stdout:\n${r.stdout}`);
-    assert.match(r.stderr, /constants found/);
+// ── The mache half, read where its history reaches the record ────────────
+
+/**
+ * A mache checkout whose first commit holds `text` at the recorded path, and
+ * a record of that commit.
+ */
+function macheCheckout(t, text = MACHE_SOURCE) {
+  const root = repository(t, { [RECORDED.mache.source]: text });
+  gitIn(root, "commit", "-q", "-m", "recorded");
+  return { root, record: { ...RECORDED.mache, commit: gitIn(root, "rev-parse", "HEAD").trim() } };
+}
+
+/** Commit, in `root`, each of `files` (its text, or null to remove it), and return the commit. */
+function commitIn(root, files) {
+  for (const [path, text] of Object.entries(files)) {
+    if (text === null) {
+      gitIn(root, "rm", "-q", "--", path);
+    } else {
+      mkdirSync(dirname(resolve(root, path)), { recursive: true });
+      writeFileSync(resolve(root, path), text);
+      gitIn(root, "add", "--", path);
+    }
+  }
+  gitIn(root, "commit", "-q", "-m", "later");
+  return gitIn(root, "rev-parse", "HEAD").trim();
+}
+
+const WITHOUT_OFF = MACHE_SOURCE.replace('\tSeverityOff   Severity = "off"\n', "");
+
+test("mache at the recorded commit → satisfied, and read there", (t) => {
+  const { root, record } = macheCheckout(t);
+  assert.deepEqual(macheResult(root, { record, env: gitEnv() }), {
+    side: "mache",
+    verdict: "satisfied",
+    problems: [],
+    at: record.commit,
   });
 });
 
-test("mache Effective() returning an undeclared constant → exit 2", () => {
-  const drifted = MACHE_SOURCE.replace("return SeverityWarn", "return SeverityNope");
-  withSandbox({ mache: drifted }, (r) => {
-    assert.equal(r.status, 2, `expected toolchain exit 2; stdout:\n${r.stdout}`);
-    assert.match(r.stderr, /unknown constant SeverityNope/);
+test("a later commit that keeps the vocabulary → satisfied, read at the later commit", (t) => {
+  const { root, record } = macheCheckout(t);
+  const at = commitIn(root, { "README.md": "later\n" });
+  assert.deepEqual(macheResult(root, { record, env: gitEnv() }), {
+    side: "mache",
+    verdict: "satisfied",
+    problems: [],
+    at,
   });
+});
+
+test("a later commit that drops a severity value → violated", (t) => {
+  const { root, record } = macheCheckout(t);
+  commitIn(root, { [RECORDED.mache.source]: WITHOUT_OFF });
+  const result = macheResult(root, { record, env: gitEnv() });
+  assert.equal(result.verdict, "violated");
+  assert.deepEqual(result.problems, ["accepted severities: recorded [error, off, warn], live source has [error, warn]"]);
+});
+
+test("a later commit that flips the default arm to error → violated", (t) => {
+  const { root, record } = macheCheckout(t);
+  commitIn(root, {
+    [RECORDED.mache.source]: MACHE_SOURCE.replace("default:\n\t\treturn SeverityWarn", "default:\n\t\treturn SeverityError"),
+  });
+  const result = macheResult(root, { record, env: gitEnv() });
+  assert.equal(result.verdict, "violated");
+  assert.deepEqual(result.problems, ['default severity: recorded "warn", live source has "error"']);
+});
+
+test("a later commit that moves the file the record names → violated: the record no longer says where it is", (t) => {
+  // mache moved this file once, and the lint then said there was no mache
+  // checkout beside one that was there.
+  const { root, record } = macheCheckout(t);
+  const at = commitIn(root, { [RECORDED.mache.source]: null, "internal/rules/severity.go": MACHE_SOURCE });
+  assert.deepEqual(macheResult(root, { record, env: gitEnv() }), {
+    side: "mache",
+    verdict: "violated",
+    at,
+    problems: [
+      `${RECORDED.mache.source} is not in mache at ${at.slice(0, 7)}, which descends from ${record.commit.slice(0, 7)}: mache moved or removed it`,
+    ],
+  });
+});
+
+test("a later commit that puts a directory where the file was → violated", (t) => {
+  const { root, record } = macheCheckout(t);
+  const at = commitIn(root, { [RECORDED.mache.source]: null, [`${RECORDED.mache.source}/severity.go`]: MACHE_SOURCE });
+  assert.deepEqual(macheResult(root, { record, env: gitEnv() }), {
+    side: "mache",
+    verdict: "violated",
+    at,
+    problems: [`${RECORDED.mache.source} is a tree in mache at ${at.slice(0, 7)}, not a file`],
+  });
+});
+
+test("a checkout older than the record → UNKNOWN, whatever its file says", (t) => {
+  // An older mache holds a vocabulary the record never described: read as
+  // mache's, it would be drift that never happened.
+  const { root, record: older } = macheCheckout(t, WITHOUT_OFF);
+  const recorded = commitIn(root, { [RECORDED.mache.source]: MACHE_SOURCE });
+  gitIn(root, "checkout", "-q", older.commit);
+  const result = macheResult(root, { record: { ...RECORDED.mache, commit: recorded }, env: gitEnv() });
+  assert.deepEqual(result, {
+    side: "mache",
+    verdict: "unknown",
+    problems: [],
+    why: `the history at ${root} does not reach mache ${recorded.slice(0, 7)}, the commit the record was observed at`,
+  });
+});
+
+test("a repository that does not hold the recorded commit, or a directory that is none → UNKNOWN", (t) => {
+  // The record's own commit, which no repository a test makes holds.
+  const { root } = macheCheckout(t);
+  const other = macheResult(root, { env: gitEnv() });
+  assert.equal(other.verdict, "unknown");
+  assert.ok(
+    other.why.startsWith(`git cannot tell whether the history at ${root} reaches mache ${RECORDED.mache.commit.slice(0, 7)}: `),
+    other.why,
+  );
+  const plain = mkdtempSync(resolve(tmpdir(), "kinship-lint-"));
+  t.after(() => rmSync(plain, { recursive: true, force: true }));
+  const none = macheResult(plain, { env: gitEnv() });
+  assert.equal(none.verdict, "unknown");
+  assert.ok(none.why.startsWith(`git cannot tell whether the history at ${plain} reaches mache `), none.why);
+});
+
+test("the working tree is not read: a change no commit holds is not mache's", (t) => {
+  const { root, record } = macheCheckout(t);
+  writeFileSync(resolve(root, RECORDED.mache.source), WITHOUT_OFF);
+  assert.equal(macheResult(root, { record, env: gitEnv() }).verdict, "satisfied");
+});
+
+test("a hook's repository variables do not choose the repository read", (t) => {
+  // A hook gives the programs it starts its repository's variables, and with
+  // them git answers for that repository, whatever directory it is run in.
+  const { root, record } = macheCheckout(t);
+  const hooked = repository(t, { "other.txt": "other\n" });
+  gitIn(hooked, "commit", "-q", "-m", "other");
+  const env = { ...gitEnv(), GIT_DIR: resolve(hooked, ".git"), GIT_WORK_TREE: hooked };
+  assert.deepEqual(macheResult(root, { record, env }), {
+    side: "mache",
+    verdict: "satisfied",
+    problems: [],
+    at: record.commit,
+  });
+});
+
+test("mache source without the const block → a toolchain error, not a silent pass", (t) => {
+  const { root, record } = macheCheckout(t, "package smells\n");
+  assert.throws(() => macheResult(root, { record, env: gitEnv() }), /constants found/);
+});
+
+test("mache Effective() returning an undeclared constant → a toolchain error", (t) => {
+  const { root, record } = macheCheckout(t, MACHE_SOURCE.replace("return SeverityWarn", "return SeverityNope"));
+  assert.throws(() => macheResult(root, { record, env: gitEnv() }), /unknown constant SeverityNope/);
 });

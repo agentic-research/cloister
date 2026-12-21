@@ -31,7 +31,7 @@ tasks:
       - node lint/vault-id-source.mjs
 
   lint:smell-rule-kinship:
-    desc: "Drift lint (cloister-2fb46a) — keeps the \"mache-smell-rules-shaped\" claim honest. cloister's done-runner accepts `block|warn` defaulting to block (fail-secure ship gate); mache's SmellRule accepts `off|warn|error` defaulting to warn (fail-open observability). Both postures are right for their tool, so this does NOT ask them to agree — it records both and fails when a live source stops matching the record. The mache half needs a checkout (MACHE_REPO, or a sibling ../mache); when absent it reports UNKNOWN and never `satisfied`, so the lint cannot pass by having had nothing to compare."
+    desc: "Drift lint (cloister-2fb46a) — keeps the \"mache-smell-rules-shaped\" claim honest. cloister's done-runner accepts `block|warn` defaulting to block (fail-secure ship gate); mache's SmellRule accepts `off|warn|error` defaulting to warn (fail-open observability). Both postures are right for their tool, so this does NOT ask them to agree — it records both and fails when a live source stops matching the record. The mache half needs a checkout (MACHE_REPO, or a sibling ../mache) whose history reaches the recorded commit, and is read at the commit checked out there; otherwise it reports UNKNOWN and never `satisfied`, so the lint cannot pass by having had nothing to compare."
     cmds:
       - node lint/smell-rule-kinship.mjs
 
