@@ -21,7 +21,7 @@
 import type { Env, McpTool } from "../../types.ts";
 import { JsonRpcInvocationError, type ToolBackend } from "../../backends.ts";
 import type { LeylineNetBackend } from "../types.ts";
-import { toolsFromSpecs } from "../spec.ts";
+import { DeclaredTools } from "../spec.ts";
 import { callThroughCompanion, companionSender, companionUnconfigured } from "./companion.ts";
 import { bindingText } from "../../core-env.ts";
 
@@ -31,8 +31,7 @@ export class LeylineNetToolBackend implements ToolBackend {
   private readonly spec: LeylineNetBackend;
   private readonly handlesPrefix: string;
   private readonly fetchImpl: FetchFn;
-  private readonly toolList: McpTool[];
-  private readonly toolNames: Set<string>;
+  private readonly declared: DeclaredTools;
 
   constructor(
     spec: LeylineNetBackend,
@@ -42,18 +41,12 @@ export class LeylineNetToolBackend implements ToolBackend {
     this.spec = spec;
     this.handlesPrefix = handlesPrefix;
     this.fetchImpl = fetchImpl;
-    this.toolList = toolsFromSpecs(spec.tools);
-    this.toolNames = new Set(this.toolList.map(t => t.name));
+    this.declared = new DeclaredTools(spec.tools, handlesPrefix);
   }
 
-  tools(): McpTool[] { return this.toolList; }
+  tools(): McpTool[] { return this.declared.list; }
 
-  /** Empty prefix → exact-match; non-empty → prefix-match. */
-  handles(toolName: string): boolean {
-    return this.handlesPrefix === ""
-      ? this.toolNames.has(toolName)
-      : toolName.startsWith(this.handlesPrefix);
-  }
+  handles(toolName: string): boolean { return this.declared.handles(toolName); }
 
   async invoke(
     toolName: string,
