@@ -25,7 +25,7 @@
 // empty objects against v4's revamped `_def` shape.
 //
 // Usage:
-//   pnpm exec tsx gen/build-tool-schemas.mjs
+//   node gen/build-tool-schemas.mjs
 //
 // Exit codes:
 //   0 — wrote tool-schemas.ts

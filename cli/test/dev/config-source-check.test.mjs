@@ -3,7 +3,7 @@
 // Tests for config-source-check.mjs — cloister-21f273 preflight. No regex
 // assertions per operator request — substring + structural checks only.
 //
-// Run with: node --import tsx --test cli/test/dev/config-source-check.test.mjs
+// Run with: node --test cli/test/dev/config-source-check.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

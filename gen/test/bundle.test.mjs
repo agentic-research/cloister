@@ -13,8 +13,8 @@
 //
 // Each step is a way the bundle broke while it was being made: modules that
 // ran their own main once bundled, files read from beside the module that
-// were not there, and a schema loaded through tsx, a loader one file cannot
-// hold (the CLI imports none: cli/test/generated-typescript.test.mjs).
+// were not there, and a schema loaded through a loader one file cannot hold
+// (the CLI imports TypeScript as written: cli/test/generated-typescript.test.mjs).
 
 import { after, test } from "node:test";
 import assert from "node:assert/strict";

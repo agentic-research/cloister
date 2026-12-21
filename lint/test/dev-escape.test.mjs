@@ -3,7 +3,7 @@
 // Tests for lint-dev-escape.mjs — the ADR-0026 committed-`from` rail. No regex
 // assertions per operator standing rule.
 //
-// Run with: node --import tsx --test lint/test/dev-escape.test.mjs
+// Run with: node --test lint/test/dev-escape.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

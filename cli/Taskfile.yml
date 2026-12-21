@@ -38,7 +38,7 @@ tasks:
       - node bin/cloister.mjs cluster generate --check --dir .
 
   test:cluster-toml:
-    desc: "Bidi TOML pipeline contract tests (cloister-ae06f3) — node:test with no loader, as the CLI runs: the cluster library imports src/generated/cluster.zod.ts as written, and Node strips its types. `task test:node` runs the same file with tsx's loader."
+    desc: "Bidi TOML pipeline contract tests (cloister-ae06f3) — node:test with no loader, as the CLI runs: the cluster library imports src/generated/cluster.zod.ts as written, and Node strips its types. The gate runs it with the other Node tests (`task test:node`)."
     cmds:
       - node --test cli/test/cluster/cluster-toml-roundtrip.test.mjs
 
@@ -106,6 +106,9 @@ tasks:
 
   test:node:
     desc: "Run every node:test suite: the CLI, the rails, the generators and the dev scripts. Was `test:lint-scripts`, from when they were all in scripts/. (cloister-ac30e7, cloister-ca1dab, cloister-addcdd, cloister-0d5e0f, cloister-9bfbf6, cloister-cf7a3b). Each area keeps its tests beside it (cli/test, lint/test, gen/test, dev/test) — node-native, NOT vitest (these tests shell out via child_process which workerd doesn't have). Also runs the nono harness-isolation suite (cloister-24717d; self-skips when the nono CLI is not installed) plus its outer-sandbox contract (cloister-6f7e77), which pins that an unwritable $HOME degrades to a scoped skip instead of taking the whole file down."
+    # gen/test/emit-workerd-code.test.mjs runs the image's build, which bundles
+    # the Worker and the wasm modules it imports (lint/test/worker-wasm.test.mjs).
+    deps: [worker:wasm]
     # Skipped only when it passed on the tree as it is now (dev/tree-stamp.mjs):
     # what it reads is more of the tree than a list can name.
     status:

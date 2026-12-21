@@ -54,7 +54,6 @@
     "mermaid": "12.4.1",
     "semver": "^7.8.5",
     "shell-quote": "1.12.0",
-    "tsx": "^4.23.0",
     "typescript": "^5.7.0",
     "vite": "^7.3.7",
     "vitest": "^4.1.12",

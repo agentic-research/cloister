@@ -1,6 +1,6 @@
 // lint/test/bundle-isolation.test.mjs
 //
-// Run with:  node --import tsx --test lint/test/bundle-isolation.test.mjs
+// Run with:  node --test lint/test/bundle-isolation.test.mjs
 //
 // Synthesizes a bad/good cluster+config pair in a tmpdir, points the
 // lint script at it, asserts exit code + violation messages. The real
@@ -14,7 +14,7 @@
 // Post-ADR-0025 / cloister-cf519b: the lint reads cluster shape from
 // `src/generated/cluster.ts` (the canonical derived artifact), not
 // from `cluster.capnp`. Tests synthesize a TypeScript module exporting
-// the `cluster` const; the lint loads it via the tsx loader.
+// the `cluster` const, which Node loads as the lint imports it.
 //
 // ADR-0090 §8: the lint reads the config the gateway's host serves, the
 // gateway/config.capnp `cloister cluster generate` renders from config.capnp
@@ -41,7 +41,6 @@ import { EARLY_DATE, WORKERD_VERSION, compatibilityDate } from "../lib/workerd-r
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const LINT_SCRIPT = resolve(REPO_ROOT, "lint/bundle-isolation.mjs");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 // ── Test harness ──────────────────────────────────────────────────────────
 
@@ -166,9 +165,6 @@ function renderedReplace(from, to) {
 }
 
 function runLint(workDir, clusterTsPath, lockfilePath) {
-  // Invoke Node with an absolute tsx loader path so tmpdir cwd scenarios
-  // do not depend on package discovery or the tsx CLI's IPC server.
-  //
   // CLUSTER_TS env-var pins the synthesized fixture; without it the
   // script would default-resolve to <cwd>/src/generated/cluster.ts
   // which is also fine here, but the explicit env-var keeps the
@@ -179,7 +175,7 @@ function runLint(workDir, clusterTsPath, lockfilePath) {
   // Inv 10 reads the repo lockfile (fine: existing fixtures set bundle
   // images, so Inv 10 stays silent on them regardless).
   if (lockfilePath !== undefined) env.CLOISTER_LOCKFILE = lockfilePath;
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], {
     cwd: workDir,
     env,
     encoding: "utf8",
@@ -343,8 +339,7 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       },
     })),
   };
-  // Pure data, no type annotations or imports — tsx loads this as
-  // plain JS at runtime.
+  // Pure data, no type annotations or imports.
   return `export const cluster = ${JSON.stringify(cluster, null, 2)};\n`;
 }
 
@@ -1761,9 +1756,8 @@ test("workerdServiceName join key — Worker without matching bundle warns + tre
 });
 
 test("regression — the live cloister manifests pass the lint", () => {
-  // Runs via tsx so the script can dynamically import the real
-  // src/generated/cluster.ts (post-ADR-0025).
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+  // The script imports the real src/generated/cluster.ts (post-ADR-0025).
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], {
     cwd: REPO_ROOT,
     encoding: "utf8",
   });
@@ -3176,7 +3170,7 @@ test("Inv 14 holds on the SHIPPED tree — not just on fixtures", async () => {
   // Non-vacuity of the useful kind: the invariant is asserted against the real
   // cluster.toml and the real lockfile, so it cannot pass by describing a
   // fixture that agrees by construction.
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], {
     cwd: REPO_ROOT, encoding: "utf8",
   });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 14:\n${r.stdout}${r.stderr}`);
@@ -3199,7 +3193,7 @@ test("Inv 14 FIRES when the operator's value disagrees with the producer's", asy
     declaring[0].declaredHttpPort = 9999;
     writeFileSync(lockPath, stringifyToml(lock));
 
-    const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+    const r = spawnSync(process.execPath, [LINT_SCRIPT], {
       cwd: REPO_ROOT, encoding: "utf8", env: { ...process.env, CLOISTER_LOCKFILE: lockPath },
     });
     const out = `${r.stdout}${r.stderr}`;
@@ -3232,7 +3226,7 @@ test("Inv 14 treats an ABSENT fact as not-stated, never as disagreement", async 
     assert.ok(stripped > 0, "the fixture must actually have declared facts to strip");
     writeFileSync(lockPath, stringifyToml(lock));
 
-    const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+    const r = spawnSync(process.execPath, [LINT_SCRIPT], {
       cwd: REPO_ROOT, encoding: "utf8", env: { ...process.env, CLOISTER_LOCKFILE: lockPath },
     });
     assert.doesNotMatch(`${r.stdout}${r.stderr}`, /Inv 14/, "absent ≠ disagrees");
@@ -3779,7 +3773,7 @@ test("Inv 16 — the gateway as declared before ADR-0075 §14 is refused, every 
 test("Inv 16 holds on the SHIPPED tree, and looked at the gateway's names and addresses", () => {
   // Non-vacuity: a mapping that silently lost the gateway's Worker would
   // check nothing and pass. The count lines say what was checked.
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 16:\n${r.stdout}${r.stderr}`);
   const m = r.stdout.match(/(\d+) connection binding\(s\) generated onto a Worker, none declared by hand, (\d+) binding\(s\) of inputs that run in no bundle generated the same way, and (\d+) input serviceBinding\(s\) bound, once, for Inv 16/);
   assert.ok(m, `no Inv 16 count line:\n${r.stdout}`);
@@ -3827,7 +3821,7 @@ test("Inv 18 — a Worker a bundle names in this workerd is one config.capnp dec
 
 test("Inv 18 holds on the SHIPPED tree, and held the gateway's Worker", () => {
   // Non-vacuity: a join that lost the gateway's bundle would hold nothing.
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 18:\n${r.stdout}${r.stderr}`);
   const m = r.stdout.match(/(\d+) bundle\(s\) name a Worker in "cloister-router"'s workerd, each one gateway\/config\.capnp declares, for Inv 18/);
   assert.ok(m && Number(m[1]) > 0, `Inv 18 held no Worker on the shipped tree:\n${r.stdout}`);
@@ -4285,7 +4279,7 @@ test("Inv 20 — the bundle whose workerd writes to disk declares state", () => 
 
 test("Inv 20 holds on the SHIPPED tree, and held the gateway's Durable Object store", () => {
   // Non-vacuity: a rail that lost the config's disks would hold nothing and pass.
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 20:\n${r.stdout}${r.stderr}`);
   const m = r.stdout.match(/(\d+) writable disk\(s\) in "cloister-router"'s workerd, each at or beneath \/data, where "cloister-router" is given the state it declares, "cloister-do", for Inv 20/);
   assert.ok(m && Number(m[1]) > 0, `Inv 20 held no disk on the shipped tree:\n${r.stdout}`);
@@ -4294,7 +4288,7 @@ test("Inv 20 holds on the SHIPPED tree, and held the gateway's Durable Object st
 test("Inv 22 holds on the SHIPPED tree, and read the gateway's way out in every config it read", () => {
   // Non-vacuity: a rail that lost a config's Workers or their tiers would
   // hold no global outbound and pass.
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 22:\n${r.stdout}${r.stderr}`);
   const read = [...r.stdout.matchAll(/workerd Worker\(s\) in gateway\/config\.capnp, the config "/g)].length;
   const held = [...r.stdout.matchAll(/(\d+) hypervisor-tier Worker\(s\), each sending what it requests without a binding to "internet" or to the no-network Worker, and "internet" declared once, as workerd's schema writes the service it defines itself/g)];
@@ -4306,7 +4300,7 @@ test("Inv 22 holds on the SHIPPED tree, and read the gateway's way out in every 
 test("Inv 19 holds on the SHIPPED tree, and read the gateway's socket against its port, both ways", () => {
   // Non-vacuity: a rail that lost the config's host, its sockets or the
   // host's listeners would hold nothing and pass.
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], { cwd: REPO_ROOT, encoding: "utf8" });
   assert.equal(r.status, 0, `the shipped tree must satisfy Inv 19:\n${r.stdout}${r.stderr}`);
   const m = r.stdout.match(/(\d+) edge\(s\) inside "cloister-router"'s workerd, (\d+) Worker\(s\) it runs for other bundles, each named in config\.capnp only as its service, (\d+) socket\(s\), each serving its own Worker at a port it declares, and (\d+) listener\(s\) it declares, each a socket gateway\/config\.capnp serves, for Inv 19/);
   assert.ok(m, `no Inv 19 count line:\n${r.stdout}`);

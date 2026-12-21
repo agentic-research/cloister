@@ -7,7 +7,7 @@
 // caller's addresses to is in placements-k8s.test.mjs, and the kind smoke's
 // use of one in lower.test.mjs.
 //
-//   node --import tsx --test cli/test/cluster/service-targets.test.mjs
+//   node --test cli/test/cluster/service-targets.test.mjs
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
 import { parseAllDocuments } from "yaml";

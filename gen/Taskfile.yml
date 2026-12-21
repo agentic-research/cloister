@@ -4,15 +4,12 @@ version: "3.55"
 # Included flat by the root Taskfile, so every task keeps its name
 # (`task tool-schemas`) and runs from the repo root.
 
-vars:
-  NODE_TSX: node --import tsx
-
 tasks:
   tool-schemas:
     desc: "Compile src/tool-schemas/*.ts (zod) → src/generated/tool-schemas.ts (cloister-7ca96c)"
     run: once
     cmds:
-      - "{{.NODE_TSX}} gen/build-tool-schemas.mjs"
+      - node gen/build-tool-schemas.mjs
 
   # The gateway's declaration is not compiled into it: `cloister cluster
   # generate` writes gateway/gateway.json from cluster.toml, and the gateway
@@ -102,7 +99,7 @@ tasks:
   cluster:zod:verify:
     desc: "End-to-end semantic check — ClusterSchema (from cluster.zod.ts) must accept the real cluster const (from cluster.ts). Surfaced the union-shape bug during the initial schema-bridge wiring; lives here to lock that property in."
     cmds:
-      - "{{.NODE_TSX}} gen/validate-cluster-zod.mjs"
+      - node gen/validate-cluster-zod.mjs
 
   cluster:zod:check-drift:
     desc: "Drift check — regenerate cluster.zod.ts into a temp file and diff against the committed copy. Fails if schema-bridge's output diverges from what's checked in. IN `task lint`. Requires the `capnp` CLI."
@@ -367,7 +364,7 @@ tasks:
   artifacts:golden:
     desc: "Regenerate ADR-0067 golden files from the artifact registry. Run this when an emitted artifact changes DELIBERATELY, then commit the diff — that diff is the review. A confinement change also moves the confinementDigest in every minted cert."
     cmds:
-      - "{{.NODE_TSX}} -e 'import(\"./dev/artifact-registry.mjs\").then(async m => { const fs = await import(\"node:fs\"); for (const a of m.ARTIFACTS) fs.writeFileSync(a.golden, m.goldenBytes(a.produce())), console.log(\"wrote\", a.golden); })'"
+      - "node -e 'import(\"./dev/artifact-registry.mjs\").then(async m => { const fs = await import(\"node:fs\"); for (const a of m.ARTIFACTS) fs.writeFileSync(a.golden, m.goldenBytes(a.produce())), console.log(\"wrote\", a.golden); })'"
 
   wire:fixtures:
     desc: Regenerate substrate-equivalence fixtures from wire/cross-check-fixtures.capnp (ADR-0005, cloister-5183bc 2D-codec.D)

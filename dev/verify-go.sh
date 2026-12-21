@@ -28,17 +28,16 @@ cd "$REPO_ROOT"
 TMPDIR=$(mktemp -d)
 trap 'rm -rf "$TMPDIR"' EXIT
 
-# Dump the cluster const to JSON via tsx -e. `tsx -e` doesn't forward
-# trailing args to process.argv[2] reliably, so we redirect stdout to
-# the tmpfile. tsx's own warnings/errors go to stderr (untouched), so
-# the captured stdout is clean JSON.
-pnpm exec tsx -e '
+# Dump the cluster const to JSON. Node strips cluster.ts's types as it
+# imports it, and writes its own warnings and errors to stderr
+# (untouched), so the captured stdout is clean JSON.
+node --input-type=module -e '
   import { cluster } from "./src/generated/cluster.ts";
   process.stdout.write(JSON.stringify(cluster));
 ' > "$TMPDIR/cluster.json"
 
 if [ ! -s "$TMPDIR/cluster.json" ]; then
-  echo "FAIL — cluster.json dump is empty; check tsx output above" >&2
+  echo "FAIL — cluster.json dump is empty; check Node's output above" >&2
   exit 1
 fi
 

@@ -8,7 +8,7 @@
 // fixtures/cluster-up/fake-host-runtime.mjs as each host runtime.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/cluster-up-process.test.mjs
+//   node --test cli/test/cluster/cluster-up-process.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -25,7 +25,6 @@ import { bundleIn, editToml, named } from "../fixtures/parsed.mjs";
 const HERE = import.meta.dirname;
 const DRIVER = join(HERE, "fixtures/cluster-up/driver.mjs");
 const DEMO_TOML = readFileSync(join(HERE, "../../../tools/dolt-grpc-demo/microvm/cluster.toml"), "utf8");
-const TSX = import.meta.resolve("tsx");
 
 // The demo publishes its ports on fixed host ports (expose = "edge"). These
 // tests must not bind the host's 3306/50051, so the default cluster keeps
@@ -59,7 +58,7 @@ function startUp(env, toml) {
   const dir = clusterDir(toml);
   const log = join(dir, "fake.log");
   writeFileSync(log, "");
-  const child = spawn(process.execPath, ["--import", TSX, DRIVER, dir], {
+  const child = spawn(process.execPath, [DRIVER, dir], {
     env: { ...process.env, FAKE_LOG: log, ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });

@@ -4,7 +4,7 @@
 // resolver + lockfile writer (cloister-cf7a3b).
 //
 // Run with:
-//   pnpm exec tsx --test cli/test/cluster/resolve-inputs.test.mjs
+//   node --test cli/test/cluster/resolve-inputs.test.mjs
 //
 // Tests two surfaces:
 //   - resolveInput(): per-spec file:// + https:// resolution, digest

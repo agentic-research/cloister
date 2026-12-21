@@ -14,7 +14,7 @@
 //     (compose is held to the same in emit-compose.test.mjs.)
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/hosts.test.mjs
+//   node --test cli/test/cluster/hosts.test.mjs
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

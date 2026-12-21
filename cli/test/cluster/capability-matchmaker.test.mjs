@@ -7,7 +7,7 @@
 // that the symbolic half is PROVABLE rather than sampled, unlike the neural half
 // whose correctness we could only measure statistically.
 //
-// Run: node --import tsx --test cli/test/cluster/capability-matchmaker.test.mjs
+// Run: node --test cli/test/cluster/capability-matchmaker.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

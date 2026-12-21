@@ -4,7 +4,7 @@
 // Phase 2 subpiece 2).
 //
 // Run with:
-//   pnpm exec tsx --test cli/test/cluster/cli-add.test.mjs
+//   node --test cli/test/cluster/cli-add.test.mjs
 //
 // Tests three surfaces:
 //   - parseArgs(): flag handling, name auto-derivation, error shapes

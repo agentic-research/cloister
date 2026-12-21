@@ -4,12 +4,12 @@ version: "3.55"
 # Included flat by the root Taskfile, so every task keeps its name
 # (`task test`) and runs from the repo root.
 
-vars:
-  NODE_TSX: node --import tsx
-
 tasks:
   worker:wasm:
     desc: "Provide each wasm module the Worker imports, through `cloister dev wasm`: LLO's leyline_sign.wasm, fetched and checked against its pinned digest, and cloister_cas.wasm, built for wasm32 by cargo, which rebuilds only what changed. `cloister dev serve` provides them through the same function (ensureWorkerArtifacts, cli/lib/dev/worker-artifacts.mjs), whose test holds its list to src/'s imports. Every task that bundles the Worker depends on this one, so it has what it imports wherever it runs (lint/test/worker-wasm.test.mjs)."
+    # The gate starts more than one task that depends on this one (`test` and
+    # `test:node`). Task runs it once, and each waits for that run to end.
+    run: once
     cmds:
       - node bin/cloister.mjs dev wasm --dir .
 
@@ -20,9 +20,9 @@ tasks:
       - pnpm exec wrangler build
 
   test:harness-shim:
-    desc: "harness-shim CertSource contract (cloister-f2338f) — node:test under tsx, NOT vitest: the shim is a host-side Node program and the vitest suite runs inside workerd, where node:http.createServer is not implemented."
+    desc: "harness-shim CertSource contract (cloister-f2338f) — node:test, NOT vitest: the shim is a host-side Node program and the vitest suite runs inside workerd, where node:http.createServer is not implemented."
     cmds:
-      - "{{.NODE_TSX}} --test lint/test/harness-shim-cert-source.test.mjs"
+      - node --test lint/test/harness-shim-cert-source.test.mjs
 
   test:
     # `worker:wasm` provides the wasm modules src/ imports; without them

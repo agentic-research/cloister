@@ -275,10 +275,7 @@ function serviceKind(serviceEntry) {
 // drift gate `task cluster:ts:check-drift` ensures it matches the
 // authoritative cluster.toml.
 //
-// Requires the tsx loader (the Taskfile entry invokes
-// `pnpm exec tsx lint/bundle-isolation.mjs`). When invoked
-// without tsx (bare `node`), the dynamic import of a .ts file fails
-// loudly with a useful error.
+// Node strips the file's types as it imports it.
 //
 // CLUSTER_TS env-var overrides the default path — used by the test
 // harness to point at a synthesized fixture.
@@ -298,10 +295,7 @@ async function loadCluster() {
     return mod.cluster;
   } catch (e) {
     throw new Error(
-      `failed to load cluster source from ${clusterTsPath}: ${e.message}\n` +
-        `(this script requires the tsx loader — invoke via ` +
-        `\`pnpm exec tsx lint/bundle-isolation.mjs\` or use the ` +
-        `\`task lint:bundle-isolation\` entry.)`,
+      `failed to load cluster source from ${clusterTsPath}: ${e.message}`,
     );
   }
 }

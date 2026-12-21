@@ -4,7 +4,7 @@
 // confinement/v1 §6 grants (ADR-0070 §4), cloister-991e65.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/declared-connections.test.mjs
+//   node --test cli/test/cluster/declared-connections.test.mjs
 //
 // The fixture mirrors a two-bundle demo that ran live: `orders` dials `dolt`
 // over art.mysql, and `orders` serves art.grpc itself. The expected `orders`

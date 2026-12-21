@@ -10,15 +10,12 @@ version: "3.55"
 #
 # Invoked from the root as `task recipes:<name>`.
 
-vars:
-  NODE_TSX: node --import tsx
-
 tasks:
   validate:
     desc: "Structural validation of every recipes/<name>/ (cloister-449f82). README.md + capnp/TOML presence + canonical doc links."
     dir: ..
     cmds:
-      - "{{.NODE_TSX}} lint/recipes.mjs"
+      - node lint/recipes.mjs
 
   generate:
     desc: |
@@ -50,4 +47,4 @@ tasks:
     desc: "Assert every recipe with a README can actually be instantiated by `task init` — the contract lint:recipes does not check."
     dir: ..
     cmds:
-      - "{{.NODE_TSX}} --test lint/test/gate-integrity.test.mjs"
+      - node --test lint/test/gate-integrity.test.mjs

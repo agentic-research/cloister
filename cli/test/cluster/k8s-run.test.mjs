@@ -5,7 +5,7 @@
 // namespace on its line, and kind.conf, a kind cluster they can be applied to.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/k8s-run.test.mjs
+//   node --test cli/test/cluster/k8s-run.test.mjs
 //
 // The script is run here by the shell, against a kubectl that only records
 // what it is given, so nothing here needs a cluster. The kind job in CI

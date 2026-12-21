@@ -3,7 +3,7 @@
 // Contract tests for gen/adr-index.mjs — the ADR index generator that
 // makes docs/adr/INDEX.md a DERIVED single source of truth (cloister-1d2e0e).
 //
-// Run: pnpm exec tsx --test gen/test/adr-index.test.mjs
+// Run: node --test gen/test/adr-index.test.mjs
 //
 // Unit tests parse synthesized ADR text (covers the 26-YAML / 17-inline split
 // the lenient parser must handle); one integration test asserts EVERY real ADR

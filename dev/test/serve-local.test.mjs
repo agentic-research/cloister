@@ -20,7 +20,7 @@
 // 2026-12-20).
 //
 // Run with:
-//   node --import tsx --test dev/test/serve-local.test.mjs
+//   node --test dev/test/serve-local.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

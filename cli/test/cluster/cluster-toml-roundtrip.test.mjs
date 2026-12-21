@@ -9,12 +9,11 @@
 // cli-init.test.mjs and lint-bundle-isolation.test.mjs do: vitest-
 // pool-workers runs inside workerd which has no `node:fs`,
 // `node:child_process`, or a TOML parser. Node's own test runner, with no
-// loader: the zod schema is generated TypeScript, whose types Node strips
-// (cli/lib/cluster/cluster-schema.mjs). `task test:cluster-toml` runs it so.
+// loader, as every Node test runs (cli/lib/dev/test-runner.mjs): the zod
+// schema is generated TypeScript, whose types Node strips
+// (cli/lib/cluster/cluster-schema.mjs).
 //
-// The product-owned cluster library is exercised directly here. Thin
-// compatibility wrappers under scripts/ are covered only where preserving an
-// older repository workflow is itself the contract.
+// The product-owned cluster library is exercised directly here.
 
 import { taskGraph } from "../../../lint/lib/taskfiles.mjs";
 import { test } from "node:test";

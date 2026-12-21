@@ -4,7 +4,7 @@
 // (cloister-220c9d) and cloister-bd7210 Phase 1 rail. No regex assertions per
 // operator request — substring + structural checks only.
 //
-// Run with: node --import tsx --test lint/test/lease-gate-source.test.mjs
+// Run with: node --test lint/test/lease-gate-source.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

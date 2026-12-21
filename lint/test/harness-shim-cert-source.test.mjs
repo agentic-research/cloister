@@ -15,7 +15,7 @@
 // source read three env vars at startup and could not fail per request; a
 // notme-minting source can fail on any request.
 //
-// node:test under the tsx loader, NOT vitest: the shim is a host-side Node
+// node:test, NOT vitest: the shim is a host-side Node
 // program (ADR-0033 — workerd cannot spawn processes) and cloister's whole
 // vitest suite runs inside real workerd, where `node:http.createServer` throws
 // "not implemented". Same reasoning as test:cluster-toml.

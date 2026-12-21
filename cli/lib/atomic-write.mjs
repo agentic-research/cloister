@@ -14,7 +14,7 @@
 // processes wrote src/generated/tool-schemas.ts while a third imported it. The
 // observable result was:
 //
-//     task: [manifest] node --import tsx gen/build-manifest.mjs
+//     task: [manifest] node gen/build-manifest.mjs
 //     build-manifest: validation failed — src/generated/tool-schemas.ts must
 //                     export `toolSchemas` as an object
 //     build-tool-schemas: wrote src/generated/tool-schemas.ts   ← after the read

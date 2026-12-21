@@ -17,7 +17,6 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const LINT_SCRIPT = resolve(REPO_ROOT, "lint/recipes.mjs");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 function makeRecipesDir(recipes) {
   const dir = mkdtempSync(resolve(tmpdir(), "recipes-lint-"));
@@ -33,10 +32,8 @@ function makeRecipesDir(recipes) {
 }
 
 function runLint(recipesDir, opts = {}) {
-  // Spawn through Node's tsx loader because lint-recipes.mjs transitively
-  // dynamic-imports cluster.zod.ts at runtime. Use an absolute loader path
-  // so this stays independent of cwd package discovery and the tsx CLI.
-  return spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+  // lint/recipes.mjs imports cluster.zod.ts, whose types Node strips.
+  return spawnSync(process.execPath, [LINT_SCRIPT], {
     cwd: REPO_ROOT,
     env: {
       ...process.env,
@@ -248,7 +245,7 @@ test("Phase 3: broken cluster.toml fails the lint", () => {
 // ── The shipped tree ─────────────────────────────────────────────────
 
 test("every shipped recipe passes every phase", () => {
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+  const r = spawnSync(process.execPath, [LINT_SCRIPT], {
     cwd: REPO_ROOT,
     env: { ...process.env, RECIPES_DIR: "", LINT_RECIPES_SKIP_DECLARATION: "", LINT_RECIPES_SKIP_TOML_PARSE: "" },
     encoding: "utf8",
