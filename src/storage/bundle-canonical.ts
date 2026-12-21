@@ -100,12 +100,28 @@ export function bundleCanonical(bundle: CABundle): Uint8Array {
 }
 
 /**
+ * The bytes of the cluster root public key, read from the text
+ * `INTERLACE_ROOT_PUBKEY` holds: a raw Ed25519 public key, 32 bytes (RFC 8032),
+ * written in base64-standard or base64url, padded or not (`base64UrlDecode`).
+ * Throws, saying why, when the text is not one.
+ *
+ * Exported so `cloister dev bootstrap` reads the key as the verifier below does
+ * when it writes the key's fingerprint.
+ */
+export function rootPublicKeyBytes(text: string): Uint8Array {
+  const bytes = base64UrlDecode(text);
+  if (bytes.length !== 32) {
+    throw new RangeError(`the root public key is ${bytes.length} bytes, and an Ed25519 public key is 32`);
+  }
+  return bytes;
+}
+
+/**
  * Verify a CABundle's Ed25519 signature against the cluster root pubkey.
  *
  * @param bundle           — the bundle to verify (signature field is the
  *                          base64-encoded sig over `bundleCanonical(bundle)`)
- * @param rootPublicKeyB64 — base64-encoded raw Ed25519 root key (32 bytes;
- *                          accepts both base64-standard and base64url)
+ * @param rootPublicKeyB64 — the root key's text, read by `rootPublicKeyBytes`
  *
  * Returns `true` iff the signature is valid. `false` on any failure
  * (parse error, length mismatch, sig mismatch). Failures are silent —
@@ -116,8 +132,7 @@ export async function verifyBundleSignature(
   rootPublicKeyB64: string,
 ): Promise<boolean> {
   try {
-    const keyBytes = base64UrlDecode(rootPublicKeyB64);
-    if (keyBytes.length !== 32) return false;
+    const keyBytes = rootPublicKeyBytes(rootPublicKeyB64);
     const key = await crypto.subtle.importKey(
       "raw",
       keyBytes as BufferSource,

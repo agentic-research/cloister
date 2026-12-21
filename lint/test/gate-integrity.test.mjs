@@ -323,39 +323,6 @@ test("PROPERTY: the root cluster.toml can answer the identity routes it declares
   );
 });
 
-test("PROPERTY: bootstrap and the runtime derive the same fingerprint", async () => {
-  // Two derivations of one digest, in two languages of one repo: the Worker
-  // module (src/routes/actor-fingerprint.ts) and plain Node
-  // (cli/lib/dev/bootstrap.mjs, which cannot import a Worker module). Nothing
-  // structurally ties them, so this asserts the only thing that matters — that
-  // they agree — rather than trusting that two copies of `sha256:` + hex stay
-  // aligned.
-  const { createHash } = await import("node:crypto");
-  const { bootstrapLocalDev } = await import("../../cli/lib/dev/bootstrap.mjs");
-
-  const pubkey = Buffer.alloc(32, 7);
-  const written = {};
-  const result = await bootstrapLocalDev({
-    root: "/nonexistent-bootstrap-property",
-    env: { NOTME_DEV_URL: "" },
-    fetchImpl: async () => { throw new Error("offline"); },
-    spawn: () => ({ status: 1, stdout: "", stderr: "" }),
-    exists: () => true,
-    read: () => `INTERLACE_ROOT_PUBKEY=${pubkey.toString("base64")}\n`,
-    write: (path, contents) => { written[path] = contents; },
-    random: () => Buffer.alloc(32, 1),
-    log: () => {},
-  });
-
-  const expected = `sha256:${createHash("sha256").update(pubkey).digest("hex")}`;
-  assert.equal(result.actorFpOutcome.value, expected,
-    "bootstrap's derivation drifted from SHA-256(raw pubkey)");
-  // And the format the runtime's validator accepts.
-  assert.match(result.actorFpOutcome.value, /^sha256:[0-9a-f]{64}$/);
-  assert.ok(Object.values(written)[0].includes(`INTERLACE_ACTOR_FP=${expected}`),
-    "the derived fingerprint is not written to .env.local");
-});
-
 // ── every check-shaped task is invoked by some gate ───────────────────────
 //
 // The pattern this exists for, seven instances in one session:

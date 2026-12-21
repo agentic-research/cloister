@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Local development bootstrap per ADR-0014 v2.
 
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
+
+import { fingerprintFromPubkey } from "../../../src/routes/actor-fingerprint.ts";
+import { rootPublicKeyBytes } from "../../../src/storage/bundle-canonical.ts";
 
 const DEV_KEK_VAR = "DEV_VAULT_KEK";
 const KEK_SOURCE_VAR = "VAULT_KEK_SOURCE";
@@ -13,18 +16,21 @@ const PUBKEY_VAR = "INTERLACE_ROOT_PUBKEY";
 const ACTOR_FP_VAR = "INTERLACE_ACTOR_FP";
 
 /**
- * Derive `sha256:<hex>` over the raw master public key.
- *
- * Same derivation the runtime validates (src/routes/actor-fingerprint.ts), and
- * imported from nowhere on purpose — this file is plain Node and that one is a
- * Worker module. The SHAPE is pinned on both sides instead: a rail asserts the
- * two agree, because two derivations of one digest is exactly how a published
- * fingerprint and its real key drift apart.
+ * The actor fingerprint of the root public key written as `text`, by the
+ * runtime's own functions: the key as the CA bundle's verifier reads
+ * `INTERLACE_ROOT_PUBKEY` (`rootPublicKeyBytes`), digested by
+ * `fingerprintFromPubkey`. So what bootstrap writes is the fingerprint of the
+ * key the runtime verifies with, and a key text the runtime cannot read is
+ * reported, never digested: `{ error }` says why.
  */
-function fingerprintFromPubkeyB64(pubkeyB64) {
-  const raw = Buffer.from(pubkeyB64, "base64");
-  if (raw.length === 0) return null;
-  return `sha256:${createHash("sha256").update(raw).digest("hex")}`;
+async function actorFingerprintOf(text) {
+  let key;
+  try {
+    key = rootPublicKeyBytes(text);
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+  return { fingerprint: await fingerprintFromPubkey(key) };
 }
 
 export function parseEnv(content) {
@@ -147,9 +153,9 @@ export async function bootstrapLocalDev({
   let actorFpOutcome = { kind: "skipped", reason: "no-pubkey" };
   const pubkeyNow = entries.get(PUBKEY_VAR);
   if (pubkeyNow) {
-    const derived = fingerprintFromPubkeyB64(pubkeyNow);
-    if (!derived) {
-      actorFpOutcome = { kind: "skipped", reason: "pubkey-undecodable" };
+    const { fingerprint: derived, error } = await actorFingerprintOf(pubkeyNow);
+    if (derived === undefined) {
+      actorFpOutcome = { kind: "skipped", reason: "pubkey-unreadable", detail: error };
     } else if (entries.get(ACTOR_FP_VAR) === derived) {
       actorFpOutcome = { kind: "kept", value: derived };
     } else {
@@ -198,6 +204,7 @@ export async function bootstrapLocalDev({
     log(`  → ${ACTOR_FP_VAR} already matches ${PUBKEY_VAR}`);
   } else {
     log(`  → ${ACTOR_FP_VAR} unset (${actorFpOutcome.reason}) — identity surfaces 404.`);
+    if (actorFpOutcome.detail) log(`       the runtime cannot read ${PUBKEY_VAR} as a root public key: ${actorFpOutcome.detail}`);
   }
   log("");
   log("Next:");
