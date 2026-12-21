@@ -3,7 +3,7 @@
 // Tests for lint-trust-env-locality.mjs — cloister-21e42e rail. No regex
 // assertions per operator request — substring + structural checks only.
 //
-// Run with: node --import tsx --test lint/test/trust-env-locality.test.mjs
+// Run with: node --test lint/test/trust-env-locality.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

@@ -38,7 +38,7 @@ tasks:
       - node bin/cloister.mjs cluster generate --check --dir .
 
   test:cluster-toml:
-    desc: "Bidi TOML pipeline contract tests (cloister-ae06f3) — node:test with no loader, as the CLI runs: the cluster library imports src/generated/cluster.zod.ts as written, and Node strips its types. `task test:node` runs the same file with tsx's loader."
+    desc: "Bidi TOML pipeline contract tests (cloister-ae06f3) — node:test with no loader, as the CLI runs: the cluster library imports src/generated/cluster.zod.ts as written, and Node strips its types. The gate runs it with the other Node tests (`task test:node`)."
     cmds:
       - node --test cli/test/cluster/cluster-toml-roundtrip.test.mjs
 

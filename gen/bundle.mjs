@@ -24,9 +24,7 @@
 //     own source (cli/lib/cluster/cluster-schema.mjs,
 //     cli/lib/cluster/emit-gateway.mjs), is imported as written: Node strips
 //     its types in a checkout, and the bundler follows it here;
-//   - data files are JSON imports, which the bundler carries;
-//   - no CLI module imports tsx, the Node tests' loader, which runs a native
-//     binary one file cannot hold (cli/test/generated-typescript.test.mjs).
+//   - data files are JSON imports, which the bundler carries.
 //
 // After building, the bundle is checked: it must not import anything but
 // Node's own modules, so that a missing package is caught here and not on

@@ -35,7 +35,7 @@
 //
 // ── Run ──────────────────────────────────────────────────────────────────
 //
-//   pnpm exec tsx lint/lockfile-drift.mjs
+//   node lint/lockfile-drift.mjs
 
 import { readFileSync, existsSync } from "node:fs";
 import { createHash } from "node:crypto";

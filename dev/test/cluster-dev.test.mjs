@@ -20,7 +20,7 @@
 // thirty seconds, so a test that fails leaves nothing running for long.
 //
 // Run with:
-//   node --import tsx --test dev/test/cluster-dev.test.mjs
+//   node --test dev/test/cluster-dev.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -39,7 +39,6 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const LAUNCHER = join(ROOT, "dev/cluster-dev.mjs");
 // The launcher imports TypeScript by a path it computes. An absolute loader
 // keeps the run independent of the directory it starts in.
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 /** The variable that overrides a bundle's binary, as the launcher names it. */
 const binVariable = (bundle) => `CLUSTER_DEV_BIN_${bundle.toUpperCase().replace(/-/g, "_")}`;
@@ -135,7 +134,7 @@ const launcherEnv = (dir, shell) => ({
 
 /** Start the launcher in `dir`, in a shell that holds `shell`, and wait for its end. */
 function launch(dir, shell) {
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LAUNCHER], {
+  const r = spawnSync(process.execPath, [LAUNCHER], {
     cwd: dir,
     env: launcherEnv(dir, shell),
     encoding: "utf8",
@@ -154,7 +153,7 @@ function launch(dir, shell) {
  * of its texts, and `over` with how the launcher ended.
  */
 function start(t, dir, shell) {
-  const child = spawn(process.execPath, ["--import", TSX_LOADER, LAUNCHER], {
+  const child = spawn(process.execPath, [LAUNCHER], {
     cwd: dir,
     env: launcherEnv(dir, shell),
     stdio: ["ignore", "pipe", "pipe"],
@@ -395,7 +394,7 @@ test("a dry run plans every external bundle of this repository's cluster, and it
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "no-binaries"));
   writeFileSync(join(dir, "wrangler.toml"), "");
-  const r = spawnSync(process.execPath, ["--import", TSX_LOADER, LAUNCHER], {
+  const r = spawnSync(process.execPath, [LAUNCHER], {
     cwd: ROOT,
     env: {
       ...(process.env.TMPDIR === undefined ? {} : { TMPDIR: process.env.TMPDIR }),

@@ -26,7 +26,7 @@
 // pinned workerd on the config generate rendered from it.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/gateway-config.test.mjs
+//   node --test cli/test/cluster/gateway-config.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
@@ -61,7 +61,6 @@ import { HELD, OUTBOUND_PROBE, TARGET_BODY, WORKERD_VERSION, compatibilityDate, 
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const RAIL = join(REPO, "lint", "bundle-isolation.mjs");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 const TEMPLATE = readFileSync(join(REPO, "config.capnp"), "utf8");
 /** The declaration a config embeds, gateway/gateway.json, of the cluster directory `where`. */
 const declarationIn = (where) => JSON.parse(readFileSync(join(REPO, where, "gateway", GATEWAY_FILES.declaration), "utf8"));
@@ -939,7 +938,7 @@ test("one declaration of a host and a Worker inside it: the rail accepts it, and
     mkdirSync(join(dir, "src", "generated"), { recursive: true });
     writeFileSync(clusterTs, renderClusterTs(await parseTomlToCluster(HOST_CLUSTER)));
     symlinkSync(join(REPO, "node_modules"), join(dir, "node_modules"));
-    const rail = spawnSync(process.execPath, ["--import", TSX_LOADER, RAIL], {
+    const rail = spawnSync(process.execPath, [RAIL], {
       cwd: dir,
       env: { ...process.env, PWD: dir, CLUSTER_TS: clusterTs },
       encoding: "utf8",

@@ -3,7 +3,7 @@
 // Tests for lint-log-shape.mjs — cloister-bd7e51 rail. No regex assertions per
 // operator request — substring + structural checks only.
 //
-// Run with: node --import tsx --test lint/test/log-shape.test.mjs
+// Run with: node --test lint/test/log-shape.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

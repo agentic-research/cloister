@@ -7,7 +7,7 @@
 // to a Service no connection names is not judged: it may be a bundle's, by a
 // name these inputs do not join.
 //
-//   node --import tsx --test cli/test/facts/service-targets.test.mjs
+//   node --test cli/test/facts/service-targets.test.mjs
 
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";

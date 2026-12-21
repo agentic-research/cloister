@@ -1,6 +1,6 @@
 // lint/test/app-protocol.test.mjs
 //
-// Run with: node --import tsx --test lint/test/app-protocol.test.mjs
+// Run with: node --test lint/test/app-protocol.test.mjs
 //
 // Unit + integration tests for `validateAppProtocol` and the
 // `lint-app-protocol.mjs` CLI. Mirrors the shape of
@@ -21,7 +21,6 @@ import { validateAppProtocol, collectViolations, BLESSED_LABELS } from "../app-p
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const LINT_SCRIPT = resolve(REPO_ROOT, "lint/app-protocol.mjs");
-const TSX_LOADER = fileURLToPath(import.meta.resolve("tsx"));
 
 // ── Unit: validateAppProtocol — accepts the blessed set ──────────────────
 
@@ -160,9 +159,9 @@ test("collectViolations: surfaces each violating edge with from/to/value", () =>
 // ── Integration: invoke as subprocess against synthetic cluster.ts ───────
 
 function spawnLint(envOverride) {
-  // Spawn through Node's tsx loader because the lint script dynamic-imports
-  // cluster.ts at runtime. Match the Taskfile's IPC-free invocation shape.
-  return spawnSync(process.execPath, ["--import", TSX_LOADER, LINT_SCRIPT], {
+  // The lint script imports cluster.ts, whose types Node strips, as the
+  // Taskfile runs it.
+  return spawnSync(process.execPath, [LINT_SCRIPT], {
     env: { ...process.env, ...envOverride },
     encoding: "utf-8",
   });

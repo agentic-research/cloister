@@ -4,9 +4,6 @@ version: "3.55"
 # the root Taskfile, so every task keeps its name (`task smoke`) and runs from
 # the repo root.
 
-vars:
-  NODE_TSX: node --import tsx
-
 tasks:
   cluster:dev:
     desc: "Mac dev launcher — spawns cluster bundles as native processes with UDS in /tmp (cloister-be0607c). CLUSTER_DEV_DRY_RUN=1 to preview without spawning."
@@ -15,8 +12,7 @@ tasks:
     # retired (cloister-ab8f21).
     deps: [cluster:ts]
     cmds:
-      # NODE_TSX: dynamically imports cluster.ts + cluster-types.ts.
-      - "{{.NODE_TSX}} dev/cluster-dev.mjs"
+      - node dev/cluster-dev.mjs
 
   helper:start:
     desc: "Start the leyline-sign-helper in the foreground on 127.0.0.1:8786 (cloister-99165e, ADR-0019). Builds first if needed."
@@ -252,7 +248,7 @@ tasks:
   smoke:compose-hold:
     desc: "Emit test/e2e/compose-hold/cluster.toml as a compose file, start it, and have every bundle try every socket a wire or a connection hands out: a declared caller connects, a bundle with no wire finds no such path where the graph says `capability`, where the graph says `none` the bundle it names really gets in, one tenant's instance cannot open another's socket, and a target reached over HTTP answers its callers and no one else, by name, by address, or through the host (ADR-0075 §5, §6, §11). Needs docker with the compose plugin. KEEP_CLUSTER=1 leaves it up. Its own CI job."
     cmds:
-      - node --import tsx dev/compose-hold.mjs
+      - node dev/compose-hold.mjs
 
   smoke:compose-up-images:
     desc: "`cloister cluster up` against a real engine (ADR-0083 §4): a local build runs by the image ID the engine holds when up starts it, and its container records that ID; an image written name:tag@sha256 runs by its digest; a rebuild is what the next up runs, with the move printed and the old build's tag removed; an up with nothing rebuilt changes nothing; a bare name the engine does not hold is refused, never pulled, and the running containers are left alone; `--locked` refuses a local build by name and starts a cluster whose every image is pinned by digest (ADR-0083 §5); and a cluster.toml edited since its compose file was generated is refused before anything starts (ADR-0087). Needs docker with the compose plugin. KEEP_CLUSTER=1 leaves it up. Runs in the compose-hold CI job."

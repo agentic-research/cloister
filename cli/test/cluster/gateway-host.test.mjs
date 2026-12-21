@@ -17,7 +17,7 @@
 // serves.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/gateway-host.test.mjs
+//   node --test cli/test/cluster/gateway-host.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

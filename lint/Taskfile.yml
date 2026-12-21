@@ -4,9 +4,6 @@ version: "3.55"
 # task keeps its name (`task lint:doc-links`) and runs from the repo root.
 # The aggregate `lint` task itself stays in the root: it is a cross-cutting gate.
 
-vars:
-  NODE_TSX: node --import tsx
-
 tasks:
   lint:origin-derivation:
     desc: "ADR-0065 decision 3 — a Confidence is DERIVED, never declared (cloister-16f81c). The vocabulary lives only in src/wire/origin.ts; everywhere else calls deriveConfidence(). Same locality shape as lint:lease-gate-source."
@@ -154,19 +151,19 @@ tasks:
       - pnpm exec tsc -p src/harness-shim/tsconfig.json
 
   lint:bundle-isolation:
-    desc: "Validate ADR-0013 substrate invariants on src/generated/cluster.ts + config.capnp (cloister-ac30e7 + cloister-cf519b) — globalOutbound scope, credential bindings, bundle tiers, orphan bindings. Reads cluster.ts via tsx (the canonical derived artifact per ADR-0025)."
+    desc: "Validate ADR-0013 substrate invariants on src/generated/cluster.ts + config.capnp (cloister-ac30e7 + cloister-cf519b) — globalOutbound scope, credential bindings, bundle tiers, orphan bindings. Reads cluster.ts, the canonical derived artifact per ADR-0025."
     cmds:
-      - "{{.NODE_TSX}} lint/bundle-isolation.mjs"
+      - node lint/bundle-isolation.mjs
 
   lint:capability-scheme:
-    desc: "ADR-0028 §6 lane discipline — fails if any [inputs.*].provides/requires value isn't cloister/<name>/v<n> shape (cloister-308ea4). Catches lane-1 URN / lane-2 WIMSE leakage into lane-3 slots. Reads cluster.ts via tsx."
+    desc: "ADR-0028 §6 lane discipline — fails if any [inputs.*].provides/requires value isn't cloister/<name>/v<n> shape (cloister-308ea4). Catches lane-1 URN / lane-2 WIMSE leakage into lane-3 slots. Reads cluster.ts."
     cmds:
-      - "{{.NODE_TSX}} lint/capability-scheme.mjs"
+      - node lint/capability-scheme.mjs
 
   lint:app-protocol:
     desc: "ADR-0030 §A4 hybrid namespace lint — fails if any cluster.toml [[edges]].appProtocol isn't substrate-blessed (art.*) or operator-extensible (x-<vendor>-*) shape (cloister-0fa3d7). Pattern mirrors lint:capability-scheme."
     cmds:
-      - "{{.NODE_TSX}} lint/app-protocol.mjs"
+      - node lint/app-protocol.mjs
 
   lint:tenant-docs:
     desc: "Drift gate for docs/tenants/ (cloister-c9df61) — asserts every tenant cluster.toml's [[routes]] declare + every non-substrate service in cluster.compose.yaml has a matching docs/tenants/<name>.md page."
@@ -176,7 +173,7 @@ tasks:
   lint:lockfile-drift:
     desc: "Drift gate for cluster.lock.toml — asserts every file:// input's committed sha256 still matches the bytes on disk. Catches the 2026-06-24 LLO-contract incident class where a vendored source advances but the lockfile stays pinned to the older digest, silently dropping advertised tools from the gateway's declaration (gateway/gateway.json, ADR-0090)."
     cmds:
-      - "{{.NODE_TSX}} lint/lockfile-drift.mjs"
+      - node lint/lockfile-drift.mjs
 
   lint:doc-invocations:
     desc: "mache's doc-vs-CLI gate, for cloister: every `cloister …` / `node …/cloister.mjs …` and `task …` line in a shell fence of a tracked markdown file (ADRs, the CHANGELOG and docs/superpowers/ excepted, as dated records) names a command declared in cli/surface.mjs with flags it declares, and tasks Task itself lists, the scaffold's included. A recipe README once told users to run a command the CLI refused (cloister-449f82). Lines are read with a shell tokenizer (shell-quote), not split on spaces."
@@ -189,6 +186,6 @@ tasks:
       - node lint/doc-links.mjs
 
   lint:recipes:
-    desc: "Recipe smoke validation (cloister-449f82) — each recipes/<name>/ has README.md + cluster.toml, its cluster.toml parses, and its gateway/gateway.json is one the gateway reads when it starts (ADR-0090); READMEs link to docs/reference/{bundle-topology,backend-kinds}.md per the canonical-link convention. That each file a recipe ships is what its cluster.toml renders is `recipes:check`'s. Invoked via tsx because lint/recipes.mjs reads cluster.toml with cluster.zod.ts and the declaration with src/manifest/declaration.ts."
+    desc: "Recipe smoke validation (cloister-449f82) — each recipes/<name>/ has README.md + cluster.toml, its cluster.toml parses, and its gateway/gateway.json is one the gateway reads when it starts (ADR-0090); READMEs link to docs/reference/{bundle-topology,backend-kinds}.md per the canonical-link convention. That each file a recipe ships is what its cluster.toml renders is `recipes:check`'s. lint/recipes.mjs reads cluster.toml with cluster.zod.ts and the declaration with src/manifest/declaration.ts."
     cmds:
-      - "{{.NODE_TSX}} lint/recipes.mjs"
+      - node lint/recipes.mjs

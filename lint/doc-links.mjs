@@ -25,7 +25,7 @@
 //
 // ── Run ──────────────────────────────────────────────────────────────────
 //
-//   pnpm exec tsx lint/doc-links.mjs
+//   node lint/doc-links.mjs
 //
 // Exit 0 = no broken links / Exit 1 = drift / Exit 2 = toolchain error.
 

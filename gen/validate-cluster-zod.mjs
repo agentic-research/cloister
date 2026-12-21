@@ -20,7 +20,7 @@
 // proof stays locked in.
 //
 // Not part of `task verify` yet — invoke via `task cluster:zod:verify`
-// or directly: `pnpm exec tsx gen/validate-cluster-zod.mjs`.
+// or directly: `node gen/validate-cluster-zod.mjs`.
 //
 // Exit codes:
 //   0 — ClusterSchema accepts the cluster const

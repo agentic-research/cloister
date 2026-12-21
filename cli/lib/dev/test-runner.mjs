@@ -2,7 +2,7 @@
 
 import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
-import { constants, tmpdir, userInfo } from "node:os";
+import { constants, tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
 import { STOP_SIGNALS } from "../stop-signals.mjs";
@@ -69,13 +69,6 @@ export function failedTests(tap) {
 }
 
 /**
- * The directory tsx keeps its transform cache in, under the temp directory:
- * `tsx-<effective uid>`, or the user's name where there is no uid
- * (tsx's dist/temporary-directory module).
- */
-export const tsxCacheName = () => `tsx-${process.geteuid ? process.geteuid() : userInfo().username}`;
-
-/**
  * The directory Node keeps its compile cache in, under the temp directory,
  * for a process that calls `module.enableCompileCache()` and names no other
  * (and NODE_COMPILE_CACHE names none). npm turns the cache on, TypeScript's
@@ -88,7 +81,7 @@ export const NODE_COMPILE_CACHE_NAME = "node-compile-cache";
  * The caches the toolchain keeps under the temp directory, by name. Each is
  * a tool's own, kept from one run to the next, and nothing a test made.
  */
-export const toolCacheNames = () => [tsxCacheName(), NODE_COMPILE_CACHE_NAME];
+export const toolCacheNames = () => [NODE_COMPILE_CACHE_NAME];
 
 /**
  * The bytes a unix socket's path is given, `sockaddr_un.sun_path`: 108 on
@@ -271,7 +264,7 @@ export async function runNodeTests({
     child = spawn(
       process.execPath,
       [
-        "--import", "tsx", "--test",
+        "--test",
         "--test-reporter=tap", "--test-reporter-destination=stdout",
         "--test-reporter=tap", `--test-reporter-destination=${tapFile}`,
         ...tests,

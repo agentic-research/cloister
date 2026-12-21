@@ -1,6 +1,6 @@
 // cli/test/cluster/emit-compose.test.mjs
 //
-// Run with: pnpm exec tsx --test cli/test/cluster/emit-compose.test.mjs
+// Run with: node --test cli/test/cluster/emit-compose.test.mjs
 //
 // Unit tests for the tenancy-aware compose emitter (ADR-0030 §A1 + §A5).
 // Per cloister-0ecb6c.

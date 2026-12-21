@@ -6,7 +6,7 @@
 // pin every refusal by name and the supervisor's behaviour with a fake spawn.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/cluster-up.test.mjs
+//   node --test cli/test/cluster/cluster-up.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

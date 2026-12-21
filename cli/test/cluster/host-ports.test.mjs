@@ -9,7 +9,7 @@
 // parsed.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/host-ports.test.mjs
+//   node --test cli/test/cluster/host-ports.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";

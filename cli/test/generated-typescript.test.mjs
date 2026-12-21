@@ -12,11 +12,10 @@
 // (cli/lib/cluster/cluster-schema.mjs, cli/lib/cluster/emit-gateway.mjs), and
 // a run starts the harness shim with the same Node (cli/lib/harness/launch.mjs).
 //
-// No other test shows a file Node does not load. The Node tests run with tsx's
-// loader (cli/lib/dev/test-runner.mjs), which reads all of TypeScript, so an
-// import of such a file passes every one of them and fails for whoever runs
-// the command. These start a Node with no loader, and with nothing in its
-// environment that names one.
+// The Node tests run with no loader too (cli/lib/dev/test-runner.mjs), so a
+// test that imports such a file fails. These import every file the CLI
+// imports, whether a test does or not, in a Node with nothing in its
+// environment that names a loader, and start the shim as a run does.
 //
 // The imports read here are all of them: a CLI module writes each import as
 // a literal, and one whose specifier is computed is refused
@@ -57,20 +56,18 @@ const MODULES = trackedFiles(ROOT, "bin", "cli").filter(
   (file) => extname(file) === ".mjs" && !file.startsWith("cli/test/"),
 );
 
-/** Each TypeScript file a CLI module imports, with the modules that import it; and the modules that import tsx. */
+/** Each TypeScript file a CLI module imports, with the modules that import it. */
 function typescriptImports() {
   const imported = new Map();
-  const throughTsx = [];
   for (const file of MODULES) {
     const { specifiers } = readImports(file, readFileSync(resolve(ROOT, file), "utf8"));
-    if (specifiers.some((spec) => /^tsx(\/|$)/.test(spec))) throughTsx.push(file);
     for (const spec of specifiers) {
       if (!spec.startsWith(".") || !TYPESCRIPT.has(extname(spec))) continue;
       const target = posix.normalize(posix.join(posix.dirname(file), spec));
       imported.set(target, [...(imported.get(target) ?? []), file]);
     }
   }
-  return { imported, throughTsx };
+  return imported;
 }
 
 /** A Node with no loader: no flag names one, and its environment is a PATH. */
@@ -128,7 +125,7 @@ test("every Node engines.node admits strips types, with no flag and no warning",
 });
 
 test("each TypeScript file a CLI module imports, with every file it imports, is one Node loads by itself", () => {
-  const { imported } = typescriptImports();
+  const imported = typescriptImports();
   for (const file of ["src/generated/cluster.zod.ts", "src/generated/cli.zod.ts", "src/manifest/declaration.ts"]) {
     assert.ok(imported.has(file), `the reader finds the CLI's import of ${file}: it is broken, not the tree`);
   }
@@ -141,17 +138,6 @@ test("each TypeScript file a CLI module imports, with every file it imports, is 
     "each file it imports as the file is named (`./x.ts`, which lint:layers holds)",
   );
   assert.deepEqual(problems, []);
-});
-
-test("no CLI module imports tsx", () => {
-  const { throughTsx } = typescriptImports();
-  assert.deepEqual(
-    throughTsx,
-    [],
-    "tsx is the Node tests' loader, a development dependency: the CLI runs on a Node with no loader, which " +
-    "strips the TypeScript it imports by itself, and the one-file build cannot carry tsx, which runs a native " +
-    "binary (gen/bundle.mjs). Import the file as written, as cli/lib/cluster/emit-gateway.mjs does",
-  );
 });
 
 test("the harness shim a run starts loads on a Node with no loader", () => {

@@ -51,7 +51,7 @@ import { fileURLToPath } from "node:url";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..");
 
-const NODE_TEST = (suite) => ["node", ["--import", "tsx", "--test", suite]];
+const NODE_TEST = (suite) => ["node", ["--test", suite]];
 const VITEST = (file) => ["pnpm", ["exec", "vitest", "run", file]];
 
 /**

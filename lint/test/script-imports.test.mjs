@@ -34,7 +34,7 @@ test("a builtin is named under node:, a package by its name, and a URL or a path
   assert.equal(moduleName("fs"), "node:fs");
   assert.equal(moduleName("node:fs/promises"), "node:fs/promises");
   assert.equal(moduleName("node:test"), "node:test");
-  assert.equal(moduleName("tsx/esm/api"), "tsx");
+  assert.equal(moduleName("yaml/util"), "yaml");
   assert.equal(moduleName("@scope/name/sub"), "@scope/name");
   assert.equal(moduleName("file:///tmp/x.mjs"), null);
   assert.equal(moduleName("/tmp/x.mjs"), null);

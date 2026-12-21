@@ -13,7 +13,7 @@
 // The plan is the trimmed Kubernetes one, with its caller made a host, and
 // then what `cluster lower` writes for a host, read back.
 //
-//   node --import tsx --test cli/test/facts/host-flags.test.mjs
+//   node --test cli/test/facts/host-flags.test.mjs
 
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";

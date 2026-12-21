@@ -4,7 +4,7 @@
 // row lists in `extraManifests` (ADR-0070 §2, amendment of 2026-12-08).
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/extra-manifests.test.mjs
+//   node --test cli/test/cluster/extra-manifests.test.mjs
 //
 // The address check once read one file per bundle. A ConfigMap or a Secret
 // kept in a file of its own was outside it, so a container that takes its

@@ -68,8 +68,7 @@ jobs:
         # Constellation's standard. SHA-pinned to the same commit ci.yml
         # uses; bump together with ley-line / mache. Per cloister-8e40ad:
         # CI invokes `task <name>` targets instead of duplicating the
-        # underlying `pnpm exec tsx scripts/...` invocations the
-        # Taskfile already owns.
+        # commands the Taskfile already owns.
         uses: arduino/setup-task@b91d5d2c96a56797b48ac1e0e89220bf64044611 # v2
         with:
           # One exact release, the same in every job and in the install image

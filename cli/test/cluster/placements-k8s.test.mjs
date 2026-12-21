@@ -4,7 +4,7 @@
 // lowering (ADR-0070 §2–4), cloister-991e65.
 //
 // Run with:
-//   node --import tsx --test cli/test/cluster/placements-k8s.test.mjs
+//   node --test cli/test/cluster/placements-k8s.test.mjs
 //
 // The fixture is the kind demo at tools/dolt-grpc-demo/k8s/: two bundles
 // forwarded to kubernetes for env "local", joined by `orders-db`.

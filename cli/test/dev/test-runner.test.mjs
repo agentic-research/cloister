@@ -13,14 +13,14 @@ import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import {
-  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, symlinkSync, writeFileSync,
+  existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, rmSync, writeFileSync,
 } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import {
-  NODE_COMPILE_CACHE_NAME, REMOVAL_TRIES, SUN_PATH_BYTES, failedTests, runNodeTests, toolCacheNames, tsxCacheName,
+  NODE_COMPILE_CACHE_NAME, REMOVAL_TRIES, SUN_PATH_BYTES, failedTests, runNodeTests, toolCacheNames,
 } from "../../lib/dev/test-runner.mjs";
 import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
 
@@ -143,7 +143,7 @@ test("the tests run with a temp directory of the run's own, which holds each too
   });
   assert.equal(status, 0);
   assert.notEqual(seen.temp, tmpdir());
-  assert.deepEqual(toolCacheNames(), [tsxCacheName(), NODE_COMPILE_CACHE_NAME]);
+  assert.deepEqual(toolCacheNames(), [NODE_COMPILE_CACHE_NAME]);
   assert.deepEqual(seen.entries, toolCacheNames().sort());
   assert.deepEqual(seen.links, seen.entries.map((name) => join(tmpdir(), name)));
   assert.equal(existsSync(seen.temp), false);
@@ -539,10 +539,9 @@ function slowCheckout(t) {
   const root = join(dir, "checkout");
   mkdirSync(join(root, "cli/test"), { recursive: true });
   // A checkout is a directory whose package.json names this package
-  // (cli/lib/dev/checkout.mjs), and the run imports tsx from it.
+  // (cli/lib/dev/checkout.mjs).
   const { name } = JSON.parse(readFileSync(join(ROOT, "package.json"), "utf8"));
   writeFileSync(join(root, "package.json"), JSON.stringify({ name }));
-  symlinkSync(join(ROOT, "node_modules"), join(root, "node_modules"));
   writeFileSync(join(root, "cli/test/slow.test.mjs"), SLOW_TEST);
   const temp = join(dir, "tmp");
   mkdirSync(temp);
