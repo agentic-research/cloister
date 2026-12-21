@@ -116,7 +116,7 @@ tasks:
       - node lint/binding-parity.mjs
 
   lint:spec-citation:
-    desc: "cloister-e83a33 rail — every `leyline-schema-spec/...` citation must resolve. That root is a declared ALIAS for ley-line-open's `rs/ll-core/schema-spec/`; no directory of that literal name exists anywhere. Two halves: the SHAPE check (every citation uses the declared root) runs everywhere; the EXISTENCE check needs an LLO checkout and skips without one; CI's llo-checked job clones LLO at the pinned tag and runs it with CLOISTER_LLO_REQUIRED=1, under which a missing checkout fails. A deliberate forward reference carries `lint-allow-unresolved: <reason>` on the preceding line."
+    desc: "cloister-e83a33 rail — every `leyline-schema-spec/...` citation in a file git tracks as text (the bead store aside) must resolve. That root is a declared ALIAS for ley-line-open's `rs/ll-core/schema-spec/`; no directory of that literal name exists anywhere. Two halves: the FORM check (a citation is written in normal form, so none steps out of the spec) runs everywhere; the EXISTENCE check needs an LLO checkout and skips without one; CI's llo-checked job clones LLO at the pinned tag and runs it with CLOISTER_LLO_REQUIRED=1, under which a missing checkout fails. A deliberate forward reference carries `lint-allow-unresolved: <reason>` on its line or the line above."
     cmds:
       - node lint/spec-citation.mjs
 
