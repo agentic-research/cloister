@@ -29,7 +29,7 @@
 //     Worker landing.
 
 import { env, runInDurableObject } from "cloudflare:test";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { DeclaredService } from "../vault/src/inject.ts";
 import { kekSourceSpec, kekTenantScoped } from "../src/vault-store.ts";
 
@@ -662,5 +662,73 @@ describe("CredentialVault DO — VAULT_KEK_SOURCE pin (cloister-fbc6eb)", () => 
     const meta = await stub.getCredentialMetadata(SUBJECT_FP_A, "stable-svc");
     expect(meta).not.toBeNull();
     expect(meta!.upstream).toBe("https://example.test/api");
+  });
+});
+
+// ── ADR-0042: what the dev seed logs ─────────────────────────────────────
+
+describe("CredentialVault DO — the dev seed's logs (ADR-0042)", () => {
+  type Proxying = { proxyRequest: ReturnType<typeof vaultStub>["proxyRequest"] };
+
+  /**
+   * Every line a vault prints while its first proxy request runs the dev
+   * seed, with `seed` as DEV_VAULT_SEED in dev mode. Each name is a vault of
+   * its own, whose seed has not run.
+   */
+  async function printedWhileSeeding(name: string, seed: string): Promise<string[]> {
+    const printed: string[] = [];
+    const print = (line: unknown) => { printed.push(String(line)); };
+    vi.spyOn(console, "log").mockImplementation(print);
+    vi.spyOn(console, "warn").mockImplementation(print);
+    vi.spyOn(console, "error").mockImplementation(print);
+    try {
+      const stub = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(name));
+      await runInDurableObject(stub, async (inst) => {
+        const vault = inst as unknown as { env: object } & Proxying;
+        vault.env = Object.assign(Object.create(vault.env) as object, { CLOISTER_MODE: "dev", DEV_VAULT_SEED: seed });
+        await vault.proxyRequest(SUBJECT_FP_A, "unseeded-svc", "anybody", new Request("https://gateway.test/"), ANY_DECLARED);
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
+    return printed;
+  }
+
+  const seedLines = (printed: readonly string[]) =>
+    printed.map((line) => JSON.parse(line) as Record<string, unknown>).filter((l) => l.target === "vault" && l.op === "dev_seed");
+
+  it("logs a seed that is not JSON by its outcome alone, since JSON.parse's message quotes the seed", async () => {
+    const seed = '{"credential": hunter2}';
+    expect(() => JSON.parse(seed)).toThrow("hunter2");
+    const printed = await printedWhileSeeding("dev-seed-not-json", seed);
+    expect(seedLines(printed)).toEqual([{ target: "vault", op: "dev_seed", outcome: "not_json" }]);
+    expect(printed.join("\n")).not.toContain("hunter2");
+  });
+
+  it("logs a seed it stores as seeded, with its service and peer", async () => {
+    const seed = JSON.stringify({
+      peerFp: SUBJECT_FP_A, service: "seeded-svc", upstream: "https://example.test/api", credential: "x", allowedSubs: ["*"],
+    });
+    const printed = await printedWhileSeeding("dev-seed-stored", seed);
+    expect(seedLines(printed)).toEqual([
+      { target: "vault", op: "dev_seed", outcome: "seeded", service: "seeded-svc", peer_fp: SUBJECT_FP_A },
+    ]);
+    const stored = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName("dev-seed-stored"));
+    expect(await stored.getCredentialMetadata(SUBJECT_FP_A, "seeded-svc")).toEqual({
+      upstream: "https://example.test/api", allowedSubs: ["*"],
+    });
+  });
+
+  it("logs a seed the vault refuses as failed, with the refusal as err", async () => {
+    const seed = JSON.stringify({
+      peerFp: SUBJECT_FP_A, service: "refused-svc", upstream: "http://api.test.example", credential: "x", allowedSubs: ["*"],
+    });
+    const printed = await printedWhileSeeding("dev-seed-refused", seed);
+    expect(seedLines(printed)).toEqual([{
+      target: "vault",
+      op: "dev_seed",
+      outcome: "failed",
+      err: { type: "Error", message: "vault: rejected credential — upstream must be an https:// URL, since a credential is sent to it" },
+    }]);
   });
 });

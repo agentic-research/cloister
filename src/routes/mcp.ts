@@ -342,7 +342,7 @@ export class McpEdgeRoute implements EdgeRoute {
         // When the migration hits Phase 2 (peers enforce), this should
         // become a hard fail (return 500) — but that's a deploy-time
         // policy decision tracked in the spec's migration timeline (§8).
-        logEvent("warn", { target: "mcp_edge", op: "attach_receipt", outcome: "failed", err: String(error) });
+        logEvent("warn", { target: "mcp_edge", op: "attach_receipt", outcome: "failed", err: error });
       }
     }
     return baseResponse;

@@ -242,7 +242,7 @@ async function fetchEpochSummaries(env: Env): Promise<readonly ActorCaBundleEntr
   } catch (error) {
     // TrustStore unreachable — degrade gracefully. The 0.2.0 shape
     // still lands; downstream readers see epochs: [].
-    logEvent("warn", { target: "well_known", op: "list_ca_bundle_epochs", outcome: "unavailable", err: String(error) });
+    logEvent("warn", { target: "well_known", op: "list_ca_bundle_epochs", outcome: "unavailable", err: error });
     return [];
   }
 }

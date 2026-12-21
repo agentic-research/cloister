@@ -291,6 +291,48 @@ export const MUTANTS = [
     suite: vitest("test/storage/ca-bundle-source.test.ts"),
     why: "falling through with an empty rootPubkey SKIPS signature verification — this survived 1396 tests until a test was written for it",
   },
+
+  // ── how a log writes a caught value (src/obs/log.ts).
+  {
+    id: "src/log:describing-throws",
+    file: "src/obs/log.ts",
+    anchor: "  } catch {\n    return { type: kind, message: UNREADABLE };\n  }",
+    replace: "  } catch (error) {\n    throw error;\n  }",
+    suite: vitest("test/obs-log.test.ts"),
+    why: "a log is written in a catch clause, so a description that throws replaces the error it was describing",
+  },
+  {
+    id: "src/log:cycle-unbroken",
+    file: "src/obs/log.ts",
+    anchor: "return written.has(cause) ? description : { ...description, cause: describe(cause, written, depth + 1) };",
+    replace: "return { ...description, cause: describe(cause, written, depth + 1) };",
+    suite: vitest("test/obs-log.test.ts"),
+    why: "a cause already written above is the same error again; a cycle would be written until the chain is cut",
+  },
+  {
+    id: "src/log:chain-uncut",
+    file: "src/obs/log.ts",
+    anchor: 'if (depth === CAUSE_DEPTH || !("cause" in thrown)) return description;',
+    replace: 'if (!("cause" in thrown)) return description;',
+    suite: vitest("test/obs-log.test.ts"),
+    why: "a chain of causes that is never cut makes one log line as long as the chain",
+  },
+  {
+    id: "src/log:err-written-as-given",
+    file: "src/obs/log.ts",
+    anchor: '  if (Object.hasOwn(fields, "err")) fields.err = describeError(fields.err);\n',
+    replace: "",
+    suite: vitest("test/obs-log.test.ts"),
+    why: "err is written one way whatever was thrown, so a reader finds its type and message on every log",
+  },
+  {
+    id: "src/log:errors-written-as-json",
+    file: "src/obs/log.ts",
+    anchor: "const line = JSON.stringify({ target, op, outcome, ...fields }, writeErrors);",
+    replace: "const line = JSON.stringify({ target, op, outcome, ...fields });",
+    suite: vitest("test/obs-log.test.ts"),
+    why: "JSON writes most Errors as {}, so an Error in another field would say nothing",
+  },
 ];
 
 /**

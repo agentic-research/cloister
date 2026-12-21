@@ -69,8 +69,7 @@ export function notmeBundleFetcher(env: CoreEnv): BundleFetcher {
         op: "fetch",
         outcome: "threw",
         upstream,
-        err_name: err instanceof Error ? err.name : "unknown",
-        err_message: err instanceof Error ? err.message : String(err),
+        err,
       });
       return null;
     }

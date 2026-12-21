@@ -188,7 +188,7 @@ export async function wrapSseWithReceiptStream(
         try {
           await emitCloseEvent(controller);
         } catch (closeError) {
-          logEvent("warn", { target: "receipt_stream", op: "emit_close", outcome: "failed", err: String(closeError) });
+          logEvent("warn", { target: "receipt_stream", op: "emit_close", outcome: "failed", err: closeError });
         }
         controller.error(err);
       }
@@ -197,7 +197,7 @@ export async function wrapSseWithReceiptStream(
       try {
         await reader.cancel();
       } catch (error) {
-        logEvent("warn", { target: "receipt_stream", op: "cancel_upstream", outcome: "failed", err: String(error) });
+        logEvent("warn", { target: "receipt_stream", op: "cancel_upstream", outcome: "failed", err: error });
       }
     },
   });

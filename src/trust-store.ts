@@ -264,7 +264,7 @@ export class TrustStore extends DurableObject<Env> {
       logEvent("error", {
         target: "trust_store", op: "alarm",
         outcome: "seen_nonces_prune_failed",
-        err: String(e),
+        err: e,
       });
     }
     try {
@@ -275,7 +275,7 @@ export class TrustStore extends DurableObject<Env> {
       logEvent("error", {
         target: "trust_store", op: "alarm",
         outcome: "receipts_prune_failed",
-        err: String(e),
+        err: e,
       });
     }
     logEvent("info", {
@@ -738,7 +738,7 @@ export class TrustStore extends DurableObject<Env> {
           outcome: "apply_threw",
           peer_fp: row.peer_fp,
           content_hash: row.content_hash,
-          err: String(error),
+          err: error,
         });
         recordFailedAttemptHelper(this.db, row.peer_fp, row.content_hash, args.nowMs);
         failed++;

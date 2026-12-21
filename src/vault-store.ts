@@ -479,32 +479,33 @@ export class CredentialVault extends DurableObject<Env> implements VaultStoreRpc
     this.#devSeeded = true;
     const env = this.env;
     if (env.CLOISTER_MODE !== "dev" || !env.DEV_VAULT_SEED) return;
+    let seed: {
+      peerFp: string;
+      service: string;
+      upstream: string;
+      credential: string;
+      username?: string;
+      allowedSubs?: string[];
+    };
     try {
-      const seed = JSON.parse(env.DEV_VAULT_SEED) as {
-        peerFp: string;
-        service: string;
-        upstream: string;
-        credential: string;
-        username?: string;
-        allowedSubs?: string[];
-      };
+      seed = JSON.parse(env.DEV_VAULT_SEED) as typeof seed;
+    } catch {
+      // lint-allow-silent: JSON.parse's message quotes the text where it
+      // stopped, and the seed holds a credential. What it throws is always a
+      // SyntaxError, so the outcome says all the error does but the quote.
+      logEvent("error", { target: "vault", op: "dev_seed", outcome: "not_json" });
+      return;
+    }
+    try {
       await this.putCredential(seed.peerFp, seed.service, {
         upstream: seed.upstream,
         credential: seed.credential,
         ...(seed.username !== undefined ? { username: seed.username } : {}),
         allowedSubs: seed.allowedSubs ?? [],
       });
-      // eslint-disable-next-line no-console -- operator-facing dev signal
-      console.log(JSON.stringify({
-        kind: "info", source: "cloister/dev", event: "vault_seeded",
-        service: seed.service, peerFp: seed.peerFp,
-      }));
+      logEvent("info", { target: "vault", op: "dev_seed", outcome: "seeded", service: seed.service, peer_fp: seed.peerFp });
     } catch (e) {
-      // eslint-disable-next-line no-console -- operator-facing dev signal
-      console.error(JSON.stringify({
-        kind: "error", source: "cloister/dev", event: "vault_seed_failed",
-        message: e instanceof Error ? e.message : String(e),
-      }));
+      logEvent("error", { target: "vault", op: "dev_seed", outcome: "failed", err: e });
     }
   }
 

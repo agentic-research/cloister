@@ -228,7 +228,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       } catch (error) {
         logEvent("warn", {
           target: "jwks", op: "issuer_public_key", outcome: "signer_unreachable",
-          detail: error instanceof Error ? error.message : String(error),
+          err: error,
         });
         return new Response("jwks: signer unreachable", { status: 503 });
       }
@@ -571,7 +571,7 @@ export async function fetchJwtSignature(
     logEvent("warn", {
       target: "oauth_token", op: "sign_jwt",
       outcome: "signer_unreachable",
-      detail: error instanceof Error ? error.message : String(error),
+      err: error,
     });
     return null;
   }
