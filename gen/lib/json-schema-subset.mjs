@@ -65,6 +65,17 @@ function matchesType(value, expected) {
   return actual === expected;
 }
 
+/**
+ * Whether `branch` admits `value`'s type: a schema with no `type`, followed
+ * through its `$ref`, admits every type. Recursive rather than a loop, so a
+ * cycle of refs throws rather than spinning.
+ */
+function admitsType(value, branch, root) {
+  if (typeof branch === "boolean") return branch;
+  if (branch.$ref !== undefined) return admitsType(value, resolveRef(branch.$ref, root), root);
+  return branch.type === undefined || matchesType(value, branch.type);
+}
+
 function resolveRef(ref, root) {
   const m = /^#\/\$defs\/([A-Za-z0-9_-]+)$/.exec(ref);
   if (!m) {
@@ -134,11 +145,20 @@ export function validate(value, schema, { root = schema, path = "$" } = {}) {
   }
 
   if (schema.oneOf !== undefined) {
-    // Collected but not reported: `oneOf` failure means none of the branches
-    // fit, and dumping every branch's complaint buries the useful one.
-    const passing = schema.oneOf.filter((b) => validate(value, b, { root, path }).length === 0);
-    if (passing.length !== 1) {
-      errors.push(`${path}: matched ${passing.length} of ${schema.oneOf.length} oneOf branches, expected exactly 1`);
+    // Every branch's complaints together bury the useful one. When no branch
+    // fits and exactly one is of the value's type, the value is written as
+    // that branch, which the others refused for its type alone, so that
+    // branch's complaints are the ones to report: `$.port.bind: 80 below
+    // minimum 1024` rather than a count. Otherwise the count is what is known.
+    // `branchFor` (cli/lib/cluster/toml-schema.mjs) tells which branch a
+    // cluster.toml value is written as by the same rule.
+    const results = schema.oneOf.map((b) => validate(value, b, { root, path }));
+    const passing = results.filter((r) => r.length === 0).length;
+    const ofType = passing === 0 ? results.filter((_, i) => admitsType(value, schema.oneOf[i], root)) : [];
+    if (ofType.length === 1) {
+      errors.push(...ofType[0]);
+    } else if (passing !== 1) {
+      errors.push(`${path}: matched ${passing} of ${schema.oneOf.length} oneOf branches, expected exactly 1`);
     }
   }
 

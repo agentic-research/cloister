@@ -230,6 +230,9 @@ import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
+import { declaredDimensions } from "../cli/lib/cluster/confinement.mjs";
+import { CONFINEMENT_VERSION } from "../cli/lib/harness/confinement-lattice.mjs";
+import { UnsupportedSchemaError, validate as validateJsonSchema } from "../gen/lib/json-schema-subset.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";
@@ -263,6 +266,10 @@ const REPO = process.cwd();
 // against it rather than against the working directory, which a test sets to
 // a scratch tree (Inv 15).
 const SOURCE_REPO = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+// The schema of the confinement/v1 release cloister pins, which every facet's
+// document is held to (Inv 11). gen/vendor-llo-spec.mjs vendors it, and CI's
+// llo-checked job holds it to LLO at the tag.
+const CONFINEMENT_SCHEMA = resolve(SOURCE_REPO, "test/fixtures/llo-confinement-v1/confinement.schema.json");
 
 // What a service of the evaluated config is: the member of workerd's Service
 // union it sets ("worker", "network", "external", "disk"), or "unspecified".
@@ -2032,116 +2039,128 @@ function checkInvariant10(cluster, ociByInput, warnings, ociByBundle = new Map()
 }
 
 /**
- * The six schemes `cloister/confinement/v1` §5 closes over, each requiring a
- * non-empty remainder. This is a CLOSED set in the spec — §5 enumerates the
- * `nono::keystore` URIs and nothing else is a credentialSource — so mirroring it
- * here is stating a closed enumeration, not duplicating an open schema.
+ * The confinement/v1 document a bundle's confinement facet means, and the
+ * facet's fields it leaves out, which no check of the document covers.
  *
- * Source: leyline-schema-spec/confinement/v1/README.md §5. Identical at v0.7.3
- * (the version manifest/cluster.capnp still claims to mirror) and at v0.16.0, so
- * this list is not the drift cloister-d303b2 tracks.
+ * The facet mirrors the document field for field (manifest/cluster.capnp) and
+ * differs in how it writes absence. capnp has no optional field, so the facet
+ * writes "none" as a default: `bind = 0` is no listener, `address = ""` is
+ * 127.0.0.1, `mode = ""` is read-only, `credentialSource = ""` is no keystore,
+ * and an empty list allows nothing. The document writes each by leaving it
+ * out: §2's bare-string entry, §4's omitted `port`, §5's omitted field. So a
+ * dimension the facet does not declare (`declaredDimensions`, the reading the
+ * round trip omits one by) is left out, and every other value is carried as
+ * written, for the schema to judge: a port that names an address and no bind
+ * is a grant to bind port 0, which §4 refuses.
  */
-export const CREDENTIAL_SOURCE_SCHEMES = [
-  "keychain://",
-  "secret-tool://",
-  "keyring://",
-  "file://",
-  "op://",
-  "apple-password://",
-];
+function confinementDocument(facet) {
+  const unread = [];
+  const isTable = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+  const others = (table, prefix, read) => {
+    for (const key of Object.keys(table)) if (!read.includes(key)) unread.push(`${prefix}${key}`);
+  };
+  const declared = new Set(declaredDimensions(facet));
+  const document = { version: CONFINEMENT_VERSION };
+  others(facet, "", ["fs", "network", "port", "credentialSource"]);
+  // A dimension written as anything but a table is carried as written, for
+  // the schema to refuse: `declaredDimensions` cannot read it.
+  const table = (name, read) => {
+    const value = facet[name];
+    if (value === undefined) return null;
+    if (!isTable(value)) {
+      document[name] = value;
+      return null;
+    }
+    others(value, `${name}.`, read);
+    return declared.has(name) ? value : null;
+  };
+
+  const fs = table("fs", ["allow"]);
+  if (fs) {
+    document.fs = {
+      allow: !Array.isArray(fs.allow) ? fs.allow : fs.allow.map((entry, i) => {
+        if (!isTable(entry)) return entry;
+        others(entry, `fs.allow[${i}].`, ["path", "mode"]);
+        const { path, mode = "" } = entry;
+        return mode === "" ? path : { path, mode };
+      }),
+    };
+  }
+  const network = table("network", ["allowHosts"]);
+  if (network) document.network = { allowHosts: network.allowHosts };
+  const port = table("port", ["bind", "address"]);
+  if (port) {
+    const { bind = 0, address = "" } = port;
+    document.port = address === "" ? { bind } : { bind, address };
+  }
+  if (declared.has("credentialSource")) document.credentialSource = facet.credentialSource;
+  return { document, unread };
+}
 
 /**
- * Inv 11 (cloister-a34edc, cloister/confinement/v1) — a declared confinement
- * facet must be valid + fail-closed. The dimensions are allow-lists with no
- * "unrestricted" escape hatch (fail-closed by construction), so this enforces the
- * §2-5 validity constraints a malformed/over-broad declaration would break:
- *   §2 fs.allow  — absolute canonical path prefixes; mode "" (ro) | "rw".
- *   §3 allowHosts — wildcard only as a leading "*.".
- *   §4 port.bind — 0 (no listener) or 1024-65535 (privileged ports out of scope).
- *   §5 credentialSource — one of the closed set of keystore schemes, or absent.
- * The empty deny-all default (no entries) passes trivially.
+ * Inv 11 (cloister-a34edc, cloister/confinement/v1) — each bundle's
+ * confinement facet means a confinement/v1 document a conforming runner
+ * accepts. The rail writes the document the facet means
+ * (`confinementDocument`) and validates it with ADR-0067's validator against
+ * the schema of the release cloister pins (CONFINEMENT_SCHEMA), so each
+ * refusal is the schema's, said as the schema says it, and none is restated
+ * here: §2's absolute paths and one mode, §3's host patterns, §4's port range,
+ * §5's keystore schemes. The deny-all default means `{version}`, which is
+ * valid.
  *
- * §5 was unchecked until cloister-d2ba07, and the docstring above used to say
- * "the four dimensions" while validating three — the gap was visible in this
- * comment. What it let through: `cli/lib/harness/launch.mjs` emitted
- * `credentialSource: "vault://<service>"`, a scheme §5 does not close over, so
- * every confinement document cloister issued was refused at parse by a conforming
- * runner (verified against LLO b9b800c). The digest-conformance test could not
- * catch it — it agrees with LLO on LLO's canonical vector and never reads a
- * manifest cloister produced.
+ * The rail held §2-§5 by hand until cloister-ca2582: a copy of §5's six
+ * schemes, §3's wildcard rule, §2's modes and §4's range, each free to drift
+ * from the schema. Two were looser than it: a credentialSource whose remainder
+ * held a newline passed, and so did a host that is no pattern at all
+ * ("host:443", "a..b", "*.*.example.com").
  *
- * §6 unixSocket.allow is deliberately NOT checked: `struct Confinement` cannot
- * represent it (cloister-d303b2), so a check would have no field to read.
+ * One rule is the prose's alone. §2 says a runner rejects a prefix that is not
+ * canonical, with `.` and `..` collapsed, and the schema's AbsolutePath refuses
+ * `..` and a relative path but not a `.` segment. So the rail also holds each
+ * path to `isCanonicalAbsolutePath`, cloister's one reading of a canonical
+ * path.
+ *
+ * A field `confinementDocument` does not read would be checked by nothing, so
+ * it is refused. §6 unixSocket.allow is not in the facet: `struct Confinement`
+ * cannot represent it (cloister-d303b2), and the parser refuses one written by
+ * hand (ADR-0070 §4).
  */
-function checkInvariant11(cluster, violations) {
+function checkInvariant11(cluster, violations, schema) {
+  let facets = 0;
+  let declaring = 0;
   for (const b of cluster.bundles ?? []) {
-    const c = b.confinement;
-    if (!c || typeof c !== "object") continue;
+    const facet = b.confinement;
+    if (facet === undefined || facet === null) continue;
     const where = `bundle "${b.name}" confinement`;
-    for (const e of c.fs?.allow ?? []) {
-      const path = typeof e === "string" ? e : e?.path;
-      const mode = typeof e === "string" ? "" : (e?.mode ?? "");
-      if (!isCanonicalAbsolutePath(path)) {
-        violations.push(
-          `${where}: fs.allow ${JSON.stringify(path)} is not an absolute canonical ` +
-            `prefix (Inv 11, confinement/v1 §2).`,
-        );
-      }
-      if (mode !== "" && mode !== "rw") {
-        violations.push(
-          `${where}: fs.allow mode ${JSON.stringify(mode)} invalid — only "" (ro) or ` +
-            `"rw" (Inv 11, §2).`,
-        );
-      }
+    if (typeof facet !== "object" || Array.isArray(facet)) {
+      violations.push(`${where} is ${JSON.stringify(facet)}, not a table of the dimensions confinement/v1 names (Inv 11).`);
+      continue;
     }
-    for (const h of c.network?.allowHosts ?? []) {
-      if (typeof h === "string" && h.includes("*") && !h.startsWith("*.")) {
-        violations.push(
-          `${where}: network.allowHosts ${JSON.stringify(h)} — a wildcard is only ` +
-            `permitted as a leading "*." (Inv 11, §3).`,
-        );
-      }
+    facets += 1;
+    if (declaredDimensions(facet).length > 0) declaring += 1;
+    const { document, unread } = confinementDocument(facet);
+    for (const field of unread) {
+      violations.push(`${where}: confinement.${field} is a field Inv 11 does not read, so no check of the document it means covers it (Inv 11).`);
     }
-    // 0 IS VALID HERE and invalid in an emitted document, and the difference is
-    // not sloppiness — it is where each layer lives.
-    //
-    // §4 spells "no listener" as OMITTING the `port` block, and bounds `bind` at
-    // 1024-65535. But this facet is the capnp projection, and capnp has no
-    // optional scalars: `bind @0 :UInt16` always carries a value, so 0 is the
-    // only way the operator surface can say "absent". Refusing it here would
-    // make "no listener" unrepresentable in cluster.capnp.
-    //
-    // The omission rule therefore belongs to whatever EMITS a confinement/v1
-    // document, and is enforced there — ADR-0067's L1 validates the emitted
-    // artifact against the schema, which is what caught `port: {bind: 0}` in
-    // the harness builder after two other §-refusals had masked it.
-    //
-    // If a projector from this facet to a confinement/v1 document is ever
-    // written, `bind === 0` must become an omitted block rather than a zero.
-    const bind = c.port?.bind ?? 0;
-    if (bind !== 0 && (bind < 1024 || bind > 65535)) {
-      violations.push(
-        `${where}: port.bind ${bind} out of range — 1024-65535, or 0 for no ` +
-          `listener (which an emitter must render as an OMITTED port block, §4).`,
-      );
+    let errors;
+    try {
+      errors = validateJsonSchema(document, schema);
+    } catch (e) {
+      if (e instanceof UnsupportedSchemaError) throw new ToolchainError(`Inv 11 cannot read the pinned confinement/v1 schema: ${e.message}`);
+      throw e;
     }
-    // Empty is ABSENT, matching §5's "a bundle needing no credentials omits the
-    // field" and cluster-to-toml's existing prune of "". Only a non-empty value
-    // is a claim, and only a claim gets checked.
-    const source = c.credentialSource ?? "";
-    if (source !== "") {
-      const scheme = CREDENTIAL_SOURCE_SCHEMES.find((s) => source.startsWith(s));
-      if (!scheme || source.length === scheme.length) {
-        violations.push(
-          `${where}: credentialSource ${JSON.stringify(source)} is not one of the ` +
-            `schemes confinement/v1 §5 closes over with a non-empty remainder ` +
-            `(${CREDENTIAL_SOURCE_SCHEMES.join(", ")}) — a conforming runner refuses ` +
-            `the document at parse, so the confinementDigest committed to the ` +
-            `bundle's identity would be over bytes nothing can enforce (Inv 11, §5).`,
-        );
+    for (const error of errors) {
+      violations.push(`${where} means a confinement/v1 document the pinned schema refuses: ${error} (Inv 11).`);
+    }
+    const allow = document.fs?.allow;
+    for (const entry of Array.isArray(allow) ? allow : []) {
+      const path = entry !== null && typeof entry === "object" ? entry.path : entry;
+      if (typeof path === "string" && !isCanonicalAbsolutePath(path)) {
+        violations.push(`${where}: fs.allow ${JSON.stringify(path)} is not an absolute canonical prefix (Inv 11, confinement/v1 §2).`);
       }
     }
   }
+  return { facets, declaring };
 }
 
 /**
@@ -2504,7 +2523,7 @@ async function checkDirectory(directory, shared) {
   checkInvariant9(cluster, bindings, violations);
   const oci = loadOci(directory.lockfile, warnings);
   checkInvariant10(cluster, oci.byInput, warnings, oci.byBundle);
-  checkInvariant11(cluster, violations);
+  const confinement = checkInvariant11(cluster, violations, shared.confinementSchema);
   checkInvariant14(cluster, oci.byBundle, warnings);
   checkInvariant13(cluster, violations, warnings);
   checkInvariant15(cluster, violations);
@@ -2516,6 +2535,7 @@ async function checkDirectory(directory, shared) {
   held.push(`${bundles.filter((b) => b.perTenant === true).length} perTenant bundle(s) walked for Inv 8 + Inv 9`);
   const imageless = bundles.filter((b) => "external" in b.kind && !b.kind.external.image).length;
   held.push(`${imageless} image-less external bundle(s) checked for Inv 10 (ADR-0038 oci derivation)`);
+  held.push(`${confinement.facets} confinement facet(s), each the confinement/v1 document it means accepted by the pinned schema, ${confinement.declaring} of them declaring a grant, for Inv 11`);
 
   // No bundle runs the gateway: cluster.toml renders no workerd config, and
   // no Worker runs to be read. An edge inside a host is then inside one whose
@@ -2653,8 +2673,8 @@ async function main() {
   // schema says what a Worker that sets nothing is, and where one's global
   // fetch() goes; the emitter's no-network Worker and the service workerd
   // defines itself, as capnp prints them; the template every directory's
-  // config is rendered from; and what the pinned workerd turns on at each
-  // date it is asked about.
+  // config is rendered from; the pinned confinement/v1 schema; and what the
+  // pinned workerd turns on at each date it is asked about.
   let shared;
   try {
     let template;
@@ -2669,6 +2689,7 @@ async function main() {
       unset: unsetValue(REPO, "Worker"),
       unsetModule: unsetValue(REPO, "Worker.Module"),
       unsetConfig: unsetValue(REPO, "Config"),
+      confinementSchema: JSON.parse(readFileSync(CONFINEMENT_SCHEMA, "utf8")),
       template: () => (template ??= evalConfig()),
       async flagsAt(date) {
         if (!dates.has(date)) {
@@ -2723,9 +2744,7 @@ async function main() {
     const indent = directory.label === "" ? "  " : "    ";
     for (const line of held) console.log(`${indent}${line}`);
   }
-  console.log(`  violation-level invariants 1–9, 11–13 and 15–22 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + confinement/v1 §2-4 validity + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets + a hypervisor-tier Worker's way out the service workerd defines itself, declared as its schema writes it)`);
+  console.log(`  violation-level invariants 1–9, 11–13 and 15–22 hold in each of ${results.length} cluster director${results.length === 1 ? "y" : "ies"} (ADR-0013 sandbox + ADR-0030 §A5 tenancy + ADR-0034 dispatch alignment + perTenant routing/wiring + each confinement facet a document the pinned confinement/v1 schema accepts + DO-namespace resolution + ADR-0048 executionMode declared + citations resolve + one name per connection, generated and bound + no address in the config + a cluster-tier Worker's bindings of a kind that is read + each claimed Worker declared + a hosted Worker named only as its service, every socket its host's own, and every listener it declares served + what the workerd writes kept in its host's declared state + no field of its Config beside services and sockets + a hypervisor-tier Worker's way out the service workerd defines itself, declared as its schema writes it)`);
 }
 
-// Run only as a script: a test reads CREDENTIAL_SOURCE_SCHEMES from this
-// module without running the rail.
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await main();
+await main();

@@ -105,6 +105,29 @@ test("minItems and uniqueItems are enforced, not merely tolerated", () => {
   );
 });
 
+test("a refused oneOf reports the branch of the value's type, and counts otherwise", () => {
+  // Every branch's complaints together bury the useful one, and a bare count
+  // says nothing of which field is wrong. A value of one branch's type is
+  // written as that branch, so that branch's complaints are the ones reported.
+  // Inv 11 says each refusal of a confinement facet in these words.
+  const schema = JSON.parse(read(ARTIFACTS[0].schema));
+  const base = ARTIFACTS[0].produce();
+  assert.deepEqual(validate({ ...base, port: { bind: 80 } }, schema), ["$.port.bind: 80 below minimum 1024"]);
+  assert.deepEqual(validate({ ...base, port: [] }, schema), ["$.port: fewer than minItems 1"]);
+  assert.deepEqual(
+    validate({ ...base, fs: { allow: [{ path: "/srv/", mode: "ro" }] } }, schema),
+    ['$.fs.allow[0].mode: "ro" not in ["rw"]'],
+  );
+  // No branch of the value's type, or two, or two branches that fit: the
+  // count is what is known.
+  assert.deepEqual(validate({ ...base, fs: { allow: [7] } }, schema),
+    ["$.fs.allow[0]: matched 0 of 2 oneOf branches, expected exactly 1"]);
+  assert.deepEqual(validate("x", { oneOf: [{ type: "string", minLength: 2 }, { type: "string", pattern: "^y" }] }),
+    ["$: matched 0 of 2 oneOf branches, expected exactly 1"]);
+  assert.deepEqual(validate("x", { oneOf: [{ type: "string" }, { minLength: 1 }] }),
+    ["$: matched 2 of 2 oneOf branches, expected exactly 1"]);
+});
+
 test("the validator rejects the documents that actually shipped broken", () => {
   // The regression pin, and the reason to trust the layer at all: the two real
   // defects must FAIL here. A validator that passes everything is the vacuous

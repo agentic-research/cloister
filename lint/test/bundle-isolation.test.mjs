@@ -281,8 +281,8 @@ function clusterTs({ bundles, connections = [], inputs = [], routes = [] }) {
       // cloister-cedcf3 Phase 1: perTenant defaults false; tests override
       // by passing perTenant: true on a bundle in the fixture.
       perTenant,
-      // cloister-a34edc: Inv 11 confinement facet — tests pass a malformed
-      // confinement to exercise the §2-4 validity checks.
+      // cloister-a34edc: the confinement facet, which Inv 11 holds, as the
+      // confinement/v1 document it means, to the pinned schema.
       ...(confinement ? { confinement } : {}),
       // A hosted Worker has no listener: its port is its default entrypoint.
       ports: [
@@ -705,108 +705,120 @@ test("Inv 22 — a hypervisor-tier Worker's global outbound is \"internet\", nam
   assert.match(unset.stdout, /2 hypervisor-tier Worker\(s\), each sending what it requests without a binding to "internet" or to the no-network Worker/);
 });
 
-test("Inv 11 — a malformed confinement facet (non-canonical fs, bad wildcard, privileged port) is rejected", () => {
-  const scenario = makeScenario({
-    clusterTs: clusterTs({
-      bundles: [
-        { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
-        {
-          name: "alpha",
-          tier: "cluster",
-          confinement: {
-            fs: { allow: [{ path: "relative/not-absolute", mode: "rw" }] }, // §2: not absolute
-            network: { allowHosts: ["api.*.example.com"] }, // §3: wildcard not leading "*."
-            port: { bind: 80, address: "" }, // §4: privileged port
-            credentialSource: "",
-          },
-        },
-      ],
-    }),
-    configCapnp: configCapnp({
-      workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
-    }),
-  });
-  try {
-    const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 1, `expected Inv 11 violation, got status=${r.status}\n${r.stderr}`);
-    assert.match(r.stderr, /Inv 11/);
-    assert.match(r.stderr, /confinement/);
-  } finally {
-    scenario.cleanup();
-  }
+// Inv 11 reads each facet as the confinement/v1 document it means and holds
+// that document to the pinned schema. The facets are written as the parser
+// writes them: every dimension, its absence a default.
+const DENY_ALL = { fs: { allow: [] }, network: { allowHosts: [] }, port: { bind: 0, address: "" }, credentialSource: "" };
+const facet = (dimensions) => ({ ...DENY_ALL, ...dimensions });
+const lintFacets = (facets) => lintScenario({
+  cluster: { bundles: [GATEWAY, ...Object.entries(facets).map(([name, confinement]) => ({ name, tier: "cluster", confinement }))] },
+  config: { workers: [{ name: GATEWAY_WORKER, bindings: [] }] },
 });
 
-test("Inv 11 — §5 credentialSource outside the closed scheme set is rejected", () => {
-  // The exact defect cloister-d2ba07 shipped: `vault://` reads like a scheme,
-  // is not one §5 closes over, and made the emitted document unparseable by a
-  // conforming runner. Everything else here is valid, so a pass would mean §5
-  // is unchecked rather than that the fixture is clean.
-  const scenario = makeScenario({
-    clusterTs: clusterTs({
-      bundles: [
-        { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
-        {
-          name: "alpha",
-          tier: "cluster",
-          confinement: {
-            fs: { allow: [{ path: "/workspace", mode: "rw" }] },
-            network: { allowHosts: ["*.example.com"] },
-            port: { bind: 0, address: "" },
-            credentialSource: "vault://alpha",
-          },
-        },
-      ],
+test("Inv 11 — a facet that means a valid confinement/v1 document passes, every dimension declared", () => {
+  // The check accepts what the schema admits, or it would only ban the facet:
+  // a bare read-only path, a canonical rw prefix, a leading "*." host, a port
+  // with an address, and a §5 scheme with a remainder.
+  const r = lintFacets({
+    alpha: facet({
+      fs: { allow: [{ path: "/workspace/", mode: "rw" }, { path: "/etc/hosts", mode: "" }] },
+      network: { allowHosts: ["*.example.com", "api.example.com"] },
+      port: { bind: 8443, address: "0.0.0.0" },
+      credentialSource: "keychain://alpha-creds",
     }),
-    configCapnp: configCapnp({
-      workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
-    }),
+    beta: facet({}),
   });
-  try {
-    const r = runLint(scenario.workDir, scenario.clusterTsPath);
-    assert.equal(r.status, 1, `expected Inv 11 §5 violation, got status=${r.status}\n${r.stderr}`);
-    assert.match(r.stderr, /Inv 11, §5/);
-    assert.match(r.stderr, /credentialSource/);
-  } finally {
-    scenario.cleanup();
-  }
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /2 confinement facet\(s\), each the confinement\/v1 document it means accepted by the pinned schema, 1 of them declaring a grant, for Inv 11/);
 });
 
-test("Inv 11 — a §5 scheme WITH a remainder passes, and a bare scheme does not", () => {
-  // Non-vacuity in the other direction: the check must accept what §5 permits,
-  // or it would just be banning the field. The bare-scheme half is the reason
-  // §5 says "non-empty remainder" — `keychain://` names no entry.
-  for (const [source, expectPass] of [["keychain://alpha-creds", true], ["keychain://", false]]) {
-    const scenario = makeScenario({
-      clusterTs: clusterTs({
-        bundles: [
-          { name: "cloister-router", tier: "hypervisor", workerdServiceName: "cloister" },
-          {
-            name: "alpha",
-            tier: "cluster",
-            confinement: {
-              fs: { allow: [{ path: "/workspace", mode: "rw" }] },
-              network: { allowHosts: [] },
-              port: { bind: 0, address: "" },
-              credentialSource: source,
-            },
-          },
-        ],
-      }),
-      configCapnp: configCapnp({
-        workers: [{ name: "cloister", bindings: [], globalOutbound: "internet" }],
-      }),
-    });
-    try {
-      const r = runLint(scenario.workDir, scenario.clusterTsPath);
-      if (expectPass) {
-        assert.doesNotMatch(r.stderr, /Inv 11, §5/, `${source} is a valid §5 source and must pass`);
-      } else {
-        assert.equal(r.status, 1, `${source} has no remainder and must be refused\n${r.stderr}`);
-        assert.match(r.stderr, /Inv 11, §5/);
-      }
-    } finally {
-      scenario.cleanup();
-    }
+test("Inv 11 — each refusal is the pinned schema's, in its words", () => {
+  const r = lintFacets({
+    // §5: cloister-d2ba07's vault:// scheme, a scheme with no remainder, and
+    // a remainder that runs onto a second line, which the hand list passed.
+    vault: facet({ credentialSource: "vault://alpha" }),
+    bare: facet({ credentialSource: "keychain://" }),
+    newline: facet({ credentialSource: "keychain://a\nb" }),
+    // §3: a wildcard away from the leading label, and two hosts that are no
+    // pattern at all, which the hand rule passed.
+    hosts: facet({ network: { allowHosts: ["api.*.example.com", "host:443", "a..b"] } }),
+    // §2: a relative path, a traversal, and a mode the schema does not name.
+    paths: facet({ fs: { allow: [{ path: "relative/not-absolute", mode: "rw" }, { path: "/run/../etc", mode: "" }] } }),
+    mode: facet({ fs: { allow: [{ path: "/srv/", mode: "ro" }] } }),
+    // §4: a privileged port, and an address with no port to bind, which means
+    // a grant to bind port 0.
+    privileged: facet({ port: { bind: 80, address: "" } }),
+    addressed: facet({ port: { bind: 0, address: "0.0.0.0" } }),
+    // A value of the wrong type is carried as written, for the schema to refuse.
+    typed: facet({ port: { bind: "8443", address: "" } }),
+    untabled: facet({ network: "api.example.com" }),
+  });
+  assert.equal(r.status, 1, r.stderr);
+  const linesFor = (bundle) => r.stderr.split("\n").filter((line) => line.includes(`bundle "${bundle}" confinement`));
+  // Each bundle's refusals, each the start of one line: a pattern the schema
+  // states is not repeated here, so it is read from the schema alone.
+  const expect = {
+    vault: [`$.credentialSource: "vault://alpha" does not match `],
+    bare: [`$.credentialSource: "keychain://" does not match `],
+    newline: [`$.credentialSource: ${JSON.stringify("keychain://a\nb")} does not match `],
+    hosts: [
+      `$.network.allowHosts[0]: "api.*.example.com" does not match `,
+      `$.network.allowHosts[1]: "host:443" does not match `,
+      `$.network.allowHosts[2]: "a..b" does not match `,
+    ],
+    paths: [
+      `$.fs.allow[0].path: "relative/not-absolute" does not match `,
+      `$.fs.allow[1]: "/run/../etc" does not match `,
+    ],
+    mode: [`$.fs.allow[0].mode: "ro" not in ["rw"]`],
+    privileged: [`$.port.bind: 80 below minimum 1024`],
+    addressed: [`$.port.bind: 0 below minimum 1024`],
+    typed: [`$.port.bind: expected integer, got string`],
+    untabled: [`$.network: expected object, got string`],
+  };
+  for (const [bundle, errors] of Object.entries(expect)) {
+    const refusals = linesFor(bundle).filter((line) => line.includes("means a confinement/v1 document the pinned schema refuses"));
+    assert.equal(refusals.length, errors.length, `${bundle}:\n${refusals.join("\n")}`);
+    errors.forEach((error, i) => assert.ok(
+      refusals[i].includes(`bundle "${bundle}" confinement means a confinement/v1 document the pinned schema refuses: ${error}`),
+      `${bundle}: expected ${JSON.stringify(error)}, got\n${refusals[i]}`,
+    ));
+  }
+  // The two paths that are not absolute canonical prefixes are refused by §2's
+  // prose too, and nothing else is.
+  const canonical = r.stderr.split("\n").filter((line) => line.includes("is not an absolute canonical prefix"));
+  assert.deepEqual(canonical.map((line) => line.trim()), [
+    `bundle "paths" confinement: fs.allow "relative/not-absolute" is not an absolute canonical prefix (Inv 11, confinement/v1 §2).`,
+    `bundle "paths" confinement: fs.allow "/run/../etc" is not an absolute canonical prefix (Inv 11, confinement/v1 §2).`,
+  ]);
+});
+
+test("Inv 11 — a \".\" segment is refused by §2's prose, which the schema does not state", () => {
+  // AbsolutePath refuses ".." and a relative path, not ".": the schema passes
+  // this facet, so only the canonical-path check can refuse it.
+  const r = lintFacets({ dot: facet({ fs: { allow: [{ path: "/run/./etc", mode: "" }] } }) });
+  assert.equal(r.status, 1, r.stderr);
+  assert.match(r.stderr, /bundle "dot" confinement: fs\.allow "\/run\/\.\/etc" is not an absolute canonical prefix \(Inv 11, confinement\/v1 §2\)\./);
+  assert.doesNotMatch(r.stderr, /the pinned schema refuses/);
+});
+
+test("Inv 11 — a facet field it does not read is refused, at any depth", () => {
+  // A field the document leaves out would be checked by nothing. §6 is not in
+  // the facet (cloister-d303b2), and a dimension that declares nothing still
+  // has its fields read.
+  const r = lintFacets({
+    extra: {
+      ...facet({ fs: { allow: [{ path: "/srv/", mode: "", recursive: true }] } }),
+      unixSocket: { allow: [] },
+      network: { allowHosts: [], connectLocal: 8080 },
+    },
+  });
+  assert.equal(r.status, 1, r.stderr);
+  for (const field of ["unixSocket", "network.connectLocal", "fs.allow[0].recursive"]) {
+    assert.ok(
+      r.stderr.includes(`bundle "extra" confinement: confinement.${field} is a field Inv 11 does not read, so no check of the document it means covers it (Inv 11).`),
+      `${field}\n${r.stderr}`,
+    );
   }
 });
 
