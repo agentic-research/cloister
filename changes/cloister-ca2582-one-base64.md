@@ -6,4 +6,5 @@
   readers, each reading what the helpers it replaced read. The vault library
   (`vault/src/`) keeps its own, since it imports nothing of `src/`. The
   module names its exit, the language's own `Uint8Array.fromBase64` and
-  `toBase64`, which Node 22 does not have.
+  `toBase64`, which Node 22 does not have, and its test holds the module to
+  them as far as they go.

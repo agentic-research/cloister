@@ -1,6 +1,8 @@
 // The gateway's one base64 codec (src/wire/base64.ts). The writers are held to
 // RFC 4648 §10's vectors; the readers to what the readers they replaced read,
-// which is what `atob` reads under each.
+// which is what `atob` reads under each. Both are held to the language's own
+// codec, the module's exit, which workerd has and TypeScript 5.9 does not
+// declare, as far as it goes: it reads one alphabet a call.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -12,6 +14,16 @@ import {
 } from "../../src/wire/base64.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
+
+type Alphabet = { alphabet?: "base64" | "base64url" };
+
+/** The language's own codec, which the TypeScript the gate checks with does not declare. */
+const native = {
+  toBase64: (bytes: Uint8Array, options?: Alphabet & { omitPadding?: boolean }): string =>
+    (bytes as Uint8Array & { toBase64(options?: Alphabet & { omitPadding?: boolean }): string }).toBase64(options),
+  fromBase64: (encoded: string, options?: Alphabet): Uint8Array =>
+    (Uint8Array as typeof Uint8Array & { fromBase64(text: string, options?: Alphabet): Uint8Array }).fromBase64(encoded, options),
+};
 
 /** What `f` throws, or undefined when it returns. */
 function thrownBy(f: () => unknown): unknown {
@@ -103,4 +115,31 @@ it("each reader gives back the bytes its writer wrote, at every length up to 64"
     expect(base64UrlDecode(base64UrlEncode(bytes))).toEqual(bytes);
     expect(base64UrlEncode(bytes)).toBe(base64ToBase64Url(base64Encode(bytes)));
   }
+});
+
+describe("the language's own codec, the module's exit", () => {
+  it("writes what the writers write, at every length up to 64", () => {
+    for (let length = 0; length <= 64; length++) {
+      const bytes = crypto.getRandomValues(new Uint8Array(length));
+      expect(native.toBase64(bytes)).toBe(base64Encode(bytes));
+      expect(native.toBase64(bytes, { alphabet: "base64url", omitPadding: true })).toBe(base64UrlEncode(bytes));
+    }
+  });
+
+  it("reads what base64Decode reads, and refuses what it refuses", () => {
+    for (const [plain, encoded] of VECTORS) {
+      expect(native.fromBase64(encoded)).toEqual(text(plain));
+      expect(native.fromBase64(encoded.replace(/=+$/, ""))).toEqual(text(plain));
+    }
+    expect(native.fromBase64(" Zm8=\n")).toEqual(text("fo"));
+    for (const refused of ["-_8", "Zm9vY", "Zm9v!"]) {
+      expect(thrownBy(() => native.fromBase64(refused))).toBeInstanceOf(SyntaxError);
+    }
+  });
+
+  it("reads one alphabet a call, where base64UrlDecode reads either", () => {
+    expect(native.fromBase64("-_8", { alphabet: "base64url" })).toEqual(new Uint8Array([0xfb, 0xff]));
+    expect(thrownBy(() => native.fromBase64("+/8=", { alphabet: "base64url" }))).toBeInstanceOf(SyntaxError);
+    expect(base64UrlDecode("+/8=")).toEqual(new Uint8Array([0xfb, 0xff]));
+  });
 });
