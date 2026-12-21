@@ -220,10 +220,10 @@ function canonicalizeTarget(target) {
  * Emission rules per field:
  *   - String fields: emit only when non-empty.
  *   - UInt32 (`maxCertLifetimeSeconds`): emit only when > 0.
- *   - Boolean (`requireInterlock`): emit whenever ANY other gateway
- *     field is populated (so the operator's explicit `false` lands in
- *     TOML for oss-launch-minimal, but truly-empty gateways stay
- *     section-free).
+ *   - Boolean (`requireInterlock`): emit when it is true, and when any
+ *     other policy field is emitted (so the operator's explicit `false`
+ *     beside one lands in TOML for oss-launch-minimal, but a policy left
+ *     at its defaults stays section-free).
  *
  * Keys inside each subtable are alphabetized to match the rest of
  * the canonicalization rules (sortKeys + smol-toml's stable-emit
@@ -274,16 +274,16 @@ function canonicalizeGateway(g) {
     policyBody.minAlgorithm = policy.minAlgorithm;
   }
 
-  // Boolean `requireInterlock` lands in TOML when at least one other
-  // policy field is already populated — preserves the operator's
-  // explicit `false` (oss-launch-minimal sets `requireInterlock = false`
-  // alongside `minAlgorithm = "ed25519"`) without sprinkling stray
-  // bools on partially-populated gateways where the operator hasn't
-  // touched the policy block. `maxCertLifetimeSeconds` follows the
-  // same "emit only when > 0" rule above (0 is the canonical unset
-  // sentinel for UInt32).
+  // `requireInterlock` is written when it is true: false is the default the
+  // reader restores, and a true left out would read back false, turning the
+  // policy off. It is written as false too when another policy field is
+  // written, which keeps the operator's explicit `false` beside one
+  // (oss-launch-minimal sets `requireInterlock = false` alongside
+  // `minAlgorithm = "ed25519"`). `maxCertLifetimeSeconds` follows the
+  // "emit only when > 0" rule above (0 is the canonical unset sentinel for
+  // UInt32).
   const policyHasContent = Object.keys(policyBody).length > 0;
-  if (policyHasContent && typeof policy.requireInterlock === "boolean") {
+  if (typeof policy.requireInterlock === "boolean" && (policy.requireInterlock || policyHasContent)) {
     policyBody.requireInterlock = policy.requireInterlock;
   }
 
@@ -365,12 +365,17 @@ function canonicalizeVaultProxyService(svc) {
  * table shape `{ <name>: { ref, ... } }` for emission as `[inputs.<name>]`
  * blocks. Within each entry, scalars first then lists, all sorted.
  * Drops empty strings + empty arrays from the emitted form so operators
- * see only fields they actually populated.
+ * see only fields they actually populated. A row that names no input is
+ * refused, as the parser refuses it, rather than left out of the file, which
+ * would erase a declaration; it is named by its place, since its values may
+ * be a reference the operator does not want repeated.
  */
 function canonicalizeInputs(arr) {
   const out = {};
-  for (const inp of arr) {
-    if (!inp || typeof inp !== "object" || typeof inp.name !== "string" || inp.name === "") continue;
+  for (const [index, inp] of arr.entries()) {
+    if (!inp || typeof inp !== "object" || typeof inp.name !== "string" || inp.name === "") {
+      throw new Error(`clusterToToml: inputs row ${index} names no input; [inputs.<name>] is keyed by its name`);
+    }
     const body = {};
     if (typeof inp.ref            === "string" && inp.ref            !== "") body.ref            = inp.ref;
     if (typeof inp.version        === "string" && inp.version        !== "") body.version        = inp.version;
@@ -384,16 +389,21 @@ function canonicalizeInputs(arr) {
     // knob (cloister-553c39) and emitting it would reintroduce the second
     // statement of a fact the server's own transport declares.
     if (typeof inp.mutableTagReason === "string" && inp.mutableTagReason !== "") body.mutableTagReason = inp.mutableTagReason;
-    // Emit [inputs.<name>.connection] only for a declared transport. An
-    // `unset` transport is the absence of a connection, and writing it back as
-    // a table would make every existing input grow a no-op block and break the
-    // byte-stable round-trip.
+    // [inputs.<name>.connection] is written when one of its fields is not
+    // the default the reader restores, each such field and no other. The
+    // transport's word is left out when it is `unset`, the union's first
+    // member (`unset @0`), which the reader takes a left-out word for: an
+    // input with no connection writes no table, so every existing input does
+    // not grow a no-op block. Each other field is written whatever the
+    // transport, so the file says what the Cluster held.
     const conn = inp.connection;
-    if (conn && typeof conn === "object" && conn.transport && "uds" in conn.transport) {
-      const c = { transport: "uds" };
+    if (conn && typeof conn === "object") {
+      const c = {};
+      const transport = conn.transport && typeof conn.transport === "object" ? pickUnionTag(conn.transport, `inputs.${inp.name}.connection.transport`) : "unset";
+      if (transport !== "unset") c.transport = transport;
       if (typeof conn.socketPath === "string" && conn.socketPath !== "") c.socketPath = conn.socketPath;
       if (typeof conn.vaultSlice === "string" && conn.vaultSlice !== "") c.vaultSlice = conn.vaultSlice;
-      body.connection = sortKeys(c);
+      if (Object.keys(c).length > 0) body.connection = sortKeys(c);
     }
     if (Array.isArray(inp.provides) && inp.provides.length > 0) body.provides = [...inp.provides];
     if (Array.isArray(inp.requires) && inp.requires.length > 0) body.requires = [...inp.requires];
