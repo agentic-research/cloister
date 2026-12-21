@@ -97,6 +97,26 @@ export function lockedImages(lock) {
 }
 
 /**
+ * The operator images a cluster declares (ADR-0083 §2): Map(reference → the
+ * bundles that name it), from each bundle's `[bundles.external] image` as the
+ * parser reads it (`parseTomlToCluster`), the reference trimmed as
+ * `pinnedImage` reads it. A bundle that names none runs an input's image, and
+ * is left out. `cluster resolve` pins these, and every writer of the lock keeps
+ * their rows (`declaredImageRefs`, cluster/lockfile.mjs).
+ *
+ * @param {{bundles?: Array}} cluster the parsed cluster.toml
+ * @returns {Map<string, string[]>}
+ */
+export function operatorImages(cluster) {
+  const refs = new Map();
+  for (const bundle of cluster?.bundles ?? []) {
+    const ref = (bundle.kind?.external?.image ?? "").trim();
+    if (ref) refs.set(ref, [...(refs.get(ref) ?? []), bundle.name]);
+  }
+  return refs;
+}
+
+/**
  * An image as a placement runs it (ADR-0083 §1). One the declaration writes
  * with a digest is used as written. One the lock pins is the declared
  * reference with the lock's digest (`name:tag@sha256:…`), so the tag stays

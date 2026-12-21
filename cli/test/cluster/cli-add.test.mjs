@@ -23,6 +23,9 @@ import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
 import { parseArgs, deriveName, addInputToClusterToml, main } from "../../commands/add.mjs";
+import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
+import { resolveClusterInputs } from "../../lib/cluster/resolve-inputs.mjs";
 
 // ── parseArgs: well-formed ──────────────────────────────────────────────
 
@@ -151,25 +154,31 @@ version = "0.0.1"
 
 `;
 
-test("addInputToClusterToml: adds [inputs.<name>] block to empty cluster", () => {
-  const out = addInputToClusterToml(MINIMAL_CLUSTER_TOML, "foo", {
+/** The input named `name`, as the parser reads the file. */
+async function inputIn(toml, name) {
+  return (await parseTomlToCluster(toml)).inputs.find((input) => input.name === name);
+}
+
+test("addInputToClusterToml: adds [inputs.<name>] block to empty cluster", async () => {
+  const out = await addInputToClusterToml(MINIMAL_CLUSTER_TOML, "foo", {
     ref: "github://x/y@main",
     version: "0.1.0",
     provides: ["cloister/a/v1"],
     requires: [],
   });
-  const parsed = parseToml(out);
-  assert.ok(parsed.inputs, "inputs table must exist");
-  assert.ok(parsed.inputs.foo, "named input must exist");
-  assert.equal(parsed.inputs.foo.ref, "github://x/y@main");
-  assert.equal(parsed.inputs.foo.version, "0.1.0");
-  assert.deepEqual(parsed.inputs.foo.provides, ["cloister/a/v1"]);
-  assert.deepEqual(parsed.inputs.foo.requires, []);
-  assert.equal(parsed.inputs.foo.digest, "");
-  assert.equal(parsed.inputs.foo.from, "");
+  const foo = await inputIn(out, "foo");
+  assert.ok(foo, "named input must exist");
+  assert.equal(foo.ref, "github://x/y@main");
+  assert.equal(foo.version, "0.1.0");
+  assert.deepEqual(foo.provides, ["cloister/a/v1"]);
+  assert.deepEqual(foo.requires, []);
+  assert.equal(foo.digest, "");
+  assert.equal(foo.from, "");
+  // Written as `cloister cluster generate` writes the file.
+  assert.equal(out, clusterToToml(await parseTomlToCluster(out)));
 });
 
-test("addInputToClusterToml: preserves existing [inputs.*] entries", () => {
+test("addInputToClusterToml: preserves existing [inputs.*] entries", async () => {
   const existing = MINIMAL_CLUSTER_TOML + `
 [inputs.alpha]
 ref = "file:///a"
@@ -179,17 +188,14 @@ from = ""
 provides = [ ]
 requires = [ ]
 `;
-  const out = addInputToClusterToml(existing, "beta", {
+  const out = await addInputToClusterToml(existing, "beta", {
     ref: "file:///b", version: "", provides: [], requires: [],
   });
-  const parsed = parseToml(out);
-  assert.ok(parsed.inputs.alpha, "alpha must survive");
-  assert.ok(parsed.inputs.beta, "beta must be added");
-  assert.equal(parsed.inputs.alpha.ref, "file:///a");
-  assert.equal(parsed.inputs.beta.ref, "file:///b");
+  assert.equal((await inputIn(out, "alpha"))?.ref, "file:///a", "alpha must survive");
+  assert.equal((await inputIn(out, "beta"))?.ref, "file:///b", "beta must be added");
 });
 
-test("addInputToClusterToml: duplicate name → AddError with helpful message", () => {
+test("addInputToClusterToml: duplicate name → AddError with helpful message", async () => {
   const existing = MINIMAL_CLUSTER_TOML + `
 [inputs.dup]
 ref = "file:///a"
@@ -199,18 +205,39 @@ from = ""
 provides = [ ]
 requires = [ ]
 `;
-  assert.throws(
-    () => addInputToClusterToml(existing, "dup", { ref: "file:///b", version: "", provides: [], requires: [] }),
+  await assert.rejects(
+    addInputToClusterToml(existing, "dup", { ref: "file:///b", version: "", provides: [], requires: [] }),
     (err) => err.message.includes("dup")
       && err.message.includes("already exists")
       && err.message.includes("--name"),
   );
 });
 
-test("addInputToClusterToml: malformed cluster.toml → AddError with parse failure", () => {
-  assert.throws(
-    () => addInputToClusterToml("not [ valid toml [", "x", { ref: "file:///a", version: "", provides: [], requires: [] }),
+test("addInputToClusterToml: malformed cluster.toml → AddError with parse failure", async () => {
+  await assert.rejects(
+    addInputToClusterToml("not [ valid toml [", "x", { ref: "file:///a", version: "", provides: [], requires: [] }),
     (err) => err.message.includes("failed to parse"),
+  );
+});
+
+// add reads cluster.toml as every other command does: through the parser.
+test("addInputToClusterToml: a file the parser refuses is refused before an input is added", async () => {
+  await assert.rejects(
+    addInputToClusterToml(`${MINIMAL_CLUSTER_TOML}[inputs.old]\nref = "file:///a"\ntypo = 1\n`, "x", {
+      ref: "file:///b", version: "", provides: [], requires: [],
+    }),
+    (err) => /^failed to parse cluster\.toml: cluster\.toml declares "inputs\.old\.typo"/.test(err.message),
+  );
+});
+
+test("addInputToClusterToml: an input the parser would refuse is not added", async () => {
+  // Nothing provides the capability it requires, and the matchmaker refuses
+  // an unsatisfied requirement (ADR-0027).
+  await assert.rejects(
+    addInputToClusterToml(MINIMAL_CLUSTER_TOML, "needy", {
+      ref: "file:///b", version: "", provides: [], requires: ["cloister/absent/v1"],
+    }),
+    (err) => err.message.startsWith('input "needy" cannot be added: ') && err.message.includes("cloister/absent/v1"),
   );
 });
 
@@ -272,6 +299,49 @@ requires = [ ]
     assert.equal(code, 1, "duplicate must exit 1");
     const after = readFileSync(clusterPath, "utf8");
     assert.equal(before, after, "cluster.toml must NOT be mutated on failure");
+  });
+});
+
+test("main: an input the parser would refuse → exit 1, cluster.toml unchanged", async () => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ clusterPath, lockPath }) => {
+    const errors = [];
+    const code = await main(["file:///b", "--name", "needy", "--requires", "cloister/absent/v1"], {
+      log: () => {},
+      errLog: (line) => errors.push(line),
+    });
+    assert.equal(code, 1, errors.join("\n"));
+    assert.match(errors.join("\n"), /input "needy" cannot be added: /);
+    assert.equal(readFileSync(clusterPath, "utf8"), MINIMAL_CLUSTER_TOML, "cluster.toml must NOT be mutated");
+    assert.throws(() => readFileSync(lockPath), /ENOENT/, "no lock is written");
+  });
+});
+
+// add resolved inputs by a list of its own, which left out `connection`: a uds
+// input's backend was derived as another transport's.
+test("main: add writes each input's rows as cluster resolve does: with no operator image to pin, the same lock", async () => {
+  await withClusterTomlFixture(MINIMAL_CLUSTER_TOML, async ({ dir, clusterPath, lockPath }) => {
+    const serverJson = resolve(dir, "server.json");
+    writeFileSync(serverJson, JSON.stringify({ name: "io.example/local", remotes: [{ type: "streamable-http" }] }));
+    writeFileSync(clusterPath, `${MINIMAL_CLUSTER_TOML}[inputs.local]
+ref = "file://${serverJson}"
+
+[inputs.local.connection]
+transport = "uds"
+socketPath = "/run/local/mcp.sock"
+`);
+    const payloadPath = resolve(dir, "skill.md");
+    writeFileSync(payloadPath, "skill content");
+    const quiet = { log: () => {}, errLog: () => {} };
+    assert.equal(await main([`file://${payloadPath}`, "--name", "test-skill"], quiet), 0);
+
+    const added = parseToml(readFileSync(lockPath, "utf8"));
+    assert.deepEqual(
+      added.generated_backends.filter((row) => row.input === "local").map((row) => ({ kind: row.kind, socketPath: row.socketPath })),
+      [{ kind: "udsForward", socketPath: "/run/local/mcp.sock" }],
+    );
+    const resolvedPath = resolve(dir, "resolved.lock.toml");
+    await resolveClusterInputs({ env: { CLOISTER_CLUSTER_TOML: clusterPath, CLOISTER_LOCKFILE: resolvedPath }, ...quiet });
+    assert.equal(readFileSync(lockPath, "utf8"), readFileSync(resolvedPath, "utf8"));
   });
 });
 

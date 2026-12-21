@@ -232,9 +232,12 @@ export const COMMANDS = [
     usage: "cloister add <ref> [--name <name>] [--version <ver>] [--provides <cap>]... [--requires <cap>]...",
     summary: "Add and resolve a tool input",
     detail:
-      "Adds the input to cluster.toml, resolves the ref, records its content digest in " +
-      "cluster.lock.toml, and derives the backend declarations from the tool's own " +
-      "server.json. Refuses rather than guesses when the input declares no transport.",
+      "Adds the input to cluster.toml, written as `cloister cluster generate` writes it, " +
+      "and refuses a file the cluster.toml parser refuses before writing it. Then resolves " +
+      "every input as `cloister cluster resolve` does: records each content digest in " +
+      "cluster.lock.toml, and derives the backend declarations from each tool's own " +
+      "server.json. Each operator image keeps the pin the lock records. Refuses rather than " +
+      "guesses when an input declares no transport.",
     arguments: [
       { name: "<ref>", required: true, summary: "the input: file://<abs-path>, https://<url>, github://owner/repo[/path]@<ref>, or its registry name io.github.org/owner/repo[/path]@<ref>; a GitHub ref must pin a git ref" },
     ],

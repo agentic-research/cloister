@@ -27,7 +27,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { writeGeneratedFile } from "../atomic-write.mjs";
-import { isLocalBuild } from "../oci-artifact.mjs";
+import { isLocalBuild, operatorImages } from "../oci-artifact.mjs";
 
 /**
  * The lock's tables that record an operator's image, each row keyed by the
@@ -49,16 +49,14 @@ export function imageTable(ref) {
 }
 
 /**
- * The operator images a parsed cluster.toml declares (`[[bundles]]
- * external.image`, as `cluster resolve` reads it), by the table that records
- * each: {images: Set<string>, localBuilds: Set<string>}.
+ * The operator images a cluster declares (`operatorImages`), by the table
+ * that records each: {images: Set<string>, localBuilds: Set<string>}.
+ *
+ * @param {object} cluster the parsed cluster.toml (`parseTomlToCluster`)
  */
-export function declaredImageRefs(parsedToml) {
+export function declaredImageRefs(cluster) {
   const declared = { images: new Set(), localBuilds: new Set() };
-  for (const bundle of Array.isArray(parsedToml?.bundles) ? parsedToml.bundles : []) {
-    const ref = typeof bundle?.external?.image === "string" ? bundle.external.image.trim() : "";
-    if (ref) declared[imageTable(ref)].add(ref);
-  }
+  for (const ref of operatorImages(cluster).keys()) declared[imageTable(ref)].add(ref);
   return declared;
 }
 
@@ -112,10 +110,11 @@ export function carryDerived(previousPin, nextPin) {
  *     resolves inputs only, and no writer can re-derive a local build), and
  *     an image no bundle declares any more is dropped.
  *
- * @param {object} parsedToml the cluster.toml the lock is written for
+ * @param {object} cluster the cluster.toml the lock is written for, as the
+ *   parser reads it (`parseTomlToCluster`)
  */
-export function carryRootfsFromPreviousLock(lockfilePath, doc, parsedToml) {
-  if (parsedToml === undefined) {
+export function carryRootfsFromPreviousLock(lockfilePath, doc, cluster) {
+  if (cluster === undefined) {
     throw new Error("internal: a regenerated lock keeps the images its cluster.toml declares, and none was given");
   }
   let previous = {};
@@ -129,7 +128,7 @@ export function carryRootfsFromPreviousLock(lockfilePath, doc, parsedToml) {
       previous = {};
     }
   }
-  keepImageRows(previous, doc, declaredImageRefs(parsedToml));
+  keepImageRows(previous, doc, declaredImageRefs(cluster));
   for (const [name, row] of Object.entries(doc.inputs ?? {})) {
     const before = previous?.inputs?.[name];
     if (row?.oci) carryDerived(before?.oci, row.oci);
@@ -170,9 +169,10 @@ function keepImageRows(previous, doc, declared) {
  * Write a regenerated lock document: carry what the previous lock records
  * (`carryRootfsFromPreviousLock`), then write atomically.
  *
- * @param {object} parsedToml the cluster.toml the lock is written for
+ * @param {object} cluster the cluster.toml the lock is written for, as the
+ *   parser reads it (`parseTomlToCluster`)
  */
-export function writeLockfile(lockfilePath, doc, parsedToml) {
-  carryRootfsFromPreviousLock(lockfilePath, doc, parsedToml);
+export function writeLockfile(lockfilePath, doc, cluster) {
+  carryRootfsFromPreviousLock(lockfilePath, doc, cluster);
   writeGeneratedFile(lockfilePath, stringifyToml(doc));
 }

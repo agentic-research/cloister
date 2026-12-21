@@ -357,7 +357,7 @@ test("cluster resolve's lock rewrite carries a recorded rootfs forward (carryRoo
   }
 });
 
-test("a lock rewrite keeps the row of each image cluster.toml declares, carrying its rootfs while its digest holds", () => {
+test("a lock rewrite keeps the row of each image cluster.toml declares, carrying its rootfs while its digest holds", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cloister-carry-"));
   try {
     const path = join(dir, "cluster.lock.toml");
@@ -369,11 +369,9 @@ test("a lock rewrite keeps the row of each image cluster.toml declares, carrying
       images: [dbRow, { ref: "ghcr.io/example/gone:1", digest: IMG("c") }],
       localBuilds: [ordersRow],
     }));
-    const toml = { bundles: [
-      { name: "db", external: { image: DB } },
-      { name: "orders", external: { image: ORDERS } },
-      { name: "web", external: { image: "ghcr.io/example/web:2" } },
-    ] };
+    const bundles = [["db", DB], ["orders", ORDERS], ["web", "ghcr.io/example/web:2"]];
+    const toml = await parseTomlToCluster(`[metadata]\nname = "carry"\nversion = "0.1.0"\n${bundles.map(([name, image]) =>
+      `\n[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n`).join("")}`);
     // A writer that resolves no image (`cloister add`) keeps every declared image's row as it was.
     const kept = carryRootfsFromPreviousLock(path, {}, toml);
     assert.deepEqual(plain(kept), { images: [dbRow], localBuilds: [ordersRow] },
@@ -869,7 +867,7 @@ test("runtime import --bundle records the rootfs on the [[inputs.<input>.ociBund
   }
 });
 
-test("a lock regeneration carries an [[inputs.<input>.ociBundles]] row's rootfs while its pin holds, matched by bundle", () => {
+test("a lock regeneration carries an [[inputs.<input>.ociBundles]] row's rootfs while its pin holds, matched by bundle", async () => {
   const dir = mkdtempSync(join(tmpdir(), "cloister-carry-"));
   try {
     const path = join(dir, "cluster.lock.toml");
@@ -885,7 +883,7 @@ test("a lock regeneration carries an [[inputs.<input>.ociBundles]] row's rootfs 
         { bundle: "orders", identifier: "ghcr.io/example/orders", digest: IMG("e") },
       ],
     } } };
-    carryRootfsFromPreviousLock(path, doc, parseToml(PRODUCER_TOML));
+    carryRootfsFromPreviousLock(path, doc, await parseTomlToCluster(PRODUCER_TOML));
     const [dolt, orders] = doc.inputs.producer.ociBundles;
     assert.deepEqual(plain(dolt.rootfs), [{ platform: ARM, digest: RFS("b"), image: IMG("a") }]);
     assert.equal(orders.rootfs, undefined, "a moved pin drops its rows");
@@ -1133,9 +1131,9 @@ test("runtime import on one platform keeps the other platform's row; a pin chang
     ]);
     // A regeneration keeps the build's row with both platforms' rows, since no
     // writer re-derives a local build; a row written at another digest drops both.
-    const keep = carryRootfsFromPreviousLock(lockPath, {}, parseToml(DEMO_TOML));
+    const keep = carryRootfsFromPreviousLock(lockPath, {}, DEMO_CLUSTER);
     assert.equal(built(keep, "dolt").rootfs.length, 2);
-    const moved = carryRootfsFromPreviousLock(lockPath, { localBuilds: [{ ref: declared("dolt"), digest: IMG("f") }] }, parseToml(DEMO_TOML));
+    const moved = carryRootfsFromPreviousLock(lockPath, { localBuilds: [{ ref: declared("dolt"), digest: IMG("f") }] }, DEMO_CLUSTER);
     assert.equal(built(moved, "dolt").rootfs, undefined);
   } finally {
     rmSync(dir, { recursive: true, force: true });
