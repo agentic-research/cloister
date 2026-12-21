@@ -40,8 +40,9 @@
 // Descriptions come through from the `$Traits.doc` annotations on
 // cluster.capnp, which LLO's generator turns into `description`.
 //
-// Only keywords gen/lib/json-schema-subset.mjs implements are emitted, so
-// the repo's own validator can hold every committed cluster.toml to this file.
+// Only keywords cli/lib/runtime/json-schema-subset.mjs implements are
+// emitted, so the repo's own validator can hold every committed cluster.toml
+// to this file.
 //
 //   node gen/cluster-toml-schema.mjs          # write
 //   node gen/cluster-toml-schema.mjs --check  # fail if the committed file differs

@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
 import { buildTomlSchema, renderSchema, SCHEMA_ID, SCHEMA_PATH, SOURCE_PATH } from "../cluster-toml-schema.mjs";
-import { validate } from "../lib/json-schema-subset.mjs";
+import { validate } from "../../cli/lib/runtime/json-schema-subset.mjs";
 import { parseTomlToCluster } from "../../cli/lib/cluster/toml-to-cluster.mjs";
 import { WITHHELD } from "../../cli/lib/cluster/withheld-fields.mjs";
 import { clusterToToml } from "../../cli/lib/cluster/cluster-to-toml.mjs";

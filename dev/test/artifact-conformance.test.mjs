@@ -24,7 +24,7 @@ import { fileURLToPath } from "node:url";
 import { createHash } from "node:crypto";
 
 import { ARTIFACTS, goldenBytes } from "../artifact-registry.mjs";
-import { validate, UnsupportedSchemaError } from "../../gen/lib/json-schema-subset.mjs";
+import { validate, UnsupportedSchemaError } from "../../cli/lib/runtime/json-schema-subset.mjs";
 import { parseVectors, pinnedTag, vendoredFrom } from "../../gen/vendor-llo-spec.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");

@@ -231,7 +231,7 @@ tree satisfies it*, so the rail cannot pass vacuously.
 | `type-duplication` | `cluster-types.ts` never diverges from generated `cluster.zod.ts` (both mirror `cluster.capnp`): the rail compares the field names each file's `Cluster` holds, at every depth, read with TypeScript's checker, which pairs types by where a `Cluster` holds them, so it compares the ones the two files name differently too; and `src/manifest/bundle-drift-guard.ts` compares their types, which the gate's tsc evaluates: a `Bundle` is the same type in both, and every `Cluster` the schema parses is one the hand types describe | `cloister-204ac9` |
 | `lint:spec-citation` | every `leyline-schema-spec/...` citation resolves to a real file in LLO | `cloister-e83a33` |
 | `llo-checked` (CI job) | every vendored LLO spec file is the pinned release's (`gen/vendor-llo-spec.mjs --check` against a fresh clone at the tag), and `lint:spec-citation` / `lint:sibling-bead-refs` run with `CLOISTER_LLO_REQUIRED=1`, so they fail rather than skip without a checkout | `cloister-ca2582` |
-| the confinement facet's fields (`lint/test/confinement-fields.test.mjs`) | the fields `struct Confinement` takes are the pinned confinement/v1 schema's. The test reads the property paths the published cluster.toml schema names beneath `bundles.confinement` and the ones the vendored schema names, each as ADR-0067's validator reads it (`propertyPaths`, `gen/lib/json-schema-subset.mjs`). A field the facet takes that the spec does not define is refused, and so is one the spec defines that the facet does not take, unless `NOT_CARRIED` says why. Inv 11 holds the values a bundle declares; this holds the fields, declared or not | `cloister-a34edc` / ADR-0067 |
+| the confinement facet's fields (`lint/test/confinement-fields.test.mjs`) | the fields `struct Confinement` takes are the pinned confinement/v1 schema's. The test reads the property paths the published cluster.toml schema names beneath `bundles.confinement` and the ones the vendored schema names, each as ADR-0067's validator reads it (`propertyPaths`, `cli/lib/runtime/json-schema-subset.mjs`). A field the facet takes that the spec does not define is refused, and so is one the spec defines that the facet does not take, unless `NOT_CARRIED` says why. Inv 11 holds the values a bundle declares; this holds the fields, declared or not | `cloister-a34edc` / ADR-0067 |
 | `lint:sibling-bead-refs` | no sibling-repo ADR decides a cloister bead we still hold OPEN | `cloister-4c057a` |
 | `lint:harness-target-literals` | provider literals live only in the `[[gateway.harnessTargets]]` declaration: every script git tracks under the harness path is read with TypeScript's parser, and a literal is matched against its tokens, so a comment, which is none, is exempt | `cloister-742e19` |
 | `lint:conflict-markers` | no merge/rebase conflict marker line (`<<<<<<<`, `=======`, `>>>>>>>`, or a diff3 base marker) survives in a tracked file git merges as text: one with no NUL in its first 8000 bytes, the count git's merge reads a file by (`buffer_is_binary`) | `cloister-991e65` |
@@ -498,6 +498,14 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   request to an upstream is made with (`upstreamUrl`). Neither reads an
   address: where a request may go is the gateway's way out, which Inv 22
   holds and `lint/test/workerd-outbound-addresses.test.mjs` watches.
+- **What cloister sends LLO's execution provider is checked in one place:
+  `callLloJson` (`cli/lib/runtime/llo-client.mjs`)** (ADR-0063 §1). Before it
+  connects, it checks the line it writes, read back, against the pinned
+  artifact (`src/generated/llo-execution-tools.json`), and it checks the reply
+  against the same artifact, with the validator ADR-0067's checks use
+  (`cli/lib/runtime/json-schema-subset.mjs`), which refuses a keyword it does
+  not implement. Build a request through `lloExecutionRequest`, and write to
+  the execution socket nowhere else.
 - **A declared skill's state is read in one place: `readSkills`
   (`cli/lib/harness/skills.mjs`)** (ADR-0061). A run, `cloister run --dry-run`
   and `cloister skills` ask it, and take the directory from the declared

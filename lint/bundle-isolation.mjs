@@ -232,7 +232,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
 import { declaredDimensions } from "../cli/lib/cluster/confinement.mjs";
 import { CONFINEMENT_VERSION } from "../cli/lib/harness/confinement-lattice.mjs";
-import { UnsupportedSchemaError, validate as validateJsonSchema } from "../gen/lib/json-schema-subset.mjs";
+import { UnsupportedSchemaError, validate as validateJsonSchema } from "../cli/lib/runtime/json-schema-subset.mjs";
 import { linkedImages, ociPins } from "../cli/lib/oci-artifact.mjs";
 import { assertHosts, envRowsOf, hostNameIn, inputHosts, insideHost, isHosted } from "../cli/lib/cluster/hosts.mjs";
 import { isServiceTarget } from "../cli/lib/cluster/connections.mjs";

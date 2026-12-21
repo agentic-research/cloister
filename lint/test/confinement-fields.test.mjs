@@ -9,7 +9,7 @@
 // pinned schema, value by value, so it says nothing of a field no bundle
 // declares, nor of a field the spec gains in a release. This reads the
 // property paths each schema names, as the validator reads them
-// (`propertyPaths`, gen/lib/json-schema-subset.mjs), and holds the two
+// (`propertyPaths`, cli/lib/runtime/json-schema-subset.mjs), and holds the two
 // together: every field the facet takes is one the spec defines at the same
 // path, and every field the spec defines is one the facet takes or one
 // NOT_CARRIED says why it does not take. A release that adds a field fails
@@ -24,7 +24,7 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { propertyPaths } from "../../gen/lib/json-schema-subset.mjs";
+import { propertyPaths } from "../../cli/lib/runtime/json-schema-subset.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const schemaAt = (path) => JSON.parse(readFileSync(resolve(ROOT, path), "utf8"));

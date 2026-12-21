@@ -45,7 +45,7 @@ import {
 } from "../../lib/harness/confinement-lattice.mjs";
 import { canonicalJson } from "../../lib/harness/confinement-canonical.mjs";
 import { confinementManifest } from "../../lib/harness/launch.mjs";
-import { validate } from "../../../gen/lib/json-schema-subset.mjs";
+import { validate } from "../../lib/runtime/json-schema-subset.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SCHEMA = JSON.parse(

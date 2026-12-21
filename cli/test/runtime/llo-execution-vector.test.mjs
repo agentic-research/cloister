@@ -197,7 +197,7 @@ test("dropping a required field from the canonical spec is rejected", () => {
   delete mutated[victim];
   assert.throws(
     () => lloExecutionRequest.start(mutated, vector.grant),
-    new RegExp(`${victim} is required`),
+    new RegExp(`missing required property "${victim}"`),
   );
 });
 
@@ -207,7 +207,7 @@ test("an undeclared field on the canonical grant is rejected", () => {
       ...vector.grant,
       cloisterInventedThis: true,
     }),
-    /cloisterInventedThis is not declared/,
+    /unexpected property "cloisterInventedThis"/,
   );
 });
 
@@ -232,7 +232,7 @@ test("an out-of-vocabulary enum value in the canonical grant is rejected", () =>
       ...vector.grant,
       [enumField]: "definitely-not-a-declared-variant",
     }),
-    /invalid enum value/,
+    /"definitely-not-a-declared-variant" not in \[/,
   );
 });
 
@@ -335,6 +335,6 @@ test("Cloister's validator is the same one the vector exercises", () => {
       spec: vector.spec,
       grant: { ...vector.grant, cloisterInventedThis: true },
     }),
-    /not declared/,
+    /unexpected property "cloisterInventedThis"/,
   );
 });
