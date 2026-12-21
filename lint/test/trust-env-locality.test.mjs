@@ -1,47 +1,78 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Tests for lint-trust-env-locality.mjs — cloister-21e42e rail. No regex
-// assertions per operator request — substring + structural checks only.
+// Tests for lint/trust-env-locality.mjs — cloister-21e42e rail. The cases are
+// files of a checkout read as the rail reads this one, through the gateway's
+// program (lint/test/fixtures/gateway-checkout.mjs), against entries of the
+// rail's own table. No regex assertions per operator request — structural
+// checks only.
 //
 // Run with: node --test lint/test/trust-env-locality.test.mjs
 
-import { test } from "node:test";
+import { after, test } from "node:test";
 import { strict as assert } from "node:assert";
-import { readsEnvVar, findViolations, collectViolations, OWNED } from "../trust-env-locality.mjs";
 
-test("readsEnvVar matches a whole-identifier read", () => {
-  assert.equal(readsEnvVar("const x = env.RECEIPT_EPOCH;", "RECEIPT_EPOCH"), true);
-  assert.equal(readsEnvVar("if (!env.VAULT_KEK_SOURCE) {}", "VAULT_KEK_SOURCE"), true);
+import { OWNED, collectViolations } from "../trust-env-locality.mjs";
+import { ownedReadViolations } from "../lib/env-locality.mjs";
+import { gatewayCheckout, lines } from "./fixtures/gateway-checkout.mjs";
+
+const root = gatewayCheckout(after, {
+  env: [...OWNED.map((entry) => entry.name), "ROSARY_MCP_URL"],
+  files: {
+    "src/vault-store.ts": lines(
+      'import type { Env } from "./types.ts";',
+      "export const keySource = (env: Env): string | undefined => env.VAULT_KEK_SOURCE;",
+    ),
+    "src/routes/lease-gate.ts": lines(
+      'import type { Env } from "../types.ts";',
+      "export const devMaster = (env: Env): string | undefined => env.DEV_CA_MASTER;",
+    ),
+    "src/storage/ca-bundle-source.ts": lines(
+      'import type { Env } from "../types.ts";',
+      "export function master(env: Env): string | undefined {",
+      "  const { DEV_CA_MASTER } = env;",
+      "  return DEV_CA_MASTER;",
+      "}",
+    ),
+    "src/routes/somewhere-else.ts": lines(
+      'import type { Env } from "../types.ts";',
+      'export const m = (env: Env): string | undefined => env["DEV_CA_MASTER"];',
+    ),
+    "src/routes/mcp.ts": lines(
+      'import type { Env } from "../types.ts";',
+      "export function skip(env: Env): boolean {",
+      "  if (!env.VAULT_KEK_SOURCE) return true;",
+      "  return false;",
+      "}",
+    ),
+    "src/routes/tenant.ts": lines(
+      'import type { Env } from "../types.ts";',
+      "// env.VAULT_KEK_SOURCE, in a comment",
+      "export const scoped = (env: Env): string | undefined => env.VAULT_KEK_TENANT_SCOPED;",
+      'export const upstream = (env: Env): string => env.ROSARY_MCP_URL ?? "";',
+    ),
+  },
 });
 
-test("readsEnvVar does NOT match a longer identifier (word boundary)", () => {
-  // env.RECEIPT_EPOCHS must not match env.RECEIPT_EPOCH.
-  assert.equal(readsEnvVar("env.RECEIPT_EPOCHS", "RECEIPT_EPOCH"), false);
-  // VAULT_KEK_SOURCE must not match on VAULT_KEK_TENANT_SCOPED.
-  assert.equal(readsEnvVar("env.VAULT_KEK_TENANT_SCOPED", "VAULT_KEK_SOURCE"), false);
+const entry = (name) => OWNED.filter((owned) => owned.name === name);
+const sites = (name, problem) => ownedReadViolations(root, entry(name)).filter((v) => v.problem === problem).map((v) => v.at);
+
+test("flags a trust-secret read outside its resolver, and not the resolver's own", () => {
+  assert.deepEqual(sites("VAULT_KEK_SOURCE", "outside"), ["src/routes/mcp.ts:3"]);
+  assert.deepEqual(sites("VAULT_KEK_SOURCE", "unread"), []);
 });
 
-test("flags a trust-secret env read outside its resolver", () => {
-  const v = findViolations("src/routes/mcp.ts", "if (!env.VAULT_KEK_SOURCE) skipEncryption();");
-  assert.equal(v.length, 1);
-  assert.equal(v[0].name, "VAULT_KEK_SOURCE");
-  assert.equal(v[0].line, 1);
+test("DEV_CA_MASTER has two owners (gate + bundle source), each read however it is written", () => {
+  assert.deepEqual(sites("DEV_CA_MASTER", "outside"), ["src/routes/somewhere-else.ts:2"]);
+  assert.deepEqual(sites("DEV_CA_MASTER", "unread"), []);
 });
 
-test("allows the owning resolver to read it", () => {
-  const text = "const spec = env.VAULT_KEK_SOURCE;";
-  assert.equal(findViolations("src/vault-store.ts", text).length, 0);
+test("a read is the binding the checker resolves: another binding, or the name in a comment, is no read of it", () => {
+  assert.ok(!sites("VAULT_KEK_SOURCE", "outside").some((at) => at.startsWith("src/routes/tenant.ts")));
+  assert.deepEqual(sites("VAULT_KEK_TENANT_SCOPED", "outside"), ["src/routes/tenant.ts:3"]);
 });
 
-test("DEV_CA_MASTER has two legitimate owners (gate + bundle source)", () => {
-  const text = "const m = env.DEV_CA_MASTER;";
-  assert.equal(findViolations("src/routes/lease-gate.ts", text).length, 0);
-  assert.equal(findViolations("src/storage/ca-bundle-source.ts", text).length, 0);
-  assert.equal(findViolations("src/routes/somewhere-else.ts", text).length, 1);
-});
-
-test("a file with no trust-secret read is clean", () => {
-  assert.equal(findViolations("src/routes/health.ts", "return env.ROSARY_MCP_URL || 'x';").length, 0);
+test("a resolver that reads its binding nowhere is refused: the table names where each is read", () => {
+  assert.deepEqual(sites("RECEIPT_SIGNING_KEY", "unread"), ["src/routes/receipt-emitter.ts"]);
 });
 
 test("the OWNED table covers the receipt + vault + dev-CA + dev-overlay + disclosure secrets", () => {

@@ -46,17 +46,17 @@ tasks:
       - node lint/schema-claim.mjs
 
   lint:lease-gate-source:
-    desc: "ADR-0053 / cloister-220c9d single-source guard (cloister-bd7210 Phase 1) — the lease-gate trust anchor `env.INTERLACE_ROOT_PUBKEY` may only be read where the gate is resolved (src/routes/lease-gate.ts) or the CA bundle is (src/storage/ca-bundle-source.ts). Any other src/ file reading it is a re-scattered gate check; routes must go through resolveLeaseGate / leaseEnforced / gateAndVerify."
+    desc: "ADR-0053 / cloister-220c9d single-source guard (cloister-bd7210 Phase 1) — the lease-gate trust anchor `env.INTERLACE_ROOT_PUBKEY` may only be read where the gate is resolved (src/routes/lease-gate.ts) or the CA bundle is (src/storage/ca-bundle-source.ts). Any other file of the gateway's code reading it, as TypeScript's checker finds the reads, is a re-scattered gate check; routes must go through resolveLeaseGate / leaseEnforced / gateAndVerify."
     cmds:
       - node lint/lease-gate-source.mjs
 
   lint:silent-swallow:
-    desc: "cloister-bd7210 Phase 2 rail — a bare `catch {}` on the trust/IO surface (storage/wire/routes) that silently returns null/false/undefined DISCARDS the error (the cloister-3ad090 class). Each must surface it (log / typed error / rethrow) or carry an inline `lint-allow-silent: <reason>` justification."
+    desc: "cloister-bd7210 Phase 2 rail — a catch clause that binds no error, on the trust/IO surface (storage/wire/routes and the two trust Durable Objects), that silently returns nothing, null, undefined or false DISCARDS the error (the cloister-3ad090 class). Each must surface it (log / typed error / rethrow) or carry an inline `lint-allow-silent: <reason>` justification."
     cmds:
       - node lint/silent-swallow.mjs
 
   lint:log-shape:
-    desc: "cloister-bd7e51 rail — an operational log on the trust/IO surface (storage/wire/routes + trust-store/vault-store) must be STRUCTURED (logEvent from src/obs/log.ts, or console.X(JSON.stringify(…))), never an ad-hoc string log (the cloister-3ad090 class: unqueryable + no redaction seam). Justify a real exception with an inline `lint-allow-string-log: <reason>`."
+    desc: "cloister-bd7e51 rail — an operational log on the trust/IO surface (storage/wire/routes + trust-store/vault-store) must be STRUCTURED (logEvent from src/obs/log.ts, or console.X(JSON.stringify(<object>)) with nothing beside it), never an ad-hoc log (the cloister-3ad090 class: unqueryable + no redaction seam). Justify a real exception with an inline `lint-allow-string-log: <reason>`."
     cmds:
       - node lint/log-shape.mjs
 

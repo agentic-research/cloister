@@ -63,8 +63,8 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
 
+import { markersIn } from "./lib/markers.mjs";
 import { readFlow } from "./lib/read-flow.mjs";
 import { trackedScripts } from "./lib/scripts.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
@@ -103,32 +103,6 @@ export function formatsOf(ending) {
 /** Whether a marker on `markerLine` exempts what is on `line`. */
 const exempts = (markerLine, line) => markerLine <= line && line - markerLine <= ALLOW_LOOKBACK;
 
-/**
- * Each marker in a parsed script. Comments are trivia beside tokens, so each
- * token's leading and trailing comments are read, by the parser's own
- * reckoning of where tokens are.
- */
-function markersIn(source) {
-  const text = source.text;
-  const comments = new Map();
-  const gather = (node) => {
-    for (const range of [...(ts.getLeadingCommentRanges(text, node.pos) ?? []), ...(ts.getTrailingCommentRanges(text, node.end) ?? [])]) {
-      comments.set(range.pos, range);
-    }
-    for (const child of node.getChildren(source)) gather(child);
-  };
-  gather(source);
-  const list = [];
-  for (const range of [...comments.values()].sort((a, b) => a.pos - b.pos)) {
-    const raw = text.slice(range.pos, range.end);
-    const body = (range.kind === ts.SyntaxKind.SingleLineCommentTrivia ? raw.slice(2) : raw.slice(2, -2)).replace(/^[\s*]+/, "");
-    if (!body.startsWith(ALLOW_MARKER)) continue;
-    const at = source.getLineAndCharacterOfPosition(range.pos);
-    list.push({ line: at.line + 1, column: at.character + 1, text: raw.split("\n")[0].trim().slice(0, 100), reason: body.slice(ALLOW_MARKER.length).trim() });
-  }
-  return list;
-}
-
 const quoted = (names) => [...names].sort().map((name) => JSON.stringify(name)).join(" or ");
 const formatNames = (formats) => [...new Set(formats.map((p) => p.format))];
 const formatList = (formats) => {
@@ -151,7 +125,7 @@ const parserList = (formats) => [...new Map(formats.map((p) => [p.format, p])).v
  */
 export function refusals(files, flow = readFlow(files)) {
   const { matches, sources } = flow;
-  const markers = new Map([...sources].map(([path, source]) => [path, markersIn(source)]));
+  const markers = new Map([...sources].map(([path, source]) => [path, markersIn(source, ALLOW_MARKER)]));
   const out = [];
   const used = new Set();
   // The marker that exempts what is on a line: the nearest on it or above it, within its lines.

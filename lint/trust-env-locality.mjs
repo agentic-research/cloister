@@ -10,7 +10,8 @@
 // invisible). The structural fix is locality: each trust-secret env var is read
 // in exactly ONE resolver, where its emptiness semantics are defined ONCE and
 // are reviewable. A read anywhere else is how the next silent empty-default
-// sneaks in — so this fails on it.
+// sneaks in — so this fails on it. The reads are the ones TypeScript's
+// checker finds, whatever the value is called (lint/lib/env-locality.mjs).
 //
 // This is the defense-in-depth companion to the runtime fixes (the gate fails
 // closed via ADR-0053; resolveCABundle / the vault KEK / the disclosure HMAC all
@@ -19,18 +20,16 @@
 // the scatter. INTERLACE_ROOT_PUBKEY is owned by lint:lease-gate-source; this
 // covers the rest. Extend OWNED when a new trust-secret binding lands.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve, dirname, relative } from "node:path";
+import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
+import { describeViolation, ownedReadViolations } from "./lib/env-locality.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(HERE, "..");
-const SRC = resolve(REPO_ROOT, "src");
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-// (trust-secret env var) → (files allowed to read it directly). A read of
-// `env.<VAR>` in any other src/ file is a violation — route the value through
+// (trust-secret binding) → (files allowed to read it directly). A read in any
+// other file of the gateway's code is a violation — route the value through
 // the owning resolver instead.
 export const OWNED = [
   { name: "VAULT_KEK_SOURCE",         allow: ["src/vault-store.ts"] },
@@ -46,74 +45,26 @@ export const OWNED = [
   { name: "INTERLACE_DISCLOSURE_HMAC_KEY", allow: ["src/routes/disclosure.ts"] },
 ];
 
-const WORD_CHARS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
-
 /**
- * True if `text` reads `env.<name>` as a whole identifier (the char after the
- * name is not a word char, so `env.RECEIPT_EPOCH` does not match a hypothetical
- * `env.RECEIPT_EPOCHS`). Pure. No regex.
+ * Each read of an owned binding outside its resolver, each resolver that no
+ * longer reads it, and each declaration that names it, in the checkout at
+ * `root`, read by TypeScript's checker (lint/lib/env-locality.mjs).
  */
-export function readsEnvVar(text, name) {
-  const needle = `env.${name}`;
-  let from = 0;
-  for (;;) {
-    const at = text.indexOf(needle, from);
-    if (at < 0) return false;
-    const after = text[at + needle.length];
-    if (after === undefined || !WORD_CHARS.includes(after)) return true;
-    from = at + needle.length;
-  }
-}
-
-function listTsFiles(dir) {
-  const out = [];
-  for (const name of readdirSync(dir)) {
-    const abs = resolve(dir, name);
-    if (statSync(abs).isDirectory()) out.push(...listTsFiles(abs));
-    else if (name.endsWith(".ts") && !name.endsWith(".d.ts") && !name.endsWith(".test.ts")) out.push(abs);
-  }
-  return out;
-}
-
-/**
- * Find trust-env-locality violations in one file's text. Pure — exported for
- * tests. `rel` is the repo-relative POSIX path (used to check the allowlist).
- */
-export function findViolations(rel, text) {
-  const violations = [];
-  const lines = text.split("\n");
-  for (const { name, allow } of OWNED) {
-    if (allow.includes(rel)) continue;
-    for (let i = 0; i < lines.length; i++) {
-      if (readsEnvVar(lines[i], name)) {
-        violations.push({ rel, line: i + 1, name, allow });
-      }
-    }
-  }
-  return violations;
-}
-
-/** Walk src/ and collect violations across every .ts file. */
-export function collectViolations() {
-  const violations = [];
-  for (const abs of listTsFiles(SRC)) {
-    const rel = relative(REPO_ROOT, abs).split("\\").join("/");
-    violations.push(...findViolations(rel, readFileSync(abs, "utf8")));
-  }
-  return violations;
+export function collectViolations(root = REPO_ROOT) {
+  return ownedReadViolations(root, OWNED);
 }
 
 // ── CLI ──
 if (startedAsScript(import.meta)) {
   const violations = collectViolations();
   if (violations.length > 0) {
-    console.error("lint-trust-env-locality: FAIL — a trust-secret env var is read outside its resolver (cloister-21e42e):");
+    console.error("lint-trust-env-locality: FAIL — a trust-secret binding is read outside its resolver (cloister-21e42e):");
     for (const v of violations) {
-      console.error(`  ✘ ${v.rel}:${v.line}: reads env.${v.name} directly`);
+      console.error(`  ✘ ${describeViolation(v)}`);
       console.error(`      → route it through the resolver in ${v.allow.join(" / ")}; a scattered read is how an`);
       console.error(`        empty-value-means-off footgun hides (the emptiness semantics must live in one place).`);
     }
     process.exit(1);
   }
-  console.log("lint-trust-env-locality: OK — every trust-secret env var is read only in its resolver.");
+  console.log("lint-trust-env-locality: OK — every trust-secret binding is read only in its resolver.");
 }

@@ -14,106 +14,100 @@
 // such site must either surface the error (log it / return a typed error /
 // rethrow) or carry an inline `lint-allow-silent: <reason>` justification.
 //
-// Scope: the trust/IO surface (storage, wire, routes) — where losing the error
-// has security or debuggability cost. The allowlist-by-annotation is
+// Scope: the trust/IO surface (lint/lib/trust-surface.mjs) — where losing the
+// error has security or debuggability cost. The allowlist-by-annotation is
 // edit-stable (unlike line numbers) and self-documenting: the reason lives
 // next to the code. This is the repeatable half of the audit; the reasons
 // collected here are also the raw material for the logging story (bd7e51).
+//
+// The rail reads the surface's code with TypeScript's parser and checker. A
+// clause discards its error silently when it binds none, returns a silent
+// default — nothing, or a value the checker types as `null`, `undefined`,
+// `void` or `false` — and neither throws nor logs (a call of a console method
+// or of `logEvent`). It counts what the clause runs itself: a function or a
+// class written inside it runs elsewhere. A comment inside the clause that
+// starts `lint-allow-silent:` and gives a reason exempts it.
 
-import { readdirSync, readFileSync, statSync } from "node:fs";
-import { resolve, dirname, relative } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import ts from "typescript";
+
+import { markersIn } from "./lib/markers.mjs";
+import { isConsoleCall, isStructuredLog, lineOf, trustSurface, unwrapped } from "./lib/trust-surface.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
-const HERE = dirname(fileURLToPath(import.meta.url));
-const REPO_ROOT = resolve(HERE, "..");
-const SCAN_DIRS = ["src/storage", "src/wire", "src/routes"].map((d) => resolve(REPO_ROOT, d));
+const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
-const SILENT_RETURNS = ["return null", "return false", "return undefined"];
-// A block "surfaces" the error (not a silent discard) if it does any of these.
-const SURFACES = ["console.", "throw", "lint-allow-silent", "logger", "log("];
+/** What a comment that exempts a clause starts with; its reason follows. */
+export const ALLOW_MARKER = "lint-allow-silent:";
 
-function listTsFiles(dir) {
+/** Calls `visit` on each node beneath `node` that `node` runs itself: none beneath a function or class written in it. */
+function eachOwnNode(node, visit) {
+  ts.forEachChild(node, (child) => {
+    if (ts.isFunctionLike(child) || ts.isClassLike(child)) return;
+    visit(child);
+    eachOwnNode(child, visit);
+  });
+}
+
+/** Whether `statement` returns a silent default: nothing, or what the checker types as null, undefined, void or false. */
+function returnsSilentDefault(statement, checker) {
+  if (statement.expression === undefined) return true;
+  const type = checker.getTypeAtLocation(unwrapped(statement.expression));
+  return [checker.getNullType(), checker.getUndefinedType(), checker.getVoidType(), checker.getFalseType()].includes(type);
+}
+
+/**
+ * Each catch clause in one file of the surface that discards its error
+ * silently and carries no marker, by the line its `catch` is on.
+ *
+ * @param {string} rel the file, relative to the checkout
+ * @param {import("typescript").SourceFile} sourceFile
+ * @param {import("typescript").TypeChecker} checker
+ * @param {string} root the checkout
+ * @returns {{ rel: string, line: number }[]}
+ */
+export function silentSwallows(rel, sourceFile, checker, root) {
+  const markers = markersIn(sourceFile, ALLOW_MARKER).filter((marker) => marker.reason !== "");
   const out = [];
-  for (const name of readdirSync(dir)) {
-    const abs = resolve(dir, name);
-    if (statSync(abs).isDirectory()) out.push(...listTsFiles(abs));
-    else if (name.endsWith(".ts") && !name.endsWith(".d.ts") && !name.endsWith(".test.ts")) out.push(abs);
-  }
+  const visit = (node) => {
+    if (ts.isCatchClause(node) && node.variableDeclaration === undefined) {
+      let silent = false;
+      let surfaced = false;
+      eachOwnNode(node.block, (inner) => {
+        if (ts.isReturnStatement(inner) && returnsSilentDefault(inner, checker)) silent = true;
+        if (ts.isThrowStatement(inner)) surfaced = true;
+        if (ts.isCallExpression(inner) && (isConsoleCall(inner, checker) || isStructuredLog(inner, checker, root))) surfaced = true;
+      });
+      const from = node.block.getStart(sourceFile);
+      const marked = markers.some((marker) => marker.pos >= from && marker.end <= node.block.end);
+      if (silent && !surfaced && !marked) out.push({ rel, line: lineOf(node) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sourceFile);
   return out;
 }
 
 /**
- * Extract the body text of the `catch { … }` block starting at line index
- * `startIdx` (which contains a bare `catch {`), by brace-counting. Returns the
- * joined body lines. Pure helper.
+ * The clauses on the trust/IO surface of the checkout at `root` that discard
+ * their error silently, and each script on it the rail cannot read.
+ *
+ * @returns {{ violations: { rel: string, line: number }[], unread: string[] }}
  */
-function catchBlockBody(lines, startIdx) {
-  let depth = 0;
-  let started = false;
-  const body = [];
-  for (let i = startIdx; i < lines.length; i++) {
-    // On the first line, count braces starting AT the catch's own `{` — ignore
-    // the try's closing `}` that may precede `catch {` on the same line (a
-    // `} catch {` line would otherwise net to zero and terminate immediately).
-    let countFrom = lines[i];
-    if (i === startIdx) {
-      const ci = lines[i].indexOf("catch {");
-      if (ci >= 0) countFrom = lines[i].slice(ci);
-    }
-    for (const ch of countFrom) {
-      if (ch === "{") { depth++; started = true; }
-      else if (ch === "}") { depth--; }
-    }
-    body.push(lines[i]); // push the full line for content matching
-    if (started && depth <= 0) break;
-  }
-  return body.join("\n");
-}
-
-/**
- * Find silent-swallow violations in one file's text. A violation is a bare
- * `catch {` (no error binding) whose block returns a silent default and does
- * NOT surface the error or carry a `lint-allow-silent:` justification. Pure —
- * exported for tests. `rel` is the repo-relative POSIX path (for messages).
- */
-export function findSilentSwallows(rel, text) {
-  const violations = [];
-  const lines = text.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    // Bare catch with no binding: `catch {` (not `catch (e) {`).
-    const trimmed = lines[i].trimStart();
-    const isBareCatch = trimmed.startsWith("catch {") || trimmed.startsWith("} catch {");
-    if (!isBareCatch) continue;
-    const body = catchBlockBody(lines, i);
-    const silent = SILENT_RETURNS.some((r) => body.includes(r));
-    if (!silent) continue;
-    const surfaced = SURFACES.some((s) => body.includes(s));
-    if (surfaced) continue;
-    violations.push({ rel, line: i + 1 });
-  }
-  return violations;
-}
-
-/** Walk the trust/IO surface and collect violations. */
-export function collectSilentSwallows() {
-  const violations = [];
-  for (const dir of SCAN_DIRS) {
-    for (const abs of listTsFiles(dir)) {
-      const rel = relative(REPO_ROOT, abs).split("\\").join("/");
-      violations.push(...findSilentSwallows(rel, readFileSync(abs, "utf8")));
-    }
-  }
-  return violations;
+export function collectSilentSwallows(root = REPO_ROOT) {
+  const { checker, files, unread } = trustSurface(root);
+  return { violations: files.flatMap(({ rel, sourceFile }) => silentSwallows(rel, sourceFile, checker, root)), unread };
 }
 
 // ── CLI ──
 if (startedAsScript(import.meta)) {
-  const violations = collectSilentSwallows();
-  if (violations.length > 0) {
-    console.error("lint-silent-swallow: FAIL — a bare `catch {}` silently discards an error (cloister-bd7210):");
-    for (const v of violations) console.error(`  ✘ ${v.rel}:${v.line}`);
+  const { violations, unread } = collectSilentSwallows();
+  if (violations.length > 0 || unread.length > 0) {
+    console.error("lint-silent-swallow: FAIL (cloister-bd7210):");
+    for (const v of violations) console.error(`  ✘ ${v.rel}:${v.line}: a catch that binds no error returns a silent default and neither throws nor logs`);
+    for (const rel of unread) console.error(`  ✘ ${rel}: on the trust/IO surface, and outside the gateway's program (tsconfig.json), so this rail cannot read it`);
     console.error("\n  Each must SURFACE the error — log it, return a typed error, or rethrow —");
     console.error("  or carry an inline `lint-allow-silent: <reason>` when the silent default is");
     console.error("  the contract (e.g. a verify predicate). A discarded error is the cloister-3ad090");
