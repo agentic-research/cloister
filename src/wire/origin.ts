@@ -209,7 +209,8 @@ export function unionOrigins(...sets: OriginSet[]): OriginSet {
   const seen = new Map<string, OriginEntry>();
   for (const set of sets) {
     for (const entry of set) {
-      seen.set(`${entry.uri} ${entry.vouchedBy}`, entry);
+      // Keyed by the pair as JSON, which no two pairs share, whatever their strings hold.
+      seen.set(JSON.stringify([entry.uri, entry.vouchedBy]), entry);
     }
   }
   return [...seen.values()].sort(

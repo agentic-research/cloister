@@ -5,3 +5,9 @@
 # file instead of the union-by-bead-id, last-writer-wins-on-updated_at merge
 # the driver implements.
 .beads/beads.jsonl merge=beads-jsonl
+
+# dolt's storage for the bead database: a database's files, written and read
+# by dolt, not text. `-text` says so, and keeps them byte for byte as dolt
+# wrote them wherever line endings are converted. Every file this does not say
+# so of is held to text (lint/test/tracked-text.test.mjs).
+.beads/dolt/** -text
