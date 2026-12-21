@@ -5,10 +5,14 @@
 // real tree, so it cannot pass vacuously.
 
 import { strict as assert } from "node:assert";
+import { dirname, resolve } from "node:path";
 import { test } from "node:test";
+import { fileURLToPath } from "node:url";
 
-import { FIX, problems, refusedIn, scripts } from "../replacement-text.mjs";
+import { trackedScripts } from "../lib/scripts.mjs";
+import { FIX, problems, refusedIn } from "../replacement-text.mjs";
 
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const linesOf = (path, ...lines) => refusedIn(path, lines.join("\n")).map((p) => p.line);
 
 test("replacement text is read as a pattern, and a function's result is inserted as it is", () => {
@@ -77,7 +81,7 @@ test("a .ts file is read as TypeScript", () => {
 });
 
 test("the tree passes: every replacement in a tracked script is written at its call", () => {
-  const read = scripts();
+  const read = trackedScripts(ROOT);
   assert.ok(read.some((f) => f.endsWith(".mjs")) && read.some((f) => f.endsWith(".ts")), "the rail reads no scripts");
   assert.ok(read.includes("cli/lib/facts/report.mjs") && read.includes("cli/lib/harness/launch.mjs"));
   assert.deepEqual(problems(), []);

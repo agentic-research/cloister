@@ -42,6 +42,7 @@ import { parse as parseYaml } from "yaml";
 import { PLACEMENT_KINDS } from "../cli/lib/cluster/connections.mjs";
 import { discoverNodeTests } from "../cli/lib/dev/test-runner.mjs";
 import { namedExits } from "./lib/citations.mjs";
+import { parseScript } from "./lib/scripts.mjs";
 import { listedTasks } from "./lib/task-list.mjs";
 import { testsIn } from "./lib/test-registrations.mjs";
 import { trackedFiles } from "./lib/tracked-files.mjs";
@@ -377,7 +378,7 @@ function stringList(object, name) {
  */
 export function vitestGlobs(root = ROOT) {
   const path = "vitest.config.ts";
-  const source = ts.createSourceFile(path, readFileSync(resolve(root, path), "utf8"), ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const source = parseScript(path, readFileSync(resolve(root, path), "utf8"));
   const exported = source.statements.find(ts.isExportAssignment)?.expression;
   const config = exported !== undefined && ts.isCallExpression(exported) ? exported.arguments[0] : exported;
   const testBlock = config !== undefined && ts.isObjectLiteralExpression(config)

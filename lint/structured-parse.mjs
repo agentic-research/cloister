@@ -66,10 +66,9 @@ import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 import { readFlow } from "./lib/read-flow.mjs";
-import { trackedFiles } from "./lib/tracked-files.mjs";
+import { trackedScripts } from "./lib/scripts.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const PATHSPECS = ["*.mjs", "*.cjs", "*.js", "*.jsx", "*.ts", "*.mts", "*.cts", "*.tsx"];
 
 export const ALLOW_MARKER = "lint-allow-rawparse:";
 
@@ -98,11 +97,6 @@ export function formatsOf(ending) {
   const lower = ending.toLowerCase();
   const surely = PARSERS.filter((p) => lower.endsWith(p.ending));
   return { surely, maybe: surely.length > 0 ? [] : PARSERS.filter((p) => p.ending.endsWith(lower)) };
-}
-
-/** Every tracked script the rail reads, relative to `root`. */
-export function scripts(root = ROOT) {
-  return trackedFiles(root, ...PATHSPECS);
 }
 
 /** Whether a marker on `markerLine` exempts what is on `line`. */
@@ -228,7 +222,7 @@ export function refusedIn(path, text) {
 /** Every tracked script under `root`, as the set `refusals` reads. */
 export function program(root = ROOT) {
   const files = new Map();
-  for (const file of scripts(root)) {
+  for (const file of trackedScripts(root)) {
     try {
       files.set(file, readFileSync(resolve(root, file), "utf8"));
     } catch (error) {

@@ -21,6 +21,8 @@
 
 import ts from "typescript";
 
+import { parseScript } from "./scripts.mjs";
+
 const RUNNERS = new Set(["node:test", "vitest"]);
 const REGISTERS = new Set(["test", "it", "describe", "suite"]);
 const GROUPS = new Set(["describe", "suite"]);
@@ -272,8 +274,7 @@ function optionsOf(args, functions) {
  * @returns {{title: string | null, line: number, unrun: string | null}[]}
  */
 export function testsIn(path, text) {
-  const kind = /\.[cm]?ts$/.test(path) ? ts.ScriptKind.TS : ts.ScriptKind.JS;
-  const source = ts.createSourceFile(path, text, ts.ScriptTarget.Latest, true, kind);
+  const source = parseScript(path, text);
   const bound = registeringNames(source);
   const functions = topLevelFunctions(source);
   const out = [];
