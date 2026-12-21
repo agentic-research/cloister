@@ -63,7 +63,6 @@
   "dependencies": {
     "@agentic-research/dpop": "0.3.0",
     "cbor-x": "^1.6.4",
-    "chalk": "^5.6.2",
     "smol-toml": "^1.9.0",
     "tsx": "^4.23.0",
     "yaml": "^2.9.1",

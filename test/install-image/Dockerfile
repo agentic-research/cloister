@@ -55,7 +55,7 @@ COPY . .
 # node_modules tree that hid the undeclared smol-toml dependency.
 RUN test ! -e node_modules \
   && node --input-type=module -e \
-    'for (const name of ["chalk", "smol-toml", "tsx"]) { try { await import(name); throw new Error(`${name} was present before install`); } catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; } }'
+    'for (const name of ["smol-toml", "tsx"]) { try { await import(name); throw new Error(`${name} was present before install`); } catch (error) { if (error.code !== "ERR_MODULE_NOT_FOUND") throw error; } }'
 
 # The pnpm package.json pins, from npm: this file writes no pnpm version.
 # lint/test/pnpm-pin.test.mjs runs this instruction with an npm that records
@@ -72,7 +72,7 @@ RUN task install
 # state with the same function, says a run refuses to start, and exits 0.
 # cli/test/install.test.mjs expects the same of a fresh install.
 RUN node --input-type=module -e \
-    'await Promise.all(["chalk", "smol-toml", "tsx"].map((name) => import(name)))' \
+    'await Promise.all(["smol-toml", "tsx"].map((name) => import(name)))' \
   && cloister --help \
   && { status=0; skills=$(cloister skills list --dir /workspace --color never) || status=$?; \
        printf '%s\n' "$skills"; test "$status" -eq 1; } \
