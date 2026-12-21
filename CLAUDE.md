@@ -659,7 +659,7 @@ in mind.
 ## Working in worktrees
 
 `rsry dispatch` creates worktrees under `~/.rsry/worktrees/cloister/<bead-id>/`.
-Two gotchas to know:
+Three gotchas to know:
 
 1. **`pnpm install` doesn't auto-run** when `git worktree add` creates
    a new tree. Run it manually before `task lint`.
@@ -669,6 +669,13 @@ Two gotchas to know:
    the pinned release by itself inside the repository, and the hook falls
    back to Corepack, so it fails only where `PATH` holds neither. If it
    fails before Task starts, put a pnpm on `PATH` (`npm install -g pnpm`).
+3. **The hook is the repository's, not the worktree's.** Git runs hooks
+   from one directory for every worktree (`git rev-parse --git-path
+   hooks`), so `task install-hooks`, run in any checkout, installs it for
+   all of them, and each push runs the pushing checkout's own
+   `dev/git-hooks/pre-push`. The hook clears git's repository variables
+   before the gate, so a test's git in a fixture of its own writes only the
+   fixture.
 
 Tracking bead for these: file one when they bite a real piece of
 work.

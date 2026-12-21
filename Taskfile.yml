@@ -93,23 +93,10 @@ tasks:
       - task: verify
 
   pre-push:
-    desc: "Pre-push gate — the strict verify gate, once. Wire into .git/hooks/pre-push via `task install-hooks` (or run `task pre-push` manually) to catch CI failures before the push, not after. A task runs every time, except a slow check, which is skipped only when it passed on the tree being pushed (dev/tree-stamp.mjs); a build's own tool decides what it redoes. CI runs the same gate with no record of an earlier run, so a local skip can't mask a real failure."
+    desc: "Pre-push gate — the strict verify gate, once. Install the hook that runs it with `task install-hooks` (or run `task pre-push` manually) to catch CI failures before the push, not after. A task runs every time, except a slow check, which is skipped only when it passed on the tree being pushed (dev/tree-stamp.mjs); a build's own tool decides what it redoes. CI runs the same gate with no record of an earlier run, so a local skip can't mask a real failure."
     deps: [verify]
 
   install-hooks:
-    desc: "Symlink dev/git-hooks/* into .git/hooks/. Run once per clone so the pre-push gate fires automatically before every `git push`. The hook runs `task pre-push` without `--force`, so what it skips is a slow check that passed on the tree being pushed (dev/tree-stamp.mjs)."
+    desc: "Install each hook in dev/git-hooks where git runs it (dev/install-hooks.mjs): the directory `git rev-parse --git-path hooks` names, which every worktree of the repository shares, or core.hooksPath. What it installs runs the hook of the checkout git runs it in, so a worktree runs its own branch's hook. Run once per clone, in any of its checkouts, so the pre-push gate fires before every `git push`. The hook runs `task pre-push` without `--force`, so what it skips is a slow check that passed on the tree being pushed (dev/tree-stamp.mjs)."
     cmds:
-      - |
-        set -e
-        HOOK_DIR="$(git rev-parse --git-dir)/hooks"
-        for hook in dev/git-hooks/*; do
-          name="$(basename "$hook")"
-          target="$HOOK_DIR/$name"
-          if [ -e "$target" ] && [ ! -L "$target" ]; then
-            echo "▸ $target exists and is NOT a symlink — back it up + re-run, or move aside manually."
-            exit 1
-          fi
-          ln -sf "$(pwd)/$hook" "$target"
-          echo "▸ wired $target -> $hook"
-        done
-        echo "▸ done. Hooks fire on next git operation."
+      - node dev/install-hooks.mjs
