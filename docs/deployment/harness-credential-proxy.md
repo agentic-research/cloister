@@ -91,7 +91,9 @@ amendment). Per the [Claude Code docs](https://code.claude.com/docs/en/llm-gatew
 a subscription routes through a proxy with **`ANTHROPIC_BASE_URL` alone**:
 
 ```sh
-task harness:dev --audit    # (or just `task harness:dev` with no ANTHROPIC_API_KEY)
+# Unconfined: a confined harness cannot reach the Keychain a subscription
+# signs in through (docs/RUNNING.md, Prerequisites).
+cloister run --harness claude-code --repo /abs/path/to/repo --audit --no-sandbox
 # then, in your harness shell:
 export ANTHROPIC_BASE_URL="http://127.0.0.1:8799/vault/proxy/anthropic"
 claude

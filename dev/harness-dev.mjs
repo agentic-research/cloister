@@ -18,8 +18,8 @@
 // re-launch it — serializing its parsed flags back into environment variables
 // and spawning node to re-parse them. Reading process.env here and nowhere
 // downstream is what makes the environment an operator interface
-// (`SANDBOX=nono task harness:dev`) rather than a channel cloister uses to talk
-// to itself.
+// (`SANDBOX=nono HARNESS_WORKDIR=<abs> node dev/harness-dev.mjs`) rather than a
+// channel cloister uses to talk to itself.
 //
 // WHICH harness is a declared profile: `--target claude-code | codex` selects a
 // row in cli/lib/harness/targets.mjs, and every provider-specific value comes
@@ -61,7 +61,9 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
     `  --help            this text — mints nothing, writes nothing\n\n` +
     `  SANDBOX=nono      apply the declared default-deny confinement profile\n` +
     `  ${HARNESS_ENV.workdirs}  JSON array of writable roots (first is the harness cwd)\n` +
-    `  ${HARNESS_ENV.workdir}   single writable root; the one-path spelling\n\n` +
+    `  ${HARNESS_ENV.workdir}   single writable root; the one-path spelling\n` +
+    `                    one of the two is required under SANDBOX, and names no\n` +
+    `                    tree the run is served from, this checkout included\n\n` +
     `Prereq: \`task dev:bootstrap\` once (writes .env.local). Checked before minting.\n` +
     `Or, first-party: \`cloister run --harness <name> --repo <abs> [--repo <abs> …]\`\n`,
   );
@@ -76,11 +78,16 @@ if (process.argv.includes("--help") || process.argv.includes("-h")) {
  * are set they must AGREE on the primary — a disagreement is refused rather than
  * resolved, because either choice silently confines the harness to a tree the
  * caller did not name, and that failure looks exactly like success.
+ *
+ * Neither names no root, which the shared validator refuses: a run is confined
+ * to the roots it is given and no other. It once took the directory it was
+ * started in, which is the checkout that serves the run when it is started
+ * where the checkout's tasks run (ADR-0042, amended 2026-12-21).
  */
 export function workdirsFromEnv(env = process.env) {
   const one = env[HARNESS_ENV.workdir];
   const many = env[HARNESS_ENV.workdirs];
-  if (!many) return [resolve(one ?? process.cwd())];
+  if (!many) return one ? [resolve(one)] : [];
 
   let parsed;
   try {
@@ -159,7 +166,7 @@ export async function runBin(request, deps = {}) {
       try {
         const cfg = await loadHarnessConfig(resolve(request.root, "cluster.toml"));
         if (cfg.targets.length) {
-          errLog(`  usage: task harness:dev -- --target <${targetNames(cfg.targets).join("|")}>`);
+          errLog(`  usage: node dev/harness-dev.mjs --target <${targetNames(cfg.targets).join("|")}>`);
         }
       } catch { /* lint-allow-silent: the usage hint is a nicety; the error above is the report */ }
       return 2;

@@ -17,6 +17,8 @@ cloister run --harness claude-code --repo /abs/path/to/repo
 | | |
 |---|---|
 | the repos you name | read + write |
+| `TMPDIR` | a directory of the run's own, beneath the system's temporary directory, removed when the harness ends |
+| this cloister checkout, and each companion Worker's directory | reached by no grant, and refused as a `--repo` |
 | every other repo | `EPERM` |
 | `~/.ssh`, `~/.aws`, `~/.config/gcloud`, shell history, `~/.npmrc` | `EPERM` |
 | outbound network | `PermissionError [Errno 1]` — denied before a packet leaves |
@@ -40,6 +42,21 @@ harness's working directory.
 
 ```
 cloister run --harness claude-code --repo /abs/api --repo /abs/shared
+```
+
+The repos you name are ones the agent works on, never the cloister checkout
+that serves the run. That checkout holds the run's keys (`.dev.vars`,
+`.env.local`), the gateway's stored state (`.wrangler/`) and the gateway's
+code, which `wrangler dev` reloads when it changes, so a `--repo` that is the
+checkout, lies inside it or holds it is refused, and a run refuses to start
+when anything else it grants reaches the checkout or a companion Worker's
+directory ([ADR-0042](adr/0042-turnkey-harness-dev-run.md), amended
+2026-12-21). To have an agent work on cloister itself, give it a checkout of
+its own:
+
+```sh
+git worktree add ~/src/cloister-work
+cloister run --harness claude-code --repo ~/src/cloister-work
 ```
 
 ---
@@ -170,19 +187,23 @@ cloister run --harness claude-code --repo /abs/repo --dry-run
 ```
 
 Prints what a run of that command would be held to, read from the declaration
-a run reads: the harness, the workspaces and the harness's state directory
-(both read-write), the egress, what is denied, and the state of each skill
-`cluster.toml` declares. It mints nothing, writes nothing, launches nothing.
+a run reads: the harness, the workspaces, the harness's state directory and
+the run's scratch directory (all read-write), the egress, what is denied, and
+the state of each skill `cluster.toml` declares. It mints nothing, writes
+nothing, launches nothing.
 
 It refuses what a run refuses of the command and of `cluster.toml`, with exit
 2: a harness no `[[gateway.harnessTargets]]` row declares, `--audit` for a
-harness that declares no audit mode, a file the parser refuses. What it finds
-on the machine it reports, and exits 0. When a declared skill is ABSENT,
-CHANGED or UNREADABLE it says a run refuses to start; `cloister skills list`
-is the command that exits 1 on those. It checks nothing else a run needs of
-the machine
-(`.env.local`, a key, the confinement helper, the harness's executable), so a
-dry run that exits 0 has not shown that a run starts.
+harness that declares no audit mode, a file the parser refuses, a `--repo`
+given twice, inside another, or reaching the checkout. What it finds on the
+machine it reports, and exits 0. When a declared skill is ABSENT, CHANGED or
+UNREADABLE, or when a directory every confined run is granted reaches the
+checkout (a checkout under the system's temporary directory on macOS, say), it
+says a run refuses to start; `cloister skills list` is the command that exits
+1 on a skill. It checks nothing else a run needs of the machine
+(`.env.local`, a key, the confinement helper, the harness's executable and the
+install tree a run grants beside it), so a dry run that exits 0 has not shown
+that a run starts.
 
 With `--no-sandbox` it says what that run does: cloister and its shim start,
 no harness is launched, nothing is held, and no skill is verified.
@@ -204,7 +225,7 @@ which a run grants read-write: `~/.claude/skills` for Claude Code, by the
 and digest-verified** (ADR-0061), and a run reports what it saw:
 
 ```
-harness:dev — skills: 56 UNDECLARED · <root>/.harness-skills.json
+cloister — skills: 56 UNDECLARED · <root>/.harness-skills.json
 ```
 
 One line on stdout; the full picture — every skill, its digest, verified vs

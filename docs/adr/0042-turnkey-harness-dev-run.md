@@ -106,6 +106,67 @@ Cloudflare secret is kept outside the repository, and the rail cannot read it. `
 [ADR-0081](0081-cloister-is-a-core-drivers-and-features.md) §2 cites it for
 the scope of guarantee 4.
 
+### What a confined run may reach (amended 2026-12-21)
+
+A run is served from trees outside its confinement. `wrangler dev` runs the
+gateway from the cloister checkout, and each companion Worker from the
+directory its `CLOISTER_WORKER_DIR_*` variable names (a `[[services]]` row of
+`wrangler.toml`). Each tree holds what the custody this ADR builds keeps from
+the agent:
+
+- `.dev.vars`, where the run writes the dev CA's master and, in custody mode,
+  `DEV_VAULT_SEED`, which carries the provider's key;
+- `.env.local`, which holds the vault's key and the rest of the local
+  configuration;
+- `.wrangler/`, the Worker's stored state, the vault's sealed credentials among
+  it;
+- the Worker's source, which `wrangler dev` reloads when a file it bundled
+  changes, so a write there is code the gateway runs with its keys.
+
+`task harness:dev` granted the checkout itself (`--repo "$PWD"`), and a run
+given no root granted the directory it was started in.
+
+So no grant of a confined run reaches a tree it is served from: a grant is not
+the tree, does not lie inside it and does not hold it. Every grant is held, not
+only the roots a command names: the system directories every confined run is
+given, the harness's runtime, state and install directories, its config file
+and skills store, and the run's scratch directory, which are the one list the
+policy writes (`runFilesystem` and `servedOverlaps`,
+`cli/lib/harness/run-filesystem.mjs`). A path is read as the kernel reads it
+when it applies a grant: every link followed, and each directory known by its
+device and inode, so a link to the checkout, or its name in another case on a
+volume that ignores case, is the checkout. A path that does not exist yet is
+placed by its nearest ancestor that does.
+
+- A root the command names that reaches a tree is the command's error: a run
+  and `cloister run --dry-run` refuse it alike, with exit 2.
+- Any other grant that reaches one is the machine's, a checkout beneath a
+  directory every run reads, say. A run refuses it before it mints anything,
+  with exit 2, and the dry run, which describes the machine, reports it under
+  the grants it lists.
+
+A run grants only the roots it is given: none is assumed, and
+`task harness:dev` passes its arguments to `cloister run`, which requires
+`--repo`. An agent that works on cloister itself works in a checkout of its
+own (`git worktree add`), and the run is served from this one. A harness
+executable whose path a run cannot resolve is refused, since its install tree
+is a grant the run could not hold to the rule; it had been left out of the
+policy without a word.
+
+The agent's scratch directory, its `TMPDIR`, was `.harness-scratch` in the
+checkout: one directory every run shared and none removed, inside the tree
+that serves the run. Each run now makes its own beneath the system's temporary
+directory, `cloister-run-<uuid>`, readable by its user alone, when the agent
+starts, and removes it once the agent has ended. The removal follows no link
+it finds there, since the agent wrote the tree, and waits for the agent, so
+nothing writes the tree while it is walked.
+
+What a path lies beneath is read along its own ancestors, so a tree mounted a
+second time beneath a grant (a bind mount, a firmlink on macOS) is not found
+there. The dry run does not resolve the harness, so it does not hold the
+install tree. `cli/test/harness/checkout-roots.test.mjs` holds the rule, and
+`cli/test/harness/run-scratch.test.mjs` the scratch directory.
+
 ## Consequences
 
 - A developer runs Claude Code / Codex in cloister with **one command**, key

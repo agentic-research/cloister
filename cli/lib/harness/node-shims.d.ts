@@ -13,6 +13,12 @@ declare module "node:child_process" {
   export interface ChildProcess {
     kill(signal?: string): boolean;
     on(event: "exit" | "close" | "error", cb: (arg?: unknown) => void): void;
+    // A run waits for the agent to end before it removes the agent's scratch
+    // directory (./run-filesystem.mjs).
+    once(event: "exit", cb: () => void): void;
+    exitCode: number | null;
+    signalCode: string | null;
+    pid?: number;
   }
   export function spawn(
     command: string,
@@ -47,9 +53,17 @@ declare module "node:fs" {
   export function rmSync(path: string, options?: { force?: boolean; recursive?: boolean }): void;
   export function existsSync(path: string): boolean;
   export function readdirSync(path: string): string[];
+  // ./run-filesystem.mjs tells two names of one directory apart by the file
+  // each names, its device and inode, read whole as bigints.
+  export function statSync(path: string, options: { bigint: true }): { dev: bigint; ino: bigint; isDirectory(): boolean };
   export function statSync(path: string): { isDirectory(): boolean };
   export function realpathSync(path: string): string;
-  export function mkdirSync(path: string, options?: { recursive?: boolean }): void;
+  // The platform's realpath(3), which also writes each name in the case the
+  // volume stores it.
+  export namespace realpathSync {
+    function native(path: string): string;
+  }
+  export function mkdirSync(path: string, options?: { recursive?: boolean; mode?: number }): void;
   export function lstatSync(path: string): { isSymbolicLink(): boolean };
   export function accessSync(path: string, mode?: number): void;
   export const constants: { X_OK: number };
@@ -62,12 +76,14 @@ declare module "node:crypto" {
   }
   export function createHash(algorithm: string): Hash;
   export function randomBytes(size: number): { toString(encoding: "hex"): string };
+  export function randomUUID(): string;
 }
 
 declare module "node:os" {
   export function homedir(): string;
   export function platform(): string;
   export function arch(): string;
+  export function tmpdir(): string;
 }
 
 declare module "node:path" {

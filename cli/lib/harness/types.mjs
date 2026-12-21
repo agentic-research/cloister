@@ -69,7 +69,9 @@ export class PreconditionError extends Error {
  * @property {string[]} workdirs  The writable roots, in the order given. The
  *                                FIRST is the primary and becomes the harness's
  *                                cwd, so order is meaningful and is never sorted.
- *                                Absolutized by resolvePlan.
+ *                                Absolutized by resolvePlan. Required: none is
+ *                                assumed, and none may reach a tree the run is
+ *                                served from (./run-filesystem.mjs).
  * @property {string|null} [harnessBin]  Declared executable override.
  * @property {string[]} [harnessArgs]    Passed through to the harness verbatim.
  * @property {string} [stateDir]         Overrides the target's declared state dir.
@@ -143,7 +145,10 @@ export class PreconditionError extends Error {
  *                                 cannot narrow a writable parent, so the fix
  *                                 is to move the bytes, not the grant.
  * @property {string} scratchDir   Per-run scratch, replacing the shared /tmp
- *                                 grant. Two runs no longer share a writable
+ *                                 grant: a directory of the run's own beneath
+ *                                 the system's temporary directory, made when
+ *                                 the agent starts and removed once it has
+ *                                 ended. Two runs no longer share a writable
  *                                 path neither declared.
  * @property {string} configFile   The harness config FILE — a SIBLING of the
  *                                 state dir (`~/.claude.json` beside
@@ -155,6 +160,10 @@ export class PreconditionError extends Error {
  *                                 — a manifest field would restate it and rot.
  * @property {string} harnessBin   Absolute: declared entryPoint or $PATH-resolved.
  * @property {string[]} harnessArgs
+ * @property {{grants: import("./run-filesystem.mjs").Grant[], deny: {path: string}[]}} filesystem
+ *                                 What the run grants on the file system, held
+ *                                 to the trees it is served from when it was
+ *                                 resolved. The policy writes this list.
  */
 
 /**
@@ -174,6 +183,8 @@ export class PreconditionError extends Error {
  *                                         minting (ADR-0061).
  * @property {AuthPlan} auth
  * @property {SandboxPlan|null} sandbox
+ * @property {CompanionWorker[]} companions  The Workers a launch starts beside
+ *                                         cloister; none for --setup-only.
  * @property {string} shimPort
  * @property {string} baseUrl
  * @property {boolean} setupOnly
@@ -265,7 +276,25 @@ export class PreconditionError extends Error {
  * @property {Function} [resolveNativeHelper]
  * @property {Function} [startLocalRouter]
  * @property {(o: {root: string, env?: Record<string,string|undefined>, log?: (m: string) => void}) => Promise<void>} [ensureWorkerArtifacts]
- * @property {(wranglerToml: string, env?: Record<string,string|undefined>) => {binding:string, service:string, dir:string|null, envVar:string, port:number}[]} [resolveCompanionWorkers]
+ * @property {(root: string, env: Record<string,string|undefined>) => CompanionWorker[]} [companionWorkers]
+ *   The Workers a launch starts beside cloister; the checkout's wrangler.toml
+ *   by default.
+ * @property {(options: {home: string}) => import("./run-filesystem.mjs").SystemGrants} [systemGrants]
+ *   The system paths every confined run is granted (./system-grants.mjs).
+ * @property {() => number} [getuid]  Whose runtime directory a run grants.
+ * @property {() => string} [tmpdir]  Where a run makes its scratch directory.
+ * @property {(path: string) => string} [realpathSync]
+ *   Follows the harness's executable to the install tree a run grants, and a
+ *   relocated skills link to its store.
+ * @property {(path: string, options: {mode: number}) => void} [mkdirSync]
+ * @property {(dir: string) => {status: number | null, error?: Error}} [removeTree]
+ *   Removes the run's scratch directory once the agent has ended.
+ */
+
+/**
+ * A Worker a launch starts beside cloister (`resolveCompanionWorkers`).
+ *
+ * @typedef {{binding: string, service: string, dir: string | null, envVar: string, port: number}} CompanionWorker
  */
 
 export {};

@@ -97,7 +97,10 @@ __pycache__/
 .harness-confinement.json
 # Load-event receipt for skills (ADR-0061). Runtime-only, regenerated per run.
 .harness-skills.json
-# Per-run scratch (replaces the shared /tmp grant). Runtime-only.
+# The scratch a run kept in the checkout, which every run shared and none
+# removed. A run's scratch is now its own, beneath the system's temporary
+# directory (ADR-0042, amended 2026-12-21); ignored so a checkout an earlier
+# run wrote it into does not offer it to commit.
 .harness-scratch/
 .cloister/
 # S1 confinement binary build dir (tools/harness-sandbox is a standalone crate)

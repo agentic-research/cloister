@@ -49,6 +49,11 @@ const PROJECT_FILES = [
   // generate`, which renders gateway/config.capnp from the checkout's
   // config.capnp (ADR-0090 §2).
   "config.capnp",
+  // The checkout's wrangler config: a run serves the gateway from the
+  // checkout with `wrangler dev`, and the dry run reads the companion Workers
+  // it names, since no grant of the run may reach their directories (ADR-0042,
+  // amended 2026-12-21).
+  "wrangler.toml",
   "manifest",
   // The published cluster.toml schema: the parser reads it to refuse a key it
   // does not define, so a checkout without it cannot parse cluster.toml.
@@ -180,9 +185,14 @@ test("task install bootstraps dependencies before exposing a usable CLI", async 
   const shimDir = join(root, "shim");
   const toolLog = join(root, "tool.log");
   // The installed command reads the skills of the harness it would launch
-  // from the home directory, so the fresh machine has one of its own.
-  const home = join(root, "home");
-  mkdirSync(home);
+  // from the home directory, so the fresh machine has one of its own. It lies
+  // outside the checkout, as a home does: a confined run grants the harness's
+  // state there, and a run grants nothing in the tree that serves it
+  // (ADR-0042, amended 2026-12-21).
+  const home = mkdtempSync(join(tmpdir(), "cloister-install-home-"));
+  // The directory a confined run is asked to work in: a repository of the
+  // operator's own, which the checkout is not.
+  const repo = mkdtempSync(join(tmpdir(), "cloister-install-repo-"));
   makePnpmShim(root, shimDir);
   makeCargoShim(shimDir);
 
@@ -253,9 +263,15 @@ test("task install bootstraps dependencies before exposing a usable CLI", async 
       { args: ["skills", "list", "--dir", root], status: 1, stdout: /declared and ABSENT/, includes: [`0 skill(s) in ${skillsDir}:`] },
       { args: ["cluster", "generate", "--check", "--dir", root], stdout: /all projections match/ },
       {
-        args: ["run", "--dry-run", "--repo", root],
+        args: ["run", "--dry-run", "--repo", repo],
         stdout: /DRY RUN/,
         includes: [`  skills:       ${skillsDir}`, ...absent, "A run refuses to start:"],
+      },
+      // The checkout serves the run, so it is never a run's --repo.
+      {
+        args: ["run", "--dry-run", "--repo", root],
+        status: 2,
+        stderrIncludes: [`--repo ${root} is the checkout that serves this run.`],
       },
     ];
     for (const check of smoke) {
@@ -276,12 +292,17 @@ test("task install bootstraps dependencies before exposing a usable CLI", async 
         check.status ?? 0,
         `installed CLI failed: ${check.args.join(" ")}\nstdout:\n${cli.stdout}\nstderr:\n${cli.stderr}`,
       );
-      assert.match(cli.stdout, check.stdout);
+      if (check.stdout) assert.match(cli.stdout, check.stdout);
       for (const text of check.includes ?? []) {
         assert.ok(cli.stdout.includes(text), `${check.args.join(" ")} says ${JSON.stringify(text)}:\n${cli.stdout}`);
+      }
+      for (const text of check.stderrIncludes ?? []) {
+        assert.ok(cli.stderr.includes(text), `${check.args.join(" ")} says ${JSON.stringify(text)}:\n${cli.stderr}`);
       }
     }
   } finally {
     rmSync(root, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true });
+    rmSync(repo, { recursive: true, force: true });
   }
 });

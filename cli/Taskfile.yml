@@ -90,14 +90,14 @@ tasks:
       - node bin/cloister.mjs dev serve
 
   harness:dev:
-    desc: "Compatibility alias for `cloister run --repo $PWD`. Prefer `--harness`; `--target` remains accepted with a warning."
+    desc: "Compatibility alias for `cloister run`: name each repository the harness may touch, `task harness:dev -- --repo <abs>`. The checkout that serves the run is never one (ADR-0042). Prefer `--harness`; `--target` remains accepted with a warning."
     cmds:
-      - node bin/cloister.mjs run --repo "$PWD" {{.CLI_ARGS}}
+      - node bin/cloister.mjs run {{.CLI_ARGS}}
 
   harness:dev:setup:
-    desc: "Compatibility alias for setup-only `cloister run`."
+    desc: "Compatibility alias for setup-only `cloister run`: `task harness:dev:setup -- --repo <abs>`."
     cmds:
-      - node bin/cloister.mjs run --repo "$PWD" --setup-only {{.CLI_ARGS}}
+      - node bin/cloister.mjs run --setup-only {{.CLI_ARGS}}
 
   cluster:emit:check-drift:
     desc: "First-party no-write generation check for cluster.compose.yaml and every other projection `cloister cluster generate` writes."

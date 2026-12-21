@@ -10,7 +10,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +41,19 @@ const INERT = {
   writeFileSync: () => assert.fail("describing a run writes nothing"),
   execFileSync: () => assert.fail("describing a run starts nothing"),
   spawn: () => assert.fail("describing a run starts nothing"),
+  mkdirSync: () => assert.fail("describing a run makes nothing"),
+  // What the machine grants every confined run, and the Workers that serve
+  // beside the gateway, are the test's: none of either.
+  systemGrants: () => ({ readDirectories: [], readWriteDirectories: [], readFiles: [] }),
+  companionWorkers: () => [],
 };
+
+/** A confined run's request for a repository of the test's own. */
+function confined(t) {
+  const repo = mkdtempSync(join(tmpdir(), "describe-run-repo-"));
+  t.after(() => rmSync(repo, { recursive: true, force: true }));
+  return { provider: "nono", workdirs: [repo], label: "--repo" };
+}
 
 const declaring = (skills, config = SHIPPED) => async () => ({ ...config, skills });
 
@@ -50,10 +62,12 @@ test("a confined run is described by the declared target's state directory and e
   const home = homeDir(t, target.stateDir, ["held", "moved", "extra"]);
   const skillsDir = join(home, target.stateDir, "skills");
   const pin = digestSkillDir(join(skillsDir, "held"));
-  const described = await describeRun({ root: "/nowhere", targetName: null, confined: true }, {
+  const described = await describeRun({ root: "/nowhere", targetName: null, sandbox: confined(t) }, {
     ...INERT,
     env: {},
     homedir: () => home,
+    // The run's scratch goes beneath the system's temporary directory.
+    tmpdir: () => home,
     loadHarnessConfig: declaring([
       { name: "held", digest: pin },
       { name: "moved", digest: NO_SUCH_PIN },
@@ -64,6 +78,9 @@ test("a confined run is described by the declared target's state directory and e
   assert.deepEqual(described.confined, {
     stateDir: join(home, target.stateDir),
     configFile: `${join(home, target.stateDir)}.json`,
+    // Named by the run that makes it, so the dry run names where.
+    scratch: join(realpathSync.native(home), "cloister-run-<id>"),
+    served: [],
     skillsDir,
     skills: {
       declared: [
@@ -76,49 +93,55 @@ test("a confined run is described by the declared target's state directory and e
   });
 });
 
-test("the directory described is the one a run is granted", async (t) => {
+test("the directories described are the ones a run is granted", async (t) => {
   // `resolvePlan` resolves the sandbox a run is confined to. Both take the
-  // state directory from the declared target, under the same home.
+  // state directory from the declared target, under the same home, and the
+  // scratch directory from the same temporary directory.
   const home = homeDir(t, OTHER.stateDir, ["held"]);
   const deps = {
+    ...INERT,
     env: {},
     homedir: () => home,
+    tmpdir: () => home,
     loadHarnessConfig: declaring([]),
     exists: () => true,
     // The harness's executable and the confinement helper are the machine's.
     execFileSync: () => "/opt/harness/bin/harness\n",
+    realpathSync: (/** @type {string} */ path) => path,
     resolveNativeHelper: () => "/opt/cloister/libexec/cloister-harness",
   };
-  const workdir = mkdtempSync(join(tmpdir(), "describe-run-root-"));
-  t.after(() => rmSync(workdir, { recursive: true, force: true }));
+  const root = mkdtempSync(join(tmpdir(), "describe-run-root-"));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const sandbox = confined(t);
   const plan = await resolvePlan({
-    root: workdir,
+    root,
     targetName: OTHER.name,
     setupOnly: true,
     credentialEnv: { [OTHER.apiKeyEnv]: "a-key-for-the-test" },
-    sandbox: { provider: "nono", workdirs: [workdir] },
+    sandbox,
   }, deps);
-  const described = await describeRun({ root: workdir, targetName: OTHER.name, confined: true }, deps);
+  const described = await describeRun({ root, targetName: OTHER.name, setupOnly: true, sandbox }, deps);
   assert.equal(described.confined.stateDir, plan.sandbox.stateDir);
   assert.equal(described.confined.configFile, plan.sandbox.configFile);
   assert.equal(described.confined.stateDir, join(home, OTHER.stateDir));
+  assert.equal(dirname(described.confined.scratch), dirname(plan.sandbox.scratchDir));
 });
 
 test("the harness named, or HARNESS_TARGET, selects the target as a run selects it", async (t) => {
   const home = homeDir(t, OTHER.stateDir);
   const deps = { ...INERT, homedir: () => home, loadHarnessConfig: declaring([]) };
-  const named = await describeRun({ root: "/nowhere", targetName: OTHER.name, confined: true }, { ...deps, env: {} });
+  const named = await describeRun({ root: "/nowhere", targetName: OTHER.name, sandbox: confined(t) }, { ...deps, env: {} });
   assert.equal(named.target.name, OTHER.name);
   assert.equal(named.confined.skillsDir, join(home, OTHER.stateDir, "skills"));
   const fromEnv = await describeRun(
-    { root: "/nowhere", targetName: null, confined: true },
+    { root: "/nowhere", targetName: null, sandbox: confined(t) },
     { ...deps, env: { HARNESS_TARGET: OTHER.name } },
   );
   assert.equal(fromEnv.target.name, OTHER.name);
 });
 
 test("an unconfined run verifies no skill, so none is read", async () => {
-  const described = await describeRun({ root: "/nowhere", targetName: null, confined: false }, {
+  const described = await describeRun({ root: "/nowhere", targetName: null, sandbox: null }, {
     ...INERT,
     env: {},
     homedir: () => assert.fail("an unconfined run is granted no state directory"),
@@ -152,7 +175,7 @@ test("it refuses what a run refuses of the declaration, in the same words", asyn
   t.after(() => rmSync(root, { recursive: true, force: true }));
   for (const { name, request, config, refusal } of cases) {
     const deps = { ...INERT, env: {}, homedir: () => root, loadHarnessConfig: declaring([], config), exists: () => true };
-    const described = await describeRun({ root, confined: true, ...request }, deps).then(
+    const described = await describeRun({ root, sandbox: confined(t), ...request }, deps).then(
       () => assert.fail(`${name}: described`),
       (error) => error,
     );
@@ -172,7 +195,7 @@ test("a cluster.toml the parser refuses is refused with its path, by the reader 
   t.after(() => rmSync(root, { recursive: true, force: true }));
   writeFileSync(join(root, "cluster.toml"), "bundles = [\n");
   await assert.rejects(
-    describeRun({ root, targetName: null, confined: true }, { ...INERT, env: {}, homedir: () => root }),
+    describeRun({ root, targetName: null, sandbox: confined(t) }, { ...INERT, env: {}, homedir: () => root }),
     (error) => error instanceof LaunchUsageError && error.message.startsWith(`${join(root, "cluster.toml")}: `),
   );
 });

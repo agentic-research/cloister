@@ -52,24 +52,26 @@ the wider disk while doing so.
 ### Run it
 
 ```sh
-SANDBOX=nono task harness:dev
+cloister run --harness claude-code --repo /abs/path/to/repo
 ```
 
 This mints a dev identity, starts cloister + the lease shim, then launches your
 harness **kernel-confined** via the `cloister-harness` binary
-(`tools/harness-sandbox/`). Without `SANDBOX=nono`, the same command prints an
+(`tools/harness-sandbox/`), confined to the repositories you name
+([`RUNNING.md`](../RUNNING.md)). With `--no-sandbox`, the same command prints an
 `export ANTHROPIC_BASE_URL=…` line and you launch the harness yourself,
 unconfined — useful for debugging, but not the isolated path.
 
 ### What it confines to
 
-`harness-dev.mjs` emits a declared policy (`.harness-policy.json`, a nono
+`cloister run` writes a declared policy (`.harness-policy.json`, a nono
 `CapabilityManifest`) and `cloister-harness` applies it. The harness gets:
 
 | Grant | Why |
 |---|---|
-| **rw** the workdir | the code it's working on |
-| **rw** `~/.claude` (harness state) | sessions, config |
+| **rw** each `--repo` | the code it's working on |
+| **rw** `~/.claude` and `~/.claude.json` (harness state) | sessions, config |
+| **rw** a scratch directory of the run's own, as `TMPDIR` | made for the run and removed when the harness ends, so no two runs share one |
 | **ro** the harness binary + system dirs | so it can actually start (dylibs, `~/.local/bin`) |
 | **network: blocked**, except **localhost `:8799`** | the vault-proxy seam — its *only* egress |
 
@@ -77,6 +79,14 @@ Everything else is denied: `~/.ssh`, `~/.aws`, `~/.config/gcloud` (named in an
 explicit deny for good measure), and every outbound host but the proxy. The
 model credential never enters the harness's environment — cloister injects it at
 the proxy and **receipts every call** (`cloister/credential-isolation/v1`).
+
+No grant reaches a tree the run is served from: the cloister checkout, which
+holds the run's keys (`.dev.vars`, `.env.local`), the gateway's state
+(`.wrangler/`) and the code `wrangler dev` reloads, and each companion Worker's
+directory. A run checks every grant against them, a system directory as much
+as a `--repo`, and refuses to start when one is the tree, lies inside it or
+holds it ([ADR-0042](../adr/0042-turnkey-harness-dev-run.md), amended
+2026-12-21).
 
 ### What is proven today
 
