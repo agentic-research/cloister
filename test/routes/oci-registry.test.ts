@@ -9,45 +9,15 @@
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import { OciRegistryRoute } from "../../src/routes/oci-registry.js";
-import { type Digest } from "../../src/storage/types.js";
+import { blobStoreStub } from "../../src/blob-store.js";
+import { trustStoreStub } from "../../src/trust-store.js";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
-
-interface BlobStoreRpc {
-  put(bytes: Uint8Array): Promise<Digest>;
-  get(digest: Digest): Promise<Uint8Array | null>;
-  has(digest: Digest): Promise<boolean>;
-}
-
-interface TrustStoreRegistryRpc {
-  upsertRegistryTag(
-    repo: string, tag: string, manifestDigest: string, nowMs: number,
-  ): Promise<void>;
-  getRegistryManifestDigestForTag(repo: string, tag: string): Promise<string | null>;
-  listRegistryTagsForRepo(repo: string): Promise<string[]>;
-  listRegistryRepos(): Promise<string[]>;
-  // ADR-0029 (cloister-7c0a0b): the OCI pull route consults this.
-  // Tests that pre-populate BlobStore directly (bypassing the push
-  // route) MUST also write membership, otherwise the new pull-gate
-  // returns 404.
-  hasRegistryMembership(
-    repo: string, digest: string, kind: "blob" | "manifest",
-  ): Promise<boolean>;
-  recordRegistryMembership(
-    repo: string, digest: string, kind: "blob" | "manifest",
-    nowMs: number, peerFp?: string | null,
-  ): Promise<void>;
-}
-
-function blobStoreStub() {
-  return env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as
-    DurableObjectStub & BlobStoreRpc;
-}
-
-function trustStoreStub() {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as
-    DurableObjectStub & TrustStoreRegistryRpc;
-}
+//
+// ADR-0029 (cloister-7c0a0b): the OCI pull route consults the TrustStore's
+// membership index. Tests that pre-populate BlobStore directly (bypassing
+// the push route) MUST also write membership (`recordRegistryMembership`),
+// otherwise the pull-gate returns 404.
 
 function makeReq(path: string, method: "GET" | "HEAD" = "GET"): Request {
   return new Request(`http://x${path}`, { method });
@@ -154,7 +124,7 @@ describe("OciRegistryRoute — /v2/_catalog", () => {
   });
 
   it("returns all repos with at least one tag, lex-ascending", async () => {
-    const trust = trustStoreStub();
+    const trust = trustStoreStub(env);
     const digest = "sha256:" + "a".repeat(64);
     await trust.upsertRegistryTag("notme",            "0.1.0",  digest, 1_000);
     await trust.upsertRegistryTag("cloister/router",  "latest", digest, 1_000);
@@ -179,7 +149,7 @@ describe("OciRegistryRoute — tags/list", () => {
   });
 
   it("lists tags lex-ascending for a known repo", async () => {
-    const trust = trustStoreStub();
+    const trust = trustStoreStub(env);
     const digest = "sha256:" + "b".repeat(64);
     await trust.upsertRegistryTag("notme", "0.1.0",  digest, 1_000);
     await trust.upsertRegistryTag("notme", "latest", digest, 1_000);
@@ -193,7 +163,7 @@ describe("OciRegistryRoute — tags/list", () => {
   });
 
   it("supports multi-segment repo names", async () => {
-    const trust = trustStoreStub();
+    const trust = trustStoreStub(env);
     const digest = "sha256:" + "c".repeat(64);
     await trust.upsertRegistryTag("cloister/router", "0.1.0", digest, 1_000);
 
@@ -234,9 +204,9 @@ describe("OciRegistryRoute — manifest pull", () => {
     };
     const manifestBytes = new TextEncoder().encode(JSON.stringify(manifest));
 
-    const blob   = blobStoreStub();
+    const blob   = blobStoreStub(env);
     const digest = await blob.put(manifestBytes);
-    const trust  = trustStoreStub();
+    const trust  = trustStoreStub(env);
     await trust.upsertRegistryTag("notme", "0.1.0", "sha256:" + digest, 1_000);
     await trust.recordRegistryMembership("notme", digest, "manifest", 1_000);
 
@@ -256,9 +226,9 @@ describe("OciRegistryRoute — manifest pull", () => {
     const bytes = new TextEncoder().encode(
       JSON.stringify({ schemaVersion: 2, mediaType: "application/vnd.oci.image.index.v1+json" }),
     );
-    const blob   = blobStoreStub();
+    const blob   = blobStoreStub(env);
     const digest = await blob.put(bytes);
-    const trust  = trustStoreStub();
+    const trust  = trustStoreStub(env);
     await trust.recordRegistryMembership("notme", digest, "manifest", 1_000);
 
     const res = await route.handle(
@@ -273,9 +243,9 @@ describe("OciRegistryRoute — manifest pull", () => {
 
   it("HEAD returns headers + empty body when manifest exists", async () => {
     const bytes  = new TextEncoder().encode(JSON.stringify({ schemaVersion: 2 }));
-    const blob   = blobStoreStub();
+    const blob   = blobStoreStub(env);
     const digest = await blob.put(bytes);
-    const trust  = trustStoreStub();
+    const trust  = trustStoreStub(env);
     await trust.upsertRegistryTag("notme", "latest", "sha256:" + digest, 1_000);
     await trust.recordRegistryMembership("notme", digest, "manifest", 1_000);
 
@@ -288,9 +258,9 @@ describe("OciRegistryRoute — manifest pull", () => {
 
   it("falls back to OCI v1 default media type when manifest is not JSON", async () => {
     const bytes  = new TextEncoder().encode("not-json-bytes");
-    const blob   = blobStoreStub();
+    const blob   = blobStoreStub(env);
     const digest = await blob.put(bytes);
-    const trust  = trustStoreStub();
+    const trust  = trustStoreStub(env);
     await trust.recordRegistryMembership("x", digest, "manifest", 1_000);
 
     const res = await route.handle(
@@ -304,7 +274,7 @@ describe("OciRegistryRoute — manifest pull", () => {
   });
 
   it("404 when the tag-index points at a digest absent from BlobStore", async () => {
-    const trust = trustStoreStub();
+    const trust = trustStoreStub(env);
     await trust.upsertRegistryTag(
       "notme", "0.9.9",
       "sha256:" + "f".repeat(64),
@@ -339,9 +309,9 @@ describe("OciRegistryRoute — blob pull", () => {
     const payload = new Uint8Array(1024);
     for (let i = 0; i < payload.length; i++) payload[i] = (i * 31 + 7) & 0xff;
 
-    const blob   = blobStoreStub();
+    const blob   = blobStoreStub(env);
     const digest = await blob.put(payload);
-    const trust  = trustStoreStub();
+    const trust  = trustStoreStub(env);
     await trust.recordRegistryMembership("cloister", digest, "blob", 1_000);
 
     const res = await route.handle(
@@ -361,9 +331,9 @@ describe("OciRegistryRoute — blob pull", () => {
   });
 
   it("HEAD returns 200 + content headers when blob exists", async () => {
-    const blob   = blobStoreStub();
+    const blob   = blobStoreStub(env);
     const digest = await blob.put(new TextEncoder().encode("head-blob"));
-    const trust  = trustStoreStub();
+    const trust  = trustStoreStub(env);
     await trust.recordRegistryMembership("cloister", digest, "blob", 1_000);
     const res    = await route.handle(
       makeReq(`/v2/cloister/blobs/sha256:${digest}`, "HEAD"),

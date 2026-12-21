@@ -34,6 +34,7 @@ import { resolveCABundle } from "../storage/ca-bundle-source.js";
 import { leaseEnforced } from "./lease-gate.js";
 import { logEvent } from "../obs/log.js";
 import { verifyCertChain, type CertClaims } from "../wire/signet-verify.js";
+import { trustStoreStub } from "../trust-store.js";
 
 // ── Error codes ──────────────────────────────────────────────────────────
 //
@@ -266,14 +267,6 @@ export async function certFingerprint(certDer: Uint8Array): Promise<string> {
     .join("");
 }
 
-/**
- * Get the per-cluster TrustStore stub. Cluster is singleton today;
- * idFromName("cluster") gives us the one-and-only.
- */
-export function trustStoreStub(env: Env): DurableObjectStub {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
-}
-
 // ── Verify orchestrator ──────────────────────────────────────────────────
 
 export interface VerifiedLease {
@@ -318,37 +311,6 @@ export type VerifyError = {
   code: LeaseErrorCode;
   message: string;
 };
-
-/** TrustStore stub method shape — RPC over the DO binding. */
-interface TrustStoreRpc {
-  upsertLeaseCounter(
-    peerFp: string,
-    certFp: string,
-    nonce: string,
-    ts: number,
-  ): Promise<{ seq: number; last_chain_hash: string }>;
-  recordSeenNonce(
-    certFp: string,
-    nonce: string,
-    tsMs: number,
-  ): Promise<{ fresh: boolean }>;
-  /**
-   * Atomic replay-check + chain advance (cloister-ee51b8). Replaces the
-   * back-to-back `recordSeenNonce` + `upsertLeaseCounter` pair on the
-   * hot path: one cross-DO RPC instead of two, and the two writes
-   * commit in one `transactionSync` so a crash between them can't
-   * leave the nonce consumed but the chain un-advanced.
-   */
-  verifyLeaseAndAdvanceChain(args: {
-    peerFp: string;
-    certFp: string;
-    nonce:  string;
-    ts:     number;
-  }): Promise<
-    | { replayed: true }
-    | { replayed: false; seq: number; last_chain_hash: string }
-  >;
-}
 
 /**
  * Resolve the master pubkey to verify a cert against. Returns the active
@@ -546,7 +508,7 @@ export async function verifyAndUpsertLease(args: {
   // model §6.2.3 + §6.2.8.
   const certFp = await certFingerprint(headers.certDer);
   const nonceB64 = b64encode(headers.nonce);
-  const trustStore = trustStoreStub(args.env) as DurableObjectStub & TrustStoreRpc;
+  const trustStore = trustStoreStub(args.env);
 
   const result = await trustStore.verifyLeaseAndAdvanceChain({
     peerFp: claims.peerFp,

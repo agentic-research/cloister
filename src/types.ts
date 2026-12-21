@@ -1,4 +1,6 @@
 import type { CoreEnv } from "./core-env.js";
+import type { TrustStore } from "./trust-store.js";
+import type { CredentialVault } from "./vault-store.js";
 
 // JSON-RPC 2.0 wire types — `id` is string | number | null per spec §4.
 // `null` is required for parse-error responses (where the server can't read
@@ -76,13 +78,17 @@ export interface Env extends CoreEnv {
   BEAD_STORE: DurableObjectNamespace;
   // TrustStore is hypervisor-layer (singleton per cluster). Holds trust
   // state — peer_lease_counters today, peer_attestations + vault planned.
-  // Per ADR-0011 + the 2026-05-09 review. See src/trust-store.ts.
-  TRUST_STORE: DurableObjectNamespace;
+  // Per ADR-0011 + the 2026-05-09 review. See src/trust-store.ts. Typed by
+  // its class, so a stub's methods are the class's own: `trustStoreStub`
+  // there reaches the singleton.
+  TRUST_STORE: DurableObjectNamespace<TrustStore>;
   // BlobStore is hypervisor-layer (singleton per cluster). Content-
   // addressed substrate per ADR-0003 phase 1. Cross-DO writes
   // (BeadStore + TrustStore) reference the same blobs by digest;
   // idempotent puts make the multi-step handoff recoverable per
-  // ADR-0012. See src/blob-store.ts.
+  // ADR-0012. See src/blob-store.ts. Its class is a feature's, which this
+  // driver does not import (lint/layers.mjs), so the stub is typed where
+  // the class is: `blobStoreStub` there.
   BLOB_STORE: DurableObjectNamespace;
   // CredentialVault is hypervisor-layer (singleton per cluster).
   // Per-cluster credential vault — envelope-encrypted credentials,
@@ -91,8 +97,9 @@ export interface Env extends CoreEnv {
   // (enforcement model: V8-isolate + service-binding-as-syscall).
   // Identity propagation from in-cluster bundles to vault is
   // unresolved until the first workerd-bundle Worker ships — see
-  // src/vault-store.ts header comment for the open options.
-  VAULT_STORE?: DurableObjectNamespace;
+  // src/vault-store.ts header comment for the open options. Typed by its
+  // class, so a stub's methods are the class's own.
+  VAULT_STORE?: DurableObjectNamespace<CredentialVault>;
 
   // The gateway's declaration and the digests the workerd entry compares
   // when it starts (src/gateway.ts, ADR-0090 §2, §6). `cloister cluster

@@ -27,15 +27,14 @@ import {
   upsertPeerReceipt,
   type PeerReceiptRow,
 } from "../../src/storage/peer-receipts.js";
-import type { TrustStore } from "../../src/trust-store.js";
 
 /**
  * A trust store of its own for one test. The gateway's `Env` types the
- * namespace by no class, so the stub is typed here by the class the namespace
- * runs, and a call the class does not answer fails the type check.
+ * namespace by its class, so a call the class does not answer fails the type
+ * check.
  */
-function trustStore(name: string): DurableObjectStub<TrustStore> {
-  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName(name)) as DurableObjectStub<TrustStore>;
+function trustStore(name: string) {
+  return env.TRUST_STORE.get(env.TRUST_STORE.idFromName(name));
 }
 
 function receipt(overrides: Partial<PeerReceiptRow> = {}): PeerReceiptRow {

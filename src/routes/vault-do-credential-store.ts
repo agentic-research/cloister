@@ -33,17 +33,6 @@ import type {
 } from "./vault-proxy-credential-store.js";
 import { errorResponse } from "./vault-proxy.js";
 
-/** Minimal RPC surface this impl consumes — narrower than the full `VaultStoreRpc`. */
-interface VaultProxyRpc {
-  proxyRequest(
-    subjectFp: string,
-    service: string,
-    callerSub: string,
-    incomingRequest: Request,
-    declared: DeclaredService,
-  ): Promise<Response>;
-}
-
 export interface VaultDoCredentialStoreDeps {
   /** Cloister env, must include `VAULT_STORE` binding for production use. */
   env: Env;
@@ -134,7 +123,7 @@ export class VaultDoCredentialStore implements CredentialStore {
     }
 
     try {
-      const stub = ns.get(ns.idFromName(this.bundleIdName)) as DurableObjectStub & VaultProxyRpc;
+      const stub = ns.get(ns.idFromName(this.bundleIdName));
       return await stub.proxyRequest(peerFp, service, callerSub, request, declared);
     } catch (err) {
       // Obs O-OBS-4 (2026-05-18 cycle): bare catch {} dropped RPC

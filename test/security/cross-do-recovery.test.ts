@@ -50,6 +50,8 @@ import type { PeerAttestation } from "../../src/storage/peer-attestations.js";
 import type { PendingAttestation } from "../../src/storage/pending-attestations.js";
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.js";
 import { JsonRpcInvocationError } from "../../src/backends.js";
+import { blobStoreStub } from "../../src/blob-store.js";
+import type { Digest } from "../../src/storage/types.js";
 
 // ── Fault-injection seam (test-only — see src/trust-store.ts header) ────
 //
@@ -73,41 +75,7 @@ function clearFaults(): void {
   g.__cloisterTestFaults?.clear();
 }
 
-// ── TrustStore RPC surface used here ────────────────────────────────────
-
-interface TrustStoreRpc {
-  applyAttestation(args: {
-    peerFingerprint: string;
-    contentHash:     string;
-    contentType:     string;
-    scope:           string;
-    cert:            Uint8Array;
-    sig:             Uint8Array;
-    prevSelfRef:     string | null;
-    prevPeerRef:     string | null;
-    nowMs:           number;
-  }): Promise<import("../../src/storage/peer-attestations.js").ApplyAttestationResult>;
-  lastAttestationForPeer(peerFp: string): Promise<PeerAttestation | null>;
-  listAttestationsForPeer(
-    peerFp: string,
-    options?: { fromSeq?: number; limit?: number },
-  ): Promise<PeerAttestation[]>;
-  findAttestationByContent(peerFp: string, contentHash: string): Promise<PeerAttestation | null>;
-  enqueuePendingAttestation(args: {
-    peerFp:      string;
-    contentHash: string;
-    scope:       string;
-    cert:        Uint8Array;
-    sig:         Uint8Array;
-    nowMs:       number;
-  }): Promise<{ enqueued: boolean }>;
-  listPendingForPeer(peerFp: string): Promise<PendingAttestation[]>;
-  drainPendingRetries(args: {
-    nowMs:       number;
-    contentType: string;
-    limit?:      number;
-  }): Promise<{ claimed: number; committed: number; failed: number }>;
-}
+// ── The cluster TrustStore ──────────────────────────────────────────────
 
 // All tests use the CLUSTER-singleton TrustStore (per the production
 // orchestrator). Per-test isolation is via unique peer fingerprints +
@@ -115,8 +83,8 @@ interface TrustStoreRpc {
 // those values. The shared cluster TrustStore still needs its replay-
 // defense table cleared between tests (verifyLeaseAndAdvanceChain isn't
 // exercised here but the table is shared); that's done in `beforeEach`.
-const clusterTrustStore = (): DurableObjectStub & TrustStoreRpc =>
-  env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & TrustStoreRpc;
+const clusterTrustStore = () =>
+  env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
 
 // ── Pipeline orchestrator: wrapper around the production code ───────────
 //
@@ -136,7 +104,7 @@ const clusterTrustStore = (): DurableObjectStub & TrustStoreRpc =>
 
 interface PipelineResult {
   /** Digest from BlobStore.put. `null` if step 1 short-circuited (e.g. BlobStore fault). */
-  digest:          string | null;
+  digest:          Digest | null;
   /** Bead id from BeadStore.bead_create. `null` if step 1 or 2 short-circuited. */
   bead_id:         string | null;
   /** Which step failed, or null if the pipeline completed. */
@@ -146,7 +114,6 @@ interface PipelineResult {
 }
 
 async function runBeadCreatePipeline(args: {
-  trustStore:      DurableObjectStub & TrustStoreRpc;  // unused — orchestrator uses cluster stub
   repo:            string;
   title:           string;
   peerFingerprint: string;
@@ -155,7 +122,6 @@ async function runBeadCreatePipeline(args: {
   sig:             Uint8Array;
   nowMs:           number;
 }): Promise<PipelineResult> {
-  void args.trustStore;  // production orchestrator hardcodes cluster TrustStore
   // Snapshot pending count BEFORE the run so we can detect new enqueues
   // from this specific call (the orchestrator silently catches +
   // enqueues TrustStore failures, so we infer "step-3 fault → pending
@@ -264,7 +230,6 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     // seam check itself.
     const peer = freshPeer("baseline");
     const r = await runBeadCreatePipeline({
-      trustStore:      clusterTrustStore(),
       repo:            repo(),
       title:           "baseline",
       peerFingerprint: peer,
@@ -287,7 +252,6 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //               exercises the "late attestation references the last
     //               row BEFORE the fault, not a forked branch" invariant.
     const priorPipeline = await runBeadCreatePipeline({
-      trustStore:      clusterTrustStore(),
       repo:            repoPath,
       title:           "prior",
       peerFingerprint: peer,
@@ -309,7 +273,6 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //           throw; orchestrator catches + enqueues to
     //           pending_attestations.
     const faulted = await runBeadCreatePipeline({
-      trustStore:      clusterTrustStore(),
       repo:            repoPath,
       title:           "during-fault",
       peerFingerprint: peer,
@@ -330,9 +293,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
 
     // ── Assertion 1: bead row IS in BeadStore (step 2 succeeded).
     //                Read it back via the standard JSON-RPC method.
-    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath)) as DurableObjectStub & {
-      fetch(req: Request): Promise<Response>;
-    };
+    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath));
     const getReq = new Request("https://bead-store.invalid/", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -432,7 +393,6 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //           BlobStore throw and short-circuits with failedStep =
     //           "blobStorePut"; no BeadStore or TrustStore RPC issued.
     const faulted = await runBeadCreatePipeline({
-      trustStore:      clusterTrustStore(),
       repo:            repoPath,
       title:           "blob-fault-case",
       peerFingerprint: peer,
@@ -451,9 +411,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //              We can't search by digest (BeadStore doesn't index by
     //              that), but a bead_list filtered to the test title is
     //              cheap and the DO is per-repo so isolation is intact.
-    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath)) as DurableObjectStub & {
-      fetch(req: Request): Promise<Response>;
-    };
+    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath));
     const listReq = new Request("https://bead-store.invalid/", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -476,7 +434,6 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
 
     // ── Step D: retry bead_create. Should run end-to-end clean.
     const recovered = await runBeadCreatePipeline({
-      trustStore:      clusterTrustStore(),
       repo:            repoPath,
       title:           "blob-fault-case",
       peerFingerprint: peer,
@@ -492,9 +449,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(recovered.bead_id).not.toBeNull();
 
     // ── Assertion: bead row in BeadStore now has the title + digest.
-    const blobStore = env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as DurableObjectStub & {
-      has(d: string): Promise<boolean>;
-    };
+    const blobStore = blobStoreStub(env);
     expect(await blobStore.has(recovered.digest!)).toBe(true);
 
     // ── Assertion: attestation row landed for the recovered digest, no
@@ -534,7 +489,6 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //           error response, orchestrator short-circuits with
     //           failedStep = "beadStoreWrite".
     const faulted = await runBeadCreatePipeline({
-      trustStore:      clusterTrustStore(),
       repo:            repoPath,
       title:           "bead-fault-case",
       peerFingerprint: peer,
@@ -550,9 +504,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
 
     // ── Assertion: no bead row in BeadStore (write was faulted before
     //              the SQL INSERT ran).
-    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath)) as DurableObjectStub & {
-      fetch(req: Request): Promise<Response>;
-    };
+    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath));
     const listReq = new Request("https://bead-store.invalid/", {
       method: "POST",
       headers: { "content-type": "application/json" },
@@ -583,7 +535,6 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //           digest; BlobStore.put is idempotent on content, not on
     //           the call site.
     const recovered = await runBeadCreatePipeline({
-      trustStore:      clusterTrustStore(),
       repo:            repoPath,
       title:           "bead-fault-case",
       peerFingerprint: peer,
@@ -599,9 +550,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     expect(recovered.bead_id).not.toBeNull();
 
     // ── Assertion: digest landed in BlobStore.
-    const blobStore = env.BLOB_STORE.get(env.BLOB_STORE.idFromName("cluster")) as DurableObjectStub & {
-      has(d: string): Promise<boolean>;
-    };
+    const blobStore = blobStoreStub(env);
     expect(await blobStore.has(recovered.digest!)).toBe(true);
 
     // ── Assertion: attestation now in TrustStore, no pending residue.

@@ -236,10 +236,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
     //
     // We also bench them individually so callers can see which of the two
     // RPCs dominates.
-    const trustStore = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as DurableObjectStub & {
-      upsertLeaseCounter(peerFp: string, certFp: string, nonce: string, ts: number): Promise<{ seq: number; last_chain_hash: string }>;
-      recordSeenNonce(certFp: string, nonce: string, tsMs: number): Promise<{ fresh: boolean }>;
-    };
+    const trustStore = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
     const certFp = await certFingerprint(certDer);
 
     await resetTrustStore();
