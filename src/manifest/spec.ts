@@ -30,3 +30,31 @@ export function toolFromSpec(spec: McpToolSpec): McpTool {
 export function toolsFromSpecs(specs: readonly McpToolSpec[]): McpTool[] {
   return specs.map(toolFromSpec);
 }
+
+/**
+ * The tools a backend declares, and which calls are its own: with no prefix,
+ * a call of a tool it declares; with one, a call of any name that starts with
+ * it. The backend kinds whose tools are all declared in the manifest hold
+ * theirs here (`durableObject`, `serviceBinding`, `leylineNet`, `udsForward`).
+ * `mcpProxy` also reads its upstream's tools and its claims, so it decides for
+ * itself.
+ */
+export class DeclaredTools {
+  /** The tools, as `tools/list` advertises them. */
+  readonly list: McpTool[];
+
+  private readonly names: ReadonlySet<string>;
+
+  private readonly prefix: string;
+
+  constructor(specs: readonly McpToolSpec[], prefix: string) {
+    this.list = toolsFromSpecs(specs);
+    this.names = new Set(this.list.map(t => t.name));
+    this.prefix = prefix;
+  }
+
+  /** Whether a call of `toolName` is the backend's. */
+  handles(toolName: string): boolean {
+    return this.prefix === "" ? this.names.has(toolName) : toolName.startsWith(this.prefix);
+  }
+}
