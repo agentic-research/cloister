@@ -18,7 +18,6 @@ services:
   cloister-router:
     image: cloister:0.1.0
     pull_policy: never
-    container_name: cloister-cloister-router
     labels:
       - "cloister.bundle=cloister-router"
       - "cloister.tier=hypervisor"
@@ -47,7 +46,6 @@ services:
   notme-identity:
     image: ghcr.io/agentic-research/notme@sha256:56fd69dd51e5f4269f11cd541245e061ca54acd3f6f8ea52b12155b7f421b95b
     pull_policy: never
-    container_name: cloister-notme-identity
     labels:
       - "cloister.bundle=notme-identity"
       - "cloister.tier=hypervisor"
@@ -59,7 +57,6 @@ services:
   notme-proxy:
     image: ghcr.io/agentic-research/notme-proxy@sha256:fdfa077c3eecfb568879393e10c8ee7e81f04b41c31e25fb8bc479f63cffac64
     pull_policy: never
-    container_name: cloister-notme-proxy
     labels:
       - "cloister.bundle=notme-proxy"
       - "cloister.tier=hypervisor"
@@ -75,7 +72,6 @@ services:
   mache:
     image: ghcr.io/agentic-research/mache@sha256:8620a0dc2d4c2ae7f6cc1f0ee68d6823a8bc9af6a8cf01d332c08738d9203ac7
     pull_policy: never
-    container_name: cloister-mache
     labels:
       - "cloister.bundle=mache"
       - "cloister.tier=cluster"
@@ -98,7 +94,6 @@ services:
   rosary:
     image: ghcr.io/agentic-research/rosary@sha256:38aadea5d94b5f96ea43d9decd3c6f46f97c71a765fc73afd5f44387c21800ad
     pull_policy: never
-    container_name: cloister-rosary
     labels:
       - "cloister.bundle=rosary"
       - "cloister.tier=cluster"

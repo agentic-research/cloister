@@ -26,7 +26,11 @@
 //      value, `up` without it is refused by compose and starts nothing, the
 //      container is given the value from the shell or from the .env file
 //      beside the compose file, and `down` takes the cluster down without it;
-//   9. a foreground `up` stops the cluster it started on every request to stop
+//   9. two clusters on one engine whose bundles share a name both run, each in
+//      its own project (ADR-0078 §7): a second cluster, whose one bundle is
+//      named app as the first's is, starts beside the first, and its `down`
+//      takes down its own and leaves the first's app as it was;
+//  10. a foreground `up` stops the cluster it started on every request to stop
 //      (ADR-0071, amended 2026-12-22): SIGTERM, SIGHUP or SIGQUIT sent to `up`
 //      alone, and Ctrl-C or SIGTERM sent to its whole process group, as a
 //      terminal or a service manager sends them. Each ends `up` by the
@@ -73,7 +77,7 @@ const secrets = mkdtempSync(join(tmpdir(), "cloister-up-secrets-"));
 const SECRETS_PROJECT = "up-secrets";
 const SECRET_VARIABLE = "UP_SECRETS_RECEIPT_KEY";
 const { [SECRET_VARIABLE]: _unset, ...withoutSecret } = env;
-// Scenario 9's cluster, likewise.
+// The cluster of scenarios 9 and 10, likewise.
 const stops = mkdtempSync(join(tmpdir(), "cloister-up-stops-"));
 const STOPS_PROJECT = "up-stops";
 const inStops = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", stops], { encoding: "utf8", env }));
@@ -265,16 +269,27 @@ try {
   check(r.status === 0 && r.stdout.includes("compose is given no secret to take the cluster down"), `down takes it down without the variable (exit ${r.status})`);
   check(projectContainers(SECRETS_PROJECT).length === 0, "and nothing of it is left running");
 
-  // 9: a foreground `up` stops what it started on every request to stop.
-  // The compose file names a bundle's container cloister-<bundle>, whatever
-  // its project (emit-compose.mjs), and scenario 1's app still runs.
+  // 9: a second cluster whose one bundle is named app, as scenario 1's is,
+  // which still runs. Compose names each container within its project.
   writeFileSync(join(stops, "cluster.toml"), [
     "[metadata]", `name = "${STOPS_PROJECT}"`, 'version = "0.1.0"', "",
-    "[[bundles]]", 'name = "stopped"', 'kind = "external"', 'tier = "cluster"', "",
+    "[[bundles]]", 'name = "app"', 'kind = "external"', 'tier = "cluster"', "",
     "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
   ].join("\n"));
   r = inStops("generate");
-  check(r.status === 0, `generate writes the cluster a stop is sent to (exit ${r.status})`);
+  check(r.status === 0, `generate writes a second cluster, whose bundle is named app too (exit ${r.status})`);
+  const firstApp = running("app");
+  r = inStops("up", "-d");
+  const besideIt = running("app");
+  check(r.status === 0 && runningIn(STOPS_PROJECT).length === 1 && besideIt?.up && besideIt.id === firstApp?.id,
+    `it starts beside the first, whose app runs as it was (exit ${r.status})`);
+  r = inStops("down");
+  const afterDown = running("app");
+  check(r.status === 0 && projectContainers(STOPS_PROJECT).length === 0 && afterDown?.up && afterDown.id === firstApp?.id,
+    `and its down takes down its own alone (exit ${r.status})`);
+
+  // 10: a foreground `up` on the second cluster stops what it started on every
+  // request to stop.
   // `up` ends by the signal that stopped it, and with 131 for SIGQUIT, whose
   // default action writes a core (`endWith`, cli/lib/child-processes.mjs).
   for (const [signal, group] of [["SIGTERM", false], ["SIGHUP", false], ["SIGQUIT", false], ["SIGINT", true], ["SIGTERM", true]]) {
@@ -314,4 +329,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), and stops what it started on every request to stop (ADR-0071)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), runs two clusters whose bundles share a name side by side (ADR-0078 §7), and stops what it started on every request to stop (ADR-0071)");

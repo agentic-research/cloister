@@ -276,6 +276,33 @@ A launch plan starts one instance, whatever places the bundle, so
 
 Held by `cli/test/cluster/per-tenant-placements.test.mjs`.
 
+### 7. Amendment (2026-12-22): a compose file names nothing outside its project
+
+A compose file's `name:` is its cluster's `[metadata].name`, and compose
+scopes what the file names by it: the volume a state is kept in (§4) is the
+project's, `art-default_cloister-do` for this repository's cluster, and so is
+each network and each service. One field of a compose file is not scoped:
+`container_name` names a container on the whole engine. Until this amendment
+the compose file named each container `cloister-<service>`, so two clusters
+on one engine whose bundles share a name could not both run: the engine
+refused the second cluster's container, because its name was taken. The
+tests that ran several clusters on one engine gave each bundle a name of its
+own to get past that.
+
+The compose file names no container, and compose names each one within its
+project, as it names the rest. What one cluster's file names is its own,
+except what its declaration names on the host: the host port each edge port
+is published on ([ADR-0075](0075-one-graph.md) §6), which one cluster holds
+at a time. A container is found by its project and its service: through
+compose (`compose ps` of the file), or by compose's labels for the two, as
+`cluster up` reads the containers of its last run (`previousRecords`,
+`cli/lib/cluster/compose-up.mjs`).
+
+Held by `cli/test/cluster/emit-compose.test.mjs`, which holds that the file
+names no container, and by CI's compose-hold job, which starts a second
+cluster, whose bundle is named as a running cluster's is, beside it
+(`dev/compose-up-images.mjs`).
+
 ## Consequences
 
 - mache declares `workspace = "write"` and `--path /work`, and its listener
