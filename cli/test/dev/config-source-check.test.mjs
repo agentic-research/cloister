@@ -1,141 +1,80 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// Tests for config-source-check.mjs — cloister-21f273 preflight. No regex
-// assertions per operator request — substring + structural checks only.
+// Tests for config-sources.mjs, the check `task config:check` and each launch
+// of the gateway's Worker run (cloister-21f273). No regex assertions per
+// operator request — substring + structural checks only.
 //
 // Run with: node --test cli/test/dev/config-source-check.test.mjs
 
 import { test } from "node:test";
 import { strict as assert } from "node:assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import {
-  parseDotenv,
-  parseWranglerVars,
-  wranglerDevEffective,
-  findConfigSourceIssues,
-  collectConfigSourceIssues,
-  loadLocalEnv,
+  ConfigSourceError,
+  DEV_VARS,
+  assertConfigSourcesSafe,
+  configSourceProblems,
+  main,
 } from "../../lib/dev/config-sources.mjs";
 
-test("parseDotenv reads KEY=VALUE, skips comments/blanks, strips quotes", () => {
-  const m = parseDotenv('# comment\n\nA=1\nB = two\nC="quoted"\nD=env://X\n');
-  assert.equal(m.get("A"), "1");
-  assert.equal(m.get("B"), "two");
-  assert.equal(m.get("C"), "quoted");
-  assert.equal(m.get("D"), "env://X");
-  assert.equal(m.size, 4);
+/** A value that stands for a secret, which no report may hold. */
+const SECRET = "fixture-value-never-printed";
+
+/** @param {import("node:test").TestContext} t @param {Record<string, string>} files */
+function checkout(t, files) {
+  const dir = mkdtempSync(join(tmpdir(), "config-sources-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  for (const [name, text] of Object.entries(files)) writeFileSync(join(dir, name), text);
+  return dir;
+}
+
+test("a checkout with no .dev.vars has no problem, whatever else it holds", (t) => {
+  const dir = checkout(t, { ".env.local": `DEV_VAULT_KEK=${SECRET}\n`, ".env": `X=${SECRET}\n` });
+  assert.deepEqual(configSourceProblems(dir), []);
+  assertConfigSourcesSafe(dir);
 });
 
-test("parseWranglerVars reads only the [vars] table, handles quotes + trailing comments", () => {
-  const toml = [
-    "[build]",
-    'command = "x"',
-    "",
-    "[vars]",
-    'INTERLACE_ROOT_PUBKEY = ""    # base64 pubkey',
-    'LLO_MCP_URL = "http://localhost:8384/mcp"',
-    "",
-    "[[services]]",
-    'binding = "NOTME"',
-  ].join("\n");
-  const m = parseWranglerVars(toml);
-  assert.equal(m.get("INTERLACE_ROOT_PUBKEY"), "");
-  assert.equal(m.get("LLO_MCP_URL"), "http://localhost:8384/mcp");
-  assert.equal(m.has("command"), false, "must not read the [build] table");
-  assert.equal(m.has("binding"), false, "must not read the [[services]] table");
+test("a .dev.vars is refused, named, and nothing in it is printed", (t) => {
+  const dir = checkout(t, { [DEV_VARS]: `CLOISTER_MODE=dev\nDEV_VAULT_SEED=${SECRET}\n` });
+  const problems = configSourceProblems(dir);
+  assert.equal(problems.length, 1);
+  assert.ok(problems[0].startsWith(`${join(dir, DEV_VARS)} is bound by no launch`), problems[0]);
+  assert.ok(problems[0].includes("Move a value of your own to .env.local, and remove the file."), problems[0]);
+  assert.throws(
+    () => assertConfigSourcesSafe(dir),
+    (error) => error instanceof ConfigSourceError
+      && error.message.includes(join(dir, DEV_VARS))
+      && !error.message.includes(SECRET)
+      && !error.message.includes("DEV_VAULT_SEED"),
+  );
 });
 
-test("wranglerDevEffective: .dev.vars wins, then wrangler.toml, process env ignored", () => {
-  const devVars = new Map([["K", "from_devvars"]]);
-  const wranglerVars = new Map([["K", "from_wrangler"], ["J", "from_wrangler"]]);
-  assert.equal(wranglerDevEffective("K", devVars, wranglerVars), "from_devvars");
-  assert.equal(wranglerDevEffective("J", devVars, wranglerVars), "from_wrangler");
-  assert.equal(wranglerDevEffective("MISSING", devVars, wranglerVars), undefined);
+test("an empty .dev.vars is refused too: a wrangler dev started by hand binds it in place of .env.local", (t) => {
+  const dir = checkout(t, { [DEV_VARS]: "", ".env.local": `DEV_VAULT_KEK=${SECRET}\n` });
+  assert.equal(configSourceProblems(dir).length, 1);
 });
 
-test("SHADOWED: a NON-dev .dev.vars drops a .env.local value (the d2db6d bug)", () => {
-  const issues = findConfigSourceIssues({
-    envLocal: new Map([["INTERLACE_ROOT_PUBKEY", "TrP3realpubkey"]]),
-    devVars: new Map([["SOMETHING_ELSE", "x"]]), // exists, non-dev, doesn't set the key
-    wranglerVars: new Map([["INTERLACE_ROOT_PUBKEY", ""]]), // empty default
-    devVarsExists: true,
-  });
-  assert.deepEqual(issues, [{ key: "INTERLACE_ROOT_PUBKEY", kind: "shadowed" }]);
+test("config:check exits 1 on a .dev.vars and 0 without, and prints no value", (t) => {
+  const refused = checkout(t, { [DEV_VARS]: `DEV_VAULT_SEED=${SECRET}\n` });
+  const clean = checkout(t, { ".env.local": `DEV_VAULT_KEK=${SECRET}\n` });
+  /** @type {string[]} */
+  const said = [];
+  const io = { log: (/** @type {string} */ line) => { said.push(line); }, errLog: (/** @type {string} */ line) => { said.push(line); } };
+  assert.equal(main([], { ...io, root: refused }), 1);
+  assert.equal(main([], { ...io, root: clean }), 0);
+  assert.equal(said.length, 2);
+  assert.ok(said[0].startsWith("config:check: FAIL"), said[0]);
+  assert.ok(said[1].startsWith("config:check: OK"), said[1]);
+  assert.equal(said.some((line) => line.includes(SECRET)), false);
 });
 
-test("dev-mode SUPPRESSES shadow: CLOISTER_MODE=dev intentionally supersedes the surface", () => {
-  // ADR-0042 harness:dev — DEV_CA_MASTER supersedes INTERLACE_ROOT_PUBKEY, so
-  // shadowing the prod anchor is by design, not the bug.
-  const issues = findConfigSourceIssues({
-    envLocal: new Map([["INTERLACE_ROOT_PUBKEY", "real"], ["VAULT_KEK_SOURCE", "env://DEV_VAULT_KEK"]]),
-    devVars: new Map([["CLOISTER_MODE", "dev"], ["DEV_CA_MASTER", "m"]]),
-    wranglerVars: new Map([["INTERLACE_ROOT_PUBKEY", ""], ["VAULT_KEK_SOURCE", ""]]),
-    devVarsExists: true,
-  });
-  assert.deepEqual(issues, []);
-});
-
-test("CONFLICT is flagged even under dev mode (ambiguous ownership regardless)", () => {
-  const issues = findConfigSourceIssues({
-    envLocal: new Map([["DEV_CA_EPOCH", "1"]]),
-    devVars: new Map([["CLOISTER_MODE", "dev"], ["DEV_CA_EPOCH", "2"]]),
-    wranglerVars: new Map(),
-    devVarsExists: true,
-  });
-  assert.deepEqual(issues, [{ key: "DEV_CA_EPOCH", kind: "conflict" }]);
-});
-
-test("CONFLICT: both files set the key to different values", () => {
-  const issues = findConfigSourceIssues({
-    envLocal: new Map([["INTERLACE_ROOT_PUBKEY", "real"]]),
-    devVars: new Map([["INTERLACE_ROOT_PUBKEY", "ephemeral_dev"]]),
-    wranglerVars: new Map(),
-    devVarsExists: true,
-  });
-  assert.deepEqual(issues, [{ key: "INTERLACE_ROOT_PUBKEY", kind: "conflict" }]);
-});
-
-test("no issue when .dev.vars also declares the key with the SAME value", () => {
-  const issues = findConfigSourceIssues({
-    envLocal: new Map([["K", "v"]]),
-    devVars: new Map([["K", "v"]]),
-    wranglerVars: new Map(),
-    devVarsExists: true,
-  });
-  assert.deepEqual(issues, []);
-});
-
-test("no issue without .dev.vars — process env flows through (cloister dev serve)", () => {
-  const issues = findConfigSourceIssues({
-    envLocal: new Map([["INTERLACE_ROOT_PUBKEY", "real"]]),
-    devVars: new Map(),
-    wranglerVars: new Map([["INTERLACE_ROOT_PUBKEY", ""]]),
-    devVarsExists: false,
-  });
-  assert.deepEqual(issues, []);
-});
-
-test("loadLocalEnv merges .env.local over a copied environment", () => {
-  const root = new URL("./fixtures/config-source-env/", import.meta.url);
-  const env = loadLocalEnv(root, { KEEP: "base", REPLACED: "old" }, {
-    existsSync: () => true,
-    readFileSync: () => "REPLACED=new\nADDED=present\n",
-  });
-  assert.deepEqual(env, { KEEP: "base", REPLACED: "new", ADDED: "present" });
-});
-
-test("empty .env.local value is not a lost secret (no false shadow)", () => {
-  const issues = findConfigSourceIssues({
-    envLocal: new Map([["OPTIONAL", ""]]),
-    devVars: new Map([["CLOISTER_MODE", "dev"]]),
-    wranglerVars: new Map(),
-    devVarsExists: true,
-  });
-  assert.deepEqual(issues, []);
-});
-
-test("collectConfigSourceIssues on the live repo does not throw and returns an array", () => {
-  // In CI there is no .env.local → []. Locally it reflects the real dev files.
-  // Either way it must be a clean array (no crash on the real wrangler.toml).
-  const issues = collectConfigSourceIssues();
-  assert.ok(Array.isArray(issues));
+test("the check reads whether the file exists through its seam, and nothing else", () => {
+  /** @type {string[]} */
+  const asked = [];
+  const problems = configSourceProblems("/checkout", { existsSync: (path) => { asked.push(path); return true; } });
+  assert.deepEqual(asked, [`/checkout/${DEV_VARS}`]);
+  assert.equal(problems.length, 1);
 });

@@ -7,11 +7,13 @@
 // gateway from the cloister checkout, and each companion Worker from a
 // directory of its own, and each tree holds what the run keeps from the agent:
 // the Worker's source, which wrangler reloads when it changes, so a write there
-// is code the gateway runs with its keys and the network; and the files a run
-// keeps its keys and state in, `.dev.vars` (the custody key and the dev CA's
-// master), `.env.local` (the vault's key) and `.wrangler/` (the gateway's
-// stored state). A grant that reaches one of those trees, to read it or to
-// write it, hands the agent what its confinement is for.
+// is code the gateway runs with its keys and the network; and the files the
+// gateway keeps its keys and state in, `.env.local` (the vault's key) and
+// `.wrangler/` (its stored state). A grant that reaches one of those trees, to
+// read it or to write it, hands the agent what its confinement is for. What a
+// run gives the gateway, the custody key and the dev CA's master among it, is
+// kept in a directory of the run's own, which no grant reaches either
+// (`withheldTrees`, ADR-0042, amended 2026-12-22).
 //
 // So a run's grants are one list (`runFilesystem`), which the run's confinement
 // manifest states (`confinementManifest`) and which `withheldOverlaps` holds to
@@ -207,9 +209,15 @@ export function harnessRuntimeDir(uid) {
 /** Why no grant reaches a tree a run is served from, as a refusal ends. */
 const SERVED =
   "A tree a run is served from holds the source wrangler dev runs, which it reloads when it changes, " +
-  "and the files the run keeps its keys and state in (.dev.vars, .env.local, .wrangler/), so a confined " +
+  "and the files the gateway keeps its keys and state in (.env.local, .wrangler/), so a confined " +
   "run grants the agent nothing that reaches one (ADR-0042). To have an agent work on cloister itself, " +
   "give it a checkout of its own (git worktree add) and serve the run from this one.";
+
+/** Why no grant reaches the directory runs keep their variables in, as a refusal ends. */
+const RUN_VARIABLES =
+  "Each run keeps what it gives the gateway, in custody the harness's key, in a directory of its own " +
+  "there, so a confined run grants the agent nothing that reaches it (ADR-0042, amended 2026-12-22). " +
+  "Name a directory that does not hold it, or set CLOISTER_STATE_DIR to move it.";
 
 /** Why no grant reaches a credential directory, as a refusal ends. */
 const CREDENTIALS =
@@ -258,9 +266,15 @@ export function credentialTrees(home) {
  * @param {string} root
  * @param {{service: string, envVar: string, dir: string | null}[]} companions
  * @param {string} home
+ * @param {string} runs the directory each run keeps its gateway variables in
+ *   (`resolveInstallLayout().harnessRuns`)
  */
-export function withheldTrees(root, companions, home) {
-  return [...servingTrees(root, companions), ...credentialTrees(home)];
+export function withheldTrees(root, companions, home, runs) {
+  return [
+    ...servingTrees(root, companions),
+    ...credentialTrees(home),
+    { path: runs, what: "the directory runs keep the gateway's variables in", why: RUN_VARIABLES },
+  ];
 }
 
 /** How a grant stands to a tree, as a refusal says it. */

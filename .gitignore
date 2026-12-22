@@ -88,7 +88,9 @@ tools/dolt-grpc-demo/out/
 __pycache__/
 *.pyc
 
-# ADR-0042 harness:dev — runtime dev-mode material (never committed)
+# ADR-0042 harness:dev — runtime dev-mode material (never committed). A run
+# writes no .dev.vars now, and config:check refuses one; it stays ignored so
+# one an older run left, which may hold a key, is never staged.
 .dev.vars
 .harness-dev/
 .harness-policy.json

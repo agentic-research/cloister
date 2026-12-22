@@ -107,7 +107,8 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
  * Whether `name` is one of dev mode's (ADR-0042, ADR-0053): CLOISTER_MODE,
  * which turns it on, or one of its inputs, DEV_*, as lint:no-dev-mode reads
  * them. The code reads them, and no deployment path declares them: a dev run
- * supplies them (`.dev.vars`, `task harness:dev`), and lint:no-dev-mode keeps
+ * supplies them (`cloister run`, which names `wrangler dev` a file of the
+ * run's own, cli/lib/harness/launch.mjs), and lint:no-dev-mode keeps
  * every configuration this repository ships from turning dev mode on. Unset,
  * they read as a deployment.
  */

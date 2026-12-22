@@ -2,8 +2,9 @@
 //
 // No grant of a confined run reaches a tree the run is served from (ADR-0042,
 // amended 2026-12-21), or a directory that holds the operator's credentials
+// (amended 2026-12-22), or the directory runs keep the gateway's variables in
 // (amended 2026-12-22). The checkout `wrangler dev` runs the gateway from holds
-// the run's keys (.dev.vars, .env.local), the gateway's stored state
+// the vault's key (.env.local), the gateway's stored state
 // (.wrangler/) and the code wrangler reloads when it changes, and a companion
 // Worker's directory holds its own. A run once granted the directory it was
 // started in when it was given none, and `task harness:dev` named the checkout
@@ -159,7 +160,8 @@ test("a --repo that is, holds or lies inside a directory that holds credentials 
   const { root, home, deps } = machine(t);
   mkdirSync(join(home, ".ssh"));
   const why = "A directory that holds your credentials is reached by no grant of a confined run";
-  // The home holds all three, whether each exists or not.
+  // The home holds all three, whether each exists or not, and the directory
+  // runs keep the gateway's variables in, which is cloister's state there.
   const run = await refusal(resolvePlan(request(root, [home]), deps), "--repo $HOME");
   assert.ok(run instanceof LaunchUsageError, String(run));
   assert.ok(
@@ -167,6 +169,7 @@ test("a --repo that is, holds or lies inside a directory that holds credentials 
       `--repo ${home} holds a directory that holds your credentials (${join(home, ".ssh")}).`,
       `--repo ${home} holds a directory that holds your credentials (${join(home, ".aws")}).`,
       `--repo ${home} holds a directory that holds your credentials (${join(home, ".config/gcloud")}).`,
+      `--repo ${home} holds the directory runs keep the gateway's variables in (${join(home, ".local/state/cloister/harness-runs")}).`,
       why,
     ].join("\n")),
     run.message,
@@ -176,6 +179,27 @@ test("a --repo that is, holds or lies inside a directory that holds credentials 
   assert.ok(inside.message.startsWith(`--repo ${join(home, ".ssh")} is a directory that holds your credentials.\n${why}`), inside.message);
   const dry = await refusal(describeRun(request(root, [home]), deps), "a dry run with --repo $HOME");
   assert.equal(dry.message, run.message, "the dry run refuses in the run's words");
+});
+
+test("a --repo that holds the directory runs keep the gateway's variables in is refused, and the state directory moves it", async (t) => {
+  const { root, home, repo, deps } = machine(t);
+  const state = join(home, ".local/state");
+  const runs = join(state, "cloister/harness-runs");
+  const line = `--repo ${state} holds the directory runs keep the gateway's variables in (${runs}).`;
+  const run = await refusal(resolvePlan(request(root, [state]), deps), "--repo ~/.local/state");
+  assert.ok(run instanceof LaunchUsageError, String(run));
+  assert.ok(run.message.startsWith(`${line}\nEach run keeps what it gives the gateway, in custody the harness's key, in a directory of its own there`), run.message);
+  const dry = await refusal(describeRun(request(root, [state]), deps), "a dry run with --repo ~/.local/state");
+  assert.equal(dry.message, run.message, "the dry run refuses in the run's words");
+  // One that lies inside it is refused too.
+  const inside = await refusal(resolvePlan(request(root, [join(runs, "a-run")]), deps), "--repo inside the runs directory");
+  assert.ok(inside instanceof LaunchUsageError, String(inside));
+  // Moved, it is withheld where it is, and the directory it left is a grant.
+  const moved = { ...deps, env: { CLOISTER_STATE_DIR: join(repo, "state") } };
+  const plan = await resolvePlan(request(root, [state]), moved);
+  assert.equal(dirname(plan.runDir), join(repo, "state/harness-runs"));
+  const held = await refusal(resolvePlan(request(root, [repo]), moved), "--repo holding the moved state directory");
+  assert.ok(held.message.startsWith(`--repo ${repo} holds the directory runs keep the gateway's variables in (${join(repo, "state/harness-runs")}).\n`), held.message);
 });
 
 test("a directory every confined run is granted that holds credentials refuses a run, which the dry run reports", async (t) => {

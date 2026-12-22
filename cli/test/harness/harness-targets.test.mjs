@@ -258,8 +258,8 @@ test("audit is per-target — codex is custody-only", () => {
 // ── harness:dev must be safe to ASK about (cloister-eb33d4 / eb27ae) ───────
 //
 // Both found by trying to use the script rather than read it. `--help` used to
-// fall through and mint an ephemeral dev master + cert, write .dev.vars and
-// write a confinement manifest — so asking what a command does performed its
+// fall through and mint an ephemeral dev master + cert, write the key to disk
+// and write a confinement manifest — so asking what a command does performed its
 // most security-relevant side effect. And the launch path minted FIRST, then
 // discovered a missing .env.local several steps later from `task dev`, leaving
 // a stray key per attempt.

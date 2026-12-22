@@ -95,7 +95,7 @@ tasks:
       - node bin/cloister.mjs run {{.CLI_ARGS}}
 
   harness:dev:setup:
-    desc: "Compatibility alias for setup-only `cloister run`: `task harness:dev:setup -- --repo <abs>`."
+    desc: "Compatibility alias for setup-only `cloister run`, a check of the setup that mints the identity and writes the gateway's variables, then removes them: `task harness:dev:setup -- --repo <abs>`."
     cmds:
       - node bin/cloister.mjs run --setup-only {{.CLI_ARGS}}
 

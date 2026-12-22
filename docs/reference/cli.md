@@ -84,7 +84,7 @@ A run ends when the harness does, with the harness's status, and with 1 when clo
 | `--harness <name>` |  | harness to launch (default: the declared default target) |
 | `--target <name>` |  | deprecated spelling of --harness; accepted during migration and warns once |
 | `--dry-run` |  | print what a run would be held to and the state of each declared skill, read from the declaration a run reads; mint nothing, launch nothing. Exits 0 when a declared skill is ABSENT, CHANGED or UNREADABLE, and says a run refuses to start |
-| `--setup-only` |  | mint the identity and write .dev.vars, do not launch |
+| `--setup-only` |  | mint the identity and write the gateway's variables, then remove them; launch nothing |
 | `--audit` |  | forward harness auth and emit a receipt; no key vaulted |
 | `--harness-bin <abs>` |  | absolute path to the harness executable. Required under confinement when the target declares no entryPoint, because there is no $PATH inside the sandbox — and the path is machine-local, so it belongs on the invocation rather than in a shared manifest |
 | `--no-sandbox` |  | DANGEROUS: skip kernel confinement (debugging only) |

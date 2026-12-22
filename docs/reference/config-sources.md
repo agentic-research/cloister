@@ -15,45 +15,56 @@ ADR-0010 (vault slices as the eventual binding substrate). Enforcement:
 |---|---|---|---|
 | `wrangler.toml [vars]` | yes | Cloudflare (prod) **and** `wrangler dev` | the prod var surface; `= ""` defaults for secrets |
 | `config.capnp` bindings | yes | `cloister cluster generate` (`task cluster:toml`), which renders `gateway/config.capnp` from it and `cluster.toml`, the config `workerd serve` serves (the image, `task serve:local`) | the workerd launch surface: every binding the gateway's code reads whatever the cluster, with no address or URL in it (the placement gives each address at launch, ADR-0075 §14); a connection's binding is written from `cluster.toml` |
-| `.env.local` | no (gitignored) | `task dev` sources it into the **process env** | dev `VAULT_KEK_SOURCE` + `DEV_VAULT_KEK`, optional `INTERLACE_ROOT_PUBKEY` |
-| `.dev.vars` | no (gitignored) | `wrangler dev` auto-reads it | ADR-0042 dev-mode seams (`CLOISTER_MODE=dev`, `DEV_CA_MASTER`, `DEV_VAULT_SEED`, …) |
+| `.env.local` | no (gitignored) | `wrangler dev`, named it by every launch (`task dev`, `cloister run`, `task cluster:dev`) | dev `VAULT_KEK_SOURCE` + `DEV_VAULT_KEK`, optional `INTERLACE_ROOT_PUBKEY`, and any other value of yours |
+| a run's `gateway.env` | no (outside the checkout) | `wrangler dev`, named it after `.env.local` by `cloister run` | the ADR-0042 dev-mode seams (`CLOISTER_MODE=dev`, `DEV_CA_MASTER`, `DEV_VAULT_SEED`, …), every one, an unused one empty |
 | prod secrets | no | `wrangler secret put` / CF dashboard | real prod values for the `= ""` keys |
+
+No launch reads a `.dev.vars`, and the checkout holds none: see below.
 
 ## Resolution order — the load-bearing rule
 
 The two runtimes resolve differently. This is the part that bit us:
 
-### `wrangler dev` (`task dev`, `task harness:dev`)
+### `wrangler dev` (`task dev`, `cloister run`, `task cluster:dev`)
 
 ```
-.dev.vars  >  wrangler.toml [vars]
+--var  >  the run's gateway.env  >  .env.local  >  wrangler.toml [vars]
 ```
 
-**`wrangler dev` does NOT bind the ambient process env.** So when `.dev.vars`
-exists, a value that `task dev` sourced from `.env.local` into the process env
-is **invisible to the Worker** unless `.dev.vars` (or a non-empty
-`wrangler.toml [vars]`) also declares it. That is exactly how an
-`INTERLACE_ROOT_PUBKEY` in `.env.local` got dropped to `wrangler.toml`'s `= ""`
-default — silently disabling the gate (cloister-d2db6d).
+Each launch names the files `wrangler dev` binds (`--env-file`, by absolute
+path; `cli/lib/dev/wrangler-env-files.mjs`), and wrangler binds those alone, a
+later file's value over an earlier one's and every file's over `[vars]`. A run
+names `.env.local` and then its own file; every other launch names
+`.env.local` alone, and `task smoke` names an empty file of its own. Each
+gives wrangler two of its settings, `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true`
+and `CLOUDFLARE_INCLUDE_PROCESS_ENV=false`, over the shell's, so the shell can
+neither turn the files off nor have wrangler bind its own variables: a value
+reaches the Worker only from a file it is named, or as a `--var`.
+`cli/test/dev/wrangler-env-files.test.mjs` holds this to wrangler's own reader.
 
-`task config:check` models this and **fails the `task dev` preflight** on:
+Named no file, wrangler chooses: `.dev.vars` when one exists, else `.env` and
+`.env.local`. So what it bound once turned on which files existed: the
+`.dev.vars` a run wrote dropped every value of `.env.local`, the vault's key
+among them, and an `INTERLACE_ROOT_PUBKEY` there fell back to
+`wrangler.toml`'s `= ""` default, which silently disabled the gate
+(cloister-d2db6d). No launch reads a `.dev.vars` now, and a run keeps its
+variables outside the checkout. A `wrangler dev` started by hand still binds
+one in place of `.env.local`, and an old run's may hold what it gave the
+gateway, so `task config:check` (part of `task lint`) fails on a `.dev.vars` in
+the checkout, and `task dev` and `cloister run` refuse to start beside one,
+naming the file and nothing in it.
 
-- **SHADOWED** — `.env.local` sets a non-empty value, a non-dev `.dev.vars`
-  exists but doesn't declare the key, and `wrangler.toml [vars]` has no
-  non-empty value. The `.env.local` value would be silently lost.
-- **CONFLICT** — the same key is set to **different** values in `.env.local` and
-  `.dev.vars`. `.dev.vars` wins; ownership is ambiguous.
-
-Under `CLOISTER_MODE=dev` (the ADR-0042 harness flow) SHADOWED is **suppressed**
-for the prod surface — dev seams (`DEV_CA_MASTER`, `DEV_VAULT_SEED`)
-intentionally supersede `INTERLACE_ROOT_PUBKEY` / `VAULT_KEK_SOURCE`. CONFLICT is
-still flagged regardless of mode.
+The run's file is written as wrangler reads it: each value quoted, each `$`
+escaped. One wrangler would read as something else is refused before anything
+is minted, naming the variable and never its value. wrangler also loads each
+file it is named into the environment of its own process, which it starts
+workerd with; the Worker reads only what is bound.
 
 ### `workerd serve` (`task serve:local`)
 
 Serves `gateway/config.capnp`, which `task cluster:toml` renders from
 `config.capnp` and `cluster.toml`, with the code `task build:local` builds into
-`dist/cloister` (ADR-0090 §1, §2); `.dev.vars` is not involved. Each external service's
+`dist/cloister` (ADR-0090 §1, §2); no env file is involved. Each external service's
 address is given at launch, on workerd's command line (`dev/serve-local.mjs`,
 ADR-0075 §14), and the authority of each in `CLOISTER_AUTHORITIES`, without
 which the gateway stops at start (§18). A configuration value reaches the
@@ -69,12 +80,12 @@ the file and the directory workerd has built in (`/etc/ssl/cert.pem`,
 
 `task cluster:dev` runs the gateway through `wrangler dev`, so the rule
 above it applies there: it passes each literal `cloister-router` declares as
-`--var`, and a secret is read from `.dev.vars`, under the env row's name.
+`--var`, and a secret is read from `.env.local`, under the env row's name.
 
 ### Cloudflare (prod)
 
 Reads `wrangler.toml [vars]`, with real secret values supplied out-of-band via
-`wrangler secret put`. `.env.local` / `.dev.vars` never exist in prod.
+`wrangler secret put`. `.env.local` and a run's file never exist in prod.
 
 ## Ownership: one source of truth per binding (cloister-21f273)
 
@@ -82,9 +93,11 @@ The requirement is that **each binding has one owner** — no silent
 config-vs-env override dups. Until ADR-0010 vault slices become the single
 binding substrate, the interim rule is:
 
-- **A key belongs to exactly one dev file.** If it's in `.dev.vars`, it's not
-  also in `.env.local` (and vice-versa). `task config:check` enforces this for
-  the `wrangler dev` path.
+- **Dev mode is a run's.** A run's file sets every dev-mode name the gateway
+  reads (`CLOISTER_MODE` and each `DEV_*`), an unused one empty, which the
+  gateway reads as unset, so a value of one in `.env.local` never reaches a
+  run. Every other key is `.env.local`'s. `cli/test/harness/run-variables.test.mjs`
+  holds the names to the ones TypeScript's checker finds the gateway reading.
 - **The `= ""` defaults in `wrangler.toml [vars]` are prod placeholders**, filled
   by `wrangler secret put`. An empty value never means "off" on a gated path —
   ADR-0053 makes the lease gate fail **closed** unless `CLOISTER_MODE=dev` is

@@ -67,7 +67,9 @@ gated behind the single `CLOISTER_MODE=dev` flag, and:
   incapable of shipping.
 - **Dev key material is ephemeral** — the dev master + cert + ephemeral key are
   generated per run into a gitignored dev dir (or `.env.local`), never
-  committed. The static bundle is dev-only; production always fetches from
+  committed. *(Amended 2026-12-22: into a directory of the run's own, outside
+  the checkout; see
+  [What a run gives the gateway](#what-a-run-gives-the-gateway-amended-2026-12-22).)* The static bundle is dev-only; production always fetches from
   notme + verifies the signature.
 - **The pipeline is otherwise real.** Dev changes only the *source* of the cert,
   bundle, and credential — the cert-chain verify, Ed25519 request-sig check,
@@ -115,7 +117,9 @@ directory its `CLOISTER_WORKER_DIR_*` variable names (a `[[services]]` row of
 the agent:
 
 - `.dev.vars`, where the run writes the dev CA's master and, in custody mode,
-  `DEV_VAULT_SEED`, which carries the provider's key;
+  `DEV_VAULT_SEED`, which carries the provider's key *(amended 2026-12-22: a
+  run writes them outside the checkout, in a directory no grant reaches; see
+  [What a run gives the gateway](#what-a-run-gives-the-gateway-amended-2026-12-22))*;
 - `.env.local`, which holds the vault's key and the rest of the local
   configuration;
 - `.wrangler/`, the Worker's stored state, the vault's sealed credentials among
@@ -225,6 +229,59 @@ committed are projections of one object.
 `cli/test/harness/confinement-shape.test.mjs` holds the document to the
 grants and to the pinned schema, and the crate's own tests hold each
 refusal of `capabilities_from_manifest`.
+
+### What a run gives the gateway (amended 2026-12-22)
+
+A run wrote what it gives the gateway into `.dev.vars` in the checkout: dev
+mode, the dev CA's master, and in custody the vault's seed with the
+provider's key. Named no file, `wrangler dev` binds `.dev.vars` when one
+exists and `.env` and `.env.local` otherwise, so the run's file dropped every
+value of `.env.local`, the vault's key among them, and a `.dev.vars` a run
+left behind put a later `task dev` in dev mode. The seed was a JSON text
+inside double quotes, and wrangler's reader does not unescape a quote, so
+the gateway could not parse what it read. `--setup-only` kept the file.
+
+- **Every launch names the files `wrangler dev` binds**, by absolute path
+  (`--env-file`; `cli/lib/dev/wrangler-env-files.mjs`), a later file's value
+  over an earlier one's: `task dev` and `task cluster:dev` the checkout's
+  `.env.local`, and a run `.env.local` and then a file of its own. Each sets
+  two of wrangler's settings over the operator's environment,
+  `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true` and
+  `CLOUDFLARE_INCLUDE_PROCESS_ENV=false`, so wrangler binds the files it is
+  named and no variable of its own process. wrangler also loads each into its
+  own environment, which it starts workerd with.
+- **The run's file is its own.** It is `gateway.env`, readable by the
+  operator alone and created only where none exists, in a directory of the
+  run's own, `harness-runs/<uuid>`, beneath cloister's state directory
+  (`~/.local/state/cloister`, or `$CLOISTER_STATE_DIR`), outside the
+  checkout. The run removes the directory when it ends, when its setup fails
+  once the directory is made, and under `--setup-only` once the setup has
+  been checked. No grant of a confined run reaches `harness-runs`: it is held
+  as the trees a run is served from are, and a `--repo` that holds it is
+  refused, pointing at `CLOISTER_STATE_DIR` to move it.
+- **The run writes every dev-mode name the gateway reads**: `CLOISTER_MODE`
+  and each `DEV_*` name TypeScript's checker finds the gateway's code
+  reading, one its mode does not use empty, which the gateway reads as
+  unset. So a dev-mode value in `.env.local` never reaches a run.
+- **A value reaches the gateway as written.** The seed is the JSON the vault
+  parses, and each value is written as wrangler's reader reads it back:
+  single-quoted with each `$` escaped, or in backquotes when it holds a `'`.
+  A value that reader would read as another is refused before anything is
+  minted, naming the variable and never the value: a lone surrogate, a NUL,
+  which no environment holds, a carriage return, a trailing backslash, or
+  both quotes.
+- **A `.dev.vars` in the checkout is refused** by `task dev`, `cloister run`
+  and `task lint` (`config:check`), naming the file and nothing in it. No
+  launch reads one, but a `wrangler dev` started by hand binds one in place
+  of `.env.local`, and an older run's may hold its key.
+
+`cli/test/dev/wrangler-env-files.test.mjs` holds the files and the settings
+to wrangler's own reader, through `getPlatformProxy`, which binds a Worker's
+variables as `wrangler dev` does and starts no process: every string of
+`cli/test/fixtures/awkward-strings.mjs` and of dotenv's syntax the writer
+accepts is bound as written, and the refused ones are the ones it cannot
+carry. `cli/test/harness/run-variables.test.mjs` holds the names, the
+values, the file's modes and place, and the refusals.
 
 ## Consequences
 

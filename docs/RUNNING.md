@@ -45,9 +45,9 @@ cloister run --harness claude-code --repo /abs/api --repo /abs/shared
 ```
 
 The repos you name are ones the agent works on, never the cloister checkout
-that serves the run. That checkout holds the run's keys (`.dev.vars`,
-`.env.local`), the gateway's stored state (`.wrangler/`) and the gateway's
-code, which `wrangler dev` reloads when it changes, so a `--repo` that is the
+that serves the run. That checkout holds the vault's key (`.env.local`), the
+gateway's stored state (`.wrangler/`) and the gateway's code, which
+`wrangler dev` reloads when it changes, so a `--repo` that is the
 checkout, lies inside it or holds it is refused, and a run refuses to start
 when anything else it grants reaches the checkout or a companion Worker's
 directory ([ADR-0042](adr/0042-turnkey-harness-dev-run.md), amended
@@ -212,8 +212,30 @@ no harness is launched, nothing is held, and no skill is verified.
 cloister run --harness claude-code --repo /abs/repo --setup-only
 ```
 
-Mints the ephemeral dev identity and writes `.dev.vars`, without launching. Both
-are useful for checking your setup before a demo.
+Mints the ephemeral dev identity and writes what the run gives the gateway,
+then removes both, without launching. Both are useful for checking your setup
+before a demo.
+
+### What a run gives the gateway
+
+`wrangler dev` is named two files, and binds those alone, a later file's value
+over an earlier one's: the checkout's `.env.local`, then a file of the run's
+own, `gateway.env`. That file holds dev mode and its inputs: `CLOISTER_MODE`,
+the dev CA's master and epoch, the peer the run's cert names, and in audit
+mode the service passed through, or in custody mode the key, inside the
+vault's seed. The run writes every one of them, empty when its mode does not
+use it, so a value in `.env.local` never reaches a run's dev mode. It writes
+each value as wrangler reads it, and refuses, before anything is minted, one
+wrangler would read as something else, naming the variable and not the value.
+
+The file is readable by you alone, in a directory of the run's own beneath
+`~/.local/state/cloister/harness-runs/` (`$CLOISTER_STATE_DIR/harness-runs/`
+when that is set). No grant of a confined run reaches that directory, and a
+`--repo` that holds it is refused.
+
+The checkout holds no `.dev.vars`: no launch reads one, and a `wrangler dev`
+started by hand binds one in place of `.env.local`. `task lint` refuses one
+(`config:check`), and so does each launch.
 
 ---
 
@@ -242,8 +264,9 @@ cloister's router, the shim and each companion Worker run in a process group of
 their own, and the run stops the group, so wrangler's workerd goes with it:
 SIGTERM, then SIGKILL after five seconds. The harness runs in cloister's own
 group, so the run signals the harness alone, and what the harness started is
-the harness's to stop. The run removes `.dev.vars`, the confinement manifest
-and the policy, and the run's scratch directory once the harness has ended. A
+the harness's to stop. The run removes its own directory with what it gives
+the gateway, the confinement manifest and the policy, and the run's scratch
+directory once the harness has ended. A
 stop while the identity is minted, or a mint that fails, leaves none of them.
 Only a cloister killed outright (`kill -9`) leaves them, with its processes
 still holding their ports, which the next run refuses to start on.

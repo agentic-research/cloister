@@ -107,10 +107,28 @@ echo "→ starting mache MCP server on localhost:$MACHE_PORT"
 MACHE_PID=$!
 
 echo "→ starting cloister wrangler dev on :$CLST_PORT"
+# The two settings every launch of the gateway's Worker gives wrangler, read
+# from where they are written (ENV_FILE_SETTINGS,
+# cli/lib/dev/wrangler-env-files.mjs): it binds the files it is named, and
+# none of the variables of its own process.
+WRANGLER_SETTINGS=()
+while IFS= read -r setting; do WRANGLER_SETTINGS+=("$setting"); done < <(
+  node --input-type=module -e '
+    const { ENV_FILE_SETTINGS } = await import(process.argv[1]);
+    for (const [name, value] of Object.entries(ENV_FILE_SETTINGS)) console.log(name + "=" + value);
+  ' "$CLOISTER_DIR/cli/lib/dev/wrangler-env-files.mjs"
+)
+if [[ ${#WRANGLER_SETTINGS[@]} -eq 0 ]]; then
+  echo "✗ could not read wrangler's settings from $CLOISTER_DIR/cli/lib/dev/wrangler-env-files.mjs"
+  exit 1
+fi
+# wrangler is named one file, empty, so it binds no file of the checkout
+# (.dev.vars, .env, .env.local): the posture is the one stated below.
+: > "$WORK/gateway.env"
 (
   cd "$CLOISTER_DIR"
-  # `--var key:value` overrides [vars] from wrangler.toml. Plain env vars are
-  # silently ignored by wrangler dev.
+  # `--var key:value` overrides [vars] from wrangler.toml and every file it
+  # binds. Plain env vars are silently ignored by wrangler dev.
   # Establish the dev-mode gate posture this script's header claims, rather
   # than inheriting whatever the developer's .env.local happens to hold.
   #
@@ -124,8 +142,9 @@ echo "→ starting cloister wrangler dev on :$CLST_PORT"
   # tools/list on any machine whose .env.local sets a pubkey — which is every
   # machine that has run `task dev:setup`. The gate is behaving correctly;
   # the script was simply not declaring which posture it wanted.
-  pnpm exec wrangler dev \
+  env "${WRANGLER_SETTINGS[@]}" pnpm exec wrangler dev \
     --port "$CLST_PORT" \
+    --env-file "$WORK/gateway.env" \
     --local \
     --var "CLOISTER_MODE:dev" \
     --var "INTERLACE_ROOT_PUBKEY:" \
