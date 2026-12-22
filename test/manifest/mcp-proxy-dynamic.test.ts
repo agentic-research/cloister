@@ -9,10 +9,12 @@
  *   - Concurrent first-fetches share an in-flight Promise (no thundering herd)
  *   - Asserted overrides Derived on name collision
  *   - stripPrefix removes prefix from tool name on tools/call forward
- *   - Upstream failure leaves Asserted catalog as fallback
+ *   - Upstream failure leaves Asserted catalog as fallback, and is recorded
+ *     with why; so is a roots notification or a reverse-RPC answer the
+ *     upstream was not given; a body the proxy does not read is let go of
  *   - Runtime validation rejects dynamicTools + empty handlesPrefix
  */
-import { describe, it, expect } from "vitest";
+import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import { instantiate } from "../../src/manifest/runtime.ts";
 import type { Env } from "../../src/types.ts";
@@ -51,6 +53,24 @@ interface MockFetcher {
   calls:   Array<{ url: string; method: string; body: unknown }>;
 }
 
+/** The records the proxy wrote, each read as the JSON line `logEvent` writes. */
+const recorded = (spy: MockInstance<typeof console.warn>) =>
+  spy.mock.calls.map((args) => JSON.parse(String(args[0]))).filter((e) => e.target === "mcp_proxy");
+
+/** What names the test backend's upstream in a record (`McpProxyToolBackend.upstreamFields`). */
+const UPSTREAM_FIELDS = { prefix: "mache_", serviceBinding: "", urlBinding: "MACHE_MCP_URL" };
+
+/**
+ * A body that never ends, which records that it was cancelled: a proxy that
+ * read it whole would wait on it for ever.
+ */
+function endlessBody(cancelled: { value: boolean }): ReadableStream<Uint8Array> {
+  return new ReadableStream({
+    pull(controller) { controller.enqueue(new TextEncoder().encode("x")); },
+    cancel() { cancelled.value = true; },
+  });
+}
+
 function mockFetch(respond: (method: string, body: unknown) => Response | Promise<Response>): MockFetcher {
   const calls: MockFetcher["calls"] = [];
   const fetcher: typeof fetch = async (input, init) => {
@@ -87,6 +107,8 @@ describe("McpProxyToolBackend — static (dynamicTools=false)", () => {
 // ── Derived catalog ───────────────────────────────────────────────────────
 
 describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it("fetches tools/list and re-prefixes names with handlesPrefix", async () => {
     const spec: HttpForwardBackend = {
       urlBinding: "MACHE_MCP_URL",
@@ -191,10 +213,16 @@ describe("McpProxyToolBackend — dynamic (dynamicTools=true)", () => {
     };
     const fetcher: typeof fetch = async () => new Response("bad gateway", { status: 502 });
     const b = new McpProxyToolBackend(spec, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     // Should not throw; cache stays empty, Asserted fallback wins.
     await expect(b.refreshTools(envWith("http://x/"))).resolves.toBeUndefined();
     expect(b.tools().map(t => t.name)).toEqual(["mache_pinned"]);
+    // The listing that failed is recorded, with the upstream's refusal.
+    expect(recorded(warn)).toEqual([{
+      target: "mcp_proxy", op: "list_tools", outcome: "failed", ...UPSTREAM_FIELDS,
+      err: { type: "JsonRpcInvocationError", message: "upstream tools/list returned HTTP 502: bad gateway" },
+    }]);
   });
 
   it("strips the configured prefix before forwarding tools/call", async () => {
@@ -811,6 +839,252 @@ describe("McpProxyToolBackend — protocolMode: 'auto' downgrade", () => {
     expect(initializeCount).toBe(1);
     // Derived catalog populated via the legacy path.
     expect(b.tools().map(t => t.name).sort()).toEqual(["mache_find_callers", "mache_get_overview"]);
+  });
+});
+
+// ── A failure the client's answer does not carry is recorded ─────────────
+//
+// A listing that fails leaves the tools as they were, and the client's
+// tools/list is answered all the same; a roots notification and a reverse-RPC
+// answer are best-effort. So each failure is recorded, with why, or nothing
+// says it happened. A body the proxy does not read is cancelled, never read
+// whole, so the connection is freed.
+describe("McpProxyToolBackend — a failure the client is not told of is recorded", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  const DYNAMIC: HttpForwardBackend = {
+    urlBinding: "MACHE_MCP_URL", tools: [], dynamicTools: true, stripPrefix: "mache_",
+  };
+
+  function listingRecord(err: { type: string; message: string }) {
+    return { target: "mcp_proxy", op: "list_tools", outcome: "failed", ...UPSTREAM_FIELDS, err };
+  }
+
+  it("a listing with no upstream bound is recorded, naming the binding", async () => {
+    const { fetcher, calls } = mockFetch(() => jsonResponse(TOOLS_LIST_RESULT));
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.refreshTools({} as unknown as Env);
+    expect(calls).toHaveLength(0);
+    expect(recorded(warn)).toEqual([listingRecord({
+      type: "JsonRpcInvocationError",
+      message: 'manifest: no URL var "MACHE_MCP_URL" configured — cannot list mache_* tools',
+    })]);
+  });
+
+  it("a listing the upstream refuses with a JSON-RPC error is recorded as its refusal", async () => {
+    const fetcher: typeof fetch = async () => new Response(
+      JSON.stringify({ jsonrpc: "2.0", id: 0, error: { code: -32603, message: "index not built" } }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(b.tools()).toEqual([]);
+    expect(recorded(warn)).toEqual([listingRecord({
+      type: "JsonRpcInvocationError", message: "upstream tools/list refused the call: index not built",
+    })]);
+  });
+
+  it("a listing answered with a body that is not JSON is recorded with the parser's reason", async () => {
+    const fetcher: typeof fetch = async () => new Response("<html>", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const reason = await new Response("<html>").json().then(
+      () => { throw new Error("the body parsed as JSON"); },
+      (error: unknown) => (error as Error).message,
+    );
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(recorded(warn)).toEqual([listingRecord({
+      type: "JsonRpcInvocationError",
+      message: `upstream tools/list answered with a body that cannot be read as JSON: ${reason}`,
+    })]);
+  });
+
+  it("a listing answered with JSON that is not a JSON-RPC response is recorded", async () => {
+    const fetcher: typeof fetch = async () => new Response("[1, 2]", {
+      status: 200, headers: { "Content-Type": "application/json" },
+    });
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(recorded(warn)).toEqual([listingRecord({
+      type: "JsonRpcInvocationError", message: "upstream tools/list answered with JSON that is not a JSON-RPC response",
+    })]);
+  });
+
+  it("a listing whose result lists no tools is recorded, and the tools listed before stay", async () => {
+    let listings = 0;
+    const fetcher: typeof fetch = async () => {
+      listings++;
+      return listings === 1 ? jsonResponse(TOOLS_LIST_RESULT) : jsonResponse({ tools: "none" });
+    };
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const start = Date.now();
+    const now = vi.spyOn(Date, "now").mockReturnValue(start);
+
+    await b.refreshTools(envWith("http://stub/"));
+    const listed = b.tools().map(t => t.name).sort();
+    expect(listed).toEqual(["mache_find_callers", "mache_get_overview"]);
+
+    // Past the cache's minute, the next refresh lists again.
+    now.mockReturnValue(start + 60_001);
+    await b.refreshTools(envWith("http://stub/"));
+    expect(listings).toBe(2);
+    expect(b.tools().map(t => t.name).sort()).toEqual(listed);
+    expect(recorded(warn)).toEqual([listingRecord({
+      type: "JsonRpcInvocationError", message: "upstream tools/list answered with a result that lists no tools",
+    })]);
+  });
+
+  it("a server/discover that gets no answer is a failed listing, not a protocol downgrade", async () => {
+    const seen: string[] = [];
+    const fetcher: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { method: string };
+      seen.push(body.method);
+      if (body.method === "server/discover") throw new TypeError("connection refused");
+      return jsonResponse(TOOLS_LIST_RESULT);
+    };
+    const b = new McpProxyToolBackend({ ...DYNAMIC, requiresSession: true, protocolMode: "auto" }, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.refreshTools(envWith("http://stub/"));
+    await b.refreshTools(envWith("http://stub/"));
+    // Each refresh asks server/discover again, and none falls back to initialize.
+    expect(seen).toEqual(["server/discover", "server/discover"]);
+    expect(recorded(warn)).toEqual([
+      listingRecord({ type: "TypeError", message: "connection refused" }),
+      listingRecord({ type: "TypeError", message: "connection refused" }),
+    ]);
+  });
+
+  it("in next mode a server/discover the upstream refuses is recorded, and tools/list is not asked", async () => {
+    const seen: string[] = [];
+    const fetcher: typeof fetch = async (_input, init) => {
+      seen.push((JSON.parse(String(init?.body)) as { method: string }).method);
+      return new Response("not supported", { status: 400 });
+    };
+    const b = new McpProxyToolBackend({ ...DYNAMIC, protocolMode: "next" }, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(seen).toEqual(["server/discover"]);
+    expect(recorded(warn)).toEqual([listingRecord({
+      type: "JsonRpcInvocationError", message: "upstream server/discover returned HTTP 400: not supported",
+    })]);
+  });
+
+  it("lets go of a server/discover answer unread", async () => {
+    const cancelled = { value: false };
+    const fetcher: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { method: string };
+      if (body.method === "server/discover") {
+        return new Response(endlessBody(cancelled), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return jsonResponse(TOOLS_LIST_RESULT);
+    };
+    const b = new McpProxyToolBackend({ ...DYNAMIC, protocolMode: "next" }, "mache_", fetcher);
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(cancelled.value).toBe(true);
+    expect(b.tools().map(t => t.name).sort()).toEqual(["mache_find_callers", "mache_get_overview"]);
+  });
+
+  it("a notifications/initialized the upstream refuses fails the session with its refusal", async () => {
+    const seen: string[] = [];
+    const fetcher: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { method: string };
+      seen.push(body.method);
+      if (body.method === "initialize") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 0, result: { protocolVersion: "2024-11-05" } }), {
+          status: 200, headers: { "Content-Type": "application/json", "Mcp-Session-Id": "sid-1" },
+        });
+      }
+      if (body.method === "notifications/initialized") return new Response("unknown session", { status: 400 });
+      return jsonResponse(TOOLS_LIST_RESULT);
+    };
+    const b = new McpProxyToolBackend({ ...DYNAMIC, requiresSession: true }, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(seen).toEqual(["initialize", "notifications/initialized"]);
+    expect(recorded(warn)).toEqual([listingRecord({
+      type: "JsonRpcInvocationError", message: "upstream notifications/initialized returned HTTP 400: unknown session",
+    })]);
+  });
+
+  it("lets go of an accepted notifications/initialized answer unread", async () => {
+    const cancelled = { value: false };
+    const fetcher: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { method: string };
+      if (body.method === "initialize") {
+        return new Response(JSON.stringify({ jsonrpc: "2.0", id: 0, result: { protocolVersion: "2024-11-05" } }), {
+          status: 200, headers: { "Content-Type": "application/json", "Mcp-Session-Id": "sid-1" },
+        });
+      }
+      if (body.method === "notifications/initialized") return new Response(endlessBody(cancelled), { status: 202 });
+      return jsonResponse(TOOLS_LIST_RESULT);
+    };
+    const b = new McpProxyToolBackend({ ...DYNAMIC, requiresSession: true }, "mache_", fetcher);
+
+    await b.refreshTools(envWith("http://stub/"));
+    expect(cancelled.value).toBe(true);
+    expect(b.tools().map(t => t.name).sort()).toEqual(["mache_find_callers", "mache_get_overview"]);
+  });
+
+  it("a roots notification with no upstream bound, or one the upstream refuses, is recorded", async () => {
+    const fetcher: typeof fetch = async () => new Response("no such session", { status: 404 });
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    await b.notifyRootsChanged({} as unknown as Env);
+    await b.notifyRootsChanged(envWith("http://stub/"));
+    expect(recorded(warn)).toEqual([
+      {
+        target: "mcp_proxy", op: "notify_roots_changed", outcome: "failed", ...UPSTREAM_FIELDS,
+        err: {
+          type: "JsonRpcInvocationError",
+          message: 'manifest: no URL var "MACHE_MCP_URL" configured — cannot tell the upstream of mache_* tools that the roots changed',
+        },
+      },
+      {
+        target: "mcp_proxy", op: "notify_roots_changed", outcome: "refused", ...UPSTREAM_FIELDS,
+        err: { type: "JsonRpcInvocationError", message: "upstream returned HTTP 404: no such session" },
+      },
+    ]);
+  });
+
+  it("a reverse-RPC answer the upstream refuses is recorded, and the call it came in goes on", async () => {
+    const answers: unknown[] = [];
+    const fetcher: typeof fetch = async (_input, init) => {
+      const body = JSON.parse(String(init?.body)) as { method?: string; id?: unknown };
+      if (body.method === "tools/call") {
+        const events = [
+          { jsonrpc: "2.0", id: 7, method: "roots/list" },
+          { jsonrpc: "2.0", id: 0, result: { content: [{ type: "text", text: "done" }] } },
+        ].map((message) => `data: ${JSON.stringify(message)}\n\n`).join("");
+        return new Response(events, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      answers.push(body);
+      return new Response("no waiter", { status: 400 });
+    };
+    const b = new McpProxyToolBackend(DYNAMIC, "mache_", fetcher);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+
+    const result = await b.invoke("mache_get_overview", { repo: "x" }, envWith("http://stub/"));
+    expect(result).toEqual({ content: [{ type: "text", text: "done" }] });
+    expect(answers).toEqual([{ jsonrpc: "2.0", id: 7, result: { roots: [] } }]);
+    expect(recorded(warn)).toEqual([{
+      target: "mcp_proxy", op: "answer_reverse_rpc", outcome: "refused", ...UPSTREAM_FIELDS, method: "roots/list",
+      err: { type: "JsonRpcInvocationError", message: "upstream returned HTTP 400: no waiter" },
+    }]);
   });
 });
 

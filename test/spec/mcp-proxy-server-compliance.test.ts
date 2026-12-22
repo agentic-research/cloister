@@ -41,7 +41,7 @@
 // - test/spec/fixture-mcp-server.ts — the fixture this file uses.
 // - src/manifest/backends/mcp-proxy.ts — the current implementation.
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { McpProxyToolBackend } from "../../src/manifest/backends/mcp-proxy.ts";
 import type { Env } from "../../src/types.ts";
 import type { HttpForwardBackend } from "../../src/manifest/types.ts";
@@ -53,6 +53,10 @@ import {
 } from "../../src/routes/roots-state.ts";
 
 const FIXTURE_BINDING = "FIXTURE_URL";
+
+/** The records the proxy wrote, each read as the JSON line `logEvent` writes. */
+const recorded = (spy: MockInstance<typeof console.warn>) =>
+  spy.mock.calls.map((args) => JSON.parse(String(args[0]))).filter((e) => e.target === "mcp_proxy");
 
 function envFor(fixtureUrl: string, extra: Record<string, string> = {}): Env {
   return { [FIXTURE_BINDING]: fixtureUrl, ...extra } as unknown as Env;
@@ -74,6 +78,7 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     // Module-level roots cache leaks across tests otherwise. Reset
     // after every case so we get clean isolation.
     resetRootsStateForTests();
+    vi.restoreAllMocks();
   });
 
   // ── 1. Current-protocol lifecycle: notifications/initialized ────────────
@@ -120,11 +125,18 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       await backend.refreshTools(envFor(fixture.url));
       // After version mismatch, the backend should not have populated
       // any derived tools (the upstream is effectively unreachable from
-      // the proxy's perspective).
+      // the proxy's perspective), and the listing that failed is recorded
+      // with why.
       expect(backend.tools()).toEqual([]);
+      expect(recorded(warn)).toEqual([{
+        target: "mcp_proxy", op: "list_tools", outcome: "failed",
+        prefix: "fixture_", serviceBinding: "", urlBinding: FIXTURE_BINDING,
+        err: { type: "JsonRpcInvocationError", message: "upstream protocolVersion mismatch: got 1999-01-01, expected 2024-11-05" },
+      }]);
     } finally {
       await fixture.stop();
     }
@@ -433,10 +445,13 @@ describe("MCP Proxy Server compliance (ADR-0015 Phase 1/2/3 contract)", () => {
     await fixture.start();
     try {
       const backend = new McpProxyToolBackend(specFor(), "fixture_", fixture.fetcher);
+      const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
       // Prime the session so the notification can ride the upstream's
       // initialized session table (legacy mode requires it).
       await backend.refreshTools(envFor(fixture.url));
       await backend.notifyRootsChanged(envFor(fixture.url));
+      // The fixture accepts the notification, so nothing failed to record.
+      expect(recorded(warn)).toEqual([]);
       const notify = fixture.requests.find(
         r => (r.body as { method?: string } | null)?.method === "notifications/roots/list_changed",
       );

@@ -100,7 +100,8 @@ ships and a `signed-by-cloister` token can wrap the cached manifest.
 - **Upstream down on first call.** `tools/list` fails; if `tools` is
   non-empty (Asserted catalog), advertise that. Otherwise advertise empty
   list and surface a `-32603` for `tools/call` against this backend until
-  cache populates.
+  cache populates. The failure is recorded with why (amended 2026-12-22,
+  below).
 - **Schema drift mid-TTL.** Upstream changes a param shape; cloister
   advertises stale shape for up to 60s. Acceptable: agents calling with the
   new param get a `-32602`-shaped error from upstream which surfaces
@@ -151,3 +152,30 @@ Phase 2 (deferred; requires notme JWT, cloister-825590):
 - [ ] Sign the cached manifest hash with notme keys
 - [ ] Surface a `schema-pending` diagnostic when cache refresh fails after expiry
 - [ ] Verifiable provenance receipt attached to `tools/list` responses
+
+## Amendment 2026-12-22 — a listing that fails says why (cloister-ca2582)
+
+The client's `tools/list` is answered whether a backend's listing succeeds or
+not, so a listing that failed left the upstream's tools missing with nothing to
+say why: each failure returned silently. A listing now throws its reason, and
+`refreshTools` records it (`logEvent`, target `mcp_proxy`, op `list_tools`,
+with the backend's prefix and the names of its bindings, never an address) and
+keeps the tools it had. A listing fails when no upstream is bound, when a
+request gets no answer, when the upstream refuses (`upstreamHttpRefusal`,
+`upstreamRpcRefusal`, as ADR-0015's amendment of the same date reads a
+refusal), and when the answer is not a JSON-RPC response whose result lists
+tools, which was dropped silently too.
+
+In `auto` mode the sessionless probe, `server/discover`, decides the protocol
+by its answer alone: a refusal is the downgrade signal, as before, and a probe
+that gets no answer fails the listing, since it says nothing of the protocol
+the upstream speaks. In `next` mode a refused probe fails the listing.
+
+Under MCP's Streamable HTTP transport a server that cannot accept a
+notification or a response answers with an HTTP error status. So a refused
+`notifications/initialized` fails the session handshake with the refusal, since
+the session was not initialized, where the proxy went on. A roots notification
+and an answer to an upstream's request (`roots/list`) stay best-effort: one the
+upstream refused or was not given is recorded (ops `notify_roots_changed` and
+`answer_reverse_rpc`). An answer whose body the proxy does not read is
+cancelled, never read to its end.

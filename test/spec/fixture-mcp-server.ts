@@ -477,6 +477,11 @@ export class FixtureMcpServer {
 
   // ── shared RPC body (tools/list, tools/call) ───────────────────────
   private handleRpc(req: { id?: number | string | null; method?: string; params?: unknown }): Response {
+    // A notification is a request with no `id` member (JSON-RPC 2.0 §4.1),
+    // and gets no reply: a server that accepts one answers 202 Accepted with
+    // no body (MCP's Streamable HTTP transport). It is recorded already.
+    if (req.id === undefined) return new Response(null, { status: 202 });
+
     if (req.method === "tools/list") {
       return jsonRpcOk(req.id ?? 0, {
         tools: this.opts.tools.map(t => ({
