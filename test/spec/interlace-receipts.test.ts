@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { originsDigest } from "../../src/wire/origin.ts";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import type { Env, McpTool } from "../../src/types.ts";
 import { valueResult, type ToolBackend } from "../../src/backends.ts";
@@ -19,6 +19,7 @@ import {
   verifyEd25519,
 } from "../../src/wire/receipts.ts";
 import { verifyReceiptPLive, verifyReceiptVArchival } from "../../src/wire/receipt-verify.ts";
+import { base64UrlDecode } from "../../src/wire/base64.ts";
 
 // Same RFC 8032 vec1 keypair as receipts.test.ts.
 const SEED = new Uint8Array([
@@ -45,12 +46,6 @@ beforeEach(async () => {
     state.storage.sql.exec("DELETE FROM seen_nonces");
     state.storage.sql.exec("DELETE FROM peer_lease_counters");
   });
-});
-
-afterEach(() => {
-  // Belt-and-braces: any test that calls vi.useFakeTimers() in this
-  // file must not leak frozen time into the next test.
-  vi.useRealTimers();
 });
 
 async function makeRootKey(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
@@ -288,34 +283,23 @@ describe("integration: receipt emission on POST /mcp", () => {
       RECEIPT_EPOCH:         "1",
     }, responder);
 
-    // Freeze the clock for the whole request/verify cycle. The route's
-    // `lease.serverTs` (= Date.now() inside handlePost) is hashed into
-    // request_canon; the test reconstructs request_canon from the
-    // request's `x-signet-ts` header. Without a freeze, the two
-    // Date.now() reads can fall in different milliseconds (~20% on dev
-    // hardware), producing a request_hash mismatch and a flaky P-live
-    // assertion. shouldAdvanceTime=false keeps both reads identical.
-    vi.useFakeTimers({ shouldAdvanceTime: false, now: 1_700_000_000_000 });
+    // P signs 5 s before the gateway's clock reads the request, inside the
+    // lease's skew bound. The receipt's request_hash is over the bytes P
+    // signed (RECEIPTS.md §5), so P verifies it from its own request,
+    // whatever the gateway's clock read.
     const route = new McpEdgeRoute([NOOP_BACKEND]);
-    const nowMs = Date.now();
     const { request } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
       url: "https://example.com/mcp",
-      tsMs: nowMs,
+      tsMs: Date.now() - 5_000,
     });
 
-    // Need a copy of request bytes for verify — recreate the body + headers manually.
-    const reqClone = request.clone();
-    const reqBody = await reqClone.text();
-    const ts = Number.parseInt(request.headers.get("x-signet-ts") ?? "0", 10);
-
-    // Decode the nonce
+    // P's copy of what it sent: the body, and the lease headers as it wrote them.
+    const reqBody = await request.clone().text();
+    const tsText = request.headers.get("x-signet-ts")!;
     const nonceB64u = request.headers.get("x-signet-nonce")!;
-    const padded = nonceB64u.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((nonceB64u.length + 3) % 4);
-    const nonceBin = atob(padded);
-    const nonce = new Uint8Array(nonceBin.length);
-    for (let i = 0; i < nonceBin.length; i++) nonce[i] = nonceBin.charCodeAt(i);
+    const nonce = base64UrlDecode(nonceB64u);
 
     // Run the actual route to get the receipt.
     const resp = await route.handle(request, testEnv);
@@ -327,9 +311,9 @@ describe("integration: receipt emission on POST /mcp", () => {
     // Derive expected actor_fp = SHA-256(pubkey).
     const actorFp = new Uint8Array(await crypto.subtle.digest("SHA-256", PUB as BufferSource));
 
-    // Reconstruct request_canon the way the route did (POST + url + ts + nonce_b64 + body).
+    // P's request_canon: the bytes it signed (interlace-spec 0.1.0 §3.2).
     const requestCanon = new TextEncoder().encode(
-      `POST\n${request.url}\n${ts}\n${nonceB64u}\n${reqBody}`,
+      `POST\n${request.url}\n${tsText}\n${nonceB64u}\n${reqBody}`,
     );
 
     const v = await verifyReceiptPLive({
@@ -341,9 +325,8 @@ describe("integration: receipt emission on POST /mcp", () => {
       requestCanon,
       responseBody:    respBody,
       responseHeaders: resp.headers,
-      nowMs,
+      nowMs:           Date.now(),
     });
-    vi.useRealTimers();
     // Include reason in the assertion so a future regression is debuggable
     // from the first failure rather than requiring a re-run with logging.
     expect(v.ok, v.ok ? undefined : `verify failed: ${v.reason}`).toBe(true);

@@ -390,7 +390,7 @@ describe("instantiate(manifest) wires vaultProxyServices into VaultProxyRoute", 
       epoch:    1,
       certFp:   "test-cert-fp",
       nonce:    new Uint8Array(16),
-      serverTs: Date.now(),
+      requestCanon: new Uint8Array(),
       certDer:  new Uint8Array(0),
       sig:      new Uint8Array(64),
     };

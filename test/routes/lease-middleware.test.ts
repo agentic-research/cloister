@@ -352,6 +352,12 @@ const SAMPLE_PARAMS = {
   arguments: { repo: "/repos/foo" },
 } as const;
 
+// The bytes the caller signed for the SAMPLE_* request (interlace-spec 0.1.0
+// §3.2), written from the fixture rather than by canonicalRequestBytes.
+const SAMPLE_SIGNED_BYTES = new TextEncoder().encode(
+  `${SAMPLE_METHOD}\n${SAMPLE_URL}\n${SAMPLE_TS_MS}\n${SAMPLE_NONCE_B64}\n${SAMPLE_BODY_JSON}`,
+);
+
 // Pick a `nowMs` inside [not_before, not_after] — used by the primary
 // "happy" envelope (SAMPLE_TS_MS sits 100s into the validity window).
 const HAPPY_NOW_MS = (NOT_BEFORE + 100) * 1000;
@@ -395,7 +401,22 @@ describe("verifyAndUpsertLease", () => {
     expect(result.scope).toBe("bead_create:/repos/foo");
     expect(result.epoch).toBe(7);
     expect(result.certFp).toMatch(/^[0-9a-f]{64}$/);
-    expect(result.serverTs).toBe(HAPPY_NOW_MS);
+    expect(result.requestCanon).toEqual(SAMPLE_SIGNED_BYTES);
+  });
+
+  it("carries the bytes the caller signed, with its timestamp, not the gateway's clock", async () => {
+    const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
+
+    const result = await verifyAndUpsertLease({
+      req, body: SAMPLE_BODY_JSON, id: 1,
+      method: "tools/call",
+      params: SAMPLE_PARAMS,
+      env, bundle: makeBundle(),
+      nowMs: SAMPLE_TS_MS + 5_000, // the gateway reads the request 5 s after it was signed
+    });
+
+    if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
+    expect(result.requestCanon).toEqual(SAMPLE_SIGNED_BYTES);
   });
 
   it("rejects missing Authorization header → ERR_UNAUTHENTICATED (401)", async () => {

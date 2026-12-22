@@ -63,7 +63,7 @@ describe("the 404 collapse — the oracle-relevant pair", () => {
       upstreamPath: "/v1/x",
       verifiedLease: {
         peerFp: "sha256:p", scope: "proxy:openai", epoch: 1, certFp: "c",
-        nonce: new Uint8Array(16), serverTs: Date.now(),
+        nonce: new Uint8Array(16), requestCanon: new Uint8Array(),
         certDer: new Uint8Array(0), sig: new Uint8Array(64),
       },
       upstream: { fetch: async () => new Response("upstream", { status: 200 }) },
@@ -103,7 +103,7 @@ describe("the rejection body is constant across every rejection status", () => {
     };
     const lease = (fp: string) => ({
       peerFp: fp, scope: "proxy:openai", epoch: 1, certFp: "c",
-      nonce: new Uint8Array(16), serverTs: Date.now(),
+      nonce: new Uint8Array(16), requestCanon: new Uint8Array(),
       certDer: new Uint8Array(0), sig: new Uint8Array(64),
     });
     const base = {
