@@ -367,13 +367,24 @@ export function lockedImages(lock) {
  * and is left out. `cluster resolve` pins these, and every writer of the lock
  * keeps their rows (`declaredImageRefs`, cluster/lockfile.mjs).
  *
+ * A cluster read as TOML alone is refused: its bundle writes `kind` as the
+ * name of its kind, where the parser's gives a table holding that kind's
+ * fields, so no bundle would name an image, and a writer of the lock would
+ * drop the row of every image it was not given.
+ *
  * @param {{bundles?: Array}} cluster the parsed cluster.toml
  * @returns {Map<string, string[]>}
  */
 export function operatorImages(cluster) {
   const refs = new Map();
   for (const bundle of cluster?.bundles ?? []) {
-    const ref = bundle.kind?.external?.image ?? "";
+    if (!isTable(bundle.kind)) {
+      throw new Error(
+        `internal: bundle ${JSON.stringify(bundle.name)} has no kind table, so this is not a cluster the parser read: ` +
+          "read cluster.toml with parseTomlToCluster (cli/lib/cluster/toml-to-cluster.mjs)",
+      );
+    }
+    const ref = bundle.kind.external?.image ?? "";
     if (ref !== "") refs.set(ref, [...(refs.get(ref) ?? []), bundle.name]);
   }
   return refs;

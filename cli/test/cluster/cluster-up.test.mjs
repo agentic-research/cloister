@@ -372,8 +372,9 @@ test("a lock rewrite keeps the row of each image cluster.toml declares, carrying
       localBuilds: [ordersRow],
     }));
     const bundles = [["db", DB], ["orders", ORDERS], ["web", "ghcr.io/example/web:2"]];
-    const toml = await parseTomlToCluster(`[metadata]\nname = "carry"\nversion = "0.1.0"\n${bundles.map(([name, image]) =>
-      `\n[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n`).join("")}`);
+    const text = `[metadata]\nname = "carry"\nversion = "0.1.0"\n${bundles.map(([name, image]) =>
+      `\n[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n`).join("")}`;
+    const toml = await parseTomlToCluster(text);
     // A writer that resolves no image (`cloister add`) keeps every declared image's row as it was.
     const kept = carryRootfsFromPreviousLock(path, {}, toml);
     assert.deepEqual(plain(kept), { images: [dbRow], localBuilds: [ordersRow] },
@@ -386,6 +387,10 @@ test("a lock rewrite keeps the row of each image cluster.toml declares, carrying
     assert.deepEqual(plain(moved.localBuilds), [ordersRow], "no writer re-derives a local build");
     // A writer that does not say what the lock is for is a bug, not an empty declaration.
     assert.throws(() => carryRootfsFromPreviousLock(path, {}), /internal: a regenerated lock keeps the images its cluster.toml declares, and none was given/);
+    // So is one handed cluster.toml read as TOML alone: a bundle writes its kind as a word there, so no
+    // bundle would name an image, and every declared image's row would be dropped.
+    assert.throws(() => carryRootfsFromPreviousLock(path, {}, parseToml(text)),
+      /internal: bundle "db" has no kind table, so this is not a cluster the parser read: read cluster.toml with parseTomlToCluster/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

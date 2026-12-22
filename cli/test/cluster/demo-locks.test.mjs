@@ -11,13 +11,17 @@
 //   - the published dolt pin is the digest build.sh pulls, and the one the
 //     k8s manifest runs;
 //   - each locally built bundle's cluster.toml entryPoint is the command its
-//     apko config declares (the image and the plan cannot drift apart).
+//     apko config declares (the image and the plan cannot drift apart);
+//   - pin-layouts, the demos' lock writer, writes the pins it is given and
+//     keeps every other image's row as the lock records it.
 // Whether a rebuild reproduces the pins needs melange + apko + a container
 // runtime, so it is `task demo:images:check`, not part of `task lint`.
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
@@ -28,7 +32,7 @@ import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { lockedPin, rootfsRows } from "../../lib/runtime/rootfs-lock.mjs";
 import { isSha256Digest } from "../../lib/oci-artifact.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
-import { objectIn, objectsIn } from "../fixtures/parsed.mjs";
+import { editToml, objectIn, objectsIn } from "../fixtures/parsed.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 
 const ADMITS = tableAdmits({
@@ -134,4 +138,97 @@ test("the entrypoint rail catches a drift", async () => {
   const { lock, cluster, bundles } = await demo("microvm");
   const drifted = bundles.map((b) => (b.name === "orders" ? { ...b, external: { ...b.external, entryPoint: "/orders" } } : b));
   assert.deepEqual(entrypointDrift(lock, cluster, drifted), ["orders: cluster.toml entryPoint /orders, apko-orders.yaml entrypoint /usr/bin/orders"]);
+});
+
+// ── pin-layouts, the demos' lock writer ──────────────────────────────────
+
+const PIN_LAYOUTS = join(DEMO, "microvm", "pin-layouts.mjs");
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+/** A directory of its own holding demo `name`'s cluster.toml and committed lock. */
+function demoCopy(name) {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-pin-layouts-"));
+  for (const file of ["cluster.toml", "cluster.lock.toml"]) copyFileSync(join(DEMO, name, file), join(dir, file));
+  return dir;
+}
+
+/** pin-layouts, run on the cluster in `dir` with `args`, in an environment of its own. */
+function pinLayouts(dir, args) {
+  return spawnSync(process.execPath, [PIN_LAYOUTS, "--dir", dir, ...args], {
+    encoding: "utf8",
+    timeout: 60_000,
+    env: { PATH: process.env.PATH, TMPDIR: tmpdir() },
+  });
+}
+
+for (const name of DEMOS) {
+  test(`${name}: pin-layouts given one pin that holds leaves the committed lock as it is, byte for byte`, async () => {
+    const { lock, cluster } = await demo(name);
+    const dir = demoCopy(name);
+    try {
+      const lockPath = join(dir, "cluster.lock.toml");
+      const committedText = readFileSync(lockPath, "utf8");
+      // dolt's rootfs row carries, and orders' row is kept, whichever table holds each.
+      const run = pinLayouts(dir, [`dolt=${lockedPin(lock, "dolt", cluster).oci.digest}`]);
+      assert.equal(run.status, 0, run.stderr);
+      assert.ok(!run.stderr.includes("WARNING"), run.stderr);
+      assert.equal(readFileSync(lockPath, "utf8"), committedText);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("pin-layouts writes a pin that moves and keeps every other image's row as the lock records it", () => {
+  const dir = demoCopy("microvm");
+  try {
+    const lockPath = join(dir, "cluster.lock.toml");
+    const committed = readLock(lockPath);
+    const DOLT = "dolt-grpc-demo/dolt";
+    const was = committed.localBuilds.find((row) => row.ref === DOLT).digest;
+
+    // From a layout whose path holds "=", which is read whole.
+    const layout = join(dir, "out=1", "dolt");
+    const moved = `sha256:${"a".repeat(64)}`;
+    mkdirSync(layout, { recursive: true });
+    writeFileSync(join(layout, "index.json"), JSON.stringify({
+      schemaVersion: 2,
+      manifests: [{ mediaType: "application/vnd.oci.image.manifest.v1+json", digest: moved, size: 1 }],
+    }));
+    const run = pinLayouts(dir, [`dolt=${layout}`]);
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(run.stderr.includes(`WARNING: dolt's pin changed: ${was} → ${moved}`), run.stderr);
+    const expected = plain(committed);
+    expected.localBuilds = expected.localBuilds.map((row) => (row.ref === DOLT ? { ref: DOLT, digest: moved } : row));
+    assert.deepEqual(plain(readLock(lockPath)), expected,
+      "dolt's row takes the new digest and drops the rootfs imported from the old one, and orders' row is kept as recorded");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("pin-layouts refuses what it cannot pin, by name, and leaves the lock as it was", () => {
+  const dir = demoCopy("microvm");
+  try {
+    const lockPath = join(dir, "cluster.lock.toml");
+    const committedText = readFileSync(lockPath, "utf8");
+    const digest = `sha256:${"b".repeat(64)}`;
+    const refused = (args, message) => {
+      const run = pinLayouts(dir, args);
+      assert.equal(run.status, 1, run.stderr);
+      assert.ok(run.stderr.includes(message), run.stderr);
+      assert.equal(readFileSync(lockPath, "utf8"), committedText);
+    };
+    refused(["dolt"], `"dolt" is not <bundle>=<layout-dir | sha256:…>`);
+    refused([`=${digest}`], `"=${digest}" is not <bundle>=<layout-dir | sha256:…>`);
+    refused([`web=${digest}`], `bundle "web" is not declared in cluster.toml`);
+    // A bundle that names no image runs an input's, which no layout pins.
+    const toml = join(dir, "cluster.toml");
+    writeFileSync(toml, editToml(readFileSync(toml, "utf8"), (doc) => {
+      delete doc.bundles.find((bundle) => bundle.name === "dolt").external.image;
+    }));
+    refused([`dolt=${digest}`], `bundle "dolt" declares no image ([bundles.external] image) to pin`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
