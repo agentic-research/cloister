@@ -35,6 +35,7 @@ import {
   parseBundlePackageMap,
   isArtifactOnly,
   probeOciDigest,
+  pinOperatorImages,
   deriveRequiresSession,
   declaredTransportTypes,
 } from "../../lib/cluster/resolve-inputs.mjs";
@@ -1500,6 +1501,230 @@ test("probe: 200 without a digest header is unreachable, not present", async () 
   // A 200 that carries no digest cannot pin anything; calling it present would
   // put an empty digest in the lockfile.
   assert.equal((await probeOciDigest("ghcr.io/x/y", "v1", async () => fakeRes(200))).state, "unreachable");
+});
+
+// ── A request that fails before any response is asked once more ───────────
+//
+// Each request the probe makes is a HEAD or a GET, which HTTP lets a client
+// repeat when it fails before any response arrives, and a client does not
+// repeat a repeat that failed (RFC 9110 §9.2.2). A response is the
+// registry's answer, whatever its status.
+
+/** A fetch that gives `answers` in turn: an Error is thrown, anything else returned. */
+function scripted(answers) {
+  const asked = [];
+  const fetchImpl = async (url, init = {}) => {
+    asked.push(`${init.method ?? "GET"} ${url}`);
+    if (asked.length > answers.length) throw new Error(`asked ${asked.length} times, and ${answers.length} answers were written`);
+    const answer = answers[asked.length - 1];
+    if (answer instanceof Error) throw answer;
+    return answer;
+  };
+  return { asked, fetchImpl };
+}
+
+/** As Node's fetch rejects when the network fails it: what failed is the cause. */
+const networkFailure = (message, code) =>
+  new TypeError("fetch failed", { cause: Object.assign(new Error(message), { code }) });
+
+const MANIFEST = "HEAD https://ghcr.io/v2/x/y/manifests/v1";
+const CHALLENGE = () => fakeRes(401, { "www-authenticate": 'Bearer realm="https://ghcr.io/token",service="ghcr.io"' });
+
+test("probe: a request that fails before any response is asked once more", async () => {
+  const { asked, fetchImpl } = scripted([
+    networkFailure("read ECONNRESET", "ECONNRESET"),
+    fakeRes(200, { "docker-content-digest": "sha256:abc" }),
+  ]);
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), { state: "present", digest: "sha256:abc" });
+  assert.deepEqual(asked, [MANIFEST, MANIFEST]);
+});
+
+test("probe: a repeat that fails is not repeated, and the probe says what failed each time", async () => {
+  const { asked, fetchImpl } = scripted([
+    networkFailure("read ECONNRESET", "ECONNRESET"),
+    networkFailure("connect ETIMEDOUT 192.0.2.1:443", "ETIMEDOUT"),
+  ]);
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), {
+    state: "unreachable",
+    detail: "fetch failed: read ECONNRESET; asked once more: fetch failed: connect ETIMEDOUT 192.0.2.1:443",
+  });
+  assert.deepEqual(asked, [MANIFEST, MANIFEST]);
+});
+
+test("probe: a failure for each address a name has is said, one by one", async () => {
+  // As Node's net reports a connection every address of a name refused: an
+  // AggregateError with no message, the first failure's code, and each failure.
+  const everyAddress = new TypeError("fetch failed", {
+    cause: Object.assign(new AggregateError([
+      Object.assign(new Error("connect ECONNREFUSED ::1:443"), { code: "ECONNREFUSED" }),
+      Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:443"), { code: "ECONNREFUSED" }),
+    ], ""), { code: "ECONNREFUSED" }),
+  });
+  const { fetchImpl } = scripted([everyAddress, everyAddress]);
+  const said = "fetch failed: ECONNREFUSED: connect ECONNREFUSED ::1:443, connect ECONNREFUSED 127.0.0.1:443";
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl),
+    { state: "unreachable", detail: `${said}; asked once more: ${said}` });
+});
+
+test("probe: an error with no message says its code, or else its name", async () => {
+  const { fetchImpl } = scripted([
+    new TypeError("fetch failed", { cause: Object.assign(new Error(""), { code: "UND_ERR_SOCKET" }) }),
+    new TypeError("fetch failed", { cause: new RangeError("") }),
+  ]);
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl),
+    { state: "unreachable", detail: "fetch failed: UND_ERR_SOCKET; asked once more: fetch failed: RangeError" });
+});
+
+test("probe: a failure whose causes run in a circle is said once around", async () => {
+  const looped = new TypeError("fetch failed");
+  looped.cause = new Error("socket hang up", { cause: looped });
+  const { fetchImpl } = scripted([looped, looped]);
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl),
+    { state: "unreachable", detail: "fetch failed: socket hang up; asked once more: fetch failed: socket hang up" });
+});
+
+test("probe: a response is the registry's answer, whatever its status, and is not asked again", async () => {
+  for (const status of [404, 403, 503]) {
+    const { asked, fetchImpl } = scripted([fakeRes(status)]);
+    await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl);
+    assert.deepEqual(asked, [MANIFEST], `status ${status}`);
+  }
+});
+
+test("probe: a token request the network fails is unreachable, not unauthorized", async () => {
+  const { asked, fetchImpl } = scripted([
+    CHALLENGE(),
+    networkFailure("getaddrinfo ENOTFOUND ghcr.io", "ENOTFOUND"),
+    networkFailure("getaddrinfo ENOTFOUND ghcr.io", "ENOTFOUND"),
+  ]);
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), {
+    state: "unreachable",
+    detail: "fetch failed: getaddrinfo ENOTFOUND ghcr.io; asked once more: fetch failed: getaddrinfo ENOTFOUND ghcr.io",
+  });
+  assert.deepEqual(asked, [MANIFEST, "GET https://ghcr.io/token?service=ghcr.io", "GET https://ghcr.io/token?service=ghcr.io"]);
+});
+
+test("probe: the request made with the token is asked once more too", async () => {
+  const { asked, fetchImpl } = scripted([
+    CHALLENGE(),
+    { ...fakeRes(200), json: async () => ({ token: "anonymous" }) },
+    networkFailure("read ECONNRESET", "ECONNRESET"),
+    fakeRes(200, { "docker-content-digest": "sha256:abc" }),
+  ]);
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), { state: "present", digest: "sha256:abc" });
+  assert.deepEqual(asked, [MANIFEST, "GET https://ghcr.io/token?service=ghcr.io", MANIFEST, MANIFEST]);
+});
+
+test("probe: a token endpoint is read as the registry is: 5xx is no answer, a refusal is unauthorized", async () => {
+  const token = (answer) => probeOciDigest("ghcr.io/x/y", "v1", scripted([CHALLENGE(), answer]).fetchImpl);
+  assert.deepEqual(await token(fakeRes(502)), { state: "unreachable", detail: "the token endpoint returned 502" });
+  assert.deepEqual(await token(fakeRes(403)), { state: "unauthorized", detail: "anonymous token exchange refused (403)" });
+  assert.deepEqual(await token({ ...fakeRes(200), json: async () => JSON.parse("<html>") }),
+    { state: "unauthorized", detail: "the anonymous token answer is not JSON" });
+  assert.deepEqual(await token({ ...fakeRes(200), json: async () => ({ expires_in: 300 }) }),
+    { state: "unauthorized", detail: "the anonymous token answer holds no token" });
+  const cutOff = new TypeError("terminated", { cause: Object.assign(new Error("other side closed"), { code: "UND_ERR_SOCKET" }) });
+  assert.deepEqual(await token({ ...fakeRes(200), json: async () => { throw cutOff; } }),
+    { state: "unreachable", detail: "reading the token answer: terminated: other side closed" });
+});
+
+test("probe: a challenge's realm is asked only when it is an http(s) URL that names no username or password", async () => {
+  const realm = async (written) => {
+    const { asked, fetchImpl } = scripted([fakeRes(401, { "www-authenticate": `Bearer realm="${written}"` })]);
+    const probe = await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl);
+    assert.deepEqual(asked, [MANIFEST], written);
+    return probe;
+  };
+  for (const written of ["not a url", "ftp://ghcr.io/token", "data:application/json,{}"]) {
+    assert.deepEqual(await realm(written), { state: "unauthorized", detail: "401 challenge's realm is not an http(s) URL" }, written);
+  }
+  // fetch refuses such a URL with the URL in its message, so it is not asked,
+  // and the refusal does not repeat it.
+  assert.deepEqual(await realm("https://user:pass@ghcr.io/token"),
+    { state: "unauthorized", detail: "401 challenge's realm names a username or password" });
+});
+
+test("probe: the token is read as the token service writes it, and sent only as RFC 6750 writes a bearer token", async () => {
+  const exchange = async (answer) => {
+    const { asked, fetchImpl } = scripted([
+      CHALLENGE(),
+      { ...fakeRes(200), json: async () => answer },
+      fakeRes(200, { "docker-content-digest": "sha256:abc" }),
+    ]);
+    const headers = [];
+    const probe = await probeOciDigest("ghcr.io/x/y", "v1", async (url, init = {}) => {
+      headers.push(init.headers?.Authorization ?? null);
+      return fetchImpl(url, init);
+    });
+    return { probe, asked, sent: headers[2] };
+  };
+  // `token` first, `access_token` as OAuth 2.0 names it.
+  assert.equal((await exchange({ token: "eyJ.a-b_c~d+e/f==", access_token: "other" })).sent, "Bearer eyJ.a-b_c~d+e/f==");
+  assert.equal((await exchange({ access_token: "oauth" })).sent, "Bearer oauth");
+  for (const answer of [{ token: 5 }, { token: "" }, null, "token"]) {
+    const { probe, asked } = await exchange(answer);
+    assert.deepEqual(probe, { state: "unauthorized", detail: "the anonymous token answer holds no token" }, JSON.stringify(answer));
+    assert.equal(asked.length, 2);
+  }
+  // A token RFC 6750 does not write is not sent, and the refusal does not repeat it.
+  for (const token of ["secret token", "secret\r\nX-Injected: 1", "s=ecret"]) {
+    const { probe, asked } = await exchange({ token });
+    assert.deepEqual(probe, { state: "unauthorized", detail: "the anonymous token is not written as a bearer token (RFC 6750 §2.1)" });
+    assert.equal(asked.length, 2, JSON.stringify(token));
+  }
+});
+
+test("probe: a fault in the probe's own reading is thrown, not reported as a registry that gave no answer", async () => {
+  await assert.rejects(probeOciDigest("ghcr.io/x/y", "v1", async () => ({ status: 200, ok: true, headers: null })), TypeError);
+});
+
+test("a refusal says what the probe's state means, and what to do about it", async () => {
+  const unanswered = async () => { throw networkFailure("read ECONNRESET", "ECONNRESET"); };
+  const { failures } = await pinOperatorImages(new Map([
+    ["ghcr.io/acme/gone:1", ["a"]],
+    ["ghcr.io/acme/private:1", ["b"]],
+    ["ghcr.io/acme/far:1", ["c"]],
+  ]), async (url) => {
+    if (String(url).includes("/gone/")) return fakeRes(404);
+    if (String(url).includes("/private/")) return fakeRes(403);
+    return unanswered();
+  });
+  assert.deepEqual(failures, [
+    'image ghcr.io/acme/far:1 (bundle c) has no digest: the registry probe returned "unreachable" ' +
+      "(fetch failed: read ECONNRESET; asked once more: fetch failed: read ECONNRESET): the registry gave no " +
+      "answer, so nothing says whether the image exists; resolve again once the registry answers, or write it " +
+      "by digest in cluster.toml (ADR-0083 §2)",
+    'image ghcr.io/acme/gone:1 (bundle a) has no digest: the registry probe returned "absent": the registry has ' +
+      "no such tag; publish the image, or write it by digest in cluster.toml (ADR-0083 §2)",
+    'image ghcr.io/acme/private:1 (bundle b) has no digest: the registry probe returned "unauthorized" ' +
+      "(registry returned 403): the registry would not show it to an anonymous request, which a registry may " +
+      "answer alike for an image it keeps private and one it does not have; write it by digest in cluster.toml " +
+      "(ADR-0083 §2)",
+  ]);
+  const inputRefusal = async (fetchImpl) => {
+    let detail;
+    await assert.rejects(resolveDoc(serverOf({ identifier: "ghcr.io/acme/db:1.0.0" }), { fetchImpl }), (err) => {
+      detail = err.detail;
+      return true;
+    });
+    return detail;
+  };
+  const refused = (said, remedy) =>
+    `could not resolve an OCI digest for ghcr.io/acme/db:1.0.0 — registry probe returned ${said}. Refusing to ` +
+    "pin by mutable tag: the lockfile would look pinned while an upstream re-push flowed through. " +
+    `${remedy}, or set \`mutableTagReason = "…"\` on [inputs.db] stating why and what lifts it (ADR-0041).`;
+  assert.equal(await inputRefusal(async () => fakeRes(404)),
+    refused('"absent": the registry has no such tag', "Publish the image"));
+  assert.equal(await inputRefusal(async () => fakeRes(403)), refused(
+    '"unauthorized" (registry returned 403): the registry would not show it to an anonymous request, which a ' +
+      "registry may answer alike for an image it keeps private and one it does not have",
+    "Have the image published where an anonymous request can read it, or its digest written in its server.json",
+  ));
+  assert.equal(await inputRefusal(unanswered), refused(
+    '"unreachable" (fetch failed: read ECONNRESET; asked once more: fetch failed: read ECONNRESET): the ' +
+      "registry gave no answer, so nothing says whether the image exists",
+    "Resolve again once the registry answers",
+  ));
 });
 
 // ── Artifact-only descriptors (cloister-02dd65 / notme-6e5330) ─────────────

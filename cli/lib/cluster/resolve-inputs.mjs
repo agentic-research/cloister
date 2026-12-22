@@ -856,14 +856,99 @@ async function pinArtifact(spec, artifact, fetchImpl) {
   throw new ResolveError(
     spec.name,
     `could not resolve an OCI digest for ${ref} — registry probe returned "${probe.state}"` +
-    `${probe.detail ? ` (${probe.detail})` : ""}. ` +
-    `Note ghcr answers identically for an unpublished and a private image, so ` +
-    `"unauthorized" does NOT mean the image is absent. ` +
-    `Refusing to pin by mutable tag: the lockfile would look ` +
-    `pinned while an upstream re-push flowed through. Publish the image, provide ` +
-    `registry auth, or set \`mutableTagReason = "…"\` on [inputs.${spec.name}] ` +
-    `stating why and what lifts it (ADR-0041).`,
+    `${probe.detail ? ` (${probe.detail})` : ""}: ${PROBE_SAYS[probe.state]}. ` +
+    `Refusing to pin by mutable tag: the lockfile would look pinned while an upstream re-push ` +
+    `flowed through. ${INPUT_IMAGE_REMEDY[probe.state]}, or set \`mutableTagReason = "…"\` on ` +
+    `[inputs.${spec.name}] stating why and what lifts it (ADR-0041).`,
   );
+}
+
+/**
+ * What each state `probeOciDigest` reports of an image it did not resolve
+ * says, as a refusal tells it. The probe asks anonymously, and a registry may
+ * answer an image it keeps private as it answers one it does not have (ghcr
+ * does), so `unauthorized` says nothing of whether the image exists, and
+ * `unreachable` is no answer at all. No refusal reads `notApplicable`: an
+ * image that names no registry is refused, or is a local build, before any
+ * registry is asked.
+ */
+const PROBE_SAYS = {
+  absent: "the registry has no such tag",
+  unauthorized:
+    "the registry would not show it to an anonymous request, which a registry may answer alike for an " +
+    "image it keeps private and one it does not have",
+  unreachable: "the registry gave no answer, so nothing says whether the image exists",
+};
+
+/** What an operator does about an input's image, by what the probe said of it. */
+const INPUT_IMAGE_REMEDY = {
+  absent: "Publish the image",
+  unauthorized:
+    "Have the image published where an anonymous request can read it, or its digest written in its server.json",
+  unreachable: "Resolve again once the registry answers",
+};
+
+/** What an operator does about an image cluster.toml names, by what the probe said of it. */
+const OPERATOR_IMAGE_REMEDY = {
+  absent: "publish the image, or write it by digest in cluster.toml",
+  unauthorized: "write it by digest in cluster.toml",
+  unreachable: "resolve again once the registry answers, or write it by digest in cluster.toml",
+};
+
+/**
+ * A registry gave no answer: each request the probe made of it failed before
+ * a response arrived. Its message says what failed each time.
+ */
+class RegistryUnreachable extends Error {}
+
+/** RFC 6750 §2.1's `b64token`, the text a bearer token is sent as. */
+const B64TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/;
+
+/**
+ * What a rejected fetch says went wrong. Node's fetch rejects with
+ * `TypeError("fetch failed")` and keeps what failed in its `cause` (a refused
+ * or reset connection, a name that does not resolve), and an `AggregateError`
+ * there holds one failure for each address it tried. Each error says its
+ * message, or, with none, its code, or its name, and then what it holds.
+ *
+ * @param {unknown} error
+ * @param {Set<unknown>} [seen]
+ * @returns {string}
+ */
+function rejectionDetail(error, seen = new Set()) {
+  if (error === undefined || error === null || seen.has(error)) return "";
+  seen.add(error);
+  if (!(error instanceof Error)) return String(error);
+  const parts = [error.message !== "" ? error.message : String(/** @type {any} */ (error).code ?? error.name)];
+  if (error instanceof AggregateError) parts.push(error.errors.map((inner) => rejectionDetail(inner, seen)).join(", "));
+  parts.push(rejectionDetail(error.cause, seen));
+  return parts.filter((part) => part !== "").join(": ");
+}
+
+/**
+ * Ask `url`, and ask once more when the request fails before any response
+ * arrives. Every request the probe makes is a HEAD or a GET, which HTTP lets a
+ * client repeat after such a failure, and a client does not repeat a repeat
+ * that failed (RFC 9110 §9.2.2). A response is the registry's answer, whatever
+ * its status, and is never asked again.
+ *
+ * @param {typeof fetch} fetchImpl
+ * @param {string} url
+ * @param {RequestInit} [init]
+ * @returns {Promise<Response>}
+ */
+async function askRepeatingOnce(fetchImpl, url, init) {
+  let first;
+  try {
+    return await fetchImpl(url, init);
+  } catch (error) {
+    first = error;
+  }
+  try {
+    return await fetchImpl(url, init);
+  } catch (error) {
+    throw new RegistryUnreachable(`${rejectionDetail(first)}; asked once more: ${rejectionDetail(error)}`);
+  }
 }
 
 /**
@@ -876,6 +961,10 @@ async function pinArtifact(spec, artifact, fetchImpl) {
  * Standard registry auth: HEAD the manifest; on 401, parse the
  * `WWW-Authenticate: Bearer` challenge, fetch an anonymous token, and ask
  * again. `fetchImpl` is injectable for tests.
+ *
+ * A request that fails before any response arrives is asked once more, and a
+ * repeat that fails is not repeated (`askRepeatingOnce`, RFC 9110 §9.2.2). A
+ * response is the registry's answer, whatever its status.
  *
  * The predecessor this replaced collapsed six distinct conditions into `""` — no registry
  * host, an unparseable auth challenge, no realm, no bearer, any non-ok status,
@@ -894,10 +983,14 @@ async function pinArtifact(spec, artifact, fetchImpl) {
  *
  *   { state: "present",     digest }  pinned; nothing to do
  *   { state: "absent"    }            the registry answered 404 — publish it
- *   { state: "unauthorized" }         401/403 and no anonymous token — it may
- *                                     or may not exist; provide creds
- *   { state: "unreachable", detail }  network/5xx — retry; says nothing about
- *                                     whether the image exists
+ *   { state: "unauthorized", detail } 401/403, or no anonymous token — it may
+ *                                     or may not exist: the probe asks
+ *                                     anonymously, so a private image is
+ *                                     written by digest
+ *   { state: "unreachable", detail }  no answer: a request failed twice before
+ *                                     any response, or a status none of these
+ *                                     reads (5xx) — resolve again; says nothing
+ *                                     about whether the image exists
  *   { state: "notApplicable" }        the ref names no registry (Docker's rule,
  *                                     `parseImageRef`) — nothing was ever asked
  *
@@ -917,7 +1010,7 @@ export async function probeOciDigest(ref, version, fetchImpl = fetch) {
   ].join(", ");
   const manifestUrl = `https://${host}/v2/${repo}/manifests/${version}`;
   try {
-    let res = await fetchImpl(manifestUrl, { method: "HEAD", headers: { Accept: accept } });
+    let res = await askRepeatingOnce(fetchImpl, manifestUrl, { method: "HEAD", headers: { Accept: accept } });
     if (res.status === 401) {
       const challenge = res.headers.get("www-authenticate") || "";
       const m = /Bearer\s+(.+)/i.exec(challenge);
@@ -929,19 +1022,46 @@ export async function probeOciDigest(ref, version, fetchImpl = fetch) {
         }),
       );
       if (!params.realm) return { state: "unauthorized", detail: "401 challenge names no realm" };
-      const tokenUrl = new URL(params.realm);
+      const tokenUrl = URL.canParse(params.realm) ? new URL(params.realm) : null;
+      if (tokenUrl === null || (tokenUrl.protocol !== "https:" && tokenUrl.protocol !== "http:")) {
+        return { state: "unauthorized", detail: "401 challenge's realm is not an http(s) URL" };
+      }
+      // fetch refuses a URL that names a username or password, and says so
+      // with the URL in its message.
+      if (tokenUrl.username !== "" || tokenUrl.password !== "") {
+        return { state: "unauthorized", detail: "401 challenge's realm names a username or password" };
+      }
       if (params.service) tokenUrl.searchParams.set("service", params.service);
       if (params.scope) tokenUrl.searchParams.set("scope", params.scope);
-      const tok = await fetchImpl(tokenUrl.toString())
-        .then((r) => (r.ok ? r.json() : null))
-        .catch(() => null);
-      const bearer = tok && (tok.token || tok.access_token);
-      if (!bearer) return { state: "unauthorized", detail: "anonymous token exchange refused" };
+      const tokenRes = await askRepeatingOnce(fetchImpl, tokenUrl.toString());
+      if (tokenRes.status >= 500) {
+        return { state: "unreachable", detail: `the token endpoint returned ${tokenRes.status}` };
+      }
+      if (!tokenRes.ok) return { state: "unauthorized", detail: `anonymous token exchange refused (${tokenRes.status})` };
+      let tok;
+      try {
+        tok = await tokenRes.json();
+      } catch (error) {
+        // A body that is not JSON is the endpoint's answer, and holds no
+        // token. Any other failure is its bytes not arriving.
+        if (error instanceof SyntaxError) return { state: "unauthorized", detail: "the anonymous token answer is not JSON" };
+        throw new RegistryUnreachable(`reading the token answer: ${rejectionDetail(error)}`);
+      }
+      // The token service names it `token`, and `access_token` as OAuth 2.0
+      // does, and a client takes `token` first.
+      const bearer = [tok?.token, tok?.access_token].find((value) => typeof value === "string" && value !== "");
+      if (bearer === undefined) return { state: "unauthorized", detail: "the anonymous token answer holds no token" };
+      // A token is sent as RFC 6750 writes one. One written otherwise is not
+      // sent, and not repeated here: fetch would refuse the header and say so
+      // with the token in its message.
+      if (!B64TOKEN.test(bearer)) {
+        return { state: "unauthorized", detail: "the anonymous token is not written as a bearer token (RFC 6750 §2.1)" };
+      }
       // Ask the host that challenged. A registry such as registry.k8s.io
       // redirects to another host, and fetch drops Authorization on a
       // cross-origin redirect, so asking the first URL again would arrive
       // without the token. `res.url` is where the redirects ended.
-      res = await fetchImpl(res.url || manifestUrl, {
+      res = await askRepeatingOnce(fetchImpl, res.url || manifestUrl, {
         method: "HEAD",
         headers: { Accept: accept, Authorization: `Bearer ${bearer}` },
       });
@@ -957,8 +1077,12 @@ export async function probeOciDigest(ref, version, fetchImpl = fetch) {
     const digest = res.headers.get("docker-content-digest") || "";
     if (!digest) return { state: "unreachable", detail: "200 with no docker-content-digest header" };
     return { state: "present", digest };
-  } catch (e) {
-    return { state: "unreachable", detail: String(e && e.message ? e.message : e) };
+  } catch (error) {
+    // Only a registry that gave no answer is reported as one. Anything else
+    // thrown here is a fault in this reading, which says nothing of the
+    // registry.
+    if (error instanceof RegistryUnreachable) return { state: "unreachable", detail: error.message };
+    throw error;
   }
 }
 
@@ -1399,8 +1523,8 @@ export async function pinOperatorImages(refs, fetchImpl = fetch) {
     } else {
       failures.push(
         `image ${ref} (bundle ${bundles.join(", ")}) has no digest: the registry probe returned ` +
-        `"${probe.state}"${probe.detail ? ` (${probe.detail})` : ""}. The probe asks anonymously: ` +
-        `publish the image, or write it by digest in cluster.toml (ADR-0083 §2)`,
+        `"${probe.state}"${probe.detail ? ` (${probe.detail})` : ""}: ${PROBE_SAYS[probe.state]}; ` +
+        `${OPERATOR_IMAGE_REMEDY[probe.state]} (ADR-0083 §2)`,
       );
     }
   }
