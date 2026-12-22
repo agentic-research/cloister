@@ -281,23 +281,28 @@ test("cloister-harness: the harness's environment is what its policy keeps and s
   // The binary starts the harness from an empty environment: a variable of its
   // own reaches the harness only if the policy keeps it. The probe prints the
   // names it was given, never a value of the test's environment, and the two
-  // values that are the test's own.
+  // values that are the test's own. It is Node, whose `process.env` is the
+  // environment exec gave it. awk is no such probe: GNU awk puts AWKPATH and
+  // AWKLIBPATH in its ENVIRON when its environment has neither.
   const env = { ...process.env, FAKE_KEPT: "kept-by-name", FAKE_DROPPED_SECRET: "never-given" };
   delete env.FAKE_KEPT_ABSENT;
   const keep = [...KEPT_EVERYWHERE, "FAKE_KEPT", "FAKE_KEPT_ABSENT"];
   const set = { FAKE_SET: "set-by-the-run", TMPDIR: WORK };
-  const r = runPolicy(manifestFor([WORK]), "/usr/bin/awk", [
-    'BEGIN { for (name in ENVIRON) print "name " name; print "kept " ENVIRON["FAKE_KEPT"]; print "set " ENVIRON["FAKE_SET"] }',
-  ], { keep, set, env });
+  const node = realpathSync(process.execPath);
+  const probe = "console.log(JSON.stringify({ names: Object.keys(process.env), " +
+    "kept: process.env.FAKE_KEPT, set: process.env.FAKE_SET }))";
+  const r = runPolicy(manifestFor([WORK], { read: [dirname(dirname(node))] }), node, ["-e", probe], { keep, set, env });
   assert.equal(r.status, 0, r.stderr);
-  const lines = r.stdout.trim().split("\n");
-  const names = lines.filter((line) => line.startsWith("name ")).map((line) => line.slice(5)).sort();
+  const line = r.stdout.trim().split("\n").pop() ?? "";
+  assert.ok(line.startsWith("{"), `the probe printed no result:\n${r.stdout}${r.stderr}`);
+  const seen = JSON.parse(line);
+  const names = [...seen.names].sort();
   // Each kept name the binary's environment holds, and each the policy sets.
   const expected = [...keep.filter((name) => Object.hasOwn(env, name)), ...Object.keys(set)].sort();
   assert.deepEqual(names, expected);
   assert.ok(!names.includes("FAKE_DROPPED_SECRET") && !names.includes("FAKE_KEPT_ABSENT"));
-  assert.ok(lines.includes("kept kept-by-name"), "a kept variable keeps its value");
-  assert.ok(lines.includes("set set-by-the-run"), "a set variable has the policy's value");
+  assert.equal(seen.kept, "kept-by-name", "a kept variable keeps its value");
+  assert.equal(seen.set, "set-by-the-run", "a set variable has the policy's value");
 });
 
 test("cloister-harness: a policy that names a variable twice is refused, and nothing runs", { skip: SETUP_SKIP }, () => {
