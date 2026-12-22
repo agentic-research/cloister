@@ -25,6 +25,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { Readable } from "node:stream";
 import { signLeaseHeaders, type EphemeralIdentity } from "./lease-signer.ts";
+import { canonicalBase64UrlBytes } from "../wire/base64.ts";
 
 interface ShimConfig {
   /** Local listen port. */
@@ -63,6 +64,13 @@ export function envCertSource(getEnv: (k: string) => string | undefined): Epheme
   const certB64     = required(getEnv, "HARNESS_SHIM_CERT_B64");
   const privSeedB64 = required(getEnv, "HARNESS_SHIM_PRIV_SEED_B64");
   const pubKeyB64   = required(getEnv, "HARNESS_SHIM_PUBKEY_B64");
+  // The shim sends the certificate as written, and the gateway reads it only
+  // as the one base64url text of its bytes (`parseAuthHeaders`), so a text
+  // written any other way is refused here, once, rather than on every call.
+  const cert = canonicalBase64UrlBytes(certB64);
+  if (cert === null || cert.length === 0) {
+    throw new Error("harness-shim: HARNESS_SHIM_CERT_B64 is not a certificate's DER in base64url without padding");
+  }
   return { certB64, privSeedB64, pubKeyB64 };
 }
 

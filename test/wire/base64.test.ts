@@ -11,6 +11,7 @@ import {
   base64ToBase64Url,
   base64UrlDecode,
   base64UrlEncode,
+  canonicalBase64UrlBytes,
 } from "../../src/wire/base64.ts";
 
 const text = (s: string) => new TextEncoder().encode(s);
@@ -104,6 +105,45 @@ describe("base64UrlDecode reads either alphabet, padded or not", () => {
   it("refuses text in neither alphabet, and a length no bytes have", () => {
     for (const refused of ["Zm9vY", "Zm9v!", "Zm9v%"]) {
       expect((thrownBy(() => base64UrlDecode(refused)) as DOMException).name).toBe("InvalidCharacterError");
+    }
+  });
+});
+
+describe("canonicalBase64UrlBytes reads only the one url text of its bytes", () => {
+  it("reads RFC 4648 §10's vectors as base64url writes them, with no padding", () => {
+    for (const [plain, encoded] of VECTORS) {
+      expect(canonicalBase64UrlBytes(encoded.replace(/=+$/, ""))).toEqual(text(plain));
+    }
+    expect(canonicalBase64UrlBytes("-_8")).toEqual(new Uint8Array([0xfb, 0xff]));
+  });
+
+  it("refuses each other text of the same bytes, which base64UrlDecode reads", () => {
+    for (const other of ["Zm8=", " Zm8", "Zm8\n", "Z m8", "Zm9", "+/8", "+/8="]) {
+      expect(base64UrlDecode(other)).toEqual(other.includes("/") ? new Uint8Array([0xfb, 0xff]) : text("fo"));
+      expect(canonicalBase64UrlBytes(other), JSON.stringify(other)).toBeNull();
+    }
+  });
+
+  it("refuses text in neither alphabet, and a length no bytes have, without throwing", () => {
+    // A character in neither alphabet, at lengths that write bytes, where
+    // atob throws, and at lengths that write none.
+    for (const refused of ["Zm9!", "Zm.", "Z%", "Zm9v!A", "Zm9vY", "Zm9v!", "Zm8==", "A", "AAAAA"]) {
+      expect(canonicalBase64UrlBytes(refused), refused).toBeNull();
+    }
+  });
+
+  it("reads what base64UrlEncode writes, and no text with a stray bit, at every length up to 64", () => {
+    for (let length = 0; length <= 64; length++) {
+      const bytes = crypto.getRandomValues(new Uint8Array(length));
+      const encoded = base64UrlEncode(bytes);
+      expect(canonicalBase64UrlBytes(encoded)).toEqual(bytes);
+      // A length that is not a multiple of three leaves bits unused in the
+      // last character; one set there writes the same bytes another way.
+      if (length % 3 === 0) continue;
+      const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+      const stray = encoded.slice(0, -1) + alphabet[alphabet.indexOf(encoded.at(-1)!) ^ 1];
+      expect(base64UrlDecode(stray)).toEqual(bytes);
+      expect(canonicalBase64UrlBytes(stray)).toBeNull();
     }
   });
 });

@@ -154,12 +154,13 @@ export const LAYERS = Object.freeze({
 
   // ── core: support ──────────────────────────────────────────────────────
   // What core needs and that carries no policy of its own: the structured
-  // log the trust surface writes (lint:log-shape), base64 and hex, atomic file
-  // writes, canonical paths, telling a script from an import, and the
-  // environment core reads, which every placement provides.
+  // log the trust surface writes (lint:log-shape), base64, hex and decimal,
+  // atomic file writes, canonical paths, telling a script from an import, and
+  // the environment core reads, which every placement provides.
   "src/core-env.ts": "core/support",
   "src/obs/": "core/support",
   "src/wire/base64.ts": "core/support",
+  "src/wire/decimal.ts": "core/support",
   "src/wire/hex.ts": "core/support",
   "cli/lib/canonical-path.mjs": "core/support",
   "cli/lib/atomic-write.mjs": "core/support",

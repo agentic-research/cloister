@@ -106,7 +106,7 @@ Then send signed requests with `test/helpers/signed-request.ts` using
   and `rsry_status`.
 - Signed `tools/call` for `mache_get_overview` returns `200`.
 - Signed `tools/call` for `rsry_status` returns `200`.
-- Unsigned `tools/list` returns `401` with `missing_authorization`.
+- Unsigned `tools/list` returns `401` with `missing_required_header Authorization`.
 
 This proves cloister's production lease path is active. It does not
 prove the real notme minting UX; the full notme worker still needs to

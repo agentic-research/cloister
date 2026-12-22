@@ -467,10 +467,12 @@ describe("DisclosureRoute — auth gate", () => {
     const req = new Request(`http://x/interlace/peers/${PEER}`, {
       method: "GET",
       headers: {
+        // A nonce and signature of the lengths the parse reads, so what is
+        // refused is the certificate's text, which is not base64url's.
         "authorization":  "Signet not_a_real_cert_just_bytes",
-        "x-signet-sig":   "AAAA",
+        "x-signet-sig":   "A".repeat(86),
         "x-signet-ts":    String(Date.now()),
-        "x-signet-nonce": "AAAA",
+        "x-signet-nonce": "A".repeat(22),
       },
     });
 
