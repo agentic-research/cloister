@@ -18,8 +18,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { signalStatus } from "../cli/lib/child-processes.mjs";
-import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
+import { STOP_SIGNALS, signalStatus } from "../cli/lib/stop-signals.mjs";
 import { encodeToolCall } from "../src/wire/tool-call.ts";
 import { decodeToolResult } from "../src/wire/tool-result.ts";
 

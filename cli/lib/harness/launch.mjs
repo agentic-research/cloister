@@ -53,12 +53,12 @@ import {
   isRunning,
   listenForStop,
   runInGroup,
-  signalStatus,
   stopGroup,
 } from "../child-processes.mjs";
 import { startLocalRouter } from "../dev/router.mjs";
 import { ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
+import { signalStatus } from "../stop-signals.mjs";
 import {
   readProviderRecord,
   resolveProviderArtifact,
@@ -777,21 +777,21 @@ export function resolveNativeHelper({ root, env = process.env, access = accessSy
  * @throws the stop's reason when `stop` is aborted
  */
 export async function mintIdentity({ root, manifestPath, env, stop, spawn }) {
-  const { status, signal, output } = await runInGroup(
+  const { status, signal, stdout } = await runInGroup(
     "cargo",
     ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"],
     {
       spawn,
       cwd: resolve(root, "rs"),
       env: { ...env, CLOISTER_CONFINEMENT_MANIFEST: manifestPath },
-      captureOutput: true,
+      stdout: "capture",
       stop,
     },
   );
   if (status !== 0) {
     throw new Error(`minting the run's identity failed (cargo ${signal ? `ended by ${signal}` : `exited ${status}`})`);
   }
-  return readIdentity(output);
+  return readIdentity(stdout);
 }
 
 /**

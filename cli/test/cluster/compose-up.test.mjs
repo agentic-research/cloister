@@ -8,7 +8,8 @@
 // Run with: node --test cli/test/cluster/compose-up.test.mjs
 
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -19,6 +20,7 @@ import {
 } from "../../lib/cluster/compose-up.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { main } from "../../commands/cluster.mjs";
+import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const hex = (c) => c.repeat(64);
 const ID_A = `sha256:${hex("a")}`;
@@ -93,7 +95,7 @@ test("the services and project are read without a secret the file requires, and 
   assert.throws(() => composeServices('name: "${P:?x}"\nservices: {}\n'), /takes \$\{P\} from compose's environment/);
 });
 
-test("each image is resolved by what the engine holds, pinned by digest or ID", () => {
+test("each image is resolved by what the engine holds, pinned by digest or ID", async () => {
   // The API image came from a registry and carries its digest, as a local
   // build also does in docker's containerd image store. Both run by their ID.
   const e = engine({
@@ -103,7 +105,7 @@ test("each image is resolved by what the engine holds, pinned by digest or ID", 
       "ghcr.io/acme/api:1.4": { Id: ID_B, RepoDigests: [`ghcr.io/acme/api@${MANIFEST}`] },
     },
   });
-  const { resolved, failures } = resolveRunImages([
+  const { resolved, failures } = await resolveRunImages([
     { service: "db", image: `ghcr.io/acme/db@${MANIFEST}` },
     { service: "router", image: "cloister:0.1.0" },
     { service: "api", image: "ghcr.io/acme/api:1.4" },
@@ -119,32 +121,32 @@ test("each image is resolved by what the engine holds, pinned by digest or ID", 
   assert.ok(e.calls.includes(`docker tag ${ID_A} cloister:sha256-${hex("a")}`));
 });
 
-test("an image that names a registry and is not held is pulled with the engine's credentials", () => {
+test("an image that names a registry and is not held is pulled with the engine's credentials", async () => {
   const e = engine({ pulls: { "ghcr.io/acme/api:1.4": { Id: ID_B, RepoDigests: [`ghcr.io/acme/api@${MANIFEST}`] } } });
-  const { resolved, failures } = resolveRunImages([{ service: "api", image: "ghcr.io/acme/api:1.4" }], { exec: e.exec, engine: "docker" });
+  const { resolved, failures } = await resolveRunImages([{ service: "api", image: "ghcr.io/acme/api:1.4" }], { exec: e.exec, engine: "docker" });
   assert.deepEqual(failures, []);
   assert.deepEqual(resolved, [{ service: "api", image: "ghcr.io/acme/api:1.4", run: `ghcr.io/acme/api:sha256-${hex("b")}`, digest: ID_B, by: "id" }]);
   assert.ok(e.calls.includes("docker pull --quiet ghcr.io/acme/api:1.4"));
 
   const denied = engine();
-  const refused = resolveRunImages([{ service: "api", image: "ghcr.io/acme/api:1.4" }], { exec: denied.exec, engine: "docker" });
+  const refused = await resolveRunImages([{ service: "api", image: "ghcr.io/acme/api:1.4" }], { exec: denied.exec, engine: "docker" });
   assert.deepEqual(refused.resolved, []);
   assert.match(refused.failures[0], /image ghcr\.io\/acme\/api:1\.4 \(service api\) could not be pulled as ghcr\.io\/acme\/api:1\.4 \(.*pull access denied/);
 });
 
-test("an image written by digest that is not held is pulled by that digest alone", () => {
+test("an image written by digest that is not held is pulled by that digest alone", async () => {
   // Compose pulls nothing (the emitter writes pull_policy: never), and a digest names one set of bytes.
   const pinned = `ghcr.io/acme/db:1@${MANIFEST}`;
   const e = engine({ pulls: { [`ghcr.io/acme/db@${MANIFEST}`]: { Id: ID_B, RepoDigests: [`ghcr.io/acme/db@${MANIFEST}`] } } });
-  const { resolved, failures } = resolveRunImages([{ service: "db", image: pinned }], { exec: e.exec, engine: "docker" });
+  const { resolved, failures } = await resolveRunImages([{ service: "db", image: pinned }], { exec: e.exec, engine: "docker" });
   assert.deepEqual(failures, []);
   assert.deepEqual(resolved, [{ service: "db", image: pinned, run: pinned, digest: MANIFEST, by: "pinned" }]);
   assert.ok(e.calls.includes(`docker pull --quiet ghcr.io/acme/db@${MANIFEST}`), e.calls.join("\n"));
 });
 
-test("a bare name that is not held is refused, and nothing is pulled or tagged for any service", () => {
+test("a bare name that is not held is refused, and nothing is pulled or tagged for any service", async () => {
   const e = engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
-  const { resolved, failures } = resolveRunImages([
+  const { resolved, failures } = await resolveRunImages([
     { service: "router", image: "cloister:0.1.0" },
     { service: "mache", image: "mache:0.8.0" },
     { service: "cache", image: "bitnami/redis:7" },
@@ -157,9 +159,9 @@ test("a bare name that is not held is refused, and nothing is pulled or tagged f
   assert.ok(!e.calls.some((c) => / (pull|tag) /.test(c)), e.calls.join("\n"));
 });
 
-test("podman's bare-hex image ID is read as a sha256 content address", () => {
+test("podman's bare-hex image ID is read as a sha256 content address", async () => {
   const e = engine({ images: { "cloister:0.1.0": { Id: hex("a"), RepoDigests: [] } } });
-  const { resolved } = resolveRunImages([{ service: "router", image: "cloister:0.1.0" }], { exec: e.exec, engine: "podman" });
+  const { resolved } = await resolveRunImages([{ service: "router", image: "cloister:0.1.0" }], { exec: e.exec, engine: "podman" });
   assert.equal(resolved[0].digest, ID_A);
 });
 
@@ -168,12 +170,12 @@ const recorded = (service, image, digest, by) => ({
   Config: { Labels: { "com.docker.compose.project": "shop", "com.docker.compose.service": service, [IMAGE_LABELS.image]: image, [IMAGE_LABELS.digest]: digest, [IMAGE_LABELS.by]: by } },
 });
 
-test("the previous run's record is read back from its containers' labels", () => {
+test("the previous run's record is read back from its containers' labels", async () => {
   const e = engine({ containers: [recorded("router", "cloister:0.1.0", ID_A, "id")] });
-  const records = previousRecords({ exec: e.exec, engine: "docker", project: "shop" });
+  const records = await previousRecords({ exec: e.exec, engine: "docker", project: "shop" });
   assert.deepEqual([...records], [["router", { image: "cloister:0.1.0", digest: ID_A, by: "id" }]]);
   assert.ok(e.calls.includes("docker ps -a -q --filter label=com.docker.compose.project=shop"));
-  assert.equal(previousRecords({ exec: e.exec, engine: "docker", project: null }).size, 0);
+  assert.equal((await previousRecords({ exec: e.exec, engine: "docker", project: null })).size, 0);
 });
 
 test("only a moved local build's old tag is stale", () => {
@@ -418,5 +420,457 @@ test("a directory with no cluster.toml, or one that does not parse, is refused b
     assert.ok(unparsed.startsWith(`${join(dir, "cluster.toml")}: `), unparsed);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+// ADR-0071 §1: a foreground `up` stops what it started on every way it can
+// be asked to stop. cli/test/cluster/compose-up-process.test.mjs sends real
+// signals to a real `cloister cluster up`.
+
+/**
+ * A terminal and a compose for `up` to run in: `signals` delivers a stop
+ * signal as the system does, `stdout` and `stderr` keep what is written and
+ * fail as a closed one does, and `spawn` starts compose. Its `up` ends when
+ * the test says (`end`); its `stop` and `kill` end at once with the status
+ * `fail` gives them, or 0, after writing what `says` gives them, unless `hold`
+ * names them. What `up` runs itself has no id, as a program the system did not
+ * start has none, so stopping it asks the stand-in, never a process group.
+ */
+function stage({ hold = [], fail = {}, says = {} } = {}) {
+  const stream = () => Object.assign(new EventEmitter(), {
+    text: "",
+    write(/** @type {string} */ text) { this.text += text; return true; },
+  });
+  const terminal = { signals: new EventEmitter(), stdout: stream(), stderr: stream() };
+  /** What `up` ran itself, in order. */
+  const ran = [];
+  const held = new Map();
+  let started;
+  const upStarted = new Promise((resolve) => { started = resolve; });
+  const output = () => Object.assign(new EventEmitter(), { setEncoding() {} });
+  const spawn = (bin, args, options) => {
+    if (!options.detached) {
+      // Compose's `up`, in the terminal's group, as the terminal sees it.
+      const up = Object.assign(new EventEmitter(), {
+        pid: 4242,
+        unrefed: false,
+        unref() { up.unrefed = true; },
+        end(code = 0, signal = null) { up.emit("close", code, signal); },
+      });
+      started(up);
+      return up;
+    }
+    const verb = args.at(-1);
+    const own = Object.assign(new EventEmitter(), {
+      pid: undefined, exitCode: null, signalCode: null, stdout: output(), stderr: output(),
+      /** @type {string[]} */
+      signals: [],
+      kill(signal) { own.signals.push(signal); own.end(null, signal); return true; },
+      end(code = 0, signal = null) {
+        if (own.exitCode !== null || own.signalCode !== null) return;
+        own.exitCode = code;
+        own.signalCode = signal;
+        own.emit("exit", code, signal);
+        own.emit("close", code, signal);
+      },
+    });
+    ran.push({ verb, bin, args, options });
+    if (hold.includes(verb)) held.set(verb, own);
+    else {
+      queueMicrotask(() => {
+        for (const [name, text] of Object.entries(says[verb] ?? {})) own[name].emit("data", text);
+        own.end(fail[verb] ?? 0);
+      });
+    }
+    return own;
+  };
+  return { ...terminal, spawn, ran, held, upStarted };
+}
+
+/** `up` started in `root`, from the stage `s`, against `exec`. */
+function upOn(root, s, { detach = false, exec, tmp } = {}) {
+  const errors = [];
+  const logs = [];
+  const run = composeUp(
+    { root, file: join(root, "cluster.compose.yaml"), compose: ["docker", "compose"], detach },
+    {
+      exec, spawn: s.spawn, signals: s.signals, stdout: s.stdout, stderr: s.stderr,
+      log: (line) => logs.push(line), errLog: (line) => errors.push(line), env: {}, ...(tmp ? { tmpdir: tmp } : {}),
+    },
+  );
+  return { run, errors, logs };
+}
+
+/** An engine that holds the image the cluster runs. */
+const holding = () => engine({ images: { "cloister:0.1.0": { Id: ID_A, RepoDigests: [] } } });
+
+const verbs = (s) => s.ran.map((r) => r.verb);
+
+/** Deliver `signal` `times` times, each once what the one before started has run. */
+async function deliver(s, signal, times) {
+  for (let i = 0; i < times; i += 1) {
+    s.signals.emit(signal);
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+test("a stop while an engine command runs stops that command, starts nothing, and ends up with the stop's status", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  const tmp = mkdtempSync(join(tmpdir(), "cloister-compose-up-run-"));
+  try {
+    const s = stage();
+    const e = holding();
+    /** @type {AbortSignal | undefined} */
+    let given;
+    // The engine is slow to answer `ps`, and a stop is asked for meanwhile.
+    const exec = (bin, args, { stop } = {}) => {
+      if (args[0] !== "ps") return e.exec(bin, args);
+      given = stop;
+      queueMicrotask(() => s.signals.emit("SIGTERM"));
+      return new Promise((_, reject) => stop.addEventListener("abort", () => reject(stop.reason), { once: true }));
+    };
+    let composeStarted = false;
+    void s.upStarted.then(() => { composeStarted = true; });
+    const { run, errors } = upOn(root, s, { exec, tmp });
+    assert.equal(await run, 143);
+    assert.equal(given?.aborted, true, "the engine command was stopped");
+    assert.equal(composeStarted, false);
+    assert.deepEqual(s.ran, []);
+    assert.deepEqual(errors, ["cloister cluster up: SIGTERM: stopping; nothing was started"]);
+    assert.deepEqual(readdirSync(tmp), [], "no run directory was made");
+    assert.equal(s.signals.listenerCount("SIGTERM"), 0, "up stopped listening");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("SIGTERM while compose runs stops the cluster with compose stop at once, never signalling compose, and up ends with 143", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage({ says: { stop: { stderr: " Container shop-router-1  Stopped\n" } } });
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    s.signals.emit("SIGTERM");
+    // At once: SIGTERM may have reached `up` alone, and compose would wait for ever.
+    assert.deepEqual(verbs(s), ["stop"]);
+    const [stop] = s.ran;
+    assert.equal(stop.bin, "docker");
+    assert.deepEqual(stop.args, ["compose", "-f", join(root, "cluster.compose.yaml"), "stop"]);
+    assert.equal(stop.options.cwd, root);
+    assert.equal(stop.options.detached, true, "in a group of its own, with no terminal");
+    up.end(0);
+    assert.equal(await run, 143);
+    assert.deepEqual(verbs(s), ["stop"], "stopped once");
+    assert.equal(s.stderr.text, " Container shop-router-1  Stopped\n", "what compose stop says is passed on");
+    assert.deepEqual(errors, [`cloister cluster up: SIGTERM: stopping the cluster: docker compose -f ${join(root, "cluster.compose.yaml")} stop`]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("SIGHUP and SIGQUIT stop the cluster as SIGTERM does, and up ends with 128 plus the signal's number", async (t) => {
+  sendNoSignals(t);
+  for (const [signal, status] of [["SIGHUP", 129], ["SIGQUIT", 131]]) {
+    const root = await clusterDir();
+    try {
+      const s = stage();
+      const { run } = upOn(root, s, { exec: holding().exec });
+      const up = await s.upStarted;
+      s.signals.emit(signal);
+      assert.deepEqual(verbs(s), ["stop"], signal);
+      up.end(0);
+      assert.equal(await run, status, signal);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("Ctrl-C, which compose hears too, is left to compose; up stops what it left once it ends, and ends with 130", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage();
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    s.signals.emit("SIGINT");
+    assert.deepEqual(s.ran, [], "compose stops the cluster on Ctrl-C itself");
+    up.end(130);
+    assert.equal(await run, 130);
+    assert.deepEqual(verbs(s), ["stop"]);
+    assert.deepEqual(errors, [
+      "cloister cluster up: SIGINT: compose stops the cluster on Ctrl-C; waiting for compose (pid 4242)",
+      `cloister cluster up: compose has ended: stopping the cluster: docker compose -f ${join(root, "cluster.compose.yaml")} stop`,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a second signal stops the cluster when compose has not, and says what up waits for", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage({ hold: ["stop"] });
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    s.signals.emit("SIGINT");
+    s.signals.emit("SIGINT");
+    assert.deepEqual(verbs(s), ["stop"]);
+    const file = join(root, "cluster.compose.yaml");
+    assert.deepEqual(errors.slice(1), [
+      `cloister cluster up: SIGINT again: stopping the cluster: docker compose -f ${file} stop`,
+      `cloister cluster up: SIGINT again: waiting for compose (pid 4242) and docker compose -f ${file} stop. A third signal kills the cluster (docker compose -f ${file} kill)`,
+    ]);
+    up.end(0);
+    s.held.get("stop").end(0);
+    assert.equal(await run, 130);
+    assert.deepEqual(verbs(s), ["stop"]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a third signal kills the cluster and ends up's own stop; up waits for compose, then ends with 1", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage({ hold: ["stop"] });
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    await deliver(s, "SIGTERM", 3);
+    assert.deepEqual(verbs(s), ["stop", "kill"]);
+    assert.deepEqual(s.held.get("stop").signals, ["SIGTERM"], "up's own stop was ended with its group");
+    // Compose ends once what it ran is killed.
+    up.end(0);
+    assert.equal(await run, 1);
+    const file = join(root, "cluster.compose.yaml");
+    assert.deepEqual(errors.slice(2), [
+      `cloister cluster up: SIGTERM again: killing the cluster: docker compose -f ${file} kill. A fourth signal stops the wait`,
+      `cloister cluster up: ended docker compose -f ${file} stop, as the cluster is killed`,
+      "cloister cluster up: killed the cluster",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a fourth signal stops the wait: up ends its kill, leaves compose, and ends with 1, saying what may still run", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage({ hold: ["stop", "kill"] });
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    await deliver(s, "SIGINT", 4);
+    assert.equal(await run, 1);
+    assert.deepEqual(verbs(s), ["stop", "kill"]);
+    assert.deepEqual(s.held.get("kill").signals, ["SIGTERM"], "up's own kill was ended with its group");
+    assert.equal(up.unrefed, true, "up does not wait for compose to end");
+    const file = join(root, "cluster.compose.yaml");
+    assert.deepEqual(errors.slice(-5), [
+      `cloister cluster up: SIGINT again: killing the cluster: docker compose -f ${file} kill. A fourth signal stops the wait`,
+      `cloister cluster up: ended docker compose -f ${file} stop, as the cluster is killed`,
+      `cloister cluster up: SIGINT again: no longer waiting for compose (pid 4242) and docker compose -f ${file} kill`,
+      `cloister cluster up: ended docker compose -f ${file} kill, as up no longer waits for it`,
+      `cloister cluster up: the cluster may still be running: \`docker compose -f ${file} ps\` shows what runs`,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a kill that fails stops the wait, and up ends with 1, saying what may still run", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage({ hold: ["stop"], fail: { kill: 1 } });
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    await deliver(s, "SIGTERM", 3);
+    assert.equal(await run, 1);
+    assert.equal(up.unrefed, true);
+    const file = join(root, "cluster.compose.yaml");
+    assert.deepEqual(errors.slice(-2), [
+      `cloister cluster up: docker compose -f ${file} kill exited 1`,
+      `cloister cluster up: the cluster may still be running: \`docker compose -f ${file} ps\` shows what runs`,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a compose that a signal ended is followed by compose stop, and up ends with 128 plus its number", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage();
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    (await s.upStarted).end(null, "SIGKILL");
+    assert.equal(await run, 137);
+    assert.deepEqual(verbs(s), ["stop"]);
+    assert.match(errors.join("\n"), /compose was ended by SIGKILL: stopping the cluster/);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a compose that ends by itself is left as it left the cluster, and up ends with its status", async (t) => {
+  sendNoSignals(t);
+  for (const status of [0, 3]) {
+    const root = await clusterDir();
+    try {
+      const s = stage();
+      const { run } = upOn(root, s, { exec: holding().exec });
+      (await s.upStarted).end(status);
+      assert.equal(await run, status);
+      assert.deepEqual(s.ran, []);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+});
+
+test("a stop of up -d waits for compose, and starts no stop of its own; a third signal stops the wait", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage();
+    const waited = upOn(root, s, { detach: true, exec: holding().exec });
+    const up = await s.upStarted;
+    s.signals.emit("SIGTERM");
+    up.end(0);
+    assert.equal(await waited.run, 143);
+    assert.deepEqual(s.ran, []);
+    assert.deepEqual(waited.errors, [
+      "cloister cluster up: SIGTERM: waiting for compose (pid 4242) to end. What `up -d` has started keeps running, as compose leaves it",
+    ]);
+
+    const t2 = stage();
+    const gaveUp = upOn(root, t2, { detach: true, exec: holding().exec });
+    const detached = await t2.upStarted;
+    await deliver(t2, "SIGTERM", 3);
+    assert.equal(await gaveUp.run, 1);
+    assert.deepEqual(t2.ran, []);
+    assert.equal(detached.unrefed, true, "up does not wait for compose to end");
+    assert.deepEqual(gaveUp.errors.slice(1), [
+      "cloister cluster up: SIGTERM again: waiting for compose (pid 4242). A third signal stops the wait",
+      "cloister cluster up: SIGTERM again: no longer waiting for compose (pid 4242); what it starts keeps running",
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a stop that fails ends up with 1, and says how to see what may still run", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage({ fail: { stop: 1 } });
+    const { run, errors } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    s.signals.emit("SIGTERM");
+    up.end(0);
+    assert.equal(await run, 1);
+    const file = join(root, "cluster.compose.yaml");
+    assert.deepEqual(errors.slice(1), [
+      `cloister cluster up: docker compose -f ${file} stop exited 1`,
+      `cloister cluster up: the cluster may still be running: \`docker compose -f ${file} ps\` shows what runs`,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("output nobody reads stops the cluster at once, nothing more is written there, and up ends with 141", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage({ says: { stop: { stdout: "shop-router-1\n" } } });
+    const { run, errors, logs } = upOn(root, s, { exec: holding().exec });
+    const up = await s.upStarted;
+    const logged = logs.length;
+    s.stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+    assert.deepEqual(verbs(s), ["stop"]);
+    up.end(0);
+    assert.equal(await run, 141);
+    assert.equal(s.stdout.text, "", "what compose stop wrote to the closed output is dropped");
+    assert.equal(logs.length, logged);
+    assert.match(errors[0], /^cloister cluster up: output cannot be written \(EPIPE\): stopping the cluster: /);
+    assert.equal(s.stdout.listenerCount("error"), 0, "up stopped listening");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a third signal while the run's files are removed stops the removal, naming the tags kept", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage();
+    const e = engine({
+      images: { "cloister:0.1.0": { Id: ID_B, RepoDigests: [] } },
+      containers: [recorded("router", "cloister:0.1.0", ID_A, "id")],
+    });
+    let removing;
+    const removalAsked = new Promise((resolve) => { removing = resolve; });
+    const exec = (bin, args, { stop } = {}) => {
+      if (args[0] !== "image" || args[1] !== "rm") return e.exec(bin, args);
+      removing();
+      return new Promise((_, reject) => stop.addEventListener("abort", () => reject(stop.reason), { once: true }));
+    };
+    const { run, errors } = upOn(root, s, { detach: true, exec });
+    const up = await s.upStarted;
+    s.signals.emit("SIGTERM");
+    up.end(0);
+    await removalAsked;
+    s.signals.emit("SIGTERM");
+    s.signals.emit("SIGTERM");
+    assert.equal(await run, 143);
+    assert.deepEqual(errors.slice(1), [
+      "cloister cluster up: SIGTERM again: removing the tags an earlier build ran under. A third signal stops that",
+      `cloister cluster up: kept cloister:sha256-${hex("a")}, which an earlier build ran under`,
+    ]);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("a stop once compose has ended waits for the run's files to be removed, says so, and leaves compose's status", async (t) => {
+  sendNoSignals(t);
+  const root = await clusterDir();
+  try {
+    const s = stage();
+    const e = engine({
+      images: { "cloister:0.1.0": { Id: ID_B, RepoDigests: [] } },
+      containers: [recorded("router", "cloister:0.1.0", ID_A, "id")],
+    });
+    let removing;
+    const removalAsked = new Promise((resolve) => { removing = resolve; });
+    let removed;
+    const exec = (bin, args, opts) => {
+      if (args[0] !== "image" || args[1] !== "rm") return e.exec(bin, args, opts);
+      removing();
+      return new Promise((resolve) => { removed = () => resolve({ status: 0, stdout: "", stderr: "", error: null }); });
+    };
+    const { run, errors, logs } = upOn(root, s, { exec });
+    const up = await s.upStarted;
+    up.end(3);
+    await removalAsked;
+    s.signals.emit("SIGINT");
+    await deliver(s, "SIGINT", 1);
+    removed();
+    assert.equal(await run, 3, "compose's status is the run's");
+    assert.deepEqual(verbs(s), [], "nothing is stopped: compose has ended");
+    assert.deepEqual(errors, [
+      "cloister cluster up: SIGINT: compose has ended; removing the tags an earlier build ran under. A third signal stops that",
+      "cloister cluster up: SIGINT again: removing the tags an earlier build ran under. A third signal stops that",
+    ]);
+    assert.ok(logs.some((l) => /removed cloister:sha256-a{64}, which an earlier build ran under/.test(l)), logs.join("\n"));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });

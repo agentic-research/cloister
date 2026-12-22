@@ -317,6 +317,23 @@ export function requiredVariables(text) {
   return [...found];
 }
 
+/**
+ * The environment to run compose in for a command that starts nothing
+ * (`down`, `stop`, `kill`): `env`, with each variable the file requires set to
+ * `placeholder`, a text that says it is not read. Compose refuses the whole
+ * file while one is unset or empty, and what it builds from the file does not
+ * depend on one (`requiredVariables`), so such a command is given no secret.
+ *
+ * @param {string} text  the compose file
+ * @param {Record<string, string | undefined>} env
+ * @param {string} placeholder
+ * @returns {{env: Record<string, string | undefined>, required: string[]}}
+ */
+export function withoutSecrets(text, env, placeholder) {
+  const required = requiredVariables(text);
+  return { env: { ...env, ...Object.fromEntries(required.map((name) => [name, placeholder])) }, required };
+}
+
 function composeValues(value, env) {
   if (typeof value === "string") return composeString(value, env);
   if (Array.isArray(value)) return value.map((item) => composeValues(item, env));

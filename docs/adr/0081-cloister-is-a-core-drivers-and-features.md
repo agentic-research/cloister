@@ -6,7 +6,7 @@ tags: [architecture, core, drivers, features, layering, tcb, budget]
 tracking-bead: cloister-ca2582
 # A coarse ceiling on core's size in lines, read by lint/layers.mjs (§4). A
 # tripwire, not a target: raising it is a change here that says why.
-core-budget: 25000
+core-budget: 26000
 relates_to:
   - 0002-edge-router-protocol-agnostic-backends.md
   - 0011-hypervisor-bundle-boundary.md
@@ -313,6 +313,34 @@ imports no other driver (§3), so code two drivers share that carries no
 policy is support. Credentials shrank by 32 lines with the `file://` key
 source retired ([ADR-0014](0014-pluggable-kek-source.md)). No other driver
 or feature moved in. This ceiling sits 975 lines above core.
+
+**Raised from 25,000 to 26,000 on 2026-12-22.** With the code that runs a
+process in a group of its own moved into support
+(`cli/lib/child-processes.mjs`), core is 25,159 lines, 159 over the
+ceiling; it was 24,863 before, 838 lines above where the raise above left
+it. The compose driver now runs its engine commands, and its own
+`compose stop` and `compose kill`, with that code, so that a request to stop
+`cloister cluster up` stops what it started
+([ADR-0071](0071-who-owns-a-running-workload.md), amended 2026-12-22).
+Features already did: `cloister run`, `cloister dev`, and a run of the Node
+tests. A driver imports no other driver or feature (§3), so code a driver
+and features share that carries no policy is support, as the YAML writer is.
+The file grew from 263 lines to 284 as it moved, and the status a shell
+gives a command a signal ended (`signalStatus`) added 12 lines to
+`cli/lib/stop-signals.mjs`. Since the raise above, the declaration grew from
+10,414 lines to 10,753: the parser reads each struct and union by the shape
+the schema gives it (`cli/lib/cluster/toml-shape.mjs`) and refuses each field
+a file may not write by one table (`cli/lib/cluster/withheld-fields.mjs`),
+where it kept lists of its own, and shrank by 510 lines. Credentials grew
+from 3,230 lines to 3,599: one rule for an upstream's base, and one place
+that computes every request to an upstream and what of its answer returns
+([ADR-0082](0082-one-credential-injection-applied-by-the-vault-as-declared.md)).
+Support grew from 683 lines to 989 before this change: one base64 decoder
+and one hex encoder in place of the gateway's copies, one way to log a caught
+error, the authority each binding's requests name (`CoreEnv`), and the
+signals that ask a command to stop. Authority and content addressing shrank
+by 178 lines. No other driver or feature moved
+in. This ceiling sits 841 lines above core.
 
 What core must do is checked another way: by tests of its guarantees (§2),
 and by the import rule (§3), which keeps any one driver or feature out of

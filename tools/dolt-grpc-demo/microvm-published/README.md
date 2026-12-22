@@ -82,7 +82,8 @@ grpcurl -plaintext -d '{"id":1}' 127.0.0.1:50051 cloister.demo.v1.Orders/Get
 - **Positive:** `SELECT dolt_version()` over the printed `dolt.mysql.sock`
   returned `1.86.1`. grpcurl returned the seeded row with `"branch": "main"`,
   and `id 9` returned `NotFound`.
-- **SIGINT:** orders stopped, then dolt (both 143), and `up` exited 0. No
+- **SIGINT:** orders stopped, then dolt (both 143), and `up` exited 0 (it
+  has ended with 130 after Ctrl-C since 2026-12-22). No
   host runtime, worker or socket directory was left.
 - **Negative (connection removed):** `up` showed orders'
   `seed: database did not answer within 30s: dial tcp 127.0.0.1:3306: connect: connection refused`,

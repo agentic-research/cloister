@@ -11,6 +11,7 @@ import { strict as assert } from "node:assert";
 
 import {
   ComposeMap, Interpolation, MissingVariable, Required, composeString, composeText, joined, literalText, quoted, readCompose, requiredVariables,
+  withoutSecrets,
 } from "../../lib/cluster/compose-file.mjs";
 import { AWKWARD } from "../fixtures/awkward-strings.mjs";
 
@@ -144,6 +145,20 @@ test("requiredVariables names each variable a file requires, once, and refuses o
   assert.throws(() => requiredVariables('services:\n  a:\n    image: "${IMG:?m}"\n'), /\$\{IMG:\?…\} is written at services\.a\.image, and this file requires a variable only in a service's environment/);
   assert.throws(() => requiredVariables('x:\n  - "${K:?m}"\n'), /is written at x\.0/);
   assert.throws(() => requiredVariables('services:\n  a:\n    environment:\n      - "K=$HOME"\n'), /compose would take/);
+});
+
+test("withoutSecrets sets each variable a file requires to the placeholder, and leaves the rest of the environment as it was", () => {
+  const text = 'services:\n  gw:\n    image: "cloister:0.1"\n    environment:\n      - "KEY=${KEY_V:?set it}"\n      - "OTHER=${OTHER_V:?set it}"\n';
+  const env = { KEY_V: "the real one", PATH: "/bin" };
+  const quiet = withoutSecrets(text, env, "not read");
+  assert.deepEqual(quiet.required, ["KEY_V", "OTHER_V"]);
+  assert.deepEqual(quiet.env, { KEY_V: "not read", OTHER_V: "not read", PATH: "/bin" });
+  assert.deepEqual(env, { KEY_V: "the real one", PATH: "/bin" }, "the caller's environment is not changed");
+  // What compose reads from the file is what it reads with the real values.
+  assert.deepEqual(Object.keys(readCompose(text, { env: quiet.env }).services), ["gw"]);
+  assert.deepEqual(withoutSecrets(composeText([], service(AWKWARD)), env, "not read"), { env, required: [] });
+  // A file whose meaning would depend on a value is refused, as requiredVariables refuses it.
+  assert.throws(() => withoutSecrets('services:\n  a:\n    image: "${IMG:?m}"\n', env, "not read"), /is written at services\.a\.image/);
 });
 
 test("literalText reads a field this file writes no variable in", () => {

@@ -43,7 +43,7 @@ import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platform.mjs";
 import { hostRuntimeEnv, resolveHostRuntime } from "../runtime/compatibility-client.mjs";
-import { STOP_SIGNALS } from "../stop-signals.mjs";
+import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
 import { MAX_UNIX_SOCKET_PATH } from "./connections.mjs";
 import { describeEdge, edgePorts, openEdgeListeners } from "./edge-relay.mjs";
 
@@ -160,6 +160,10 @@ export function bindPaths(plan) {
  *     or after everything is bound — stops the cluster, and the exit status is
  *     non-zero even if a signal also arrived: 124 when that end was the
  *     wall-clock ceiling, 1 otherwise.
+ *   - a stop that was asked for ends `up` with the status a shell gives a
+ *     command the signal ended, 128 plus its number: 130 for Ctrl-C, 143 for
+ *     SIGTERM, 141 for output nobody reads; 1 for an error stream that cannot
+ *     be written, and 1 after a forced stop.
  *
  * @param {object} o
  * @param {string} o.root cluster directory
@@ -211,6 +215,8 @@ export async function clusterUp({ root, env, deps = {} }) {
   const runs = [];
   const ownExits = [];
   let stopRequested = false;
+  /** What asked for the stop first, which decides the status `up` ends with. */
+  let stopReason = null;
   let signalCount = 0;
   let internalError = null;
   let forced = false;
@@ -219,6 +225,7 @@ export async function clusterUp({ root, env, deps = {} }) {
   const requestStop = (why) => {
     if (stopRequested) return;
     stopRequested = true;
+    stopReason = why;
     resolveStop(why);
   };
   const pending = () => runs.filter((run) => !run.done && run.child.pid !== undefined);
@@ -468,5 +475,12 @@ export async function clusterUp({ root, env, deps = {} }) {
     errLog(`cloister cluster up: ${names} ended on ${ownExits.length === 1 ? "its" : "their"} own; stopped the rest`);
     return allCeiling ? EXIT_WALL_CLOCK : 1;
   }
+  // A stop that was asked for ends `up` as a shell reports a command a signal
+  // ended: 128 plus the signal's number. Output nobody reads is SIGPIPE's, as
+  // write(2) sends it with EPIPE, and an error stream that cannot be written
+  // ends it with 1.
+  if (stopReason?.signal) return signalStatus(stopReason.signal);
+  if (stopReason?.epipe) return signalStatus("SIGPIPE");
+  if (stopReason?.stderrLost) return 1;
   return 0;
 }

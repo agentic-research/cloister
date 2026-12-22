@@ -169,6 +169,12 @@ export const LAYERS = Object.freeze({
   // tests), which must not load a driver to read four names: a driver
   // imports only core and itself, so the one list is here.
   "cli/lib/stop-signals.mjs": "core/support",
+  // Starting a process in a group of its own, stopping the group, and hearing
+  // a request to stop. The compose driver runs its engine commands and its
+  // own `compose stop` here, and so do features (`cloister run`, `cloister
+  // dev`, a run of the Node tests): a driver imports only core and itself, so
+  // the one copy is here (ADR-0081 §4, raised 2026-12-22).
+  "cli/lib/child-processes.mjs": "core/support",
   // YAML text that every reader reads as written. Two drivers write YAML for
   // readers of different YAML versions (compose's, and kubectl's and kind's),
   // and a driver imports only core and itself, so the one writer is here. It
@@ -296,11 +302,6 @@ export const LAYERS = Object.freeze({
   "cli/lib/output-format.mjs": "feature/cli",
   "cli/lib/operator-consent.mjs": "feature/cli",
   "cli/lib/git-env.mjs": "feature/cli",
-  // Starting a command's processes, each in a group of its own, stopping each
-  // group, and hearing a request to stop (`cloister run`, `cloister dev`, a
-  // run of the Node tests). `cluster up` keeps its own: a driver imports only
-  // core and itself, and this does not fit core's budget.
-  "cli/lib/child-processes.mjs": "feature/cli",
 
   // ── composition roots ──────────────────────────────────────────────────
   // The gateway's two entries, and what both export and run (ADR-0090).

@@ -114,7 +114,7 @@ test("a second SIGINT during a slow teardown reports progress and keeps waiting 
     up.child.kill("SIGINT");
     const { code } = await up.exited;
     assert.match(up.out.stderr, /SIGINT again: still stopping .*orders \(pid \d+\)/, up.out.stderr);
-    assert.equal(code, 0, up.out.stderr);
+    assert.equal(code, 130, up.out.stderr);
     assert.ok(await allDead(fakePids(up)), "every host runtime has exited");
     assert.deepEqual(up.events().filter((e) => e.what === "exit").map((e) => e.bundle), ["orders", "dolt"], "reverse order");
     assert.equal(existsSync(dir), false, "channel dir removed");
@@ -131,7 +131,8 @@ test("SIGHUP stops the cluster through the same teardown", async () => {
     up.child.kill("SIGHUP");
     const { code, signal } = await up.exited;
     assert.equal(signal, null, "SIGHUP did not kill up");
-    assert.equal(code, 0, up.out.stderr);
+    // It stopped what it started, then reported the stop as a shell does: 128 + 1.
+    assert.equal(code, 129, up.out.stderr);
     assert.ok(await allDead(fakePids(up)));
   } finally {
     up.child.kill("SIGKILL");
@@ -272,7 +273,7 @@ test("edge: host TCP reaches the bundle's bind socket, and SIGINT closes the rel
     assert.equal(await exchange(grpc, "grpc bytes"), "grpc bytes");
     up.child.kill("SIGINT");
     const { code } = await up.exited;
-    assert.equal(code, 0, up.out.stderr);
+    assert.equal(code, 130, up.out.stderr);
     assert.match(up.out.stdout, new RegExp(`closed edge listeners \\(127\\.0\\.0\\.1:${mysql}, 127\\.0\\.0\\.1:${grpc}\\)`));
     await assert.rejects(exchange(mysql, "x"), /ECONNREFUSED/);
     assert.ok(await portFree(mysql) && await portFree(grpc), "both host ports are free");
@@ -283,7 +284,7 @@ test("edge: host TCP reaches the bundle's bind socket, and SIGINT closes the rel
   }
 });
 
-test("edge: SIGINT closes a held-open relayed connection and up exits 0 within 5 seconds", async () => {
+test("edge: SIGINT closes a held-open relayed connection and up exits within 5 seconds", async () => {
   const [mysql, grpc] = await freePorts(2);
   const up = startUp({ FAKE_DOLT: "echo", FAKE_ORDERS: "echo" }, edgeToml(mysql, grpc));
   let client;
@@ -304,7 +305,7 @@ test("edge: SIGINT closes a held-open relayed connection and up exits 0 within 5
     const t0 = Date.now();
     up.child.kill("SIGINT");
     const { code } = await up.exited;
-    assert.equal(code, 0, up.out.stderr);
+    assert.equal(code, 130, up.out.stderr);
     await closed;
     assert.ok(Date.now() - t0 < 5_000, "closed and exited within 5 seconds");
   } finally {

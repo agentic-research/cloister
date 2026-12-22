@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
-import { signalGroup, signalStatus } from "../child-processes.mjs";
-import { STOP_SIGNALS } from "../stop-signals.mjs";
+import { signalGroup } from "../child-processes.mjs";
+import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
 
 function discoverIn(root, directory, accepts) {
   const absolute = resolve(root, directory);
