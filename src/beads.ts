@@ -122,18 +122,14 @@ CREATE TABLE IF NOT EXISTS comments (
 `;
 
 /**
- * Idempotent column-add for `content_hash`. Existing `beads` tables that
- * predate cloister-492c08 won't get the column from `CREATE TABLE IF NOT
- * EXISTS` (the table already exists). This statement adds the column when
- * missing; on already-migrated DOs it's a no-op (SQLite-specific:
- * `ADD COLUMN IF NOT EXISTS` isn't standard, so we use a defensive PRAGMA
- * check via the catch). For new DOs the CREATE TABLE above already
- * includes the column so this is a redundant no-op.
- *
- * Why two-statement schema init: workerd's DO SQLite has no top-level
- * migration runner (we don't get the wrangler `[[migrations]]` block run
- * automatically — that's only for `new_sqlite_classes`). So we issue the
- * ALTER inside the DO constructor and swallow "duplicate column" errors.
+ * The one column the `beads` table gained after stores held it:
+ * `content_hash` (cloister-492c08); the table's other columns are the ones it
+ * was made with. `CREATE TABLE IF NOT EXISTS` leaves a table that exists as
+ * it is, so the store reads its table's columns as SQLite lists them
+ * (`PRAGMA table_info`) and adds this one where they do not name it, as
+ * TrustStore does for `peer_attestations`. A Durable Object's SQLite has no
+ * migration runner (wrangler's `[[migrations]]` declare classes, not tables),
+ * so the store reads its table when it starts.
  */
 const ADD_CONTENT_HASH = `ALTER TABLE beads ADD COLUMN content_hash TEXT`;
 
@@ -162,17 +158,8 @@ export class BeadStore extends DurableObject<Env> {
 
   private initSchema(): void {
     this.db.exec(SCHEMA);
-    // Idempotent ALTER for the content_hash column on existing tables
-    // that were created before cloister-492c08. SQLite throws
-    // "duplicate column name" if the column already exists; swallow
-    // that exact error and re-throw anything else. Per the migration
-    // rationale in the SCHEMA header above.
-    try {
-      this.db.exec(ADD_CONTENT_HASH);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : String(err);
-      if (!/duplicate column name/i.test(msg)) throw err;
-    }
+    const columns = this.db.exec<{ name: string }>("PRAGMA table_info(beads)").toArray().map((column) => column.name);
+    if (!columns.includes("content_hash")) this.db.exec(ADD_CONTENT_HASH);
   }
 
   private query(sql: string, ...bindings: SqlStorageValue[]): SqlStorageCursor<Record<string, SqlStorageValue>> {
