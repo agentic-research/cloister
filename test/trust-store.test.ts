@@ -1,7 +1,9 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
+import leaseCounterVectors from "../interlace-spec/0.1.0/test-vectors/lease-counter.json";
 import type { ApplyAttestationArgs } from "../src/storage/peer-attestations.ts";
+import { ZERO_HASH, nextChainHash } from "../src/storage/peer-lease-counters.ts";
 
 // TrustStore RPC integration — exercises the methods exposed on the DO
 // (vs. the pure helpers tested per-module). Uses unique idFromName per
@@ -186,19 +188,19 @@ describe("TrustStore.enqueuePending + commit (RPC)", () => {
 
 // ── verifyLeaseAndAdvanceChain RPC (cloister-ee51b8) ─────────────────────
 //
-// Batched replacement for the recordSeenNonce + upsertLeaseCounter pair
-// on the lease-middleware hot path. Three load-bearing properties:
+// The lease counter's one writer, and the replay ledger's: the lease
+// middleware calls it on every authenticated request. Three load-bearing
+// properties:
 //
-//   1. PARITY — chain hash is byte-identical to the legacy two-RPC path
-//      AND to the Interlace spec test vectors at
-//      `interlace-spec/0.1.0/test-vectors/lease-counter.json`. The chain
-//      is a cryptographic contract; ANY drift breaks the spec.
+//   1. PARITY — the chain is the Interlace spec's, held to the test
+//      vectors at `interlace-spec/0.1.0/test-vectors/lease-counter.json`.
+//      The chain is a cryptographic contract; ANY drift breaks the spec.
 //   2. ATOMICITY — replay rejection rolls back the counter UPSERT inside
 //      one transactionSync; nonce never gets consumed without the chain
 //      advancing in lockstep.
 //   3. CONCURRENCY — same-peer concurrent calls don't fork the chain
 //      (blockConcurrencyWhile holds the input gate across the digest
-//      await; same defense as legacy upsertLeaseCounter).
+//      await; threat-model §7.3).
 
 describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
   const PEER_FP = "sha256:test-peer-ee51b8";
@@ -257,80 +259,59 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     expect(afterReplay?.last_chain_hash).toBe(headHashBefore);
   });
 
-  it("PARITY: batched chain hashes match the legacy two-RPC path byte-for-byte (N=5)", async () => {
-    // The bead's load-bearing assertion. Both paths route through the
-    // same `computeNextLeaseStep` helper, so this is effectively a
-    // regression test: drift here means the helper composition got
-    // accidentally tweaked.
-    const N = 5;
-    const inputs = Array.from({ length: N }, (_, i) => ({
-      nonce: `parity-nonce-${i}`,
-      ts:    1_000 + i * 100,
-    }));
+  it("concurrent calls for one peer advance one chain: seq 1..N, each step folding the one before", async () => {
+    // A fork is two calls that read the same row: both write seq prev+1,
+    // one over the other, and the chain loses a step. The writer reads,
+    // digests and writes inside blockConcurrencyWhile, so no other call is
+    // delivered between its read and its write (cloister-c66fea,
+    // threat-model §7.3). The calls go at once, and the test reads the
+    // chain they leave.
+    const stub = freshStub();
+    const N = 16;
+    const calls = Array.from({ length: N }, (_, i) => ({ nonce: `concurrent-${i}`, ts: 1_000 + i }));
+    const results = await Promise.all(calls.map(async (call) => ({
+      call,
+      result: await stub.verifyLeaseAndAdvanceChain({ peerFp: PEER_FP, certFp: CERT_FP, ...call }),
+    })));
 
-    // Path 1: legacy two-RPC sequence (recordSeenNonce + upsertLeaseCounter).
-    const legacyStub = freshStub();
-    const legacyChain: string[] = [];
-    for (const { nonce, ts } of inputs) {
-      const fresh = await legacyStub.recordSeenNonce(CERT_FP, nonce, ts);
-      expect(fresh.fresh).toBe(true);
-      const u = await legacyStub.upsertLeaseCounter(PEER_FP, CERT_FP, nonce, ts);
-      legacyChain.push(u.last_chain_hash);
+    const steps = results
+      .map(({ call, result }) => {
+        if (result.replayed) throw new Error(`${call.nonce} was refused as a replay`);
+        return { ...call, seq: result.seq, hash: result.last_chain_hash };
+      })
+      .sort((a, b) => a.seq - b.seq);
+    expect(steps.map((step) => step.seq)).toEqual(Array.from({ length: N }, (_, i) => i + 1));
+
+    let head = ZERO_HASH;
+    for (const step of steps) {
+      expect(step.hash).toBe(await nextChainHash(head, CERT_FP, step.nonce, step.ts));
+      head = step.hash;
     }
-
-    // Path 2: batched one-RPC version.
-    const batchedStub = freshStub();
-    const batchedChain: string[] = [];
-    for (const { nonce, ts } of inputs) {
-      const r = await batchedStub.verifyLeaseAndAdvanceChain({
-        peerFp: PEER_FP, certFp: CERT_FP, nonce, ts,
-      });
-      expect(r.replayed).toBe(false);
-      if (!r.replayed) batchedChain.push(r.last_chain_hash);
-    }
-
-    // Byte-identical at every step.
-    expect(batchedChain).toEqual(legacyChain);
-    expect(batchedChain.length).toBe(N);
+    const row = await stub.getLeaseCounter(PEER_FP);
+    expect(row?.seq).toBe(N);
+    expect(row?.last_chain_hash).toBe(head);
   });
 
   it("PARITY: spec vector chain hashes — Interlace 0.1.0 lease-counter.json", async () => {
-    // This is the load-bearing spec contract. The Interlace 0.1.0
-    // spec at `interlace-spec/0.1.0/test-vectors/lease-counter.json`
-    // pins the chain-hash transcript. Both the legacy and batched paths
-    // MUST produce these digests. If they drift, we've broken the spec
-    // — stop, investigate, do NOT rationalize.
+    // This is the load-bearing spec contract. The Interlace 0.1.0 spec's
+    // vectors, read from `interlace-spec/0.1.0/test-vectors/lease-counter.json`,
+    // pin the chain-hash transcript. If the chain drifts from them, we've
+    // broken the spec — stop, investigate, do NOT rationalize.
     //
     // Spec formula: sha256_hex(UTF8(prev_hash || cert_fp || nonce_b64 || ts_ms_decimal)).
-    const SPEC_CERT_FP = "faec491cb52fe7908ae6f5817a342dc261b70fafbea906f211651b0320787c73";
-    const SPEC_VECTORS = [
-      {
-        seq: 1,
-        nonce: "oaKjpKWmp6ipqqusra6vsA",
-        ts: 1700000100000,
-        expected: "549167a8c86aa0ea24bb14a968784a5b15bdb7d9f63dca16a55746fee205df64",
-      },
-      {
-        seq: 2,
-        nonce: "sbKztLW2t7i5uru8vb6_wA",
-        ts: 1700000200000,
-        expected: "0b9d1e76bf3f422b5098557d40b342a0c17f1ad91dfa0d4fe3dfa9b53b6c5963",
-      },
-      {
-        seq: 3,
-        nonce: "wcLDxMXGx8jJysvMzc7P0A",
-        ts: 1700000300000,
-        expected: "13b1bec2df65fad43f3adfc1e98a2f41dc7560391a0f7277b0cf35e38a96c665",
-      },
-    ];
+    const { vectors } = leaseCounterVectors;
+    expect(vectors.length).toBeGreaterThan(0);
 
-    // Drive the batched path through the spec inputs. The chain head
-    // after each step must match the spec's `expected_last_chain_hash`.
+    // Drive the writer through the spec inputs, from genesis. The chain
+    // head after each step must match the spec's `expected_last_chain_hash`.
     const stub = freshStub();
     const SPEC_PEER_FP = "sha256:spec-vector-peer";
-    for (const v of SPEC_VECTORS) {
+    let head = ZERO_HASH;
+    for (const v of vectors) {
+      // Each vector continues the chain the one before it left.
+      expect(v.inputs.prev_chain_hash).toBe(head);
       const r = await stub.verifyLeaseAndAdvanceChain({
-        peerFp: SPEC_PEER_FP, certFp: SPEC_CERT_FP, nonce: v.nonce, ts: v.ts,
+        peerFp: SPEC_PEER_FP, certFp: v.inputs.cert_fp, nonce: v.inputs.nonce_b64, ts: v.inputs.ts_ms,
       });
       expect(r.replayed).toBe(false);
       if (!r.replayed) {
@@ -338,19 +319,9 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
         // The byte-level spec contract. If this fails, the chain
         // formula or its inputs have drifted from interlace-spec/0.1.0
         // — do NOT change the expected; figure out what drifted.
-        expect(r.last_chain_hash).toBe(v.expected);
+        expect(r.last_chain_hash).toBe(v.expected_last_chain_hash);
+        head = r.last_chain_hash;
       }
-    }
-
-    // Cross-check: legacy path must produce the same digests. (We
-    // already test legacy parity in the previous case, but spec-vector
-    // coverage of the legacy path is the regression hedge if someone
-    // later "optimizes" the legacy path out of band.)
-    const legacyStub = freshStub();
-    for (const v of SPEC_VECTORS) {
-      await legacyStub.recordSeenNonce(SPEC_CERT_FP, v.nonce, v.ts);
-      const u = await legacyStub.upsertLeaseCounter(SPEC_PEER_FP, SPEC_CERT_FP, v.nonce, v.ts);
-      expect(u.last_chain_hash).toBe(v.expected);
     }
   });
 });

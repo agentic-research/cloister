@@ -31,7 +31,7 @@ current state**.
 | C.5 (bundle signature verify) | `verifyBundleSignature` wired into `getCABundle` | `cloister-c614ae` (closed) | `test/storage/bundle-canonical.test.ts`, `test/storage/ca-bundle-cache.test.ts` |
 | C.6 (critical unknown ext rejected) | `cert_chain.rs` rejects per RFC 5280 §4.2 | `cloister-c71977` (closed) | LLO `leyline-sign` `cert_chain.rs` (SHA-pinned dep; the cloister fork was deleted in #119 per ADR-0035/0045), `test/wire/signet-verify.test.ts` |
 | T.1 (clock-skew bound) | `MAX_CLOCK_SKEW_MS = 60s` check in `verifyAndUpsertLease` | `cloister-c7e3e3` (closed) | `test/routes/lease-middleware.test.ts` |
-| T.3, T.4 (counter monotonicity + chain integrity) | `assertChainStep()` defense in `applyLeaseCounter` | `cloister-c75da6` (closed) | `test/storage/peer-lease-counters.test.ts` |
+| T.3, T.4 (counter monotonicity + chain integrity) | `assertChainStep()` defense in `computeNextLeaseStep` | `cloister-c75da6` (closed) | `test/storage/peer-lease-counters.test.ts` |
 | H.2, H.3, H.4 (cross-DO handoff retry) | `pending_attestations` table + retry pump RPC | `cloister-c6d378` (closed) | `test/storage/pending-attestations.test.ts`, `test/trust-store.test.ts` |
 | D.3 (constant-time error path) | `constantTimeErrorResponse` with fixed-length body | `cloister-c7a184` (closed) | `test/storage/disclosure-cursor.test.ts`, `test/routes/disclosure.test.ts` |
 | D.1, D.2, D.4, D.5 (disclosure endpoint) | `DisclosureRoute` registered + HMAC cursor + auth gate | `cloister-bdef0c` (closed) | `test/routes/disclosure.test.ts` (24 tests) |
@@ -540,7 +540,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | S.7 | Tampered cert (single byte flipped in sig region) rejected | "rejects tampered cert (single byte flipped in signature region)" |
 | S.8 | Garbage / truncated / empty cert DER rejected | three separate tests |
 
-### T. TrustStore tests (12 in `peer-lease-counters.test.ts`, integration via lease-middleware)
+### T. TrustStore tests (`peer-lease-counters.test.ts`, `trust-store.test.ts`, integration via lease-middleware)
 
 | ID | Invariant | Test |
 |---|---|---|
@@ -553,7 +553,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | T.7 | Genesis from ZERO_HASH on first observation | "creates a counter on first call (genesis from ZERO_HASH)" |
 | T.8 | seq increments on each call | "increments seq on each call" |
 | T.9 | Per-peer isolation | "isolates counter per peer" |
-| T.10 | **CLOSED** — Concurrent same-peer upserts don't fork the chain | `cloister-c66fea` (closed). `blockConcurrencyWhile` wraps the read-then-write in `TrustStore.upsertLeaseCounter`; integrity defense in `applyAttestation` catches forks. `test/trust-store.test.ts` ("integrity check rejects stale-prev-ref fork") |
+| T.10 | **CLOSED** — Concurrent same-peer upserts don't fork the chain | `cloister-c66fea` (closed). `blockConcurrencyWhile` wraps the read-then-write in `TrustStore.verifyLeaseAndAdvanceChain`, the counter's one writer; integrity defense in `applyAttestation` catches forks. `test/trust-store.test.ts` ("concurrent calls for one peer advance one chain: seq 1..N, each step folding the one before"; "stale-prev-ref fork returns ok:false; DO stays alive (no fork landed)") |
 
 ### M. Replay defense
 

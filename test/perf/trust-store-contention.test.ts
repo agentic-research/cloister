@@ -235,32 +235,6 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     }
     lines.push("");
 
-    // ── Section D: Legacy two-RPC pair for comparison ────────────────
-    await resetTrustStore();
-    await prefillSeenNonces(PREFILL_NONCE_ROWS);
-    for (let i = 0; i < WARMUP; i++) {
-      await trust.recordSeenNonce(CERT_FP, `legacy-warm-${i}`, TS_BASE + 7_000_000 + i);
-      await trust.upsertLeaseCounter(PEER_FP_A, CERT_FP, `legacy-warm-${i}`, TS_BASE + 7_000_000 + i);
-    }
-    t0 = performance.now();
-    for (let i = 0; i < STEADY_STATE_N; i++) {
-      const nonce = `legacy-${i.toString(16)}`;
-      const ts = TS_BASE + 8_000_000 + i;
-      await trust.recordSeenNonce(CERT_FP, nonce, ts);
-      await trust.upsertLeaseCounter(PEER_FP_A, CERT_FP, nonce, ts);
-    }
-    const legacyLoopMs = performance.now() - t0;
-
-    lines.push("### Legacy two-RPC pair (recordSeenNonce + upsertLeaseCounter), populated table");
-    lines.push("");
-    lines.push("| Metric | value (ms) |");
-    lines.push("|---|---:|");
-    lines.push(`| mean (loop-divide, n=${STEADY_STATE_N}) | ${(legacyLoopMs / STEADY_STATE_N).toFixed(3)} |`);
-    lines.push("");
-    lines.push(`Batched / legacy ratio: ${((steadyLoopMs / STEADY_STATE_N) / (legacyLoopMs / STEADY_STATE_N)).toFixed(2)}× ` +
-               `(lower = batched wins).`);
-    lines.push("");
-
     // eslint-disable-next-line no-console
     console.log(lines.join("\n"));
   }, 600_000);

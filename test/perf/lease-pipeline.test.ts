@@ -24,9 +24,9 @@
 //   - Each step is benched in isolation by replaying just that primitive
 //     N times around a single `performance.now()` start/stop, then
 //     dividing the elapsed wall time by N.
-//   - DO-RPC steps (seen_nonces / lease_counter) are benched together
-//     in their natural orchestrator order with a TrustStore reset per
-//     iteration so the SQL tables stay at one row.
+//   - The DO-RPC step (the seen_nonces ledger and the lease counter, one
+//     RPC: `verifyLeaseAndAdvanceChain`) is benched after a TrustStore
+//     reset, with a fresh nonce each iteration.
 //   - Full-pipeline timing is end-to-end (`verifyAndUpsertLease`) per
 //     iteration. p50/p99 reported because we run N samples through a
 //     1ms-grain clock — the distribution surfaces tail behavior even
@@ -226,30 +226,21 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
       await certFingerprint(certDer);
     }));
 
-    // Steps 8 + 9: TrustStore RPC pair (seen_nonces upsert + lease_counter upsert).
-    // Benched together because that's how they're called in production
-    // back-to-back, and bundling them avoids amortizing fixed per-call
-    // overhead twice. Fresh-nonce rotation per iteration avoids replay
-    // rejection without needing to wipe the table — the seen_nonces row
-    // count grows monotonically across the loop, which mirrors steady-
-    // state production (the cleanup sweep is amortized off the hot path).
-    //
-    // We also bench them individually so callers can see which of the two
-    // RPCs dominates.
+    // Steps 8 + 9: the replay ledger and the lease counter, one TrustStore
+    // RPC and one transaction (cloister-ee51b8), as production calls them.
+    // Fresh-nonce rotation per iteration avoids replay rejection without
+    // needing to wipe the table — the seen_nonces row count grows
+    // monotonically across the loop, which mirrors steady-state production
+    // (the cleanup sweep is amortized off the hot path).
     const trustStore = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
     const certFp = await certFingerprint(certDer);
 
     await resetTrustStore();
-    results.push(await benchStep("seen_nonces upsert (DO RPC)", PER_STEP_N, async (i) => {
-      const n = `${SAMPLE_NONCE_B64}-A-${i}`;
-      const fresh = await trustStore.recordSeenNonce(certFp, n, HAPPY_NOW_MS);
-      if (!fresh.fresh) throw new Error("not fresh");
-    }));
-
-    await resetTrustStore();
-    results.push(await benchStep("lease_counter upsert (DO RPC)", PER_STEP_N, async (i) => {
-      const n = `${SAMPLE_NONCE_B64}-B-${i}`;
-      await trustStore.upsertLeaseCounter("sha256:abc123def456", certFp, n, HAPPY_NOW_MS);
+    results.push(await benchStep("Replay ledger + lease counter (DO RPC)", PER_STEP_N, async (i) => {
+      const result = await trustStore.verifyLeaseAndAdvanceChain({
+        peerFp: "sha256:abc123def456", certFp, nonce: `${SAMPLE_NONCE_B64}-${i}`, ts: HAPPY_NOW_MS,
+      });
+      if (result.replayed) throw new Error("not fresh");
     }));
 
     // Full pipeline — end-to-end per iteration; collect distribution.
