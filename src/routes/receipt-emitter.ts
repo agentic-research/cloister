@@ -31,7 +31,6 @@
 
 import type { CoreEnv } from "../core-env.ts";
 import {
-  HEADER_ALLOWLIST,
   INTERLACE_RECEIPT_HEADER,
   buildHeadersCommittedBytes,
   makeReceiptSignerFromKeypair,
@@ -46,7 +45,6 @@ import {
   delegatedReceiptSignerFrom,
   signDelegatedCommitmentToHeader,
 } from "../wire/receipt-delegated-signer.ts";
-import { canonicalRequestBytes } from "./lease-middleware.ts";
 import { logEvent } from "../obs/log.ts";
 import { originsDigest, type OriginSet } from "../wire/origin.ts";
 
@@ -68,7 +66,7 @@ let receiptEmissionDisabledLogged = false;
 export interface ReceiptEmissionContext {
   /** Server clock at admission time (already snapshotted by the route). */
   nowMs: number;
-  /** The full request canonical bytes used as lease-envelope input. */
+  /** The canonical request bytes the caller's lease signature verified over (`VerifiedLease.requestCanon`). */
   requestCanon: Uint8Array;
   /** The request nonce from the lease envelope (raw bytes). */
   nonce: Uint8Array;
@@ -108,9 +106,10 @@ export interface ReceiptEmissionContext {
  * if the deployment isn't configured to emit receipts (no signing key
  * material) — caller treats null as "Phase 1, no receipt emitted."
  *
- * `requestCanon` and `nonce` MUST be supplied by the caller — those
- * come from the lease envelope parse (already done by the lease
- * middleware before this is called).
+ * `requestCanon` is the canonical request bytes the caller's lease
+ * signature verified over (`VerifiedLease.requestCanon`), so the
+ * receipt's `request_hash` commits to the request the caller signed
+ * (RECEIPTS.md §5); `nonce` is the lease's.
  */
 export async function buildEmissionContext(args: {
   env:          CoreEnv;
@@ -344,7 +343,3 @@ function appendAccessControlExposeHeader(headers: Headers, name: string): void {
   if (existing.includes(name.toLowerCase())) return;
   headers.set("access-control-expose-headers", `${cur}, ${name}`);
 }
-
-// ── Re-exports for callers ───────────────────────────────────────────────
-
-export { canonicalRequestBytes, HEADER_ALLOWLIST };

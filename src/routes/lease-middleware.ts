@@ -289,8 +289,13 @@ export interface VerifiedLease {
   certFp: string;
   /** Nonce from the request (anti-replay). */
   nonce:  Uint8Array;
-  /** Server-side timestamp at verify time. */
-  serverTs: number;
+  /**
+   * The canonical request bytes the caller's signature verified over
+   * (interlace-spec 0.1.0 §3.2): its method, URL, signed timestamp, nonce
+   * and body. A receipt's `request_hash` is their SHA-256, so it commits to
+   * the request the caller signed (RECEIPTS.md §5).
+   */
+  requestCanon: Uint8Array;
   /**
    * Cert DER bytes (raw). Pass-through from `parseAuthHeaders.certDer` so
    * downstream orchestrators (e.g. cross-DO `bead_create`, cloister-492c08)
@@ -540,7 +545,7 @@ export async function verifyAndUpsertLease(args: {
     epoch:    claims.epoch,
     certFp,
     nonce:    headers.nonce,
-    serverTs: args.nowMs,
+    requestCanon: canonical,
     certDer:  headers.certDer,
     sig:      headers.sig,
     confinementDigest: claims.confinementDigest,

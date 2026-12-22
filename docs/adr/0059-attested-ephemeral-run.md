@@ -256,8 +256,8 @@ fail-closed, without breaking single-tenant certs that never resolve a tenant.
 
 ### What remains true
 
-`buildReceiptContext` derives `request_canon`, `serverTs` and `nonce` **from the
-lease envelope**. Bridge certs answer *who*; they do not supply a receipt's
+A receipt takes `request_canon` and `nonce` **from the lease envelope**
+(`VerifiedLease`). Bridge certs answer *who*; they do not supply a receipt's
 field derivation. An actor-attested receipt still needs a shape that does not
 depend on a caller envelope, and that is Phase 1's remaining work.
 

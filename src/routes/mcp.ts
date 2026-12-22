@@ -36,7 +36,6 @@ import { JsonRpcInvocationError, valueResult, writtenToolResult, type ToolBacken
 import { pickAllowedOrigin } from "../cors.ts";
 import { logEvent } from "../obs/log.ts";
 import {
-  canonicalRequestBytes,
   gateAndVerify,
   leaseErrorResponse,
   type VerifiedLease,
@@ -44,7 +43,6 @@ import {
 import {
   attachReceipt,
   buildEmissionContext,
-  type ReceiptEmissionContext,
 } from "./receipt-emitter.ts";
 import { runBeadCreateOrchestrator } from "./bead-create-orchestrator.ts";
 import {
@@ -332,7 +330,12 @@ export class McpEdgeRoute implements EdgeRoute {
     });
     if (lease !== undefined) {
       try {
-        const ctx = await buildReceiptContext(env, nowMs, request, bodyText, lease);
+        const ctx = await buildEmissionContext({
+          env,
+          nowMs,
+          requestCanon: lease.requestCanon,
+          nonce: lease.nonce,
+        });
         if (ctx !== null) {
           return await attachReceipt(baseResponse, {
             ...ctx,
@@ -722,38 +725,6 @@ export class McpEdgeRoute implements EdgeRoute {
       }
     }
   }
-}
-
-// ── Receipt-context builder (cloister-ae713f) ──────────────────────────────
-//
-// Reconstructs the canonical request bytes (the same input the lease
-// middleware verified) so the emitter can hash them into `request_hash`.
-// `nonce` is already on the `VerifiedLease`.
-async function buildReceiptContext(
-  env:      Env,
-  nowMs:    number,
-  request:  Request,
-  bodyText: string,
-  lease:    VerifiedLease,
-): Promise<ReceiptEmissionContext | null> {
-  // Re-derive `request_canon` exactly as the lease middleware did:
-  // method + url + ts (server clock at verify time) + nonce + body.
-  // The lease's `serverTs` is the same `nowMs` we snapshotted at the
-  // start of `handlePost`, so this hash matches the receipt's
-  // `request_hash` field invariant (§2.1).
-  const requestCanon = canonicalRequestBytes(
-    request.method,
-    request.url,
-    lease.serverTs,
-    lease.nonce,
-    bodyText,
-  );
-  return buildEmissionContext({
-    env,
-    nowMs,
-    requestCanon,
-    nonce: lease.nonce,
-  });
 }
 
 // ── SSE handler ────────────────────────────────────────────────────────────
