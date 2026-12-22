@@ -22,7 +22,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createShimServer } from "../../src/harness-shim/index.ts";
+import { createShimServer, envCertSource } from "../../src/harness-shim/index.ts";
 
 /** @typedef {import("../../src/harness-shim/lease-signer.ts").EphemeralIdentity} EphemeralIdentity */
 
@@ -156,4 +156,20 @@ test("a plain synchronous source still works — envCertSource is unchanged", as
   const { status } = await request(source);
   assert.equal(calls, 1, "the source is consulted once per request");
   assert.equal(status, 502);
+});
+
+test("envCertSource refuses, at start, a certificate text the gateway would refuse, naming the variable and not the text", () => {
+  /** @param {string} cert */
+  const env = (cert) => (/** @type {string} */ key) =>
+    ({ HARNESS_SHIM_CERT_B64: cert, HARNESS_SHIM_PRIV_SEED_B64: "seed", HARNESS_SHIM_PUBKEY_B64: "pub" })[key];
+  assert.deepEqual(envCertSource(env(IDENTITY.certB64)), { certB64: IDENTITY.certB64, privSeedB64: "seed", pubKeyB64: "pub" });
+  // Each reads as a certificate to a lenient base64 reader, and the gateway's
+  // parse refuses each as malformed_cert.
+  for (const cert of [`${IDENTITY.certB64}==`, "Y2VydB", "Y2Vy/A", ` ${IDENTITY.certB64}`]) {
+    assert.throws(() => envCertSource(env(cert)), (/** @type {Error} */ error) => {
+      assert.match(error.message, /HARNESS_SHIM_CERT_B64/);
+      assert.ok(!error.message.includes(cert.trim()), "the refusal does not repeat the text");
+      return true;
+    }, cert);
+  }
 });

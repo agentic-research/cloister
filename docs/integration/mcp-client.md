@@ -117,12 +117,18 @@ of the client's own:
 |---|---|
 | `Authorization` | `Signet <certificate>`, the certificate's DER in base64url |
 | `X-Signet-Sig` | an Ed25519 signature by the certificate's key over `<method>\n<URL>\n<timestamp>\n<nonce>\n<body>`, in base64url |
-| `X-Signet-Ts` | the timestamp signed, in Unix milliseconds |
+| `X-Signet-Ts` | the timestamp signed, in Unix milliseconds, in decimal |
 | `X-Signet-Nonce` | at least 16 random bytes in base64url, used once |
 
-The signed bytes are `canonicalRequestBytes` in
-[`src/routes/lease-middleware.ts`](../../src/routes/lease-middleware.ts), with
-the nonce written there in base64url without padding. The certificate's scope
+Each base64url value is written without padding, and the timestamp as
+`String` writes an integer: no sign, point, exponent or leading zero. The
+gateway reads each header only so and refuses any other text with `-32001`,
+naming what it refused (`missing_required_header`, `malformed_nonce`,
+`malformed_ts`, `malformed_sig`, `malformed_cert`), as LLO's
+credential-isolation/v1 reference validator does. The signed bytes are
+`canonicalRequestBytes` in
+[`src/routes/lease-middleware.ts`](../../src/routes/lease-middleware.ts),
+with the timestamp as the header writes it and the nonce in base64url. The certificate's scope
 must cover the call: `tools:list` for `tools/list`, and `<tool>:<repo>` or
 `<tool>:*` for `tools/call`. See:
 

@@ -34,7 +34,8 @@ import { resolveCABundle } from "../storage/ca-bundle-source.ts";
 import { leaseEnforced } from "./lease-gate.ts";
 import { logEvent } from "../obs/log.ts";
 import { verifyCertChain, type CertClaims } from "../wire/signet-verify.ts";
-import { base64Decode, base64UrlDecode, base64UrlEncode } from "../wire/base64.ts";
+import { base64Decode, base64UrlEncode, canonicalBase64UrlBytes } from "../wire/base64.ts";
+import { canonicalDecimalValue } from "../wire/decimal.ts";
 import { hexEncode } from "../wire/hex.ts";
 import { trustStoreStub } from "../trust-store.ts";
 
@@ -88,73 +89,87 @@ export const MAX_CLOCK_SKEW_MS = 60_000;
 
 // ── Header parsing ───────────────────────────────────────────────────────
 
+/**
+ * The four lease headers (interlace-spec 0.1.0 §3.1), in the order a refusal
+ * names a missing one: the order of LLO's reference validator
+ * (credential-isolation/v1 `validate.py`, `REQUIRED_REQUEST_HEADERS`).
+ */
+export const LEASE_HEADERS = ["Authorization", "X-Signet-Sig", "X-Signet-Nonce", "X-Signet-Ts"] as const;
+export type LeaseHeader = (typeof LEASE_HEADERS)[number];
+
+/** The scheme `Authorization` names, with the one space after it (§3.1, case-sensitive). */
+const SIGNET_SCHEME = "Signet ";
+
+/** The fewest raw bytes a nonce holds (§3.1). */
+const MIN_NONCE_BYTES = 16;
+
+/** The bytes of an Ed25519 signature (RFC 8032 §5.1.6). */
+const SIGNATURE_BYTES = 64;
+
 export interface ParsedAuthHeaders {
   certDer: Uint8Array;
+  /** The Ed25519 signature: `SIGNATURE_BYTES` bytes. */
   sig:     Uint8Array;
-  ts:      number;       // unix-ms
-  nonce:   Uint8Array;   // raw bytes
+  /** X-Signet-Ts as sent, the one decimal text of `ts`. The signature takes it as written (§3.2). */
+  tsText:  string;
+  /** X-Signet-Ts read: Unix milliseconds. */
+  ts:      number;
+  /** The nonce's raw bytes: at least `MIN_NONCE_BYTES`. */
+  nonce:   Uint8Array;
 }
 
+/**
+ * Why a request's lease headers are refused before anything is verified. The
+ * kinds are LLO's (credential-isolation/v1, `adversarial-malformed-envelope.json`
+ * and the reference validator), so a conformance vector's expected kind is one
+ * of these.
+ */
 export type AuthHeaderError =
-  | { kind: "missing_authorization" }
-  | { kind: "wrong_scheme";        scheme: string }
-  | { kind: "missing_signature" }
-  | { kind: "missing_timestamp" }
-  | { kind: "missing_nonce" }
-  | { kind: "bad_base64";          field: string };
+  | { kind: "missing_required_header"; header: LeaseHeader }
+  | { kind: "malformed_nonce" }
+  | { kind: "malformed_ts" }
+  | { kind: "malformed_sig" }
+  | { kind: "malformed_cert" };
 
 /**
- * Pull the four lease headers off a Request. Returns a typed error if
- * any required header is missing or malformed. Doesn't VERIFY anything;
- * just decodes.
+ * Read the four lease headers off a Request as LLO's reference validator reads
+ * them, and in its order: a header that is absent, then the nonce, the
+ * timestamp, the signature and the certificate. Each is read only as the one
+ * text of its value, base64url with no padding and no stray bits, or a decimal
+ * with no leading zero, so no other text of a request a caller signed is taken
+ * for that request. It verifies nothing.
  *
- * Wire shape:
- *   Authorization: Signet <base64-cert-DER>
- *   X-Signet-Sig:  <base64-Ed25519-signature>
- *   X-Signet-Ts:   <unix-ms-as-decimal>
- *   X-Signet-Nonce: <base64-random-bytes-≥16>
+ * Wire shape (§3.1):
+ *   Authorization:  Signet <base64url certificate DER>
+ *   X-Signet-Sig:   <base64url Ed25519 signature, 64 bytes>
+ *   X-Signet-Ts:    <unix-ms, decimal>
+ *   X-Signet-Nonce: <base64url, at least 16 bytes>
  */
 export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderError {
-  const authz = req.headers.get("authorization");
-  if (!authz) return { kind: "missing_authorization" };
-
-  const space = authz.indexOf(" ");
-  if (space < 0) return { kind: "wrong_scheme", scheme: authz };
-  const scheme = authz.slice(0, space);
-  if (scheme !== "Signet") return { kind: "wrong_scheme", scheme };
-
-  const certB64 = authz.slice(space + 1).trim();
-  let certDer: Uint8Array;
-  try { certDer = base64UrlDecode(certB64); }
-  catch {
-    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which bad_base64 names.
-    return { kind: "bad_base64", field: "Authorization" };
+  for (const header of LEASE_HEADERS) {
+    if (!req.headers.has(header)) return { kind: "missing_required_header", header };
   }
 
-  const sigB64 = req.headers.get("x-signet-sig");
-  if (!sigB64) return { kind: "missing_signature" };
-  let sig: Uint8Array;
-  try { sig = base64UrlDecode(sigB64); }
-  catch {
-    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which bad_base64 names.
-    return { kind: "bad_base64", field: "X-Signet-Sig" };
-  }
+  const nonce = canonicalBase64UrlBytes(req.headers.get("X-Signet-Nonce")!);
+  if (nonce === null || nonce.length < MIN_NONCE_BYTES) return { kind: "malformed_nonce" };
 
-  const tsRaw = req.headers.get("x-signet-ts");
-  if (!tsRaw) return { kind: "missing_timestamp" };
-  const ts = Number.parseInt(tsRaw, 10);
-  if (!Number.isFinite(ts) || ts <= 0) return { kind: "missing_timestamp" };
+  // The validator reads `[1-9][0-9]*`. A value past Number.MAX_SAFE_INTEGER,
+  // which no number holds exactly, is refused here as well; the validator
+  // leaves it to the clock bound (§3.4 step 2), which refuses it too.
+  const tsText = req.headers.get("X-Signet-Ts")!;
+  const ts = canonicalDecimalValue(tsText);
+  if (ts === null || ts === 0) return { kind: "malformed_ts" };
 
-  const nonceB64 = req.headers.get("x-signet-nonce");
-  if (!nonceB64) return { kind: "missing_nonce" };
-  let nonce: Uint8Array;
-  try { nonce = base64UrlDecode(nonceB64); }
-  catch {
-    // lint-allow-silent: base64UrlDecode throws only atob's error, for text that is not base64, which bad_base64 names.
-    return { kind: "bad_base64", field: "X-Signet-Nonce" };
-  }
+  const sig = canonicalBase64UrlBytes(req.headers.get("X-Signet-Sig")!);
+  if (sig === null || sig.length !== SIGNATURE_BYTES) return { kind: "malformed_sig" };
 
-  return { certDer, sig, ts, nonce };
+  const authorization = req.headers.get("Authorization")!;
+  const certDer = authorization.startsWith(SIGNET_SCHEME)
+    ? canonicalBase64UrlBytes(authorization.slice(SIGNET_SCHEME.length))
+    : null;
+  if (certDer === null || certDer.length === 0) return { kind: "malformed_cert" };
+
+  return { certDer, sig, tsText, ts, nonce };
 }
 
 // ── Canonical request bytes ──────────────────────────────────────────────
@@ -169,6 +184,9 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
  *
  *   <method>\n<full-url>\n<unix-ms-ts>\n<nonce-b64-no-padding>\n<body>
  *
+ * `ts` is the X-Signet-Ts header's text, which the bytes hold as sent
+ * (interlace-spec 0.1.0 §3.2: "identical to the X-Signet-Ts header value").
+ *
  * Why this shape: each field has a defined separator and the order is
  * lexicographically obvious. body is the raw JSON-RPC payload (already
  * canonicalized by the JSON-RPC layer — clients are expected to send
@@ -182,7 +200,7 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
 export function canonicalRequestBytes(
   method: string,
   url:    string,
-  ts:     number,
+  ts:     string,
   nonce:  Uint8Array,
   body:   string,
 ): Uint8Array {
@@ -410,13 +428,15 @@ export async function verifyAndUpsertLease(args: {
   if ("kind" in headers) {
     return {
       code: ERR_UNAUTHENTICATED,
-      message: `lease auth header malformed: ${headers.kind}`,
+      message: headers.kind === "missing_required_header"
+        ? `lease auth header malformed: ${headers.kind} ${headers.header}`
+        : `lease auth header malformed: ${headers.kind}`,
     };
   }
 
-  // 1b. Clock-skew bound. The signature already binds `headers.ts` to
-  // the canonical bytes, so a tampered ts fails the sig check; this
-  // catches a *legitimate* envelope replayed long after the wall-clock
+  // 1b. Clock-skew bound. The signature binds the timestamp's text, and so
+  // its value, to the canonical bytes, so a tampered ts fails the sig check;
+  // this catches a *legitimate* envelope replayed long after the wall-clock
   // moved past the cert TTL gap (defense-in-depth alongside the
   // seen_nonces ledger). Per cloister-c7e3e3 / threat model §6.2.7.
   const skewMs = Math.abs(args.nowMs - headers.ts);
@@ -481,7 +501,7 @@ export async function verifyAndUpsertLease(args: {
   const canonical = canonicalRequestBytes(
     args.req.method,
     args.req.url,
-    headers.ts,
+    headers.tsText,
     headers.nonce,
     args.body,
   );

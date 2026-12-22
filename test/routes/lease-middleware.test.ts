@@ -11,6 +11,7 @@ import {
   certFingerprint,
   deriveRequestScope,
   leaseErrorResponse,
+  LEASE_HEADERS,
   parseAuthHeaders,
   scopeAllows,
   verifyAndUpsertLease,
@@ -64,6 +65,15 @@ function validHeaders(): Record<string, string> {
 }
 
 // ── parseAuthHeaders ─────────────────────────────────────────────────────
+//
+// The cases are LLO's credential-isolation/v1 envelope vectors
+// (`adversarial-malformed-envelope.json` at LLO 484eff73) and the reference
+// validator's checks, with the canonical-text cases each check implies.
+
+/** `valid` with its last character changed to `last`: the same bytes, written with stray bits. */
+function strayBits(valid: string, last: string): string {
+  return valid.slice(0, -1) + last;
+}
 
 describe("parseAuthHeaders", () => {
   it("parses all four headers when present and well-formed", () => {
@@ -72,73 +82,123 @@ describe("parseAuthHeaders", () => {
     if ("kind" in result) throw new Error(`expected ParsedAuthHeaders, got ${result.kind}`);
     expect(result.certDer.length).toBe(64);
     expect(result.sig.length).toBe(64);
+    expect(result.tsText).toBe("1700000000000");
     expect(result.ts).toBe(1_700_000_000_000);
     expect(result.nonce.length).toBe(16);
   });
 
-  it("rejects missing Authorization header", () => {
-    const h = validHeaders();
-    delete h["authorization"];
-    const result = parseAuthHeaders(makeReq(h));
-    expect(result).toEqual({ kind: "missing_authorization" });
-  });
-
-  it("rejects wrong scheme (Bearer instead of Signet)", () => {
-    const h = validHeaders();
-    h["authorization"] = `Bearer ${VALID_CERT_B64}`;
-    const result = parseAuthHeaders(makeReq(h));
-    expect(result).toEqual({ kind: "wrong_scheme", scheme: "Bearer" });
-  });
-
-  it("rejects Authorization with no space (no scheme)", () => {
-    const h = validHeaders();
-    h["authorization"] = VALID_CERT_B64;
-    const result = parseAuthHeaders(makeReq(h));
-    expect(result).toEqual({ kind: "wrong_scheme", scheme: VALID_CERT_B64 });
-  });
-
-  it("rejects bad base64 in Authorization", () => {
-    const h = validHeaders();
-    h["authorization"] = "Signet not!valid!base64!@#";
-    const result = parseAuthHeaders(makeReq(h));
-    if (!("kind" in result)) throw new Error("expected error");
-    expect(result.kind).toBe("bad_base64");
-  });
-
-  it("rejects missing X-Signet-Sig", () => {
-    const h = validHeaders();
-    delete h["x-signet-sig"];
-    const result = parseAuthHeaders(makeReq(h));
-    expect(result).toEqual({ kind: "missing_signature" });
-  });
-
-  it("rejects missing X-Signet-Ts", () => {
+  it("names a missing header, in the reference validator's order", () => {
+    for (const header of LEASE_HEADERS) {
+      const h = validHeaders();
+      delete h[header.toLowerCase()];
+      expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "missing_required_header", header });
+    }
+    // With several missing, the first in the order is named.
+    expect(parseAuthHeaders(makeReq({}))).toEqual({ kind: "missing_required_header", header: "Authorization" });
     const h = validHeaders();
     delete h["x-signet-ts"];
-    const result = parseAuthHeaders(makeReq(h));
-    expect(result).toEqual({ kind: "missing_timestamp" });
-  });
-
-  it("rejects non-numeric X-Signet-Ts", () => {
-    const h = validHeaders();
-    h["x-signet-ts"] = "yesterday";
-    const result = parseAuthHeaders(makeReq(h));
-    expect(result).toEqual({ kind: "missing_timestamp" });
-  });
-
-  it("rejects negative or zero X-Signet-Ts", () => {
-    const h = validHeaders();
-    h["x-signet-ts"] = "0";
-    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "missing_timestamp" });
-    h["x-signet-ts"] = "-100";
-    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "missing_timestamp" });
-  });
-
-  it("rejects missing X-Signet-Nonce", () => {
-    const h = validHeaders();
     delete h["x-signet-nonce"];
-    const result = parseAuthHeaders(makeReq(h));
-    expect(result).toEqual({ kind: "missing_nonce" });
+    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "missing_required_header", header: "X-Signet-Nonce" });
+  });
+
+  it("reads a header that is present but empty as malformed, not missing", () => {
+    for (const [header, kind] of [
+      ["x-signet-nonce", "malformed_nonce"],
+      ["x-signet-ts", "malformed_ts"],
+      ["x-signet-sig", "malformed_sig"],
+      ["authorization", "malformed_cert"],
+    ] as const) {
+      const h = validHeaders();
+      h[header] = "";
+      expect(parseAuthHeaders(makeReq(h))).toEqual({ kind });
+    }
+  });
+
+  it("refuses a nonce of fewer than 16 bytes", () => {
+    const h = validHeaders();
+    h["x-signet-nonce"] = b64(new Uint8Array(15).fill(0xEF));
+    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "malformed_nonce" });
+  });
+
+  it("refuses a nonce written any way but its one base64url text", () => {
+    const bytes = new Uint8Array(16).fill(0xEF);
+    for (const text of [
+      `${VALID_NONCE_B64}==`,                       // padded
+      btoa(String.fromCharCode(...bytes)),         // standard alphabet, padded
+      strayBits(VALID_NONCE_B64, "x"),             // the same bytes, a stray bit set
+      `${VALID_NONCE_B64.slice(0, 11)} ${VALID_NONCE_B64.slice(11)}`, // a space inside
+      `${VALID_NONCE_B64}AAA`,                     // a length no bytes are written in
+    ]) {
+      const h = validHeaders();
+      h["x-signet-nonce"] = text;
+      expect(parseAuthHeaders(makeReq(h)), text).toEqual({ kind: "malformed_nonce" });
+    }
+  });
+
+  it("refuses a timestamp written any way but the one decimal text of its value", () => {
+    for (const text of [
+      "1.7e12",            // LLO's vector: an exponent
+      "1700000000000.0",   // a point
+      "01700000000000",    // a leading zero
+      "+1700000000000",    // a sign
+      "1700000000000abc",  // trailing text, which a prefix parse reads as 1700000000000
+      "1_700_000_000_000", // separators
+      "0x18BCFE56800",     // hex
+      "yesterday",
+      "0",
+      "-100",
+      "9007199254740993",  // past Number.MAX_SAFE_INTEGER: no number holds it exactly
+    ]) {
+      const h = validHeaders();
+      h["x-signet-ts"] = text;
+      expect(parseAuthHeaders(makeReq(h)), text).toEqual({ kind: "malformed_ts" });
+    }
+  });
+
+  it("refuses a signature that is not 64 bytes, or not its one base64url text", () => {
+    for (const text of [
+      b64(new Uint8Array(63).fill(0xCD)),
+      b64(new Uint8Array(65).fill(0xCD)),
+      `${VALID_SIG_B64}==`,
+      strayBits(VALID_SIG_B64, "R"),               // the same bytes, a stray bit set
+    ]) {
+      const h = validHeaders();
+      h["x-signet-sig"] = text;
+      expect(parseAuthHeaders(makeReq(h)), text).toEqual({ kind: "malformed_sig" });
+    }
+  });
+
+  it("refuses a certificate not written `Signet <base64url>`", () => {
+    for (const text of [
+      `Bearer ${VALID_CERT_B64}`,          // another scheme
+      `signet ${VALID_CERT_B64}`,          // the scheme is case-sensitive (§3.1)
+      `Signet  ${VALID_CERT_B64}`,         // two spaces
+      `Signet\t${VALID_CERT_B64}`,         // a tab
+      VALID_CERT_B64,                       // no scheme
+      "Signet",                             // no certificate
+      `Signet ${VALID_CERT_B64}==`,        // padded
+      `Signet ${strayBits(VALID_CERT_B64, "x")}`, // the same bytes, a stray bit set
+      "Signet not!valid!base64!@#",
+    ]) {
+      const h = validHeaders();
+      h["authorization"] = text;
+      expect(parseAuthHeaders(makeReq(h)), text).toEqual({ kind: "malformed_cert" });
+    }
+  });
+
+  it("checks the headers in the reference validator's order: nonce, timestamp, signature, certificate", () => {
+    const h = validHeaders();
+    h["x-signet-nonce"] = "AAAA";
+    h["x-signet-ts"] = "1.7e12";
+    h["x-signet-sig"] = "AAAA";
+    h["authorization"] = "Bearer x";
+    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "malformed_nonce" });
+    h["x-signet-nonce"] = VALID_NONCE_B64;
+    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "malformed_ts" });
+    h["x-signet-ts"] = "1700000000000";
+    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "malformed_sig" });
+    h["x-signet-sig"] = VALID_SIG_B64;
+    expect(parseAuthHeaders(makeReq(h))).toEqual({ kind: "malformed_cert" });
   });
 });
 
@@ -147,19 +207,19 @@ describe("parseAuthHeaders", () => {
 describe("canonicalRequestBytes", () => {
   it("produces deterministic bytes for the same inputs", () => {
     const nonce = new Uint8Array(16).fill(0xAB);
-    const a = canonicalRequestBytes("POST", "http://x/mcp", 1000, nonce, '{"a":1}');
-    const b = canonicalRequestBytes("POST", "http://x/mcp", 1000, nonce, '{"a":1}');
+    const a = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":1}');
+    const b = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":1}');
     expect(Array.from(a)).toEqual(Array.from(b));
   });
 
   it("changes when any input changes", () => {
     const nonce = new Uint8Array(16).fill(0xAB);
-    const base       = canonicalRequestBytes("POST", "http://x/mcp", 1000, nonce, '{"a":1}');
-    const diffMethod = canonicalRequestBytes("GET",  "http://x/mcp", 1000, nonce, '{"a":1}');
-    const diffUrl    = canonicalRequestBytes("POST", "http://x/health", 1000, nonce, '{"a":1}');
-    const diffTs     = canonicalRequestBytes("POST", "http://x/mcp", 1001, nonce, '{"a":1}');
-    const diffNonce  = canonicalRequestBytes("POST", "http://x/mcp", 1000, new Uint8Array(16).fill(0xCD), '{"a":1}');
-    const diffBody   = canonicalRequestBytes("POST", "http://x/mcp", 1000, nonce, '{"a":2}');
+    const base       = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":1}');
+    const diffMethod = canonicalRequestBytes("GET",  "http://x/mcp", "1000", nonce, '{"a":1}');
+    const diffUrl    = canonicalRequestBytes("POST", "http://x/health", "1000", nonce, '{"a":1}');
+    const diffTs     = canonicalRequestBytes("POST", "http://x/mcp", "1001", nonce, '{"a":1}');
+    const diffNonce  = canonicalRequestBytes("POST", "http://x/mcp", "1000", new Uint8Array(16).fill(0xCD), '{"a":1}');
+    const diffBody   = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":2}');
 
     const baseStr = new TextDecoder().decode(base);
     expect(new TextDecoder().decode(diffMethod)).not.toBe(baseStr);
@@ -171,7 +231,7 @@ describe("canonicalRequestBytes", () => {
 
   it("uses LF separators in the documented order", () => {
     const nonce = new Uint8Array(3).fill(0x00);  // base64-encodes to "AAAA" (no padding)
-    const bytes = canonicalRequestBytes("POST", "http://x/mcp", 1000, nonce, "BODY");
+    const bytes = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, "BODY");
     const text  = new TextDecoder().decode(bytes);
     expect(text).toBe("POST\nhttp://x/mcp\n1000\nAAAA\nBODY");
   });
@@ -430,7 +490,10 @@ describe("verifyAndUpsertLease", () => {
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
 
-    expect(result).toMatchObject({ code: ERR_UNAUTHENTICATED });
+    expect(result).toEqual({
+      code: ERR_UNAUTHENTICATED,
+      message: "lease auth header malformed: missing_required_header Authorization",
+    });
   });
 
   it("rejects cert minted by a different master → ERR_UNAUTHENTICATED", async () => {
@@ -620,6 +683,24 @@ describe("verifyAndUpsertLease", () => {
     });
 
     expect(result).toMatchObject({ code: ERR_BAD_REQUEST_SIG });
+  });
+
+  it("refuses a timestamp written other than as signed, which a prefix parse reads as the signed value", async () => {
+    // Each text reads as SAMPLE_TS_MS to Number.parseInt. The signed bytes
+    // hold the header's text as sent, and the parse reads only the one text.
+    for (const text of [`${SAMPLE_TS_MS}abc`, `0${SAMPLE_TS_MS}`, `${SAMPLE_TS_MS}.0`]) {
+      const h = happyHeaders();
+      h["x-signet-ts"] = text;
+      const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
+
+      const result = await verifyAndUpsertLease({
+        req, body: SAMPLE_BODY_JSON, id: 1,
+        method: "tools/call", params: SAMPLE_PARAMS,
+        env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
+      });
+
+      expect(result, text).toEqual({ code: ERR_UNAUTHENTICATED, message: "lease auth header malformed: malformed_ts" });
+    }
   });
 
   it("rejects scope mismatch — cert grants bead_create:/repos/foo but request hits a different repo → ERR_SCOPE_DENIED (403)", async () => {

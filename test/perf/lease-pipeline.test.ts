@@ -166,7 +166,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
     // crypto.subtle.verify cost, not bytes assembly (which is step 6 in
     // the pipeline but accounted for separately if it ever matters).
     const canonical = canonicalRequestBytes(
-      SAMPLE_METHOD, SAMPLE_URL, SAMPLE_TS_MS, nonce, SAMPLE_BODY_JSON,
+      SAMPLE_METHOD, SAMPLE_URL, String(SAMPLE_TS_MS), nonce, SAMPLE_BODY_JSON,
     );
 
     // Pre-import the Ed25519 verify key once. The lease middleware does

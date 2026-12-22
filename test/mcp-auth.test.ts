@@ -143,10 +143,12 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       method: "POST",
       headers: {
         "content-type":   "application/json",
+        // A nonce and signature of the lengths the parse reads, so what is
+        // refused is the certificate, which no master signed.
         "authorization":  "Signet not_a_real_cert_just_some_bytes",
-        "x-signet-sig":   "AAAA",
+        "x-signet-sig":   "A".repeat(86),
         "x-signet-ts":    String(TIME_NEAR_NOW),
-        "x-signet-nonce": "AAAA",
+        "x-signet-nonce": "A".repeat(22),
       },
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     });

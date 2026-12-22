@@ -6,9 +6,11 @@
 // (`+`, `/`, padded) and §5's url alphabet (`-`, `_`), which the formats here
 // write without padding (§3.2).
 //
-// The two readers are as lenient as the readers they replaced, each of which
+// Two readers are as lenient as the readers they replaced, each of which
 // `atob` sits under: `base64Decode` reads what `atob` reads, and
-// `base64UrlDecode` reads either alphabet with or without padding. The vault
+// `base64UrlDecode` reads either alphabet with or without padding. The third,
+// `canonicalBase64UrlBytes`, reads only the one url text of its bytes, as the
+// lease headers are read, so no other text of them is taken for it. The vault
 // library keeps its own (`vault/src/`): it imports nothing of `src/`, which
 // imports it.
 //
@@ -57,6 +59,22 @@ export function base64Decode(text: string): Uint8Array {
  */
 export function base64UrlDecode(text: string): Uint8Array {
   return bytesOf(atob(text.replace(/-/g, "+").replace(/_/g, "/") + "===".slice((text.length + 3) % 4)));
+}
+
+/**
+ * The bytes base64url `text` writes when it is the one base64url text of them:
+ * §5's alphabet, no padding (§3.2), and the bits past the last whole byte zero
+ * (§3.5), so the text reads back as written. Null for any other text, which
+ * `base64UrlDecode` reads as the same bytes as that one: §4's alphabet,
+ * padding, whitespace and other trailing bits. interlace-spec 0.1.0 §3.1
+ * writes each lease header so, and LLO's reference validator reads one so
+ * (credential-isolation/v1, `decode_canonical_base64url`).
+ */
+export function canonicalBase64UrlBytes(text: string): Uint8Array | null {
+  // No text of a length one more than a multiple of four writes whole bytes.
+  if (!/^[A-Za-z0-9_-]*$/.test(text) || text.length % 4 === 1) return null;
+  const bytes = base64UrlDecode(text);
+  return base64UrlEncode(bytes) === text ? bytes : null;
 }
 
 /** The bytes of `binary`, a string of one byte per character as `atob` gives it. */

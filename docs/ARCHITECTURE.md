@@ -827,9 +827,14 @@ Every authenticated `POST /mcp` call is verified by
 `src/routes/lease-middleware.ts:verifyAndUpsertLease` before reaching
 the JSON-RPC dispatch. The pipeline:
 
-1. **Header parse** — `Authorization: Signet <base64-cert-DER>`,
-   `X-Signet-Sig`, `X-Signet-Ts`, `X-Signet-Nonce`. Malformed headers
-   short-circuit to JSON-RPC error code -32001 / HTTP 401.
+1. **Header parse** — `Authorization: Signet <base64url cert DER>`,
+   `X-Signet-Sig`, `X-Signet-Ts`, `X-Signet-Nonce`, read as LLO's
+   credential-isolation/v1 reference validator reads them
+   (`parseAuthHeaders`): each base64url value only as the one text of its
+   bytes (no padding, no stray bits), the nonce at least 16 bytes, the
+   signature 64, and the timestamp only as the decimal text of its value.
+   A missing or malformed header short-circuits to JSON-RPC error code
+   -32001 / HTTP 401, naming the validator's kind.
 2. **Cert chain verify** — `verifyCertChain` (TS wrapper around
    wasm32-built `leyline-sign`) checks the cert is signed by the active
    master in the CA bundle, falling back to the previous master during
@@ -842,7 +847,8 @@ the JSON-RPC dispatch. The pipeline:
    epoch and (during a rotation window) `bundle.epoch - 1`.
 5. **Validity window** — server clock ∈ `[not_before, not_after]`.
 6. **Request signature** — `crypto.subtle.verify("Ed25519", …)` over
-   `canonicalRequestBytes(method, url, ts, nonce, body)`. Web Crypto's
+   `canonicalRequestBytes(method, url, ts, nonce, body)`, with `ts` the
+   `X-Signet-Ts` text as sent (interlace-spec 0.1.0 §3.2). Web Crypto's
    raw-key import path; no extra wasm hop.
 7. **Scope match** — `scopeAllows(cert.scope, deriveRequestScope(...))`.
    Glob semantics: `X:*` matches any `X:Y`; `*` matches anything (admin
