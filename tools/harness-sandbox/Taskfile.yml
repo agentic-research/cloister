@@ -31,3 +31,9 @@ tasks:
     deps: [harness:sandbox:build]
     cmds:
       - node --test tools/harness-sandbox/test/cloister-harness-binary.test.mjs
+
+  test:harness-binary:root:
+    desc: "test:harness-binary started as root, through sudo, with confinement required. As the runner's user, which holds no capability, the tests pass whatever the binary does with them, so this run is the one that holds the binary to emptying the sets of root's harness: Landlock lets a confined process that holds CAP_SYS_ADMIN or CAP_PERFMON read the environment of each process /proc shows (ADR-0064, amended 2026-12-22). CI runs it after `task verify`."
+    deps: [harness:sandbox:build]
+    cmds:
+      - sudo env "PATH=$PATH" CLOISTER_REQUIRE_CONFINEMENT=1 node --test tools/harness-sandbox/test/cloister-harness-binary.test.mjs

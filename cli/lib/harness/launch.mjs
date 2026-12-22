@@ -66,8 +66,10 @@ import {
 } from "../runtime/provider-record.mjs";
 
 import { canonicalJson } from "./confinement-canonical.mjs";
+import { environmentNames, harnessEnvironment } from "./environment.mjs";
 import { readSkills, skillRefusal, skillsDirOf } from "./skills.mjs";
 import {
+  declaredModes,
   harnessConfigFile,
   harnessStateDir,
   loadHarnessConfig,
@@ -337,6 +339,18 @@ export async function resolvePlan(request, deps = {}) {
   const { target, service, skills } = await readDeclared(request, deps);
 
   const auth = resolveAuth(target, request);
+  // What a confined harness's environment holds, asked of the mode this run
+  // is in before anything is minted, so the policy the run writes is one it
+  // has checked. Reading the declaration asks it of each mode the target
+  // declares (`loadHarnessConfig`), and a run can resolve one its target does
+  // not declare: custody, for a target that declares no mode.
+  if (request.sandbox) {
+    try {
+      environmentNames(target, auth);
+    } catch (error) {
+      throw new LaunchUsageError(error instanceof Error ? error.message : String(error));
+    }
+  }
 
   // The companion Workers a launch starts beside cloister. Read here, before
   // anything is minted, since each one's directory serves the run as the
@@ -416,13 +430,17 @@ async function readDeclared(request, deps) {
  *
  * A run verifies skills only when it is confined, since only then does
  * cloister start the harness, so `confined` is null for a run that is not.
+ * What the harness's environment holds (`environment`) it says for each mode
+ * the target declares: which one a run takes turns on the key it reads
+ * (`resolveAuth`), which a dry run does not check.
  *
  * @param {import("./types.mjs").LaunchRequest} request
  * @param {LaunchDeps & import("./skills.mjs").SkillIo} [deps]
  * @returns {Promise<{
  *   target: import("./targets.mjs").HarnessTarget,
  *   confined: null | {stateDir: string, configFile: string, scratch: string, skillsDir: string,
- *     skills: ReturnType<typeof readSkills>, shimPort: string, withheld: string | null},
+ *     skills: ReturnType<typeof readSkills>, shimPort: string, withheld: string | null,
+ *     environment: Record<string, {keep: string[], set: string[]}>},
  * }>}
  */
 export async function describeRun(request, deps = {}) {
@@ -453,6 +471,9 @@ export async function describeRun(request, deps = {}) {
       shimPort: requestedShimPort(request),
       // What a run refuses of the machine, in the words it refuses it with.
       withheld: overlaps.length ? withheldRefusal(overlaps) : null,
+      // The names the harness's environment holds, in each mode the target
+      // declares, as the run's policy states them (./environment.mjs).
+      environment: Object.fromEntries(declaredModes(target).map((mode) => [mode, environmentNames(target, { mode })])),
     },
   };
 }
@@ -500,7 +521,8 @@ function sandboxRoots(requested) {
  */
 function confinedFilesystem(requested, workdirs, target, installDir, deps) {
   const home = (deps.homedir ?? homedir)();
-  const stateDir = requested.stateDir ?? harnessStateDir(target, home);
+  const stateDir = harnessStateDir(target, home);
+  refuseMovedState(target, stateDir, deps.env ?? process.env);
   // "Relocate, don't narrow" (./run-filesystem.mjs). Adopts an existing
   // symlink; never moves an operator's files.
   const { skillStore } = resolveRelocations(stateDir, deps);
@@ -517,30 +539,28 @@ function confinedFilesystem(requested, workdirs, target, installDir, deps) {
 }
 
 /**
- * The env vars scrubbed before exec, COMPUTED FROM THE RESOLVED AUTH MODE.
- * ADR-0064 / cloister-67f767.
- *
- * `stripEnv` alone could not express this. It asks "which target", and the
- * question is "which mode": the subscription token must be STRIPPED in custody
- * — where the harness already has a vaulted key, and holding a second
- * credential would let it reach the provider on an unreceipted path — and
- * RETAINED in audit, where it is the only credential the run has and
- * `vaultProxy`'s passthrough injection exists to forward it.
- *
- * A flat list has no way to say that, so `CLAUDE_CODE_OAUTH_TOKEN` appeared in
- * neither list and was handed to every confined custody run for a year.
+ * A confined harness keeps its state in the directory its target declares: the
+ * run grants it, verifies the skills in it, and gives the harness no variable
+ * that would move it (./environment.mjs). An operator whose environment moves
+ * it (`stateDirEnv`) keeps their harness's state somewhere else, so a run that
+ * started the harness on the declared directory would start it on another
+ * login, other settings and other skills, and say nothing. It refuses, and so
+ * does a dry run, which reads the file system a run grants here too
+ * (ADR-0061, amended 2026-12-22).
  *
  * @param {any} target
- * @param {{mode: "custody" | "audit"}} auth
- * @returns {string[]}
+ * @param {string} stateDir  the declared state directory
+ * @param {Record<string, string | undefined>} env  the operator's environment
  */
-export function envStripFor(target, auth) {
-  const base = [...(target.stripEnv ?? [])];
-  const token = target.subscriptionTokenEnv ?? "";
-  // Union, not push: a target that lists the token in BOTH places is declaring
-  // the same thing twice, not asking for it twice.
-  if (token && auth?.mode !== "audit" && !base.includes(token)) base.push(token);
-  return base;
+function refuseMovedState(target, stateDir, env) {
+  const variable = target.stateDirEnv;
+  if (variable !== "" && (env[variable] ?? "") !== "") {
+    throw new LaunchUsageError(
+      `${variable} is set, and moves ${target.name}'s state out of the directory its target declares. ` +
+      `A confined run gives the harness that one, ${stateDir}, which it grants and whose skills it verifies, ` +
+      `and not ${variable}: unset it for the run (env -u ${variable} cloister run …).`,
+    );
+  }
 }
 
 /**
@@ -929,17 +949,11 @@ export function buildPolicy(plan, identity) {
       cert_der_b64url: identity.certDerB64Url,
       master_pub_b64std: identity.masterPubB64Std,
     },
-    // Credentials never enter the confined env — cloister injects at the proxy.
-    env_strip: envStripFor(target, plan.auth),
-    env_set: {
-      [target.baseUrlEnv]: plan.baseUrl,
-      // Redirect scratch into the per-run directory. All three spellings,
-      // because which one a tool honours is not something to guess: POSIX tools
-      // read TMPDIR, some Node/Python paths read TMP or TEMP.
-      TMPDIR: sandbox.scratchDir,
-      TMP: sandbox.scratchDir,
-      TEMP: sandbox.scratchDir,
-    },
+    // The harness's whole environment: what it keeps of the operator's, by
+    // name, and what the run sets, the shim's address and the run's scratch
+    // directory. Nothing else reaches it, a credential least of all: cloister
+    // injects that at the proxy (./environment.mjs).
+    ...harnessEnvironment(target, plan.auth, { baseUrl: plan.baseUrl, scratchDir: sandbox.scratchDir }),
     harness_bin: sandbox.harnessBin,
     harness_args: sandbox.harnessArgs,
   };

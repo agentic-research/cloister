@@ -15,6 +15,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { KEPT_EVERYWHERE } from "../../lib/harness/environment.mjs";
 import { describeRun, LaunchUsageError, resolvePlan } from "../../lib/harness/launch.mjs";
 import { digestSkillDir } from "../../lib/harness/skills.mjs";
 import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
@@ -92,6 +93,12 @@ test("a confined run is described by the declared target's state directory and e
     // The one port the agent may dial, and nothing the run withholds is reached.
     shimPort: "8799",
     withheld: null,
+    // What the harness's environment holds in each mode its target declares:
+    // the subscription token is kept in audit alone.
+    environment: Object.fromEntries(target.authModes.map((mode) => [mode, {
+      keep: [...KEPT_EVERYWHERE, ...(mode === "audit" ? [target.subscriptionTokenEnv] : [])],
+      set: [target.baseUrlEnv, "TMPDIR", "TMP", "TEMP"],
+    }])),
   });
 });
 
@@ -127,6 +134,48 @@ test("the directories described are the ones a run is granted", async (t) => {
   assert.equal(described.confined.configFile, plan.sandbox.configFile);
   assert.equal(described.confined.stateDir, join(home, OTHER.stateDir));
   assert.equal(dirname(described.confined.scratch), dirname(plan.sandbox.scratchDir));
+});
+
+test("an environment that moves the harness's state is refused by a run and its dry run, in the same words", async (t) => {
+  // The harness keeps its state in the directory its target declares, which a
+  // run grants and whose skills it verifies, and is given no variable that
+  // moves it. Started there for an operator whose state is elsewhere, it would
+  // run on another login and other skills, so a run refuses (ADR-0061, amended
+  // 2026-12-22).
+  const home = homeDir(t, OTHER.stateDir);
+  const elsewhere = join(home, "elsewhere");
+  const deps = {
+    ...INERT,
+    env: { [OTHER.stateDirEnv]: elsewhere },
+    homedir: () => home,
+    tmpdir: () => home,
+    loadHarnessConfig: declaring([]),
+    exists: () => true,
+    execFileSync: () => "/opt/harness/bin/harness\n",
+    realpathSync: (/** @type {string} */ path) => path,
+    resolveNativeHelper: () => "/opt/cloister/libexec/cloister-harness",
+  };
+  const sandbox = confined(t);
+  /** @type {string[]} */
+  const words = [];
+  const refused = (/** @type {any} */ error) => {
+    words.push(error.message);
+    return error instanceof LaunchUsageError && error.message.startsWith(`${OTHER.stateDirEnv} is set`);
+  };
+  await assert.rejects(describeRun({ root: "/nowhere", targetName: OTHER.name, sandbox }, deps), refused);
+  await assert.rejects(resolvePlan({
+    root: "/nowhere", targetName: OTHER.name, setupOnly: true,
+    credentialEnv: { [OTHER.apiKeyEnv]: "a-key-for-the-test" }, sandbox,
+  }, deps), refused);
+  assert.equal(words[0], words[1], "a dry run refuses in the run's words");
+  assert.ok(words[0].includes(join(home, OTHER.stateDir)), "it names the directory a run grants");
+  assert.ok(!words[0].includes(elsewhere), "and not the value it refuses");
+  // An empty value names no directory.
+  const described = await describeRun(
+    { root: "/nowhere", targetName: OTHER.name, sandbox },
+    { ...deps, env: { [OTHER.stateDirEnv]: "" } },
+  );
+  assert.equal(described.confined?.stateDir, join(home, OTHER.stateDir));
 });
 
 test("the harness named, or HARNESS_TARGET, selects the target as a run selects it", async (t) => {

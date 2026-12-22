@@ -999,6 +999,7 @@ dependencies = [
  "blake3",
  "ed25519-dalek",
  "leyline-sign",
+ "libc",
  "nono",
  "rand 0.8.7",
  "serde",

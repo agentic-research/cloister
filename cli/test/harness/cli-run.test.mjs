@@ -316,6 +316,33 @@ test("--dry-run states the boundary, including what is DENIED", async (t) => {
   assert.match(run.out, /127\.0\.0\.1/, "must say cloister is the only egress");
 });
 
+test("--dry-run names the harness's whole environment, in each mode its harness declares", async (t) => {
+  // The harness keeps these of the operator's environment and is given what
+  // the run sets, and no other variable (ADR-0064, amended 2026-12-22). The
+  // names are written out here, so a change to what a run keeps has to say so.
+  const run = await dryRun(t, []);
+  assert.equal(run.code, 0, run.err);
+  const lines = run.out.split("\n");
+  const from = lines.findIndex((line) => line.startsWith("  environment:  "));
+  const to = lines.findIndex((line) => line.startsWith("  attested:"));
+  assert.ok(from > 0 && to > from, run.out);
+  const block = lines.slice(from, to);
+  for (const line of block) assert.ok(line.length <= 80, `wider than 80 columns: ${line}`);
+  const kept = ["HOME", "LOGNAME", "MAIL", "SHELL", "USER", "PATH", "TERM", "COLORTERM",
+    "LANG", "LANGUAGE", "LINGUAS", "LC_ALL", "LC_CTYPE", "LC_NUMERIC", "LC_TIME", "LC_COLLATE",
+    "LC_MONETARY", "LC_MESSAGES", "LC_PAPER", "LC_NAME", "LC_ADDRESS", "LC_TELEPHONE",
+    "LC_MEASUREMENT", "LC_IDENTIFICATION", "TZ"];
+  const { target } = run;
+  assert.ok(target.authModes.includes("audit") && target.subscriptionTokenEnv !== "",
+    "the default harness keeps a subscription token in audit, which the block names");
+  assert.equal(block.map((line) => line.slice(16)).join(" ").replace(/\s+/g, " "), [
+    `yours, reduced to ${kept.join(", ")}`,
+    `and in audit, ${target.subscriptionTokenEnv}`,
+    `set by the run: ${target.baseUrlEnv}, TMPDIR, TMP, TEMP`,
+    "and no other variable",
+  ].join(" "));
+});
+
 test("--dry-run names the harness the declaration resolves and the state directory a run grants", async (t) => {
   const byDefault = await dryRun(t, []);
   assert.ok(byDefault.out.includes(`  harness:      ${DEFAULT_TARGET}\n`), byDefault.out);

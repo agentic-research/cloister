@@ -156,6 +156,48 @@ export function validateRepos(repos) {
 }
 
 /**
+ * What a confined harness's environment holds, as the run's policy states it
+ * (`describeRun`): the names it keeps of the operator's, in every mode its
+ * target declares and in each one alone, and the ones the run sets. No other
+ * variable reaches it (ADR-0064, amended 2026-12-22).
+ *
+ * @param {Record<string, {keep: string[], set: string[]}>} environment  by mode
+ * @returns {string[]}
+ */
+function environmentLines(environment) {
+  const modes = Object.entries(environment);
+  if (modes.length === 0) return [];
+  const [, first] = modes[0];
+  const everyMode = first.keep.filter((name) => modes.every(([, names]) => names.keep.includes(name)));
+  const lines = wrapped("  environment:  yours, reduced to ", everyMode);
+  for (const [mode, names] of modes) {
+    const more = names.keep.filter((name) => !everyMode.includes(name));
+    if (more.length) lines.push(...wrapped(`                and in ${mode}, `, more));
+  }
+  lines.push(...wrapped("                set by the run: ", first.set), "                and no other variable");
+  return lines;
+}
+
+/**
+ * `words` after `lead`, comma-separated, in lines no wider than 80 columns,
+ * each line after the first indented to the dry run's second column.
+ *
+ * @param {string} lead
+ * @param {string[]} words
+ */
+function wrapped(lead, words) {
+  const lines = [lead];
+  words.forEach((word, at) => {
+    const piece = `${word}${at < words.length - 1 ? "," : ""}`;
+    const last = lines.length - 1;
+    const fresh = lines[last] === lead;
+    if (!fresh && lines[last].length + 1 + piece.length > 80) lines.push(`${" ".repeat(16)}${piece}`);
+    else lines[last] = `${lines[last]}${fresh ? "" : " "}${piece}`;
+  });
+  return lines;
+}
+
+/**
  * What a dry run prints: the boundary a run of this command would have, read
  * from the declaration a run reads (`describeRun`, ../lib/harness/launch.mjs).
  *
@@ -208,6 +250,7 @@ export function dryRunLines(described, repos) {
     `  egress:       127.0.0.1:${confined.shimPort} only (cloister's shim), to dial, not to listen`,
     "                on; outbound network kernel-denied",
     "  denied:       every other path, including ~/.ssh and other repos",
+    ...environmentLines(confined.environment),
     "  attested:     every grant above, as the kernel resolves it, and the shim's",
     "                port: the run's identity commits to what its sandbox applies,",
     "                so the digest names the repos you pass and the run's scratch",

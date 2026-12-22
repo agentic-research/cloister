@@ -74,7 +74,6 @@ export class PreconditionError extends Error {
  *                                served from (./run-filesystem.mjs).
  * @property {string|null} [harnessBin]  Declared executable override.
  * @property {string[]} [harnessArgs]    Passed through to the harness verbatim.
- * @property {string} [stateDir]         Overrides the target's declared state dir.
  * @property {string} [label]            How the door spells a root in errors
  *                                       (`--repo`, `HARNESS_WORKDIRS`), so one
  *                                       validator can speak both vocabularies.

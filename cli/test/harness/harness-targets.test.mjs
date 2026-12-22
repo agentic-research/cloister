@@ -26,7 +26,7 @@ import {
   serviceFor,
   UsageError,
 } from "../../lib/harness/targets.mjs";
-import { resolvePlan, PreconditionError } from "../../lib/harness/launch.mjs";
+import { resolvePlan, LaunchUsageError, PreconditionError } from "../../lib/harness/launch.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const { targets: TARGETS, services: SERVICES } =
@@ -123,12 +123,63 @@ test("the shipped cluster.toml, written back unchanged, is read as it is", async
 });
 
 test("a stripEnv written as one string is refused, not spread into characters that strip nothing", async () => {
-  // Read unchecked, `stripEnv = "<key env>"` was spread into its characters
-  // (envStripFor), so the variable it names stayed in the confined harness's
-  // environment, with the key in it.
+  // Read unchecked, `stripEnv = "<key env>"` was spread into its characters by
+  // the strip list it fed, so the variable it names stayed in the confined
+  // harness's environment, with the key in it.
   await withFirstTarget((t) => { t.stripEnv = t.apiKeyEnv; }, async (path) => {
     await assert.rejects(loadHarnessConfig(path), (error) =>
       error instanceof UsageError && error.message.startsWith(`${path}: `) && error.message.includes("stripEnv"));
+  });
+});
+
+test("a target that says two things of one variable is refused where the declaration is read", async () => {
+  // A confined harness's environment is named (./environment.mjs): what it
+  // keeps of the operator's, and what the run sets. A declaration that keeps a
+  // variable it names a credential, sets one it keeps or moves the harness's
+  // state with one it gives is refused in every mode the target declares, so
+  // no run meets it; and so is a mode no run has, which nothing would read.
+  for (const [change, says] of [
+    [(t) => { t.stripEnv = [...t.stripEnv, "HOME"]; }, "HOME is kept from the operator's environment in"],
+    [(t) => { t.baseUrlEnv = "PATH"; }, "PATH is kept from the operator's environment and set by the run"],
+    [(t) => { t.baseUrlEnv = "TMPDIR"; }, "TMPDIR is set twice"],
+    [(t) => { t.baseUrlEnv = t.apiKeyEnv; }, "is set by the run, and declared a credential"],
+    [(t) => { t.stateDirEnv = "SHELL"; }, "SHELL moves the harness's state, and is given to it"],
+    [(t) => { t.baseUrlEnv = "A=B"; }, '"A=B" is not the name of an environment variable'],
+    [(t) => { t.authModes = [...t.authModes, "audits"]; }, 'declares auth mode "audits", which no run has: a run authenticates in custody or audit'],
+  ]) {
+    await withFirstTarget(change, async (path) => {
+      await assert.rejects(loadHarnessConfig(path), (error) =>
+        error instanceof UsageError && error.message.startsWith(`${path}: `) && error.message.includes(says),
+      says);
+    });
+  }
+});
+
+test("a confined run asks what its harness's environment holds in the mode it resolves, before it mints anything", async () => {
+  // A target that declares no mode is read with no mode to ask of, and a run
+  // that holds its key resolves custody for it. The run refuses its
+  // declaration there, before it reads the machine, mints or writes anything.
+  await withFirstTarget((t) => { t.authModes = []; t.baseUrlEnv = "HOME"; }, async (path) => {
+    const [target] = (await loadHarnessConfig(path)).targets;
+    assert.deepEqual(target.authModes, []);
+    const untouched = (/** @type {string} */ what) => () => assert.fail(`refused before the run ${what}`);
+    await assert.rejects(resolvePlan({
+      root: dirname(path), targetName: target.name, setupOnly: true,
+      credentialEnv: { [target.apiKeyEnv]: "a-key-for-the-test" },
+      sandbox: { provider: "nono", workdirs: [dirname(path)], label: "--repo" },
+    }, {
+      env: {},
+      exists: untouched("reads the machine"),
+      homedir: untouched("reads the machine"),
+      execFileSync: untouched("starts a process"),
+      spawn: untouched("starts a process"),
+      writeFileSync: untouched("writes a file"),
+      mkdirSync: untouched("makes a directory"),
+      companionWorkers: untouched("reads its companions"),
+    }), (error) =>
+      error instanceof LaunchUsageError &&
+      error.message === `harness target "${target.name}": HOME is kept from the operator's environment and set by the run`,
+    );
   });
 });
 
