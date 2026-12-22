@@ -13,7 +13,7 @@ ADR-0010 (vault slices as the eventual binding substrate). Enforcement:
 
 | Source | Committed? | Read by | Holds |
 |---|---|---|---|
-| `wrangler.toml [vars]` | yes | Cloudflare (prod) **and** `wrangler dev` | the prod var surface; `= ""` defaults for secrets |
+| `wrangler.toml [vars]` | yes | Cloudflare (prod), `wrangler dev` **and** the worker tests | the prod var surface; `= ""` defaults for secrets |
 | `config.capnp` bindings | yes | `cloister cluster generate` (`task cluster:toml`), which renders `gateway/config.capnp` from it and `cluster.toml`, the config `workerd serve` serves (the image, `task serve:local`) | the workerd launch surface: every binding the gateway's code reads whatever the cluster, with no address or URL in it (the placement gives each address at launch, ADR-0075 §14); a connection's binding is written from `cluster.toml` |
 | `.env.local` | no (gitignored) | `wrangler dev`, named it by every launch (`task dev`, `cloister run`, `task cluster:dev`) | dev `VAULT_KEK_SOURCE` + `DEV_VAULT_KEK`, optional `INTERLACE_ROOT_PUBKEY`, and any other value of yours |
 | a run's `gateway.env` | no (outside the checkout) | `wrangler dev`, named it after `.env.local` by `cloister run` | the ADR-0042 dev-mode seams (`CLOISTER_MODE=dev`, `DEV_CA_MASTER`, `DEV_VAULT_SEED`, …), every one, an unused one empty |
@@ -85,6 +85,28 @@ the file and the directory workerd has built in (`/etc/ssl/cert.pem`,
 `task cluster:dev` runs the gateway through `wrangler dev`, so the rule
 above it applies there: it passes each literal `cloister-router` declares as
 `--var`, and a secret is read from `.env.local`, under the env row's name.
+
+### The worker tests (`task test`)
+
+```
+vitest.config.ts's bindings  >  wrangler.toml [vars]
+```
+
+The tests `task test` runs, and `task lint` with them, run the gateway's
+Worker in Miniflare, through Cloudflare's vitest pool, which reads
+`wrangler.toml` with wrangler and names it no file to bind. So wrangler would
+choose as above: a `.dev.vars` beside the config, else `.env` and
+`.env.local`, and the shell's variables where the shell says so. The pool is
+given the checkout's `wrangler.toml` linked into a directory of its own, made
+for the test process and removed when it exits, and wrangler is told to read
+no `.env` file (`dev/worker-test-config.mjs`). So the test Worker is bound
+`[vars]` and the bindings `vitest.config.ts` declares over them, and nothing a
+file or the shell holds: the tests need no bootstrap, and an `.env.local`
+changes none of them. The same process gives Miniflare's `Request.cf` its own
+placeholder, never one fetched from Cloudflare, has wrangler write no log, and
+has the pool start no remote session, whatever `wrangler.toml` declares.
+`dev/test/worker-test-config.test.mjs` holds each to wrangler's and
+Miniflare's own readers.
 
 ### Cloudflare (prod)
 

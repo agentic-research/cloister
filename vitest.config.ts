@@ -1,10 +1,16 @@
 import { readFileSync } from "node:fs";
 import { defineConfig } from "vitest/config";
-import { cloudflarePool, cloudflareTest } from "@cloudflare/vitest-pool-workers";
+
+import { workerTestPool } from "./dev/worker-test-config.mjs";
 
 // cloudflareTest() → Vite plugin that resolves the cloudflare:test virtual module (SELF, env)
 // cloudflarePool() → pool runner that executes tests inside real workerd
-// Both must be used together.
+// Both must be used together. They come from dev/worker-test-config.mjs, which
+// imports the pool once what its process reads from the environment is set,
+// with the path the pool reads the Wrangler config at: a config that imports
+// the pool itself imports it before that. vitest.bench.config.ts takes them
+// from here.
+export const { configPath, cloudflarePool, cloudflareTest } = await workerTestPool();
 // Deterministic test KEK — committed because it's obviously not a real
 // secret. Tests exercise the same code path as production
 // (HelperKekSource → KEK_HELPER fetch → returns bytes) — only the
@@ -88,12 +94,16 @@ async function testOutbound(request: Request): Promise<Response> {
  * (vitest.bench.config.ts), so what they measure is the Worker under test.
  */
 export const workerConfig = {
-  // The symlink points at the real Wrangler config from a test-only directory.
-  // Wrangler reads the files it binds beside the configured path (`.dev.vars`,
-  // or else `.env` and `.env.local`), so this keeps an operator's, the vault's
-  // key in `.env.local` among them, out of the test Worker without a second
-  // copy of deployment configuration.
-  wrangler: { configPath: "./test/wrangler.vitest.toml" },
+  // The checkout's Wrangler config, read from a directory of its own, with
+  // what wrangler and Miniflare would take from the shell turned off
+  // (dev/worker-test-config.mjs): the test Worker is bound its `[vars]` and
+  // the bindings below, and no file kept beside the config, an operator's
+  // `.env.local` and the vault's key in it among them, or variable of the
+  // shell.
+  wrangler: { configPath },
+  // No binding reaches Cloudflare: the pool starts no remote session, whatever
+  // wrangler.toml declares, so no test runs on a Cloudflare account.
+  remoteBindings: false,
   main: "./src/cloudflare.ts",
   miniflare: {
     serviceBindings: {
@@ -143,15 +153,12 @@ export const workerConfig = {
       // production uses for macOS / Linux deployments. The miniflare
       // KEK_HELPER above intercepts the resolve call.
       VAULT_KEK_SOURCE: "keychain://vitest-kek",
-      // Explicit test defaults — override wrangler.toml's [vars] +
-      // any .env.local pollution. Without these, running `task lint`
-      // after `task dev:bootstrap` (which writes INTERLACE_ROOT_PUBKEY
-      // to .env.local) makes wrangler pick up the bootstrap'd value,
-      // the lease/auth gate engages in workerd routes (e.g. OCI
-      // registry, cred-iso/v1), and tests that don't explicitly
-      // scope auth-on get 401 instead of the expected 201/202/400.
-      // Per-test auth tests still work via per-test envWithGate(...)
-      // helpers that override these bindings. Per cloister-de6870.
+      // Explicit test defaults over wrangler.toml's [vars]. The lease
+      // gate is off unless a test turns it on: an auth test overrides
+      // these bindings through its own envWithGate(...) helper, and a
+      // test that does not scope auth on gets the 201/202/400 it
+      // expects in workerd routes (e.g. OCI registry, cred-iso/v1),
+      // not a 401. Per cloister-de6870.
       //
       // ADR-0053 (cloister-220c9d): an empty INTERLACE_ROOT_PUBKEY is "gate
       // off" ONLY under an explicit CLOISTER_MODE=dev opt-out — otherwise the

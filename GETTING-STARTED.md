@@ -51,9 +51,11 @@ task lint            # the gate: tsc, the worker tests, every rail and their tes
 task verify          # lint + the stub-companion smoke + the Rust audit (slower, CI gate)
 ```
 
-Tests don't read `.env.local` — `vitest.config.ts` wires its own
-`KEK_HELPER` stub. So you can run `task lint` without bootstrap; only
-`task dev` / `task serve:local` need it.
+The tests read nothing of `.env.local`, or of the shell's variables:
+`vitest.config.ts` gives the Worker they run every binding it reads, its own
+`KEK_HELPER` stub among them ([config sources](docs/reference/config-sources.md#the-worker-tests-task-test)).
+So you can run `task lint` without bootstrap; only `task dev` /
+`task serve:local` need it.
 
 `lint` is the inner-loop gate. It needs `capnp` on PATH: the wire codec is
 held to the capnp CLI there, in both directions. `verify` adds:
