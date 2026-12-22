@@ -539,8 +539,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   microVM placement reads the deciding lock row through `lockedPin`. A bare
   name (no registry, no digest) is a local build: never looked up in any
   registry, since Docker would read it as Docker Hub's, and pinned by the
-  operator's `[[localBuilds]]` row. Pass `writeLockfile` the cluster.toml, so
-  declared rows survive. Don't have a placement read `image` directly.
+  operator's `[[localBuilds]]` row. Pass `writeLockfile` the cluster as the
+  parser reads it (`parseTomlToCluster`), so declared rows survive:
+  `operatorImages` refuses one read as TOML alone, whose bundles name no
+  image. Don't have a placement read `image` directly.
   A reference is read as Docker reads it, as written, by `parseImageRef`
   (`imageRefProblem` says why one is refused), and its digest is sha256:
   `cli/test/runtime/image-reference.test.mjs` holds the reading to Docker's

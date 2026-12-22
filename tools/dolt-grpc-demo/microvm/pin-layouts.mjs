@@ -17,9 +17,9 @@
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parse as parseToml } from "smol-toml";
 
 import { imageTable, IMAGE_TABLES, previousLock, writeLockfile } from "../../../cli/lib/cluster/lockfile.mjs";
+import { parseTomlToCluster } from "../../../cli/lib/cluster/toml-to-cluster.mjs";
 
 // Usage: node pin-layouts.mjs [--dir <cluster-dir>] <bundle>=<layout-dir | sha256:…> ...
 //   <bundle>=<layout-dir>  pin a locally built layout's digest (from its index.json)
@@ -30,14 +30,24 @@ const dirFlag = argv.indexOf("--dir");
 const HERE = dirFlag >= 0
   ? resolve(argv.splice(dirFlag, 2)[1])
   : dirname(fileURLToPath(import.meta.url));
-const cluster = parseToml(readFileSync(join(HERE, "cluster.toml"), "utf8"));
+// Read as every command reads it (`parseTomlToCluster`): the lock writer keeps
+// the row of each image the cluster declares, and finds them in the parser's
+// cluster alone.
+const cluster = await parseTomlToCluster(readFileSync(join(HERE, "cluster.toml"), "utf8"));
 const lockPath = join(HERE, "cluster.lock.toml");
 
 const rows = [];
 for (const arg of argv) {
-  const [bundle, source] = arg.split("=");
+  // Split at the first "=", as a NAME=value environment string is: the bundle
+  // is what comes before it, and the source, whose path may hold one, the rest.
+  const at = arg.indexOf("=");
+  if (at <= 0) throw new Error(`${JSON.stringify(arg)} is not <bundle>=<layout-dir | sha256:…>`);
+  const bundle = arg.slice(0, at);
+  const source = arg.slice(at + 1);
   const decl = cluster.bundles.find((b) => b.name === bundle);
   if (!decl) throw new Error(`bundle "${bundle}" is not declared in cluster.toml`);
+  const image = decl.kind.external?.image ?? "";
+  if (image === "") throw new Error(`bundle "${bundle}" declares no image ([bundles.external] image) to pin`);
   let digest;
   if (source.startsWith("sha256:")) {
     digest = source;
@@ -48,7 +58,7 @@ for (const arg of argv) {
     }
     digest = index.manifests[0].digest;
   }
-  rows.push({ bundle, table: imageTable(decl.external.image), row: { ref: decl.external.image, digest } });
+  rows.push({ bundle, table: imageTable(image), row: { ref: image, digest } });
 }
 
 const doc = {
