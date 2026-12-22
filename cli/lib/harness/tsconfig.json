@@ -1,11 +1,12 @@
 {
-  "//": "Standalone type-check for the Node harness launch pipeline. The root tsconfig covers the Worker under src/, so this turns on strict JSDoc checking for cli/lib/harness. Run via `task lint:harness-types`. Node built-ins come from the local node-shims.d.ts; `lib: DOM` supplies fetch, and `ES2024.String` the well-formedness check the env-file writer makes (cli/lib/dev/wrangler-env-files.mjs).",
+  "//": "Standalone type-check for the Node harness launch pipeline. The root tsconfig covers the Worker under src/, so this turns on strict JSDoc checking for cli/lib/harness. Run via `task lint:harness-types`. Node built-ins come from the local node-shims.d.ts; `lib: DOM` supplies fetch, and `ES2024.String` the well-formedness check the env-file writer makes (cli/lib/dev/wrangler-env-files.mjs). The launcher imports src/'s TypeScript as the file is named (src/wire/decimal.ts), which Node strips, so a `.ts` import path is allowed, as the root tsconfig allows it.",
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "ES2024.String", "DOM"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "allowJs": true,
+    "allowImportingTsExtensions": true,
     "checkJs": true,
     "strict": true,
     "noEmit": true,

@@ -53,7 +53,7 @@ export function confinedSession(t, { companions = [] } = {}) {
     root,
     target,
     auth: { mode: "audit" },
-    shimPort: "8799",
+    shimPort: 8799,
     baseUrl: "http://127.0.0.1:8799/vault/proxy/fixture",
     confinementManifest: {},
     companions,

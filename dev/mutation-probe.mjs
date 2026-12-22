@@ -285,9 +285,9 @@ export const MUTANTS = [
   {
     id: "src/ca-bundle-source:not-fail-closed",
     file: "src/storage/ca-bundle-source.ts",
-    anchor: "throw new CaUnavailableError(",
+    anchor: 'throw new CaUnavailableError(\n      "no CA trust anchor',
     replace:
-      'return await getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey: "" }); throw new CaUnavailableError(',
+      'return await getCABundle(notmeBundleFetcher(env), nowMs, { rootPubkey: "" }); throw new CaUnavailableError(\n      "no CA trust anchor',
     suite: vitest("test/storage/ca-bundle-source.test.ts"),
     why: "falling through with an empty rootPubkey SKIPS signature verification — this survived 1396 tests until a test was written for it",
   },

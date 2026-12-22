@@ -63,6 +63,19 @@ describe("CaBundleRoute", () => {
     expect(resp.status).toBe(404);
   });
 
+  it("finds an epoch by the one text String writes of it, and by no other", async () => {
+    await seedBundle(401, "active");
+    const status = async (epoch: string): Promise<number> => {
+      const resp = await route.handle(new Request(`https://example.com/interlace/ca-bundle/${epoch}`), env);
+      await resp.text();
+      return resp.status;
+    };
+    expect(await status("401")).toBe(200);
+    for (const other of ["0401", "+401", "401.0", "4.01e2", "401abc", "0x191"]) {
+      expect(await status(other), other).toBe(404);
+    }
+  });
+
   it("returns compromise notice in the body when attached", async () => {
     await seedBundle(301, "retired");
     const stub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster")) as any;

@@ -78,7 +78,7 @@ function harnessManifest(workdirs) {
     runtimeDir: "/tmp/harness-1000",
     system: { readDirectories: ["/usr/bin", "/usr/lib"], readWriteDirectories: ["/dev"], readFiles: ["/home/agent/.gitconfig"] },
   });
-  return confinementManifest(grants, "8799", AS_WRITTEN);
+  return confinementManifest(grants, 8799, AS_WRITTEN);
 }
 
 /** @type {Artifact[]} */

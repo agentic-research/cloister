@@ -49,6 +49,7 @@ import { resolve, join, dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { parse as parseToml } from "smol-toml";
 
+import { tcpPortValue } from "../../../src/wire/decimal.ts";
 import {
   StopRequested,
   isRunning,
@@ -102,16 +103,28 @@ import {
 export { LaunchUsageError, PreconditionError, validateWorkdirSet };
 
 const CLOISTER_BASE = "http://127.0.0.1:8787";
-const DEFAULT_SHIM_PORT = "8799";
+const DEFAULT_SHIM_PORT = 8799;
 
 /**
  * The port the harness shim listens on for a run, which its manifest lets the
- * agent dial: the one the request names, else the default.
+ * agent dial: the one the request names, read as the shim reads
+ * `HARNESS_SHIM_PORT` (`tcpPortValue`), or the default when it names none or
+ * an empty one. Every run reads it, confined or not, and a plan holds the
+ * port it read.
  *
  * @param {{shimPort?: string}} request
+ * @returns {number}
  */
 function requestedShimPort(request) {
-  return request.shimPort ?? DEFAULT_SHIM_PORT;
+  if (!request.shimPort) return DEFAULT_SHIM_PORT;
+  const port = tcpPortValue(request.shimPort);
+  if (port === null) {
+    throw new LaunchUsageError(
+      "the shim's port (HARNESS_SHIM_PORT) must be a TCP port from 1 to 65535 written in decimal digits " +
+        `with no leading zero, got ${JSON.stringify(request.shimPort)}`,
+    );
+  }
+  return port;
 }
 
 /**
@@ -164,14 +177,10 @@ const COMPANION_PORT_BASE = 8810;
  * built, and nothing compares one run's digest with another's.
  *
  * @param {import("./run-filesystem.mjs").Grant[]} grants  the run's, as `runFilesystem` gives them
- * @param {string} shimPort
+ * @param {number} shimPort  the run's, as `requestedShimPort` reads it
  * @param {Parameters<typeof canonicalGrants>[1]} [io]  the file system the paths are resolved on
  */
 export function confinementManifest(grants, shimPort, io) {
-  const port = Number(shimPort);
-  if (!/^[0-9]+$/.test(shimPort) || port < 1 || port > 65535) {
-    throw new LaunchUsageError(`the shim's port must be a TCP port (1-65535), got ${JSON.stringify(shimPort)}`);
-  }
   if (grants.length === 0) {
     throw new LaunchUsageError("a confined run grants at least the roots it is asked for, and this one grants nothing");
   }
@@ -184,7 +193,7 @@ export function confinementManifest(grants, shimPort, io) {
       }),
     },
     // One port is written as the integer, as §7 writes a list of one.
-    network: { connectLocal: port },
+    network: { connectLocal: shimPort },
   };
 }
 
@@ -366,6 +375,10 @@ export async function resolvePlan(request, deps = {}) {
   // disagreement is a named error here rather than a provider 401 later.
   const { target, service, skills } = await readDeclared(request, deps);
 
+  // The port the shim listens on, which the run's base URL and its manifest
+  // name. Every run reads it, confined or not, as its dry run does.
+  const shimPort = requestedShimPort(request);
+
   // The mode is one the target declares, and reading the declaration asked of
   // each what a confined harness's environment holds (`loadHarnessConfig`):
   // the policy a confined run writes was checked before anything is minted.
@@ -400,7 +413,6 @@ export async function resolvePlan(request, deps = {}) {
     });
   }
 
-  const shimPort = requestedShimPort(request);
   return {
     root,
     target,
@@ -475,13 +487,15 @@ async function readDeclared(request, deps) {
  * @returns {Promise<{
  *   target: import("./targets.mjs").HarnessTarget,
  *   confined: null | {stateDir: string, configFile: string, scratch: string, skillsDir: string,
- *     skills: ReturnType<typeof readSkills>, shimPort: string, withheld: string | null,
+ *     skills: ReturnType<typeof readSkills>, shimPort: number, withheld: string | null,
  *     environment: Record<string, {keep: string[], set: string[]}>},
  * }>}
  */
 export async function describeRun(request, deps = {}) {
   const { target, skills } = await readDeclared(request, deps);
   refuseUndeclaredAudit(target, request.wantsAudit);
+  // A run reads the shim's port whether it is confined or not (`resolvePlan`).
+  const shimPort = requestedShimPort(request);
   if (!request.sandbox) return { target, confined: null };
   const workdirs = sandboxRoots(request.sandbox);
   const companions = request.setupOnly ? [] : companionWorkers(request.root, deps);
@@ -504,7 +518,7 @@ export async function describeRun(request, deps = {}) {
       skillsDir,
       skills: readSkills(skillsDir, skills, deps),
       // The port the agent may dial, which its manifest states (`connectLocal`).
-      shimPort: requestedShimPort(request),
+      shimPort,
       // What a run refuses of the machine, in the words it refuses it with.
       withheld: overlaps.length ? withheldRefusal(overlaps) : null,
       // The names the harness's environment holds, in each mode the target
@@ -1208,7 +1222,7 @@ export function resolveCompanionWorkers(wranglerToml, env = process.env) {
 
 /** The ports a run owns: the router's, the shim's, and each companion Worker's it starts. */
 function ownedPorts(/** @type {import("./types.mjs").LaunchPlan} */ plan) {
-  return [8787, Number(plan.shimPort), ...plan.companions.filter((c) => c.dir).map((c) => c.port)];
+  return [8787, plan.shimPort, ...plan.companions.filter((c) => c.dir).map((c) => c.port)];
 }
 
 /**
@@ -1495,7 +1509,7 @@ export async function launchSession(plan, artifacts, deps = {}) {
       detached: true,
       env: {
         ...(deps.env ?? process.env),
-        HARNESS_SHIM_PORT: plan.shimPort,
+        HARNESS_SHIM_PORT: String(plan.shimPort),
         CLOISTER_BASE_URL: CLOISTER_BASE,
         HARNESS_SHIM_CERT_B64: identity.certDerB64Url,
         HARNESS_SHIM_PRIV_SEED_B64: identity.ephemeralPrivSeedB64Url,

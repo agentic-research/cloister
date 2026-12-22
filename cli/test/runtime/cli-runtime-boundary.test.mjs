@@ -45,7 +45,7 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
   };
   const plan = {
     root: ROOT,
-    shimPort: "8799",
+    shimPort: 8799,
     auth: { mode: "custody" },
     target: {
       name: "fixture",

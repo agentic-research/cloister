@@ -79,7 +79,7 @@ const {
  * machine's system grants, each root read-write, and `read`, each by the path
  * the kernel resolves (`canonicalGrants`), with the shim's port.
  */
-function manifestFor(roots, { read = [], port = "8799" } = {}) {
+function manifestFor(roots, { read = [], port = 8799 } = {}) {
   /** @param {string} path @param {"read" | "readwrite"} access @param {"directory" | "file"} type */
   const grant = (path, access, type) => ({ path, access, type, what: path });
   return confinementManifest(canonicalGrants([
@@ -265,7 +265,7 @@ test("cloister-harness: the shim's port is dialed and never listened on, and no 
   // The test runner's own settings for Node are not the probe's: a policy keeps
   // none of them.
   const r = runPolicy(
-    manifestFor([WORK], { read: [dirname(dirname(node))], port: String(shim) }),
+    manifestFor([WORK], { read: [dirname(dirname(node))], port: shim }),
     node,
     ["-e", probe, String(shim), String(other)],
   );
