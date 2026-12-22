@@ -179,3 +179,28 @@ and an answer to an upstream's request (`roots/list`) stay best-effort: one the
 upstream refused or was not given is recorded (ops `notify_roots_changed` and
 `answer_reverse_rpc`). An answer whose body the proxy does not read is
 cancelled, never read to its end.
+
+## Amendment 2026-12-22 — a tool the gateway serves takes the arguments its schema describes (cloister-ca2582)
+
+The schema `tools/list` gives for a tool the gateway serves itself, the bead
+store's (`src/tool-schemas/beads.ts`), is the one its arguments are read by
+(`toolArguments`, `src/tool-schemas/arguments.ts`): a call is taken as the
+listing describes it, or refused. The orchestrator read `bead_create`'s
+arguments by hand, so a call with no title made a bead titled `""`, a
+`priority` the schema refuses became a number anyway, and `labels` went
+unchecked. The bead store's other tools are read in the store
+(`src/beads.ts`), not yet by this function.
+
+The schemas are strict: an argument the schema does not name is refused,
+the first named and the rest counted. Every array in them is bounded,
+since a refusal names each problem the schema finds, and an unbounded list
+of bad entries made an unbounded answer; the schema counts a list before it
+reads an entry, so one over its bound is one problem whatever it holds
+(`labels` holds at most `MAX_LABELS`, 64). `bead_create` declares `origins`,
+which the orchestrator read as an argument no schema named (ADR-0065 phase
+1, threat model §21.5).
+
+A refused call is answered `-32602`, which MCP's schema gives invalid tool
+arguments (`InvalidParamsError`), and nothing is read from or written to a
+store. `test/manifest/tool-schemas.test.ts` holds every served tool's
+published schema to closed objects and bounded arrays.

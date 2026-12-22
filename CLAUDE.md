@@ -430,9 +430,13 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   call. Per cloister-492c08.
 - **Cross-DO `bead_create` orchestration lives in
   `src/routes/bead-create-orchestrator.ts`** — runs the ADR-0012 four-
-  step handoff (BlobStore.put → BeadStore.bead_create → TrustStore.applyAttestation →
+  step handoff (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation →
   optional pending enqueue) for the one state-boundary write that
-  participates in the §13.4 audit. `McpEdgeRoute.callTool` intercepts
+  participates in the §13.4 audit. It reads the call's arguments by
+  `bead_create`'s schema first (`toolArguments`,
+  `src/tool-schemas/arguments.ts`), refusing one it does not take with
+  -32602 before anything is written, and the row it writes is the bead the
+  digest is over (ADR-0003, amended 2026-12-22). `McpEdgeRoute.callTool` intercepts
   `tools/call bead_create` and delegates here when the lease gate is
   on. Other bead methods (search, list, get, close, comment, update)
   stay intra-DO. The `beads.content_hash` column links bead rows to

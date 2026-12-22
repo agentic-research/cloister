@@ -1073,11 +1073,13 @@ client POST /mcp ─→ McpEdgeRoute.handlePost
                         ├─ McpEdgeRoute.callTool(req, env, lease, nowMs)
                         │     ↳ tool_name == "bead_create" →
                         │       runBeadCreateOrchestrator(req, env, lease)
+                        │           ↳ toolArguments("bead_create", arguments)
+                        │               → the arguments its schema reads, or -32602
                         │           ↳ src/storage/bead-canonical.ts
                         │               → canonical bytes
                         │           ↳ BlobStore.put(bytes) → digest
                         │           ↳ Step 2: bedStorageBackend(env) ─→
-                        │              "do"   → BeadStore.bead_create({digest, ...})    (default; cloister-c8b907)
+                        │              "do"   → BeadStore.writeBead(bead, digest)       (default; cloister-c8b907)
                         │              "rsry" → rsry's rsry_bead_create via ROSARY_BUNDLE
                         │           ↳ TrustStore.applyAttestation({
                         │               peerFingerprint, contentHash=digest,

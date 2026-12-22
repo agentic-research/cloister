@@ -298,8 +298,15 @@ function callToolResultProblems(result: unknown): string[] {
  */
 function definitionProblems(name: string, value: unknown, whole: string): string[] {
   const parsed = mcpDefinition(name).safeParse(value);
-  if (parsed.success) return [];
-  return parsed.error.issues.map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : whole}: ${issue.message}`);
+  return parsed.success ? [] : issueLines(parsed.error, whole);
+}
+
+/**
+ * Each problem zod found, one line each: where it is (a dotted path, or
+ * `whole` for the value itself) and what it is.
+ */
+export function issueLines(error: z.ZodError, whole: string): string[] {
+  return error.issues.map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : whole}: ${issue.message}`);
 }
 
 const builtDefinitions = new Map<string, z.ZodType>();

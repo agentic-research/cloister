@@ -128,7 +128,7 @@ client → POST /mcp                     ← cert + sig + ts + nonce in headers
   ├─[ DISPATCH ]   McpEdgeRoute → backend.invoke(...)
   │
   └─[ BACKEND ]    the tool's backend; bead_create runs
-                   BlobStore.put → BeadStore.bead_create → TrustStore.applyAttestation (§8)
+                   BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation (§8)
 ```
 
 The pipeline as a whole has the property that **steps 1-7 are pure-CPU
@@ -638,7 +638,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | H.2 | **CLOSED** — BeadStore-success / TrustStore-fail recovery | `cloister-c6d378` (closed). `pending_attestations` table + retry pump RPC; lifecycle test in `test/trust-store.test.ts` ("complete bdcbe7 lifecycle: failed write → enqueue → retry success → commit") |
 | H.3 | **CLOSED** — Retry-pending marker is explicit + visible | `cloister-c6d378` (closed). `pending_attestations` row IS the marker; `listPendingForPeer` exposes it. Surfaced in disclosure JSONL as `{ type: "pending" }`. `test/routes/disclosure.test.ts` |
 | H.4 | **CLOSED** — Disclosure distinguishes 3 chain states (COMPLETE / PENDING / GAP) | `cloister-bdef0c` + `cloister-c6d378` (closed). Records: `type: attestation` (COMPLETE), `type: pending` (PENDING), endpoint returns constant-time 404 (GAP). Pending rows flag `exhausted: true` after MAX_RETRY_ATTEMPTS. `test/routes/disclosure.test.ts` (pending tests + lifecycle test) |
-| H.5 | **CLOSED** — §13.2 invariant is runtime-load-bearing for `bead_create` | `cloister-492c08` (closed). The ADR-0012 four-step pipeline (BlobStore.put → BeadStore.bead_create → TrustStore.applyAttestation → optional pending enqueue) is the production code path at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool`. Before this, the pipeline lived only in test scaffolding while production was a single intra-DO INSERT. End-to-end smoke: `test/security/disclosure-attestation-smoke.test.ts` confirms BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash visible via `GET /interlace/peers/<fp>`. Fault-injection tests at `test/security/cross-do-recovery.test.ts` now exercise the production orchestrator (not a test-only inline pipeline) for all three hop-fault cases. |
+| H.5 | **CLOSED** — §13.2 invariant is runtime-load-bearing for `bead_create` | `cloister-492c08` (closed). The ADR-0012 four-step pipeline (BlobStore.put → BeadStore.writeBead → TrustStore.applyAttestation → optional pending enqueue) is the production code path at `src/routes/bead-create-orchestrator.ts`, wired into `McpEdgeRoute.callTool`. Before this, the pipeline lived only in test scaffolding while production was a single intra-DO INSERT. End-to-end smoke: `test/security/disclosure-attestation-smoke.test.ts` confirms BlobStore digest = BeadStore.content_hash = peer_attestations.content_hash visible via `GET /interlace/peers/<fp>`. Fault-injection tests at `test/security/cross-do-recovery.test.ts` now exercise the production orchestrator (not a test-only inline pipeline) for all three hop-fault cases. |
 
 ### V. Vault cross-bundle isolation (cloister-26546a)
 
@@ -818,7 +818,7 @@ Coverage today (cloister-fff647 + cloister-3dd355 + cloister-492c08):
 |---|---|---|
 | `TrustStore.applyAttestation` (step 3, last hop) | "full pipeline: step-3 fault → pending row → drain → attestation lands" | §8 dangerous-case state (bead row committed, no attestation, pending enqueued); retry drains; chain integrity preserved (no fork) |
 | `BlobStore.put` (step 1, first hop) | "fault-at-BlobStore.put: no downstream writes; retry recovers full pipeline" | NO writes anywhere on fault; retry of bead_create lands a fresh end-to-end pipeline |
-| `BeadStore.bead_create` (step 2, middle hop) | "fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers" | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant); retry produces a fresh bead row + attestation |
+| `BeadStore.writeBead` (step 2, middle hop) | "fault-at-BeadStore.write: idempotent BlobStore landed; no TrustStore write; retry recovers" | No bead row; **orchestrator did NOT attempt step 3** (short-circuit invariant); retry produces a fresh bead row + attestation |
 | end-to-end happy path | `test/security/disclosure-attestation-smoke.test.ts` "bead_create writes a chain row visible from GET /interlace/peers/<fp>" | Disclosure chain contains an attestation referencing the orchestrator's BlobStore digest; BlobStore.get(digest) round-trips to the canonical bead bytes; BeadStore row carries the same content_hash |
 
 **Net**: the audit found exactly one missed case (the lease pipeline,
@@ -1036,7 +1036,7 @@ External verifiers fail. Identity continuity breaks.
 
 **Defensive invariant the substrate currently provides:** ADR-0012's
 content-addressed handoff guarantees atomicity inside a **single live
-cluster** (`bead_create` orchestrator: BlobStore.put → BeadStore.bead_create
+cluster** (`bead_create` orchestrator: BlobStore.put → BeadStore.writeBead
 → TrustStore.applyAttestation, each step linked by content-hash). **It
 does NOT guarantee atomicity across snapshots.** A consistent backup
 captures the cluster at one moment; selective restore breaks the
@@ -2266,15 +2266,11 @@ missing part.
 | 21.2 | **Caller-steered ingress** — caller induces cloister to dial an attacker host so the fetch is cloister-vouched | URL comes from an operator-declared binding, never from tool args. `lint:binding-parity` holds the declared name on each path that binds it (see "What cloister may vouch for, exactly"); an unbound name refuses the call rather than dialling anything | a tool arg that looks like a URL must not reach the dial |
 | 21.3 | **Origin-set as a read-oracle** — source URIs in an attestation reveal what an agent read, on the surface where peer existence was already an oracle (§9) | Origin rows follow the §9 disclosure rules: constant-time 404 on the disclosure endpoint, HMAC-signed cursors, no per-URI existence check. A disclosure response must not distinguish "no such origin" from "not yours" | disclosure of an origin set is scope-gated and shape-constant |
 | 21.4 | **Volume/pattern side channel** — origin-set SIZE leaks how many sources a run consulted even when URIs are withheld | Size is metadata about the run, not about a peer. Treated as in-scope for the same lease gate that governs the attestation row; not separately padded — recorded here so the decision is deliberate rather than absent | — |
-| 21.5 | **Unbounded origin growth** — a caller declares thousands of origins to bloat the attestation row / DO storage | Declared origins are caller input and MUST be bounded (count + per-URI length) before `unionOrigins`. Phase 1 filters non-strings but does **not** bound cardinality — OPEN, see below | a declaration of N origins beyond the cap is refused, not truncated silently |
+| 21.5 | **Unbounded origin growth** — a caller declares thousands of origins to bloat the attestation row / DO storage | Declared origins are caller input, bounded by `bead_create`'s schema (`src/tool-schemas/beads.ts`): at most `MAX_DECLARED_ORIGINS` (64), each a non-empty string of at most `MAX_ORIGIN_URI_LENGTH` (2048) characters. The orchestrator reads the call by that schema before anything is written, and a declaration it refuses refuses the call whole (`-32602`), never truncated or filtered: keeping part of it would record a provenance claim narrower than the one made. The schema counts the list before it reads an entry, so a declaration over the bound is one problem whatever it holds | `test/wire/origin.test.ts`: a declaration over the cap, an over-long URI and a malformed entry are each refused whole; one at either bound is taken |
 | 21.6 | **Origin-label denotation drift** — cloister and a federated peer disagree on what `origin-attested` means, so a peer over-trusts | Denotation is fixed by published vectors + pinned digests (ADR-0065 P3), NOT by a governing authority. Trust of the *authority* stays separate from denotation of the *label* | cross-impl vectors reach identical digests |
 
 ### Open, and deliberately named
 
-- **21.5 is not implemented.** Phase 1's `buildContentOrigins` filters malformed
-  entries but applies no cardinality or length bound. That is a resource issue
-  on a caller-controlled field, and it should land with phase 2 rather than
-  after it. Tracked on `cloister-16f81c`.
 - **Attribution through the model stays unsolved.** cloister observes what
   enters and leaves an isolate, never what the model did with it in between. An
   origin set bounds what *could* have informed an output; it cannot say what

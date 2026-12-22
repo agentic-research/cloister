@@ -15,57 +15,94 @@
 // - zod v4's built-in `z.toJSONSchema()` emits MCP-compatible JSON
 //   Schema (Draft 7) directly — no third-party converter needed.
 //
-// Schemas are STRICT (`additionalProperties: false`) — unknown args are
-// rejected at the wire, which keeps clients from passing typo'd flags
-// that the handler silently ignores.
+// Schemas are strict: what `tools/list` gives says `additionalProperties:
+// false`, and a call that names an argument the schema does not is refused,
+// so a typo'd flag is not silently ignored. `toolArguments` (./arguments.ts)
+// reads a call's arguments by these; the bead_create orchestrator does before
+// it writes anything (ADR-0006, amended 2026-12-22).
+//
+// Every array is bounded. A check reports each element it refuses, so an
+// array with no bound costs what the caller sends: a request of two million
+// refused elements is two million problems, and a gigabyte to hold them. An
+// array is checked against its bound first, so one over it is one problem,
+// whatever it holds.
 
 import { z } from "zod";
 
-export const beadCreate = z.object({
-  repo:        z.string(),
+import { MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH } from "../wire/origin.ts";
+
+/** The most labels a bead carries. */
+export const MAX_LABELS = 64;
+
+/**
+ * A tool's arguments: an object of these properties and no other. zod's own
+ * refusal of an unknown key lists every key the call names that the schema
+ * does not, so a call naming a million is a message of a million; this one
+ * names the first and counts the rest.
+ */
+function toolArgs<Shape extends z.ZodRawShape>(shape: Shape) {
+  return z.strictObject(shape, {
+    error: (issue) => issue.code === "unrecognized_keys"
+      ? `unknown argument ${JSON.stringify(issue.keys[0])}${issue.keys.length > 1 ? ` and ${issue.keys.length - 1} more` : ""}`
+      : undefined,
+  });
+}
+
+/** The repository whose store a call reaches: the store is named by it. */
+const repo = z.string().min(1);
+
+const state = z.enum(["open", "in_progress", "done", "blocked"]);
+
+// Priority: 0 (highest) through 4 (lowest). `int().min().max()` emits
+// `{type:"integer",minimum:0,maximum:4}` on the wire — validation is
+// identical to the legacy `enum:[0,1,2,3,4]` form and clients render
+// it as a numeric range cleanly.
+const priority = z.number().int().min(0).max(4);
+
+const labels = z.array(z.string()).max(MAX_LABELS);
+
+export const beadCreate = toolArgs({
+  repo,
   title:       z.string(),
   description: z.string().optional(),
-  // Priority: 0 (highest) through 4 (lowest). `int().min().max()` emits
-  // `{type:"integer",minimum:0,maximum:4}` on the wire — validation is
-  // identical to the legacy `enum:[0,1,2,3,4]` form and clients render
-  // it as a numeric range cleanly.
-  priority:    z.number().int().min(0).max(4).optional(),
-  labels:      z.array(z.string()).optional(),
+  priority:    priority.optional(),
+  labels:      labels.optional(),
   created_by:  z.string().optional(),
+  // The sources the calling peer declares the bead's content came from,
+  // attributed to that peer (ADR-0065 phase 1). Caller input written to the
+  // attestation row, so bounded (threat model §21.5): a declaration over the
+  // bounds is refused, not cut.
+  origins:     z.array(z.string().min(1).max(MAX_ORIGIN_URI_LENGTH)).max(MAX_DECLARED_ORIGINS).optional(),
 });
 
-export const beadUpdate = z.object({
-  repo:        z.string(),
+export const beadUpdate = toolArgs({
+  repo,
   id:          z.string(),
   title:       z.string().optional(),
   description: z.string().optional(),
-  state:       z.enum(["open", "in_progress", "done", "blocked"]).optional(),
-  // Priority: 0 (highest) through 4 (lowest). `int().min().max()` emits
-  // `{type:"integer",minimum:0,maximum:4}` on the wire — validation is
-  // identical to the legacy `enum:[0,1,2,3,4]` form and clients render
-  // it as a numeric range cleanly.
-  priority:    z.number().int().min(0).max(4).optional(),
-  labels:      z.array(z.string()).optional(),
+  state:       state.optional(),
+  priority:    priority.optional(),
+  labels:      labels.optional(),
   notes:       z.string().optional(),
 });
 
-export const beadSearch = z.object({
-  repo:  z.string(),
+export const beadSearch = toolArgs({
+  repo,
   query: z.string(),
 });
 
-export const beadList = z.object({
-  repo:  z.string(),
-  state: z.enum(["open", "in_progress", "done", "blocked"]).optional(),
+export const beadList = toolArgs({
+  repo,
+  state: state.optional(),
 });
 
-export const beadClose = z.object({
-  repo: z.string(),
+export const beadClose = toolArgs({
+  repo,
   id:   z.string(),
 });
 
-export const beadComment = z.object({
-  repo:   z.string(),
+export const beadComment = toolArgs({
+  repo,
   id:     z.string(),
   body:   z.string(),
   author: z.string().optional(),

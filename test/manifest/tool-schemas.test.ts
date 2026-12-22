@@ -28,6 +28,9 @@
 import { describe, expect, it } from "vitest";
 import { shippedGateway as manifest } from "../helpers/shipped-gateway.ts";
 import { schemas as tsSchemas, TOOL_SCHEMAS_RECIPES_ONLY } from "../../src/tool-schemas/index.ts";
+import { toolSchemas } from "../../src/generated/tool-schemas.ts";
+import { INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
+import { servedToolSchemas, toolArguments } from "../../src/tool-schemas/arguments.ts";
 
 /** Tool names declared anywhere in the manifest's mcp routes. */
 function manifestToolNames(): Set<string> {
@@ -104,3 +107,61 @@ describe("tool-schema parity (cloister-7ca96c)", () => {
     }
   });
 });
+
+// The gateway reads the arguments of the tools it serves itself by their
+// schemas (src/tool-schemas/arguments.ts), and what it reads is caller input:
+// a refusal names every problem the schema finds, so the schema bounds how
+// many it can find.
+describe("the arguments of a tool the gateway serves itself", () => {
+  it("are an object of the properties its schema names, and every array in them is bounded", () => {
+    const open: string[] = [];
+    const unbounded: string[] = [];
+    const walk = (node: unknown, at: string): void => {
+      if (typeof node !== "object" || node === null) return;
+      const schema = node as Record<string, unknown>;
+      if (schema["type"] === "object" && schema["additionalProperties"] !== false) open.push(at);
+      if (schema["type"] === "array" && typeof schema["maxItems"] !== "number") unbounded.push(at);
+      for (const [key, value] of Object.entries(schema)) walk(value, `${at}/${key}`);
+    };
+    const served = Object.keys(servedToolSchemas);
+    expect(served.length).toBeGreaterThan(0);
+    for (const name of served) {
+      expect(toolSchemas[name], name).toBeTypeOf("object");
+      walk(toolSchemas[name], name);
+    }
+    expect(open).toEqual([]);
+    expect(unbounded).toEqual([]);
+  });
+
+  it("refuse unknown arguments as one problem, naming the first and counting the rest", () => {
+    const args: Record<string, unknown> = { repo: "/repos/r", query: "q" };
+    for (let i = 0; i < 100_000; i++) args[`k${i}`] = i;
+    let refused: unknown;
+    try {
+      toolArguments("bead_search", args);
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(JsonRpcInvocationError);
+    expect((refused as JsonRpcInvocationError).code).toBe(INVALID_PARAMS);
+    expect((refused as JsonRpcInvocationError).message)
+      .toBe('bead_search: invalid arguments: arguments: unknown argument "k0" and 99999 more');
+  });
+
+  it("refuse each problem by where it is, and take arguments the schema reads", () => {
+    let refused: unknown;
+    try {
+      toolArguments("bead_update", { repo: "/repos/r", id: 7, state: "gone" });
+    } catch (error) {
+      refused = error;
+    }
+    const prefix = "bead_update: invalid arguments: ";
+    const message = (refused as JsonRpcInvocationError).message;
+    expect(message.startsWith(prefix)).toBe(true);
+    const problems = message.slice(prefix.length).split("; ");
+    expect(problems.map((problem) => problem.slice(0, problem.indexOf(":")))).toEqual(["id", "state"]);
+    expect(toolArguments("bead_update", { repo: "/repos/r", id: "b1", state: "done" }))
+      .toEqual({ repo: "/repos/r", id: "b1", state: "done" });
+  });
+});
+

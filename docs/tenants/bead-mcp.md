@@ -66,7 +66,8 @@ ADR-0012 §13.4 audit handoff. Per
 [`src/routes/bead-create-orchestrator.ts`](../../src/routes/bead-create-orchestrator.ts):
 
 1. `BlobStore.put(canonicalBytes)` — content-address the bead
-2. `BeadStore.bead_create(repo, ..., contentHash)` — write the row
+2. `BeadStore.writeBead(bead, contentHash)` — write the row: the bead the
+   digest is over, its timestamps included
 3. `TrustStore.applyAttestation(certDer, peerFp, scope, sig)` — attest
 4. Optional pending-attestation enqueue if step 3 saw a contention 409
 

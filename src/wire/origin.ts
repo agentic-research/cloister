@@ -155,23 +155,21 @@ export function fetchedOrigin(url: string): OriginEntry {
  * Bounds on caller-declared origins (threat model §21.5).
  *
  * Declared origins are caller-controlled input written to DO storage, so an
- * unbounded declaration is a resource attack on the attestation row. Phase 1
- * filtered malformed entries and bounded nothing; the threat-model row that
- * named the gap is landing with the code that closes it rather than after.
+ * unbounded declaration is a resource attack on the attestation row.
+ * bead_create's schema holds a declaration to them (src/tool-schemas/beads.ts),
+ * so `tools/list` gives them to the caller, and a call over them is refused
+ * before anything is written, with the call's other invalid arguments
+ * (-32602).
  *
- * REFUSED, not truncated. Silently keeping the first N would record a
- * provenance claim narrower than the one the caller made — a set that reads as
- * complete while missing sources, which is the failure this vocabulary exists
- * to prevent. An over-long declaration is a malformed request, and the caller
- * is told so.
+ * REFUSED, not truncated, and nothing dropped. Silently keeping the first N,
+ * or the entries that are well formed, would record a provenance claim
+ * narrower than the one the caller made — a set that reads as complete while
+ * missing sources, which is the failure this vocabulary exists to prevent.
+ * A declaration the schema refuses is a malformed request, and the caller is
+ * told so.
  */
 export const MAX_DECLARED_ORIGINS = 64;
 export const MAX_ORIGIN_URI_LENGTH = 2048;
-
-/** Raised when a declaration exceeds the §21.5 bounds. */
-export class OriginBoundsError extends Error {
-  override readonly name = "OriginBoundsError";
-}
 
 /**
  * An upstream source a CALLER declared, attributed to that caller.

@@ -8,8 +8,11 @@
  * Prod:        Cloudflare Durable Objects built-in SQLite.
  */
 
-import type { Bead, BeadState, BeadPriority, JsonRpcRequest, JsonRpcResponse } from "./types.ts";
+import { DurableObject } from "cloudflare:workers";
+
+import type { Bead, BeadState, BeadPriority, Env, JsonRpcRequest, JsonRpcResponse } from "./types.ts";
 import { okResponse, errResponse } from "./types.ts";
+import type { Digest } from "./storage/types.ts";
 import { hexEncode } from "./wire/hex.ts";
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
@@ -29,9 +32,10 @@ import { hexEncode } from "./wire/hex.ts";
 //   - A `globalThis` Map check is unambiguously test-only (production
 //     code never reads from it).
 //
-// We trip the fault inside `create()` only — the cross-DO recovery
+// We trip the fault inside `writeBead()` only — the cross-DO recovery
 // audit (§13.4) is concerned with `bead_create` as the entry point to
-// the multi-hop pipeline. Other JSON-RPC methods (`update`, `close`,
+// the multi-hop pipeline, whose step 2 is that write. The JSON-RPC
+// methods (`bead_create` called with no lease, `update`, `close`,
 // `comment`) are intra-DO single-SQL-statement writes per §13.4 and
 // don't participate in the cross-DO retry contract; no seam needed.
 //
@@ -71,10 +75,11 @@ function checkAndConsumeFault(key: FaultKey): boolean {
 //
 // Backfill: existing rows (created before the orchestrator landed) have
 // `content_hash = NULL`. That's the legacy state — disclosure / verification
-// flag them as "predates the attestation regime". New rows always carry
-// a digest. The orchestrator is the only writer; intra-DO callers that
-// bypass the orchestrator (currently none in production; the test
-// fault-injection paths exercise the recovery cases) leave it unset.
+// flag them as "predates the attestation regime". The orchestrator is the
+// only writer of a digest, through `writeBead`, which writes the bead it
+// hashed whole (ADR-0003, amended 2026-12-22). The JSON-RPC `bead_create`,
+// which a call reaches only when the lease gate is off, takes neither an id
+// nor a digest from its caller, and leaves the column unset.
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS beads (
   id          TEXT PRIMARY KEY,
@@ -116,11 +121,25 @@ CREATE TABLE IF NOT EXISTS comments (
  */
 const ADD_CONTENT_HASH = `ALTER TABLE beads ADD COLUMN content_hash TEXT`;
 
-export class BeadStore implements DurableObject {
+/** What `BeadStore.writeBead` did: the row is written, or why it is not. */
+export type WriteBeadResult = { ok: true } | { ok: false; message: string };
+
+/**
+ * A repository's BeadStore, reached by the name every caller uses, the
+ * repository, and typed by this class, so its methods are the class's own.
+ * Env does not type BEAD_STORE so: this class is a feature's, and the
+ * workerd driver that declares Env imports no feature (lint/layers.mjs).
+ */
+export function beadStoreStub(env: Env, repo: string): DurableObjectStub<BeadStore> {
+  return env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repo)) as DurableObjectStub<BeadStore>;
+}
+
+export class BeadStore extends DurableObject<Env> {
   // Alias to a clear SQLite context — avoids ambiguity with process exec calls.
   private readonly db: SqlStorage;
 
-  constructor(ctx: DurableObjectState, _env: unknown) {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
     this.db = ctx.storage.sql;
     this.initSchema();
   }
@@ -144,7 +163,41 @@ export class BeadStore implements DurableObject {
     return this.db.exec(sql, ...bindings);
   }
 
-  async fetch(request: Request): Promise<Response> {
+  /**
+   * Write the bead the bead_create orchestrator hashed, with its digest: the
+   * per-repo write of ADR-0012's handoff. Every field of the row is the
+   * bead's, its timestamps included, so a reader that recomputes
+   * `digest(canonical(bead))` from the row gets `contentHash` (ADR-0003,
+   * amended 2026-12-22). An id the store already holds is refused by the
+   * table's key: a bead is written once.
+   *
+   * A write that fails is answered, not thrown, as `TrustStore.applyAttestation`
+   * answers (cloister-175a3a): a throw across the RPC boundary reaches the
+   * test runner as an unhandled rejection, however its caller handles it.
+   */
+  writeBead(bead: Bead, contentHash: Digest): WriteBeadResult {
+    // TEST-ONLY fault-injection seam (cloister-3dd355). The check is
+    // inert in production — see header above. It answers BEFORE the
+    // INSERT so the assertion "no bead row in BeadStore on faulted
+    // write" holds, as a real write failure (a SQL constraint
+    // violation) reaches the orchestrator.
+    if (checkAndConsumeFault("beadStoreWrite")) {
+      return { ok: false, message: "test-injected beadStoreWrite failure (cloister-3dd355)" };
+    }
+    try {
+      this.query(
+        `INSERT INTO beads (id, title, description, state, priority, labels, created_at, updated_at, created_by, repo, notes, content_hash)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        bead.id, bead.title, bead.description, bead.state, bead.priority, JSON.stringify(bead.labels),
+        bead.created_at, bead.updated_at, bead.created_by ?? null, bead.repo, bead.notes ?? null, contentHash,
+      );
+    } catch (error) {
+      return { ok: false, message: error instanceof Error ? error.message : String(error) };
+    }
+    return { ok: true };
+  }
+
+  override async fetch(request: Request): Promise<Response> {
     if (request.method !== "POST") {
       return new Response("method not allowed", { status: 405 });
     }
@@ -174,44 +227,29 @@ export class BeadStore implements DurableObject {
   // ── CRUD ──────────────────────────────────────────────────────────────────
 
   private create(req: JsonRpcRequest): JsonRpcResponse {
-    // TEST-ONLY fault-injection seam (cloister-3dd355). The check is
-    // inert in production — see header above. We throw BEFORE the
-    // INSERT so the assertion "no bead row in BeadStore on faulted
-    // write" holds. `dispatch()`'s try/catch converts the throw into a
-    // JSON-RPC error response, mirroring how a real intra-DO write
-    // failure (e.g. a SQL constraint violation) would propagate.
-    if (checkAndConsumeFault("beadStoreWrite")) {
-      throw new Error("test-injected beadStoreWrite failure (cloister-3dd355)");
-    }
     const p = req.params as Record<string, unknown>;
-    // Per cloister-492c08: the cross-DO orchestrator
-    // (src/routes/bead-create-orchestrator.ts) pre-computes the bead id +
-    // content_hash + BlobStore put BEFORE calling into BeadStore, then
-    // passes both via the JSON-RPC params. When the orchestrator drives
-    // the call, `params.id` and `params.content_hash` are present; when a
-    // legacy intra-DO caller drives it (tests, manual probes), they're
-    // absent and the DO falls back to generating its own id with NULL
-    // content_hash. The fallback path is what the §13.4 audit calls
-    // "orphan rows" — they're allowed to exist for backward compat but
-    // are flagged by the disclosure endpoint.
-    const id = (typeof p.id === "string" && p.id.length > 0) ? p.id : generateId();
+    // A call reaches this method only when the lease gate is off: with a
+    // lease, the edge runs bead_create through the cross-DO orchestrator
+    // (src/routes/bead-create-orchestrator.ts), which writes through
+    // `writeBead`. So this bead has no digest and no attestation: the store
+    // makes its id and leaves `content_hash` unset, whatever the caller
+    // sends. Such a row is what the §13.4 audit calls an "orphan row",
+    // flagged by the disclosure endpoint.
+    const id           = generateId();
     const title        = String(p.title ?? "");
     const description  = String(p.description ?? "");
     const priority     = Number(p.priority ?? 0) as BeadPriority;
     const labels       = JSON.stringify(p.labels ?? []);
     const created_by   = p.created_by != null ? String(p.created_by) : null;
     const repo         = String(p.repo ?? "");
-    const content_hash = (typeof p.content_hash === "string" && p.content_hash.length > 0)
-      ? p.content_hash
-      : null;
 
     this.query(
-      `INSERT INTO beads (id, title, description, priority, labels, created_by, repo, content_hash)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-      id, title, description, priority, labels, created_by, repo, content_hash,
+      `INSERT INTO beads (id, title, description, priority, labels, created_by, repo)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      id, title, description, priority, labels, created_by, repo,
     );
 
-    return okResponse(req.id, { id, title, state: "open" as BeadState, content_hash });
+    return okResponse(req.id, { id, title, state: "open" as BeadState, content_hash: null });
   }
 
   private update(req: JsonRpcRequest): JsonRpcResponse {
