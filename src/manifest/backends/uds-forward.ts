@@ -69,7 +69,7 @@ export class UdsForwardToolBackend implements ToolBackend {
     this.spec = spec;
     this.handlesPrefix = handlesPrefix;
     this.fetchImpl = fetchImpl;
-    this.declared = new DeclaredTools(spec.tools, handlesPrefix);
+    this.declared = new DeclaredTools(spec.tools);
   }
 
   tools(): McpTool[] { return this.declared.list; }

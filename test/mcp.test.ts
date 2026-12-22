@@ -1,6 +1,8 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { SELF } from "cloudflare:test";
+import { env, SELF } from "cloudflare:test";
 import { describe, it, expect, beforeEach } from "vitest";
+import { bindingNamed } from "../src/core-env.ts";
+import { shippedGateway } from "./helpers/shipped-gateway.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -155,9 +157,37 @@ describe("bead_create", () => {
     expect(res.error!.code).toBe(-32602);
   });
 
-  it("unknown tool returns -32601", async () => {
+  it("unknown tool returns -32602, as MCP's InvalidParamsError", async () => {
     const res = await tool("bead_nonexistent", { repo: repo("x") });
-    expect(res.error!.code).toBe(-32601);
+    expect(res.error!.code).toBe(-32602);
+  });
+
+  it("every tool a Durable Object backend declares is a method its store serves", async () => {
+    // A backend's declared tools are the ones tools/list offers, and a call of
+    // one is a call of the store's method of that name. The store answers a
+    // method it does not serve with -32601, which would reach the client for a
+    // tool it was offered, so each declared tool must be one the store serves.
+    const declared: { binding: string; tool: string }[] = [];
+    for (const route of shippedGateway.routes) {
+      if (!("mcp" in route.kind) || !route.kind.mcp) continue;
+      for (const backend of route.kind.mcp.backends) {
+        if (!("durableObject" in backend.kind)) continue;
+        const { binding, tools } = backend.kind.durableObject;
+        for (const t of tools) declared.push({ binding, tool: t.name });
+      }
+    }
+    expect(declared.length).toBeGreaterThan(0);
+    for (const { binding, tool } of declared) {
+      const namespace = bindingNamed(env, binding) as DurableObjectNamespace;
+      const store = namespace.get(namespace.idFromName(repo("served")));
+      const res = await store.fetch(new Request("https://internal/", {
+        method:  "POST",
+        headers: { "Content-Type": "application/json" },
+        body:    JSON.stringify({ jsonrpc: "2.0", method: tool, params: {}, id: 1 }),
+      }));
+      const body = await res.json<{ error?: { code: number } }>();
+      expect(body.error?.code, tool).not.toBe(-32601);
+    }
   });
 });
 

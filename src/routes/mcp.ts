@@ -32,7 +32,7 @@ import type { EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
-import { JsonRpcInvocationError, valueResult, writtenToolResult, type ToolBackend } from "../backends.ts";
+import { INVALID_PARAMS, JsonRpcInvocationError, valueResult, writtenToolResult, type ToolBackend } from "../backends.ts";
 import { pickAllowedOrigin } from "../cors.ts";
 import { logEvent } from "../obs/log.ts";
 import {
@@ -692,8 +692,10 @@ export class McpEdgeRoute implements EdgeRoute {
       }
     }
 
+    // A tool no backend handles is a parameter of the call MCP refuses
+    // (`InvalidParamsError`, MCP 2026-07-28: "Unknown tool name").
     const backend = this.backends.find(b => b.handles(name));
-    if (!backend) return errResponse(req.id, -32601, `unknown tool: ${name}`);
+    if (!backend) return errResponse(req.id, INVALID_PARAMS, `unknown tool: ${name}`);
     // Pass the calling peer's fingerprint so HttpForward backends can
     // answer upstream `roots/list` reverse-RPCs from the per-peer cache
     // (cloister-65a30f). Anonymous-mode tests get the sentinel key.

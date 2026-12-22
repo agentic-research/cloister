@@ -63,7 +63,7 @@ Future routes plug in without touching existing ones (e.g. a `GrpcEdgeRoute` mat
 ```ts
 interface ToolBackend {
   tools(): McpTool[];                                        // self-advertises in tools/list
-  handles(toolName: string): boolean;                        // typically a name-prefix check
+  handles(toolName: string): boolean;                        // typically a name-prefix check (amended 2026-12-22)
   invoke(name: string, args: Record<string, unknown>, env: Env): Promise<unknown>;
 }
 ```
@@ -72,7 +72,7 @@ interface ToolBackend {
 
 - `tools/list` returns the union of all `backend.tools()`
 - `tools/call` finds the first `backend.handles(name)` and delegates `invoke(...)`
-- Unknown tool → JSON-RPC `-32601`
+- Unknown tool → JSON-RPC `-32601` (`-32602` since the amendment of 2026-12-22, below)
 - A backend signals a structured failure by throwing `JsonRpcInvocationError(code, message)`;
   unknown throws map to `-32603 internal error`
 
@@ -118,7 +118,8 @@ of service bindings is preserved end-to-end.
   service binding, HTTP env-var) and was being faked behind sequential `if`s.
 - `EdgeRoute.match` is called for every route on every request. With 3–6 routes this is
   free; if the table grows beyond ~20 we revisit (e.g. trie or method/prefix index).
-- `ToolBackend.handles` uses prefix matching. Two backends claiming the same prefix is a
+- `ToolBackend.handles` uses prefix matching (amended 2026-12-22: a backend whose tools are
+  declared handles those alone). Two backends claiming the same prefix is a
   silent first-wins bug. The router enforces this with a startup check (duplicate tool name
   in `tools/list` aggregation = throw).
 
@@ -197,6 +198,33 @@ identity-bridge/JRD+JWK, OCI/binary-CAS) now ride the same router
 table with no cross-cutting changes. The protocol-agnostic framing
 holds. Adding gRPC, WebSocket, or `application/grpc-web` plugs into
 the same seam — confidence in ADR-0002 is no longer theoretical.
+
+## Amendment — 2026-12-22 (cloister-ca2582)
+
+**An unknown tool is `-32602`.** §2 had `McpEdgeRoute` answer a tool no
+backend handles with `-32601`, JSON-RPC's code for a method that does not
+exist. The method, `tools/call`, exists, and MCP has an unknown tool name
+answered with `-32602` (`InvalidParamsError`, 2026-07-28), so the edge now
+writes that. What a backend's `JsonRpcInvocationError` carries when an
+upstream refuses a call is decided in ADR-0015's amendment of the same date.
+
+**A backend whose tools are declared handles those alone.** §2 had `handles`
+be, typically, a check of the name's prefix, and the four kinds whose tools
+are all declared (`durableObject`, `serviceBinding`, `leylineNet`,
+`udsForward`) answered every name under theirs (`DeclaredTools`,
+`src/manifest/spec.ts`). `tools/list` offers the declared tools alone, so a
+call of another name under the prefix is of a tool the client was never
+offered. The backend passed it on, and the bead store answered it with
+`-32601`, as a method it does not serve. Each of the four now handles the
+tools it declares, so the edge finds no backend for any other name and
+answers it as unknown. The prefix still names a backend's tools: the manifest
+check refuses a declared tool that does not start with it
+(`src/manifest/check.ts`). `mcpProxy` derives its tools from its upstream, so
+it claims by its prefix or its `claims` as before, and its upstream answers a
+name it does not serve. The bead store's `bead_get`, which it serves for
+cloister's own reads and no declaration lists, is no longer reached through
+the edge. A test holds every tool a Durable Object backend declares to a
+method its store serves (`test/mcp.test.ts`).
 
 ## See also
 

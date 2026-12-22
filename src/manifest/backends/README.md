@@ -45,12 +45,15 @@ flowchart LR
     MCP --> LN --> COMP
 ```
 
-A given `tools/call` reaches exactly one backend: the runtime's
-`pickBackend(toolName)` returns the first whose `handles(name)` claims
-it. The manifest's `handlesPrefix` lets families share a prefix
-(`mache_*` → mache backend, `rsry_*` → rsry, …) — see
-[ADR-0006](../../../docs/adr/0006-derived-tool-schemas.md) for the
-dynamic-tools merge rules.
+A given `tools/call` reaches exactly one backend: the edge
+(`McpEdgeRoute.callTool`, `src/routes/mcp.ts`) takes the first whose
+`handles(name)` claims it, and answers a name none claims as an unknown
+tool. A backend whose tools are all declared claims those alone
+(`DeclaredTools`, `src/manifest/spec.ts`). An `mcpProxy` backend claims
+every name under its `handlesPrefix`, or the names in its `claims`, which
+lets families share a prefix (`mache_*` → mache backend, `rsry_*` → rsry,
+…) — see [ADR-0006](../../../docs/adr/0006-derived-tool-schemas.md) for
+the dynamic-tools merge rules.
 
 ## When to edit
 

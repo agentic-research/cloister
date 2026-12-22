@@ -13,7 +13,14 @@
 
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint } from "../../core-env.ts";
-import { JsonRpcInvocationError, upstreamToolResult, type CallToolResult, type ToolBackend } from "../../backends.ts";
+import {
+  JsonRpcInvocationError,
+  upstreamHttpRefusal,
+  upstreamRpcRefusal,
+  upstreamToolResult,
+  type CallToolResult,
+  type ToolBackend,
+} from "../../backends.ts";
 import type { ServiceBindingBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
 
@@ -22,9 +29,9 @@ export class ServiceBindingToolBackend implements ToolBackend {
 
   private readonly declared: DeclaredTools;
 
-  constructor(spec: ServiceBindingBackend, handlesPrefix: string) {
+  constructor(spec: ServiceBindingBackend) {
     this.spec = spec;
-    this.declared = new DeclaredTools(spec.tools, handlesPrefix);
+    this.declared = new DeclaredTools(spec.tools);
   }
 
   tools(): McpTool[] { return this.declared.list; }
@@ -57,14 +64,7 @@ export class ServiceBindingToolBackend implements ToolBackend {
       body: JSON.stringify(innerReq),
     }));
 
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      const snippet = body.length > 200 ? body.slice(0, 200) + "…" : body;
-      throw new JsonRpcInvocationError(
-        -32603,
-        snippet ? `upstream returned HTTP ${res.status}: ${snippet}` : `upstream returned HTTP ${res.status}`,
-      );
-    }
+    if (!res.ok) throw await upstreamHttpRefusal("upstream", res);
 
     let body: JsonRpcResponse;
     try {
@@ -74,9 +74,7 @@ export class ServiceBindingToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(-32603, `upstream response not JSON: ${msg}`);
     }
 
-    if (body.error) {
-      throw new JsonRpcInvocationError(body.error.code, body.error.message);
-    }
+    if (body.error !== undefined) throw upstreamRpcRefusal("upstream", body.error);
 
     return upstreamToolResult(body.result);
   }

@@ -177,6 +177,104 @@ export function boundedUpstreamText(text: string): string {
 }
 
 /**
+ * The most of a refusing upstream's body a refusal reads, in bytes: one code
+ * point more than `MAX_UPSTREAM_TEXT`, each at the four bytes UTF-8 writes the
+ * widest in, and the three of a byte order mark, which the decode drops.
+ * However the bytes before the bound are written, they decode to more than
+ * `MAX_UPSTREAM_TEXT` code points, a character the bound cuts in two left
+ * out, so a body cut there is cut again, by code point, by
+ * `boundedUpstreamText`.
+ */
+export const MAX_UPSTREAM_BYTES = (MAX_UPSTREAM_TEXT + 1) * 4 + 3;
+
+/**
+ * What a refusal passes on of `res`, an upstream's answer that cloister
+ * refuses: the text of its body, read by the Encoding standard's UTF-8 decode,
+ * which fetch's `text()` is defined by (a byte order mark dropped, a byte that
+ * is not UTF-8 replaced), bounded (`boundedUpstreamText`). No more than
+ * `MAX_UPSTREAM_BYTES` of the body are read, and then the rest of its stream
+ * is cancelled, so a runaway upstream's body is never held whole; what is
+ * passed on is what reading the whole body would pass on. A body that fails
+ * as it is read is said to have failed.
+ */
+export async function upstreamBodyText(res: Response): Promise<string> {
+  if (res.body === null) return "";
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let text = "";
+  let room = MAX_UPSTREAM_BYTES;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return boundedUpstreamText(text + decoder.decode());
+      if (value.byteLength > room) {
+        // The bound falls in this chunk. What fits is decoded as the middle of
+        // a stream, so a character the bound cuts in two is held back, and
+        // the rest is not read.
+        text += decoder.decode(value.subarray(0, room), { stream: true });
+        await reader.cancel();
+        return boundedUpstreamText(text);
+      }
+      room -= value.byteLength;
+      text += decoder.decode(value, { stream: true });
+    }
+  } catch (error) {
+    return `its body failed as it was read: ${error instanceof Error ? error.message : String(error)}`;
+  }
+}
+
+/**
+ * The refusal of a call whose upstream answered `res`, whose status is not
+ * 2xx: an internal error naming the status, and what the body says
+ * (`upstreamBodyText`). `who` names the upstream, as the message begins.
+ */
+export async function upstreamHttpRefusal(who: string, res: Response): Promise<JsonRpcInvocationError> {
+  const text = await upstreamBodyText(res);
+  const status = `${who} returned HTTP ${res.status}`;
+  return new JsonRpcInvocationError(INTERNAL_ERROR, text === "" ? status : `${status}: ${text}`);
+}
+
+/**
+ * MCP's code for parameters a receiver refuses: in a call, an unknown tool or
+ * arguments the tool does not take (`InvalidParamsError`, MCP 2026-07-28).
+ */
+export const INVALID_PARAMS: number = mcpSchema.$defs.InvalidParamsError.properties.code.const;
+
+/** MCP's code for a receiver's own failure (`InternalError`). */
+export const INTERNAL_ERROR: number = mcpSchema.$defs.InternalError.properties.code.const;
+
+/**
+ * The codes an upstream's JSON-RPC error keeps at the edge: an unknown tool or
+ * arguments the tool refuses, and the upstream's own failure. Each says of the
+ * client's call what it says of the call cloister made for it.
+ */
+const KEPT_CODES: ReadonlySet<number> = new Set([INVALID_PARAMS, INTERNAL_ERROR]);
+
+/**
+ * The refusal an upstream's JSON-RPC `error` is, as the edge writes it. It is
+ * held to MCP's `Error` first: an integer code and a message. A kept code
+ * (`KEPT_CODES`) is passed on. Every other code becomes the edge's internal
+ * error, which names it: JSON-RPC's other codes and MCP's own describe the
+ * request cloister made, not the client's request to cloister, and a code
+ * from -32000 to -32019 is the upstream's own, in the range where cloister
+ * writes its lease refusals (`src/routes/lease-middleware.ts`). The message is
+ * the upstream's, bounded (`boundedUpstreamText`), after `who`, which names
+ * the upstream. The error's `data` is not carried: the edge writes a code and
+ * a message.
+ */
+export function upstreamRpcRefusal(who: string, error: unknown): JsonRpcInvocationError {
+  const problems = definitionProblems("Error", error, "error");
+  if (problems.length > 0) {
+    return new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with an error MCP does not define: ${problems.join("; ")}`);
+  }
+  const { code, message } = error as { code: number; message: string };
+  const text = boundedUpstreamText(message);
+  return KEPT_CODES.has(code)
+    ? new JsonRpcInvocationError(code, `${who} refused the call: ${text}`)
+    : new JsonRpcInvocationError(INTERNAL_ERROR, `${who} refused the call with error ${code}: ${text}`);
+}
+
+/**
  * Whether MCP reserves the `_meta` key `key`: the second label of its prefix
  * is `modelcontextprotocol` or `mcp`, so `io.modelcontextprotocol/` and
  * `dev.mcp/` are reserved and `com.example.mcp/` is not (MCP 2026-07-28,
@@ -191,26 +289,38 @@ export function isReservedMetaKey(key: string): boolean {
 
 /** Each way `result` is not MCP's `CallToolResult`, one line each. */
 function callToolResultProblems(result: unknown): string[] {
-  const parsed = callToolResultSchema().safeParse(result);
-  if (parsed.success) return [];
-  return parsed.error.issues.map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : "result"}: ${issue.message}`);
+  return definitionProblems("CallToolResult", result, "result");
 }
 
-let callToolResult: z.ZodType | undefined;
+/**
+ * Each way `value` is not MCP's definition `name`, one line each, by where:
+ * the path into it, or `whole` for the value itself.
+ */
+function definitionProblems(name: string, value: unknown, whole: string): string[] {
+  const parsed = mcpDefinition(name).safeParse(value);
+  if (parsed.success) return [];
+  return parsed.error.issues.map((issue) => `${issue.path.length > 0 ? issue.path.join(".") : whole}: ${issue.message}`);
+}
+
+const builtDefinitions = new Map<string, z.ZodType>();
 
 /**
- * MCP's `CallToolResult`, read from MCP's own schema for the revision the edge
+ * MCP's definition `name`, read from MCP's own schema for the revision the edge
  * speaks (vendored from the ley-line-open release cloister pins,
- * `gen/vendor-llo-spec.mjs`), and built on first use, so a request that calls
- * no tool does not pay for it.
+ * `gen/vendor-llo-spec.mjs`), and built on first use, so a request that reads
+ * none does not pay for it.
  */
-function callToolResultSchema(): z.ZodType {
-  callToolResult ??= z.fromJSONSchema({
-    $schema: mcpSchema.$schema,
-    $defs: mcpSchema.$defs,
-    $ref: "#/$defs/CallToolResult",
-  } as Parameters<typeof z.fromJSONSchema>[0]);
-  return callToolResult;
+function mcpDefinition(name: string): z.ZodType {
+  let built = builtDefinitions.get(name);
+  if (built === undefined) {
+    built = z.fromJSONSchema({
+      $schema: mcpSchema.$schema,
+      $defs: mcpSchema.$defs,
+      $ref: `#/$defs/${name}`,
+    } as Parameters<typeof z.fromJSONSchema>[0]);
+    builtDefinitions.set(name, built);
+  }
+  return built;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

@@ -64,7 +64,15 @@
 
 import type { Env, JsonRpcRequest, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.ts";
 import { addressed } from "../core-env.ts";
-import { JsonRpcInvocationError, boundedUpstreamText, isTextBlock, textOf, upstreamToolResult } from "../backends.ts";
+import {
+  JsonRpcInvocationError,
+  boundedUpstreamText,
+  isTextBlock,
+  textOf,
+  upstreamHttpRefusal,
+  upstreamRpcRefusal,
+  upstreamToolResult,
+} from "../backends.ts";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
@@ -528,21 +536,12 @@ export async function createBeadViaRsry(
     );
   }
 
-  if (!res.ok) {
-    const text = await res.text().catch(() => "");
-    throw new JsonRpcInvocationError(
-      -32603,
-      `bead_create rsry-mode: rsry returned ${res.status}: ${text.slice(0, 200)}`,
-    );
-  }
+  if (!res.ok) throw await upstreamHttpRefusal("bead_create rsry-mode: rsry", res);
 
   const body2 = await res.json() as JsonRpcResponse;
   if (body2.error !== undefined) {
     // §13.4 short-circuit — propagate so TrustStore write doesn't happen.
-    throw new JsonRpcInvocationError(
-      body2.error.code,
-      `bead_create: rsry_bead_create failed: ${body2.error.message}`,
-    );
+    throw upstreamRpcRefusal("bead_create: rsry_bead_create", body2.error);
   }
 
   // rsry_bead_create's result, held to MCP's schema (`upstreamToolResult`).

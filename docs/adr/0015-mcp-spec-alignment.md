@@ -401,3 +401,62 @@ So a backend returns MCP's `CallToolResult` (`ToolBackend.invoke`,
 
 What a tool declares in `tools/list` (its `title`, `annotations`,
 `outputSchema` and `icons`) is not changed here.
+
+## Amendment 2026-12-22 — an upstream's refusal, as the client reads it
+
+An upstream refuses a call in one of two ways: an HTTP status other than 2xx,
+or a JSON-RPC error. Each backend read them its own way. The companion, the
+proxy and a service binding each read a refusing body whole and passed on its
+first 200 UTF-16 code units, marked with an ellipsis; the bead-create
+orchestrator passed on rsry's first 200 unmarked, and the proxy's `initialize`
+passed on none. A JSON-RPC error was passed on with the code and the message
+the upstream wrote, whatever they were.
+
+So one reader in `src/backends.ts` says what a refusal passes on, and every
+backend that calls an upstream uses it:
+
+- **A refusing body is read to a bound** (`upstreamBodyText`): at most
+  `MAX_UPSTREAM_BYTES`, then the rest of its stream is cancelled. It is read
+  by the Encoding standard's UTF-8 decode, which fetch's `text()` is defined
+  by, and cut by code point to `MAX_UPSTREAM_TEXT`, with the mark
+  `boundedUpstreamText` writes, the bound a tool's own failure text already
+  has. However the bytes before the byte bound are written, they decode to
+  more code points than that (UTF-8 writes one in four bytes at the most, the
+  decode drops a byte order mark, and a character the bound cuts in two is
+  left out), so what it passes on is what reading the whole body would. The
+  refusal is the edge's internal error, `<who>
+  returned HTTP <status>: <text>` (`upstreamHttpRefusal`), from the companion,
+  the proxy (its `initialize` too), a service binding and rsry.
+- **A JSON-RPC error is held to MCP's `Error`** (`upstreamRpcRefusal`), an
+  integer code and a string message, or it is refused as an error MCP does not
+  define, naming where. Its message is bounded the same way.
+- **Two codes are kept, and every other is written as the edge's internal
+  error, naming it** (`<who> refused the call with error <code>: <message>`).
+  An upstream's code describes the request cloister made it, and the client's
+  request is another:
+  - `-32602` is kept. MCP has it for an unknown tool name or invalid tool
+    arguments (`InvalidParamsError`), and cloister passes on the client's
+    arguments as given, and its tool name less the backend's prefix, so an
+    upstream that refuses them refuses the client's call.
+  - `-32603` is kept: the upstream could not complete the call, so the edge
+    could not.
+  - JSON-RPC's other codes (`-32700`, `-32600`, `-32601`) say what the
+    upstream made of the request cloister wrote. MCP's own (`-32020` to
+    `-32022`) say it of cloister's headers, capabilities and protocol version,
+    MCP has each answered with HTTP 400 where the edge answers a call with
+    200, and `-32022` carries the versions the upstream supports, which are
+    not the edge's.
+  - A code from `-32000` to `-32019` is one an implementation defines for
+    itself (MCP 2026-07-28), so it means what the upstream says it means, and
+    cloister writes its own lease refusals there
+    (`src/routes/lease-middleware.ts`), so the client would read an
+    upstream's as the edge's.
+  - An error's `data` is not carried, as before: the edge's errors carry none,
+    and an upstream defines what its own holds.
+- **A tool no backend handles is `-32602`**, as MCP's `InvalidParamsError`
+  has it, where the edge wrote `-32601`, JSON-RPC's code for a method that
+  does not exist: the method, `tools/call`, exists. ADR-0002 is amended to
+  match.
+
+The codes are read from the vendored schema (`$defs.InvalidParamsError`,
+`$defs.InternalError`), not written by hand.
