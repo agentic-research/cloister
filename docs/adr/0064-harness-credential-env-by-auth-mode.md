@@ -192,12 +192,11 @@ What a run keeps and sets is one function, `environmentNames`
   `apiKeyEnv`, and in custody `subscriptionTokenEnv`), kept twice (a
   subscription token every harness keeps), kept and set, set twice, set and a
   credential, and the variable that moves the harness's state kept or set
-  (ADR-0061, amended 2026-12-22). A mode no run has is refused there too
-  (`declaredModes`, `cli/lib/harness/targets.mjs`): a run reads only whether
-  audit is declared, so a misspelled mode would be one nothing reads. A
-  confined run asks it again of the mode it resolves, before anything is
-  minted (`resolvePlan`), since it can resolve one its target does not
-  declare: custody, for a target that declares no mode.
+  (ADR-0061, amended 2026-12-22). A mode no run has is refused there too,
+  and so is a target that declares none (`declaredModes`,
+  `cli/lib/harness/targets.mjs`), and a run takes only a mode its target
+  declares (ADR-0040, amended 2026-12-22), so no run meets a declaration that
+  says two things of one variable.
 
 `stripEnv` keeps its meaning, the variables a target reads a credential from,
 and now says what a declaration may not give the harness. `cloister run
@@ -226,9 +225,8 @@ read through.
 - `cli/test/harness/confinement-shape.test.mjs`: the policy of every declared
   harness in each mode it declares, and no key's value in it.
 - `cli/test/harness/harness-targets.test.mjs`: a declaration that says two
-  things of one variable, or declares a mode no run has, is refused where it
-  is read, and a run is refused in the mode it resolves before it mints
-  anything.
+  things of one variable, declares a mode no run has, or declares none, is
+  refused where it is read, and a run takes only a declared mode.
 - `cli/test/harness/cli-run.test.mjs`: what the dry run prints, names only.
 - `tools/harness-sandbox/test/cloister-harness-binary.test.mjs`: the harness's
   environment is what the policy keeps and sets, and nothing else; a name

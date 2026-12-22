@@ -11,8 +11,7 @@
   the scratch directory.
 - A target that would give its harness a variable it reads a credential from,
   that says two things of one variable, or that declares an auth mode no run
-  has, is refused where `cluster.toml` is read, and a confined run asks it
-  again of the mode it resolves, before it mints anything.
+  has, is refused where `cluster.toml` is read.
 - On Linux the binary empties the harness's capability sets and sets
   `no_new_privs` before it execs it, so a harness holds no capability,
   whoever started it. CI also runs the binary's tests as root

@@ -137,7 +137,8 @@ test("a target that says two things of one variable is refused where the declara
   // keeps of the operator's, and what the run sets. A declaration that keeps a
   // variable it names a credential, sets one it keeps or moves the harness's
   // state with one it gives is refused in every mode the target declares, so
-  // no run meets it; and so is a mode no run has, which nothing would read.
+  // no run meets it, since a run takes only a declared mode; and so is a mode
+  // no run has, which no run would take, and a target that declares none.
   for (const [change, says] of [
     [(t) => { t.stripEnv = [...t.stripEnv, "HOME"]; }, "HOME is kept from the operator's environment in"],
     [(t) => { t.baseUrlEnv = "PATH"; }, "PATH is kept from the operator's environment and set by the run"],
@@ -146,6 +147,7 @@ test("a target that says two things of one variable is refused where the declara
     [(t) => { t.stateDirEnv = "SHELL"; }, "SHELL moves the harness's state, and is given to it"],
     [(t) => { t.baseUrlEnv = "A=B"; }, '"A=B" is not the name of an environment variable'],
     [(t) => { t.authModes = [...t.authModes, "audits"]; }, 'declares auth mode "audits", which no run has: a run authenticates in custody or audit'],
+    [(t) => { t.authModes = []; }, "declares no auth mode, and a run authenticates only in one its target declares: declare custody or audit"],
   ]) {
     await withFirstTarget(change, async (path) => {
       await assert.rejects(loadHarnessConfig(path), (error) =>
@@ -155,32 +157,44 @@ test("a target that says two things of one variable is refused where the declara
   }
 });
 
-test("a confined run asks what its harness's environment holds in the mode it resolves, before it mints anything", async () => {
-  // A target that declares no mode is read with no mode to ask of, and a run
-  // that holds its key resolves custody for it. The run refuses its
-  // declaration there, before it reads the machine, mints or writes anything.
-  await withFirstTarget((t) => { t.authModes = []; t.baseUrlEnv = "HOME"; }, async (path) => {
-    const [target] = (await loadHarnessConfig(path)).targets;
-    assert.deepEqual(target.authModes, []);
-    const untouched = (/** @type {string} */ what) => () => assert.fail(`refused before the run ${what}`);
-    await assert.rejects(resolvePlan({
-      root: dirname(path), targetName: target.name, setupOnly: true,
-      credentialEnv: { [target.apiKeyEnv]: "a-key-for-the-test" },
-      sandbox: { provider: "nono", workdirs: [dirname(path)], label: "--repo" },
-    }, {
-      env: {},
-      exists: untouched("reads the machine"),
-      homedir: untouched("reads the machine"),
-      execFileSync: untouched("starts a process"),
-      spawn: untouched("starts a process"),
-      writeFileSync: untouched("writes a file"),
-      mkdirSync: untouched("makes a directory"),
-      companionWorkers: untouched("reads its companions"),
-    }), (error) =>
-      error instanceof LaunchUsageError &&
-      error.message === `harness target "${target.name}": HOME is kept from the operator's environment and set by the run`,
-    );
-  });
+test("a run authenticates only in a mode its target declares", async () => {
+  // `--audit` asks for audit, and holding the target's key asks for custody.
+  // A run took custody for a target that declares audit alone when the key was
+  // held, and for one that declares no mode, which the reader now refuses
+  // (above). A target that declares audit alone runs in audit with the key
+  // held, which is not used: a confined harness is given it in neither mode.
+  const key = "fixture-value-not-a-key";
+  /** @type {[string[], boolean, boolean, string | RegExp][]} */
+  const runs = [
+    // [declared, --audit, holds the key, the mode it takes or its refusal]
+    [["custody", "audit"], false, true, "custody"],
+    [["custody", "audit"], false, false, "audit"],
+    [["custody", "audit"], true, true, "audit"],
+    [["custody", "audit"], true, false, "audit"],
+    [["audit"], false, true, "audit"],
+    [["audit"], false, false, "audit"],
+    [["audit"], true, true, "audit"],
+    [["audit"], true, false, "audit"],
+    [["custody"], false, true, "custody"],
+    [["custody"], false, false, /^custody mode needs \S+ \(vaulted, never in the harness env\), and target "[^"]+" declares custody alone\.$/],
+    [["custody"], true, true, /^target "[^"]+" does not support --audit \(declared modes: custody\)\.$/],
+    [["custody"], true, false, /^target "[^"]+" does not support --audit \(declared modes: custody\)\.$/],
+  ];
+  for (const [declared, wantsAudit, holdsKey, takes] of runs) {
+    const what = `${declared.join("+")}${wantsAudit ? ", --audit" : ""}${holdsKey ? ", the key held" : ""}`;
+    await withFirstTarget((t) => { t.authModes = declared; }, async (path) => {
+      const [target] = (await loadHarnessConfig(path)).targets;
+      const planned = resolvePlan({
+        root: dirname(path), targetName: target.name, setupOnly: true, wantsAudit,
+        credentialEnv: holdsKey ? { [target.apiKeyEnv]: key } : {}, sandbox: null,
+      }, { env: {} });
+      if (typeof takes === "string") {
+        assert.deepEqual((await planned).auth, takes === "custody" ? { mode: "custody", apiKey: key } : { mode: "audit" }, what);
+      } else {
+        await assert.rejects(planned, (error) => error instanceof LaunchUsageError && takes.test(error.message), what);
+      }
+    });
+  }
 });
 
 test("a key a harness target does not declare is refused, not dropped", async () => {

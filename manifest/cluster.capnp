@@ -1457,11 +1457,13 @@ struct HarnessTarget {
   # State directory relative to $HOME; granted rw under confinement.
   stateDir @7 :Text;
 
-  # Supported auth modes. "custody" vaults an API key and injects it. "audit"
-  # forwards the harness's own OAuth and receipts the call — only meaningful
-  # where the provider sells a subscription that vaulting a key would silently
-  # bypass. Declaring the supported set makes an unsupported `--audit` a named
-  # refusal rather than a quiet downgrade that moves billing.
+  # Supported auth modes, at least one. "custody" vaults an API key and
+  # injects it. "audit" forwards the harness's own OAuth and receipts the
+  # call — only meaningful where the provider sells a subscription that
+  # vaulting a key would silently bypass. A run takes only a mode its target
+  # declares, so an unsupported `--audit` is a named refusal rather than a
+  # quiet downgrade that moves billing, and a key held for a target that
+  # declares audit alone is not vaulted (ADR-0040, amended 2026-12-22).
   authModes @8 :List(Text);
 
   # The binary's NAME, when it differs from the selector above. Per ADR-0060.

@@ -432,8 +432,9 @@ What happens, in order:
    request. In *audit* mode the vault forwards the agent's own sign-in, such as
    a Claude subscription. Only `claude-code` declares audit mode, and a run of
    it uses audit when `--audit` is given or no key is set; otherwise a run uses
-   custody, and refuses to start without the key. The run prints which mode it
-   chose.
+   custody, and refuses to start without the key. A run takes only a mode its
+   harness declares, so `--audit` on `codex` is refused, and it prints which
+   mode it chose.
 2. **Mint an identity.** A throwaway authority, and a certificate for this run,
    minted with `cargo`. The certificate commits to the digest of the
    confinement manifest, and the confinement helper checks that digest again
