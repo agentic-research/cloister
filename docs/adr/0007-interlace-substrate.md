@@ -628,6 +628,47 @@ each other.
 
 Spec: `interlace-spec/0.1.0/README.md` §4.1 and erratum 4.
 
+## Amendment 2026-12-22 — the lease signs the body's bytes (cloister-ca2582)
+
+Spec §3.2 signs "the raw request body", after four fields of text. The
+gateway's lease-gated routes read the body as text and verified the
+signature over its UTF-8 encoding, and the harness shim signed and sent
+the text it read. Decoding replaces each byte UTF-8 does not read with
+U+FFFD, so for a body that is not UTF-8 the bytes verified differed from
+the bytes the request carried: such a body, an OCI blob for one, was
+refused at the gateway or changed by the shim, and the vault forwarded
+the bytes it received, not the ones it verified. The
+vault's receipt took the body's size from its `Content-Length`, and 0
+when the request had none.
+
+**Decision.** A lease-gated route reads the body once, as bytes, and the
+lease verifies those bytes (`canonicalRequestBytes`,
+`src/routes/lease-middleware.ts`). What the route does with the body, it
+does with them: the MCP edge dispatches their text, the token endpoint
+reads its form from their text, the OCI registry stores them, and the
+vault forwards a request made from them and counts them (`receivedBody`,
+`src/routes/vault-proxy-route.ts`). A route reads their text as
+`request.text()` read it (`bodyText`, `src/wire/body-text.ts`, held to
+workerd's `text()`, which keeps a leading byte order mark), so what the
+MCP edge dispatches and the form the token endpoint reads are as they
+were. The harness shim signs the bytes the harness sent, and sends them
+on. A `GET` or `HEAD` body is empty.
+
+**Consequences.**
+
+- The lease covers what the route acts on, whatever its bytes: a blob
+  pushed under the lease gate verifies, and so does a compressed body
+  sent through the vault.
+- A receipt's `requestSizeBytes` is the body's length, with or without a
+  `Content-Length`, as credential-isolation/v1 has it: "the body's
+  serialized size"
+  (`leyline-schema-spec/credential-isolation/v1/wire/receipt-commitment.md`).
+- A caller that signs a decoded copy of its body, not the bytes it sends,
+  verifies only where the two are the same bytes, as they are for UTF-8
+  with no byte order mark.
+
+Spec: `interlace-spec/0.1.0/README.md` §3.2 and erratum 5.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

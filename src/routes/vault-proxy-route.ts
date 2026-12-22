@@ -77,6 +77,7 @@ export type ServiceResolver = (serviceName: string) => VaultProxyService | null;
  */
 export type LeaseVerifier = (
   request: Request,
+  body: Uint8Array,
   env: Env,
   parsed: { service: string; upstreamPath: string } | null,
 ) => Promise<{ ok: true; lease: VerifiedLease } | { ok: false; status: 401 | 503 }>;
@@ -228,13 +229,20 @@ export class VaultProxyRoute implements EdgeRoute {
       });
     }
 
+    // ── the body ────────────────────────────────────────────────
+    //
+    // Read once. The lease verifies these bytes, the vault forwards the
+    // request that carries them, and the receipt counts them, so the three
+    // are one body (`receivedBody`).
+    const received = await receivedBody(request);
+
     // ── lease verification ──────────────────────────────────────
     //
     // The verifier returns ok→VerifiedLease or fail→401/503. We
     // collapse 401 to the constant-shape body to preserve the
     // §9.4.b enumeration-oracle invariant (probing client can't
     // distinguish lease-bad from service-missing).
-    const verdict = await this.leaseVerifier(request, env, parsed);
+    const verdict = await this.leaseVerifier(received.request, received.body, env, parsed);
     if (!verdict.ok) {
       // denial-audit emit (cloister-fb1ea2): wire body collapses to
       // constant-shape; the structured log records the distinguishable
@@ -306,11 +314,11 @@ export class VaultProxyRoute implements EdgeRoute {
         peerFp:           verifiedLease.peerFp,
         cfg:              serviceConfig,
         upstreamPath,
-        requestSizeBytes: Number.parseInt(request.headers.get("content-length") ?? "0", 10) || 0,
+        requestSizeBytes: received.body.byteLength,
         request: () => passthroughToUpstream(
           serviceConfig,
           upstreamPath,
-          request,
+          received.request,
           this.upstream,
           verifiedLease.peerFp,
         ),
@@ -356,12 +364,12 @@ export class VaultProxyRoute implements EdgeRoute {
         peerFp:           verifiedLease.peerFp,
         cfg:              serviceConfig,
         upstreamPath:     parsed.upstreamPath,
-        requestSizeBytes: Number.parseInt(request.headers.get("content-length") ?? "0", 10) || 0,
+        requestSizeBytes: received.body.byteLength,
         request: () => credentialStore.forward!(
           verifiedLease.peerFp,
           service,
           verifiedLease.peerFp,
-          request,
+          received.request,
           declared,
         ),
       });
@@ -372,7 +380,8 @@ export class VaultProxyRoute implements EdgeRoute {
       : null;
 
     const proxyReq: VaultProxyRequest = {
-      request,
+      request:          received.request,
+      requestSizeBytes: received.body.byteLength,
       service,
       upstreamPath,
       verifiedLease,
@@ -385,6 +394,23 @@ export class VaultProxyRoute implements EdgeRoute {
     };
     return vaultProxyHandler(proxyReq);
   }
+}
+
+/**
+ * The body of a request to the vault, read once, and the request that carries
+ * it on. The lease verifies these bytes as they arrived (interlace-spec 0.1.0
+ * §3.2), the receipt counts them (credential-isolation/v1 `requestSizeBytes`),
+ * and the request the vault forwards carries them and no others: it is made
+ * from them, so what reaches the upstream is what the caller signed. A GET or
+ * HEAD carries none: §3.2 signs its body as empty, and the vault sends an
+ * upstream none for either (`outboundRequest`, `vault/src/inject.ts`).
+ */
+async function receivedBody(request: Request): Promise<{ request: Request; body: Uint8Array }> {
+  if (request.method === "GET" || request.method === "HEAD") {
+    return { request, body: new Uint8Array(0) };
+  }
+  const body = new Uint8Array(await request.arrayBuffer());
+  return { request: new Request(request, { body }), body };
 }
 
 /**
@@ -447,15 +473,12 @@ export function applyDevPassthrough(
  * Production lease verifier — wraps the full `verifyAndUpsertLease`
  * pipeline, through `gateAndVerify`.
  */
-const defaultLeaseVerifier: LeaseVerifier = async (request, env, parsed) => {
+const defaultLeaseVerifier: LeaseVerifier = async (request, body, env, parsed) => {
   // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict.
   // `denyWhenOff` — the vault requires auth, so an explicit CLOISTER_MODE=dev
   // opt-out (gate off) still denies (401) rather than passing through. A prod
   // deploy with an empty anchor fails closed (CA-unavailable → 503).
   const nowMs = Date.now();
-  const body = request.method === "GET" || request.method === "HEAD"
-    ? ""
-    : await request.clone().text();
   const verdict = await gateAndVerify(env, nowMs, {
     req: request, body, id: 0, method: "vaultProxy", params: parsed ?? {},
   }, { denyWhenOff: true });

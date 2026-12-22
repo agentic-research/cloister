@@ -13,7 +13,8 @@ declare module "node:http" {
     method?: string;
     url?: string;
     headers: Record<string, string | string[] | undefined>;
-    on(event: "data", cb: (chunk: Buffer) => void): void;
+    // A chunk is a Buffer, which is a Uint8Array: Node's Buffer subclasses it.
+    on(event: "data", cb: (chunk: Uint8Array) => void): void;
     on(event: "end", cb: () => void): void;
     on(event: "error", cb: (err: unknown) => void): void;
   }
@@ -37,12 +38,11 @@ declare module "node:stream" {
   }
 }
 
+// Node's Buffer, as the shim uses it: `concat` copies the chunks it is given
+// into one new Buffer, a Uint8Array over an ArrayBuffer.
 declare const Buffer: {
-  concat(list: Buffer[]): Buffer;
+  concat(list: readonly Uint8Array[]): Uint8Array<ArrayBuffer>;
 };
-interface Buffer {
-  toString(encoding: string): string;
-}
 
 declare const process: {
   env: Record<string, string | undefined>;

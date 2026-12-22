@@ -100,8 +100,10 @@ async function handleRequest(
   const method = req.method ?? "GET";
   const cloisterUrl = cfg.cloisterBaseUrl + (req.url ?? "/");
 
+  // The harness's body as it arrived: signed and sent on as these bytes, so
+  // a body that is not UTF-8 (a compressed one) reaches cloister unchanged.
   const body = method === "GET" || method === "HEAD"
-    ? ""
+    ? new Uint8Array(0)
     : await readBody(req);
 
   const signet = await signLeaseHeaders({ method, url: cloisterUrl, body, identity });
@@ -127,7 +129,7 @@ async function handleRequest(
   const upstream = await fetch(cloisterUrl, {
     method,
     headers: outHeaders,
-    body: body === "" ? undefined : body,
+    body: body.length === 0 ? undefined : body,
   });
 
   res.statusCode = upstream.status;
@@ -145,11 +147,11 @@ async function handleRequest(
   }
 }
 
-function readBody(req: IncomingMessage): Promise<string> {
+function readBody(req: IncomingMessage): Promise<Uint8Array<ArrayBuffer>> {
   return new Promise((resolve, reject) => {
-    const chunks: Buffer[] = [];
-    req.on("data", (c: Buffer) => chunks.push(c));
-    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    const chunks: Uint8Array[] = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
     req.on("error", reject);
   });
 }

@@ -61,8 +61,10 @@ export interface SignetHeaders {
  * shim forwards to), because the signature binds it — signing the localhost
  * URL and forwarding to cloister would fail verification.
  *
- * `body` is the raw request body as a string (`""` for GET/HEAD — the server
- * canonicalizes those with an empty body).
+ * `body` is the request body's bytes, as the shim sends them on (empty for
+ * GET/HEAD — the server canonicalizes those with an empty body). They are
+ * signed as they are, never decoded: the server verifies the bytes that
+ * arrive (interlace-spec 0.1.0 §3.2).
  *
  * `tsMs` / `nonce` are injectable for deterministic tests; production omits
  * both (wall clock + a fresh 16-byte random nonce).
@@ -70,7 +72,7 @@ export interface SignetHeaders {
 export async function signLeaseHeaders(args: {
   method: string;
   url: string;
-  body: string;
+  body: Uint8Array;
   identity: EphemeralIdentity;
   tsMs?: number;
   nonce?: Uint8Array;
@@ -79,9 +81,10 @@ export async function signLeaseHeaders(args: {
   const nonce = args.nonce ?? randomNonce();
   const nonceB64 = base64UrlEncode(nonce);
 
-  const canonical = new TextEncoder().encode(
-    `${args.method}\n${args.url}\n${tsMs}\n${nonceB64}\n${args.body}`,
-  );
+  const head = new TextEncoder().encode(`${args.method}\n${args.url}\n${tsMs}\n${nonceB64}\n`);
+  const canonical = new Uint8Array(head.length + args.body.length);
+  canonical.set(head, 0);
+  canonical.set(args.body, head.length);
 
   const key = await importSigningKey(args.identity);
   const sig = new Uint8Array(

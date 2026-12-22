@@ -53,6 +53,7 @@ import {
   type Root,
 } from "./roots-state.ts";
 import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.ts";
+import { bodyText } from "../wire/body-text.ts";
 
 
 /**
@@ -217,13 +218,15 @@ export class McpEdgeRoute implements EdgeRoute {
     const allowOrigin = pickAllowedOrigin(request, env.ALLOWED_ORIGINS);
     const nowMs = Date.now();
 
-    // Read the body ONCE so we can both verify-against-canonical-bytes
-    // and pass it as parsed JSON to dispatch. JSON-RPC §5: when the
-    // request can't be parsed, id MUST be null.
-    const bodyText = await request.text();
+    // Read the body ONCE: the lease verifies its bytes as they arrived
+    // (interlace-spec 0.1.0 §3.2), and dispatch reads their text, as
+    // `request.text()` reads it (`bodyText`). JSON-RPC §5: when the request
+    // can't be parsed, id MUST be null.
+    const body = new Uint8Array(await request.arrayBuffer());
+    const text = bodyText(body);
     let req: JsonRpcRequest;
     try {
-      req = JSON.parse(bodyText) as JsonRpcRequest;
+      req = JSON.parse(text) as JsonRpcRequest;
     } catch {
       // lint-allow-silent: JSON.parse throws only a SyntaxError, for text that is not JSON, which -32700 names (JSON-RPC 2.0 §5.1).
       return Response.json(errResponse(null, -32700, "parse error"), {
@@ -285,7 +288,7 @@ export class McpEdgeRoute implements EdgeRoute {
     // lease; a reject (auth failure, or prod fail-closed on an empty anchor)
     // returns here; a pass threads the verified lease into dispatch.
     const verdict = await gateAndVerify(env, nowMs, {
-      req: request, body: bodyText, id: req.id, method: req.method, params: req.params,
+      req: request, body, id: req.id, method: req.method, params: req.params,
     });
     if (verdict.kind === "reject") {
       return withCors(leaseErrorResponse(req.id, verdict.code, verdict.message), allowOrigin);
@@ -339,7 +342,7 @@ export class McpEdgeRoute implements EdgeRoute {
         if (ctx !== null) {
           return await attachReceipt(baseResponse, {
             ...ctx,
-            origins: this.originsForRequest(bodyText, env),
+            origins: this.originsForRequest(text, env),
           });
         }
       } catch (error) {
@@ -606,9 +609,9 @@ export class McpEdgeRoute implements EdgeRoute {
    * rest are cloister answering about itself, and an empty set is the true
    * statement for them rather than an omission.
    */
-  private originsForRequest(bodyText: string, env: Env): OriginSet {
+  private originsForRequest(text: string, env: Env): OriginSet {
     try {
-      const parsed = JSON.parse(bodyText) as { method?: unknown; params?: unknown };
+      const parsed = JSON.parse(text) as { method?: unknown; params?: unknown };
       if (parsed.method !== "tools/call") return [];
       const params = (parsed.params ?? {}) as { name?: unknown };
       const name = typeof params.name === "string" ? params.name : "";

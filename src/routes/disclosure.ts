@@ -161,7 +161,7 @@ export class DisclosureRoute implements EdgeRoute {
     // reject; `pass` authorizes; `reject` (auth failure OR prod fail-closed on
     // an empty anchor) denies. The DO RPCs below still run regardless.
     const gateVerdict = await gateAndVerify(env, Date.now(), {
-      req: request, body: "", id: null, method: "disclosure", params: undefined,
+      req: request, body: new Uint8Array(0), id: null, method: "disclosure", params: undefined,
       requestedScope: `disclosure:${peerFp}`,
     });
     if (gateVerdict.kind === "reject") rejectReason ??= "denied";

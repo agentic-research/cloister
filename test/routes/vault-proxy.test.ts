@@ -578,6 +578,8 @@ function makeProxyRequest(opts: MakeProxyRequestOpts = {}): VaultProxyRequest {
       body:   opts.requestBody,
       signal: opts.requestSignal,
     }),
+    // The length of the body the request carries, as the route counts it.
+    requestSizeBytes: new TextEncoder().encode(opts.requestBody ?? "").byteLength,
     service,
     upstreamPath:     opts.requestPathQuery ?? "/",
     verifiedLease,

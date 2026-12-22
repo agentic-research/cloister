@@ -36,7 +36,8 @@ Ed25519.verify(
 )
 ```
 
-where `canonical_bytes` is the UTF-8 encoding of the string:
+where `canonical_bytes` is the UTF-8 encoding of the first four fields,
+each followed by a LF, and then the body's bytes as sent:
 
 ```
 <method>
@@ -55,7 +56,7 @@ trailing newline.
 | `url`         | The request URL the caller signed |
 | `ts`          | Decimal Unix-ms, same value as `X-Signet-Ts` |
 | `nonce_b64url`| base64url no-pad of the raw nonce bytes |
-| `body`        | Raw request body bytes, or empty string for GET |
+| `body`        | Raw request body bytes, appended as sent, never decoded and encoded again; empty for GET |
 
 The signature only verifies if the recipient observes the same URL the
 caller signed. Reverse proxies that rewrite URLs between caller and
@@ -69,9 +70,9 @@ the remainder as body.
 ## Reference encoder (pseudocode)
 
 ```
-fn canonical_request_bytes(method, url, ts_ms, nonce_bytes, body) -> bytes:
+fn canonical_request_bytes(method, url, ts_ms, nonce_bytes, body_bytes) -> bytes:
     nonce_b64 = b64url_no_pad(nonce_bytes)
-    return UTF8(f"{method}\n{url}\n{ts_ms}\n{nonce_b64}\n{body}")
+    return UTF8(f"{method}\n{url}\n{ts_ms}\n{nonce_b64}\n") + body_bytes
 ```
 
 See [`../test-vectors/lease-envelope.json`](../test-vectors/lease-envelope.json)

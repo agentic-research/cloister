@@ -188,9 +188,17 @@ export function parseAuthHeaders(req: Request): ParsedAuthHeaders | AuthHeaderEr
  * (interlace-spec 0.1.0 §3.2: "identical to the X-Signet-Ts header value").
  *
  * Why this shape: each field has a defined separator and the order is
- * lexicographically obvious. body is the raw JSON-RPC payload (already
- * canonicalized by the JSON-RPC layer — clients are expected to send
- * stable JSON; renormalization on the server side is out of scope).
+ * lexicographically obvious.
+ *
+ * `body` is the request body's bytes as they arrived, appended after the
+ * fourth LF as they are (§3.2: "the raw request body"; the reference
+ * implementation passes bytes through verbatim). The four fields before it
+ * are text, written as UTF-8; the body is not text. It is never decoded and
+ * re-encoded: decoding turns each byte UTF-8 does not read into U+FFFD, and
+ * the Encoding Standard's UTF-8 decode drops a leading byte order mark too,
+ * so a decoded body would give bodies that differ one canonical form, and a
+ * body that is not UTF-8 the form of another body (interlace-spec 0.1.0 §3.2
+ * and erratum 5). A GET's body is empty.
  *
  * No length prefixes — order + LF separators are sufficient because no
  * field can contain a literal LF except `body`, and the body is the
@@ -202,11 +210,14 @@ export function canonicalRequestBytes(
   url:    string,
   ts:     string,
   nonce:  Uint8Array,
-  body:   string,
+  body:   Uint8Array,
 ): Uint8Array {
   const nonceB64 = base64UrlEncode(nonce);
-  const text = `${method}\n${url}\n${ts}\n${nonceB64}\n${body}`;
-  return new TextEncoder().encode(text);
+  const head = new TextEncoder().encode(`${method}\n${url}\n${ts}\n${nonceB64}\n`);
+  const bytes = new Uint8Array(head.length + body.length);
+  bytes.set(head, 0);
+  bytes.set(body, head.length);
+  return bytes;
 }
 
 // ── Scope grammar + glob match ───────────────────────────────────────────
@@ -397,8 +408,9 @@ async function verifyRequestSignature(
  *
  * Inputs the caller must provide:
  *   - `req` — the inbound Request
- *   - `body` — the raw request body (already read; rebuilding from req
- *     would consume it again)
+ *   - `body` — the request body's bytes as they arrived, which the
+ *     signature covers (already read; rebuilding from req would consume
+ *     it again)
  *   - `id`, `method`, `params` — already-parsed JSON-RPC fields
  *   - `env` — for TrustStore access
  *   - `bundle` — current CA bundle (caller fetches via the cache module
@@ -408,7 +420,7 @@ async function verifyRequestSignature(
  */
 export async function verifyAndUpsertLease(args: {
   req:    Request;
-  body:   string;
+  body:   Uint8Array;
   id:     JsonRpcId;
   method: string;
   params: unknown;
@@ -818,7 +830,7 @@ export async function gateAndVerify(
   nowMs: number,
   verify: {
     req:             Request;
-    body:            string;
+    body:            Uint8Array;
     id:              JsonRpcId;
     method:          string;
     params:          unknown;
