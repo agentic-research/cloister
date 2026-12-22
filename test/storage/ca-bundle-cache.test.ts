@@ -1,9 +1,11 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import {
   BUNDLE_REFRESH_MS,
   CaUnavailableError,
   type CABundle,
+  type GetBundleOptions,
   _resetCache,
   getCABundle,
   isCertEpochCurrent,
@@ -11,16 +13,57 @@ import {
 
 // ── Fixtures ──────────────────────────────────────────────────────────────
 
+const BASE: Omit<CABundle, "signature"> = {
+  epoch:     7,
+  seqno:     42,
+  keys:      { kid_a: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
+  keyId:     "kid_a",
+  issuedAt:  1_700_000_000,
+};
+
+/** A bundle as the epoch checks read it; its signature is never verified. */
 function makeBundle(overrides: Partial<CABundle> = {}): CABundle {
-  return {
-    epoch:     7,
-    seqno:     42,
-    keys:      { kid_a: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" },
-    keyId:     "kid_a",
-    issuedAt:  1_700_000_000,
-    signature: "sig-base64-placeholder",
-    ...overrides,
-  };
+  return { ...BASE, signature: "sig-base64-placeholder", ...overrides };
+}
+
+async function makeRootKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
+  const kp = (await crypto.subtle.generateKey(
+    { name: "Ed25519" },
+    true,
+    ["sign", "verify"],
+  )) as CryptoKeyPair;
+  const raw = (await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer;
+  let bin = "";
+  const bytes = new Uint8Array(raw);
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
+  return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
+}
+
+async function signedBundle(
+  base: Omit<CABundle, "signature">,
+  key: CryptoKey,
+): Promise<CABundle> {
+  const sig = new Uint8Array(
+    (await crypto.subtle.sign("Ed25519", key, bundleCanonical({ ...base, signature: "" }) as BufferSource)) as ArrayBuffer,
+  );
+  let bin = "";
+  for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
+  return { ...base, signature: btoa(bin) };
+}
+
+// The cache tests verify every bundle as production does: each is signed by
+// one root, and each call pins its key.
+let root: { privateKey: CryptoKey; publicKeyB64: string };
+beforeAll(async () => { root = await makeRootKeyPair(); });
+
+/** A bundle the root signed, with `overrides` written before it signed. */
+function rootSigned(overrides: Partial<Omit<CABundle, "signature">> = {}): Promise<CABundle> {
+  return signedBundle({ ...BASE, ...overrides }, root.privateKey);
+}
+
+/** The options a cache test passes: the root's key, and a refresh window when it names one. */
+function pinned(refreshMs?: number): GetBundleOptions {
+  return refreshMs === undefined ? { rootPubkey: root.publicKeyB64 } : { rootPubkey: root.publicKeyB64, refreshMs };
 }
 
 afterEach(() => {
@@ -32,34 +75,34 @@ afterEach(() => {
 
 describe("getCABundle", () => {
   it("populates cache on first call", async () => {
-    const bundle = makeBundle();
+    const bundle = await rootSigned();
     const fetcher = async () => bundle;
-    const got = await getCABundle(fetcher, 0);
+    const got = await getCABundle(fetcher, 0, pinned());
     expect(got).toBe(bundle);
   });
 
   it("returns cached bundle inside refresh window without re-fetching", async () => {
-    const bundle = makeBundle({ epoch: 1 });
+    const bundle = await rootSigned({ epoch: 1 });
     let fetchCalls = 0;
     const fetcher = async () => { fetchCalls++; return bundle; };
 
-    await getCABundle(fetcher, 0);
-    await getCABundle(fetcher, 1_000);                         // 1s later
-    await getCABundle(fetcher, BUNDLE_REFRESH_MS - 1);          // just inside window
+    await getCABundle(fetcher, 0, pinned());
+    await getCABundle(fetcher, 1_000, pinned());                         // 1s later
+    await getCABundle(fetcher, BUNDLE_REFRESH_MS - 1, pinned());          // just inside window
 
     expect(fetchCalls).toBe(1);
   });
 
   it("re-fetches when refresh window expires", async () => {
-    const v1 = makeBundle({ epoch: 1 });
-    const v2 = makeBundle({ epoch: 2 });
+    const v1 = await rootSigned({ epoch: 1 });
+    const v2 = await rootSigned({ epoch: 2 });
     let next = v1;
     let fetchCalls = 0;
     const fetcher = async () => { fetchCalls++; return next; };
 
-    const a = await getCABundle(fetcher, 0);
+    const a = await getCABundle(fetcher, 0, pinned());
     next = v2;
-    const b = await getCABundle(fetcher, BUNDLE_REFRESH_MS + 1);
+    const b = await getCABundle(fetcher, BUNDLE_REFRESH_MS + 1, pinned());
 
     expect(a.epoch).toBe(1);
     expect(b.epoch).toBe(2);
@@ -68,30 +111,30 @@ describe("getCABundle", () => {
 
   it("throws CaUnavailableError when fetcher returns null and cache empty", async () => {
     const fetcher = async () => null;
-    await expect(getCABundle(fetcher, 0)).rejects.toBeInstanceOf(CaUnavailableError);
+    await expect(getCABundle(fetcher, 0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
   });
 
   it("throws CaUnavailableError when fetcher returns null and cache is stale", async () => {
-    const bundle = makeBundle();
+    const bundle = await rootSigned();
     let next: CABundle | null = bundle;
     const fetcher = async () => next;
 
-    await getCABundle(fetcher, 0);                             // populates cache
-    next = null;                                               // notme goes down
+    await getCABundle(fetcher, 0, pinned());                             // populates cache
+    next = null;                                                         // notme goes down
     await expect(
-      getCABundle(fetcher, BUNDLE_REFRESH_MS + 1),             // window expired
+      getCABundle(fetcher, BUNDLE_REFRESH_MS + 1, pinned()),             // window expired
     ).rejects.toBeInstanceOf(CaUnavailableError);
   });
 
   it("throws CaUnavailableError when fetcher itself throws", async () => {
     const fetcher = async () => { throw new Error("network"); };
-    await expect(getCABundle(fetcher, 0)).rejects.toBeInstanceOf(CaUnavailableError);
+    await expect(getCABundle(fetcher, 0, pinned())).rejects.toBeInstanceOf(CaUnavailableError);
   });
 
   it("logs what the fetcher threw as err, and keeps it as the cause of the CaUnavailableError", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const thrown = new TypeError("network");
-    const refused = await getCABundle(async () => { throw thrown; }, 0).then(() => null, (e: unknown) => e);
+    const refused = await getCABundle(async () => { throw thrown; }, 0, pinned()).then(() => null, (e: unknown) => e);
     expect(refused).toBeInstanceOf(CaUnavailableError);
     expect((refused as CaUnavailableError).cause).toBe(thrown);
     expect(warn.mock.calls.map(([line]) => JSON.parse(line as string))).toContainEqual({
@@ -105,7 +148,7 @@ describe("getCABundle", () => {
 
   it("logs no err, and gives no cause, when nothing was thrown", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    const refused = await getCABundle(async () => null, 0).then(() => null, (e: unknown) => e);
+    const refused = await getCABundle(async () => null, 0, pinned()).then(() => null, (e: unknown) => e);
     expect(refused).toBeInstanceOf(CaUnavailableError);
     expect(Object.hasOwn(refused as CaUnavailableError, "cause")).toBe(false);
     const unavailable = warn.mock.calls.map(([line]) => JSON.parse(line as string)).filter((l) => l.outcome === "unavailable");
@@ -114,13 +157,13 @@ describe("getCABundle", () => {
   });
 
   it("respects custom refresh window", async () => {
-    const bundle = makeBundle();
+    const bundle = await rootSigned();
     let fetchCalls = 0;
     const fetcher = async () => { fetchCalls++; return bundle; };
 
-    await getCABundle(fetcher, 0,    1_000);                   // refresh = 1s
-    await getCABundle(fetcher, 500,  1_000);                   // still cached
-    await getCABundle(fetcher, 1_500, 1_000);                   // window passed
+    await getCABundle(fetcher, 0,     pinned(1_000));          // refresh = 1s
+    await getCABundle(fetcher, 500,   pinned(1_000));          // still cached
+    await getCABundle(fetcher, 1_500, pinned(1_000));          // window passed
 
     expect(fetchCalls).toBe(2);
   });
@@ -159,33 +202,6 @@ describe("isCertEpochCurrent", () => {
 });
 
 // ── Signature verification integration (cloister-c614ae) ─────────────────
-
-import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
-
-async function makeRootKeyPair(): Promise<{ privateKey: CryptoKey; publicKeyB64: string }> {
-  const kp = (await crypto.subtle.generateKey(
-    { name: "Ed25519" },
-    true,
-    ["sign", "verify"],
-  )) as CryptoKeyPair;
-  const raw = (await crypto.subtle.exportKey("raw", kp.publicKey)) as ArrayBuffer;
-  let bin = "";
-  const bytes = new Uint8Array(raw);
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]!);
-  return { privateKey: kp.privateKey, publicKeyB64: btoa(bin) };
-}
-
-async function signedBundle(
-  base: Omit<CABundle, "signature">,
-  key: CryptoKey,
-): Promise<CABundle> {
-  const sig = new Uint8Array(
-    (await crypto.subtle.sign("Ed25519", key, bundleCanonical({ ...base, signature: "" }) as BufferSource)) as ArrayBuffer,
-  );
-  let bin = "";
-  for (let i = 0; i < sig.length; i++) bin += String.fromCharCode(sig[i]!);
-  return { ...base, signature: btoa(bin) };
-}
 
 describe("getCABundle — signature verification", () => {
   const baseBundle = (): Omit<CABundle, "signature"> => ({
@@ -248,31 +264,39 @@ describe("getCABundle — signature verification", () => {
     expect(calls).toBe(2);  // fetched fresh both times — no poison-cache
   });
 
-  it("skips verification when rootPubkey is undefined (dev mode, opt-in)", async () => {
+  it("refuses an empty root key before it fetches: no bundle is returned unverified", async () => {
     _resetCache();
     const root = await makeRootKeyPair();
     const signed = await signedBundle(baseBundle(), root.privateKey);
+    let calls = 0;
 
-    // No rootPubkey → no verification → bundle accepted regardless.
-    const result = await getCABundle(async () => signed, Date.now(), {});
-    expect(result.epoch).toBe(7);
+    await expect(
+      getCABundle(async () => { calls++; return signed; }, Date.now(), { rootPubkey: "" }),
+    ).rejects.toThrow(CaUnavailableError);
+    expect(calls).toBe(0);
   });
 
-  it("skips verification when rootPubkey is empty string (dev mode)", async () => {
+  it("refuses an empty root key while a verified bundle is cached", async () => {
     _resetCache();
     const root = await makeRootKeyPair();
     const signed = await signedBundle(baseBundle(), root.privateKey);
 
-    const result = await getCABundle(async () => signed, Date.now(), { rootPubkey: "" });
-    expect(result.epoch).toBe(7);
+    await getCABundle(async () => signed, 0, { rootPubkey: root.publicKeyB64 });
+    await expect(
+      getCABundle(async () => signed, 1, { rootPubkey: "" }),
+    ).rejects.toThrow(CaUnavailableError);
   });
 
-  it("backwards-compat: third arg as bare refreshMs number still works", async () => {
+  it("takes no call without a root key, nor a bare refresh window", async () => {
     _resetCache();
     const root = await makeRootKeyPair();
     const signed = await signedBundle(baseBundle(), root.privateKey);
 
-    const result = await getCABundle(async () => signed, Date.now(), 60_000);
-    expect(result.epoch).toBe(7);
+    // Each is a type error, which the gate's tsc holds; at run time each is
+    // refused all the same.
+    // @ts-expect-error — the root key is required.
+    await expect(getCABundle(async () => signed, Date.now(), {})).rejects.toThrow(CaUnavailableError);
+    // @ts-expect-error — the third argument is the options, not a refresh window.
+    await expect(getCABundle(async () => signed, Date.now(), 60_000)).rejects.toThrow(CaUnavailableError);
   });
 });

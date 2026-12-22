@@ -49,19 +49,17 @@ export function devCaBundle(env: CoreEnv): CABundle | null {
  *
  * Callers reach this whenever the lease gate enforces (`resolveLeaseGate`),
  * which it does with no authority too, outside dev mode (ADR-0053 rule 5). The
- * fetch path below runs only with a pinned `rootPubkey`, so getCABundle's
- * "empty rootPubkey skips verification" affordance is never exercised here.
+ * fetch path verifies every bundle against the pinned `rootPubkey`.
  */
 export async function resolveCABundle(env: CoreEnv, nowMs: number): Promise<CABundle> {
   const dev = devCaBundle(env);
   if (dev) return dev;
   const rootPubkey = rootPublicKey(env);
   if (!rootPubkey) {
-    // No trust anchor: neither a dev master nor a pinned root pubkey. Fail
-    // closed rather than fall through to getCABundle with an empty rootPubkey,
-    // which would skip signature verification (a dev-only affordance we must
-    // never reach on a lease-gated path). This is how a gate that enforces
-    // with no authority (ADR-0053 rule 5) refuses every call.
+    // No trust anchor: neither a dev master nor a pinned root pubkey.
+    // getCABundle refuses an empty key too; refusing here names what is
+    // missing. This is how a gate that enforces with no authority (ADR-0053
+    // rule 5) refuses every call.
     throw new CaUnavailableError(
       "no CA trust anchor: set INTERLACE_ROOT_PUBKEY (prod / notme-in-loop) " +
         "or CLOISTER_MODE=dev + DEV_CA_MASTER (turnkey dev)",
