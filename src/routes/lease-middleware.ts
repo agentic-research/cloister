@@ -525,9 +525,10 @@ export async function verifyAndUpsertLease(args: {
     };
   }
 
-  // 8 + 9. Replay defense + lease counter UPSERT, batched into ONE
-  // cross-DO RPC (cloister-ee51b8). Replaces what used to be two
-  // sequential RPCs (`recordSeenNonce` + `upsertLeaseCounter`):
+  // 8 + 9. Replay defense + lease counter, in ONE cross-DO RPC
+  // (cloister-ee51b8): `verifyLeaseAndAdvanceChain`, the counter's one
+  // writer. They were once two sequential RPCs, the ledger's and the
+  // counter's:
   //
   //   - Perf: the two RPCs together accounted for ~85% of the lease
   //     pipeline cost. Coalescing halves the cross-DO overhead.

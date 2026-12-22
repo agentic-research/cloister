@@ -29,6 +29,12 @@ rows below describe the legacy RPCs (preserved for non-batched callers
 and benchmark continuity); the [After-batching](#after-batching-cloister-ee51b8)
 section captures the new measurement.
 
+**Update 2026-12-22:** the legacy methods are gone from the DO:
+`verifyLeaseAndAdvanceChain` is the lease counter's one writer, and
+`task bench:lease` times it as one step (`Replay ledger + lease counter (DO
+RPC)`) in place of the two legacy rows. The tables below are the 2026-05-10
+measurements.
+
 **These numbers are local workerd, not Cloudflare Workers edge**; see
 [Caveats](#caveats).
 

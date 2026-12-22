@@ -853,9 +853,13 @@ the JSON-RPC dispatch. The pipeline:
 7. **Scope match** — `scopeAllows(cert.scope, deriveRequestScope(...))`.
    Glob semantics: `X:*` matches any `X:Y`; `*` matches anything (admin
    only).
-8. **Lease counter UPSERT** — `TrustStore.upsertLeaseCounter(...)` via
-   workerd RPC. Every authenticated call is counted, so a caller with no
-   count provably made no call (ADR-0007 §13.2).
+8. **Replay ledger + lease counter** —
+   `TrustStore.verifyLeaseAndAdvanceChain(...)` via workerd RPC, the
+   counter's one writer. One transaction records the `(cert, nonce)` pair
+   and advances the peer's counter chain, so an envelope sent twice is
+   refused (-32004) and advances nothing. Every authenticated call is
+   counted, so a caller with no count provably made no call (ADR-0007
+   §13.2).
 
 The pipeline is end-to-end tested in `test/routes/lease-middleware.test.ts`
 and wired into `McpEdgeRoute.handlePost`.

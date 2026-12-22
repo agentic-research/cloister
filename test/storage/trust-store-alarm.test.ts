@@ -14,9 +14,9 @@
 //   3. **Reschedule** — after the alarm body runs, `getAlarm()` is
 //      non-null again so the hourly cadence continues.
 //
-// Sweep detection uses the public API rather than peeking at SQL
-// directly: `recordSeenNonce` returns `{ fresh: true }` if the nonce
-// was pruned (no longer in the ledger), and `findPeerReceipt`
+// Sweep detection uses each table's own functions rather than peeking
+// at SQL directly: `recordSeenNonce` returns `{ fresh: true }` if the
+// nonce was pruned (no longer in the ledger), and `findPeerReceipt`
 // returns null for pruned rows.
 
 import { describe, expect, it } from "vitest";
@@ -27,6 +27,7 @@ import {
   upsertPeerReceipt,
   type PeerReceiptRow,
 } from "../../src/storage/peer-receipts.ts";
+import { recordSeenNonce } from "../../src/storage/seen-nonces.ts";
 
 /**
  * A trust store of its own for one test. The gateway's `Env` types the
@@ -101,22 +102,22 @@ describe("TrustStore DO alarm (cloister-0719da)", () => {
   it("alarm() prunes ancient seen_nonces; recent nonces survive", async () => {
     const stub = trustStore("alarm-sweep-nonces");
     const now = Date.now();
-    await runInDurableObject(stub, async (instance) => {
+    await runInDurableObject(stub, async (_, state) => {
       // Recent nonce (within retention window).
-      instance.recordSeenNonce("cert-a", "nonce-recent", now - 1_000);
+      recordSeenNonce(state.storage.sql, "cert-a", "nonce-recent", now - 1_000);
       // Ancient nonce (well past the 1-hour SEEN_NONCES_RETENTION_MS).
-      instance.recordSeenNonce("cert-b", "nonce-ancient", now - (24 * 60 * 60 * 1000));
+      recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now - (24 * 60 * 60 * 1000));
     });
     const ran = await runDurableObjectAlarm(stub);
     expect(ran).toBe(true);
-    // Public-API probe: recordSeenNonce returns fresh:true if the
+    // Ledger probe: recordSeenNonce returns fresh:true if the
     // nonce is no longer in the ledger (i.e. it was pruned and the
     // re-record is the first observation). The recent nonce was kept,
     // so re-recording it returns fresh:false.
-    await runInDurableObject(stub, async (instance) => {
-      const recentResult = instance.recordSeenNonce("cert-a", "nonce-recent", now);
+    await runInDurableObject(stub, async (_, state) => {
+      const recentResult = recordSeenNonce(state.storage.sql, "cert-a", "nonce-recent", now);
       expect(recentResult.fresh).toBe(false);  // still there → not fresh
-      const ancientResult = instance.recordSeenNonce("cert-b", "nonce-ancient", now);
+      const ancientResult = recordSeenNonce(state.storage.sql, "cert-b", "nonce-ancient", now);
       expect(ancientResult.fresh).toBe(true);  // pruned → fresh again
     });
   });

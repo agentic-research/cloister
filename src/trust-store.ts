@@ -55,7 +55,6 @@ import type { Env } from "./types.ts";
 import { logEvent } from "./obs/log.ts";
 import {
   SCHEMA_PEER_LEASE_COUNTERS,
-  applyLeaseCounter,
   computeNextLeaseStep,
   readLeaseCounter,
   writeLeaseCounterRow,
@@ -333,46 +332,15 @@ export class TrustStore extends DurableObject<Env> {
     }
   }
 
-  // The DO has no inbound HTTP handler today — it's accessed by other
-  // bundles within the cluster via direct method calls (workerd's
-  // Durable Object stub-and-method pattern). The lease middleware
-  // (cloister-bd7770) imports the helpers in src/storage/peer-lease-counters.ts
-  // and calls them with `this.db` as the SqlExecutor. Future endpoints
-  // (disclosure, vault read) will surface as methods here.
+  // The DO has no inbound HTTP handler: the gateway reaches it through its
+  // binding (`env.TRUST_STORE`) and calls its methods, workerd's Durable
+  // Object RPC. The lease middleware (cloister-bd7770) calls
+  // `verifyLeaseAndAdvanceChain`, the lease counter's one writer.
   override async fetch(_request: Request): Promise<Response> {
     return new Response("trust-store: no inbound HTTP surface", {
       status: 405,
       headers: { "content-type": "text/plain" },
     });
-  }
-
-  /**
-   * UPSERT the lease counter for a peer + return the new (seq, hash).
-   *
-   * Called by the lease middleware (cloister-bd7770) on every
-   * authenticated POST /mcp. ACID inside this DO; the chain hash is
-   * deterministic so a peer-side verifier can independently
-   * reconstruct it.
-   *
-   * The middleware passes `(peerFp, certFp, nonce, ts)` after
-   * verifying the cert; we don't re-verify here — the DO trusts that
-   * the unforgeable service-binding-as-capability means the caller
-   * already passed the cert checks.
-   */
-  async upsertLeaseCounter(
-    peerFp: string,
-    certFp: string,
-    nonce: string,
-    ts: number,
-  ): Promise<{ seq: number; last_chain_hash: string }> {
-    // blockConcurrencyWhile holds the input gate across the await on
-    // crypto.subtle.digest inside applyLeaseCounter. Without this,
-    // workerd releases the gate during non-I/O awaits, letting two
-    // concurrent same-peer upserts read the same prevHash + prevSeq
-    // and fork the chain (cloister-c66fea / threat-model §7.3).
-    return this.ctx.blockConcurrencyWhile(async () =>
-      applyLeaseCounter(this.db, peerFp, certFp, nonce, ts),
-    );
   }
 
   /** Read the current counter for a peer; null if no observations yet. */
@@ -382,10 +350,16 @@ export class TrustStore extends DurableObject<Env> {
 
   /**
    * Atomically check the (cert_fp, nonce) replay ledger AND advance the
-   * peer's lease counter chain in ONE DO RPC + ONE SQL transaction.
+   * peer's lease counter chain in ONE DO RPC + ONE SQL transaction. It is
+   * the counter's one writer, and the ledger's.
    *
-   * Replaces the two-RPC sequence (`recordSeenNonce` + `upsertLeaseCounter`)
-   * on the lease-middleware hot path. Two motivations (cloister-ee51b8):
+   * The lease middleware calls it on every authenticated POST /mcp, after
+   * it has verified the cert and the request's signature. It does not
+   * verify them again: only a holder of the binding reaches this DO
+   * (service-binding-as-capability), and the gateway is that holder.
+   *
+   * The middleware once made two RPCs here, one to the ledger and one to
+   * the counter. Two motivations for one (cloister-ee51b8):
    *
    *   1. **Perf.** The two cross-DO RPCs together accounted for ~85% of
    *      lease-pipeline cost (~760µs of 925µs on local workerd; 2–6ms
@@ -412,8 +386,8 @@ export class TrustStore extends DurableObject<Env> {
    *
    *   - The outer `blockConcurrencyWhile` holds the DO input gate across
    *     `await crypto.subtle.digest` so two concurrent same-peer calls
-   *     can't read the same `prevHash` + fork the chain (cloister-c66fea
-   *     pattern; same defense as the legacy `upsertLeaseCounter`).
+   *     can't read the same `prevHash` + fork the chain (cloister-c66fea,
+   *     threat-model §7.3).
    *   - The digest is computed BEFORE the `transactionSync` because
    *     `transactionSync` accepts only synchronous callbacks. Safe to
    *     compute outside the txn: it's pure SHA-256 over deterministic
@@ -424,8 +398,7 @@ export class TrustStore extends DurableObject<Env> {
    *     fresh, throw to roll back (no counter write); if fresh, UPSERT
    *     the counter. Both writes commit atomically.
    *
-   * The chain hash is byte-identical to `applyLeaseCounter` — both paths
-   * route through `computeNextLeaseStep`. Parity verified against
+   * The chain is `computeNextLeaseStep`'s, held to
    * `interlace-spec/0.1.0/test-vectors/lease-counter.json`.
    */
   async verifyLeaseAndAdvanceChain(args: {
@@ -483,20 +456,6 @@ export class TrustStore extends DurableObject<Env> {
         last_chain_hash: step.last_chain_hash,
       };
     });
-  }
-
-  /**
-   * Record a (cert_fp, nonce) tuple for replay defense (cloister-c5c846).
-   * Single SQL statement — no read-then-write race; safe outside
-   * blockConcurrencyWhile. Returns whether this is the first time we've
-   * seen this tuple. Caller (lease middleware) rejects on `fresh: false`.
-   */
-  recordSeenNonce(
-    certFp: string,
-    nonce: string,
-    tsMs: number,
-  ): { fresh: boolean } {
-    return recordSeenNonceHelper(this.db, certFp, nonce, tsMs);
   }
 
   /**

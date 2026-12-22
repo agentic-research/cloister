@@ -14,6 +14,11 @@ Surface 2 of cloister-e4daae; complements the fresh-table baseline in
 | Legacy two-RPC pair (populated, sequential)   | **0.68** | `recordSeenNonce` + `upsertLeaseCounter` back-to-back |
 | Batched/legacy ratio                          | **0.51×** | batched RPC roughly halves the cross-DO cost |
 
+**Update 2026-12-22:** the legacy pair is gone from the DO
+(`verifyLeaseAndAdvanceChain` is the lease counter's one writer), so
+`task bench:trust-store` no longer times it. Its rows here are the 2026-05-10
+measurement.
+
 Contention sweep:
 
 | N concurrent | wall time | per-req latency | throughput |

@@ -30,8 +30,9 @@
 // chain, monotonically increasing seq.
 //
 // This module is a pure-function helper over an injected SQL executor —
-// the actual Durable Object call site is in `src/beads.ts` (the
-// BeadStore DO). Keeping the chain logic out of the DO class makes it
+// the Durable Object that calls it is the TrustStore (`src/trust-store.ts`,
+// ADR-0012), whose `verifyLeaseAndAdvanceChain` is the counter's one
+// writer. Keeping the chain logic out of the DO class makes it
 // independently testable.
 
 import { hexEncode } from "../wire/hex.ts";
@@ -39,7 +40,7 @@ import { hexEncode } from "../wire/hex.ts";
 /** Genesis hash (256 zero bits, hex). Used when no prior counter exists. */
 export const ZERO_HASH = "0".repeat(64);
 
-/** SQL DDL for the table. Included in BeadStore's schema migration. */
+/** SQL DDL for the table. Included in TrustStore's schema migration. */
 export const SCHEMA_PEER_LEASE_COUNTERS = `
 CREATE TABLE IF NOT EXISTS peer_lease_counters (
   peer_fingerprint TEXT PRIMARY KEY,
@@ -119,7 +120,7 @@ export class ChainIntegrityError extends Error {
 
 /**
  * Defensive check: assert (prevSeq, prevHash) → (nextSeq, nextHash) is a
- * valid chain step. Used inside `applyLeaseCounter` so even if a future
+ * valid chain step. Used inside `computeNextLeaseStep` so even if a future
  * refactor accepts seq from the caller, we'd still refuse non-monotonic
  * writes or hash-chain skips. The check is over the helper's OWN inputs
  * — it's defense-in-depth, not a substitute for trusting the caller.
@@ -147,58 +148,31 @@ export async function assertChainStep(
 }
 
 /**
- * Apply one authenticated-request observation to a peer's counter.
- *
- * Reads the current row (or genesis), folds (cert_fp, nonce, ts) into the
- * chain hash, increments `seq`, upserts. Returns the new row's seq +
- * chain hash so the caller can include them in any wire response (e.g.
- * if a peer asks "what's our current lease state?").
- *
- * `nonce` is the request's anti-replay nonce — the lease middleware
- * generates it per request and includes it in the verified envelope, so
- * folding it in here binds the chain to a specific request, not just
- * to (peer, time). Two distinct requests at the same `ts` produce
- * distinct chain hashes.
- *
- * Throws `ChainIntegrityError` if the computed step is not a monotonic
- * extension of the prior chain (cloister-c75da6). Should never happen
- * under correct usage — the check is defense-in-depth so a future
- * refactor can't silently corrupt the chain.
- *
- * Implementation note: composed from `computeNextLeaseStep` (pure read +
- * digest) and `writeLeaseCounterRow` (pure write). The split exists so
- * the batched `verifyLeaseAndAdvanceChain` RPC (cloister-ee51b8) can
- * insert a `transactionSync` between the digest and the write so the
- * seen_nonces INSERT and the counter UPSERT commit atomically.
- */
-export async function applyLeaseCounter(
-  sql: SqlExecutor,
-  peerFingerprint: string,
-  certFingerprint: string,
-  nonce: string,
-  ts: number,
-): Promise<{ seq: number; last_chain_hash: string }> {
-  const step = await computeNextLeaseStep(sql, peerFingerprint, certFingerprint, nonce, ts);
-  writeLeaseCounterRow(sql, peerFingerprint, certFingerprint, ts, step.seq, step.last_chain_hash);
-  return { seq: step.seq, last_chain_hash: step.last_chain_hash };
-}
-
-/**
  * Compute the next chain step for a peer WITHOUT writing. Reads the
  * current row, folds (cert_fp, nonce, ts) into the chain hash via the
  * deterministic SHA-256 transcript, and asserts monotonic chain
  * extension.
  *
- * Returns `{ prevSeq, prevHash, seq, last_chain_hash }` — caller is
- * responsible for the UPSERT (typically via `writeLeaseCounterRow`,
- * usually inside a `transactionSync` for cross-table atomicity).
+ * `nonce` is the request's anti-replay nonce, which the caller signed in
+ * the verified envelope, so folding it in binds the chain to a specific
+ * request, not just to (peer, time). Two distinct requests at the same
+ * `ts` produce distinct chain hashes.
  *
- * Extracted from `applyLeaseCounter` for cloister-ee51b8 so the
- * batched RPC can do the digest async BEFORE entering the synchronous
- * write transaction (since `transactionSync` doesn't accept async
- * callbacks). The chain math is byte-identical to `applyLeaseCounter`
- * — the spec test vectors at `interlace-spec/0.1.0/test-vectors/
- * lease-counter.json` verify this.
+ * Returns `{ prevSeq, prevHash, seq, last_chain_hash }` — caller is
+ * responsible for the UPSERT (`writeLeaseCounterRow`, inside a
+ * `transactionSync` for cross-table atomicity). The TrustStore's
+ * `verifyLeaseAndAdvanceChain` is that caller, the counter's one writer.
+ *
+ * The step is computed apart from the write so the digest, which is
+ * async, runs BEFORE the synchronous write transaction (`transactionSync`
+ * takes no async callback; cloister-ee51b8). The spec test vectors at
+ * `interlace-spec/0.1.0/test-vectors/lease-counter.json` hold the chain
+ * it computes.
+ *
+ * Throws `ChainIntegrityError` if the computed step is not a monotonic
+ * extension of the prior chain (cloister-c75da6). Should never happen
+ * under correct usage — the check is defense-in-depth so a future
+ * refactor can't silently corrupt the chain.
  */
 export async function computeNextLeaseStep(
   sql: SqlExecutor,
