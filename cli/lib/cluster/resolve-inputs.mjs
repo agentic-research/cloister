@@ -68,7 +68,7 @@ import { resolve as resolvePath, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { writeLockfile } from "./lockfile.mjs";
-import { imageName, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
+import { imageName, imageRefProblem, isSha256Digest, operatorImages, parseImageRef, registryApi } from "../oci-artifact.mjs";
 import { startedAsScript } from "../started-as-script.mjs";
 import { udsSocketPath } from "./input-connection.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
@@ -762,10 +762,12 @@ export function parsePackagesOci(bytes) {
  *     (`ghcr.io/acme/db:1.0.0`), and `version` is not used for oci;
  *   - before it, `identifier` names the image and `version` is its tag.
  *
- * Docker's rules read the reference (`parseImageRef`, ADR-0083 §2). A digest
- * is written in the identifier or in a `digest` field. An entry that states
- * its tag or its digest twice, two ways, says nothing about which it means,
- * and is refused, as is one whose tag or digest is empty.
+ * Docker's rules read the reference (`parseImageRef`, ADR-0083 §2), as
+ * written: one Docker refuses is refused here, before any registry is asked,
+ * and so is the reference its fields name with it, `version` read as its tag
+ * and `digest` as its digest. A digest is written in the identifier or in a
+ * `digest` field. An entry that states its tag or its digest twice, two ways,
+ * says nothing about which it means, and is refused.
  *
  * `written` is the identifier as the document writes it: the topology block
  * names an artifact by it (`parseBundleDeclarations`).
@@ -773,20 +775,19 @@ export function parsePackagesOci(bytes) {
  * @returns {{written: string, identifier: string, version: string, digest: string}}
  */
 function ociArtifact(oci, source) {
-  const written = typeof oci.identifier === "string" ? oci.identifier.trim() : "";
-  if (!written) {
+  const written = typeof oci.identifier === "string" ? oci.identifier : "";
+  if (written === "") {
     throw new Error(
       `${source} declares a registryType="oci" entry with no "identifier" — ` +
       `an oci entry must name a pullable image reference`,
     );
   }
-  const { tag, digest } = parseImageRef(written);
-  const version = typeof oci.version === "string" ? oci.version.trim() : "";
-  const digestField = typeof oci.digest === "string" ? oci.digest.trim() : "";
   const entry = `${source} declares oci ${JSON.stringify(written)}`;
-  if (tag === "" || digest === "") {
-    throw new Error(`${entry}, whose ${tag === "" ? "tag" : "digest"} is empty: it is not an image reference`);
-  }
+  const problem = imageRefProblem(written);
+  if (problem !== null) throw new Error(`${entry}, which ${problem} (ADR-0083 §2)`);
+  const { tag, digest } = parseImageRef(written);
+  const version = typeof oci.version === "string" ? oci.version : "";
+  const digestField = typeof oci.digest === "string" ? oci.digest : "";
   if (tag !== null && version !== "" && tag !== version) {
     throw new Error(
       `${entry} with version ${JSON.stringify(version)}: the identifier's tag is "${tag}", and an entry ` +
@@ -800,7 +801,18 @@ function ociArtifact(oci, source) {
       `entry states one digest`,
     );
   }
-  return { written, identifier: imageName(written), version: tag ?? version, digest: digest ?? digestField };
+  const artifact = { written, identifier: imageName(written), version: tag ?? version, digest: digest ?? digestField };
+  const named = `${artifact.identifier}${artifact.version === "" ? "" : `:${artifact.version}`}` +
+    `${artifact.digest === "" ? "" : `@${artifact.digest}`}`;
+  const namedProblem = imageRefProblem(named);
+  if (namedProblem !== null) {
+    const fields = [
+      ...(version === "" ? [] : [`version ${JSON.stringify(version)}`]),
+      ...(digestField === "" ? [] : [`digest ${JSON.stringify(digestField)}`]),
+    ];
+    throw new Error(`${entry} with ${fields.join(" and ")}: the reference they name, ${JSON.stringify(named)}, ${namedProblem} (ADR-0083 §2)`);
+  }
+  return artifact;
 }
 
 /**
@@ -868,16 +880,17 @@ async function pinArtifact(spec, artifact, fetchImpl) {
  * says, as a refusal tells it. The probe asks anonymously, and a registry may
  * answer an image it keeps private as it answers one it does not have (ghcr
  * does), so `unauthorized` says nothing of whether the image exists, and
- * `unreachable` is no answer at all. No refusal reads `notApplicable`: an
- * image that names no registry is refused, or is a local build, before any
- * registry is asked.
+ * `unreachable` is no answer that names a digest: none at all, a status no
+ * state reads, or a 200 that names none the lock records. No refusal reads
+ * `notApplicable`: an image that names no registry is refused, or is a local
+ * build, before any registry is asked.
  */
 const PROBE_SAYS = {
   absent: "the registry has no such tag",
   unauthorized:
     "the registry would not show it to an anonymous request, which a registry may answer alike for an " +
     "image it keeps private and one it does not have",
-  unreachable: "the registry gave no answer, so nothing says whether the image exists",
+  unreachable: "the registry gave no answer that names a digest, so nothing says which image the tag names",
 };
 
 /** What an operator does about an input's image, by what the probe said of it. */
@@ -994,12 +1007,17 @@ async function askRepeatingOnce(fetchImpl, url, init) {
  *   { state: "notApplicable" }        the ref names no registry (Docker's rule,
  *                                     `parseImageRef`) — nothing was ever asked
  *
+ * The name and its tag are read as one reference, by Docker's rules
+ * (`parseImageRef`), so a URL is made only from one Docker reads, and one it
+ * refuses is thrown before anything is asked. A digest the registry answers is
+ * present only when it is a sha256 digest, the one the lock records.
+ *
  * @param {string} ref the image's name with its registry, e.g. `ghcr.io/acme/db`
  * @param {string} version the tag to resolve
  * @returns {Promise<{state: string, digest?: string, detail?: string}>}
  */
 export async function probeOciDigest(ref, version, fetchImpl = fetch) {
-  const { registry, repository } = parseImageRef(String(ref ?? ""));
+  const { registry, repository, tag } = parseImageRef(`${ref}:${version}`);
   if (registry === null) return { state: "notApplicable" };
   const { host, repository: repo } = registryApi(registry, repository);
   const accept = [
@@ -1008,7 +1026,7 @@ export async function probeOciDigest(ref, version, fetchImpl = fetch) {
     "application/vnd.docker.distribution.manifest.list.v2+json",
     "application/vnd.docker.distribution.manifest.v2+json",
   ].join(", ");
-  const manifestUrl = `https://${host}/v2/${repo}/manifests/${version}`;
+  const manifestUrl = `https://${host}/v2/${repo}/manifests/${tag}`;
   try {
     let res = await askRepeatingOnce(fetchImpl, manifestUrl, { method: "HEAD", headers: { Accept: accept } });
     if (res.status === 401) {
@@ -1076,6 +1094,9 @@ export async function probeOciDigest(ref, version, fetchImpl = fetch) {
     if (!res.ok) return { state: "unreachable", detail: `registry returned ${res.status}` };
     const digest = res.headers.get("docker-content-digest") || "";
     if (!digest) return { state: "unreachable", detail: "200 with no docker-content-digest header" };
+    if (!isSha256Digest(digest)) {
+      return { state: "unreachable", detail: "200 whose docker-content-digest is not a sha256 digest (64 lowercase hexadecimal characters)" };
+    }
     return { state: "present", digest };
   } catch (error) {
     // Only a registry that gave no answer is reported as one. Anything else

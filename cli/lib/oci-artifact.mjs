@@ -6,44 +6,149 @@
 
 import { inputHosts } from "./cluster/hosts.mjs";
 
-const SHA256 = /^sha256:[0-9a-fA-F]{64}$/;
+/** A sha256 digest as go-digest and LLO's importer verify one: 64 lowercase hex characters. */
+const SHA256 = /^sha256:[0-9a-f]{64}$/;
 
 export function isSha256Digest(value) {
   return typeof value === "string" && SHA256.test(value);
 }
 
+// Docker's grammar for an image reference: the patterns of
+// distribution/reference (`regexp.go`, v0.6.0), each under its name there.
+// Docker reads a reference by them (`ParseNormalizedNamed`), and so do
+// containerd and kubelet. The vectors in
+// cli/test/runtime/image-reference.test.mjs are references Docker's CLI was
+// asked about, and the test asks it again where it is installed.
+const alphanumeric = "[a-z0-9]+";
+const separator = "(?:[._]|__|[-]+)";
+const pathComponent = `${alphanumeric}(?:${separator}${alphanumeric})*`;
+const remoteName = `${pathComponent}(?:/${pathComponent})*`;
+const domainNameComponent = "(?:[a-zA-Z0-9]|[a-zA-Z0-9][a-zA-Z0-9-]*[a-zA-Z0-9])";
+const domainName = `${domainNameComponent}(?:\\.${domainNameComponent})*`;
+const ipv6address = "\\[(?:[a-fA-F0-9:]+)\\]";
+const domainAndPort = `(?:${domainName}|${ipv6address})(?::[0-9]+)?`;
+const tagPattern = "[\\w][\\w.-]{0,127}";
+const digestPattern = "[A-Za-z][A-Za-z0-9]*(?:[-_+.][A-Za-z][A-Za-z0-9]*)*[:][0-9A-Fa-f]{32,}";
+const REFERENCE = new RegExp(`^((?:${domainAndPort}/)?${remoteName})(?::(${tagPattern}))?(?:@(${digestPattern}))?$`);
+const ANCHORED_NAME = new RegExp(`^(?:(${domainAndPort})/)?(${remoteName})$`);
+/** An image ID's hex, which Docker refuses as a name. */
+const IDENTIFIER = /^[a-f0-9]{64}$/;
+/** `NameTotalLengthMax`: the longest repository path Docker reads, Docker Hub's `library/` included. */
+const NAME_TOTAL_LENGTH_MAX = 255;
+/** The algorithms go-digest verifies, each by the length of its hex. */
+const DIGEST_HEX = Object.freeze({ sha256: 64, sha384: 96, sha512: 128 });
+
+/** Docker's word for its own registry, and the legacy one it reads as it. */
+const DOCKER_HUB = "docker.io";
+const LEGACY_DOCKER_HUB = "index.docker.io";
+
+/** A reference that Docker, or cloister's rule for a digest, refuses. */
+export class ImageReferenceError extends Error {}
+
 /**
- * Split an image reference the way Docker does (ADR-0083 §2). The first
- * component names a registry only if it contains a "." or a ":", or is
- * "localhost". A bare name such as `cloister:0.1.0` has no registry: Docker
- * would read it as Docker Hub's `library/cloister`, an image anyone could
- * publish, so cloister never looks one up in any registry.
+ * Why `ref` is not an image reference cloister reads, or null when it is one.
+ * Docker's rules decide (ADR-0083 §2): what it refuses is refused, and what
+ * it reads is read as it reads it. One rule is cloister's own: a digest is
+ * sha256, the one the lock records and LLO's importer verifies.
+ *
+ * @param {unknown} ref
+ * @returns {string|null}
+ */
+export function imageRefProblem(ref) {
+  return readImageReference(ref).problem;
+}
+
+/**
+ * Read an image reference as Docker does (ADR-0083 §2): `ParseNormalizedNamed`,
+ * which splits off the registry, then holds the whole to the grammar above.
+ *
+ * Docker reads the first component as a registry when there is a "/" after
+ * it and it holds a "." or a ":", is "localhost", or holds an uppercase
+ * letter, and its grammar reads that component as a host. A name that
+ * writes no registry is Docker Hub's to Docker, but not to cloister: a bare
+ * name such as `cloister:0.1.0` would be Docker Hub's `library/cloister`, an
+ * image anyone could publish, so cloister never looks one up in any registry,
+ * and reads it as a local build (§4). `registry` is null for it.
+ *
+ * `repository` is the rest of the name as written, without Docker Hub's
+ * `library/` (`registryApi` adds it where Docker asks). A reference Docker or
+ * cloister refuses throws an `ImageReferenceError`, which names the reason.
  *
  * @param {string} ref
  * @returns {{ registry: string|null, repository: string, tag: string|null, digest: string|null }}
  */
 export function parseImageRef(ref) {
-  let rest = typeof ref === "string" ? ref.trim() : "";
-  let digest = null;
-  const at = rest.indexOf("@");
-  if (at >= 0) {
-    digest = rest.slice(at + 1);
-    rest = rest.slice(0, at);
+  const read = readImageReference(ref);
+  if (read.problem !== null) throw new ImageReferenceError(`image reference ${JSON.stringify(ref)} ${read.problem}`);
+  return { registry: read.registry, repository: read.repository, tag: read.tag, digest: read.digest };
+}
+
+function readImageReference(ref) {
+  if (typeof ref !== "string") return { problem: "is not text" };
+  if (ref === "") return { problem: "is empty" };
+  if (IDENTIFIER.test(ref)) {
+    return { problem: "is 64 hexadecimal characters, which Docker reads as an image ID and refuses as a name" };
   }
-  let tag = null;
-  const colon = rest.lastIndexOf(":");
-  if (colon > rest.lastIndexOf("/")) {
-    tag = rest.slice(colon + 1);
-    rest = rest.slice(0, colon);
+  // splitDockerDomain: where the registry ends, and Docker Hub's names.
+  const slash = ref.indexOf("/");
+  const first = slash === -1 ? null : ref.slice(0, slash);
+  const writesRegistry = first !== null &&
+    (first.includes(".") || first.includes(":") || first === "localhost" || first.toLowerCase() !== first);
+  let domain = writesRegistry ? first : DOCKER_HUB;
+  let remainder = writesRegistry ? ref.slice(slash + 1) : ref;
+  if (domain === LEGACY_DOCKER_HUB) domain = DOCKER_HUB;
+  if (domain === DOCKER_HUB && !remainder.includes("/")) remainder = `library/${remainder}`;
+  const colon = remainder.indexOf(":");
+  const remote = colon === -1 ? remainder : remainder.slice(0, colon);
+  if (remote.toLowerCase() !== remote) {
+    return { problem: `names repository ${JSON.stringify(remote)}, and Docker reads a repository name in lowercase alone` };
   }
-  const first = rest.split("/")[0];
-  const named = rest.includes("/") && (first.includes(".") || first.includes(":") || first === "localhost");
+  const matched = REFERENCE.exec(`${domain}/${remainder}`);
+  if (matched === null) {
+    return {
+      problem: "is not written as Docker's grammar writes a reference: [registry[:port]/]name[:tag][@digest], " +
+        "the name lowercase letters and digits in components joined by \"/\", each joined within by \".\", \"_\", " +
+        "\"__\" or dashes, the tag up to 128 letters, digits, \"_\", \".\" and \"-\", the first neither of the last two, " +
+        "and the digest an algorithm, \":\" and at least 32 hexadecimal characters",
+    };
+  }
+  const [, name, tag = null, digest = null] = matched;
+  const [, host = "", path] = /** @type {RegExpExecArray} */ (ANCHORED_NAME.exec(name));
+  if (path.length > NAME_TOTAL_LENGTH_MAX) {
+    return { problem: `names a repository path of ${path.length} characters, and Docker reads one of at most ${NAME_TOTAL_LENGTH_MAX}` };
+  }
+  const digestProblem = digest === null ? null : imageDigestProblem(digest);
+  if (digestProblem !== null) return { problem: digestProblem };
+  // What the reference writes, as written: its name is what precedes its tag
+  // and its digest, and Docker read its first component as a registry only
+  // when the grammar read it as a host.
+  const written = ref.slice(0, ref.length - (tag === null ? 0 : tag.length + 1) - (digest === null ? 0 : digest.length + 1));
+  const registry = writesRegistry && host !== "" ? first : null;
   return {
-    registry: named ? first : null,
-    repository: named ? rest.slice(first.length + 1) : rest,
+    problem: null,
+    registry,
+    repository: registry === null ? written : written.slice(registry.length + 1),
     tag,
     digest,
   };
+}
+
+/** go-digest's checks of a digest Docker's grammar reads, then cloister's: sha256. */
+function imageDigestProblem(digest) {
+  const colon = digest.indexOf(":");
+  const algorithm = digest.slice(0, colon);
+  const hex = digest.slice(colon + 1);
+  if (!Object.hasOwn(DIGEST_HEX, algorithm)) {
+    return `writes its digest by ${JSON.stringify(algorithm)}, an algorithm Docker does not verify`;
+  }
+  if (hex.length !== DIGEST_HEX[algorithm] || !/^[0-9a-f]+$/.test(hex)) {
+    return `writes a ${algorithm} digest that is not ${DIGEST_HEX[algorithm]} lowercase hexadecimal characters`;
+  }
+  if (algorithm !== "sha256") {
+    return `writes its digest by ${algorithm}: cloister names an image by its sha256 digest, the one its lock ` +
+      `records and LLO's importer verifies`;
+  }
+  return null;
 }
 
 /**
@@ -64,7 +169,6 @@ export function imageName(ref) {
  * which bytes it is, and they are fetched where Docker reads the name.
  */
 export function isLocalBuild(ref) {
-  if (typeof ref !== "string" || ref.trim() === "") return false;
   const { registry, digest } = parseImageRef(ref);
   return registry === null && digest === null;
 }
@@ -99,10 +203,10 @@ export function lockedImages(lock) {
 /**
  * The operator images a cluster declares (ADR-0083 §2): Map(reference → the
  * bundles that name it), from each bundle's `[bundles.external] image` as the
- * parser reads it (`parseTomlToCluster`), the reference trimmed as
- * `pinnedImage` reads it. A bundle that names none runs an input's image, and
- * is left out. `cluster resolve` pins these, and every writer of the lock keeps
- * their rows (`declaredImageRefs`, cluster/lockfile.mjs).
+ * parser reads it (`parseTomlToCluster`), which refuses one that is not a
+ * reference cloister reads. A bundle that names none runs an input's image,
+ * and is left out. `cluster resolve` pins these, and every writer of the lock
+ * keeps their rows (`declaredImageRefs`, cluster/lockfile.mjs).
  *
  * @param {{bundles?: Array}} cluster the parsed cluster.toml
  * @returns {Map<string, string[]>}
@@ -110,8 +214,8 @@ export function lockedImages(lock) {
 export function operatorImages(cluster) {
   const refs = new Map();
   for (const bundle of cluster?.bundles ?? []) {
-    const ref = (bundle.kind?.external?.image ?? "").trim();
-    if (ref) refs.set(ref, [...(refs.get(ref) ?? []), bundle.name]);
+    const ref = bundle.kind?.external?.image ?? "";
+    if (ref !== "") refs.set(ref, [...(refs.get(ref) ?? []), bundle.name]);
   }
   return refs;
 }
@@ -126,11 +230,10 @@ export function operatorImages(cluster) {
  * @param {Map<string, string>} images the lock's pins (`lockedImages`)
  */
 export function pinnedImage(ref, images = new Map()) {
-  const declared = typeof ref === "string" ? ref.trim() : "";
-  if (!declared) return null;
-  if (parseImageRef(declared).digest) return declared;
-  const digest = images.get(declared);
-  return digest ? `${declared}@${digest}` : null;
+  if (ref === "") return null;
+  if (parseImageRef(ref).digest) return ref;
+  const digest = images.get(ref);
+  return digest ? `${ref}@${digest}` : null;
 }
 
 export function ociImageRef(oci) {
@@ -189,8 +292,8 @@ export function resolveBundleImage(operatorImage, colocatedInputs, ociByInput, b
  *           {ref: string, by: "input", input: string} | null}
  */
 export function bundleImageSource(operatorImage, colocatedInputs, ociByInput, bundleName = "", ociByBundle = new Map(), images = new Map()) {
-  const override = typeof operatorImage === "string" ? operatorImage.trim() : "";
-  if (override) return { ref: pinnedImage(override, images) ?? override, by: "operator", declared: override };
+  const override = typeof operatorImage === "string" ? operatorImage : "";
+  if (override !== "") return { ref: pinnedImage(override, images) ?? override, by: "operator", declared: override };
   // A multi-image producer names WHICH bundle runs WHICH image, and that
   // mapping is not derivable from the addresses: notme's `notme-identity`
   // bundle runs image `.../notme`. Basename matching would bind it to nothing

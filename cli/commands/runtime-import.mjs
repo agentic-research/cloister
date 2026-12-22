@@ -49,7 +49,7 @@ import { listenForStop, stopHeard } from "../lib/child-processes.mjs";
 import { runHostRuntime, waitForCompatibilityJson } from "../lib/runtime/compatibility-client.mjs";
 import { prepareCas } from "../lib/runtime/cas-root.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
-import { imageName, isSha256Digest } from "../lib/oci-artifact.mjs";
+import { imageName, isSha256Digest, parseImageRef } from "../lib/oci-artifact.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import {
   DEFAULT_SYMLINKS,
@@ -127,11 +127,12 @@ export function registryReference(bundle, pin) {
     name = imageName(oci.ref);
   } else {
     name = typeof oci.identifier === "string" ? oci.identifier.trim() : "";
-    if (!name) {
+    if (name === "") {
       throw new Error(`bundle "${bundle}" has no ${table} identifier to pull from`);
     }
-    const lastSegment = name.slice(name.lastIndexOf("/") + 1);
-    if (name.includes("@") || lastSegment.includes(":")) {
+    // Read as Docker reads it (ADR-0083 §2): one it refuses is thrown, named.
+    const { tag, digest } = parseImageRef(name);
+    if (tag !== null || digest !== null) {
       throw new Error(
         `bundle "${bundle}"'s identifier ${JSON.stringify(name)} carries a tag or digest of its own; ` +
           `a registry pull uses only the bare repository name plus the locked digest`,

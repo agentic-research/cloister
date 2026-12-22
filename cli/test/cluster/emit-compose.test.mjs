@@ -822,9 +822,10 @@ test("emitCompose: empty ext.image derives identifier:version from oci", () => {
 });
 
 test("emitCompose: empty ext.image + digest-pinned oci derives identifier@digest", () => {
-  const oci = new Map([["mache", { identifier: "ghcr.io/org/mache", version: "", digest: "sha256:abc" }]]);
+  const digest = `sha256:${"a".repeat(64)}`;
+  const oci = new Map([["mache", { identifier: "ghcr.io/org/mache", version: "", digest }]]);
   const yaml = emitCompose(ociCluster(""), oci);
-  assert.ok(yaml.includes("image: ghcr.io/org/mache@sha256:abc"));
+  assert.ok(yaml.includes(`image: ghcr.io/org/mache@${digest}`));
 });
 
 test("emitCompose: empty ext.image + no oci → blank image (loud warn, no silent default)", () => {

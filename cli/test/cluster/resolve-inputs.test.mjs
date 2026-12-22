@@ -39,6 +39,7 @@ import {
   deriveRequiresSession,
   declaredTransportTypes,
 } from "../../lib/cluster/resolve-inputs.mjs";
+import { ImageReferenceError } from "../../lib/oci-artifact.mjs";
 
 function sha256hex(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -1095,10 +1096,10 @@ test("parsePackagesOci: snake_case registry_type is tolerated", () => {
 
 test("parsePackagesOci: digest-pinned entry carries the digest", () => {
   const bytes = Buffer.from(JSON.stringify({
-    packages: [{ registryType: "oci", identifier: "ghcr.io/org/mache", digest: "sha256:abc123" }],
+    packages: [{ registryType: "oci", identifier: "ghcr.io/org/mache", digest: `sha256:${"d".repeat(64)}` }],
   }));
   const oci = parsePackagesOci(bytes);
-  assert.equal(oci.digest, "sha256:abc123");
+  assert.equal(oci.digest, `sha256:${"d".repeat(64)}`);
   assert.equal(oci.version, "");
 });
 
@@ -1444,10 +1445,13 @@ const fakeRes = (status, headers = {}) => ({
   headers: { get: (k) => headers[k.toLowerCase()] ?? null },
 });
 
+/** A digest a registry answers: sha256, as the lock records one. */
+const PROBED = `sha256:${"c".repeat(64)}`;
+
 test("probe: a resolved digest is present", async () => {
   const r = await probeOciDigest("ghcr.io/x/y", "v1", async () =>
-    fakeRes(200, { "docker-content-digest": "sha256:abc" }));
-  assert.deepEqual(r, { state: "present", digest: "sha256:abc" });
+    fakeRes(200, { "docker-content-digest": PROBED }));
+  assert.deepEqual(r, { state: "present", digest: PROBED });
 });
 
 test("probe: after a token exchange it asks the host that challenged, which a redirect may have changed", async () => {
@@ -1463,10 +1467,10 @@ test("probe: after a token exchange it asks the host that challenged, which a re
       return { ...fakeRes(401, { "www-authenticate": 'Bearer realm="https://backend.example/token",service="backend.example"' }), url: BACKEND };
     }
     if (String(url).startsWith("https://backend.example/token")) return { ok: true, json: async () => ({ token: "anonymous" }) };
-    if (url === BACKEND && init.headers?.Authorization) return { ...fakeRes(200, { "docker-content-digest": "sha256:abc" }), url: BACKEND };
+    if (url === BACKEND && init.headers?.Authorization) return { ...fakeRes(200, { "docker-content-digest": PROBED }), url: BACKEND };
     return fakeRes(401);
   };
-  assert.deepEqual(await probeOciDigest("registry.k8s.io/e2e/agnhost", "2.53", fetchImpl), { state: "present", digest: "sha256:abc" });
+  assert.deepEqual(await probeOciDigest("registry.k8s.io/e2e/agnhost", "2.53", fetchImpl), { state: "present", digest: PROBED });
   assert.deepEqual(asked, [
     "HEAD https://registry.k8s.io/v2/e2e/agnhost/manifests/2.53",
     "GET https://backend.example/token?service=backend.example",
@@ -1503,6 +1507,23 @@ test("probe: 200 without a digest header is unreachable, not present", async () 
   assert.equal((await probeOciDigest("ghcr.io/x/y", "v1", async () => fakeRes(200))).state, "unreachable");
 });
 
+test("probe: a digest that is not sha256 is unreachable, not present", async () => {
+  // The lock records sha256 alone, and LLO's importer verifies it: a digest
+  // by another algorithm, or one not written as go-digest writes it, pins
+  // nothing cloister can run.
+  for (const digest of [`sha512:${"c".repeat(128)}`, `sha256:${"C".repeat(64)}`, "sha256:abc", `sha256:${"c".repeat(64)} `]) {
+    assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", async () => fakeRes(200, { "docker-content-digest": digest })),
+      { state: "unreachable", detail: "200 whose docker-content-digest is not a sha256 digest (64 lowercase hexadecimal characters)" }, digest);
+  }
+});
+
+test("probe: a reference Docker refuses is refused before any registry is asked", async () => {
+  const fetchImpl = async () => assert.fail("no registry is asked");
+  for (const [ref, version] of [["ghcr.io/x/Y", "v1"], ["ghcr.io/x//y", "v1"], ["ghcr.io/x/y", "v1/../v2"], ["ghcr.io/x/y", ".v1"], ["ghcr.io/x/y", ""]]) {
+    await assert.rejects(probeOciDigest(ref, version, fetchImpl), ImageReferenceError, `${ref} ${version}`);
+  }
+});
+
 // ── A request that fails before any response is asked once more ───────────
 //
 // Each request the probe makes is a HEAD or a GET, which HTTP lets a client
@@ -1533,9 +1554,9 @@ const CHALLENGE = () => fakeRes(401, { "www-authenticate": 'Bearer realm="https:
 test("probe: a request that fails before any response is asked once more", async () => {
   const { asked, fetchImpl } = scripted([
     networkFailure("read ECONNRESET", "ECONNRESET"),
-    fakeRes(200, { "docker-content-digest": "sha256:abc" }),
+    fakeRes(200, { "docker-content-digest": PROBED }),
   ]);
-  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), { state: "present", digest: "sha256:abc" });
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), { state: "present", digest: PROBED });
   assert.deepEqual(asked, [MANIFEST, MANIFEST]);
 });
 
@@ -1609,9 +1630,9 @@ test("probe: the request made with the token is asked once more too", async () =
     CHALLENGE(),
     { ...fakeRes(200), json: async () => ({ token: "anonymous" }) },
     networkFailure("read ECONNRESET", "ECONNRESET"),
-    fakeRes(200, { "docker-content-digest": "sha256:abc" }),
+    fakeRes(200, { "docker-content-digest": PROBED }),
   ]);
-  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), { state: "present", digest: "sha256:abc" });
+  assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), { state: "present", digest: PROBED });
   assert.deepEqual(asked, [MANIFEST, "GET https://ghcr.io/token?service=ghcr.io", MANIFEST, MANIFEST]);
 });
 
@@ -1649,7 +1670,7 @@ test("probe: the token is read as the token service writes it, and sent only as 
     const { asked, fetchImpl } = scripted([
       CHALLENGE(),
       { ...fakeRes(200), json: async () => answer },
-      fakeRes(200, { "docker-content-digest": "sha256:abc" }),
+      fakeRes(200, { "docker-content-digest": PROBED }),
     ]);
     const headers = [];
     const probe = await probeOciDigest("ghcr.io/x/y", "v1", async (url, init = {}) => {
@@ -1692,8 +1713,8 @@ test("a refusal says what the probe's state means, and what to do about it", asy
   assert.deepEqual(failures, [
     'image ghcr.io/acme/far:1 (bundle c) has no digest: the registry probe returned "unreachable" ' +
       "(fetch failed: read ECONNRESET; asked once more: fetch failed: read ECONNRESET): the registry gave no " +
-      "answer, so nothing says whether the image exists; resolve again once the registry answers, or write it " +
-      "by digest in cluster.toml (ADR-0083 §2)",
+      "answer that names a digest, so nothing says which image the tag names; resolve again once the registry " +
+      "answers, or write it by digest in cluster.toml (ADR-0083 §2)",
     'image ghcr.io/acme/gone:1 (bundle a) has no digest: the registry probe returned "absent": the registry has ' +
       "no such tag; publish the image, or write it by digest in cluster.toml (ADR-0083 §2)",
     'image ghcr.io/acme/private:1 (bundle b) has no digest: the registry probe returned "unauthorized" ' +
@@ -1722,7 +1743,7 @@ test("a refusal says what the probe's state means, and what to do about it", asy
   ));
   assert.equal(await inputRefusal(unanswered), refused(
     '"unreachable" (fetch failed: read ECONNRESET; asked once more: fetch failed: read ECONNRESET): the ' +
-      "registry gave no answer, so nothing says whether the image exists",
+      "registry gave no answer that names a digest, so nothing says which image the tag names",
     "Resolve again once the registry answers",
   ));
 });
@@ -1941,14 +1962,42 @@ test("parsePackagesOci: an entry in either form is read as the image's name, its
     { written: "localhost:5000/db", identifier: "localhost:5000/db", version: "", digest: "" });
 });
 
-test("parsePackagesOci: an entry that states its tag or digest two ways, or writes one empty, is refused", () => {
+test("parsePackagesOci: an entry that states its tag or digest two ways is refused", () => {
   const parse = (entry) => () => parsePackagesOci(Buffer.from(JSON.stringify(serverOf(entry))));
   assert.throws(parse({ identifier: "ghcr.io/acme/db:1.0.0", version: "2.0.0" }),
     /declares oci "ghcr\.io\/acme\/db:1\.0\.0" with version "2\.0\.0": the identifier's tag is "1\.0\.0", and an entry states one tag/);
   assert.throws(parse({ identifier: `ghcr.io/acme/db@${DIGEST_A}`, digest: DIGEST_B }),
     /with digest "sha256:b+": the identifier's digest is sha256:a+, and an entry states one digest/);
-  assert.throws(parse({ identifier: "ghcr.io/acme/db:" }), /whose tag is empty: it is not an image reference/);
-  assert.throws(parse({ identifier: "ghcr.io/acme/db@" }), /whose digest is empty: it is not an image reference/);
+});
+
+// An entry's identifier was read with no grammar, and trimmed: one Docker
+// refuses was split at its last ":" and "@", and its name was made into the
+// probe's URL, so "../" in it asked the registry for another repository, and
+// the lock pinned that repository's digest under the reference as written.
+test("parsePackagesOci: an entry Docker would refuse, or whose digest is not sha256, is refused as written, before any registry is asked", () => {
+  const parse = (entry) => () => parsePackagesOci(Buffer.from(JSON.stringify(serverOf(entry))));
+  const GRAMMAR = /is not written as Docker's grammar writes a reference/;
+  for (const identifier of [
+    "ghcr.io/acme/db:", "ghcr.io/acme/db@", "ghcr.io/acme/../other:1", "ghcr.io/acme//db",
+    " ghcr.io/acme/db:1", "ghcr.io/acme/db:1 ", `ghcr.io/acme/db@sha256:${"a".repeat(63)}x`,
+  ]) {
+    assert.throws(parse({ identifier }), (err) => {
+      assert.ok(err.message.includes(`declares oci ${JSON.stringify(identifier)}, which `), err.message);
+      assert.match(err.message, GRAMMAR);
+      return true;
+    }, identifier);
+  }
+  assert.throws(parse({ identifier: "ghcr.io/ACME/db:1" }),
+    /declares oci "ghcr\.io\/ACME\/db:1", which names repository "ACME\/db", and Docker reads a repository name in lowercase alone \(ADR-0083 §2\)/);
+  assert.throws(parse({ identifier: `ghcr.io/acme/db@sha512:${"a".repeat(128)}` }),
+    /which writes its digest by sha512: cloister names an image by its sha256 digest, the one its lock records and LLO's importer verifies/);
+  // The reference its fields name with it is held to the grammar too.
+  assert.throws(parse({ identifier: "ghcr.io/acme/db", version: "1.0/../../other" }),
+    /declares oci "ghcr\.io\/acme\/db" with version "1\.0\/\.\.\/\.\.\/other": the reference they name, "ghcr\.io\/acme\/db:1\.0\/\.\.\/\.\.\/other", is not written as Docker's grammar writes a reference/);
+  assert.throws(parse({ identifier: "ghcr.io/acme/db", digest: `sha256:${"A".repeat(64)}` }),
+    /with digest "sha256:A+": the reference they name, "ghcr\.io\/acme\/db@sha256:A+", writes a sha256 digest that is not 64 lowercase hexadecimal characters/);
+  assert.throws(parse({ identifier: "ghcr.io/acme/db", version: "1", digest: "sha256:abc" }),
+    /with version "1" and digest "sha256:abc": the reference they name, "ghcr\.io\/acme\/db:1@sha256:abc", is not written as Docker's grammar writes a reference/);
 });
 
 test("resolve pins an entry in the current form by asking its registry for the tag inside the identifier", async () => {

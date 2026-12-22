@@ -14,6 +14,7 @@ import { test } from "node:test";
 
 import { composeServices, composeUp, lockedProblems } from "../../lib/cluster/compose-up.mjs";
 import { lockedManifestProblems } from "../../lib/cluster/emit-k8s.mjs";
+import { imageRefProblem } from "../../lib/oci-artifact.mjs";
 import { containerImages } from "../../lib/cluster/manifest-addresses.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { lowerDir, main } from "../../commands/cluster.mjs";
@@ -143,6 +144,20 @@ test("kubernetes: an image with no digest, or its bundle's image by another dige
   ]);
   // A bundle whose image nothing pins holds a container to no digest.
   assert.deepEqual(lockedManifestProblems({ manifests: [{ ...manifests[0], images: manifests[0].images.slice(0, 1) }], decided: new Map([["web", "ghcr.io/acme/web:1"]]) }), []);
+});
+
+// A manifest is a file a person may edit. Its image was split at its last ":"
+// and "@" whatever it held, so a digest Docker refuses passed as a pin.
+test("kubernetes: an image Docker refuses, or whose digest is not sha256, is refused, and says why", () => {
+  const unread = [
+    `ghcr.io/acme/web:1@sha256:${"A".repeat(64)}`,
+    "ghcr.io/acme/Web:1",
+    `ghcr.io/acme/web@sha512:${"a".repeat(128)}`,
+    ` ghcr.io/acme/web:1@${A}`,
+  ];
+  const manifests = [{ bundle: "web", path: "web.yaml", images: unread.map((image, i) => ({ workload: 'Deployment "web"', container: `c${i}`, image })) }];
+  assert.deepEqual(lockedManifestProblems({ manifests, decided: new Map([["web", `ghcr.io/acme/web:1@${A}`]]) }), unread.map((image, i) =>
+    `web.yaml: Deployment "web" container "c${i}" runs ${JSON.stringify(image)}, which ${imageRefProblem(image)}. --locked applies only a digest cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)`));
 });
 
 const LOWER = `[metadata]

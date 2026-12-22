@@ -58,6 +58,7 @@ import { WITHHELD } from "./withheld-fields.mjs";
 import { connectionProblem } from "./input-connection.mjs";
 import { undeclared } from "./toml-schema.mjs";
 import { capnpShape, isTable } from "./toml-shape.mjs";
+import { imageRefProblem } from "../oci-artifact.mjs";
 
 // ── Public API ────────────────────────────────────────────────────────────
 
@@ -188,6 +189,17 @@ async function checkCluster(validated) {
         `(at indices ${findAllIndices(bundleNames, duplicateBundle).join(", ")})`,
     );
   }
+
+  //    4a-1. An operator's image is a reference cloister reads (ADR-0083 §2,
+  //        amended 2026-12-22): Docker's rules decide what it means, and one
+  //        Docker refuses, or whose digest is not sha256, is refused here,
+  //        as written, before any registry is asked or any placement writes it.
+  const imageProblems = validated.bundles.flatMap((bundle) => {
+    const image = bundle.kind?.external?.image ?? "";
+    const problem = image === "" ? null : imageRefProblem(image);
+    return problem === null ? [] : [`bundle "${bundle.name}" [bundles.external] image ${JSON.stringify(image)} ${problem} (ADR-0083 §2)`];
+  });
+  if (imageProblems.length > 0) throw new Error(imageProblems.join("\n"));
 
   //    4b. The host link holds (ADR-0089 §3): a Worker inside another
   //        bundle's workerd names a declared host that runs workerd, and
