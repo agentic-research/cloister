@@ -2,7 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -138,12 +138,4 @@ test("startLocalRouter refuses a checkout with no .env.local, and starts nothing
     (error) => error instanceof LocalDevError && error.message === ".env.local is missing.\nRun: cloister dev bootstrap",
   );
   assert.deepEqual(calls, []);
-});
-
-test("Vitest reuses the real Wrangler config from a directory of its own, so it binds none of the operator's env files", () => {
-  const link = resolve(ROOT, "test/wrangler.vitest.toml");
-  assert.equal(lstatSync(link).isSymbolicLink(), true, "test config must remain a single-source symlink");
-  assert.equal(readlinkSync(link), "../wrangler.toml");
-  const config = readFileSync(resolve(ROOT, "vitest.config.ts"), "utf8");
-  assert.match(config, /test\/wrangler\.vitest\.toml/);
 });

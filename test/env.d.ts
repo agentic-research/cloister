@@ -2,8 +2,8 @@
 //
 // The `env` a test takes from `cloudflare:test` is the pool's
 // `Cloudflare.Env`, which is empty until a project declares its bindings. The
-// pool's Worker is the gateway's, configured by test/wrangler.vitest.toml, so
-// its bindings are the gateway's `Env` (src/types.ts).
+// pool's Worker is the gateway's, configured by the checkout's wrangler.toml
+// (vitest.config.ts), so its bindings are the gateway's `Env` (src/types.ts).
 //
 // Declared through an alias: an interface extends only a name, and the
 // project sets `skipLibCheck`, which checks no declaration file, this one

@@ -13,13 +13,13 @@
 
 import { strict as assert } from "node:assert";
 import { isUtf8 } from "node:buffer";
-import { lstatSync, readFileSync, readlinkSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { lstatSync, readFileSync, readlinkSync, symlinkSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { trackedTextFiles } from "../lib/tracked-files.mjs";
-import { repository } from "./fixtures/repository.mjs";
+import { gitIn, repository } from "./fixtures/repository.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -48,7 +48,7 @@ function textProblems(bytes) {
 
 test("every tracked file is text, unless .gitattributes says it is not", () => {
   const files = trackedTextFiles(ROOT);
-  for (const file of ["CLAUDE.md", "src/wire/origin.ts", "test/wrangler.vitest.toml"]) assert.ok(files.includes(file), file);
+  for (const file of ["CLAUDE.md", "src/wire/origin.ts"]) assert.ok(files.includes(file), file);
   // lint-allow-rawparse: each character of a file of any format is read, and no structure.
   const problems = files.flatMap((file) => textProblems(trackedBytes(ROOT, file)).map((problem) => `${file}:${problem}`));
   assert.deepEqual(problems, []);
@@ -97,4 +97,13 @@ test("a file .gitattributes says is not text is left out of the text, and every 
     "1:2: U+0001, a control character",
     "1:3: U+0002, a control character",
   ]);
+});
+
+test("a tracked symbolic link is read as git holds it, the path it names, and not the file it reaches", (t) => {
+  const root = repository(t, { "store.bin": Buffer.from([0, 1, 2]) });
+  symlinkSync("store.bin", join(root, "store.link"));
+  gitIn(root, "add", "--", "store.link");
+  assert.deepEqual(trackedTextFiles(root), ["store.bin", "store.link"]);
+  assert.equal(trackedBytes(root, "store.link").toString("utf8"), "store.bin");
+  assert.deepEqual(textProblems(trackedBytes(root, "store.link")), []);
 });

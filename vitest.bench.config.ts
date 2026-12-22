@@ -6,13 +6,14 @@
 //
 // A bench runs against the Worker the tests run against: the worker config
 // is the one vitest.config.ts exports, with its code, its configuration and
-// its stubs. Only `include` differs, scoped to `test/perf/**`, so a bench
-// doesn't drag the whole suite along.
+// its stubs, and so is the pool it runs in, which vitest.config.ts imports
+// once what the pool's process reads from the environment is set
+// (dev/worker-test-config.mjs). Only `include` differs, scoped to
+// `test/perf/**`, so a bench doesn't drag the whole suite along.
 
 import { defineConfig } from "vitest/config";
-import { cloudflarePool, cloudflareTest } from "@cloudflare/vitest-pool-workers";
 
-import { workerConfig } from "./vitest.config.ts";
+import { cloudflarePool, cloudflareTest, workerConfig } from "./vitest.config.ts";
 
 export default defineConfig({
   plugins: [cloudflareTest(workerConfig)],
