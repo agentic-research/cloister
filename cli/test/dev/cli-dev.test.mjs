@@ -26,19 +26,6 @@ function directory(t, files) {
   return dir;
 }
 
-test("dev bootstrap accepts an explicit checkout directory", async () => {
-  const calls = [];
-  const code = await main(["bootstrap", "--dir", CHECKOUT], {
-    bootstrapLocalDev: async (options) => calls.push(options),
-    log: () => {},
-    errLog: () => {},
-    env: { FIXTURE: "1" },
-  });
-  assert.equal(code, 0);
-  assert.equal(calls[0].root, CHECKOUT);
-  assert.deepEqual(calls[0].env, { FIXTURE: "1" });
-});
-
 /**
  * What the dev commands hear a stop from, in a test: the signals of an
  * emitter of its own, and no standard stream.
@@ -47,6 +34,46 @@ function heard() {
   const signals = new EventEmitter();
   return { signals, listenForStop: (options) => listenForStop({ ...options, signals, streams: [] }) };
 }
+
+test("dev bootstrap works on the checkout it is named, and exits with bootstrap's status", async () => {
+  for (const status of [0, 1]) {
+    const calls = [];
+    const { signals, listenForStop: listen } = heard();
+    const code = await main(["bootstrap", "--dir", CHECKOUT], {
+      listenForStop: listen,
+      bootstrapLocalDev: async (options) => {
+        calls.push(options);
+        assert.equal(signals.listenerCount("SIGINT"), 1, "bootstrap runs while a stop is heard");
+        return { status };
+      },
+      log: () => {},
+      errLog: () => {},
+      env: { FIXTURE: "1" },
+    });
+    assert.equal(code, status);
+    assert.equal(calls[0].root, CHECKOUT);
+    assert.deepEqual(calls[0].env, { FIXTURE: "1" });
+    assert.equal(calls[0].stop.aborted, false);
+    assert.equal(signals.listenerCount("SIGINT"), 0, "the stop is no longer heard once bootstrap has ended");
+  }
+});
+
+test("a stop while dev bootstrap runs ends it with the stop's status", async () => {
+  const { signals, listenForStop: listen } = heard();
+  const errors = [];
+  const code = await main(["bootstrap", "--dir", CHECKOUT], {
+    listenForStop: listen,
+    bootstrapLocalDev: async ({ stop }) => {
+      signals.emit("SIGTERM", "SIGTERM");
+      stop.throwIfAborted();
+      assert.fail("a stop it was asked for ends bootstrap");
+    },
+    log: () => {},
+    errLog: (line) => errors.push(line),
+  });
+  assert.equal(code, new StopRequested("SIGTERM").exitCode);
+  assert.deepEqual(errors, [`cloister dev bootstrap: ${new StopRequested("SIGTERM").message}; stopping`]);
+});
 
 test("dev serve starts the first-party router and waits for its exit", async () => {
   const child = { pid: 42 };

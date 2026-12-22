@@ -36,10 +36,14 @@ path; `cli/lib/dev/wrangler-env-files.mjs`), and wrangler binds those alone, a
 later file's value over an earlier one's and every file's over `[vars]`. A run
 names `.env.local` and then its own file; every other launch names
 `.env.local` alone, and `task smoke` names an empty file of its own. Each
-gives wrangler two of its settings, `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true`
-and `CLOUDFLARE_INCLUDE_PROCESS_ENV=false`, over the shell's, so the shell can
-neither turn the files off nor have wrangler bind its own variables: a value
-reaches the Worker only from a file it is named, or as a `--var`.
+gives wrangler three settings over the shell's,
+`CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true`,
+`CLOUDFLARE_INCLUDE_PROCESS_ENV=false` and an empty `DOTENV_KEY`, so the shell
+can neither turn the files off, nor have wrangler bind its own variables, nor
+have it bind an encrypted vault, `<file>.vault`, in a file's place: a value
+reaches the Worker only from a file it is named, as the file writes it, or as
+a `--var`. A launch refuses a file with a vault beside it, since a file it
+names can set `DOTENV_KEY` before wrangler reads the next.
 `cli/test/dev/wrangler-env-files.test.mjs` holds this to wrangler's own reader.
 
 Named no file, wrangler chooses: `.dev.vars` when one exists, else `.env` and

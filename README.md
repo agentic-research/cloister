@@ -499,9 +499,10 @@ files, builds `cloister-harness` (the confinement helper, in
 installs ley-line-open's `leyline-krun-worker`, pinned by digest. CI runs it
 in a clean image on every pull request.
 
-`cloister dev bootstrap` writes `.env.local`: a random vault key, and the
-authority's public key when it can fetch one from a local notme or from signet.
-It reuses what is already there, so run it again once notme is up.
+`cloister dev bootstrap` adds to `.env.local` what the local Worker needs: a
+random vault key, and the authority's public key when it can fetch one from a
+local notme or from signet. It changes nothing the file sets, so run it again
+once notme is up.
 `cloister dev serve` then runs the gateway with `wrangler dev` on port 8787.
 A client of `/mcp` must sign each request as above; `cloister run` does that
 for its agent through the shim.

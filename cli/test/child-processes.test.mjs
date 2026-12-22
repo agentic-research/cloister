@@ -11,7 +11,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { constants, tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -174,6 +174,19 @@ test("runInGroup gives a stream's text, as it arrives and whole, to a function i
   assert.deepEqual(ran, { status: 0, signal: null, stdout: "", stderr: "" });
   assert.equal(out.join(""), "\u20ac");
   assert.equal(err.join(""), "done");
+});
+
+test("runInGroup gives a program a descriptor it is given as its standard input, and none otherwise", async (t) => {
+  const file = join(scratch(t), "input");
+  writeFileSync(file, "from the file");
+  const fd = openSync(file, "r");
+  t.after(() => closeSync(fd));
+  const read = "process.stdout.write(require('node:fs').readFileSync(0, 'utf8'))";
+  const given = await runInGroup(process.execPath, ["-e", read], { spawn, stdin: fd, stdout: "capture" });
+  assert.deepEqual(given, { status: 0, signal: null, stdout: "from the file", stderr: "" });
+  // Given none, it reads nothing: its standard input is the null device.
+  const none = await runInGroup(process.execPath, ["-e", read], { spawn, stdout: "capture" });
+  assert.deepEqual(none, { status: 0, signal: null, stdout: "", stderr: "" });
 });
 
 test("runInGroup throws what the system says when a program cannot start", async () => {

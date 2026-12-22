@@ -37,7 +37,8 @@ pnpm install
 task dev:bootstrap    # generates .env.local with DEV_VAULT_KEK (gitignored)
 ```
 
-The bootstrap step is one-time and idempotent. It writes a per-user
+The bootstrap step is one-time and idempotent: it adds to `.env.local` only
+what the file does not set, and changes nothing it sets. It writes a per-user
 dev KEK to `.env.local` per [ADR-0014 v2](docs/adr/0014-pluggable-kek-source.md);
 without it `task dev` will refuse to start (the vault DO requires
 `VAULT_KEK_SOURCE` to resolve to real key material — no plaintext

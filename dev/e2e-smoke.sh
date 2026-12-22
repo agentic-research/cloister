@@ -107,10 +107,10 @@ echo "→ starting mache MCP server on localhost:$MACHE_PORT"
 MACHE_PID=$!
 
 echo "→ starting cloister wrangler dev on :$CLST_PORT"
-# The two settings every launch of the gateway's Worker gives wrangler, read
-# from where they are written (ENV_FILE_SETTINGS,
-# cli/lib/dev/wrangler-env-files.mjs): it binds the files it is named, and
-# none of the variables of its own process.
+# The settings every launch of the gateway's Worker gives wrangler, read from
+# where they are written (ENV_FILE_SETTINGS,
+# cli/lib/dev/wrangler-env-files.mjs): it binds the files it is named, each as
+# written, and none of the variables of its own process.
 WRANGLER_SETTINGS=()
 while IFS= read -r setting; do WRANGLER_SETTINGS+=("$setting"); done < <(
   node --input-type=module -e '

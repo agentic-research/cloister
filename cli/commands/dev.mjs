@@ -118,14 +118,6 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         return 2;
       }
     }
-    if (args.subcommand === "bootstrap") {
-      await (deps.bootstrapLocalDev ?? defaultBootstrapLocalDev)({
-        root: args.root,
-        env: deps.env ?? process.env,
-        log,
-      });
-      return 0;
-    }
     if (args.subcommand === "test") {
       // Awaited here: an error the run ends with is this command's to report.
       return await (deps.runNodeTests ?? defaultRunNodeTests)({
@@ -133,12 +125,23 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         env: deps.env ?? process.env,
       });
     }
-    // `wasm` and `serve` start processes: each hears a request to stop from
-    // before it starts one until every one has ended (cli/lib/child-processes.mjs).
+    // `bootstrap`, `wasm` and `serve` start processes: each hears a request to
+    // stop from before it starts one until every one has ended
+    // (cli/lib/child-processes.mjs).
     const listening = (deps.listenForStop ?? defaultListenForStop)({
       onStop: (stop) => errLog(`cloister dev ${args.subcommand}: ${stop.message}; stopping`),
     });
     try {
+      if (args.subcommand === "bootstrap") {
+        const bootstrapped = await (deps.bootstrapLocalDev ?? defaultBootstrapLocalDev)({
+          root: args.root,
+          env: deps.env ?? process.env,
+          log,
+          errLog,
+          stop: listening.signal,
+        });
+        return bootstrapped.status;
+      }
       await (deps.ensureWorkerArtifacts ?? defaultEnsureWorkerArtifacts)({
         root: args.root,
         env: deps.env ?? process.env,
@@ -153,8 +156,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       });
       return await (deps.waitForChild ?? waitForChild)(child, { stop: listening.signal, errLog });
     } catch (error) {
-      // A stop before the router runs ends either with the stop's status, so
-      // a script can tell a build it stopped from one that finished.
+      // A stop before the router runs ends with the stop's status, so a
+      // script can tell a build or a bootstrap it stopped from one that
+      // finished.
       if (error instanceof StopRequested) return error.exitCode;
       throw error;
     } finally {

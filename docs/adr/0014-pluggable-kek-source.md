@@ -10,6 +10,21 @@ relates_to:
   - 0013-slice-grant-enforcement.md
 ---
 
+## Amendment 2026-12-22 — `cloister dev bootstrap` adds a key source and a key only where `.env.local` sets none
+
+`cloister dev bootstrap` wrote `VAULT_KEK_SOURCE=env://DEV_VAULT_KEK` into
+`.env.local` on every run, over a source the file set. The vault keeps what it
+stores under the key its source gives, so a source that changes leaves what it
+stored unreadable.
+
+It now reads `.env.local` as `wrangler dev` binds it, with the checkout's own
+wrangler (ADR-0042, amended 2026-12-22), and adds `VAULT_KEK_SOURCE` and
+`DEV_VAULT_KEK` only where the file sets none, after what the file holds. A
+source the file sets is kept, and one of the operator's own is given no key.
+A source set empty, or an empty `DEV_VAULT_KEK` under bootstrap's own source,
+is named as one the vault reads no key from, and nothing is written.
+`cli/test/dev/bootstrap.test.mjs` holds each case.
+
 ## Amendment 2026-12-20 — under workerd, `env://NAME` names a variable the render binds
 
 The amendment of 2026-12-09 below says `env://` takes the value from the
