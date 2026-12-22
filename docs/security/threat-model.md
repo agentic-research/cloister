@@ -341,8 +341,8 @@ handoff:
 ### Status update 2026-05-10 (cloister-492c08): **load-bearing in production**
 
 The four-step pipeline above is now the production code path for
-`bead_create` when the lease gate is active (`INTERLACE_ROOT_PUBKEY`
-set). Source of truth: [`src/routes/bead-create-orchestrator.ts`](../../src/routes/bead-create-orchestrator.ts).
+`bead_create` whenever the lease gate enforces
+([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)). Source of truth: [`src/routes/bead-create-orchestrator.ts`](../../src/routes/bead-create-orchestrator.ts).
 Wiring: `src/routes/mcp.ts` `McpEdgeRoute.callTool` intercepts
 `tools/call bead_create` and delegates to `runBeadCreateOrchestrator`,
 which pays all four steps before returning a JSON-RPC success body.
@@ -368,13 +368,15 @@ to assert that:
 
 Three rows, one digest, end-to-end visible from the public face.
 
-Dev-mode exception: when `INTERLACE_ROOT_PUBKEY` is unset (test /
-local-dev deployments), there is no verified cert to write an
+Dev-mode exception: with the gate off, which it is only in dev mode with
+no authority (`CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
+`INTERLACE_ROOT_PUBKEY`; ADR-0053), there is no verified cert to write an
 attestation against, so `bead_create` falls back to the generic
 backend's intra-DO INSERT path (no BlobStore put, no peer_attestations
-row, no `content_hash` on the bead row). This is the same
-deployment-binding-presence pattern the rest of the lease surface uses
-— it is NOT a per-request bypass. Production deployments MUST set
+row, no `content_hash` on the bead row). The gate's posture is a property
+of the deployment's bindings — it is NOT a per-request bypass. Outside dev
+mode an unset `INTERLACE_ROOT_PUBKEY` does not turn the gate off: it
+refuses every call. Production deployments MUST set
 `INTERLACE_ROOT_PUBKEY` per ADR-0007.
 
 Below is the failure tree with audit-signal disposition for each leaf.
@@ -842,8 +844,8 @@ to the sessionless path because both share `handlePost`.
 ### Outstanding: protocol-version oracle
 
 A pedantic concern: cloister advertises its `supportedProtocolVersions`
-in the `server/discover` response, which is reachable pre-auth in dev
-mode (no `INTERLACE_ROOT_PUBKEY`) and post-auth otherwise. In production
+in the `server/discover` response, which is reachable pre-auth with the
+gate off (dev mode with no authority, ADR-0053) and post-auth otherwise. In production
 the advertisement is gated by the lease pipeline. No oracle leak.
 
 ## 13.11 MCP routing headers (SEP-2243 / cloister-da49a6)

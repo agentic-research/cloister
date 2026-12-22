@@ -577,20 +577,42 @@ semantic violations — garbage in, error out.
 
 ## 5. Smoke tests
 
-Always works (no upstreams required):
+With no upstream running, `/health` answers:
 
 ```sh
 # Liveness + backend snapshot
 curl -s http://localhost:8787/health | jq
+```
 
+Every `POST /mcp` carries a lease, a signature by a certificate notme issued
+([how a client sends one](docs/integration/mcp-client.md#auth-every-call-carries-a-lease)).
+The gate is off only in dev mode with no authority
+([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)), so a call sent straight
+to `:8787` without one is refused: HTTP 401 with JSON-RPC error `-32001`, or
+HTTP 503 with `-32005` while the gateway has no CA bundle to check a lease
+against ([failure modes](docs/integration/mcp-client.md#common-failure-modes)).
+
+```sh
+# Unsigned: the gate refuses it (401, or 503 with no CA bundle)
+curl -s -o /dev/null -w '%{http_code}\n' -X POST http://localhost:8787/mcp \
+  -H 'Content-Type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"tools/list","id":1}'
+```
+
+The calls below go through the harness shim at `127.0.0.1:8799`, which signs
+each request it forwards with a certificate notme minted
+([src/harness-shim](src/harness-shim/README.md#run-it)); `cloister run` starts
+one for its agent.
+
+```sh
 # List the MCP tools cloister exposes (bead_* + lsp_* + lifecycle)
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","method":"tools/list","id":1}' \
   | jq '.result.tools[].name'
 
 # Create + list a bead (uses the BEAD_STORE Durable Object — no network)
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H 'Content-Type: application/json' \
   -d '{
     "jsonrpc":"2.0","id":1,"method":"tools/call",
@@ -617,10 +639,10 @@ or the one `dev/serve-local.mjs` gives `LSP_MCP` (Path B). Both are `8384`:
 leyline daemon --mcp-port 8384
 ```
 
-Verify cloister can reach it:
+Verify cloister can reach it, through the shim ([§5](#5-smoke-tests)):
 
 ```sh
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
        "params":{"name":"status","arguments":{}}}' | jq
@@ -710,21 +732,21 @@ directly rather than going through `notme-proxy`, since notme-proxy
 requires a real bridge cert pair. From cloister's perspective the
 behavior is identical; only the transport differs.
 
-If you'd rather drive it manually with `leyline daemon --mcp-port 8384`
-and cloister running:
+If you'd rather drive it manually with `leyline daemon --mcp-port 8384`,
+cloister running, and the shim in front of it ([§5](#5-smoke-tests)):
 
 ```sh
 # 1. Edit a file (any way you like)
 echo 'fn main() {}' > /tmp/demo/main.rs
 
 # 2. Trigger reparse (the plugin does this automatically on Edit/Write)
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
        "params":{"name":"reparse","arguments":{"source":"/tmp/demo/main.rs"}}}'
 
 # 3. Now lsp_hover sees the new content
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H 'Content-Type: application/json' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call",
        "params":{"name":"lsp_hover","arguments":{"file":"/tmp/demo/main.rs","line":0,"col":3}}}'
@@ -800,8 +822,8 @@ RECEIPT_EPOCH=1
 > `--var`. See [config sources](docs/reference/config-sources.md).
 
 Production deploys use `wrangler secret put <NAME>` instead of
-`.env.local`. With the gate active, `POST /mcp` requires a Signet lease
-cert; bundles like notme issue them.
+`.env.local`. `POST /mcp` requires a Signet lease cert, which notme issues
+([§5](#5-smoke-tests)).
 
 Under workerd (the image, `task serve:local`, compose), the gateway reads
 each of these only when `cloister-router` declares it in `cluster.toml`, as
@@ -1031,8 +1053,9 @@ substrate actually does on that one call — because the §13.2 "silence
 is evidence" invariant cloister publishes only holds if all the parts
 below show up.
 
-When `INTERLACE_ROOT_PUBKEY` is set (production-mode) and an MCP
-client `POST /mcp` with a `tools/call bead_create` for repo
+When the gate enforces, as it does in every configuration but dev mode with
+no authority ([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)), and an MCP
+client sends `POST /mcp` with a `tools/call bead_create` for repo
 `/r/example`:
 
 ```
@@ -1087,10 +1110,13 @@ A few things to notice:
    digest of the canonical bytes. A third party with the cluster's
    master pubkey can independently reconstruct the chain.
 
-4. **Dev mode (no `INTERLACE_ROOT_PUBKEY`) skips ALL of this.** That's
-   intentional — auth-off means no peer fingerprint, no attestation,
-   no §13.2 promise to defend. The deployment-binding presence is
-   the gate; production MUST have the binding set.
+4. **With the gate off, none of this runs.** It is off only in dev mode
+   with no authority: `CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
+   `INTERLACE_ROOT_PUBKEY` ([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)).
+   No lease means no peer fingerprint, no attestation, no §13.2 promise to
+   defend. Every other configuration enforces, and one with no authority
+   refuses every call (`-32005`), so unsetting `INTERLACE_ROOT_PUBKEY` turns
+   nothing off. Production sets it.
 
 If any of those steps don't show up when you exercise the gate-on
 path, that's a bug. The threat model
@@ -1278,8 +1304,8 @@ conformance suite, you're conformant; if it diverges, see
 **If you want to wire a client to it** —
 [`docs/integration/mcp-client.md`](docs/integration/mcp-client.md) is the
 one-stop reference: which URL to point each MCP client at (Claude Code,
-Cursor, raw curl), the auth model when `INTERLACE_ROOT_PUBKEY` is set,
-and the most common failure modes with fixes.
+Cursor, raw curl), the lease every call carries, and the most common
+failure modes with fixes.
 
 **If you're operating it** —
 [`docs/deployment/cluster-in-a-pod.md`](docs/deployment/cluster-in-a-pod.md)

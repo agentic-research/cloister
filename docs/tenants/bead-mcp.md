@@ -77,11 +77,14 @@ methods stay intra-DO. See [CLAUDE.md](../../CLAUDE.md) §"Cross-DO
 
 ## Auth
 
-- **Lease-gated** when `INTERLACE_ROOT_PUBKEY` is set on the deployment
-  (production posture). The `VerifiedLease` (peerFp + scope + cert DER
-  + sig) is threaded into `callTool` so the orchestrator can write
-  attestation rows against the same cert that authorized the call.
-- **Open** when `INTERLACE_ROOT_PUBKEY` is unset (dev/test). This is
+- **Lease-gated** in every configuration but dev mode with no authority
+  ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)). The `VerifiedLease`
+  (peerFp + scope + cert DER + sig) is threaded into `callTool` so the
+  orchestrator can write attestation rows against the same cert that
+  authorized the call. With no authority outside dev mode, every call is
+  refused (`-32005`).
+- **Open** only in dev mode with no authority: `CLOISTER_MODE=dev`, and
+  neither `DEV_CA_MASTER` nor `INTERLACE_ROOT_PUBKEY` (test runs). This is
   deployment-binding granularity, NOT a per-request bypass.
 
 See [`src/routes/lease-middleware.ts`](../../src/routes/lease-middleware.ts)

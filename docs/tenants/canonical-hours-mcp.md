@@ -129,7 +129,11 @@ curl -s -X POST http://localhost:8787/mcp -d '{"jsonrpc":"2.0","method":"tools/c
 Both calls were made with the Interlace lease gate temporarily
 overridden inactive for the test (`CLUSTER_DEV_INTERLACE_ROOT_PUBKEY=""`,
 the supported `cluster-dev.mjs` override — never edited `.env.local`
-itself). With the gate genuinely active (a real
+itself). An empty key turns the gate off only in dev mode with no other
+authority ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)); in any other
+mode the gate refuses every call (`-32005`), so to repeat these calls, send
+them with a lease
+([the proof harness](../deployment/secure-art-tools.md#non-dev-proof-harness)). With the gate genuinely active (a real
 `INTERLACE_ROOT_PUBKEY` configured), the same local environment hit a
 **separate, real** failure — `notmeBundleFetcher`'s `env.NOTME` service
 binding fetch of `/internal/ca-bundle` returns `CaUnavailableError`

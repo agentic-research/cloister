@@ -9,10 +9,9 @@
 //
 // First consolidation of the fragmented dev-gate story (cloister-d2db6d): axis
 // C — "how the CA bundle is obtained" (fetch-notme-and-verify vs local-static) —
-// now lives in exactly one place. Axes A ("enforce auth?" — the routes'
-// `if (INTERLACE_ROOT_PUBKEY)` gate) and B ("which anchor" — the pinned value)
-// are still route-side; unifying all three behind one authority-source selector
-// is the follow-on design (see the 5-whys analysis in cloister-d2e89a's thread).
+// lives in exactly one place, with axis B ("which anchor" — the pinned value).
+// Axis A ("enforce auth?") is `resolveLeaseGate` (`src/routes/lease-gate.ts`,
+// ADR-0053), which every lease-gated route reaches through `gateAndVerify`.
 
 import { boundText, type CoreEnv } from "../core-env.ts";
 import { CaUnavailableError, getCABundle, type CABundle } from "./ca-bundle-cache.ts";
@@ -48,9 +47,10 @@ export function devCaBundle(env: CoreEnv): CABundle | null {
  * signed bundle and verifies it against `INTERLACE_ROOT_PUBKEY`. Throws
  * `CaUnavailableError` (with a diagnostic reason) when unavailable.
  *
- * Callers reach this only when the lease gate is active (`INTERLACE_ROOT_PUBKEY`
- * set) or in dev mode, so the fetch path always carries a pinned `rootPubkey` —
- * the "empty rootPubkey skips verification" affordance is never exercised here.
+ * Callers reach this whenever the lease gate enforces (`resolveLeaseGate`),
+ * which it does with no authority too, outside dev mode (ADR-0053 rule 5). The
+ * fetch path below runs only with a pinned `rootPubkey`, so getCABundle's
+ * "empty rootPubkey skips verification" affordance is never exercised here.
  */
 export async function resolveCABundle(env: CoreEnv, nowMs: number): Promise<CABundle> {
   const dev = devCaBundle(env);
@@ -60,8 +60,8 @@ export async function resolveCABundle(env: CoreEnv, nowMs: number): Promise<CABu
     // No trust anchor: neither a dev master nor a pinned root pubkey. Fail
     // closed rather than fall through to getCABundle with an empty rootPubkey,
     // which would skip signature verification (a dev-only affordance we must
-    // never reach on a lease-gated path). Routes gate on INTERLACE_ROOT_PUBKEY
-    // before calling, so this is a belt-and-suspenders backstop.
+    // never reach on a lease-gated path). This is how a gate that enforces
+    // with no authority (ADR-0053 rule 5) refuses every call.
     throw new CaUnavailableError(
       "no CA trust anchor: set INTERLACE_ROOT_PUBKEY (prod / notme-in-loop) " +
         "or CLOISTER_MODE=dev + DEV_CA_MASTER (turnkey dev)",
