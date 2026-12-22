@@ -133,6 +133,31 @@ test("a download failure is an error, not a silent skip", async (t) => {
   );
 });
 
+test("a download ends when its signal is aborted, and leaves nothing in the cache", async (t) => {
+  const binary = Buffer.from("a worker");
+  const root = checkoutWith(t, {
+    repo: "example/release",
+    version: "v9.9.9",
+    binaries: { tool: { "linux-amd64": sha256(binary) } },
+  });
+  const stopping = new AbortController();
+  const given = [];
+  // A fetch as the platform's is: it rejects with the reason its signal was
+  // aborted with.
+  const fetchImpl = async (_url, options) => {
+    given.push(options?.signal);
+    stopping.abort(new Error("stopped by SIGINT"));
+    options.signal.throwIfAborted();
+    return { ok: true, status: 200, arrayBuffer: async () => binary.buffer };
+  };
+  await assert.rejects(
+    () => ensureBinary("tool", { root, target: "linux-amd64", fetchImpl, signal: stopping.signal }),
+    /stopped by SIGINT/,
+  );
+  assert.deepEqual(given, [stopping.signal]);
+  assert.equal(existsSync(join(root, "rs/target/schema-bridge/v9.9.9")), false);
+});
+
 test("a binary with no pinned digest is refused rather than fetched unverified", async () => {
   await assert.rejects(
     () => ensureBinary("capnpc-schema-bridge-not-pinned", { root: ROOT, target: "linux-amd64", fetchImpl: noFetch }),

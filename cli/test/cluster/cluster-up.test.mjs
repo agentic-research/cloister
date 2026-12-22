@@ -441,6 +441,29 @@ test("runtime import --bundle derives --image from the lock, imports, and record
   }
 });
 
+test("runtime import --bundle asked to stop while it imports records nothing, and ends with the signal's status", async () => {
+  const dir = importFixture({ digest: IMG("a") });
+  try {
+    const before = readFileSync(join(dir, "cluster.lock.toml"), "utf8");
+    const signals = new EventEmitter();
+    const { out, deps } = capture();
+    const code = await importMain(["--bundle", "dolt", "--dir", dir, "--layout", "/layouts/dolt"], {
+      ...deps,
+      signals,
+      streams: [],
+      // The request arrives while the importer runs, which answers all the
+      // same: what a stopped import answers is not recorded.
+      importOci: () => { signals.emit("SIGTERM"); return imported("b"); },
+    });
+    assert.equal(code, 143);
+    assert.deepEqual(out.err, ["cloister runtime import: SIGTERM: stopping the import; nothing is recorded"]);
+    assert.deepEqual(out.log, []);
+    assert.equal(readFileSync(join(dir, "cluster.lock.toml"), "utf8"), before);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("runtime import --bundle refuses a different --image BEFORE importing anything", async () => {
   const dir = importFixture({ digest: IMG("a") });
   try {

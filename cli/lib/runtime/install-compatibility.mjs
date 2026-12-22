@@ -11,18 +11,27 @@ import {
   renameSync,
   rmSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { arch as hostArch } from "node:os";
 import { basename, dirname, join } from "node:path";
 
 import { writeGeneratedFile } from "../atomic-write.mjs";
+import { runInGroup } from "../child-processes.mjs";
 import { ensureBinary } from "./llo-release.mjs";
 import { PROVIDER_SCHEMA, readProviderRecord, sha256File } from "./provider-record.mjs";
 
 export class CompatibilityInstallError extends Error {}
 
-async function defaultSpawn(command, args, options) {
-  return spawnSync(command, args, { ...options, stdio: "inherit" });
+/**
+ * Run a build to its end, in `env`, its output the command's own, in a
+ * process group of its own, which `stop` ends (`runInGroup`).
+ *
+ * @param {string} command
+ * @param {string[]} args
+ * @param {{cwd?: string, env?: Record<string, string | undefined>, stop?: AbortSignal}} options
+ */
+async function defaultSpawn(command, args, { cwd, env, stop } = {}) {
+  return runInGroup(command, args, { spawn: nodeSpawn, cwd, env, stdout: "inherit", stderr: "inherit", stop });
 }
 
 function describeBuild(args) {
@@ -31,9 +40,15 @@ function describeBuild(args) {
     : "cloister-harness";
 }
 
-async function runBuild(spawn, root, args) {
+async function runBuild(spawn, root, args, { env, stop }) {
   const name = describeBuild(args);
-  const result = await spawn("cargo", args, { cwd: root });
+  let result;
+  try {
+    result = await spawn("cargo", args, { cwd: root, env, stop });
+  } catch (error) {
+    if (stop?.aborted) throw stop.reason;
+    throw new CompatibilityInstallError(`could not build ${name}: ${error instanceof Error ? error.message : String(error)}`);
+  }
   if (result?.error) {
     throw new CompatibilityInstallError(`could not build ${name}: ${result.error.message}`);
   }
@@ -86,16 +101,29 @@ function defaultFindLibkrunfw(env) {
  * runtime (`cloister-host-runtime provision-cas --state-dir <dir>`, which
  * calls LLO's in-process `CasVolume::provision`; cloister-727354). Returns the
  * parsed `ProvisionedCas` JSON. As the calling user: LLO uses `hdiutil`
- * unprivileged, so this never needs sudo.
+ * unprivileged, so this never needs sudo. It runs in `env`, in a process
+ * group of its own, which `stop` ends (`runInGroup`).
  */
-function defaultProvisionCas(hostRuntime, stateDir) {
-  const result = spawnSync(hostRuntime, ["provision-cas", "--state-dir", stateDir], {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  if (result.error || result.status !== 0) {
+async function defaultProvisionCas(hostRuntime, stateDir, { env, stop } = {}) {
+  let result;
+  try {
+    result = await runInGroup(hostRuntime, ["provision-cas", "--state-dir", stateDir], {
+      spawn: nodeSpawn,
+      env,
+      stdout: "capture",
+      stderr: "capture",
+      stop,
+    });
+  } catch (error) {
+    if (stop?.aborted) throw stop.reason;
     throw new CompatibilityInstallError(
-      `could not provision the CAS volume: ${result.error?.message ?? (result.stderr || `status ${result.status}`).trim()}`,
+      `could not provision the CAS volume: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (result.status !== 0) {
+    const ended = result.signal ? `ended by ${result.signal}` : `status ${result.status}`;
+    throw new CompatibilityInstallError(
+      `could not provision the CAS volume: ${(result.stderr || ended).trim()}`,
     );
   }
   try {
@@ -107,9 +135,19 @@ function defaultProvisionCas(hostRuntime, stateDir) {
   }
 }
 
-/** LLO's krun worker, as the checkout at `root` pins it (its schema-bridge.lock.json). */
-async function defaultFetchKrunWorker(root, target) {
-  return ensureBinary("leyline-krun-worker", { root, target });
+/**
+ * LLO's krun worker, as the checkout at `root` pins it (its
+ * schema-bridge.lock.json), downloaded by `fetchImpl` (the platform's fetch
+ * unless one is given) when the checkout's cache does not hold it. `stop`
+ * ends the download.
+ *
+ * @param {string} root
+ * @param {string} target
+ * @param {{stop?: AbortSignal, fetchImpl?: typeof fetch}} [options]
+ * @returns {Promise<string>} the worker's path
+ */
+export async function defaultFetchKrunWorker(root, target, { stop, fetchImpl } = {}) {
+  return ensureBinary("leyline-krun-worker", { root, target, signal: stop, fetchImpl });
 }
 
 /**
@@ -132,7 +170,7 @@ async function defaultFetchKrunWorker(root, target) {
  * binary beside the old record, and every command then died on "digest
  * mismatch"). `commit()` copies the worker into place.
  */
-async function prepareMicrovm({ root, layout, platform, arch, env, fetchKrunWorker, findLibkrunfw, provisionCas, builtHostRuntime, log }) {
+async function prepareMicrovm({ root, layout, platform, arch, env, fetchKrunWorker, findLibkrunfw, provisionCas, builtHostRuntime, log, stop }) {
   if (platform !== "darwin" || arch !== "arm64") {
     return { unavailable: `LLO publishes leyline-krun-worker for darwin-arm64 only (this host is ${platform}-${arch})` };
   }
@@ -148,8 +186,9 @@ async function prepareMicrovm({ root, layout, platform, arch, env, fetchKrunWork
   }
   let fetched;
   try {
-    fetched = await fetchKrunWorker(root, "darwin-arm64");
+    fetched = await fetchKrunWorker(root, "darwin-arm64", { stop });
   } catch (error) {
+    if (stop?.aborted) throw stop.reason;
     throw new CompatibilityInstallError(
       `could not provide leyline-krun-worker: ${error instanceof Error ? error.message : String(error)}`,
     );
@@ -162,8 +201,9 @@ async function prepareMicrovm({ root, layout, platform, arch, env, fetchKrunWork
   // names differing only by case (perl's Pod/ and pod/).
   let cas;
   try {
-    cas = provisionCas(builtHostRuntime, layout.stateDir);
+    cas = await provisionCas(builtHostRuntime, layout.stateDir, { env, stop });
   } catch (error) {
+    if (stop?.aborted) throw stop.reason;
     throw new CompatibilityInstallError(
       `${error instanceof Error ? error.message : String(error)}\n` +
         "The existing install was left unchanged. The volume is created as you with " +
@@ -214,6 +254,15 @@ async function prepareMicrovm({ root, layout, platform, arch, env, fetchKrunWork
   };
 }
 
+/**
+ * Build the compatibility provider from the checkout at `root` and install it
+ * into `layout`, with the microVM tier where this host can have it.
+ * Everything that can fail runs before anything is swapped into place, and
+ * `stop` ends what is running (a build, the worker's download, the volume's
+ * provisioning) and leaves the installed files as they were.
+ *
+ * @throws the stop's reason, once `stop` is aborted and what ran has ended
+ */
 export async function installCompatibilityProvider({
   root,
   layout,
@@ -225,6 +274,7 @@ export async function installCompatibilityProvider({
   findLibkrunfw = defaultFindLibkrunfw,
   provisionCas = defaultProvisionCas,
   log = () => {},
+  stop,
 } = {}) {
   const nativeArgs = [
     "build", "--release", "--manifest-path", "tools/harness-sandbox/Cargo.toml",
@@ -235,15 +285,17 @@ export async function installCompatibilityProvider({
     "--features", "llo-execution",
   ];
 
-  await runBuild(spawn, root, nativeArgs);
-  await runBuild(spawn, root, hostArgs);
+  await runBuild(spawn, root, nativeArgs, { env, stop });
+  await runBuild(spawn, root, hostArgs, { env, stop });
 
   const builtHostRuntime = join(root, "rs/target/release/cloister-host-runtime");
   // Everything that can fail runs BEFORE anything is swapped into place.
   const microvm = await prepareMicrovm({
-    root, layout, platform, arch, env, fetchKrunWorker, findLibkrunfw, provisionCas, builtHostRuntime, log,
+    root, layout, platform, arch, env, fetchKrunWorker, findLibkrunfw, provisionCas, builtHostRuntime, log, stop,
   });
   if (microvm.unavailable) log(`microVM tier unavailable: ${microvm.unavailable}`);
+  // A stop heard before this point leaves the installed files as they were.
+  stop?.throwIfAborted();
 
   copyExecutableAtomic(
     join(root, "tools/harness-sandbox/target/release/cloister-harness"),
