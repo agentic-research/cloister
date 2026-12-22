@@ -97,6 +97,7 @@ import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { logEvent } from "../obs/log.ts";
 import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
 import { bodyText } from "../wire/body-text.ts";
+import { boundedBody } from "../wire/bounded-body.ts";
 import { hexEncode } from "../wire/hex.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
@@ -109,6 +110,15 @@ export const PATH_JWKS           = "/.well-known/jwks.json";
 export const PATH_WEBFINGER      = "/.well-known/webfinger";
 export const PATH_NOSTR_NIP05    = "/.well-known/nostr.json";
 export const PATH_OAUTH_TOKEN    = "/oauth/token";
+
+/**
+ * The most bytes of a token request's form the endpoint reads: the bound the
+ * MCP TypeScript SDK's token endpoint holds a form to. It parses the form with
+ * `express.urlencoded`, which, given no limit, takes body-parser's default of
+ * 100 KiB (102400 bytes, `lib/utils.js`). The endpoint reads the form before
+ * the lease is checked, since the lease signs it.
+ */
+export const MAX_TOKEN_REQUEST_BYTES = 100 * 1024;
 
 /**
  * RETIRED. notme replaced `POST /internal/sign-jwt` with a 404 whose body
@@ -359,8 +369,18 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     }
     // Kept as read: the lease gate verifies the caller's signature over these
     // bytes as they arrived (interlace-spec 0.1.0 §3.2), and the form is
-    // their text, as `request.text()` reads it (`bodyText`).
-    const requestBody = new Uint8Array(await request.arrayBuffer());
+    // their text, as `request.text()` reads it (`bodyText`). They are read
+    // before the gate, and no more of them than MAX_TOKEN_REQUEST_BYTES.
+    const read = await boundedBody(request, MAX_TOKEN_REQUEST_BYTES);
+    if (read.kind === "tooLarge") {
+      // RFC 9110 §15.5.14: the content is larger than the server will process.
+      return oauthError(
+        "invalid_request",
+        `request body must not exceed ${MAX_TOKEN_REQUEST_BYTES} bytes`,
+        413,
+      );
+    }
+    const requestBody = read.bytes;
     // Reading a string as a form never fails: the URL Standard's
     // application/x-www-form-urlencoded parser decodes what it cannot read
     // as U+FFFD.
@@ -606,7 +626,7 @@ function oauthError(
   extra:       Record<string, string> = {},
 ): Response {
   // RFC 6749 §5.2 — error response is a JSON object with `error` (and
-  // optional `error_description`). Status is 400/401/503 depending on
+  // optional `error_description`). Status is 400/401/413/503 depending on
   // case; `temporarily_unavailable` is 503.
   return new Response(
     JSON.stringify({ error: code, error_description: description }),

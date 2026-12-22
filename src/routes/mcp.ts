@@ -54,6 +54,19 @@ import {
 } from "./roots-state.ts";
 import { McpProxyToolBackend } from "../manifest/backends/mcp-proxy.ts";
 import { bodyText } from "../wire/body-text.ts";
+import { boundedBody } from "../wire/bounded-body.ts";
+
+/**
+ * The most bytes of a call's body the edge reads: the bound the MCP
+ * TypeScript SDK's Streamable HTTP transport holds a request body to
+ * (`DEFAULT_MAX_REQUEST_BODY_SIZE`, 4 MiB, `server/requestBody.js`), so a
+ * client the SDK serves sends no larger call. The edge reads a body before
+ * the lease is checked, since the lease signs it.
+ */
+export const MAX_REQUEST_BODY_BYTES = 4 * 1024 * 1024;
+
+/** What a body over the bound is answered with: the SDK's message, 413 and -32000. */
+const PAYLOAD_TOO_LARGE = `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`;
 
 
 /**
@@ -218,11 +231,20 @@ export class McpEdgeRoute implements EdgeRoute {
     const allowOrigin = pickAllowedOrigin(request, env.ALLOWED_ORIGINS);
     const nowMs = Date.now();
 
-    // Read the body ONCE: the lease verifies its bytes as they arrived
-    // (interlace-spec 0.1.0 §3.2), and dispatch reads their text, as
-    // `request.text()` reads it (`bodyText`). JSON-RPC §5: when the request
+    // Read the body ONCE, and before the gate: the lease verifies its bytes
+    // as they arrived (interlace-spec 0.1.0 §3.2), and dispatch reads their
+    // text, as `request.text()` reads it (`bodyText`). No more of it than
+    // MAX_REQUEST_BODY_BYTES is read, and a body over that bound is refused
+    // as the MCP TypeScript SDK refuses one. JSON-RPC §5: when the request
     // can't be parsed, id MUST be null.
-    const body = new Uint8Array(await request.arrayBuffer());
+    const read = await boundedBody(request, MAX_REQUEST_BODY_BYTES);
+    if (read.kind === "tooLarge") {
+      return Response.json(errResponse(null, -32000, PAYLOAD_TOO_LARGE), {
+        status: 413,
+        headers: { "Access-Control-Allow-Origin": allowOrigin },
+      });
+    }
+    const body = read.bytes;
     const text = bodyText(body);
     let req: JsonRpcRequest;
     try {

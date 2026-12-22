@@ -17,16 +17,18 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 
 ## Status update 2026-12-22 — the lease and disclosure seams as they ship
 
-§3's pipeline is the one the gateway runs, and §6.2, §7 and §9 each open
-with a callout saying what ships; their rows below are as first written.
-In §11 three rows change, and M.1 and M.3 cite their tests by the titles
-they have:
+§3's pipeline is the one the gateway runs, and §6.2, §7, §9 and §13.7.6
+each open with a callout saying what ships; their rows below are as first
+written. In §11 three rows change and two are added, and M.1 and M.3 cite
+their tests by the titles they have:
 
 | Row | Change | Test, or where it is tracked |
 |---|---|---|
 | T.2 | **Closed**: `TrustStore.fetch` answers 405 to every method | `test/trust-store.test.ts` ("answers 405 to every method: its state is reached through the binding's methods alone") |
 | D.1 | **Reopened**: the endpoint returns the peer's `peer_attestations` and `pending_attestations` rows, not its `peer_lease_counters` row | `cloister-ca2582` |
 | D.6 | **Added, open**: the invariant that a row's signature can be checked from the response | `cloister-ca2582` |
+| L.18 | **Added**: the MCP edge, the token endpoint and the registry read a body up to a bound before its lease is checked | `test/wire/bounded-body.test.ts`, and each route's tests (the row names them) |
+| W.12 | **Added, open**: the vault route reads a body before its lease is checked with no bound | `cloister-ca2582` |
 
 ## Status update 2026-05-10 — most GAPs closed
 
@@ -563,6 +565,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | L.15 | **GAP** — Tool name with embedded colon | **parked** (no bead filed; low-priority edge case) |
 | L.16 | Counter row written on happy path | "happy path writes a lease counter row to TrustStore" |
 | L.17 | Body verified as the bytes sent | "verifies a body that is not UTF-8 over its bytes as they arrived" + "refuses the byte 0xFF under a signature over EF BF BD, the bytes its decoded text writes" + "refuses a body that starts with a byte order mark under a signature over the body without it" |
+| L.18 | A body is read up to a bound before its lease is checked: the MCP edge 4 MiB, the token endpoint 100 KiB, the registry its `maxBlobBytes` (ADR-0053, amended 2026-12-22) | `test/wire/bounded-body.test.ts` (a declared length over the bound refused unread, the bytes counted whatever the length declares, a body that never ends cancelled) + "refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read" + "reads a body of the bound and checks its lease" + "refuses a Content-Length over the bound before reading the body" (`test/mcp-auth.test.ts`) + "refuses a form one byte past the bound as invalid_request, before the gate is asked" (`test/routes/well-known-identity.test.ts`) + "refuses a push over the cap before the gate, on every push verb" (`test/routes/oci-registry-push.test.ts`) |
 
 ### C. Cert-chain tests (21 native Rust + 19 TS wasm-wrapper)
 
@@ -658,6 +661,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | W.9 | The upstream's answer reaches the caller as the upstream wrote it, but for the session it opens for the vault's credential | integrity, and a credential's reach beyond the vault: before ADR-0082's second amendment of 2026-12-21 the vault's Durable Object returned an answer through a list of eleven headers, so a redirect's `Location`, an upstream's `WWW-Authenticate` and `Link`, its request id, and each rate-limit header the list did not name did not reach the caller; and a session an upstream opens for the vault's credential is the vault's, which a caller holding its cookie would use outside the vault's gates and its audit | One function says what of an answer returns (`returnedResponse`, `vault/src/inject.ts`): with the vault's credential, every header but `Set-Cookie` and `Set-Cookie2`; with the caller's own, in an audit passthrough, every header. `wireResponse` (`src/routes/vault-proxy.ts`) writes the answer with its status and body, and writes the proxy's own `Server`. | `test/routes/vault-upstream-answer.test.ts` (each status an upstream answers with, through the Durable Object and the passthrough, against a test upstream that sets cookies and headers), `vault/src/__tests__/vault-security.test.ts` ("the upstream's response, as the caller receives it"), `test/routes/vault-proxy-reserved-headers.test.ts` (LLO's reserved-header vector, for each credential) |
 | W.10 | What the vault refused is told apart from what the upstream answered, on the wire and in the audit | an existence oracle, and an audit that records what did not happen: before the same amendment the route wrote an upstream's own 401, 403, 404 and 429 in the constant shape of the vault's refusals, and recorded a receipt for the vault's own 404 and 429, which credential-isolation/v1 records none for; and a secret the vault could not use was refused as the caller's 400 | One type says what happened to a call (`VaultOutcome`, `src/routes/vault-proxy.ts`): refused (nothing was sent), answered, unreached, or unknown (the vault failed). `wireResponse` writes each: a refusal in the constant shape of its class (Shape R for 401, 403, 404 and 429, a 429 keeping its `Retry-After`; Shape U for 502 and 503, its status alone), an answer as written but for an upstream's 502 and 503, which take Shape U, and an unreached or unknown call as a 502 in Shape U. A receipt records each call that reached for the upstream, and a refusal records none (receipt-commitment.md, "Emission ordering"). The route's own gates refuse through the same function. A `bodyField` path the injection would refuse is refused where it is declared (`bodyFieldPathRefusal`, `vault/src/inject.ts`). | `test/routes/vault-proxy.test.ts` ("wireResponse", "proxiedResponse": each outcome, status, receipt and metric), `test/routes/vault-proxy-route.test.ts` ("the route's own refusals"), `test/routes/vault-upstream-answer.test.ts` (a refusal through the Durable Object records none), `test/manifest/vault-proxy-services.test.ts` (a path that reaches a prototype) |
 | W.11 | The request the vault forwards carries the body the lease verified, and the receipt counts that body | integrity, and an audit that records another call: before ADR-0007's second amendment of 2026-12-22 the lease verified a decoded copy of the body while the vault forwarded the bytes it received, and a receipt's `requestSizeBytes` was the request's `Content-Length`, 0 for a body sent without one | The route reads the body once (`receivedBody`, `src/routes/vault-proxy-route.ts`): the lease verifies those bytes, the request the vault forwards is made from them on every path, and the receipt counts them, credential-isolation/v1's "body's serialized size". | `test/routes/vault-proxy-dev-mode.test.ts` "vault proxy — the body's bytes": a body that is not UTF-8, and one sent with no `Content-Length`, through the vault's Durable Object, the in-memory path and the audit passthrough, compared at the upstream byte for byte |
+| W.12 | **OPEN** — The vault route reads a body up to a bound before its lease is checked | availability: the route reads a call's body before the lease is checked, as every lease-gated route does since the lease signs its bytes, and reads it whole, however long | The pre-auth rate bucket bounds how many such reads one address makes, not what each holds. credential-isolation/v1 says what the proxy answers for each of its own refusals and defines neither a bound nor an answer for a body over one, so the bound waits on the capability (ADR-0053, amended 2026-12-22; `cloister-ca2582`). The edge, the token endpoint and the registry hold theirs (L.18). | none yet |
 
 ## 12. Doubt-but-not-disproval check
 
@@ -1164,6 +1168,19 @@ still flows through Signet leases + per-tenant scopes (ADR-0007).
 
 ### 13.7.6 Pre-auth pipeline surface (router DoS + timing)
 
+> **Status 2026-12-22.** A lease-gated route reads a request's body before
+> its lease is checked, because the lease signs the body's bytes as they
+> arrived (interlace-spec 0.1.0 §3.2), and each now reads it up to a bound
+> (ADR-0053, amended 2026-12-22): the MCP edge 4 MiB and the token endpoint
+> 100 KiB, the bounds the MCP TypeScript SDK holds the same reads to, and
+> the registry its `maxBlobBytes`. A `Content-Length` over the bound is
+> refused before a byte is read, and a body is read no further than the
+> chunk that passes it (§11 row L.18). So what one request the router
+> forwards makes a tenant's gateway hold is bounded, but at the vault
+> route, whose bound waits on credential-isolation/v1 (§11 row W.12). How
+> many requests arrive is not, so (e) below stands: operators front the
+> router with a rate limiter.
+
 **Added 2026-06-22 from adversarial cycle** (cloister-92e846,
 cloister-9339c0). The router is a PRE-AUTH dispatcher: it forwards
 the request to the target tenant's workerd before any lease
@@ -1254,7 +1271,7 @@ tell apart.
 | §13.7.3 cluster-master = all-cluster-tier | All cluster-tier tenants | Operator-master compromise | Service-tier separation (operator-declared, **design-only — no consumer shipped, cross-tier reject is structural-not-empirical**) |
 | §13.7.4 supervisor = catastrophic | All tenants on that supervisor | Supervisor compromise | Explicit non-defense; operator opsec |
 | §13.7.5 app_protocol ≠ auth | Cross-tenant access control | Operator misconfiguration | Signet leases + per-tenant scopes (ADR-0007) |
-| §13.7.6 pre-auth pipeline | Tenant enumeration + body-bytes DoS | Pre-lease-verify dispatch surface | Byte-equivalent 404 + full-walk path-prefix scan + match/handle WeakMap dedup (cloister-92e846) + unwired-binding warn throttle/redact (cloister-9339c0); body-bytes DoS explicit residual |
+| §13.7.6 pre-auth pipeline | Tenant enumeration + body-bytes DoS | Pre-lease-verify dispatch surface | Byte-equivalent 404 + full-walk path-prefix scan + match/handle WeakMap dedup (cloister-92e846) + unwired-binding warn throttle/redact (cloister-9339c0) + a body read up to a bound before its lease is checked (§11 L.18; the vault route's is W.12, open); the rate of requests is the explicit residual |
 | §13.7.7 hybrid-tier alignment | Cluster-tier-on-hypervisor escalation | Lint resolution-rung bypass | Inv 6 runs on every input's host, read by one function with no inference (cloister-93132f, ADR-0089 §5); no-op on empty `inputs[]` by design |
 | §13.7.8 boot-time config errors | Tenant-name leak via supervisor stderr | Log-aggregator-tier observer reading boot logs | Explicit non-mitigation; operator scrubs at log-supervisor layer |
 | §13.7.9 a signed request and its tenant | A lease used at a second tenant | A tenant's workerd sending on what it received | Per-tenant lease scope (ADR-0034), **designed, not built**; no tenant is a gateway in a cluster cloister renders today |

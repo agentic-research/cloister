@@ -1,7 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { McpEdgeRoute } from "../src/routes/mcp.ts";
+import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
 import { MASTER_PUBKEY_B64_STD, NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
 import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.ts";
@@ -287,6 +287,48 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       expect(body.error?.code).toBe(-32700);
       expect(body.id).toBeNull();
     });
+
+    // The edge reads a body before its lease is checked, so it reads no more
+    // than a bound, the MCP TypeScript SDK's, and answers a body over it as
+    // the SDK's transport does.
+    const pingOf = (length: number) => {
+      const bytes = new Uint8Array(length).fill(0x20);
+      bytes.set(utf8('{"jsonrpc":"2.0","id":1,"method":"ping"}'));
+      return bytes;
+    };
+    const posted = (body: Uint8Array, headers: Record<string, string> = {}) =>
+      new Request("http://x/mcp", {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body,
+      });
+
+    it("refuses a body one byte past the bound as the MCP TypeScript SDK does, before its lease is read", async () => {
+      const res = await handled(posted(pingOf(MAX_REQUEST_BODY_BYTES + 1)));
+      expect(res.status).toBe(413);
+      expect(await res.json()).toEqual({
+        jsonrpc: "2.0",
+        id: null,
+        error: {
+          code: -32000,
+          message: `Payload Too Large: Request body must not exceed ${MAX_REQUEST_BODY_BYTES} bytes`,
+        },
+      });
+    });
+
+    it("reads a body of the bound and checks its lease", async () => {
+      const res = await handled(posted(pingOf(MAX_REQUEST_BODY_BYTES)));
+      expect(res.status).toBe(401);
+      const body = await res.json() as { error?: { code: number } };
+      expect(body.error?.code).toBe(-32001);  // ERR_UNAUTHENTICATED
+    });
+
+    it("refuses a Content-Length over the bound before reading the body", async () => {
+      const request = posted(pingOf(64), { "content-length": String(MAX_REQUEST_BODY_BYTES + 1) });
+      const res = await handled(request);
+      expect(res.status).toBe(413);
+      expect(request.bodyUsed).toBe(false);
+    });
   });
 
   it("CORS Access-Control-Allow-Origin is set on lease-error responses", async () => {
@@ -306,6 +348,26 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
       async () => Response.json(bundle),
     ));
+    expect(res.headers.get("access-control-allow-origin")).toBe("https://example.com");
+  });
+
+  it("CORS Access-Control-Allow-Origin is set on the answer to a body over the bound", async () => {
+    const root = await makeRootKey();
+    const bundle = await makeBundleResponder(root.privateKey);
+    const req = new Request("http://x/mcp", {
+      method: "POST",
+      headers: {
+        "content-type":   "application/json",
+        "content-length": String(MAX_REQUEST_BODY_BYTES + 1),
+        "origin":         "https://example.com",
+      },
+      body: "{}",
+    });
+    const res = await new McpEdgeRoute([]).handle(req, envWith(
+      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64, ALLOWED_ORIGINS: "https://example.com" },
+      async () => Response.json(bundle),
+    ));
+    expect(res.status).toBe(413);
     expect(res.headers.get("access-control-allow-origin")).toBe("https://example.com");
   });
 });
