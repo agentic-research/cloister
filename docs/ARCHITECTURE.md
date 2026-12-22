@@ -987,9 +987,19 @@ Each program runs in a process group of its own (`runInGroup`), and from
 before it starts the first, the command hears SIGINT, SIGTERM, SIGHUP and
 SIGQUIT, and output it can no longer write (`listenForStop`). The first
 request stops the group, or the download in flight, and the command records,
-installs and pulls nothing more. It ends with 128 plus the signal's number:
-141, SIGPIPE's, when its output's reader is gone, and 1 when its output fails
-another way.
+installs and pulls nothing more.
+
+A command a signal stopped ends by that signal once what it started has
+ended, as GNU `timeout` and git do: the CLI's root raises the signal
+`listenForStop` heard first again as the process exits (`endWith`). A shell
+reports it as 128 plus the signal's number, and so does an exit with that
+status, but only the signal tells a caller that the command was stopped: bash
+ends a script whose command Ctrl-C ended, and runs the next line after one
+that exited 130, and systemd counts an end by SIGTERM as a clean stop and an
+exit with 143 as a failure. SIGQUIT, whose default action writes a core, ends
+the command with 131 instead. Output whose reader is gone ends it with 141,
+SIGPIPE's, and output that fails another way with 1 (ADR-0071, amended
+2026-12-22).
 
 A program in a process group of its own is outside the terminal's job
 control, so it is given no terminal to read: it would read beside the shell

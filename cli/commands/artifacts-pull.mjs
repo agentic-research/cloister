@@ -47,7 +47,9 @@
 //   Exit 1 — one or more pulls failed (unpublished image / not authed).
 //   Exit 2 — toolchain error (lockfile missing, no runtime, unparseable).
 //   Exit 128 plus the signal's number — stopped (141 when the reader of its
-//     output is gone, 1 when its output fails another way).
+//     output is gone, 1 when its output fails another way). After a stop
+//     signal, the CLI's root ends by that signal (`endWith`,
+//     ../lib/child-processes.mjs).
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve as resolvePath, dirname } from "node:path";
@@ -64,7 +66,6 @@ import {
   requestOperatorConsent,
 } from "../lib/operator-consent.mjs";
 import { listenForStop, runInGroup, stopHeard } from "../lib/child-processes.mjs";
-import { startedAsScript } from "../lib/started-as-script.mjs";
 import { parseFlags } from "../lib/flags.mjs";
 import { helpFor } from "../help.mjs";
 
@@ -389,15 +390,4 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     `\`cloister cluster up\` (pull_policy: never) can now boot offline.`,
   );
   return 0;
-}
-
-const invokedAsScript = startedAsScript(import.meta);
-if (invokedAsScript) {
-  main().then(
-    (code) => process.exit(code),
-    (e) => {
-      console.error(`pull-inputs: unexpected error: ${e.message}`);
-      process.exit(2);
-    },
-  );
 }

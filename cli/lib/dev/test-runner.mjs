@@ -5,8 +5,8 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, 
 import { tmpdir } from "node:os";
 import { basename, join, resolve } from "node:path";
 
-import { signalGroup } from "../child-processes.mjs";
-import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
+import { listenForStop, signalGroup } from "../child-processes.mjs";
+import { signalStatus } from "../stop-signals.mjs";
 
 function discoverIn(root, directory, accepts) {
   const absolute = resolve(root, directory);
@@ -186,7 +186,8 @@ const killTests = (child) => signalGroup(child, "SIGKILL");
  * terminal reaches this process alone, which decides what becomes of them,
  * as `cloister cluster up` decides for its runs. A signal that asks a command
  * to stop (STOP_SIGNALS) kills the tests, removes the run's directories and
- * ends the run with the signal's status.
+ * ends the run with the signal's status, and `cloister dev test` then ends by
+ * the signal (`endWith`, ../child-processes.mjs).
  *
  * The run waits for the tests without blocking, because a Node process hears
  * no signal inside a synchronous call: a signal ends it there, with its
@@ -220,12 +221,20 @@ export async function runNodeTests({
   // changes nothing.
   let stopped = null;
   let child = null;
-  const onStop = (signal) => {
-    stopped ??= signal;
+  const kill = (signal) => {
     const problem = child === null ? null : killTests(child);
     if (problem !== null) log(`\ncloister dev test: ${signal}: the tests could not be killed (process group ${child.pid}): ${problem}`);
   };
-  for (const signal of STOP_SIGNALS) signals.on(signal, onStop);
+  // The run writes through `log`: a stream it cannot write is no stop.
+  const listening = listenForStop({
+    signals,
+    streams: [],
+    onStop: (stop) => {
+      stopped = stop.signal;
+      kill(stop.signal);
+    },
+    onSignalAgain: kill,
+  });
   let scratch = null;
   let outer = null;
   try {
@@ -306,7 +315,7 @@ export async function runNodeTests({
         // Recursive removal unlinks the cache's link; it does not follow it.
         if (outer !== null) removeAll(outer, remove);
       } finally {
-        for (const signal of STOP_SIGNALS) signals.off(signal, onStop);
+        listening.release();
       }
     }
   }

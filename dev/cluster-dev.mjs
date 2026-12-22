@@ -103,19 +103,21 @@
  * - **A cluster-tier bundle's end stops nothing.** The run goes on without
  *   it, as it does without a bundle whose binary is missing.
  * - **The run is over when every process has ended and its output is
- *   closed**, or when the five seconds are. RUN_DIR is removed, and the exit
- *   status is the highest a process that ended by itself gave the run: its
- *   own status, 128 plus the signal's number when a signal ended it, and 1
- *   when it could not be started. A process this launcher stopped gives it
- *   none, so a run stopped with every bundle up exits 0. An error of the
- *   launcher's own makes it at least 1.
+ *   closed**, or when the five seconds are. RUN_DIR is removed, and the run
+ *   ends as `cloister cluster up` does: with the highest status a process
+ *   that ended by itself gave it (its own status, 128 plus the signal's
+ *   number when a signal ended it, and 1 when it could not be started); with
+ *   at least 1 when a process had to be killed, one left what it started
+ *   running, or the launcher had an error of its own; else by the signal
+ *   that stopped it (`endWith`, cli/lib/child-processes.mjs), and with 0
+ *   when none did. A process this launcher stopped gives it no status.
  * - **A launcher that is killed outright (SIGKILL) stops nothing.** What it
  *   started runs on: no native binary here watches for its parent.
  */
 
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
-import { constants, homedir } from "node:os";
+import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -123,8 +125,8 @@ import { secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
 import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startOf } from "../cli/lib/cluster/connections.mjs";
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
-import { isRunning as childIsRunning, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
-import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
+import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
+import { signalStatus } from "../cli/lib/stop-signals.mjs";
 
 const REPO  = process.cwd();
 const ENV   = process.env;
@@ -426,6 +428,10 @@ const NEWLINE = Buffer.from("\n");
 const runs = [];
 /** The run's exit status: the highest a process that ended by itself gave it. */
 let status = 0;
+/** The signal that stopped the run, or null for a run that ended otherwise. */
+let stoppedBy = null;
+/** Whether the stop had to kill a process, or left one whose output is still open. */
+let unclean = false;
 let stopping = false;
 let killTimer = null;
 let finished = false;
@@ -459,7 +465,9 @@ function stop() {
   console.error("\ncluster-dev: shutting down");
   for (const run of runs) signalGroup(run, "SIGTERM");
   killTimer = setTimeout(() => {
-    for (const run of runs.filter((r) => !r.ended)) {
+    const left = runs.filter((r) => !r.ended);
+    if (left.length > 0) unclean = true;
+    for (const run of left) {
       if (isRunning(run)) {
         console.error(`cluster-dev: ${run.launch.name} didn't exit in ${STOP_GRACE_MS / 1000}s — SIGKILL`);
         signalGroup(run, "SIGKILL");
@@ -474,8 +482,9 @@ function stop() {
 }
 
 /**
- * The run is over: remove RUN_DIR, and exit once what was printed is
- * written. DO_DIR is kept: what the Durable Objects hold outlives a run.
+ * The run is over: remove RUN_DIR, and end once what was printed is written,
+ * by the signal that stopped the run or with its status (the header says
+ * which). DO_DIR is kept: what the Durable Objects hold outlives a run.
  */
 function finish() {
   if (finished) return;
@@ -488,8 +497,8 @@ function finish() {
   } catch (error) {
     console.error(`cluster-dev: could not remove ${RUN_DIR}: ${error.message}`);
   }
-  // A write to a pipe can be pending, and `process.exit` drops what is.
-  process.stdout.write("", () => process.stderr.write("", () => process.exit(status)));
+  const ending = unclean ? Math.max(status, 1) : status === 0 && stoppedBy !== null ? signalStatus(stoppedBy) : status;
+  endWith(ending, { signal: stoppedBy, now: true });
 }
 
 function finishIfOver() {
@@ -510,7 +519,7 @@ function ended(run, how) {
   if (!stopping) {
     const said = how.error ? `could not be started: ${how.error.message}` : `terminated (${how.signal ? `signal ${how.signal}` : `exit ${how.code}`})`;
     console.error(`${run.prefix} ${said}`);
-    status = Math.max(status, how.error ? 1 : how.signal ? 128 + constants.signals[how.signal] : how.code);
+    status = Math.max(status, how.error ? 1 : how.signal ? signalStatus(how.signal) : how.code);
     if (run.launch.tier === "hypervisor") {
       console.error(`cluster-dev: hypervisor-tier bundle "${run.launch.name}" ended — tearing down`);
       stop();
@@ -519,8 +528,16 @@ function ended(run, how) {
   finishIfOver();
 }
 
-// Installed before anything is started, so nothing started outlives a stop.
-for (const signal of STOP_SIGNALS) process.on(signal, stop);
+// Installed before anything is started, so nothing started outlives a stop. A
+// write that fails is an error of the launcher's own (below), not a stop. A
+// signal is what stopped the run only when nothing had stopped it before.
+listenForStop({
+  streams: [],
+  onStop: (request) => {
+    if (!stopping) stoppedBy = request.signal;
+    stop();
+  },
+});
 // An error of this launcher's own stops the run as a signal does, and the
 // run fails: a write to an output that has been closed is one.
 process.on("uncaughtException", (error) => {

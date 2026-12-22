@@ -153,7 +153,8 @@ export function registryReference(bundle, pin) {
  * A request to stop (`listenForStop`) ends the importer, by its process
  * group, and the command, with 128 plus the signal's number (141 for an
  * output whose reader is gone, 1 for another output it cannot write); a later
- * one says the import is still stopping.
+ * one says the import is still stopping. After a stop signal, the CLI's root
+ * ends by that signal (`endWith`, ../lib/child-processes.mjs).
  *
  * @param {ReturnType<typeof importOptions>} opts
  * @param {{log?, errLog?, env?, importOci?: (args: string[]) => any, runHostRuntime?: typeof runHostRuntime,

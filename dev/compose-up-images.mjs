@@ -29,9 +29,10 @@
 //   9. a foreground `up` stops the cluster it started on every request to stop
 //      (ADR-0071, amended 2026-12-22): SIGTERM, SIGHUP or SIGQUIT sent to `up`
 //      alone, and Ctrl-C or SIGTERM sent to its whole process group, as a
-//      terminal or a service manager sends them. Each ends `up` with 128 plus
-//      the signal's number, no container of the cluster runs, and `up` has
-//      removed the files of its run.
+//      terminal or a service manager sends them. Each ends `up` by the
+//      signal (SIGQUIT, whose default action writes a core, with 131), no
+//      container of the cluster runs, and `up` has removed the files of its
+//      run.
 //
 // Needs docker with the compose plugin. Run from the repository root:
 // `task smoke:compose-up-images`. KEEP_CLUSTER=1 leaves the containers up.
@@ -274,11 +275,15 @@ try {
   ].join("\n"));
   r = inStops("generate");
   check(r.status === 0, `generate writes the cluster a stop is sent to (exit ${r.status})`);
-  for (const [signal, status, group] of [["SIGTERM", 143, false], ["SIGHUP", 129, false], ["SIGQUIT", 131, false], ["SIGINT", 130, true], ["SIGTERM", 143, true]]) {
+  // `up` ends by the signal that stopped it, and with 131 for SIGQUIT, whose
+  // default action writes a core (`endWith`, cli/lib/child-processes.mjs).
+  for (const [signal, group] of [["SIGTERM", false], ["SIGHUP", false], ["SIGQUIT", false], ["SIGINT", true], ["SIGTERM", true]]) {
     const to = group ? "its process group" : "up alone";
+    const ending = signal === "SIGQUIT" ? { code: 131, signal: null } : { code: null, signal };
     try {
       const ended = await stopUp(signal, { group });
-      check(ended.code === status, `${signal} sent to ${to} ends up with ${status} (exit ${ended.code}, signal ${ended.signal})`);
+      check(ended.code === ending.code && ended.signal === ending.signal,
+        `${signal} sent to ${to} ends up ${ending.signal === null ? `with ${ending.code}` : `by ${signal}`} (exit ${ended.code}, signal ${ended.signal})`);
       check(runningIn(STOPS_PROJECT).length === 0, `and no container of the cluster runs (${signal} to ${to})`);
       check(ended.left.length === 0, `and up removed its run's files (${signal} to ${to}: ${ended.left.join(", ")})`);
     } catch (error) {

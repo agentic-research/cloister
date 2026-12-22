@@ -68,7 +68,6 @@ import {
   describeRun, launch, validateWorkdirSet, LaunchUsageError, PreconditionError,
 } from "../lib/harness/launch.mjs";
 import { skillRefusal } from "../lib/harness/skills.mjs";
-import { startedAsScript } from "../lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -361,8 +360,4 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     errLog(`cloister run: ${e.message}`);
     return 1;
   }
-}
-
-if (startedAsScript(import.meta)) {
-  main().then((c) => process.exit(c));
 }

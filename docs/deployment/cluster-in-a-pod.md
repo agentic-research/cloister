@@ -44,10 +44,12 @@ so Ctrl-C reaches the launcher alone, and the launcher stops each group:
 SIGTERM, then SIGKILL five seconds later to one that has not ended. The end
 of a hypervisor-tier bundle's process stops the run too. A cluster-tier
 bundle's end does not: the run goes on without it. When every process has
-ended the run dir is removed, and the exit status is the highest a process
-that ended by itself gave the run (128 plus the signal's number when a
-signal ended it, 1 when it could not be started), so a run stopped with
-every bundle up exits 0.
+ended the run dir is removed, and the run ends as `cloister cluster up` does:
+with the highest status a process that ended by itself gave it (128 plus the
+signal's number when a signal ended it, 1 when it could not be started); with
+at least 1 when a process had to be killed or left what it started running;
+and otherwise by the signal that stopped it, so a run stopped with every
+bundle up ends as Ctrl-C ended it.
 
 **Missing binaries are surfaced, not fatal.** If `mache` isn't on
 PATH or `../notme/worker/wrangler.toml` doesn't exist, that bundle is

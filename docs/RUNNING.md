@@ -230,9 +230,12 @@ goes on.
 | SIGTERM, SIGHUP | stops the run | stops the run |
 | SIGINT (Ctrl-C), SIGQUIT (`Ctrl-\`) | stops the run | left to the harness, which the terminal sends it to as well |
 
-A run a signal stopped ends with 128 plus the signal's number: 130 for Ctrl-C,
-143 for SIGTERM, 129 for SIGHUP. With `--no-sandbox` no harness starts, so the
-run goes on until a signal stops it.
+A run a signal stopped ends by that signal once it has stopped what it
+started, which a shell reports as 128 plus its number: 130 for Ctrl-C, 143 for
+SIGTERM, 129 for SIGHUP. SIGQUIT, whose default action writes a core, ends it
+with 131 instead. A script that runs `cloister run` sees the stop: bash ends a
+script whose command Ctrl-C ended. With `--no-sandbox` no harness starts, so
+the run goes on until a signal stops it.
 
 However a run ends, it then stops what it started and removes what it wrote.
 cloister's router, the shim and each companion Worker run in a process group of

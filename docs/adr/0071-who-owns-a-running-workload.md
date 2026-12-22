@@ -264,3 +264,82 @@ change (ADR-0079, amended 2026-12-22). The rails:
 each stop with real signals, against a host runtime that stops as the real
 one does (`cli/test/fixtures/fake-host-runtime.mjs`), and
 `cli/test/runtime/llo-run.test.mjs` holds the LLO path to a scripted LLO.
+
+## Amendment 2026-12-22 — a stopped command ends by its signal (`cloister-ca2582`)
+
+The two amendments above end a stopped command with 128 plus the number of
+the signal that asked. A shell reports a command a signal ended with that
+number too, so `$?` cannot tell them apart, but the caller that waited for
+the command can, and some act on the difference:
+
+- **bash** (non-interactive, measured with bash 5.2): a script whose
+  foreground command Ctrl-C ended by SIGINT ends there, by SIGINT, while one
+  whose command exited 130 runs its next line. bash waits for its command and
+  then decides by how the command ended, the "wait and cooperative exit" that
+  Martin Cracauer's *Proper handling of SIGINT/SIGQUIT* describes.
+- **systemd**: [systemd.service(5)](https://manpages.ubuntu.com/manpages/noble/man5/systemd.service.5.html)
+  (systemd 255) counts as a clean exit "exit code of 0; for types other than
+  Type=oneshot, one of the signals SIGHUP, SIGINT, SIGTERM, or SIGPIPE", and
+  `Restart=on-failure` restarts a service that "exits with a non-zero exit
+  code, is terminated by a signal (including on core dump, but excluding the
+  aforementioned four signals)". An exit with 143 after the SIGTERM systemd
+  sent to stop the service is a failure.
+
+The settled answer is to stop, clean up, and then end by the same signal:
+git, once its temporary files are removed, takes its handler off the signal
+and raises it again (`sigchain_pop`, then `raise`); Python ends by SIGINT
+when a KeyboardInterrupt is not handled (measured with 3.13: the caller sees
+SIGINT); GNU `timeout` ends by the signal its command ended by (measured with
+coreutils 9.4), and the `signal-exit` and `foreground-child` packages do the
+same for Node.
+
+- **A command a stop signal stopped ends by that signal.** `listenForStop`
+  records the first stop signal it hears for its source, before it calls
+  anything (`stopSignalHeard`). The CLI's root ends through `endWith`
+  (`cli/lib/child-processes.mjs`): it sets the command's status, and when the
+  status is the one a shell gives the recorded signal, it removes the
+  signal's listeners as the process exits and sends the signal to itself.
+  Only `exit` listeners added before it run, and output Node holds for a
+  pipe is written first. A status set later decides: a command that fails
+  after a stop ends with its own status, not by the signal.
+- **SIGQUIT exits with 131.** Its default action writes a core (POSIX
+  `<signal.h>`, action "A"); the other three end the process and write
+  nothing. GNU `timeout` turns off its own core dumps before it raises a
+  signal (`prctl`) and exits with 128 plus the number where it cannot; a Node
+  process cannot turn them off, so a command SIGQUIT stopped exits with 131,
+  which a shell reports as it reports SIGQUIT.
+- **Output whose reader is gone ends with 141.** Node ignores SIGPIPE, so a
+  write to a pipe nobody reads fails with EPIPE instead, which is a stop
+  with SIGPIPE's status but no signal. It is not raised.
+- **A child's own end is reported, not raised.** A host runtime, a workerd
+  or a harness that a signal ended by itself gives the command 128 plus that
+  signal's number: the command was not stopped. While `cloister run`'s
+  harness runs, Ctrl-C and SIGQUIT are the harness's
+  ([RUNNING.md](../RUNNING.md#how-a-run-ends)), and its status decides.
+- **What a raise leaves.** A pipe a command shares with its caller is left
+  non-blocking when the command ends by a raised signal, as Node leaves one
+  when SIGHUP or SIGKILL ends it, since libuv restores a pipe's flags only
+  at an exit. A terminal is unaffected.
+- **The launchers rank their ends as `cluster up` does.** `task cluster:dev`
+  ends with the highest status a process that ended by itself gave it; with
+  at least 1 when a stop had to kill a process, or left one whose output is
+  still open; and otherwise by the signal that stopped it. It ended with 0
+  after a stop. `cloister dev serve` ended with 0 once a stop had ended the
+  router; it now ends by the signal, and with 1 when the router had to be
+  killed. `task serve:local`, `task harness:dev` and the stub companion end
+  by the signal that stopped them.
+
+The rails: `cli/test/child-processes.test.mjs` holds the record and `endWith`
+to a stand-in for the process, and starts real processes that each stop
+signal stops, with more output pending than a pipe holds, and reads all of
+it. `cli/test/runtime/runtime-tool-stops.test.mjs` runs `cloister artifacts
+pull` in a bash script that Ctrl-C stops and reads that the script ended
+there. The tests that send a real command each stop
+(`cluster-up-process`, `compose-up-process`, `runtime-run-process`,
+`runtime-tool-stops`, `test-runner`, `dev/test/cluster-dev.test.mjs`) read
+the signal it ended by, and CI's compose-hold job reads it from `up` running
+a real compose (`dev/compose-up-images.mjs`). `lint:stop-listeners`
+(`lint/stop-listeners.mjs`) holds the one place a stop signal is heard:
+`listenForStop` listens on the source of signals it is given, `process` by
+default, and the rail refuses a listener added on `process` for a stop
+signal, or for an event the call does not write as text.

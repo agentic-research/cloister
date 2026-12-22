@@ -34,7 +34,6 @@ import { FlagsError, parseFlags } from "../lib/flags.mjs";
 
 /** The `cluster` subcommands, each parsed from its declaration in cli/surface.mjs. */
 export const DECLARED_PARSE = Object.freeze(["generate", "resolve", "up", "down", "k8s", "lower", "graph"]);
-import { startedAsScript } from "../lib/started-as-script.mjs";
 import { signalStatus } from "../lib/stop-signals.mjs";
 import { helpFor } from "../help.mjs";
 
@@ -581,8 +580,4 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     // A compose that a signal ended is reported as a shell reports it.
     child.on("close", (code, signal) => res(code ?? (signal ? signalStatus(signal) : 1)));
   });
-}
-
-if (startedAsScript(import.meta)) {
-  main().then((c) => process.exit(c));
 }

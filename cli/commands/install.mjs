@@ -200,7 +200,8 @@ function binDirIsOnPath(binDir, env) {
  * of the installed command) runs in a process group of its own, which the
  * first request ends, and the command ends with 128 plus the signal's number
  * (141 for an output whose reader is gone, 1 for another output it cannot
- * write).
+ * write). After a stop signal, the CLI's root ends by that signal (`endWith`,
+ * ../lib/child-processes.mjs).
  */
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;

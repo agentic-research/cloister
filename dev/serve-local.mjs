@@ -97,9 +97,9 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { constants } from "node:os";
 import { isAbsolute, join } from "node:path";
 
+import { endWith, listenForStop, stopSignalHeard } from "../cli/lib/child-processes.mjs";
 import { secretVariableLines, secretVariables } from "../cli/lib/cluster/compose-placement.mjs";
 import { envSource, hostTarget } from "../cli/lib/cluster/connections.mjs";
 import { GATEWAY_BINDINGS, GATEWAY_CONFIG_FILE, gatewayServiceBindings } from "../cli/lib/cluster/gateway-config.mjs";
@@ -109,7 +109,7 @@ import { gatewayValueRows } from "../cli/lib/cluster/hosts.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { addressFlags, authorityOf, hostBindings } from "../cli/lib/cluster/worker-connections.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
-import { STOP_SIGNALS } from "../cli/lib/stop-signals.mjs";
+import { signalStatus } from "../cli/lib/stop-signals.mjs";
 import { TRUSTED_CERTIFICATES } from "../lint/lib/workerd-config.mjs";
 
 /**
@@ -358,15 +358,20 @@ async function main(argv) {
   }
   const workerd = workerdBinary();
   const child = spawn(workerd, serveArgs({ store, addresses, extra }), { stdio: "inherit", env: environment });
-  // Each signal that asks this to stop asks workerd to, and this ends when it
-  // does, with its status: one this did not hear (SIGQUIT, once) ended this
-  // and left workerd serving.
-  for (const signal of STOP_SIGNALS) process.on(signal, () => child.kill("SIGTERM"));
+  // Each signal that asks this to stop asks workerd to, and this ends when
+  // workerd does: by the first of them (`endWith`), or with workerd's status
+  // when none asked. One this did not hear (SIGQUIT, once) ended this and left
+  // workerd serving.
+  const askWorkerd = () => child.kill("SIGTERM");
+  listenForStop({ streams: [], onStop: askWorkerd, onSignalAgain: askWorkerd });
   child.on("error", (e) => {
     console.error(`serve:local: could not start ${workerd}: ${e.message}`);
     process.exit(1);
   });
-  child.on("exit", (code, signal) => process.exit(code ?? 128 + (constants.signals[signal] ?? 0)));
+  child.on("exit", (code, signal) => {
+    const stopped = stopSignalHeard();
+    endWith(stopped !== null ? signalStatus(stopped) : code ?? signalStatus(signal), { now: true });
+  });
 }
 
 if (startedAsScript(import.meta)) await main(process.argv.slice(2));

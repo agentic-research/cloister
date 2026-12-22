@@ -3,8 +3,9 @@
 // Run with:  node --test cli/test/runtime/pull-inputs.test.mjs
 //
 // Tests for the ref-resolution helpers in artifacts-pull.mjs (ociPullRef
-// precedence + collectOciRefs lockfile walk), and for the command, run with a
-// container runtime that records what it is asked to pull.
+// precedence + collectOciRefs lockfile walk), and for the command, run as
+// `cloister artifacts pull` with a container runtime that records what it is
+// asked to pull.
 // cli/test/runtime/runtime-tool-stops.test.mjs holds what stops a pull.
 
 import { test } from "node:test";
@@ -35,7 +36,7 @@ import { resolveComposeCmd } from "../../commands/cluster.mjs";
 import { engineFor } from "../../lib/cluster/compose-up.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const PULL_SCRIPT = resolve(HERE, "../../..", "cli", "commands", "artifacts-pull.mjs");
+const CLOISTER = resolve(HERE, "../../..", "bin", "cloister.mjs");
 
 // ── ociPullRef: ADR-0038 precedence ──────────────────────────────────
 
@@ -246,7 +247,7 @@ function withPullFixture({ pinned = true, lockText }, fn) {
 }
 
 function runPull(args, fixture) {
-  return spawnSync("node", [PULL_SCRIPT, ...args], {
+  return spawnSync(process.execPath, [CLOISTER, "artifacts", "pull", ...args], {
     encoding: "utf8",
     env: {
       ...process.env,

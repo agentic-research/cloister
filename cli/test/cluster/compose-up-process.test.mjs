@@ -107,14 +107,19 @@ async function startUp({ env = {}, args = [] } = {}) {
 
 const lines = (text, pattern) => text.split("\n").filter((line) => pattern.test(line));
 
-test("SIGTERM, SIGHUP or SIGQUIT sent to up alone stops the cluster with compose stop, never signalling compose; up ends with 128 plus its number", async () => {
-  for (const [signal, status] of [["SIGTERM", 143], ["SIGHUP", 129], ["SIGQUIT", 131]]) {
+test("SIGTERM, SIGHUP or SIGQUIT sent to up alone stops the cluster with compose stop, never signalling compose; up then ends by the signal, or with 131 for SIGQUIT, which would write a core", async () => {
+  const endings = [
+    ["SIGTERM", { code: null, signal: "SIGTERM" }],
+    ["SIGHUP", { code: null, signal: "SIGHUP" }],
+    ["SIGQUIT", { code: 131, signal: null }],
+  ];
+  for (const [signal, ending] of endings) {
     const up = await startUp();
     try {
       await up.waitFor(up.composeEvents, /^up \d+ start$/m);
       up.child.kill(signal);
       const ended = await up.exited();
-      assert.deepEqual(ended, { code: status, signal: null }, `${signal}\n${up.out.stderr}`);
+      assert.deepEqual(ended, ending, `${signal}\n${up.out.stderr}`);
       assert.match(up.out.stderr, new RegExp(`${signal}: stopping the cluster: `), signal);
       const events = up.composeEvents();
       assert.equal(lines(events, /^stop \d+ end$/).length, 1, `${signal}: stopped once\n${events}`);
@@ -127,7 +132,7 @@ test("SIGTERM, SIGHUP or SIGQUIT sent to up alone stops the cluster with compose
   }
 });
 
-test("Ctrl-C reaches compose and up both: compose stops the cluster, up stops what it left, and ends with 130", async () => {
+test("Ctrl-C reaches compose and up both: compose stops the cluster, up stops what it left, and ends by SIGINT", async () => {
   const up = await startUp({ env: { FAKE_GRACE_HOLD: "1" } });
   try {
     await up.waitFor(up.composeEvents, /^up \d+ start$/m);
@@ -136,7 +141,7 @@ test("Ctrl-C reaches compose and up both: compose stops the cluster, up stops wh
     assert.deepEqual(lines(up.composeEvents(), /^stop /), [], "up leaves the stop to compose while compose runs");
     writeFileSync(join(up.state, "release"), "");
     const ended = await up.exited();
-    assert.deepEqual(ended, { code: 130, signal: null }, up.out.stderr);
+    assert.deepEqual(ended, { code: null, signal: "SIGINT" }, up.out.stderr);
     const events = up.composeEvents();
     assert.equal(lines(events, /^up \d+ SIGINT$/).length, 1, `compose heard Ctrl-C once\n${events}`);
     assert.equal(lines(events, /^stop \d+ end$/).length, 1, `up stopped what compose left\n${events}`);
@@ -147,7 +152,7 @@ test("Ctrl-C reaches compose and up both: compose stops the cluster, up stops wh
   }
 });
 
-test("a SIGINT sent to up alone waits for compose; a second stops the cluster, and up ends with 130", async () => {
+test("a SIGINT sent to up alone waits for compose; a second stops the cluster, and up ends by SIGINT", async () => {
   const up = await startUp();
   try {
     await up.waitFor(up.composeEvents, /^up \d+ start$/m);
@@ -155,7 +160,7 @@ test("a SIGINT sent to up alone waits for compose; a second stops the cluster, a
     await up.waitFor(() => up.out.stderr, /SIGINT: compose stops the cluster on Ctrl-C; waiting/);
     up.child.kill("SIGINT");
     const ended = await up.exited();
-    assert.deepEqual(ended, { code: 130, signal: null }, up.out.stderr);
+    assert.deepEqual(ended, { code: null, signal: "SIGINT" }, up.out.stderr);
     assert.match(up.out.stderr, new RegExp(`SIGINT again: stopping the cluster: ${up.shown("stop")}`));
     const events = up.composeEvents();
     assert.equal(lines(events, /^stop \d+ end$/).length, 1, events);
@@ -187,13 +192,13 @@ test("a third signal kills the cluster and ends up's own stop; up ends with 1", 
   }
 });
 
-test("a stop while the engine is asked ends the engine command and starts nothing; up ends with 143", async () => {
+test("a stop while the engine is asked ends the engine command and starts nothing; up ends by SIGTERM", async () => {
   const up = await startUp({ env: { FAKE_ENGINE_HOLD: "ps" } });
   try {
     await up.waitFor(up.engineEvents, /^ps \d+ held$/m);
     up.child.kill("SIGTERM");
     const ended = await up.exited();
-    assert.deepEqual(ended, { code: 143, signal: null }, up.out.stderr);
+    assert.deepEqual(ended, { code: null, signal: "SIGTERM" }, up.out.stderr);
     assert.match(up.out.stderr, /SIGTERM: stopping; nothing was started/);
     assert.equal(lines(up.engineEvents(), /^ps \d+ SIGTERM$/).length, 1, "the engine command was stopped by its group");
     assert.equal(up.composeEvents(), "", "compose was never started");
@@ -203,14 +208,14 @@ test("a stop while the engine is asked ends the engine command and starts nothin
   }
 });
 
-test("up -d: a stop waits for compose to end and leaves what it started running; up ends with 143", async () => {
+test("up -d: a stop waits for compose to end and leaves what it started running; up ends by SIGTERM", async () => {
   const up = await startUp({ args: ["-d"], env: { FAKE_DETACH_MS: "1000" } });
   try {
     await up.waitFor(up.composeEvents, /^up-d \d+ start$/m);
     up.child.kill("SIGTERM");
     await up.waitFor(() => up.out.stderr, /SIGTERM: waiting for compose \(pid \d+\) to end/);
     const ended = await up.exited();
-    assert.deepEqual(ended, { code: 143, signal: null }, up.out.stderr);
+    assert.deepEqual(ended, { code: null, signal: "SIGTERM" }, up.out.stderr);
     const events = up.composeEvents();
     assert.equal(lines(events, /^up-d \d+ end$/).length, 1, events);
     assert.deepEqual(lines(events, /^(stop|kill) /), [], "nothing was stopped");

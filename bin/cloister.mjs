@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { GlobalOptionsError, parseGlobalOptions } from "../cli/lib/global-options.mjs";
 import { helpFor } from "../cli/help.mjs";
+import { endWith } from "../cli/lib/child-processes.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -58,6 +59,8 @@ export async function run(argv = process.argv.slice(2), io = process) {
   }
 }
 
+// A command that stopped for a signal ends by it, once what it wrote is
+// written (cli/lib/child-processes.mjs).
 if (startedAsScript(import.meta)) {
-  process.exitCode = await run();
+  endWith(await run());
 }

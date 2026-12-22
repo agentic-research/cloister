@@ -118,14 +118,18 @@ function startRun({ env = {}, args = [], stdin = "ignore", hostRuntime } = {}) {
   };
 }
 
+// cloister ends by the signal that stopped it, but for SIGQUIT, which would
+// write a core: it exits with SIGQUIT's status (`endWith`).
+const ending = (signal) => (signal === "SIGQUIT" ? { code: signalStatus(signal), ended: null } : { code: null, ended: signal });
+
 for (const signal of STOP_SIGNALS) {
-  test(`${signal} sent to cloister alone reaches the host runtime, and cloister ends with ${signalStatus(signal)} once it has stopped`, async () => {
+  test(`${signal} sent to cloister alone reaches the host runtime, and cloister ends ${signal === "SIGQUIT" ? "with 131" : "by it"} once it has stopped`, async () => {
     const run = startRun({ env: { FAKE_STOP_MS: "200" } });
     try {
       await run.did(/ bound$/m);
       run.child.kill(signal);
       const { code, signal: ended } = await run.exited();
-      assert.deepEqual({ code, ended }, { code: signalStatus(signal), ended: null }, run.said());
+      assert.deepEqual({ code, ended }, ending(signal), run.said());
       // The host runtime heard the signal and ended before cloister did.
       assert.deepEqual(run.events().map(([, what]) => what), ["start", "bound", signal, "exit"], run.said());
       assert.match(run.out.stderr, new RegExp(`cloister runtime run: ${signal}: stopping the run`));
