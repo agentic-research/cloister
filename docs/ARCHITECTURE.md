@@ -355,17 +355,20 @@ sequenceDiagram
     C->>R: POST /mcp tools/call bead_create
     R->>ME: match → /mcp
     ME->>BB: handles("bead_create") → true
-    BB->>DO: stub.fetch — keyed by args.repo
-    DO-->>BB: {id, state}
-    BB-->>ME: result
+    BB->>DO: tools/call bead_create, to the object args.repo names
+    DO-->>BB: CallToolResult, its value one text
+    BB-->>ME: the result, whole
     ME-->>C: {content:[{type:"text", text:"..."}]}
 ```
 
-That is the path when the lease gate is off. When it enforces, `bead_create`
-alone is intercepted and run by `routes/bead-create-orchestrator.ts`, which
-writes the canonical bytes to BlobStore, creates the bead, and records an
-attestation in TrustStore against the certificate that authorized the call
-(ADR-0012). Other bead methods stay inside the one Durable Object.
+That is the path when the lease gate is off. The store answers MCP's
+`tools/call` as an MCP server does, and the backend reads its answer as an
+upstream's (`upstreamToolCall`, ADR-0015, amended 2026-12-22). When the gate
+enforces, `bead_create` alone is intercepted and run by
+`routes/bead-create-orchestrator.ts`, which writes the canonical bytes to
+BlobStore, creates the bead, and records an attestation in TrustStore against
+the certificate that authorized the call (ADR-0012). The store's other tools
+stay inside the one Durable Object.
 
 ### lsp_hover — MCP proxy to ley-line-open
 

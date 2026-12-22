@@ -7,31 +7,43 @@
  *                  (e.g. "repo", "session_id")
  *   - `tools`    — full McpTool list this backend advertises
  *
- * Dispatch: forward the JSON-RPC inner call to the DO; unwrap result;
- * convert errors to JsonRpcInvocationError.
+ * Dispatch: the call is MCP's `tools/call`, sent to the Durable Object the
+ * key argument names, and its answer is read as every backend reads an MCP
+ * upstream's (`upstreamToolCall`): the object's JSON-RPC error is its refusal
+ * of the call, and its result, with `isError` where the tool failed, is
+ * forwarded whole (ADR-0015, amended 2026-12-22).
  *
  * Which calls are its own is the rule of every backend whose tools are
  * declared (`DeclaredTools`, src/manifest/spec.ts): the tools it declares.
- * The manifest's `handlesPrefix` (set at construction by the runtime
- * registry) names them in a refusal.
  */
 
-import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../types.ts";
+import type { Env, McpTool } from "../../types.ts";
 import { bindingNamed } from "../../core-env.ts";
-import { JsonRpcInvocationError, valueResult, type CallToolResult, type ToolBackend } from "../../backends.ts";
+import {
+  INTERNAL_ERROR,
+  INVALID_PARAMS,
+  JsonRpcInvocationError,
+  upstreamToolCall,
+  type CallToolResult,
+  type ToolBackend,
+} from "../../backends.ts";
 import type { DoBackend } from "../types.ts";
 import { DeclaredTools } from "../spec.ts";
+
+/**
+ * The URL a call to a Durable Object is made at. A stub delivers a request to
+ * its object whatever the URL names, so it names no host: `.invalid` is
+ * reserved for a name that resolves nowhere (RFC 2606 §2).
+ */
+const DURABLE_OBJECT_URL = "https://durable-object.invalid/";
 
 export class DurableObjectToolBackend implements ToolBackend {
   private readonly spec: DoBackend;
 
-  private readonly handlesPrefix: string;
-
   private readonly declared: DeclaredTools;
 
-  constructor(spec: DoBackend, handlesPrefix: string) {
+  constructor(spec: DoBackend) {
     this.spec = spec;
-    this.handlesPrefix = handlesPrefix;
     this.declared = new DeclaredTools(spec.tools);
   }
 
@@ -47,32 +59,20 @@ export class DurableObjectToolBackend implements ToolBackend {
     const ns = bindingNamed(env, this.spec.binding);
     if (!isNamespace(ns)) {
       throw new JsonRpcInvocationError(
-        -32603,
+        INTERNAL_ERROR,
         `manifest: env has no Durable Object namespace bound as "${this.spec.binding}"`,
       );
     }
-    const key = String(args[this.spec.keyArg] ?? "");
-    if (!key) {
+    // The key names the object the call goes to, so a call that names none is
+    // refused here, by the argument's name, as the tool's schema refuses it.
+    const key = args[this.spec.keyArg];
+    if (typeof key !== "string" || key === "") {
       throw new JsonRpcInvocationError(
-        -32602,
-        `${this.spec.keyArg} is required for ${this.handlesPrefix}* tools`,
+        INVALID_PARAMS,
+        `${toolName}: invalid arguments: ${this.spec.keyArg}: a non-empty string is required, which names the Durable Object the call goes to`,
       );
     }
-
-    const stub = ns.get(ns.idFromName(key));
-    const innerReq: JsonRpcRequest = {
-      jsonrpc: "2.0", method: toolName, params: args, id: 0,
-    };
-    const res = await stub.fetch(new Request("https://internal/", {
-      method:  "POST",
-      body:    JSON.stringify(innerReq),
-      headers: { "Content-Type": "application/json" },
-    }));
-    const body = await res.json<JsonRpcResponse>();
-    if (body.error) {
-      throw new JsonRpcInvocationError(body.error.code, body.error.message);
-    }
-    return valueResult(body.result);
+    return upstreamToolCall(this.spec.binding, ns.get(ns.idFromName(key)), DURABLE_OBJECT_URL, toolName, args);
   }
 }
 

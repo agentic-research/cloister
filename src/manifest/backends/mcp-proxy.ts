@@ -866,7 +866,7 @@ export class McpProxyToolBackend implements ToolBackend {
 
     if (body.error !== undefined) throw upstreamRpcRefusal("upstream", body.error);
 
-    return upstreamToolResult(body.result);
+    return upstreamToolResult("upstream", body.result);
   }
 
   /**

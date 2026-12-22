@@ -5,6 +5,7 @@ import { MAX_REQUEST_BODY_BYTES, McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
 import { MASTER_PUBKEY_B64_STD, NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
 import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.ts";
+import { shippedMcpRoute } from "./helpers/shipped-gateway.ts";
 import { ERR_BAD_REQUEST_SIG } from "../src/routes/lease-middleware.ts";
 import { _resetCache } from "../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../src/storage/bundle-canonical.ts";
@@ -185,19 +186,15 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // window. signedMcpRequest signs canonical bytes with the fixture's
     // ephemeral key at `tsMs: Date.now()`, so clock-skew passes too.
     //
-    // 2026-05-10 cloister-492c08: this test previously expected -32601
-    // ("unknown tool") because McpEdgeRoute had no backends registered
-    // and `bead_create` fell through to the post-gate dispatch error.
-    // The cross-DO orchestrator interceptor now handles `bead_create`
-    // INSIDE McpEdgeRoute (regardless of backends), so the call now
-    // succeeds end-to-end: BlobStore.put → BeadStore.writeBead →
-    // TrustStore.applyAttestation. The new "lease gate passed" signal
-    // is "HTTP 200 with a successful bead-create result body", for a
-    // call whose arguments are bead_create's schema's.
+    // The edge is the shipped gateway's, which declares bead_create, so a
+    // leased call runs the cross-DO orchestrator end-to-end: BlobStore.put →
+    // BeadStore.writeBead → TrustStore.applyAttestation. The "lease gate
+    // passed" signal is "HTTP 200 with a successful bead-create result body",
+    // for a call whose arguments are bead_create's schema's.
     _resetCache();
     const root = await makeRootKey();
     const bundle = await makeBundleResponder(root.privateKey);
-    const route = new McpEdgeRoute([]);
+    const route = shippedMcpRoute();
 
     const { request } = await signedMcpRequest({
       method: "tools/call",
@@ -238,7 +235,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       params: { name: "bead_create", arguments: { repo: "/repos/foo", labels: "one" } },
       tsMs: Date.now(),
     });
-    const res = await new McpEdgeRoute([]).handle(request, envWith(
+    const res = await shippedMcpRoute().handle(request, envWith(
       { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
       async () => Response.json(bundle),
     ));
@@ -250,6 +247,28 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     expect(body.error?.message.startsWith(prefix)).toBe(true);
     const problems = body.error!.message.slice(prefix.length).split("; ");
     expect(problems.map((problem) => problem.slice(0, problem.indexOf(":")))).toEqual(["title", "labels"]);
+  });
+
+  it("refuses a leased call of a tool its route does not declare, bead_create among them", async () => {
+    // The edge calls only the tools its route declares, whether or not the
+    // lease gate is on, so bead_create reaches the orchestrator only through
+    // a route that declares it (src/routes/mcp.ts).
+    _resetCache();
+    const root = await makeRootKey();
+    const bundle = await makeBundleResponder(root.privateKey);
+    const { request } = await signedMcpRequest({
+      method: "tools/call",
+      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "leased" } },
+      tsMs: Date.now(),
+    });
+    const res = await new McpEdgeRoute([]).handle(request, envWith(
+      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
+      async () => Response.json(bundle),
+    ));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { result?: unknown; error?: unknown };
+    expect(body.result).toBeUndefined();
+    expect(body.error).toEqual({ code: -32602, message: "unknown tool: bead_create" });
   });
 
   // The lease signs the body's bytes as sent (interlace-spec 0.1.0 §3.2), and
@@ -267,7 +286,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
       _resetCache();
       const root = await makeRootKey();
       const bundle = await makeBundleResponder(root.privateKey);
-      return new McpEdgeRoute([]).handle(request, envWith(
+      return shippedMcpRoute().handle(request, envWith(
         { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
         async () => Response.json(bundle),
       ));

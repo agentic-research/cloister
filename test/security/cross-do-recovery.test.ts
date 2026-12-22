@@ -51,6 +51,7 @@ import type { PendingAttestation } from "../../src/storage/pending-attestations.
 import { runBeadCreateOrchestrator } from "../../src/routes/bead-create-orchestrator.ts";
 import { JsonRpcInvocationError } from "../../src/backends.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
+import { storedBead, storedBeads } from "../helpers/bead-store.ts";
 import type { Digest } from "../../src/storage/types.ts";
 
 // ── Fault-injection seam (test-only — see src/trust-store.ts header) ────
@@ -292,23 +293,13 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     const faultedBeadId = faulted.bead_id!;
 
     // ── Assertion 1: bead row IS in BeadStore (step 2 succeeded).
-    //                Read it back via the standard JSON-RPC method.
-    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath));
-    const getReq = new Request("https://bead-store.invalid/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", method: "bead_get",
-        params: { id: faultedBeadId }, id: 1,
-      }),
-    });
-    const getRes = await beadStore.fetch(getReq);
-    const getBody = await getRes.json() as { result?: { bead: { id: string; title: string; content_hash?: string } } };
-    expect(getBody.result?.bead.id).toBe(faultedBeadId);
-    expect(getBody.result?.bead.title).toBe("during-fault");
+    //                Read it back through the store's own bead_list.
+    const stored = await storedBead(env, repoPath, faultedBeadId);
+    expect(stored?.id).toBe(faultedBeadId);
+    expect(stored?.title).toBe("during-fault");
     // cloister-492c08: bead row carries the content_hash linking it to
     // the BlobStore digest + the pending attestation row.
-    expect(getBody.result?.bead.content_hash).toBe(faultedDigest);
+    expect(stored?.content_hash).toBe(faultedDigest);
 
     // ── Assertion 2: NO new attestation row in TrustStore (step 3
     //                injected to fail). Head still points at the prior
@@ -411,17 +402,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     //              We can't search by digest (BeadStore doesn't index by
     //              that), but a bead_list filtered to the test title is
     //              cheap and the DO is per-repo so isolation is intact.
-    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath));
-    const listReq = new Request("https://bead-store.invalid/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", method: "bead_list", params: {}, id: 1,
-      }),
-    });
-    const listRes = await beadStore.fetch(listReq);
-    const listBody = await listRes.json() as { result: { beads: { title: string }[] } };
-    expect(listBody.result.beads.filter(b => b.title === "blob-fault-case")).toEqual([]);
+    expect((await storedBeads(env, repoPath)).filter(b => b.title === "blob-fault-case")).toEqual([]);
 
     // ── Assertion: no attestation row in TrustStore for this peer.
     expect(await lastAttestation(peer)).toBeNull();
@@ -504,17 +485,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
 
     // ── Assertion: no bead row in BeadStore (write was faulted before
     //              the SQL INSERT ran).
-    const beadStore = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repoPath));
-    const listReq = new Request("https://bead-store.invalid/", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        jsonrpc: "2.0", method: "bead_list", params: {}, id: 1,
-      }),
-    });
-    const listRes = await beadStore.fetch(listReq);
-    const listBody = await listRes.json() as { result: { beads: { title: string }[] } };
-    expect(listBody.result.beads.filter(b => b.title === "bead-fault-case")).toEqual([]);
+    expect((await storedBeads(env, repoPath)).filter(b => b.title === "bead-fault-case")).toEqual([]);
 
     // ── Assertion: NO attestation row in TrustStore — the orchestrator
     //              correctly short-circuited on BeadStore failure and

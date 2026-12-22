@@ -659,6 +659,12 @@ export class McpEdgeRoute implements EdgeRoute {
     const name = params.name;
     const args = params.arguments ?? {};
 
+    // A tool no backend handles is a parameter of the call MCP refuses
+    // (`InvalidParamsError`, MCP 2026-07-28: "Unknown tool name"), whether or
+    // not the lease gate is on: the gateway calls only the tools it declares.
+    const backend = this.backends.find(b => b.handles(name));
+    if (!backend) return errResponse(req.id, INVALID_PARAMS, `unknown tool: ${name}`);
+
     // ── bead_create interceptor (cloister-492c08) ──────────────────────────
     //
     // `bead_create` is the §13.4 cross-DO state-boundary write. ADR-0012
@@ -666,12 +672,11 @@ export class McpEdgeRoute implements EdgeRoute {
     // orchestrator runs that pipeline as a single tool call.
     //
     // Active only when the lease gate is ON (i.e. `lease` is defined).
-    // In dev mode (INTERLACE_ROOT_PUBKEY unset), there is no cert/sig
-    // material to write an attestation against, so we fall through to
-    // the existing generic backend path — which still does the intra-DO
-    // INSERT, just without the attestation row. This is the same
-    // deployment-binding-presence pattern the rest of the lease surface
-    // uses; it is NOT a per-request bypass.
+    // With the gate off there is no cert/sig material to write an
+    // attestation against, so the call goes to the backend that declares
+    // the tool, the bead store, which writes the row with no attestation.
+    // The gate's posture is the deployment's (`resolveLeaseGate`); it is
+    // NOT a per-request bypass.
     if (name === "bead_create" && lease !== undefined) {
       try {
         const result = await runBeadCreateOrchestrator({
@@ -692,10 +697,6 @@ export class McpEdgeRoute implements EdgeRoute {
       }
     }
 
-    // A tool no backend handles is a parameter of the call MCP refuses
-    // (`InvalidParamsError`, MCP 2026-07-28: "Unknown tool name").
-    const backend = this.backends.find(b => b.handles(name));
-    if (!backend) return errResponse(req.id, INVALID_PARAMS, `unknown tool: ${name}`);
     // Pass the calling peer's fingerprint so HttpForward backends can
     // answer upstream `roots/list` reverse-RPCs from the per-peer cache
     // (cloister-65a30f). Anonymous-mode tests get the sentinel key.

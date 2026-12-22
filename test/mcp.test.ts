@@ -21,7 +21,7 @@ async function mcp<T = Record<string, unknown>>(method: string, params?: unknown
 
 async function tool(name: string, args: Record<string, unknown>) {
   return mcp<{
-    result?: { content: Array<{ type: string; text: string }> };
+    result?: { content: Array<{ type: string; text: string }>; isError?: boolean };
     error?: { code: number; message: string };
   }>("tools/call", { name, arguments: args });
 }
@@ -162,11 +162,12 @@ describe("bead_create", () => {
     expect(res.error!.code).toBe(-32602);
   });
 
-  it("every tool a Durable Object backend declares is a method its store serves", async () => {
+  it("every tool a Durable Object backend declares is one its store serves", async () => {
     // A backend's declared tools are the ones tools/list offers, and a call of
-    // one is a call of the store's method of that name. The store answers a
-    // method it does not serve with -32601, which would reach the client for a
-    // tool it was offered, so each declared tool must be one the store serves.
+    // one is MCP's tools/call of it, sent to the store. A store refuses a tool
+    // it does not serve as unknown, which would reach the client for a tool it
+    // was offered, so each declared tool must be one the store reads a call
+    // of: called with no arguments, it refuses them by the tool's schema.
     const declared: { binding: string; tool: string }[] = [];
     for (const route of shippedGateway.routes) {
       if (!("mcp" in route.kind) || !route.kind.mcp) continue;
@@ -180,14 +181,39 @@ describe("bead_create", () => {
     for (const { binding, tool } of declared) {
       const namespace = bindingNamed(env, binding) as DurableObjectNamespace;
       const store = namespace.get(namespace.idFromName(repo("served")));
-      const res = await store.fetch(new Request("https://internal/", {
+      const res = await store.fetch(new Request("https://durable-object.invalid/", {
         method:  "POST",
         headers: { "Content-Type": "application/json" },
-        body:    JSON.stringify({ jsonrpc: "2.0", method: tool, params: {}, id: 1 }),
+        body:    JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: tool, arguments: {} }, id: 1 }),
       }));
-      const body = await res.json<{ error?: { code: number } }>();
-      expect(body.error?.code, tool).not.toBe(-32601);
+      const body = await res.json<{ error?: { code: number; message: string } }>();
+      expect(body.error?.code, tool).toBe(-32602);
+      expect(body.error?.message.startsWith(`${tool}: invalid arguments: `), body.error?.message).toBe(true);
     }
+  });
+
+  it("refuses a call whose key argument names no Durable Object, by the argument's name", async () => {
+    for (const args of [{}, { repo: "" }, { repo: 5 }, { repo: ["/test/cloister/x"] }]) {
+      const res = await tool("bead_list", args);
+      expect(res.error, JSON.stringify(args)).toEqual({
+        code:    -32602,
+        message: "bead_list: invalid arguments: repo: a non-empty string is required, which names the Durable Object the call goes to",
+      });
+    }
+  });
+
+  it("passes on the store's refusal of a tool's arguments with MCP's code, after who refused them", async () => {
+    const res = await tool("bead_update", { repo: repo("refused"), id: 7 });
+    expect(res.result).toBeUndefined();
+    expect(res.error?.code).toBe(-32602);
+    expect(res.error?.message.startsWith("BEAD_STORE refused the call: bead_update: invalid arguments: id: ")).toBe(true);
+  });
+
+  it("answers a call of a bead the store does not hold with the tool's failure, in its result", async () => {
+    const r = repo("absent");
+    const res = await tool("bead_close", { repo: r, id: "absent" });
+    expect(res.error).toBeUndefined();
+    expect(res.result).toEqual({ content: [{ type: "text", text: `bead_close: ${r} holds no bead absent` }], isError: true });
   });
 });
 

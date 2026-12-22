@@ -438,8 +438,9 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   -32602 before anything is written, and the row it writes is the bead the
   digest is over (ADR-0003, amended 2026-12-22). `McpEdgeRoute.callTool` intercepts
   `tools/call bead_create` and delegates here when the lease gate is
-  on. Other bead methods (search, list, get, close, comment, update)
-  stay intra-DO. The `beads.content_hash` column links bead rows to
+  on. The store's other tools (search, list, close, comment, update)
+  stay intra-DO: the `durableObject` backend sends each to the store as
+  MCP's `tools/call` (`upstreamToolCall`, ADR-0015, amended 2026-12-22). The `beads.content_hash` column links bead rows to
   their canonical-bytes digest. Per cloister-492c08; threat model §8 +
   §11 row H.5.
 - **Inputs wire by capability, not by hand** — an input declares

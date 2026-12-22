@@ -5,7 +5,8 @@
 // cloister composes (`valueResult`), and the check every result passes before
 // the edge writes it (`writtenToolResult`). And an upstream's refusal of a
 // call, as the edge passes it on: its body, read to a bound
-// (`upstreamBodyText`), and its JSON-RPC error (`upstreamRpcRefusal`).
+// (`upstreamBodyText`), and its JSON-RPC error (`upstreamRpcRefusal`). And the
+// call every backend that speaks MCP's tools/call makes (`upstreamToolCall`).
 
 import { describe, it, expect } from "vitest";
 import {
@@ -20,9 +21,11 @@ import {
   upstreamBodyText,
   upstreamHttpRefusal,
   upstreamRpcRefusal,
+  upstreamToolCall,
   upstreamToolResult,
   valueResult,
   writtenToolResult,
+  type RequestTarget,
 } from "../src/backends.ts";
 
 /** One of each content block MCP 2026-07-28 defines. */
@@ -45,21 +48,21 @@ describe("upstreamToolResult", () => {
       resultType: "complete",
     };
     const { resultType: _, ...forwarded } = sent;
-    expect(upstreamToolResult(structuredClone(sent))).toEqual(forwarded);
+    expect(upstreamToolResult("upstream", structuredClone(sent))).toEqual(forwarded);
   });
 
   it("forwards a field MCP's schema leaves open, as a later revision may add one", () => {
     const sent = { content: [{ type: "text", text: "x", annotations: { audience: ["user"] }, later: 1 }], later: { a: 1 } };
-    expect(upstreamToolResult(structuredClone(sent))).toEqual(sent);
+    expect(upstreamToolResult("upstream", structuredClone(sent))).toEqual(sent);
   });
 
   it("reads a result with no resultType as complete, as MCP has a client read one from an earlier revision", () => {
-    expect(upstreamToolResult({ content: [] })).toEqual({ content: [] });
+    expect(upstreamToolResult("upstream", { content: [] })).toEqual({ content: [] });
   });
 
   it("refuses an interim result, which cloister cannot carry as final", () => {
     for (const resultType of ["input_required", "incomplete", ""]) {
-      expect(() => upstreamToolResult({ content: [], resultType })).toThrowError(
+      expect(() => upstreamToolResult("upstream", { content: [], resultType })).toThrowError(
         expect.objectContaining({ code: -32603, message: expect.stringContaining(`resultType ${JSON.stringify(resultType)}`) }),
       );
     }
@@ -67,7 +70,7 @@ describe("upstreamToolResult", () => {
 
   it("refuses an answer that is no result object", () => {
     for (const result of [undefined, null, "text", 42, [], [{ type: "text", text: "x" }]]) {
-      expect(() => upstreamToolResult(result)).toThrowError(
+      expect(() => upstreamToolResult("upstream", result)).toThrowError(
         expect.objectContaining({ code: -32603, message: "upstream answered tools/call with no result object" }),
       );
     }
@@ -86,7 +89,7 @@ describe("upstreamToolResult", () => {
       [{ content: [], _meta: "x" }, "_meta"],
     ];
     for (const [result, where] of cases) {
-      expect(() => upstreamToolResult(result), JSON.stringify(result)).toThrowError(
+      expect(() => upstreamToolResult("upstream", result), JSON.stringify(result)).toThrowError(
         expect.objectContaining({
           code: -32603,
           message: expect.stringMatching(new RegExp(`^upstream's tools/call result is not one MCP defines: .*${where.replace(".", "\\.")}`)),
@@ -96,7 +99,7 @@ describe("upstreamToolResult", () => {
   });
 
   it("drops the _meta keys MCP reserves, which describe the upstream's response, and keeps the upstream's own", () => {
-    const result = upstreamToolResult({
+    const result = upstreamToolResult("upstream", {
       content: [],
       _meta: {
         "io.modelcontextprotocol/serverInfo": { name: "upstream", version: "1" },
@@ -109,7 +112,7 @@ describe("upstreamToolResult", () => {
   });
 
   it("writes no _meta when the upstream wrote only reserved keys", () => {
-    expect(upstreamToolResult({ content: [], _meta: { "io.modelcontextprotocol/serverInfo": { name: "u", version: "1" } } }))
+    expect(upstreamToolResult("upstream", { content: [], _meta: { "io.modelcontextprotocol/serverInfo": { name: "u", version: "1" } } }))
       .toEqual({ content: [] });
   });
 });
@@ -328,5 +331,66 @@ describe("upstreamRpcRefusal", () => {
       expect(refusal.code, JSON.stringify(error)).toBe(INTERNAL_ERROR);
       expect(refusal.message, JSON.stringify(error)).toMatch(new RegExp(`^upstream answered with an error MCP does not define: .*${where}`));
     }
+  });
+});
+
+describe("upstreamToolCall", () => {
+  /** A target that answers every request with `answer`, and records each request it is sent. */
+  function answering(answer: () => Response | Promise<Response>): { target: RequestTarget; sent: Request[] } {
+    const sent: Request[] = [];
+    return { sent, target: { async fetch(request) { sent.push(request); return answer(); } } };
+  }
+  const json = (value: unknown, status = 200) =>
+    new Response(JSON.stringify(value), { status, headers: { "content-type": "application/json" } });
+
+  async function refusal(target: RequestTarget): Promise<JsonRpcInvocationError> {
+    try {
+      await upstreamToolCall("up", target, "https://up.invalid/mcp", "t", {});
+    } catch (error) {
+      if (error instanceof JsonRpcInvocationError) return error;
+      throw error;
+    }
+    throw new Error("the call was not refused");
+  }
+
+  it("sends MCP's tools/call, naming the tool and its arguments, and forwards the result whole", async () => {
+    const result = { content: EVERY_BLOCK, structuredContent: { n: 1 }, isError: true };
+    const { target, sent } = answering(() => json({ jsonrpc: "2.0", id: 0, result }));
+    expect(await upstreamToolCall("up", target, "https://up.invalid/mcp", "t", { a: [1, "b"] })).toEqual(result);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]!.method).toBe("POST");
+    expect(sent[0]!.url).toBe("https://up.invalid/mcp");
+    expect(sent[0]!.headers.get("content-type")).toBe("application/json");
+    expect(await sent[0]!.json()).toEqual({ jsonrpc: "2.0", id: 0, method: "tools/call", params: { name: "t", arguments: { a: [1, "b"] } } });
+  });
+
+  it("is an internal error naming who could not be reached", async () => {
+    const error = await refusal({ fetch: () => Promise.reject(new Error("connection refused")) });
+    expect(error).toMatchObject({ code: INTERNAL_ERROR, message: "up unreachable: connection refused" });
+  });
+
+  it("passes on an HTTP refusal as upstreamHttpRefusal writes it", async () => {
+    const error = await refusal(answering(() => new Response("busy", { status: 503 })).target);
+    expect(error).toMatchObject({ code: INTERNAL_ERROR, message: "up returned HTTP 503: busy" });
+  });
+
+  it("refuses a body that is not JSON, and JSON that is no JSON-RPC response", async () => {
+    const notJson = await refusal(answering(() => new Response("not json", { status: 200 })).target);
+    expect(notJson.code).toBe(INTERNAL_ERROR);
+    expect(notJson.message.startsWith("up answered with a body that is not JSON: ")).toBe(true);
+    for (const body of [null, [1], "text", 7]) {
+      const error = await refusal(answering(() => json(body)).target);
+      expect(error, JSON.stringify(body)).toMatchObject({ code: INTERNAL_ERROR, message: "up answered with JSON that is not a JSON-RPC response" });
+    }
+  });
+
+  it("passes on a JSON-RPC error as upstreamRpcRefusal writes it", async () => {
+    const error = await refusal(answering(() => json({ jsonrpc: "2.0", id: 0, error: { code: INVALID_PARAMS, message: "no" } })).target);
+    expect(error).toMatchObject({ code: INVALID_PARAMS, message: "up refused the call: no" });
+  });
+
+  it("refuses an answer with neither a result nor an error, naming who answered", async () => {
+    const error = await refusal(answering(() => json({ jsonrpc: "2.0", id: 0 })).target);
+    expect(error).toMatchObject({ code: INTERNAL_ERROR, message: "up answered tools/call with no result object" });
   });
 });

@@ -208,7 +208,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
 
 function toToolBackend(b: Backend): ToolBackend {
   const k = b.kind;
-  if ("durableObject" in k)  return new DurableObjectToolBackend(k.durableObject, b.handlesPrefix);
+  if ("durableObject" in k)  return new DurableObjectToolBackend(k.durableObject);
   if ("mcpProxy" in k)       return new McpProxyToolBackend(k.mcpProxy, b.handlesPrefix);
   if ("serviceBinding" in k) return new ServiceBindingToolBackend(k.serviceBinding);
   if ("udsForward" in k)     return new UdsForwardToolBackend(k.udsForward, b.handlesPrefix);

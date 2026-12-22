@@ -44,7 +44,7 @@ describe("DeclaredTools", () => {
 
 describe("the four kinds that declare their tools answer by one rule", () => {
   const kinds: Record<string, (prefix: string) => ToolBackend> = {
-    durableObject: (prefix) => new DurableObjectToolBackend({ binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend, prefix),
+    durableObject: () => new DurableObjectToolBackend({ binding: "BEAD_STORE", keyArg: "repo", tools: TOOLS } as DoBackend),
     serviceBinding: () => new ServiceBindingToolBackend({ binding: "BEADS", tools: TOOLS } as ServiceBindingBackend),
     leylineNet: (prefix) => new LeylineNetToolBackend({ companionUrlBinding: "COMPANION_URL", upstreamId: "beads", tools: TOOLS } as LeylineNetBackend, prefix),
     udsForward: (prefix) => new UdsForwardToolBackend({ socketPath: "/run/cloister-uds/beads.sock", tools: TOOLS } as UdsForwardBackend, prefix),

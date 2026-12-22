@@ -1,7 +1,9 @@
 /**
  * BeadStore — Durable Object with native SQLite.
  *
- * One instance per repo, keyed by stable DO name (hash of repo path).
+ * It answers MCP's `tools/call` for the bead tools (ADR-0015, amended
+ * 2026-12-22). One instance per repo, keyed by stable DO name (hash of repo
+ * path).
  * Schema matches rosary's bead model so cross-tool reads are trivial.
  *
  * Local dev:  `wrangler dev` runs workerd on-disk SQLite.
@@ -10,9 +12,22 @@
 
 import { DurableObject } from "cloudflare:workers";
 
-import type { Bead, BeadState, BeadPriority, Env, JsonRpcRequest, JsonRpcResponse } from "./types.ts";
+import type { Bead, BeadState, BeadPriority, Env, JsonRpcId, JsonRpcResponse } from "./types.ts";
 import { okResponse, errResponse } from "./types.ts";
+import {
+  INTERNAL_ERROR,
+  INVALID_PARAMS,
+  INVALID_REQUEST,
+  JsonRpcInvocationError,
+  METHOD_NOT_FOUND,
+  PARSE_ERROR,
+  toolErrorResult,
+  valueResult,
+  type CallToolResult,
+} from "./backends.ts";
 import type { Digest } from "./storage/types.ts";
+import { isServedTool, toolArguments } from "./tool-schemas/arguments.ts";
+import type { ArgsOf } from "./tool-schemas/index.ts";
 import { hexEncode } from "./wire/hex.ts";
 
 // ── TEST-ONLY — DO NOT USE IN PRODUCTION ─────────────────────────────────
@@ -34,10 +49,11 @@ import { hexEncode } from "./wire/hex.ts";
 //
 // We trip the fault inside `writeBead()` only — the cross-DO recovery
 // audit (§13.4) is concerned with `bead_create` as the entry point to
-// the multi-hop pipeline, whose step 2 is that write. The JSON-RPC
-// methods (`bead_create` called with no lease, `update`, `close`,
-// `comment`) are intra-DO single-SQL-statement writes per §13.4 and
-// don't participate in the cross-DO retry contract; no seam needed.
+// the multi-hop pipeline, whose step 2 is that write. The tools the store
+// serves itself (`bead_create` called with no lease, `bead_update`,
+// `bead_close`, `bead_comment`) are intra-DO writes, each one transaction
+// (§13.4), and don't participate in the cross-DO retry contract; no seam
+// needed.
 //
 // Reviewers: if you see code reading from `__cloisterTestFaults`
 // anywhere outside this seam-check site, that is a bug.
@@ -197,123 +213,157 @@ export class BeadStore extends DurableObject<Env> {
     return { ok: true };
   }
 
+  /**
+   * The store answers MCP's `tools/call` for the tools it serves, which the
+   * `durableObject` backend sends it (`upstreamToolCall`). Every answer is a
+   * JSON-RPC response: a request that is not one, a method other than
+   * `tools/call`, a tool it does not serve and arguments the tool's schema
+   * refuses are JSON-RPC errors, with the codes MCP and JSON-RPC give them.
+   * A tool that runs answers MCP's `CallToolResult`, its own failure inside
+   * it with `isError` set (MCP 2026-07-28; ADR-0015, amended 2026-12-22).
+   */
   override async fetch(request: Request): Promise<Response> {
     if (request.method !== "POST") {
       return new Response("method not allowed", { status: 405 });
     }
-    const req = await request.json<JsonRpcRequest>();
-    const res = this.dispatch(req);
-    return Response.json(res);
+    return Response.json(this.answer(await request.text()));
   }
 
-  private dispatch(req: JsonRpcRequest): JsonRpcResponse {
+  private answer(text: string): JsonRpcResponse {
+    let request: unknown;
     try {
-      switch (req.method) {
-        case "bead_create":  return this.create(req);
-        case "bead_update":  return this.update(req);
-        case "bead_search":  return this.search(req);
-        case "bead_list":    return this.list(req);
-        case "bead_get":     return this.get(req);
-        case "bead_close":   return this.close(req);
-        case "bead_comment": return this.addComment(req);
-        default:
-          return errResponse(req.id, -32601, `unknown method: ${req.method}`);
-      }
-    } catch (e) {
-      return errResponse(req.id, -32603, String(e));
+      request = JSON.parse(text);
+    } catch (error) {
+      return errResponse(null, PARSE_ERROR, `parse error: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    // A request is an object with `jsonrpc: "2.0"` and a method, and an id it
+    // carries is a string, a number or null (JSON-RPC 2.0 §4).
+    if (!isRecord(request) || request.jsonrpc !== "2.0" || typeof request.method !== "string" || !isRequestId(request.id)) {
+      return errResponse(null, INVALID_REQUEST, 'invalid request: a JSON-RPC 2.0 request has `jsonrpc: "2.0"`, a method, and an id that is a string, a number or null');
+    }
+    const id: JsonRpcId = request.id ?? null;
+    if (request.method !== "tools/call") {
+      return errResponse(id, METHOD_NOT_FOUND, `method not found: ${request.method}`);
+    }
+    const params = request.params;
+    if (!isRecord(params) || typeof params.name !== "string") {
+      return errResponse(id, INVALID_PARAMS, "tools/call: params name the tool to call");
+    }
+    try {
+      // A call that sends no arguments sends none; any it sends are read by the
+      // tool's schema, which refuses a value that is not an object.
+      return okResponse(id, this.callTool(params.name, params.arguments === undefined ? {} : params.arguments));
+    } catch (error) {
+      if (error instanceof JsonRpcInvocationError) return errResponse(id, error.code, error.message);
+      return errResponse(id, INTERNAL_ERROR, error instanceof Error ? error.message : String(error));
     }
   }
 
-  // ── CRUD ──────────────────────────────────────────────────────────────────
+  /** A call of the tool `name`, its arguments read by the tool's schema first (`toolArguments`). */
+  private callTool(name: string, args: unknown): CallToolResult {
+    if (!isServedTool(name)) {
+      throw new JsonRpcInvocationError(INVALID_PARAMS, `unknown tool: ${name}`);
+    }
+    switch (name) {
+      case "bead_create":  return this.create(toolArguments(name, args));
+      case "bead_update":  return this.update(toolArguments(name, args));
+      case "bead_search":  return this.search(toolArguments(name, args));
+      case "bead_list":    return this.list(toolArguments(name, args));
+      case "bead_close":   return this.close(toolArguments(name, args));
+      case "bead_comment": return this.addComment(toolArguments(name, args));
+    }
+  }
 
-  private create(req: JsonRpcRequest): JsonRpcResponse {
-    const p = req.params as Record<string, unknown>;
+  // ── The tools ─────────────────────────────────────────────────────────────
+
+  private create(a: ArgsOf<"bead_create">): CallToolResult {
     // A call reaches this method only when the lease gate is off: with a
     // lease, the edge runs bead_create through the cross-DO orchestrator
     // (src/routes/bead-create-orchestrator.ts), which writes through
     // `writeBead`. So this bead has no digest and no attestation: the store
-    // makes its id and leaves `content_hash` unset, whatever the caller
-    // sends. Such a row is what the §13.4 audit calls an "orphan row",
-    // flagged by the disclosure endpoint.
-    const id           = generateId();
-    const title        = String(p.title ?? "");
-    const description  = String(p.description ?? "");
-    const priority     = Number(p.priority ?? 0) as BeadPriority;
-    const labels       = JSON.stringify(p.labels ?? []);
-    const created_by   = p.created_by != null ? String(p.created_by) : null;
-    const repo         = String(p.repo ?? "");
-
+    // makes its id and leaves `content_hash` unset, and the schema refuses a
+    // caller's id or digest. Such a row is what the §13.4 audit calls an
+    // "orphan row", flagged by the disclosure endpoint. The origins a call
+    // declares are recorded in its attestation, so with none written they are
+    // recorded nowhere.
+    const id = generateId();
     this.query(
       `INSERT INTO beads (id, title, description, priority, labels, created_by, repo)
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      id, title, description, priority, labels, created_by, repo,
+      id, a.title, a.description ?? "", a.priority ?? 0, JSON.stringify(a.labels ?? []), a.created_by ?? null, a.repo,
     );
-
-    return okResponse(req.id, { id, title, state: "open" as BeadState, content_hash: null });
+    return valueResult({ id, title: a.title, state: "open" as BeadState, content_hash: null });
   }
 
-  private update(req: JsonRpcRequest): JsonRpcResponse {
-    const p   = req.params as Record<string, unknown>;
-    const id  = String(p.id ?? "");
-    const sets: string[]      = ["updated_at = datetime('now')"];
+  private update(a: ArgsOf<"bead_update">): CallToolResult {
+    const sets: string[]          = ["updated_at = datetime('now')"];
     const vals: SqlStorageValue[] = [];
-
-    if (p.title != null)       { sets.push("title = ?");       vals.push(String(p.title)); }
-    if (p.description != null) { sets.push("description = ?"); vals.push(String(p.description)); }
-    if (p.state != null)       { sets.push("state = ?");       vals.push(String(p.state)); }
-    if (p.priority != null)    { sets.push("priority = ?");    vals.push(Number(p.priority)); }
-    if (p.labels != null)      { sets.push("labels = ?");      vals.push(JSON.stringify(p.labels)); }
-    if (p.notes != null)       { sets.push("notes = ?");       vals.push(String(p.notes)); }
-
-    this.query(`UPDATE beads SET ${sets.join(", ")} WHERE id = ?`, ...vals, id);
-    return okResponse(req.id, { updated: true });
+    if (a.title !== undefined)       { sets.push("title = ?");       vals.push(a.title); }
+    if (a.description !== undefined) { sets.push("description = ?"); vals.push(a.description); }
+    if (a.state !== undefined)       { sets.push("state = ?");       vals.push(a.state); }
+    if (a.priority !== undefined)    { sets.push("priority = ?");    vals.push(a.priority); }
+    if (a.labels !== undefined)      { sets.push("labels = ?");      vals.push(JSON.stringify(a.labels)); }
+    if (a.notes !== undefined)       { sets.push("notes = ?");       vals.push(a.notes); }
+    const changed = this.query(`UPDATE beads SET ${sets.join(", ")} WHERE id = ? RETURNING id`, ...vals, a.id).toArray();
+    if (changed.length === 0) return noBead("bead_update", a);
+    return valueResult({ updated: true });
   }
 
-  private search(req: JsonRpcRequest): JsonRpcResponse {
-    const p     = req.params as Record<string, unknown>;
-    const query = `%${String(p.query ?? "").toLowerCase()}%`;
-    const rows  = this.query(
-      `SELECT * FROM beads WHERE LOWER(title) LIKE ? OR LOWER(description) LIKE ?
+  /**
+   * The beads whose title or description holds the query, the case of ASCII
+   * letters aside: SQLite's `lower()` folds those alone, on both sides. The
+   * query is text, not a pattern: `%` and `_` are themselves (`instr`, not
+   * `LIKE`).
+   */
+  private search(a: ArgsOf<"bead_search">): CallToolResult {
+    const rows = this.query(
+      `SELECT * FROM beads WHERE instr(lower(title), lower(?)) > 0 OR instr(lower(description), lower(?)) > 0
        ORDER BY updated_at DESC LIMIT 50`,
-      query, query,
+      a.query, a.query,
     );
-    return okResponse(req.id, { beads: cursorToBeads(rows) });
+    return valueResult({ beads: cursorToBeads(rows) });
   }
 
-  private list(req: JsonRpcRequest): JsonRpcResponse {
-    const p     = req.params as Record<string, unknown>;
-    const state = p.state != null ? String(p.state) : null;
-    const rows  = state != null
-      ? this.query(`SELECT * FROM beads WHERE state = ? ORDER BY updated_at DESC LIMIT 100`, state)
+  private list(a: ArgsOf<"bead_list">): CallToolResult {
+    const rows = a.state !== undefined
+      ? this.query(`SELECT * FROM beads WHERE state = ? ORDER BY updated_at DESC LIMIT 100`, a.state)
       : this.query(`SELECT * FROM beads ORDER BY updated_at DESC LIMIT 100`);
-    return okResponse(req.id, { beads: cursorToBeads(rows) });
+    return valueResult({ beads: cursorToBeads(rows) });
   }
 
-  private get(req: JsonRpcRequest): JsonRpcResponse {
-    const p    = req.params as Record<string, unknown>;
-    const id   = String(p.id ?? "");
-    const rows = this.query(`SELECT * FROM beads WHERE id = ?`, id);
-    const beads = cursorToBeads(rows);
-    if (beads.length === 0) return errResponse(req.id, 404, `bead not found: ${id}`);
-    return okResponse(req.id, { bead: beads[0] });
+  private close(a: ArgsOf<"bead_close">): CallToolResult {
+    const changed = this.query(`UPDATE beads SET state = 'done', updated_at = datetime('now') WHERE id = ? RETURNING id`, a.id).toArray();
+    if (changed.length === 0) return noBead("bead_close", a);
+    return valueResult({ closed: true });
   }
 
-  private close(req: JsonRpcRequest): JsonRpcResponse {
-    const p  = req.params as Record<string, unknown>;
-    const id = String(p.id ?? "");
-    this.query(`UPDATE beads SET state = 'done', updated_at = datetime('now') WHERE id = ?`, id);
-    return okResponse(req.id, { closed: true });
+  /** A comment on a bead the store holds: the comment and the bead's new `updated_at` are one write. */
+  private addComment(a: ArgsOf<"bead_comment">): CallToolResult {
+    return this.ctx.storage.transactionSync(() => {
+      const touched = this.query(`UPDATE beads SET updated_at = datetime('now') WHERE id = ? RETURNING id`, a.id).toArray();
+      if (touched.length === 0) return noBead("bead_comment", a);
+      this.query(`INSERT INTO comments (bead_id, body, author) VALUES (?, ?, ?)`, a.id, a.body, a.author ?? "unknown");
+      return valueResult({ commented: true });
+    });
   }
+}
 
-  private addComment(req: JsonRpcRequest): JsonRpcResponse {
-    const p       = req.params as Record<string, unknown>;
-    const bead_id = String(p.id ?? "");
-    const body    = String(p.body ?? "");
-    const author  = String(p.author ?? "unknown");
-    this.query(`INSERT INTO comments (bead_id, body, author) VALUES (?, ?, ?)`, bead_id, body, author);
-    this.query(`UPDATE beads SET updated_at = datetime('now') WHERE id = ?`, bead_id);
-    return okResponse(req.id, { commented: true });
-  }
+/**
+ * A call of a tool that names a bead the store does not hold: the tool ran and
+ * failed, so its failure is its result (`toolErrorResult`), and nothing is
+ * written.
+ */
+function noBead(tool: string, a: { repo: string; id: string }): CallToolResult {
+  return toolErrorResult(`${tool}: ${a.repo} holds no bead ${a.id}`);
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** Whether `value` is an id a request may carry, or no id: a string, a number or null. */
+function isRequestId(value: unknown): value is JsonRpcId | undefined {
+  return value === undefined || value === null || typeof value === "string" || typeof value === "number";
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────
