@@ -160,14 +160,17 @@ export function stopGroup(child, { graceMs = STOP_GRACE_MS } = {}) {
 
 /**
  * Run a program to its end, in a process group of its own, and stop the group
- * when `stop` is aborted. Its output is dropped and its standard error is the
- * command's, unless `stdout` and `stderr` say where each goes. `spawn` starts
- * it: node:child_process's, or what stands in for it in a test.
+ * when `stop` is aborted. It reads nothing, unless `stdin` is a descriptor
+ * open here, which it is given as its standard input. Its output is dropped
+ * and its standard error is the command's, unless `stdout` and `stderr` say
+ * where each goes. `spawn` starts it: node:child_process's, or what stands in
+ * for it in a test.
  *
  * @param {string} command
  * @param {string[]} args
  * @param {{spawn: Function, cwd?: string, env?: Record<string, string | undefined>,
- *          stdout?: Sink, stderr?: Sink, stop?: AbortSignal, graceMs?: number}} options
+ *          stdin?: number, stdout?: Sink, stderr?: Sink, stop?: AbortSignal,
+ *          graceMs?: number}} options
  * @returns {Promise<{status: number | null, signal: string | null, stdout: string, stderr: string}>}
  *   with the text of each stream that was captured, and "" for one that was not
  * @throws the stop's reason when `stop` is aborted, once the group has ended or
@@ -175,7 +178,7 @@ export function stopGroup(child, { graceMs = STOP_GRACE_MS } = {}) {
  *   started
  */
 export async function runInGroup(command, args, {
-  spawn, cwd, env, stdout = "ignore", stderr = "inherit", stop, graceMs,
+  spawn, cwd, env, stdin, stdout = "ignore", stderr = "inherit", stop, graceMs,
 }) {
   if (typeof spawn !== "function") throw new TypeError("runInGroup: spawn must be the function that starts a process");
   stop?.throwIfAborted();
@@ -184,7 +187,7 @@ export async function runInGroup(command, args, {
   const child = spawn(command, args, {
     cwd,
     env,
-    stdio: ["ignore", stdio(stdout), stdio(stderr)],
+    stdio: [stdin ?? "ignore", stdio(stdout), stdio(stderr)],
     detached: true,
   });
   const taken = { stdout: "", stderr: "" };

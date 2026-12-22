@@ -70,6 +70,12 @@ declare module "node:fs" {
   export function lstatSync(path: string): { isSymbolicLink(): boolean };
   export function accessSync(path: string, mode?: number): void;
   export const constants: { X_OK: number };
+  // ../dev/wrangler-env-files.mjs gives wrangler's reader a file under no
+  // name: made in a directory of its own, written at positions, and closed.
+  export function mkdtempSync(prefix: string): string;
+  export function openSync(path: string, flags: string, mode?: number): number;
+  export function writeSync(fd: number, buffer: Uint8Array, offset: number, length: number, position: number): number;
+  export function closeSync(fd: number): void;
 }
 
 declare module "node:crypto" {

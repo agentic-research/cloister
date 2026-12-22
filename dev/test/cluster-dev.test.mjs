@@ -314,7 +314,7 @@ test("the plan names each secret row of the gateway's host with the variable com
   ), r.stdout);
   assert.ok(plan.includes(
     `    env: LEVEL=debug CLOISTER_DO_STORAGE_DIR=${join(dir, "do")} ` +
-    "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true CLOUDFLARE_INCLUDE_PROCESS_ENV=false",
+    "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true CLOUDFLARE_INCLUDE_PROCESS_ENV=false DOTENV_KEY=",
   ), r.stdout);
   assert.deepEqual(plan.filter((line) => line.startsWith("    secret: ")), [
     "    secret: KEY is not given here. wrangler dev reads it from .env.local; compose and `task serve:local` read it from the variable GATEWAY_KEY",

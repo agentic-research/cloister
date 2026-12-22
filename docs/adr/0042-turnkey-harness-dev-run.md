@@ -245,11 +245,15 @@ the gateway could not parse what it read. `--setup-only` kept the file.
   (`--env-file`; `cli/lib/dev/wrangler-env-files.mjs`), a later file's value
   over an earlier one's: `task dev` and `task cluster:dev` the checkout's
   `.env.local`, and a run `.env.local` and then a file of its own. Each sets
-  two of wrangler's settings over the operator's environment,
-  `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true` and
-  `CLOUDFLARE_INCLUDE_PROCESS_ENV=false`, so wrangler binds the files it is
-  named and no variable of its own process. wrangler also loads each into its
-  own environment, which it starts workerd with.
+  three of wrangler's settings over the operator's environment,
+  `CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true`,
+  `CLOUDFLARE_INCLUDE_PROCESS_ENV=false` and an empty `DOTENV_KEY`, so
+  wrangler binds the files it is named, as they are written, and no variable
+  of its own process: where `DOTENV_KEY` is set, dotenv reads an encrypted
+  vault, `<file>.vault`, in a file's place. A file wrangler is named can set
+  `DOTENV_KEY` before it reads the next, so a launch refuses a file with a
+  vault beside it. wrangler also loads each into its own environment, which
+  it starts workerd with.
 - **The run's file is its own.** It is `gateway.env`, readable by the
   operator alone and created only where none exists, in a directory of the
   run's own, `harness-runs/<uuid>`, beneath cloister's state directory
@@ -277,11 +281,47 @@ the gateway could not parse what it read. `--setup-only` kept the file.
 
 `cli/test/dev/wrangler-env-files.test.mjs` holds the files and the settings
 to wrangler's own reader, through `getPlatformProxy`, which binds a Worker's
-variables as `wrangler dev` does and starts no process: every string of
+variables as `wrangler dev` does, in a workerd it starts and stops: every string of
 `cli/test/fixtures/awkward-strings.mjs` and of dotenv's syntax the writer
 accepts is bound as written, and the refused ones are the ones it cannot
 carry. `cli/test/harness/run-variables.test.mjs` holds the names, the
 values, the file's modes and place, and the refusals.
+
+### What dev bootstrap writes (amended 2026-12-22)
+
+`cloister dev bootstrap` read `.env.local` with a reader of its own, which cut
+each line at its first `=`, and wrote the file again from what it read: a line
+dotenv reads as `NAME: value`, a value over several lines past its first, and
+every comment went. It wrote its own vault key source over the file's
+(ADR-0014, amended 2026-12-22), the authority's key over the file's when
+`INTERLACE_PUBKEY_REFRESH` was set, and the key's fingerprint over an
+`INTERLACE_ACTOR_FP` that differed.
+
+- **It reads the file as `wrangler dev` binds it**: with the checkout's own
+  wrangler, by the function `wrangler dev` binds with (`getVarsForDev`), in a
+  process of its own given the launch's settings (`wranglerReads`,
+  `cli/lib/dev/wrangler-env-files.mjs`). The file's text reaches that process
+  as its standard input, a file under no name, and the values come back over
+  a pipe, so neither is written where a name reaches it. It passes wrangler
+  no `secrets`, as `wrangler dev` passes none on a config that declares none:
+  given them, wrangler binds the names they list alone, from its own
+  environment as well as the files. The checkout's `wrangler.toml` declares
+  none.
+- **It adds what the Worker needs and the file does not set, and changes
+  nothing the file sets.** It appends, after what the file holds, what
+  `envFileText` writes, and first reads the file with the addition: it writes
+  only when wrangler reads every value as before, each added one as written,
+  and nothing more, since a file's last line can read otherwise once a line
+  follows it. A file it makes is readable by its owner alone, and it narrows
+  the mode of one that is there to its owner's.
+- **A value the Worker cannot use is named, never shown, and nothing is
+  written**: a vault key source or key set empty, a key the runtime cannot
+  read, a fingerprint the runtime refuses or that is not the key's, and
+  `INTERLACE_PUBKEY_REFRESH`, which is retired: to fetch the key again, the
+  operator removes it and the fingerprint from the file.
+
+`cli/test/dev/bootstrap.test.mjs` holds the plan and the file, read with this
+checkout's wrangler.
 
 ## Consequences
 

@@ -104,9 +104,12 @@ test("startLocalRouter names .env.local to wrangler, without a shell, and runs t
   const checked = [];
   const child = startLocalRouter({
     root: "/tmp/cloister-fixture",
-    // The shell's own settings, which the launch pins: wrangler reads both
+    // The shell's own settings, which the launch pins: wrangler reads each
     // from its environment.
-    env: { BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "true", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" },
+    env: {
+      BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "true", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false",
+      DOTENV_KEY: "dotenv://:key_fixture@dotenv.local/vault/.env.vault?environment=development",
+    },
     existsSync: () => true,
     assertConfigSourcesSafe: (/** @type {string} */ root) => { checked.push(root); },
     spawn: (...args) => { calls.push(args); return fakeChild(); },
@@ -116,9 +119,9 @@ test("startLocalRouter names .env.local to wrangler, without a shell, and runs t
   assert.deepEqual(checked, ["/tmp/cloister-fixture"]);
   assert.deepEqual(calls[0].slice(0, 2), ["pnpm", ["exec", "wrangler", "dev", "--env-file", "/tmp/cloister-fixture/.env.local"]]);
   // .env.local is wrangler's to read: the environment it is started with
-  // holds the caller's variables and the two settings, as the launch pins them.
+  // holds the caller's variables and the settings, as the launch pins them.
   assert.deepEqual(calls[0][2].env, {
-    BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true",
+    BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true", DOTENV_KEY: "",
   });
 });
 

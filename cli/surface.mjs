@@ -194,9 +194,12 @@ export const COMMANDS = [
     usage: "cloister dev bootstrap [--dir <checkout>]",
     summary: "Prepare a checkout for local development",
     detail:
-      "Creates or refreshes the gitignored .env.local file needed by the local " +
-      "Worker. Existing secrets are reused. When a local notme or signet " +
-      "authority is available, its public key is recorded so lease checks are on.",
+      "Adds to the gitignored .env.local what the local Worker needs and the file " +
+      "does not set: the vault's key source and a new key, and, when a local notme " +
+      "or signet answers, the authority's public key and its fingerprint. It reads " +
+      "the file as wrangler dev binds it, adds after what it holds, and changes no " +
+      "value it sets; a value the Worker cannot use is named, never shown, and " +
+      "nothing is written.",
     flags: [
       { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
     ],

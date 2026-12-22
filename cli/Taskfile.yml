@@ -80,7 +80,7 @@ tasks:
       - node bin/cloister.mjs uninstall
 
   dev:bootstrap:
-    desc: "Alias for `cloister dev bootstrap`. Generates the gitignored local development environment."
+    desc: "Alias for `cloister dev bootstrap`. Adds what the local Worker needs to the gitignored .env.local."
     cmds:
       - node bin/cloister.mjs dev bootstrap
 
