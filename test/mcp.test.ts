@@ -2,7 +2,7 @@
 import { env, SELF } from "cloudflare:test";
 import { describe, it, expect, beforeEach } from "vitest";
 import { bindingNamed } from "../src/core-env.ts";
-import { shippedGateway } from "./helpers/shipped-gateway.ts";
+import { clusterGateways } from "./helpers/shipped-gateway.ts";
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -167,18 +167,25 @@ describe("bead_create", () => {
     // one is MCP's tools/call of it, sent to the store. A store refuses a tool
     // it does not serve as unknown, which would reach the client for a tool it
     // was offered, so each declared tool must be one the store reads a call
-    // of: called with no arguments, it refuses them by the tool's schema.
-    const declared: { binding: string; tool: string }[] = [];
-    for (const route of shippedGateway.routes) {
-      if (!("mcp" in route.kind) || !route.kind.mcp) continue;
-      for (const backend of route.kind.mcp.backends) {
-        if (!("durableObject" in backend.kind)) continue;
-        const { binding, tools } = backend.kind.durableObject;
-        for (const t of tools) declared.push({ binding, tool: t.name });
+    // of: called with no arguments, it refuses them by the tool's schema. Every
+    // cluster directory's declaration is read, this repository's and each
+    // recipe's, since `cloister init` copies a recipe as it is.
+    const directories = [...clusterGateways.keys()];
+    expect(directories).toContain("../../gateway/gateway.json");
+    expect(directories.filter((path) => path.startsWith("../../recipes/")).length).toBeGreaterThan(0);
+    const declared: { directory: string; binding: string; tool: string }[] = [];
+    for (const [directory, gateway] of clusterGateways) {
+      for (const route of gateway.routes) {
+        if (!("mcp" in route.kind) || !route.kind.mcp) continue;
+        for (const backend of route.kind.mcp.backends) {
+          if (!("durableObject" in backend.kind)) continue;
+          const { binding, tools } = backend.kind.durableObject;
+          for (const t of tools) declared.push({ directory, binding, tool: t.name });
+        }
       }
     }
     expect(declared.length).toBeGreaterThan(0);
-    for (const { binding, tool } of declared) {
+    for (const { directory, binding, tool } of declared) {
       const namespace = bindingNamed(env, binding) as DurableObjectNamespace;
       const store = namespace.get(namespace.idFromName(repo("served")));
       const res = await store.fetch(new Request("https://durable-object.invalid/", {
@@ -187,8 +194,8 @@ describe("bead_create", () => {
         body:    JSON.stringify({ jsonrpc: "2.0", method: "tools/call", params: { name: tool, arguments: {} }, id: 1 }),
       }));
       const body = await res.json<{ error?: { code: number; message: string } }>();
-      expect(body.error?.code, tool).toBe(-32602);
-      expect(body.error?.message.startsWith(`${tool}: invalid arguments: `), body.error?.message).toBe(true);
+      expect(body.error?.code, `${directory}: ${tool}`).toBe(-32602);
+      expect(body.error?.message.startsWith(`${tool}: invalid arguments: `), `${directory}: ${body.error?.message}`).toBe(true);
     }
   });
 

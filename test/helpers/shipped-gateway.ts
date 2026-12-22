@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+/// <reference types="vite/types/importMeta.d.ts" />
 //
 // This repository's gateway declaration as the gateway reads it when it
 // starts (`gatewayHandler`, src/gateway.ts): gateway/gateway.json, which
@@ -15,6 +16,22 @@ import type { Gateway } from "../../src/manifest/types.ts";
 import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 
 export const shippedGateway: Gateway = readGatewayDeclaration(declaration, toolSchemas);
+
+/**
+ * Every cluster directory's gateway declaration, as its gateway reads it:
+ * this repository's and each recipe's, which `cloister init` copies and
+ * `recipes:check` holds to what the recipe's cluster.toml renders. Vite reads
+ * the files a glob names, so a recipe added is read with no list to edit.
+ * Keyed by the file's path from this one.
+ */
+export const clusterGateways: ReadonlyMap<string, Gateway> = new Map(
+  Object.entries(
+    import.meta.glob<unknown>(["../../gateway/gateway.json", "../../recipes/*/gateway/gateway.json"], {
+      eager:  true,
+      import: "default",
+    }),
+  ).map(([path, read]) => [path, readGatewayDeclaration(read, toolSchemas)]),
+);
 
 /**
  * The shipped gateway's MCP route, with the backends it declares, built as the

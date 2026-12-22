@@ -16,7 +16,9 @@
   2026-12-22). It answers a request that is not JSON-RPC, a method other than
   `tools/call` and a tool it does not serve with JSON-RPC's and MCP's codes.
   It serves the six tools the declaration lists; `bead_get`, which none
-  lists, is gone.
+  lists, is gone
+  ([ADR-0002](docs/adr/0002-edge-router-protocol-agnostic-backends.md),
+  amended 2026-12-22).
 - `bead_update`, `bead_close` and `bead_comment` of a bead the store does not
   hold answer the tool's failure: a result naming the repository and the id,
   with `isError` set, and nothing written. They answered that the bead had
