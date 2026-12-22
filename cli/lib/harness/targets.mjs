@@ -58,7 +58,7 @@ import { environmentNames } from "./environment.mjs";
  *   stateDirEnv Env var that moves the state dir: a confined harness is not
  *               given it, and a run refuses when it is set (ADR-0061).
  *   stateDir    State dir relative to $HOME.
- *   authModes   "custody" and/or "audit".
+ *   authModes   "custody" and/or "audit": the modes a run of it takes.
  *   provenance  The URL of the target's owner.
  *
  * @typedef {import("../../../src/generated/cluster.zod.js").HarnessTarget} HarnessTarget
@@ -79,14 +79,21 @@ export const DEFAULT_TARGET = "claude-code";
 export const AUTH_MODES = Object.freeze(/** @type {const} */ (["custody", "audit"]));
 
 /**
- * The modes `target` declares, each one a run authenticates in. A mode no run
- * has is refused: a run reads only whether audit is declared, so a misspelled
- * mode would be one nothing reads.
+ * The modes `target` declares, each one a run authenticates in. A run takes
+ * only a mode its target declares (`resolveAuth`, ./launch.mjs), so a target
+ * that declares none is refused, and so is a mode no run has: a misspelled
+ * mode would be one no run takes.
  *
  * @param {{name: string, authModes: readonly string[]}} target
  * @returns {(typeof AUTH_MODES)[number][]}
  */
 export function declaredModes(target) {
+  if (target.authModes.length === 0) {
+    throw new Error(
+      `harness target "${target.name}" declares no auth mode, and a run authenticates only in one ` +
+      `its target declares: declare ${AUTH_MODES.join(" or ")}`,
+    );
+  }
   /** @type {(typeof AUTH_MODES)[number][]} */
   const modes = [];
   for (const mode of target.authModes) {
@@ -112,11 +119,12 @@ export function declaredModes(target) {
  * declared service). The harness read the TOML itself before, unchecked, so a
  * `stripEnv` written as one string was spread into its characters, and the
  * variable it named was left in the confined harness's environment. It reads
- * each target's modes (`declaredModes`), which refuses one no run has, and
- * asks, in every mode it declares, what its confined harness's environment
- * holds (`environmentNames`), which refuses a declaration that says two things
- * of one variable. A declaration the reader refuses is a usage error that
- * names the file, the one the operator edits.
+ * each target's modes (`declaredModes`), which refuses none and one no run
+ * has, and asks, in every mode it declares, what its confined harness's
+ * environment holds (`environmentNames`), which refuses a declaration that
+ * says two things of one variable. A run takes only a declared mode, so no
+ * policy a run writes holds one. A declaration the reader refuses is a usage
+ * error that names the file, the one the operator edits.
  *
  * @param {string} clusterTomlPath
  * @returns {Promise<{targets: readonly HarnessTarget[], services: readonly VaultProxyService[], skills: readonly SkillDeclaration[]}>}

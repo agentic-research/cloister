@@ -9,6 +9,9 @@
   - ADR-0009 (compute substrate portability — where agent-process *sandboxing* would live; explicitly out of scope here)
   - ADR-0033 (bd substrate binding — establishes workerd has no process-spawn, so dispatch is host-side)
 
+Amended 2026-12-22, below: a run authenticates only in a mode its target
+declares, and a target declares at least one.
+
 ## Context
 
 An agent harness — Claude Code, Codex, Gemini CLI — does two things a
@@ -152,7 +155,47 @@ the docs ([code.claude.com/docs/en/llm-gateway](https://code.claude.com/docs/en/
   export. Proof: `test/routes/vault-proxy-dev-mode.test.ts`. Operator-declared
   `injection = "passthrough"` in `cluster.toml` (production audit deployments)
   is a follow-up — the ordinal `@9` is reserved in both manifest schemas.
+  *Amended 2026-12-22: a run with no key is in audit where its target
+  declares audit, and a target that declares audit alone runs in audit with
+  the key set too.*
 
 The custody claim is unchanged: **API-key shapes get custody; Max/OAuth gets
 audit.** This amendment makes the audit path real without pretending to hold a
 key that doesn't exist.
+
+## Amendment 2026-12-22 — a run authenticates only in a mode its target declares (`cloister-ca2582`)
+
+**A run could take a mode its target does not declare.** A target declares
+the modes a run of it takes (`authModes`, `manifest/cluster.capnp`), and the
+declaration made `--audit` on a target that declares no audit a named
+refusal. Custody had no such check: a run that held the target's key took
+custody whatever the target declared, so a target that declares audit alone
+ran in custody, vaulting a key its declaration never takes, and so did one
+that declares no mode.
+
+### Decision
+
+**A run takes a mode its target declares, and a target declares at least
+one** (`resolveAuth`, `cli/lib/harness/launch.mjs`; `declaredModes`,
+`cli/lib/harness/targets.mjs`):
+
+- `--audit` asks for audit, and a target that does not declare it refuses the
+  run, as before.
+- Otherwise a run that holds the target's key is in custody where the target
+  declares custody, and in audit where it declares audit alone. The key is
+  then not used: a confined harness is given it in neither mode (ADR-0064).
+- A run that holds no key is in audit where the target declares it, as the
+  amendment above selects it, and a target that declares custody alone
+  refuses the run.
+- A target that declares no mode is refused where `cluster.toml` is read, as
+  one that declares a mode no run has is.
+
+A run says the mode it took when it starts, and `cloister run --dry-run`
+names what the harness's environment holds in each mode the target declares.
+
+### Tests
+
+`cli/test/harness/harness-targets.test.mjs`: the mode a run takes, or its
+refusal, for each set of modes a target can declare, with and without
+`--audit` and the key; and a target that declares no mode, refused where it
+is read.

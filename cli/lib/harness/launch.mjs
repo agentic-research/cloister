@@ -338,19 +338,10 @@ export async function resolvePlan(request, deps = {}) {
   // disagreement is a named error here rather than a provider 401 later.
   const { target, service, skills } = await readDeclared(request, deps);
 
+  // The mode is one the target declares, and reading the declaration asked of
+  // each what a confined harness's environment holds (`loadHarnessConfig`):
+  // the policy a confined run writes was checked before anything is minted.
   const auth = resolveAuth(target, request);
-  // What a confined harness's environment holds, asked of the mode this run
-  // is in before anything is minted, so the policy the run writes is one it
-  // has checked. Reading the declaration asks it of each mode the target
-  // declares (`loadHarnessConfig`), and a run can resolve one its target does
-  // not declare: custody, for a target that declares no mode.
-  if (request.sandbox) {
-    try {
-      environmentNames(target, auth);
-    } catch (error) {
-      throw new LaunchUsageError(error instanceof Error ? error.message : String(error));
-    }
-  }
 
   // The companion Workers a launch starts beside cloister. Read here, before
   // anything is minted, since each one's directory serves the run as the
@@ -581,13 +572,20 @@ function refuseUndeclaredAudit(target, wantsAudit) {
 }
 
 /**
- * AUDIT: no key to vault — forward the harness's OWN auth + receipt (ADR-0040
- * amendment). CUSTODY: vault the key + inject it.
+ * The mode a run authenticates in, which is one its target declares (ADR-0040,
+ * amended 2026-12-22). AUDIT: no key to vault — forward the harness's OWN auth
+ * + receipt. CUSTODY: vault the key + inject it.
  *
- * A target declares which modes it supports. Audit only makes sense where the
- * provider sells a subscription that vaulting a key would silently bypass, so
- * asking for it on a custody-only target is a named refusal — never a silent
- * downgrade that would move billing without saying so.
+ * `--audit` asks for audit, and a target that does not declare it refuses the
+ * run. Otherwise a run that holds the target's key is in custody where the
+ * target declares it, and in audit where the target declares audit alone; a
+ * run that holds no key is in audit where the target declares it, and a
+ * target that declares custody alone refuses it. A key a run holds for a
+ * target that declares audit alone is not used: a confined harness is given it
+ * in neither mode (ADR-0064). Audit only makes sense where the provider sells
+ * a subscription that vaulting a key would silently bypass, so asking for it
+ * on a custody-only target is a named refusal — never a silent downgrade that
+ * would move billing without saying so.
  *
  * The result is a tagged union, so "custody without a key" is not representable
  * past this function.
@@ -597,16 +595,17 @@ function refuseUndeclaredAudit(target, wantsAudit) {
  * @returns {import("./types.mjs").AuthPlan}
  */
 function resolveAuth(target, request) {
+  const modes = declaredModes(target);
   refuseUndeclaredAudit(target, request.wantsAudit);
-  const supportsAudit = target.authModes.includes("audit");
   const apiKey = request.credentialEnv?.[target.apiKeyEnv] || null;
-  if (supportsAudit && (request.wantsAudit || !apiKey)) return { mode: "audit" };
+  if (modes.includes("audit") && (request.wantsAudit || !apiKey || !modes.includes("custody"))) {
+    return { mode: "audit" };
+  }
+  // Custody is the one mode left, and the target declares it.
   if (!apiKey) {
-    const hint = supportsAudit
-      ? `, or pass --audit to keep a subscription`
-      : ` (this target is custody-only)`;
     throw new LaunchUsageError(
-      `custody mode needs ${target.apiKeyEnv} (vaulted, never in the harness env)${hint}.`,
+      `custody mode needs ${target.apiKeyEnv} (vaulted, never in the harness env), ` +
+      `and target ${JSON.stringify(target.name)} declares custody alone.`,
     );
   }
   return { mode: "custody", apiKey };

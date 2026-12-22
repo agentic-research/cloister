@@ -1008,7 +1008,10 @@ export interface HarnessTargetConfig {
   stateDirEnv: string;
   /** State dir relative to `$HOME`; granted rw under confinement. */
   stateDir:    string;
-  /** Supported auth modes — `"custody"` and/or `"audit"`. */
+  /**
+   * Supported auth modes, at least one — `"custody"` and/or `"audit"`. A run
+   * takes only a mode its target declares (ADR-0040, amended 2026-12-22).
+   */
   authModes:   readonly string[];
   /**
    * Upstream that owns these facts, when cloister holds them on someone else's
