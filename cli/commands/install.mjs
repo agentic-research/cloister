@@ -1,4 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// `cloister install` and `cloister uninstall`. bin/cloister.mjs loads this
+// module before the Node dependencies are installed, since installing them is
+// the install's first step, so it imports Node's builtins and modules of this
+// checkout that need no dependency, and imports what needs one (the render of
+// cluster.toml, the runtime's install) once pnpm has installed it.
+// cli/test/install.test.mjs runs it in a project that has no node_modules.
 
 import {
   constants,
@@ -6,6 +13,7 @@ import {
   lstatSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   readlinkSync,
   rmdirSync,
   symlinkSync,
@@ -20,10 +28,21 @@ import { helpFor } from "../help.mjs";
 import { listenForStop, runInGroup, stopHeard } from "../lib/child-processes.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
+import { signalStatus } from "../lib/stop-signals.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 
-export class InstallError extends Error {}
+/** An install refused, and the status the command ends with: 1 unless given. */
+export class InstallError extends Error {
+  /**
+   * @param {string} message
+   * @param {{status?: number}} [options]
+   */
+  constructor(message, { status = 1 } = {}) {
+    super(message);
+    this.status = status;
+  }
+}
 
 function isExecutable(file) {
   try {
@@ -86,6 +105,59 @@ export function uninstallCliLink(layout) {
 }
 
 /**
+ * Install the locked Node dependencies: `pnpm install --frozen-lockfile` in
+ * the checkout, whose package.json pins the pnpm. pnpm runs in a process group
+ * of its own, which `stop` ends (`runInGroup`), with no terminal for its
+ * input, so it asks nothing: what an install at a terminal would ask, it
+ * decides by the settings in pnpm-workspace.yaml. At a terminal, pnpm 12
+ * writes a placeholder into that file for each dependency's build it neither
+ * allows nor denies.
+ *
+ * Node is not checked here: pnpm refuses an install on a Node that
+ * `engines.node` in package.json does not admit, node_modules installed or
+ * not, and names the range (engineStrict, pnpm-workspace.yaml), which is
+ * stated there alone.
+ *
+ * @param {{root: string, env: Record<string, string | undefined>,
+ *          spawn: Function, stop?: AbortSignal}} options
+ * @throws InstallError, whose status is 2 when package.json pins no pnpm or
+ *   pnpm cannot start, pnpm's own when it fails, and 128 plus the signal's
+ *   number when a signal ends it; and the stop's reason, once `stop` is
+ *   aborted and pnpm has ended or been killed
+ */
+export async function installDependencies({ root, env, spawn, stop }) {
+  let packageJson;
+  try {
+    packageJson = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+  } catch (error) {
+    throw new InstallError(`cannot read package.json: ${error.message}`, { status: 2 });
+  }
+  const packageManager = String(packageJson.packageManager || "");
+  if (!/^pnpm@\d/.test(packageManager)) {
+    throw new InstallError(`package.json must pin pnpm, got ${JSON.stringify(packageManager)}.`, { status: 2 });
+  }
+  let result;
+  try {
+    result = await runInGroup("pnpm", ["install", "--frozen-lockfile"], {
+      spawn,
+      cwd: root,
+      env,
+      stdout: "inherit",
+      stop,
+    });
+  } catch (error) {
+    if (stop?.aborted) throw stop.reason;
+    throw new InstallError(`could not start pnpm (${packageManager}): ${error.message}`, { status: 2 });
+  }
+  if (result.signal) {
+    throw new InstallError(`pnpm was ended by ${result.signal}.`, { status: signalStatus(result.signal) });
+  }
+  if (result.status !== 0) {
+    throw new InstallError(`pnpm exited ${result.status}.`, { status: result.status ?? 1 });
+  }
+}
+
+/**
  * Run the installed command with `args`, in a process group of its own, which
  * `stop` ends (`runInGroup`), and refuse the install when it fails.
  *
@@ -123,11 +195,12 @@ function binDirIsOnPath(binDir, env) {
 
 /**
  * `cloister install` and `cloister uninstall`. Install hears every request to
- * stop (`listenForStop`): what it is running (a build, the worker's download,
- * a check of the installed command) runs in a process group of its own, which
- * the first request ends, and the command ends with 128 plus the signal's
- * number (141 for an output whose reader is gone, 1 for another output it
- * cannot write).
+ * stop (`listenForStop`) from before it starts anything: what it is running
+ * (pnpm's install of the dependencies, a build, the worker's download, a check
+ * of the installed command) runs in a process group of its own, which the
+ * first request ends, and the command ends with 128 plus the signal's number
+ * (141 for an output whose reader is gone, 1 for another output it cannot
+ * write).
  */
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
@@ -180,9 +253,15 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       errLog(`cloister install: ${count === 1 ? signal : `${signal} again`}: still stopping the install`),
   });
   const stop = listening.signal;
+  /** Whether pnpm has installed the dependencies, for a stop to name. */
+  let dependencies = false;
   /** What is in place, for a stop to name. */
   const installed = [];
   try {
+    await (deps.installDependencies ?? installDependencies)({ root, env, spawn, stop });
+    dependencies = true;
+    stop.throwIfAborted();
+
     const generate = deps.generateClusterArtifacts
       ?? (await import("../lib/cluster/generate.mjs")).generateClusterArtifacts;
     await generate({ root, env, warn: errLog });
@@ -242,13 +321,15 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     return 0;
   } catch (error) {
     if (stop.aborted) {
-      errLog(installed.length === 0
-        ? "cloister install: stopped; the installed files were left as they were"
-        : `cloister install: stopped; ${installed.join(" and ")} ${installed.length === 1 ? "is" : "are"} installed, and the installed command was not checked`);
+      errLog(!dependencies
+        ? "cloister install: stopped while pnpm was installing the dependencies; the installed files were left as they were"
+        : installed.length === 0
+          ? "cloister install: stopped; the installed files were left as they were"
+          : `cloister install: stopped; ${installed.join(" and ")} ${installed.length === 1 ? "is" : "are"} installed, and the installed command was not checked`);
       return /** @type {import("../lib/child-processes.mjs").StopRequested} */ (stop.reason).exitCode;
     }
     errLog(`cloister install: ${error.message}`);
-    return 1;
+    return error instanceof InstallError ? error.status : 1;
   } finally {
     listening.release();
   }

@@ -36,15 +36,23 @@
 //             explicitly permit mutable tag/bare refs. Separate from --yes:
 //             consent to downloading is not consent to weaker provenance.
 //
+// Each pull runs in a process group of its own, with no terminal for its input
+// (`runInGroup`). From the first pull to the last, the command hears SIGINT,
+// SIGTERM, SIGHUP and SIGQUIT, and output it can no longer write
+// (`listenForStop`): the first request ends the pull that runs, starts no
+// other, and says how many were pulled.
+//
 // Wire:
 //   Exit 0 — all images pulled (or --print).
 //   Exit 1 — one or more pulls failed (unpublished image / not authed).
 //   Exit 2 — toolchain error (lockfile missing, no runtime, unparseable).
+//   Exit 128 plus the signal's number — stopped (141 when the reader of its
+//     output is gone, 1 when its output fails another way).
 
 import { existsSync, readFileSync } from "node:fs";
 import { resolve as resolvePath, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { spawnSync } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 
 import { parse as parseToml } from "smol-toml";
 import { ociBundleClaims, ociImageRef, isSha256Digest, parseImageRef } from "../lib/oci-artifact.mjs";
@@ -55,6 +63,7 @@ import {
   isAffirmative,
   requestOperatorConsent,
 } from "../lib/operator-consent.mjs";
+import { listenForStop, runInGroup, stopHeard } from "../lib/child-processes.mjs";
 import { startedAsScript } from "../lib/started-as-script.mjs";
 import { parseFlags } from "../lib/flags.mjs";
 import { helpFor } from "../help.mjs";
@@ -62,9 +71,12 @@ import { helpFor } from "../help.mjs";
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "../..");
 
-const LOCKFILE_PATH = process.env.CLOISTER_LOCKFILE
-  ? resolvePath(process.env.CLOISTER_LOCKFILE)
-  : resolvePath(REPO_ROOT, "cluster.lock.toml");
+/** The lockfile the pull reads: CLOISTER_LOCKFILE's, else the checkout's. */
+function lockfilePath(env) {
+  return env.CLOISTER_LOCKFILE
+    ? resolvePath(env.CLOISTER_LOCKFILE)
+    : resolvePath(REPO_ROOT, "cluster.lock.toml");
+}
 
 /**
  * Compute the pullable image reference for one lockfile `oci` row, using
@@ -205,6 +217,17 @@ async function askForConsent(rows, input, output, style) {
   });
 }
 
+/**
+ * `cloister artifacts pull`. `io` gives where it writes and reads (`log`,
+ * `warn`, `error`, `style`, `input`, `output`) and the environment it reads
+ * and runs each pull in (`env`, the process's), and stands in, in a test, for
+ * what starts a pull (`spawn`, node:child_process's) and what it hears a stop
+ * on (`signals`, the process; `streams`, its output and standard error).
+ *
+ * @param {string[]} [argv]
+ * @param {object} [io]
+ * @returns {Promise<number>} the command's status (the header's "Wire")
+ */
 export async function main(argv = process.argv.slice(2), io = {}) {
   const log = io.log ?? ((line) => console.log(line));
   const warn = io.warn ?? ((line) => console.warn(line));
@@ -227,18 +250,20 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     return 2;
   }
 
-  if (!existsSync(LOCKFILE_PATH)) {
+  const env = io.env ?? process.env;
+  const lockfile = lockfilePath(env);
+  if (!existsSync(lockfile)) {
     error(
-      `pull-inputs: lockfile not found at ${LOCKFILE_PATH} — run \`cloister cluster resolve\` first`,
+      `pull-inputs: lockfile not found at ${lockfile} — run \`cloister cluster resolve\` first`,
     );
     return 2;
   }
 
   let doc;
   try {
-    doc = parseToml(readFileSync(LOCKFILE_PATH, "utf8"));
+    doc = parseToml(readFileSync(lockfile, "utf8"));
   } catch (e) {
-    error(`pull-inputs: failed to parse ${LOCKFILE_PATH}: ${e.message}`);
+    error(`pull-inputs: failed to parse ${lockfile}: ${e.message}`);
     return 2;
   }
 
@@ -297,7 +322,7 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     }
   }
 
-  const cmd = detectRuntime();
+  const cmd = detectRuntime(env);
   if (!cmd) {
     error(
       "pull-inputs: no container runtime found (need docker, nerdctl, or podman; " +
@@ -306,17 +331,48 @@ export async function main(argv = process.argv.slice(2), io = {}) {
     return 2;
   }
 
+  const spawn = io.spawn ?? nodeSpawn;
   const failures = [];
-  for (const r of withImage) {
-    if (!r.pinned) {
-      warn(
-        `pull-inputs: ${r.name} → ${r.ref} is tag-pinned (not content-addressed) — ` +
-        `ask the maintainer to add a "digest" to packages[].oci for a reproducible pin`,
-      );
+  let pulled = 0;
+  const listening = listenForStop({
+    signals: io.signals ?? process,
+    streams: io.streams ?? [output, process.stderr],
+    onStop: (stop) => error(`pull-inputs: ${stopHeard(stop)}: stopping the pull`),
+    onSignalAgain: (signal, count) =>
+      error(`pull-inputs: ${count === 1 ? signal : `${signal} again`}: still stopping the pull`),
+  });
+  const stop = listening.signal;
+  try {
+    for (const r of withImage) {
+      if (!r.pinned) {
+        warn(
+          `pull-inputs: ${r.name} → ${r.ref} is tag-pinned (not content-addressed) — ` +
+          `ask the maintainer to add a "digest" to packages[].oci for a reproducible pin`,
+        );
+      }
+      log(`pull-inputs: ${cmd} pull ${r.ref}`);
+      let res;
+      try {
+        res = await runInGroup(cmd, ["pull", r.ref], { spawn, env, stdout: "inherit", stop });
+      } catch (e) {
+        if (stop.aborted) throw stop.reason;
+        error(`pull-inputs: could not start ${cmd}: ${e.message}`);
+        failures.push(r);
+        continue;
+      }
+      if (res.status === 0) pulled += 1;
+      else failures.push(r);
     }
-    log(`pull-inputs: ${cmd} pull ${r.ref}`);
-    const res = spawnSync(cmd, ["pull", r.ref], { stdio: "inherit" });
-    if (res.status !== 0) failures.push(r);
+    stop.throwIfAborted();
+  } catch (e) {
+    if (!stop.aborted) throw e;
+    error(
+      `pull-inputs: stopped; pulled ${pulled} of ${withImage.length} image(s)` +
+      (failures.length > 0 ? `, and ${failures.length} failed: ${failures.map((f) => f.ref).join(", ")}` : ""),
+    );
+    return /** @type {import("../lib/child-processes.mjs").StopRequested} */ (stop.reason).exitCode;
+  } finally {
+    listening.release();
   }
 
   if (failures.length > 0) {

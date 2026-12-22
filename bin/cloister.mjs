@@ -1,64 +1,19 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-import { readFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { FlagsError, parseFlags } from "../cli/lib/flags.mjs";
 import { GlobalOptionsError, parseGlobalOptions } from "../cli/lib/global-options.mjs";
 import { helpFor } from "../cli/help.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
+// `install` runs before node_modules exists, since installing the dependencies
+// is its first step. So it goes to install.mjs, which loads with none
+// installed, never through cli/index.mjs, which imports them.
 async function bootstrapInstall(argv, io) {
-  // No check of Node here: pnpm refuses an install on a Node `engines.node`
-  // in package.json does not admit, node_modules installed or not, and names
-  // the range (engineStrict, pnpm-workspace.yaml), which is stated there alone.
-  //
-  // Its arguments are refused before pnpm runs, by the parser install.mjs
-  // uses, which needs nothing installed (cli/lib/flags.mjs).
-  try {
-    parseFlags("install", argv.slice(1));
-  } catch (error) {
-    if (!(error instanceof FlagsError)) throw error;
-    io.stderr.write(`cloister install: ${error.message}\n`);
-    return 2;
-  }
-
-  let packageJson;
-  try {
-    packageJson = JSON.parse(readFileSync(resolve(ROOT, "package.json"), "utf8"));
-  } catch (error) {
-    io.stderr.write(`cloister install: cannot read package.json: ${error.message}\n`);
-    return 2;
-  }
-  const packageManager = String(packageJson.packageManager || "");
-  if (!/^pnpm@\d/.test(packageManager)) {
-    io.stderr.write(
-      `cloister install: package.json must pin pnpm, got ${JSON.stringify(packageManager)}.\n`,
-    );
-    return 2;
-  }
-
-  const installed = spawnSync("pnpm", ["install", "--frozen-lockfile"], {
-    cwd: ROOT,
-    env: io.env ?? process.env,
-    stdio: "inherit",
-  });
-  if (installed.error) {
-    io.stderr.write(
-      `cloister install: could not start pnpm (${packageManager}): ${installed.error.message}\n`,
-    );
-    return 2;
-  }
-  if (installed.status !== 0) {
-    io.stderr.write(`cloister install: pnpm exited ${installed.status ?? "without a status"}.\n`);
-    return installed.status ?? 1;
-  }
-
   const { main } = await import("../cli/commands/install.mjs");
   return main(["install", ...argv.slice(1)], {
     stdout: io.stdout,

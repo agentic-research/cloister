@@ -117,12 +117,14 @@ export const COMMANDS = [
     usage: "cloister install",
     summary: "Install Cloister and its experimental compatibility runtime",
     detail:
-      "Installs the locked Node dependencies, regenerates the files declared by " +
-      "cluster.toml, builds and digest-checks the current compatibility runtime, " +
-      "and puts the cloister command in ~/.local/bin (or CLOISTER_BIN_DIR). " +
-      "On macOS arm64 it also installs LLO's digest-pinned leyline-krun-worker " +
-      "and creates the microVM store; the compatibility runtime is temporary " +
-      "while LLO's native execution API matures. The runtime's builds and the " +
+      "Installs the locked Node dependencies with pnpm's frozen install, regenerates " +
+      "the files declared by cluster.toml, builds and digest-checks the current " +
+      "compatibility runtime, and puts the cloister command in ~/.local/bin (or " +
+      "CLOISTER_BIN_DIR). On macOS arm64 it also installs LLO's digest-pinned " +
+      "leyline-krun-worker and creates the microVM store; the compatibility runtime " +
+      "is temporary while LLO's native execution API matures. pnpm is given no " +
+      "terminal to read, so it asks nothing and decides by the settings in " +
+      "pnpm-workspace.yaml. The dependencies' install, the runtime's builds and the " +
       "installed command's checks each run in a process group of its own: SIGINT " +
       "(Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop the one that runs, or the worker's " +
       "download, and end the command with 128 plus the signal's number. A stop " +
@@ -681,7 +683,10 @@ export const COMMANDS = [
       "[[images]], pulled by its digest. Naming inputs pulls only theirs. It shows the plan " +
       "and asks before downloading; without a terminal to ask on, it refuses unless --yes " +
       "is given. A tag-pinned or bare reference is refused unless --allow-unpinned is " +
-      "given too: consent to download is not consent to weaker provenance.",
+      "given too: consent to download is not consent to weaker provenance. Each pull " +
+      "runs in a process group of its own, with no terminal to read: SIGINT (Ctrl-C), " +
+      "SIGTERM, SIGHUP and SIGQUIT stop the pull that runs, start no other, say how " +
+      "many images were pulled, and end the command with 128 plus the signal's number.",
     arguments: [
       { name: "<input>", repeatable: true, summary: "an input whose images to pull (default: every input). Naming inputs does not weaken the check on the others' references" },
     ],

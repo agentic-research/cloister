@@ -979,14 +979,22 @@ run signals the tool alone: that group may hold the shell that started
 cloister. What the tool starts is the tool's to stop.
 
 A command that waits on a program to its end does the same: `runtime import`
-waits on LLO's importer, `runtime install` and `cloister install` on cargo,
-the host runtime's provisioning of the CAS volume and the installed command's
-checks, and `dev wasm` on cargo. Each program runs in a process group of its
-own (`runInGroup`), and the command hears SIGINT, SIGTERM, SIGHUP and SIGQUIT,
-and output it can no longer write (`listenForStop`). The first request stops
-the group, or the download in flight, and the command records and installs
-nothing more. It ends with 128 plus the signal's number: 141, SIGPIPE's, when
-its output's reader is gone, and 1 when its output fails another way.
+waits on LLO's importer, `cloister install` first on pnpm's install of the
+dependencies, `runtime install` and `cloister install` on cargo, the host
+runtime's provisioning of the CAS volume and the installed command's checks,
+`artifacts pull` on the container runtime's pulls, and `dev wasm` on cargo.
+Each program runs in a process group of its own (`runInGroup`), and from
+before it starts the first, the command hears SIGINT, SIGTERM, SIGHUP and
+SIGQUIT, and output it can no longer write (`listenForStop`). The first
+request stops the group, or the download in flight, and the command records,
+installs and pulls nothing more. It ends with 128 plus the signal's number:
+141, SIGPIPE's, when its output's reader is gone, and 1 when its output fails
+another way.
+
+A program in a process group of its own is outside the terminal's job
+control, so it is given no terminal to read: it would read beside the shell
+while the command ran in the background. A program that asks at a terminal
+decides without one: pnpm decides by the settings in `pnpm-workspace.yaml`.
 
 This is not tidiness. `task dev` starts wrangler which starts workerd — those
 are grandchildren, and killing only the leader left them holding ports. Because
