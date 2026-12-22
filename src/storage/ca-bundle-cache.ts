@@ -86,44 +86,39 @@ export class CaUnavailableError extends Error {
   override readonly name = "CaUnavailableError";
 }
 
-/**
- * Get the current bundle. Returns the cached bundle if fresh; calls the
- * fetcher otherwise. Throws `CaUnavailableError` if notme is unreachable
- * and the cache is stale or empty.
- */
+/** What `getCABundle` verifies a bundle with, and how long it keeps one. */
 export interface GetBundleOptions {
+  /**
+   * Cluster root Ed25519 pubkey (base64-standard, 32 bytes). Every fetched
+   * bundle is verified against this key BEFORE caching, and one that fails
+   * is rejected as if `fetcher()` returned null — the cache is not
+   * poisoned. An empty key is refused before anything is read: no bundle
+   * is returned unverified.
+   */
+  rootPubkey: string;
   /** Refresh interval override; defaults to BUNDLE_REFRESH_MS. */
   refreshMs?: number;
-  /**
-   * Cluster root Ed25519 pubkey (base64-standard, 32 bytes). When set,
-   * fetched bundles are verified against this key BEFORE caching.
-   * Bundles that fail verification are rejected as if `fetcher()`
-   * returned null — the cache is not poisoned. When undefined or empty,
-   * verification is skipped (dev-mode only; production MUST pass a
-   * pinned root pubkey).
-   */
-  rootPubkey?: string;
 }
 
 /**
  * Get the current bundle. Returns the cached bundle if fresh; calls the
  * fetcher otherwise. Fetched bundles are signature-verified against
- * `options.rootPubkey` (when set) before being cached.
+ * `options.rootPubkey` before being cached.
  *
- * Throws `CaUnavailableError` if notme is unreachable, the fetched
- * bundle fails signature verification, AND the cache is stale or empty.
+ * Throws `CaUnavailableError` when the root key is empty, and when notme
+ * is unreachable or the fetched bundle fails signature verification while
+ * the cache is stale or empty.
  */
 export async function getCABundle(
   fetcher: BundleFetcher,
   nowMs: number,
-  optionsOrRefreshMs: GetBundleOptions | number = {},
+  options: GetBundleOptions,
 ): Promise<CABundle> {
-  // Backwards-compat: caller used to pass `refreshMs: number` as the
-  // third arg. Accept either shape so existing call sites keep working.
-  const options: GetBundleOptions =
-    typeof optionsOrRefreshMs === "number"
-      ? { refreshMs: optionsOrRefreshMs }
-      : optionsOrRefreshMs;
+  // No key, no bundle: one that cannot be verified is never returned, cached
+  // or fetched (threat model §5, cloister-c614ae).
+  if (!options.rootPubkey) {
+    throw new CaUnavailableError("no root public key to verify the CA bundle with");
+  }
   const refreshMs = options.refreshMs ?? BUNDLE_REFRESH_MS;
 
   if (_cache && nowMs - _cache.fetchedAtMs < refreshMs) {
@@ -151,11 +146,10 @@ export async function getCABundle(
     threw = { cause: err };
   }
 
-  // Verify signature against pinned root pubkey if configured. Per
+  // Verify the signature against the pinned root pubkey. Per
   // cloister-c614ae / threat-model §5: fetched bundles MUST be verified
   // before caching; an unverified bundle is treated as "fetch failed."
-  // Empty rootPubkey disables verification (dev-only).
-  if (next && options.rootPubkey) {
+  if (next) {
     const valid = await verifyBundleSignature(next, options.rootPubkey);
     if (!valid) {
       reason =
@@ -165,20 +159,6 @@ export async function getCABundle(
         `the authority that signed the bundle (notme's master key).`;
       next = null;
     }
-  } else if (next) {
-    // rootPubkey empty/undefined → signature verification SKIPPED. A dev-only
-    // affordance, but an empty value silently meaning "don't verify" is exactly
-    // the footgun cloister-21e42e is about. resolveCABundle now fails closed
-    // before reaching here, so on a lease-gated path this is unreachable — warn
-    // loudly if it ever fires so an accidental empty pin can never pass unseen.
-    // TODO(cloister-21e42e): systemic audit of empty-value-means-off; fold this
-    // skip into an explicit, mode-gated decision rather than an empty default.
-    logEvent("warn", {
-      target: "ca_bundle",
-      op: "verify",
-      outcome: "skipped_unverified",
-      detail: "rootPubkey empty/unset — must only occur in explicit dev/test, never on a lease-gated path",
-    });
   }
 
   if (next) {
