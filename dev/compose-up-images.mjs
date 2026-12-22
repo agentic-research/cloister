@@ -124,14 +124,14 @@ async function stopUp(signal, { group }) {
   child.stdout.on("data", (d) => { said.stdout += d; });
   child.stderr.on("data", (d) => { said.stderr += d; });
   let exited = null;
-  const exit = new Promise((resolve) => child.on("exit", (code, sig) => { exited = { code, signal: sig }; resolve(exited); }));
+  // `close`, not `exit`: what up said is whole once its streams have closed.
+  const exit = new Promise((resolve) => child.on("close", (code, sig) => { exited = { code, signal: sig }; resolve(exited); }));
   try {
     if (!(await within(60_000, () => exited !== null || runningIn(STOPS_PROJECT).length === 1))) throw new Error("the cluster did not start within 60s");
     if (exited) throw new Error(`up ended before it was stopped (exit ${exited.code})`);
     process.kill(group ? -child.pid : child.pid, signal);
     if (!(await within(60_000, () => exited !== null))) throw new Error(`up did not end within 60s of ${signal}`);
     const ended = await exit;
-    last = { status: ended.code, stdout: said.stdout, stderr: said.stderr };
     return { ...ended, left: readdirSync(runTmp).filter((name) => name.startsWith("cloister-up-")) };
   } finally {
     // Only what this run started, and only if it is still there.
@@ -141,8 +141,9 @@ async function stopUp(signal, { group }) {
       } catch (error) {
         if (error.code !== "ESRCH") fail(`could not end up's process group: ${error.message}`);
       }
-      last = { status: null, stdout: said.stdout, stderr: said.stderr };
     }
+    // What this up said, however it ended, for a failure to show.
+    last = { status: exited?.code ?? null, stdout: said.stdout, stderr: said.stderr };
     rmSync(runTmp, { recursive: true, force: true });
   }
 }
@@ -264,9 +265,11 @@ try {
   check(projectContainers(SECRETS_PROJECT).length === 0, "and nothing of it is left running");
 
   // 9: a foreground `up` stops what it started on every request to stop.
+  // The compose file names a bundle's container cloister-<bundle>, whatever
+  // its project (emit-compose.mjs), and scenario 1's app still runs.
   writeFileSync(join(stops, "cluster.toml"), [
     "[metadata]", `name = "${STOPS_PROJECT}"`, 'version = "0.1.0"', "",
-    "[[bundles]]", 'name = "app"', 'kind = "external"', 'tier = "cluster"', "",
+    "[[bundles]]", 'name = "stopped"', 'kind = "external"', 'tier = "cluster"', "",
     "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
   ].join("\n"));
   r = inStops("generate");
