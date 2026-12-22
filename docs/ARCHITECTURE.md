@@ -857,9 +857,12 @@ the JSON-RPC dispatch. The pipeline:
    `TrustStore.verifyLeaseAndAdvanceChain(...)` via workerd RPC, the
    counter's one writer. One transaction records the `(cert, nonce)` pair
    and advances the peer's counter chain, so an envelope sent twice is
-   refused (-32004) and advances nothing. Every authenticated call is
-   counted, so a caller with no count provably made no call (ADR-0007
-   §13.2).
+   refused (-32004) and advances nothing. The chain folds the request's
+   nonce and the `X-Signet-Ts` the caller signed, so the caller can
+   reconstruct it; the row's `updated_at` and the ledger take the
+   gateway's clock (ADR-0007, amendment 2026-12-22). Every
+   authenticated call is counted, so a caller with no count provably
+   made no call (ADR-0007 §13.2).
 
 The pipeline is end-to-end tested in `test/routes/lease-middleware.test.ts`
 and wired into `McpEdgeRoute.handlePost`.

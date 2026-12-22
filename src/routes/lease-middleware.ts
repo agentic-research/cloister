@@ -547,11 +547,15 @@ export async function verifyAndUpsertLease(args: {
   const nonceB64 = base64UrlEncode(headers.nonce);
   const trustStore = trustStoreStub(args.env);
 
+  // The chain folds the X-Signet-Ts the caller signed, so the peer can
+  // reconstruct it; the row's updated_at and the ledger take the gateway's
+  // clock (ADR-0007, amendment 2026-12-22).
   const result = await trustStore.verifyLeaseAndAdvanceChain({
-    peerFp: claims.peerFp,
+    peerFp:   claims.peerFp,
     certFp,
-    nonce:  nonceB64,
-    ts:     args.nowMs,
+    nonce:    nonceB64,
+    signedTs: headers.ts,
+    nowMs:    args.nowMs,
   });
   if (result.replayed) {
     return {

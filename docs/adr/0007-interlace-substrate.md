@@ -586,6 +586,48 @@ TrustStore. They project the same identity surface in additional
 formats so cloister becomes discoverable by the wider identity
 ecosystem.
 
+## Amendment 2026-12-22 — the lease chain folds the timestamp the caller signed (cloister-ca2582)
+
+The lease counter's chain is what a peer reconstructs from the requests
+it sent and compares with the actor's: finding 2 of the 2026-05-08
+amendment ("divergence detection compares both sides' counter chains"),
+threat model §7.7, and the spec's reference implementation
+(`interlace-spec/0.1.0/ref-impl-py/interlace/lease.py`). Spec §4.1
+folds `nonce_b64`, "same value as in the header", and `ts_str`, decimal
+Unix-ms, without saying whose clock. The spec's vectors say whose: the
+genesis observation in `test-vectors/lease-counter.json` is the request
+of `test-vectors/lease-envelope.json`, its nonce and its timestamp,
+under the cert that binds the key that signed it.
+
+The lease middleware folded the gateway's clock at the moment it
+verified the request. A peer knows the timestamp it signed, not that
+clock, so it could reconstruct no step.
+
+**Decision.** The chain folds the `X-Signet-Ts` the caller signed (spec
+§3.1), which the header parse reads only as the decimal text of its
+value, so the chain folds the text the caller sent. `updated_at` and
+the replay ledger's `ts_ms` keep the gateway's clock: `updated_at`
+anchors the lease layer in the actor's time (finding 4), and the
+ledger's retention is measured on the gateway's clock. The clock-skew
+bound (spec §3.4 step 2, threat model T.1) holds the two within 60 s of
+each other.
+
+**Consequences.**
+
+- A peer reconstructs each step from what it sent: the spec's envelope
+  request, verified 5 s after it was signed, leaves the spec's genesis
+  hash (`test/routes/lease-middleware.test.ts`).
+- The timestamps a chain folds are the caller's, so they need not
+  increase from one step to the next: `seq` orders the steps, and
+  `updated_at` places the latest in the actor's time.
+- A row written before this amendment folded the gateway's clock. It is
+  not rewritten, and its chain continues from the head it holds.
+- Disclosure does not carry the counter chain (spec §5.1 has no record
+  type for it). This amendment changes what the chain folds, not what
+  is disclosed.
+
+Spec: `interlace-spec/0.1.0/README.md` §4.1 and erratum 4.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; closes the

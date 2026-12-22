@@ -25,15 +25,19 @@ function freshStub() {
   return env.TRUST_STORE.get(id);
 }
 
-/** One call the writer admits; a replay refusal fails the test. */
+/**
+ * One call the writer admits, signed at `signedTs` and read by the gateway
+ * at `nowMs`; a replay refusal fails the test.
+ */
 async function advance(
   stub: ReturnType<typeof freshStub>,
   peerFp: string,
   certFp: string,
   nonce: string,
-  ts: number,
+  signedTs: number,
+  nowMs: number = signedTs,
 ): Promise<{ seq: number; last_chain_hash: string }> {
-  const result = await stub.verifyLeaseAndAdvanceChain({ peerFp, certFp, nonce, ts });
+  const result = await stub.verifyLeaseAndAdvanceChain({ peerFp, certFp, nonce, signedTs, nowMs });
   if (result.replayed) throw new Error(`${nonce} was refused as a replay`);
   return result;
 }
@@ -94,8 +98,11 @@ describe("readLeaseCounter", () => {
 
 describe("TrustStore.verifyLeaseAndAdvanceChain — the counter's one writer", () => {
   it("creates a counter on first call (genesis from ZERO_HASH)", async () => {
+    // Signed at 1000, read by the gateway at 1500: the chain folds the
+    // first, the row's updated_at is the second (ADR-0007, amendment
+    // 2026-12-22).
     const stub = freshStub();
-    const result = await advance(stub, PEER, CERT_A, "n1", 1000);
+    const result = await advance(stub, PEER, CERT_A, "n1", 1000, 1500);
     expect(result.seq).toBe(1);
     expect(result.last_chain_hash).toBe(await nextChainHash(ZERO_HASH, CERT_A, "n1", 1000));
 
@@ -104,7 +111,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain — the counter's one writer", (
       seq: 1,
       last_chain_hash: result.last_chain_hash,
       last_cert_fp: CERT_A,
-      updated_at: 1000,
+      updated_at: 1500,
     });
   });
 
@@ -138,9 +145,9 @@ describe("TrustStore.verifyLeaseAndAdvanceChain — the counter's one writer", (
 
   it("stores updated_at from the most-recent observation", async () => {
     const stub = freshStub();
-    await advance(stub, PEER, CERT_A, "n1", 1000);
-    await advance(stub, PEER, CERT_A, "n2", 9999);
-    expect((await stub.getLeaseCounter(PEER))?.updated_at).toBe(9999);
+    await advance(stub, PEER, CERT_A, "n1", 1000, 1500);
+    await advance(stub, PEER, CERT_A, "n2", 9999, 10_500);
+    expect((await stub.getLeaseCounter(PEER))?.updated_at).toBe(10_500);
   });
 
   it("isolates counter per peer", async () => {

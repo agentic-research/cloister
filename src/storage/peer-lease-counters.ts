@@ -12,8 +12,9 @@
 //
 // The lease counter restores the property at one row-update per call.
 // One row per peer (NOT one per call); a hash chain inside the row
-// captures the sequence. Both sides can independently reconstruct the
-// chain because the inputs are deterministic.
+// captures the sequence. The peer reconstructs the chain from the
+// requests it sent: every input it folds is one the request carries
+// (interlace-spec 0.1.0 §4.1).
 //
 // Schema:
 //
@@ -26,8 +27,10 @@
 //   )
 //
 // On first observation of a peer, `prev_chain_hash = ZERO_HASH` and
-// `seq = 1`. Subsequent calls fold (cert_fp, nonce, server_ts) into the
-// chain, monotonically increasing seq.
+// `seq = 1`. Each call folds (cert_fp, nonce, ts) into the chain, where
+// ts is the `X-Signet-Ts` the caller signed (ADR-0007, amendment
+// 2026-12-22), and seq increases by one. `updated_at` is the gateway's
+// clock.
 //
 // This module is a pure-function helper over an injected SQL executor —
 // the Durable Object that calls it is the TrustStore (`src/trust-store.ts`,
@@ -76,9 +79,10 @@ export interface SqlExecutor {
 }
 
 /**
- * Fold (cert_fp, nonce, ts) into the previous chain hash. Deterministic —
- * verifier on the peer side can reconstruct the chain from the same
- * inputs.
+ * Fold (cert_fp, nonce, ts) into the previous chain hash (interlace-spec
+ * 0.1.0 §4.1). `nonce` is the header's base64url text and `ts` the
+ * `X-Signet-Ts` the caller signed, written in decimal, so a peer
+ * reconstructs the chain from the requests it sent.
  */
 export async function nextChainHash(
   prevHash: string,
@@ -149,14 +153,15 @@ export async function assertChainStep(
 
 /**
  * Compute the next chain step for a peer WITHOUT writing. Reads the
- * current row, folds (cert_fp, nonce, ts) into the chain hash via the
- * deterministic SHA-256 transcript, and asserts monotonic chain
+ * current row, folds (cert_fp, nonce, signedTs) into the chain hash via
+ * the deterministic SHA-256 transcript, and asserts monotonic chain
  * extension.
  *
- * `nonce` is the request's anti-replay nonce, which the caller signed in
- * the verified envelope, so folding it in binds the chain to a specific
- * request, not just to (peer, time). Two distinct requests at the same
- * `ts` produce distinct chain hashes.
+ * `nonce` is the request's anti-replay nonce and `signedTs` its
+ * `X-Signet-Ts`, both of which the caller signed in the verified
+ * envelope, so folding them in binds the chain to a specific request,
+ * not just to (peer, time). Two distinct requests at the same
+ * `signedTs` produce distinct chain hashes.
  *
  * Returns `{ prevSeq, prevHash, seq, last_chain_hash }` — caller is
  * responsible for the UPSERT (`writeLeaseCounterRow`, inside a
@@ -179,7 +184,7 @@ export async function computeNextLeaseStep(
   peerFingerprint: string,
   certFingerprint: string,
   nonce: string,
-  ts: number,
+  signedTs: number,
 ): Promise<{
   prevSeq:         number;
   prevHash:        string;
@@ -190,10 +195,10 @@ export async function computeNextLeaseStep(
   const prevHash = existing?.last_chain_hash ?? ZERO_HASH;
   const prevSeq  = existing?.seq ?? 0;
 
-  const last_chain_hash = await nextChainHash(prevHash, certFingerprint, nonce, ts);
+  const last_chain_hash = await nextChainHash(prevHash, certFingerprint, nonce, signedTs);
   const seq = prevSeq + 1;
 
-  await assertChainStep(prevSeq, prevHash, seq, last_chain_hash, certFingerprint, nonce, ts);
+  await assertChainStep(prevSeq, prevHash, seq, last_chain_hash, certFingerprint, nonce, signedTs);
 
   return { prevSeq, prevHash, seq, last_chain_hash };
 }
@@ -202,13 +207,14 @@ export async function computeNextLeaseStep(
  * UPSERT the counter row. Pure synchronous write — safe to call inside
  * `transactionSync`. Caller MUST have computed `seq` + `last_chain_hash`
  * via `computeNextLeaseStep` (or equivalent) so monotonicity and
- * chain-step assertions hold.
+ * chain-step assertions hold. `updatedAt` is the gateway's clock when it
+ * verified the request, not the time the caller signed.
  */
 export function writeLeaseCounterRow(
   sql:             SqlExecutor,
   peerFingerprint: string,
   certFingerprint: string,
-  ts:              number,
+  updatedAt:       number,
   seq:             number,
   lastChainHash:   string,
 ): void {
@@ -226,6 +232,6 @@ export function writeLeaseCounterRow(
     seq,
     lastChainHash,
     certFingerprint,
-    ts,
+    updatedAt,
   );
 }

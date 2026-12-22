@@ -101,7 +101,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
       await resetTrustStore();
       await trust.verifyLeaseAndAdvanceChain({
         peerFp: PEER_FP_A, certFp: CERT_FP,
-        nonce: `freshwarm-${i}`, ts: TS_BASE + i,
+        nonce: `freshwarm-${i}`, signedTs: TS_BASE + i, nowMs: TS_BASE + i,
       });
     }
     const freshSamples: number[] = [];
@@ -110,7 +110,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
       const t0 = performance.now();
       const r = await trust.verifyLeaseAndAdvanceChain({
         peerFp: PEER_FP_A, certFp: CERT_FP,
-        nonce: `fresh-${i.toString(16)}`, ts: TS_BASE + i,
+        nonce: `fresh-${i.toString(16)}`, signedTs: TS_BASE + i, nowMs: TS_BASE + i,
       });
       freshSamples.push(performance.now() - t0);
       if (r.replayed) throw new Error("unexpected replay");
@@ -121,7 +121,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
       await resetTrustStore();
       await trust.verifyLeaseAndAdvanceChain({
         peerFp: PEER_FP_A, certFp: CERT_FP,
-        nonce: `freshloop-${i.toString(16)}`, ts: TS_BASE + i,
+        nonce: `freshloop-${i.toString(16)}`, signedTs: TS_BASE + i, nowMs: TS_BASE + i,
       });
     }
     const freshLoopMs = performance.now() - t0;
@@ -145,7 +145,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     for (let i = 0; i < WARMUP; i++) {
       await trust.verifyLeaseAndAdvanceChain({
         peerFp: PEER_FP_A, certFp: CERT_FP,
-        nonce: `warm-${i.toString(16)}`, ts: TS_BASE + 1_000_000 + i,
+        nonce: `warm-${i.toString(16)}`, signedTs: TS_BASE + 1_000_000 + i, nowMs: TS_BASE + 1_000_000 + i,
       });
     }
     const steadySamples: number[] = [];
@@ -153,7 +153,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
       const t = performance.now();
       const r = await trust.verifyLeaseAndAdvanceChain({
         peerFp: PEER_FP_A, certFp: CERT_FP,
-        nonce: `steady-${i.toString(16)}`, ts: TS_BASE + 2_000_000 + i,
+        nonce: `steady-${i.toString(16)}`, signedTs: TS_BASE + 2_000_000 + i, nowMs: TS_BASE + 2_000_000 + i,
       });
       steadySamples.push(performance.now() - t);
       if (r.replayed) throw new Error("unexpected replay");
@@ -162,7 +162,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
     for (let i = 0; i < STEADY_STATE_N; i++) {
       await trust.verifyLeaseAndAdvanceChain({
         peerFp: PEER_FP_A, certFp: CERT_FP,
-        nonce: `steadyloop-${i.toString(16)}`, ts: TS_BASE + 3_000_000 + i,
+        nonce: `steadyloop-${i.toString(16)}`, signedTs: TS_BASE + 3_000_000 + i, nowMs: TS_BASE + 3_000_000 + i,
       });
     }
     const steadyLoopMs = performance.now() - t0;
@@ -202,7 +202,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
       for (let j = 0; j < 5; j++) {
         promises.push(trust.verifyLeaseAndAdvanceChain({
           peerFp: `peer-warm-${j}`, certFp: CERT_FP,
-          nonce: `cont-warm-${j}`, ts: TS_BASE + 5_000_000 + j,
+          nonce: `cont-warm-${j}`, signedTs: TS_BASE + 5_000_000 + j, nowMs: TS_BASE + 5_000_000 + j,
         }));
       }
       await Promise.all(promises);
@@ -222,7 +222,7 @@ describe("TrustStore contention bench (cloister-e4daae surface 2)", () => {
             peerFp: `peer-cont-${j}-${batch}`,
             certFp: CERT_FP,
             nonce: `cont-${(base + j).toString(16)}`,
-            ts: TS_BASE + 6_000_000 + base + j,
+            signedTs: TS_BASE + 6_000_000 + base + j, nowMs: TS_BASE + 6_000_000 + base + j,
           }));
         }
         await Promise.all(promises);

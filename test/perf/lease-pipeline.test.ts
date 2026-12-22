@@ -238,7 +238,7 @@ describe("lease-pipeline bench (cloister-747d98)", () => {
     await resetTrustStore();
     results.push(await benchStep("Replay ledger + lease counter (DO RPC)", PER_STEP_N, async (i) => {
       const result = await trustStore.verifyLeaseAndAdvanceChain({
-        peerFp: "sha256:abc123def456", certFp, nonce: `${SAMPLE_NONCE_B64}-${i}`, ts: HAPPY_NOW_MS,
+        peerFp: "sha256:abc123def456", certFp, nonce: `${SAMPLE_NONCE_B64}-${i}`, signedTs: HAPPY_NOW_MS, nowMs: HAPPY_NOW_MS,
       });
       if (result.replayed) throw new Error("not fresh");
     }));
