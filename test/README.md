@@ -16,7 +16,7 @@ Top-level files cover cross-cutting surfaces:
 | `contracts.test.ts` | Cross-component contracts not owned by any one module. |
 | `mcp.test.ts` | `McpEdgeRoute` JSON-RPC lifecycle (initialize, ping, tools/list, tools/call). |
 | `mcp-auth.test.ts` | End-to-end auth path: lease middleware + edge interaction. |
-| `bead-store.test.ts` | BeadStore DO as an MCP server: `tools/call` alone, each tool's arguments read by its schema, a bead it does not hold as the tool's failure (`isError`), search as text, and the column a table made before `content_hash` gains. |
+| `bead-store.test.ts` | BeadStore DO as an MCP server: `tools/call` alone, each tool's arguments read by its schema, a bead it does not hold as the tool's failure (`isError`), search as text, the id it gives a bead (a version 4 UUID), and the column a table made before `content_hash` gains. |
 | `blob-store.test.ts` | `BlobStore.put` / `BlobStore.get` round-trip + digest stability. |
 | `trust-store.test.ts` | TrustStore DO RPCs: lease-and-chain advance, attestation apply, pending enqueue/drain. |
 | `vault-store.test.ts` | CredentialVault DO: storage, identity gating, KEK source dispatch. |

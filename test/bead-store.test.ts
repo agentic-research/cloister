@@ -6,9 +6,10 @@
 // arguments the tool's schema refuses are JSON-RPC errors, with the codes
 // JSON-RPC and MCP give them. A tool that runs answers MCP's CallToolResult,
 // and its own failure, a bead the store does not hold, is in it, with
-// `isError` set and nothing written. A store started on a table made before
-// the table gained `content_hash` adds the column, read from the table's
-// columns as SQLite lists them.
+// `isError` set and nothing written. A bead it creates has an id of its own
+// making, a version 4 UUID. A store started on a table made before the table
+// gained `content_hash` adds the column, read from the table's columns as
+// SQLite lists them.
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
@@ -18,7 +19,7 @@ import { BeadStore, beadStoreStub } from "../src/beads.ts";
 import { servedToolSchemas } from "../src/tool-schemas/arguments.ts";
 import { asDigest } from "../src/storage/types.ts";
 import type { Bead, Env } from "../src/types.ts";
-import { storeRequest, storeToolCall, storeToolValue, storedBead, storedBeads, type StoreToolResult } from "./helpers/bead-store.ts";
+import { UUID_V4, storeRequest, storeToolCall, storeToolValue, storedBead, storedBeads, type StoreToolResult } from "./helpers/bead-store.ts";
 
 const gatewayEnv = env as unknown as Env;
 
@@ -128,6 +129,18 @@ describe("a bead tool's arguments", () => {
     const repoPath = repo();
     const answer = await storeRequest(gatewayEnv, repoPath, { jsonrpc: "2.0", method: "tools/call", params: { name: "bead_list" }, id: 1 });
     expect(refusedAt(answer.error!.message, "bead_list")).toEqual(["repo"]);
+  });
+});
+
+describe("bead_create, called with no lease", () => {
+  it("gives each bead an id of its own making, a version 4 UUID", async () => {
+    const repoPath = repo();
+    const first  = await storeToolValue<{ id: string }>(gatewayEnv, repoPath, "bead_create", { repo: repoPath, title: "one" });
+    const second = await storeToolValue<{ id: string }>(gatewayEnv, repoPath, "bead_create", { repo: repoPath, title: "two" });
+    expect(first.id).toMatch(UUID_V4);
+    expect(second.id).toMatch(UUID_V4);
+    expect(second.id).not.toBe(first.id);
+    expect((await storedBead(gatewayEnv, repoPath, first.id))?.title).toBe("one");
   });
 });
 
