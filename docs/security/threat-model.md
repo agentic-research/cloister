@@ -1,6 +1,6 @@
 ---
 title: "Threat model — Interlace lease + attestation surface"
-status: Living (drafted 2026-05-09; status-update 2026-05-10 — see callout below)
+status: Living (drafted 2026-05-09; status updates 2026-05-10 and 2026-12-22 — see callouts below)
 scope: cloister-bd7770 (lease middleware, shipped), cloister-9d49eb (cert chain verifier, shipped), cloister-bd5241 (TS wrapper, shipped), cloister-bdcbe7 (peer_attestations, shipped), cloister-bdef0c (disclosure endpoint, shipped), cloister-c80953 (confinement/v1 §7 identity-digest verify — the runner recomputes the enforced manifest's BLAKE3 digest and fail-closes against the cert-committed value before Sandbox::apply; shipped)
 related_adrs:
   - 0007-interlace-substrate.md
@@ -14,6 +14,19 @@ audit_log: _agent_log/theoretical-foundations-analyst_2026-05-09_agent_log.md (g
 > from outside in. The honest disposition of each invariant — covered, gap,
 > or known-weak — is recorded in §11 *Test contract*. Do not skip §11; that
 > is where the tests-vs-claims accounting lives.
+
+## Status update 2026-12-22 — the lease and disclosure seams as they ship
+
+§3's pipeline is the one the gateway runs, and §6.2, §7 and §9 each open
+with a callout saying what ships; their rows below are as first written.
+In §11 three rows change, and M.1 and M.3 cite their tests by the titles
+they have:
+
+| Row | Change | Test, or where it is tracked |
+|---|---|---|
+| T.2 | **Closed**: `TrustStore.fetch` answers 405 to every method | `test/trust-store.test.ts` ("answers 405 to every method: its state is reached through the binding's methods alone") |
+| D.1 | **Reopened**: the endpoint returns the peer's `peer_attestations` and `pending_attestations` rows, not its `peer_lease_counters` row | `cloister-ca2582` |
+| D.6 | **Added, open**: the invariant that a row's signature can be checked from the response | `cloister-ca2582` |
 
 ## Status update 2026-05-10 — most GAPs closed
 
@@ -95,27 +108,32 @@ waits on a supervisor unit no repository ships yet.
 ```
 client → POST /mcp                     ← cert + sig + ts + nonce in headers
   │
-  ├─[ MIDDLEWARE  cloister-bd7770 ]    (currently NOT wired; cloister-b89fdb)
-  │   1. parseAuthHeaders               (header decode)
-  │   2. verifyCertChain                (wasm Ed25519 vs master pubkey)
-  │   3. require {epoch, peer_fp, scope} on the cert
-  │   4. isCertEpochCurrent             (CA bundle freshness)
-  │   5. server clock ∈ [not_before, not_after]
-  │   6. verifyRequestSignature         (Web Crypto Ed25519 over canonical bytes)
-  │   7. scopeAllows                    (cert.scope ⊇ derived request scope)
-  │   8. trustStore.upsertLeaseCounter  (UPSERT chain)
+  ├─[ GATE ]   gateAndVerify: the gate's posture (resolveLeaseGate, ADR-0053),
+  │            then the CA bundle (resolveCABundle)
+  │
+  ├─[ MIDDLEWARE ]  verifyAndUpsertLease  (src/routes/lease-middleware.ts)
+  │   1.   parseAuthHeaders             (header decode)
+  │   1b.  |server clock − ts| ≤ 60 s   (MAX_CLOCK_SKEW_MS)
+  │   2.   verifyCertChain              (wasm Ed25519 vs master pubkey)
+  │   3.   require {epoch, peer_fp, scope} on the cert
+  │   4.   isCertEpochCurrent           (CA bundle freshness)
+  │   5.   server clock ∈ [not_before, not_after]
+  │   6.   verifyRequestSignature       (Web Crypto Ed25519 over canonical bytes)
+  │   7.   scopeAllows                  (cert.scope ⊇ derived request scope)
+  │   8+9. trustStore.verifyLeaseAndAdvanceChain
+  │                                     (seen_nonces ledger + counter chain, one transaction)
   │
   ├─[ DISPATCH ]   McpEdgeRoute → backend.invoke(...)
   │
-  └─[ BACKEND ]    e.g. BeadStore.create()
-                   (planned) BlobStore.put → BeadStore.write → TrustStore.insertAttestation
+  └─[ BACKEND ]    the tool's backend; bead_create runs
+                   BlobStore.put → BeadStore.bead_create → TrustStore.applyAttestation (§8)
 ```
 
 The pipeline as a whole has the property that **steps 1-7 are pure-CPU
-and offline**; only step 8 hits a cluster-singleton DO over the cloudflare
-fabric. Any compromise of the inbound pipeline must break either the
-pinned master key, the bundle-freshness guarantee, or one of the in-process
-crypto primitives.
+and offline**; only steps 8 + 9, one call, reach a cluster-singleton DO
+over the cloudflare fabric. Any compromise of the inbound pipeline must
+break either the pinned master key, the bundle-freshness guarantee, or one
+of the in-process crypto primitives.
 
 ## 4. Seam: cert mint (notme `SigningAuthority`)
 
@@ -175,11 +193,20 @@ testable.
 
 ### 6.2 Replay defense (steps 6 + 8)
 
+> **Status 2026-12-22.** Rows 6.2.3 and 6.2.7 are closed. The ledger
+> refuses a replayed envelope (`cloister-c5c846`) and keeps each nonce for
+> at least an hour (`SEEN_NONCES_RETENTION_MS`, pruned by the Durable
+> Object's hourly alarm), well past the skew bound, which refuses an
+> envelope whose `ts` is more than 60 s from the server clock before its
+> cert is verified (step 1b, `cloister-c7e3e3`). The rows and the
+> disposition below are as first written; §11 rows T.1 and M.1-M.3 hold
+> the current state.
+
 The current shape:
 
 - Request signature is Ed25519 over canonical-bytes (method | url | ts | nonce | body), the body as the bytes the request carried (spec §3.2, erratum 5).
-- Nonce is decoded into the counter chain via `applyLeaseCounter`.
-- Server clock is compared against cert validity window — NOT against `ts`.
+- The nonce is recorded under its cert in the `seen_nonces` ledger, and a (cert_fp, nonce) the ledger holds is refused (`ERR_REPLAY`) in the transaction that would advance the counter chain, which folds the nonce (`TrustStore.verifyLeaseAndAdvanceChain`).
+- The server clock is compared against the cert's validity window, and against `ts`: a skew beyond `MAX_CLOCK_SKEW_MS` (60 s) is refused (`ERR_CLOCK_SKEW`).
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -258,6 +285,19 @@ said it required a lease.
 ## 7. Seam: counter writes (TrustStore.applyLeaseCounter)
 
 This is where §13.2 lives. Every authenticated request mutates the chain.
+
+> **Status 2026-12-22.** The counter has one writer,
+> `TrustStore.verifyLeaseAndAdvanceChain`; `applyLeaseCounter` is retired.
+> It holds the Durable Object's input gate (`blockConcurrencyWhile`)
+> across the previous row's read, the digest and the write, so concurrent
+> calls for one peer advance one chain (row 7.3, `cloister-c66fea`). No
+> caller passes a step: the writer computes it from the previous row
+> (`computeNextLeaseStep`) and checks it (`assertChainStep`) before it
+> writes it (rows 7.4 and 7.5, `cloister-c75da6`), in the transaction that
+> records the nonce (row 6.2.8). The Durable Object answers 405 to every
+> HTTP request (row 7.1). Disclosure (§9) does not return the counter's
+> row, so row 7.6 is open (§11 row D.1). The rows and the disposition
+> below are as first written; §11's T rows hold the current state.
 
 | # | Adversary capability | Defensive invariant | Status |
 |---|---|---|---|
@@ -433,6 +473,16 @@ becomes impossible. This is worth considering. Filed as
 > table that follows is the live contract (verified by
 > `test/routes/disclosure.test.ts`).
 
+> **Status 2026-12-22.** Two rows of that table are not what ships. The
+> endpoint returns the peer's `peer_attestations` and
+> `pending_attestations` rows, not its `peer_lease_counters` row (§11 row
+> D.1, reopened). It does not sign the response. The header carries the
+> master key each row's cert chains to (§11 row D.4), and each row's
+> `sig_b64` is the lease's signature over the request that made the
+> write, which the row does not carry; `wire/disclosure-jsonl.md` defines
+> it over the state write's canonical bytes and `prev_self_ref` (row 9.3,
+> §11 row D.6).
+
 Not yet implemented (cloister-bdef0c, blocked on bdcbe7 and bd7770). The
 threat model requires the endpoint expose:
 
@@ -548,7 +598,7 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 | ID | Invariant | Test |
 |---|---|---|
 | T.1 | **CLOSED** — Server clock skew bound | `cloister-c7e3e3` (closed). `test/routes/lease-middleware.test.ts` (4 tests under "clock-skew bound") |
-| T.2 | TrustStore has no public HTTP entry | proposed simple test: GET/POST `fetch()` returns 405. (currently covered only by lack of inbound surface in code review) |
+| T.2 | **CLOSED** — TrustStore has no public HTTP entry | `test/trust-store.test.ts` ("answers 405 to every method: its state is reached through the binding's methods alone") |
 | T.3 | **CLOSED** — Counter monotonicity (seq must strictly increase) | `cloister-c75da6` (closed). `test/storage/peer-lease-counters.test.ts` ("assertChainStep" describe block) |
 | T.4 | **CLOSED** — Hash-chain integrity (server-side validation) | `cloister-c75da6` (closed). Same suite as T.3 |
 | T.5 | nextChainHash deterministic | "is deterministic for the same inputs" |
@@ -562,19 +612,20 @@ under the current bead (cloister-bd32b1) or a derivative bead.
 
 | ID | Invariant | Test |
 |---|---|---|
-| M.1 | **CLOSED** — Same envelope replayed within cert TTL is rejected | `cloister-c5c846` (closed). `test/routes/lease-middleware.test.ts` ("replay defense" describe block, 2 tests) |
+| M.1 | **CLOSED** — Same envelope replayed within cert TTL is rejected | `cloister-c5c846` (closed). `test/routes/lease-middleware.test.ts` ("verifyAndUpsertLease — replay defense") |
 | M.2 | **CLOSED** — Nonce reuse with different ts is rejected | `cloister-c5c846` (closed). `(cert_fp, nonce)` PK in `seen_nonces` table; `test/storage/seen-nonces.test.ts` ("duplicate (cert_fp, nonce)" + "triple-replay") |
-| M.3 | **CLOSED** — `(cert_fp, nonce)` table eviction matches cert TTL | `cloister-c5c846` (closed). `pruneSeenNoncesBefore()` helper; `test/storage/seen-nonces.test.ts` ("prune deletes < cutoff") |
+| M.3 | **CLOSED** — `(cert_fp, nonce)` table eviction matches cert TTL | `cloister-c5c846` (closed). `pruneSeenNoncesBefore()` helper; `test/storage/seen-nonces.test.ts` ("pruneSeenNoncesBefore") |
 
 ### D. Disclosure endpoint (planned, cloister-bdef0c)
 
 | ID | Invariant | Test |
 |---|---|---|
-| D.1 | **CLOSED** — Missing counter row visible at the endpoint | `cloister-bdef0c` (closed). Disclosure JSONL surfaces 3 states: COMPLETE / PENDING / GAP. `test/routes/disclosure.test.ts` |
+| D.1 | **OPEN** — Missing counter row visible at the endpoint | Reopened 2026-12-22. The endpoint returns the peer's attestation rows and its pending ones (COMPLETE / PENDING; a peer with neither is answered 404, GAP), which a peer can compare with the writes it made (`test/routes/disclosure.test.ts`); it does not return the peer's `peer_lease_counters` row (§7.6, §9). `cloister-ca2582` |
 | D.2 | **CLOSED** — Per-fp scoping (cannot read another peer's chain) | `cloister-bdef0c` (closed). URLPattern `/interlace/peers/:fp` extracts the param; `test/routes/disclosure.test.ts` ("scopes strictly: PEER's data is not leaked through PEER2's URL") |
 | D.3 | **CLOSED** — Constant-time error path for "absent" vs "rejected" | `cloister-c7a184` (closed). `constantTimeErrorResponse` returns fixed-length body, same status, same content-type across all error classes. `test/routes/disclosure.test.ts` ("indistinguishability: gate-on auth-fail body == gate-off not-found body") |
 | D.4 | **CLOSED** — Response includes cluster master pubkey for offline verification | `cloister-bdef0c` (closed). JSONL header record carries `master_public_key` (base64-std). `test/routes/disclosure.test.ts` |
 | D.5 | **CLOSED** — Cursor is signed; unsigned cursors rejected | `cloister-bdef0c` + `cloister-c7a184` (closed). HMAC-SHA256 over canonical JSON `{peerFp, fromSeq, ts}`. `test/routes/disclosure.test.ts` ("rejects unsigned cursor", "rejects cursor signed for different peer", "rejects cursor signed by different HMAC key") |
+| D.6 | **OPEN** — A row's signature can be checked from the response | Each row's `sig_b64` is the lease's signature over the request that made the write, which the row does not carry; `wire/disclosure-jsonl.md` defines it over the state write's canonical bytes and `prev_self_ref` (row 9.3). `cloister-ca2582` |
 
 ### H. Cross-DO handoff (planned, cloister-bdcbe7)
 
