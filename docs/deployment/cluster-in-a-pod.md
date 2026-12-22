@@ -409,11 +409,17 @@ sibling bundles don't lose connectivity mid-shutdown.
 
 ### Persistence smoke test (manual)
 
+Every `POST /mcp` carries a lease
+([mcp-client.md](../integration/mcp-client.md#auth-every-call-carries-a-lease)),
+so these calls go through the harness shim at `127.0.0.1:8799`, which signs
+each request it forwards with a certificate notme minted
+([src/harness-shim](../../src/harness-shim/README.md#run-it)).
+
 ```sh
 task cluster:up &              # backgrounds the cluster
 sleep 5
 # Create a bead via the cluster
-curl -X POST http://localhost:8787/mcp \
+curl -X POST http://127.0.0.1:8799/mcp \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
        "params":{"name":"bead_create",
@@ -423,7 +429,7 @@ task cluster:down              # SIGTERM → drain → exit; volume preserved
 task cluster:up &              # fresh container start
 sleep 5
 # Verify the bead is still there
-curl -X POST http://localhost:8787/mcp \
+curl -X POST http://127.0.0.1:8799/mcp \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call",
        "params":{"name":"bead_search",
@@ -481,11 +487,16 @@ to, and no others. `cloister cluster graph` lists who holds which.
 
 ### CA bundle unavailable (503 from /mcp)
 
-cloister-router needs `INTERLACE_ROOT_PUBKEY` set to verify the
-bundle signature. Without it, the lease gate is off (dev mode); with
-it, every request needs auth + a fetchable bundle. See
-[ADR-0007](../adr/0007-interlace-substrate.md) + the
-[threat model](../security/threat-model.md) for the full pipeline.
+The lease gate answers `-32005` when it has no CA bundle to check a lease
+against: cloister-router has no `INTERLACE_ROOT_PUBKEY` to verify notme's
+bundle with, or notme does not answer for it. The gate is off only in dev
+mode with no authority ([ADR-0053](../adr/0053-lease-gate-authority-resolution.md)),
+which no configuration this repository ships turns on (`lint:no-dev-mode`),
+so without the key every call is refused. Declare `INTERLACE_ROOT_PUBKEY` as an env row of
+cloister-router in `cluster.toml`, which the placement sets
+([ADR-0090 §5](../adr/0090-the-gateway-runs-what-its-cluster-directory-declares.md)),
+and keep notme running. See [ADR-0007](../adr/0007-interlace-substrate.md) +
+the [threat model](../security/threat-model.md) for the full pipeline.
 
 ### "is declared more than once: a variable has one value"
 

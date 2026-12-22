@@ -465,9 +465,10 @@ describe("OciRegistryRoute — push-then-pull round-trip", () => {
 
 // ── Auth gate ────────────────────────────────────────────────────────────
 //
-// When INTERLACE_ROOT_PUBKEY is set, writes must carry a valid Signet
-// envelope. The pull path stays anonymous regardless. We don't test the
-// full crypto plumbing (covered in `lease-middleware.test.ts` /
+// Whenever the gate enforces, writes must carry a valid Signet envelope:
+// with INTERLACE_ROOT_PUBKEY set, and with no authority outside dev mode
+// (ADR-0053 rule 5). The pull path stays anonymous regardless. We don't
+// test the full crypto plumbing (covered in `lease-middleware.test.ts` /
 // `disclosure.test.ts`); these tests verify the GATE FIRES — every
 // auth-deficient write 401s with the DENIED envelope.
 
@@ -527,6 +528,38 @@ describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
     expect(blob.status).toBe(404);
     const body = await blob.json() as { errors: { code: string }[] };
     expect(body.errors[0]!.code).toBe("BLOB_UNKNOWN");
+  });
+});
+
+describe("OciRegistryRoute — auth gate (no authority outside dev mode)", () => {
+  const route = new OciRegistryRoute();
+  // Leaving dev mode with no authority does not turn the gate off: it
+  // enforces, resolveCABundle fails closed, and a write is refused with the
+  // envelope of any other auth failure. The same write with the gate off,
+  // the worker tests' own mode, is stored (the monolithic upload tests).
+  const noAuthority = Object.assign({}, env, {
+    CLOISTER_MODE: "prod",
+    INTERLACE_ROOT_PUBKEY: "",
+  }) as typeof env;
+
+  it("POST monolithic upload -> 401 DENIED, and nothing is stored", async () => {
+    const blob = new TextEncoder().encode("a write with no authority outside dev mode");
+    const digest = `sha256:${await sha256Hex(blob)}`;
+    const res = await route.handle(
+      mkReq(`/v2/notme/blobs/uploads/?digest=${digest}`, "POST", { body: blob }),
+      noAuthority,
+    );
+    expect(res.status).toBe(401);
+    const body = await res.json() as { errors: { code: string }[] };
+    expect(body.errors[0]!.code).toBe("DENIED");
+
+    const pull = await route.handle(mkReq(`/v2/notme/blobs/${digest}`, "GET"), noAuthority);
+    expect(pull.status).toBe(404);
+  });
+
+  it("GET /v2/ stays anonymous", async () => {
+    const v2 = await route.handle(mkReq("/v2/", "GET"), noAuthority);
+    expect(v2.status).toBe(200);
   });
 });
 

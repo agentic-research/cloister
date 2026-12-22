@@ -26,11 +26,11 @@
 //
 // ADR-0007 mandates this endpoint be auth-gated by the lease middleware
 // with scope `disclosure:<fingerprint>`. The check is now INSIDE
-// `handle()` — when `INTERLACE_ROOT_PUBKEY` is set, every request must
+// `handle()` — whenever the gate enforces (ADR-0053), every request must
 // carry a valid Signet envelope (Authorization/X-Signet-* headers, sig
 // over canonical-bytes(GET, url, ts, nonce, "")) and the cert's scope
-// must contain `disclosure:<peerFp>`. When unset, dev mode runs without
-// auth — same deployment-binding-presence pattern as `/mcp`.
+// must contain `disclosure:<peerFp>`. Only dev mode with no authority
+// runs without auth — the same deployment-binding pattern as `/mcp`.
 //
 // Auth failure collapses into `constantTimeErrorResponse("denied")` so
 // the response is byte-identical to "no such peer" — threat-model §9.2
@@ -147,9 +147,10 @@ export class DisclosureRoute implements EdgeRoute {
     const url = new URL(request.url);
 
     // Lease gate (cloister-bdef0c). Same deployment-binding contract as
-    // /mcp: when INTERLACE_ROOT_PUBKEY is set, every request MUST carry
-    // a valid Signet envelope with scope `disclosure:<peerFp>`. When
-    // unset, the route runs in dev mode (no auth).
+    // /mcp: whenever the gate enforces, every request MUST carry a valid
+    // Signet envelope with scope `disclosure:<peerFp>`. Only with the gate
+    // off (dev mode with no authority, ADR-0053) does the route run
+    // without auth.
     //
     // Failure collapses into the constant-time 404 (threat-model §9.2
     // — success/auth-failure must be indistinguishable). The DO RPCs

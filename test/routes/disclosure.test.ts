@@ -18,10 +18,11 @@ const HMAC_KEY = "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=";  // 32 bytes
 const MASTER_PUBKEY = "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8=";
 
 function makeEnv(over: Partial<typeof env> = {}): typeof env {
-  // Default: gate OFF (INTERLACE_ROOT_PUBKEY unset) so the disclosure-
-  // logic tests (JSONL shape, cursor signing, constant-time errors)
-  // exercise the post-auth code path. Tests that exercise the auth gate
-  // explicitly opt in by setting INTERLACE_ROOT_PUBKEY in the override.
+  // Default: gate OFF — the worker tests run in dev mode with no authority
+  // (vitest.config.ts; ADR-0053 rule 3) — so the disclosure-logic tests
+  // (JSONL shape, cursor signing, constant-time errors) exercise the
+  // post-auth code path. Tests that exercise the auth gate opt in through
+  // the override: an INTERLACE_ROOT_PUBKEY, or a mode other than dev.
   return Object.assign({}, env, {
     INTERLACE_DISCLOSURE_HMAC_KEY: HMAC_KEY,
     // INTERLACE_ROOT_PUBKEY intentionally absent here; set by gate-on tests
@@ -370,7 +371,7 @@ describe("DisclosureRoute.handle — error paths (threat model §9.2)", () => {
 
 // ── Auth gate integration (cloister-bdef0c) ──────────────────────────────
 //
-// When INTERLACE_ROOT_PUBKEY is set, every request MUST carry a valid
+// Whenever the gate enforces, every request MUST carry a valid
 // Signet envelope with scope `disclosure:<peerFp>`. These tests exercise
 // the gate via the same direct McpEdgeRoute pattern used in
 // test/mcp-auth.test.ts.
@@ -420,7 +421,7 @@ function envWithGate(
   }) as typeof env;
 }
 
-describe("DisclosureRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
+describe("DisclosureRoute — auth gate", () => {
   it("rejects (constant-time 404) when no auth headers are present", async () => {
     _resetCache();
     const root = await makeRootKey();
@@ -476,6 +477,23 @@ describe("DisclosureRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
     const res = await route.handle(
       req,
       envWithGate(root.privateKey, root.publicKeyB64, async () => Response.json(bundle)),
+    );
+
+    expect(res.status).toBe(404);
+    const body = await res.text();
+    expect(body.length).toBe(CONSTANT_TIME_ERROR_BODY_LEN);
+  });
+
+  it("rejects (constant-time 404) outside dev mode with no authority (ADR-0053 rule 5)", async () => {
+    _resetCache();
+    // A peer with rows, which the gate-off route would stream: leaving dev
+    // mode with no authority does not turn the gate off. It enforces,
+    // resolveCABundle fails closed, and the peer reads as not found.
+    await trustStub().applyAttestation(baseAttestation());
+    const route = new DisclosureRoute();
+    const res = await route.handle(
+      makeReq(`/interlace/peers/${PEER}`),
+      makeEnv({ CLOISTER_MODE: "prod", INTERLACE_ROOT_PUBKEY: "" }),
     );
 
     expect(res.status).toBe(404);

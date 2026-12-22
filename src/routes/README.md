@@ -59,7 +59,7 @@ flowchart LR
 
 The lease middleware runs **inside** `McpEdgeRoute.handlePost` (per
 cloister-b89fdb); other routes opt into auth as needed (disclosure
-gates itself when `INTERLACE_ROOT_PUBKEY` is set).
+is lease-gated whenever the gate enforces, `resolveLeaseGate`).
 
 ## Decisions
 

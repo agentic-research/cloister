@@ -17,8 +17,9 @@
 //
 // We exercise this in TWO modes:
 //   1. **DIRECT** — drive `McpEdgeRoute.handlePost` against an env with
-//      `INTERLACE_ROOT_PUBKEY` UNSET so the lease step is skipped
-//      entirely. The work measured is purely the dispatcher.
+//      the lease gate off (dev mode with no authority, ADR-0053) so the
+//      lease step is skipped entirely. The work measured is purely the
+//      dispatcher.
 //   2. **NEEDLE** — construct an `McpEdgeRoute` with a stub backend
 //      directly (no Worker boot) and call its private dispatcher via
 //      a tiny `handle()` round-trip. Faster — no `SELF.fetch` HTTP

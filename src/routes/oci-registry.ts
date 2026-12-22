@@ -46,13 +46,14 @@
 // `sha256:<hex>` form. The route disambiguates by prefix.
 //
 // Auth posture:
-//   Reads are anonymous. Writes are lease-gated when `INTERLACE_ROOT_PUBKEY`
-//   is set (deployment-binding granularity, parallel to the disclosure
-//   endpoint pattern in `src/routes/disclosure.ts`). The required scope
-//   is `oci:write:<name>` — derived from the repo path. When the env is
-//   unset (dev mode), writes proceed without auth so `task registry:import`
-//   and local `docker push localhost:8787/...` keep working without
-//   minting a cert.
+//   Reads are anonymous. Writes are lease-gated whenever the gate enforces
+//   (`gateAndVerify`, ADR-0053; deployment-binding granularity, parallel to
+//   the disclosure endpoint pattern in `src/routes/disclosure.ts`). The
+//   required scope is `oci:write:<name>` — derived from the repo path.
+//   Writes proceed without a lease only with the gate off: dev mode with no
+//   authority (`CLOISTER_MODE=dev`, and neither `DEV_CA_MASTER` nor
+//   `INTERLACE_ROOT_PUBKEY`). With no authority in any other mode, every
+//   write is refused.
 //
 // Upload session state (Phase 2, v0.1):
 //   Sessions live in an instance-local `Map<uuid, {name, chunks}>` —
@@ -280,8 +281,8 @@ export class OciRegistryRoute implements EdgeRoute {
     // ── Phase 2 push dispatch (POST/PATCH/PUT) ───────────────────────────
     //
     // Handled before the read-path matrix so the GET handlers below stay
-    // method-untouched. Each push handler internally lease-gates on
-    // `INTERLACE_ROOT_PUBKEY` (parallel to disclosure.ts).
+    // method-untouched. Each push handler lease-gates its write
+    // (`gateWrite`) before it reads the body.
     if (method === "POST" && PATTERN_UPLOAD_BEGIN.test(url)) {
       return this.handleUploadBegin(request, env);
     }
@@ -715,9 +716,9 @@ export class OciRegistryRoute implements EdgeRoute {
   }
 
   /**
-   * Lease-gate a write. Returns `null` when the write is allowed (no
-   * pubkey set, or lease verified successfully). Returns a 401 OCI-spec
-   * error response otherwise.
+   * Lease-gate a write. Returns `null` when the write is allowed (the
+   * gate is off, or the lease verified). Returns a 401 OCI-spec error
+   * response otherwise.
    *
    * Scope grammar: `oci:write:<name>` — parallel to `disclosure:<fp>`
    * in src/routes/disclosure.ts. The `<name>` segment is the repo path

@@ -92,7 +92,7 @@ function toEdgeRoute(route: Route, manifest: Gateway): EdgeRoute {
   }
   if ("disclosure" in k) {
     // GET /interlace/peers/:fp — selective disclosure of peer_attestations
-    // chains. Lease-gated when INTERLACE_ROOT_PUBKEY is set. It signs its
+    // chains. Lease-gated whenever the gate enforces (ADR-0053). It signs its
     // cursors with INTERLACE_DISCLOSURE_HMAC_KEY, and publishes the root the
     // lease gate pins as the master pubkey. See ADR-0007 §11 / cloister-bdef0c.
     return new DisclosureRoute();

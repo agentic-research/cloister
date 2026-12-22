@@ -77,7 +77,7 @@ const TIME_NEAR_NOW = DEFAULT_NOW_MS;  // Inside cert validity window.
 
 // ── Skip path: explicit CLOISTER_MODE=dev opt-out → lease check disabled ──
 // ADR-0053: an empty/absent anchor is "off" ONLY under CLOISTER_MODE=dev.
-// Prod with an empty anchor now enforces + fails closed (rule-5 test below).
+// Prod with an empty anchor now enforces + fails closed (the next block).
 
 describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", () => {
   it("processes unauth POST /mcp normally under an explicit dev opt-out", async () => {
@@ -92,7 +92,9 @@ describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", (
     const body = await res.json() as { result: unknown };
     expect(body.result).toEqual({});
   });
+});
 
+describe("McpEdgeRoute.handlePost — lease gate (no authority outside dev mode)", () => {
   it("rule 5 (empty-value fix): prod + empty anchor does NOT pass through — fails closed", async () => {
     const route = new McpEdgeRoute([]);
     const req = new Request("http://x/mcp", {
@@ -101,9 +103,12 @@ describe("McpEdgeRoute.handlePost — lease gate (CLOISTER_MODE=dev opt-out)", (
       body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
     });
     // Explicitly non-dev + empty anchor: the old footgun (silent unauth).
-    // The gate now enforces; with no anchor resolveCABundle fails closed.
+    // The gate now enforces; with no anchor resolveCABundle fails closed,
+    // and an unsigned call reads the refusal the docs name: 503, -32005.
     const res = await route.handle(req, envWith({ CLOISTER_MODE: "prod", INTERLACE_ROOT_PUBKEY: "" }));
-    expect(res.status).not.toBe(200);
+    expect(res.status).toBe(503);
+    const body = await res.json() as { error: { code: number } };
+    expect(body.error.code).toBe(-32005);  // ERR_CA_UNAVAILABLE
   });
 });
 

@@ -273,6 +273,11 @@ export const GUARANTEES = Object.freeze([
         test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease — replay defense > replay rejection short-circuits BEFORE the counter UPSERT"),
         test("test/routes/lease-middleware.test.ts", "verifyAndUpsertLease > happy path writes a lease counter row to TrustStore"),
         test("test/routes/lease-gate.test.ts", "gateAndVerify (ADR-0053 flow) > prod + no authority (rule 5) → reject ERR_CA_UNAVAILABLE (fails closed, never off)"),
+        // Each route the gate guards reaches it: with no authority outside
+        // dev mode, each refuses an unsigned call.
+        test("test/mcp-auth.test.ts", "McpEdgeRoute.handlePost — lease gate (no authority outside dev mode) > rule 5 (empty-value fix): prod + empty anchor does NOT pass through — fails closed"),
+        test("test/routes/disclosure.test.ts", "DisclosureRoute — auth gate > rejects (constant-time 404) outside dev mode with no authority (ADR-0053 rule 5)"),
+        test("test/routes/oci-registry-push.test.ts", "OciRegistryRoute — auth gate (no authority outside dev mode) > POST monolithic upload -> 401 DENIED, and nothing is stored"),
         // The gate's one "off" needs CLOISTER_MODE=dev, and no configuration
         // this repository ships sets it, on workerd or on Cloudflare.
         test("test/routes/lease-gate.test.ts", "resolveLeaseGate (ADR-0053) > the empty-value footgun is closed: an empty anchor is 'off' ONLY under CLOISTER_MODE=dev"),

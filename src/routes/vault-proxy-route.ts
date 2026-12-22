@@ -401,11 +401,6 @@ function refused(
 }
 
 /**
- * Production lease verifier — wraps the full `verifyAndUpsertLease`
- * pipeline. When `INTERLACE_ROOT_PUBKEY` is unset, returns 401 (the
- * safe-closed default: every request needs a lease).
- */
-/**
  * Dev authz overlay (ADR-0042). In dev mode, merge `DEV_ALLOWED_SUBS` into the
  * matched service's `defaultAllowedSubs` so the dev identity passes the
  * manifest-side gate (which defaults to `[]` = deny-all). Accepts a JSON array
@@ -448,6 +443,10 @@ export function applyDevPassthrough(
   return { ...cfg, injection: { kind: "passthrough" } };
 }
 
+/**
+ * Production lease verifier — wraps the full `verifyAndUpsertLease`
+ * pipeline, through `gateAndVerify`.
+ */
 const defaultLeaseVerifier: LeaseVerifier = async (request, env, parsed) => {
   // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict.
   // `denyWhenOff` — the vault requires auth, so an explicit CLOISTER_MODE=dev

@@ -22,8 +22,8 @@ work through the same external `/mcp` face a client or tunnel uses.
 ## Security boundary
 
 In production, secure operation means every external `POST /mcp` request
-enters through `McpEdgeRoute` and passes the Interlace lease gate when
-`INTERLACE_ROOT_PUBKEY` is set. Transport reachability is not
+enters through `McpEdgeRoute` and passes the Interlace lease gate, which
+checks the lease it carries. Transport reachability is not
 authorization.
 
 That distinction matters for tunnels:
@@ -36,18 +36,22 @@ That distinction matters for tunnels:
 - None of those transports replace the Signet/Interlace lease envelope
   that authorizes production tool calls.
 
-For local development, leaving `INTERLACE_ROOT_PUBKEY` unset keeps the
-lease gate off at deployment-binding granularity. That is useful for
-smoke tests and tunnel POCs, but it is not the production security
-posture.
+The gate is off only in dev mode with no authority (`CLOISTER_MODE=dev`,
+and neither `DEV_CA_MASTER` nor `INTERLACE_ROOT_PUBKEY`;
+[ADR-0053](../adr/0053-lease-gate-authority-resolution.md)). Leaving
+`INTERLACE_ROOT_PUBKEY` unset in any other mode does not turn it off: the
+gate refuses every call (`-32005`, CA bundle unavailable).
 
 ## Verify mache and rosary
 
 Start the cluster topology using the path appropriate for your host,
-then inspect the unified tool list:
+then inspect the unified tool list. Each call carries a lease, so these go
+through the harness shim at `127.0.0.1:8799`, which signs each request it
+forwards with a certificate notme minted
+([src/harness-shim](../../src/harness-shim/README.md#run-it)):
 
 ```sh
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
   | jq -r '.result.tools[].name' \
@@ -67,20 +71,20 @@ service binding, and `MACHE_MCP_URL`. If `rsry_*` is missing, check the
 The safe smoke calls are read-oriented:
 
 ```sh
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"mache_get_overview","arguments":{}}}' \
   | jq
 
-curl -s -X POST http://localhost:8787/mcp \
+curl -s -X POST http://127.0.0.1:8799/mcp \
   -H "Content-Type: application/json" \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"rsry_status","arguments":{}}}' \
   | jq
 ```
 
-When leases are enabled, send the same requests with the Signet headers
-minted for the calling peer. A transport tunnel may carry those bytes,
-but it does not mint or validate them by itself.
+A client that signs its own requests sends them to the gateway with the
+Signet headers minted for the calling peer. A transport tunnel may carry
+those bytes, but it does not mint or validate them by itself.
 
 ## Non-dev proof harness
 

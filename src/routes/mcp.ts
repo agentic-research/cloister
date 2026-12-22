@@ -266,10 +266,12 @@ export class McpEdgeRoute implements EdgeRoute {
     }
 
     // Lease verification — ADR-0007 always-on auth. Skipped entirely
-    // when `INTERLACE_ROOT_PUBKEY` is unset (dev/test deployments;
-    // production MUST have it set per ADR-0007 and the threat model).
-    // The skip is at deployment-binding granularity, NOT per-request,
-    // so this is not the `INTERLACE_DEV_BYPASS` the audit removed.
+    // only with the gate off: dev mode with no authority (ADR-0053).
+    // Production MUST set `INTERLACE_ROOT_PUBKEY` per ADR-0007 and the
+    // threat model; with no authority outside dev mode every call is
+    // refused. The skip is at deployment-binding granularity, NOT
+    // per-request, so this is not the `INTERLACE_DEV_BYPASS` the audit
+    // removed.
     //
     // When the gate is active, the verified `VerifiedLease` carries
     // cert+sig+scope+peerFp through to the dispatch path so the cross-DO
