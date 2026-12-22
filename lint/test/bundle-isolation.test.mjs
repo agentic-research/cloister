@@ -802,6 +802,22 @@ test("Inv 11 — a \".\" segment is refused by §2's prose, which the schema doe
   assert.doesNotMatch(r.stderr, /the pinned schema refuses/);
 });
 
+test("Inv 11 — an empty segment is refused, and a directory's trailing slash is the spec's spelling", () => {
+  // AbsolutePath passes both. "/run//etc" is "/run/etc" written another way,
+  // which a digest that commits to the path as written tells apart; the
+  // spec's canonical vector writes a directory as "/var/lib/bundle-X/".
+  const r = lintFacets({
+    doubled: facet({ fs: { allow: [{ path: "/run//etc", mode: "" }] } }),
+    directory: facet({ fs: { allow: [{ path: "/var/lib/bundle-X/", mode: "rw" }] } }),
+  });
+  assert.equal(r.status, 1, r.stderr);
+  const canonical = r.stderr.split("\n").filter((line) => line.includes("is not an absolute canonical prefix"));
+  assert.deepEqual(canonical.map((line) => line.trim()), [
+    `bundle "doubled" confinement: fs.allow "/run//etc" is not an absolute canonical prefix (Inv 11, confinement/v1 §2).`,
+  ]);
+  assert.doesNotMatch(r.stderr, /the pinned schema refuses/);
+});
+
 test("Inv 11 — a facet field it does not read is refused, at any depth", () => {
   // A field the document leaves out would be checked by nothing. §6 is not in
   // the facet (cloister-d303b2), and a dimension that declares nothing still

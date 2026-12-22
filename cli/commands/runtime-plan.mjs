@@ -15,7 +15,7 @@ import { isAbsolute, resolve as resolvePath, dirname, relative as relativePath }
 import { fileURLToPath } from "node:url";
 
 import { parse as parseToml } from "smol-toml";
-import { isCanonicalAbsolutePath } from "../lib/canonical-path.mjs";
+import { CANONICAL_PATH_RULE, isCanonicalAbsolutePath } from "../lib/canonical-path.mjs";
 import { isSha256Digest } from "../lib/oci-artifact.mjs";
 import {
   importCommand,
@@ -85,26 +85,26 @@ export function planOptions(given) {
   const { bundle, workspace } = given;
   if (!isAbsolute(workspace)) throw new Error("--workspace must be absolute");
   if (!isCanonicalAbsolutePath(workspace)) {
-    throw new Error("--workspace must be a canonical absolute path");
+    throw new Error(`--workspace must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
   const controlSocket = given.controlSocket ?? `/tmp/cloister-host-runtime/${bundle}.sock`;
   if (!isAbsolute(controlSocket)) throw new Error("--control-socket must be absolute");
   if (!isCanonicalAbsolutePath(controlSocket)) {
-    throw new Error("--control-socket must be a canonical absolute path");
+    throw new Error(`--control-socket must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
   const channelDir = given.channelDir ?? DEFAULT_CHANNEL_DIR;
   if (!isAbsolute(channelDir)) throw new Error("--channel-dir must be absolute");
   // The confinement digest commits to each grant's path string, so the
-  // directory is spelled one way only: no trailing slash.
-  if (!isCanonicalAbsolutePath(channelDir) || (channelDir.endsWith("/") && channelDir !== "/")) {
-    throw new Error("--channel-dir must be a canonical absolute path (no trailing slash)");
+  // directory each socket is named in is spelled one way only.
+  if (!isCanonicalAbsolutePath(channelDir)) {
+    throw new Error(`--channel-dir must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
   }
   const opts = { bundle, workspace, controlSocket, env: given.env ?? "local", channelDir };
   if (given.dir !== undefined) opts.dir = given.dir;
   if (given.output !== undefined) {
     if (!isAbsolute(given.output)) throw new Error("--output must be absolute");
     if (!isCanonicalAbsolutePath(given.output)) {
-      throw new Error("--output must be a canonical absolute path");
+      throw new Error(`--output must be a canonical absolute path: ${CANONICAL_PATH_RULE}`);
     }
     opts.output = given.output;
   }
@@ -151,7 +151,7 @@ export function buildLaunchPlan(cluster, lock, options) {
   }
   if (!isCanonicalAbsolutePath(external.entryPoint)) {
     throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} requires a canonical external.entryPoint`,
+      `bundle ${JSON.stringify(options.bundle)} requires a canonical external.entryPoint: ${CANONICAL_PATH_RULE}`,
     );
   }
 

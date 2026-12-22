@@ -34,10 +34,13 @@ test("a uds connection dials the socket it names, as written, whichever form its
 test("a uds connection names its socket as a canonical absolute path", () => {
   const refusals = {
     "": 'input "x" declares connection.transport = "uds" with no socketPath: a uds connection names the socket to dial (ADR-0051 §5)',
-    "run/x.sock": 'input "x" declares connection.socketPath = "run/x.sock", which is not a canonical absolute path: the socket is dialed as written, so name it from / with no . or .. segment (ADR-0051 §5)',
+    "run/x.sock": 'input "x" declares connection.socketPath = "run/x.sock", which is not a canonical absolute path: the socket is dialed as written, so name it from /, with no empty, . or .. segment, no trailing slash and no NUL (ADR-0051 §5)',
     // The resolver once trimmed the path; it is dialed as written now.
-    " /run/x.sock": 'input "x" declares connection.socketPath = " /run/x.sock", which is not a canonical absolute path: the socket is dialed as written, so name it from / with no . or .. segment (ADR-0051 §5)',
-    "/run/../x.sock": 'input "x" declares connection.socketPath = "/run/../x.sock", which is not a canonical absolute path: the socket is dialed as written, so name it from / with no . or .. segment (ADR-0051 §5)',
+    " /run/x.sock": 'input "x" declares connection.socketPath = " /run/x.sock", which is not a canonical absolute path: the socket is dialed as written, so name it from /, with no empty, . or .. segment, no trailing slash and no NUL (ADR-0051 §5)',
+    "/run/../x.sock": 'input "x" declares connection.socketPath = "/run/../x.sock", which is not a canonical absolute path: the socket is dialed as written, so name it from /, with no empty, . or .. segment, no trailing slash and no NUL (ADR-0051 §5)',
+    // Another spelling of /run/x.sock, and a path that names a directory.
+    "/run//x.sock": 'input "x" declares connection.socketPath = "/run//x.sock", which is not a canonical absolute path: the socket is dialed as written, so name it from /, with no empty, . or .. segment, no trailing slash and no NUL (ADR-0051 §5)',
+    "/run/x.sock/": 'input "x" declares connection.socketPath = "/run/x.sock/", which is not a canonical absolute path: the socket is dialed as written, so name it from /, with no empty, . or .. segment, no trailing slash and no NUL (ADR-0051 §5)',
   };
   for (const [socketPath, refusal] of Object.entries(refusals)) {
     const input = { name: "x", connection: { transport: { uds: null }, socketPath } };

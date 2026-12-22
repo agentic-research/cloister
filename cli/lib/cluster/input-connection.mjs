@@ -10,7 +10,7 @@
 // (resolve-inputs.mjs). The rule is stated once, here, so the two refuse the
 // same connection in the same words (ADR-0051 §5).
 
-import { isCanonicalAbsolutePath } from "../canonical-path.mjs";
+import { CANONICAL_PATH_RULE, isCanonicalAbsolutePath } from "../canonical-path.mjs";
 import { isTable } from "./toml-shape.mjs";
 
 /**
@@ -57,7 +57,7 @@ export function connectionProblem(input) {
     if (!isCanonicalAbsolutePath(socketPath)) {
       return (
         `${who} declares connection.socketPath = ${JSON.stringify(socketPath)}, which is not a canonical absolute path: ` +
-        `the socket is dialed as written, so name it from / with no . or .. segment (ADR-0051 §5)`
+        `the socket is dialed as written, so name it ${CANONICAL_PATH_RULE} (ADR-0051 §5)`
       );
     }
     return null;
