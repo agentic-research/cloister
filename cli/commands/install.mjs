@@ -11,12 +11,13 @@ import {
   symlinkSync,
   unlinkSync,
 } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { helpFor } from "../help.mjs";
+import { listenForStop, runInGroup, stopHeard } from "../lib/child-processes.mjs";
 import { FlagsError, parseFlags } from "../lib/flags.mjs";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
 
@@ -84,20 +85,32 @@ export function uninstallCliLink(layout) {
   return { removed: true, reason: "owned" };
 }
 
-function verifyInstalledCommand(layout, root, env, spawn, args, label) {
-  const result = spawn(layout.cliLink, args, {
-    cwd: root,
-    env,
-    encoding: "utf8",
-  });
-  if (result?.error) {
-    throw new InstallError(`${label} could not start: ${result.error.message}`);
+/**
+ * Run the installed command with `args`, in a process group of its own, which
+ * `stop` ends (`runInGroup`), and refuse the install when it fails.
+ *
+ * @throws the stop's reason, once `stop` is aborted and the command has ended
+ *   or been killed
+ */
+async function verifyInstalledCommand(layout, root, env, spawn, args, label, stop) {
+  let result;
+  try {
+    result = await runInGroup(layout.cliLink, args, {
+      spawn,
+      cwd: root,
+      env,
+      stdout: "capture",
+      stderr: "capture",
+      stop,
+    });
+  } catch (error) {
+    if (stop.aborted) throw stop.reason;
+    throw new InstallError(`${label} could not start: ${error.message}`);
   }
-  if (result?.status !== 0) {
-    const detail = String(result?.stderr || result?.stdout || "").trim();
-    throw new InstallError(
-      `${label} failed with exit ${result?.status ?? "unknown"}${detail ? `: ${detail}` : ""}`,
-    );
+  if (result.status !== 0) {
+    const detail = (result.stderr || result.stdout).trim();
+    const ended = result.signal ? `was ended by ${result.signal}` : `failed with exit ${result.status}`;
+    throw new InstallError(`${label} ${ended}${detail ? `: ${detail}` : ""}`);
   }
 }
 
@@ -108,11 +121,19 @@ function binDirIsOnPath(binDir, env) {
     .some((entry) => resolve(entry) === resolve(binDir));
 }
 
+/**
+ * `cloister install` and `cloister uninstall`. Install hears every request to
+ * stop (`listenForStop`): what it is running (a build, the worker's download,
+ * a check of the installed command) runs in a process group of its own, which
+ * the first request ends, and the command ends with 128 plus the signal's
+ * number (141 for an output whose reader is gone, 1 for another output it
+ * cannot write).
+ */
 export async function main(argv = process.argv.slice(2), deps = {}) {
   const log = deps.log ?? console.log;
   const errLog = deps.errLog ?? console.error;
   const env = deps.env ?? process.env;
-  const spawn = deps.spawn ?? spawnSync;
+  const spawn = deps.spawn ?? nodeSpawn;
   const [mode, ...rest] = argv;
 
   if (mode !== "install" && mode !== "uninstall") {
@@ -137,19 +158,35 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
 
   const root = resolve(deps.root ?? ROOT);
   const layout = resolveInstallLayout({ env, checkoutRoot: root });
-  try {
-    if (mode === "uninstall") {
+  if (mode === "uninstall") {
+    try {
       const result = uninstallCliLink(layout);
       log(result.removed
         ? `cloister uninstall: removed ${layout.cliLink}`
         : `cloister uninstall: nothing installed at ${layout.cliLink}`);
       log(`cloister uninstall: kept the runtime files in ${layout.libexecDir}`);
       return 0;
+    } catch (error) {
+      errLog(`cloister uninstall: ${error.message}`);
+      return 1;
     }
+  }
 
+  const listening = listenForStop({
+    signals: deps.signals ?? process,
+    streams: deps.streams ?? [deps.stdout ?? process.stdout, deps.stderr ?? process.stderr],
+    onStop: (stop) => errLog(`cloister install: ${stopHeard(stop)}: stopping the install`),
+    onSignalAgain: (signal, count) =>
+      errLog(`cloister install: ${count === 1 ? signal : `${signal} again`}: still stopping the install`),
+  });
+  const stop = listening.signal;
+  /** What is in place, for a stop to name. */
+  const installed = [];
+  try {
     const generate = deps.generateClusterArtifacts
       ?? (await import("../lib/cluster/generate.mjs")).generateClusterArtifacts;
     await generate({ root, env, warn: errLog });
+    stop.throwIfAborted();
 
     const installProvider = deps.installCompatibilityProvider
       ?? (await import("../lib/runtime/install-compatibility.mjs")).installCompatibilityProvider;
@@ -158,22 +195,28 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       layout,
       spawn: deps.providerSpawn,
       platform: deps.platform,
+      env,
+      stop,
     });
+    installed.push(`the runtime in ${layout.libexecDir}`);
+    stop.throwIfAborted();
 
     const source = installCliLink(layout);
-    verifyInstalledCommand(layout, root, env, spawn, ["--help"], "installed help check");
+    installed.push(layout.cliLink);
+    await verifyInstalledCommand(layout, root, env, spawn, ["--help"], "installed help check", stop);
     // A confined run is given a directory of its own to work in, never the
     // checkout that serves it (ADR-0042, amended 2026-12-21), so the check
     // names an empty one, made for it and removed after.
     const repo = mkdtempSync(join(tmpdir(), "cloister-install-check-"));
     try {
-      verifyInstalledCommand(
+      await verifyInstalledCommand(
         layout,
         root,
         env,
         spawn,
         ["run", "--dry-run", "--repo", repo],
         "installed confined-run check",
+        stop,
       );
     } finally {
       try {
@@ -198,7 +241,15 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     }
     return 0;
   } catch (error) {
-    errLog(`cloister ${mode}: ${error.message}`);
+    if (stop.aborted) {
+      errLog(installed.length === 0
+        ? "cloister install: stopped; the installed files were left as they were"
+        : `cloister install: stopped; ${installed.join(" and ")} ${installed.length === 1 ? "is" : "are"} installed, and the installed command was not checked`);
+      return /** @type {import("../lib/child-processes.mjs").StopRequested} */ (stop.reason).exitCode;
+    }
+    errLog(`cloister install: ${error.message}`);
     return 1;
+  } finally {
+    listening.release();
   }
 }

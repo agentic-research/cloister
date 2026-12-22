@@ -5,7 +5,7 @@ import { constants, accessSync, readFileSync } from "node:fs";
 import { spawn as nodeSpawn, spawnSync } from "node:child_process";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { signalGroup } from "../child-processes.mjs";
+import { runInGroup, signalGroup } from "../child-processes.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
 import { hearRunStops } from "./run-stops.mjs";
@@ -128,15 +128,17 @@ export class CompatibilityRuntimeError extends Error {
   }
 }
 
-export function runCompatibilityJson(args, deps = {}) {
-  const env = deps.env ?? process.env;
-  const spawn = deps.spawnSync ?? spawnSync;
-  const binary = resolveHostRuntime({ env });
-  const result = spawn(binary.command, args, {
-    encoding: "utf8",
-    stdio: ["ignore", "pipe", "pipe"],
-    env: binary.record ? hostRuntimeEnv(binary.record, env) : env,
-  });
+/**
+ * The host runtime's answer to a command that prints JSON (`doctor`,
+ * `import-oci`, …), read from how the command ended: its JSON, with the
+ * binary that gave it, or a CompatibilityRuntimeError that says why there is
+ * none.
+ *
+ * @param {{command: string, source: string, record?: object}} binary
+ * @param {{status: number | null, signal: string | null, stdout?: string,
+ *          stderr?: string, error?: Error}} result
+ */
+function compatibilityAnswer(binary, result) {
   const evidence = {
     command: binary.command,
     provider: binary.source,
@@ -168,7 +170,7 @@ export function runCompatibilityJson(args, deps = {}) {
 
   let data;
   try {
-    data = JSON.parse(result.stdout);
+    data = JSON.parse(result.stdout ?? "");
   } catch (cause) {
     throw new CompatibilityRuntimeError(
       `compatibility runtime returned invalid JSON: ${cause.message}`,
@@ -181,6 +183,77 @@ export function runCompatibilityJson(args, deps = {}) {
     provider: binary.source,
     record: binary.record,
   };
+}
+
+/**
+ * Run the host runtime with `args`, a command that answers at once in JSON
+ * (`doctor`, a platform or store query), and return its answer
+ * (`compatibilityAnswer`). It runs synchronously, so a request to stop heard
+ * meanwhile is acted on once it returns. A command that can take a while runs
+ * through `waitForCompatibilityJson`, which a stop ends.
+ */
+export function runCompatibilityJson(args, deps = {}) {
+  const env = deps.env ?? process.env;
+  const spawn = deps.spawnSync ?? spawnSync;
+  const binary = resolveHostRuntime({ env });
+  const result = spawn(binary.command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    env: binary.record ? hostRuntimeEnv(binary.record, env) : env,
+  });
+  return compatibilityAnswer(binary, result);
+}
+
+/**
+ * Run the host runtime with `args`, a command that prints JSON once it has
+ * done what can take a while (`import-oci`), in a process group of its own,
+ * which `stop` ends (`runInGroup`), and return its answer
+ * (`compatibilityAnswer`).
+ *
+ * @param {string[]} args
+ * @param {{env?: Record<string, string | undefined>, stop?: AbortSignal, spawn?: Function}} [deps]
+ * @throws the stop's reason, once `stop` is aborted and the host runtime has
+ *   ended or been killed
+ */
+export async function waitForCompatibilityJson(args, deps = {}) {
+  const env = deps.env ?? process.env;
+  const binary = resolveHostRuntime({ env });
+  let ended;
+  try {
+    ended = await runInGroup(binary.command, args, {
+      spawn: deps.spawn ?? nodeSpawn,
+      env: binary.record ? hostRuntimeEnv(binary.record, env) : env,
+      stdout: "capture",
+      stderr: "capture",
+      stop: deps.stop,
+    });
+  } catch (error) {
+    if (deps.stop?.aborted) throw deps.stop.reason;
+    return compatibilityAnswer(binary, { status: null, signal: null, error: /** @type {Error} */ (error) });
+  }
+  return compatibilityAnswer(binary, ended);
+}
+
+/**
+ * The host runtime a command runs, with the environment it runs in; null when
+ * there is none, once the command has been told why and what installs one.
+ *
+ * @param {Record<string, string | undefined>} env
+ * @param {(message: string) => void} errLog
+ */
+function hostRuntimeOrSay(env, errLog) {
+  try {
+    const binary = resolveHostRuntime({ env });
+    if (binary.record) binary.env = hostRuntimeEnv(binary.record, env);
+    return binary;
+  } catch (error) {
+    if (!(error instanceof RuntimeProviderError)) throw error;
+    errLog(`cloister: ${error.message}`);
+    if (!/cloister runtime install/.test(error.message)) {
+      errLog("Run: cloister runtime install");
+    }
+    return null;
+  }
 }
 
 /**
@@ -231,18 +304,8 @@ export async function runHostRuntimePlan(planPath, deps = {}) {
   const errLog = deps.errLog ?? console.error;
   const spawn = deps.spawn ?? nodeSpawn;
   const say = (/** @type {string} */ message) => errLog(`cloister runtime run: ${message}`);
-  let binary;
-  try {
-    binary = resolveHostRuntime({ env });
-    if (binary.record) binary.env = hostRuntimeEnv(binary.record, env);
-  } catch (error) {
-    if (!(error instanceof RuntimeProviderError)) throw error;
-    errLog(`cloister: ${error.message}`);
-    if (!/cloister runtime install/.test(error.message)) {
-      errLog("Run: cloister runtime install");
-    }
-    return 2;
-  }
+  const binary = hostRuntimeOrSay(env, errLog);
+  if (binary === null) return 2;
 
   /** @type {any} */
   let child = null;
@@ -304,33 +367,42 @@ export async function runHostRuntimePlan(planPath, deps = {}) {
   }
 }
 
-export function runHostRuntime(args, deps = {}) {
+/**
+ * Run the host runtime with `args` to its end (`runtime import`'s
+ * `import-oci`), its output cloister's own, in a process group of its own,
+ * which `stop` ends (`runInGroup`).
+ *
+ * @param {string[]} args
+ * @param {{env?: Record<string, string | undefined>, errLog?: (message: string) => void,
+ *          stop?: AbortSignal, spawn?: Function}} [deps]
+ * @returns {Promise<number>} its status; 128 plus the number of a signal that
+ *   ended it; 2 when there is none to run, or it cannot be started
+ * @throws the stop's reason, once `stop` is aborted and the host runtime has
+ *   ended or been killed
+ */
+export async function runHostRuntime(args, deps = {}) {
   const env = deps.env ?? process.env;
   const errLog = deps.errLog ?? console.error;
-  const spawn = deps.spawn ?? spawnSync;
-  let binary;
+  const binary = hostRuntimeOrSay(env, errLog);
+  if (binary === null) return 2;
+  let ended;
   try {
-    binary = resolveHostRuntime({ env });
-    if (binary.record) binary.env = hostRuntimeEnv(binary.record, env);
+    ended = await runInGroup(binary.command, args, {
+      spawn: deps.spawn ?? nodeSpawn,
+      env: binary.env ?? env,
+      stdout: "inherit",
+      stderr: "inherit",
+      stop: deps.stop,
+    });
   } catch (error) {
-    if (!(error instanceof RuntimeProviderError)) throw error;
-    errLog(`cloister: ${error.message}`);
-    if (!/cloister runtime install/.test(error.message)) {
-      errLog("Run: cloister runtime install");
-    }
-    return 2;
-  }
-  const result = spawn(binary.command, args, { stdio: "inherit", env: binary.env ?? env });
-  if (result.error) {
-    errLog(
-      `cloister: unable to execute ${binary.command}: ${result.error.message}`,
-    );
+    if (deps.stop?.aborted) throw deps.stop.reason;
+    errLog(`cloister: unable to execute ${binary.command}: ${/** @type {Error} */ (error).message}`);
     errLog("Run: cloister runtime install");
     return 2;
   }
-  if (result.signal) {
-    errLog(`cloister: host runtime terminated by ${result.signal}`);
-    return 1;
+  if (ended.signal) {
+    errLog(`cloister: the host runtime was ended by ${ended.signal}`);
+    return signalStatus(ended.signal);
   }
-  return result.status ?? 1;
+  return ended.status ?? 1;
 }

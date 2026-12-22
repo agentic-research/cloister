@@ -36,12 +36,17 @@
 // Without --bundle, `runtime import` is the raw importer: it imports the
 // image a layout (--layout with --image) or a registry reference
 // (--from-registry) names, prints LLO's import record, and writes nothing.
+//
+// Either way it hears every request to stop (`listenForStop`): the importer
+// runs in a process group of its own, which the first request ends
+// (`runInGroup`), and nothing is recorded.
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import { runCompatibilityJson, runHostRuntime } from "../lib/runtime/compatibility-client.mjs";
+import { listenForStop, stopHeard } from "../lib/child-processes.mjs";
+import { runHostRuntime, waitForCompatibilityJson } from "../lib/runtime/compatibility-client.mjs";
 import { prepareCas } from "../lib/runtime/cas-root.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
 import { imageName, isSha256Digest } from "../lib/oci-artifact.mjs";
@@ -145,22 +150,48 @@ export function registryReference(bundle, pin) {
 /**
  * Import the image `opts` (importOptions) names. Returns the exit status.
  *
+ * A request to stop (`listenForStop`) ends the importer, by its process
+ * group, and the command, with 128 plus the signal's number (141 for an
+ * output whose reader is gone, 1 for another output it cannot write); a later
+ * one says the import is still stopping.
+ *
  * @param {ReturnType<typeof importOptions>} opts
- * @param {{log?, errLog?, env?, importOci?: (args: string[]) => any, runHostRuntime?: typeof runHostRuntime}} deps
- *   `importOci` runs the host runtime's importer and returns its JSON record
- *   (injected by tests).
+ * @param {{log?, errLog?, env?, importOci?: (args: string[]) => any, runHostRuntime?: typeof runHostRuntime,
+ *          signals?: {on: Function, off: Function}, streams?: {on: Function, off: Function}[]}} deps
+ *   `importOci` runs the host runtime's importer and returns its JSON record,
+ *   and `signals` and `streams` stand in for the process's (injected by tests).
  */
 export async function importImage(opts, deps = {}) {
-  if (opts.bundle !== null) return importBundle(opts, deps);
-  // The raw importer: the host runtime prints LLO's import record itself.
-  const source = opts.fromRegistry !== null
-    ? ["--from-registry", opts.fromRegistry]
-    : ["--layout", opts.layout, "--image", opts.image];
-  return (deps.runHostRuntime ?? runHostRuntime)(["import-oci", ...source, "--symlinks", opts.symlinks], {
-    errLog: deps.errLog ?? console.error,
-    env: deps.env ?? process.env,
+  const errLog = deps.errLog ?? console.error;
+  const listening = listenForStop({
+    signals: deps.signals ?? process,
+    streams: deps.streams ?? [process.stdout, process.stderr],
+    onStop: (stop) => errLog(`cloister runtime import: ${stopHeard(stop)}: stopping the import; nothing is recorded`),
+    onSignalAgain: (signal, count) =>
+      errLog(`cloister runtime import: ${count === 1 ? signal : `${signal} again`}: still stopping the import`),
   });
+  const stop = listening.signal;
+  try {
+    if (opts.bundle !== null) return await importBundle(opts, { ...deps, stop });
+    // The raw importer: the host runtime prints LLO's import record itself.
+    const source = opts.fromRegistry !== null
+      ? ["--from-registry", opts.fromRegistry]
+      : ["--layout", opts.layout, "--image", opts.image];
+    const status = await (deps.runHostRuntime ?? runHostRuntime)(["import-oci", ...source, "--symlinks", opts.symlinks], {
+      errLog,
+      env: deps.env ?? process.env,
+      stop,
+    });
+    return stop.aborted ? /** @type {StopRequested} */ (stop.reason).exitCode : status;
+  } catch (error) {
+    if (stop.aborted) return /** @type {StopRequested} */ (stop.reason).exitCode;
+    throw error;
+  } finally {
+    listening.release();
+  }
 }
+
+/** @typedef {import("../lib/child-processes.mjs").StopRequested} StopRequested */
 
 async function importBundle(args, deps) {
   const log = deps.log ?? console.log;
@@ -202,11 +233,13 @@ async function importBundle(args, deps) {
           `the rootfs recorded in the lock must come from the pinned image`,
       );
     }
-    const importOci = deps.importOci ?? ((a) => runCompatibilityJson(a, { env }).data);
+    const importOci = deps.importOci ?? (async (a) => (await waitForCompatibilityJson(a, { env, stop: deps.stop })).data);
     const source = args.layout
       ? ["--layout", args.layout, "--image", image]
       : ["--from-registry", registryReference(args.bundle, pin)];
-    const record = importOci(["import-oci", ...source, "--symlinks", args.symlinks]);
+    const record = await importOci(["import-oci", ...source, "--symlinks", args.symlinks]);
+    // A stop heard while the import ran ends it here: nothing is recorded.
+    deps.stop?.throwIfAborted();
     const algorithm = record?.rootfs?.algorithm;
     const value = record?.rootfs?.value;
     const rootfs = `${algorithm}:${value}`;
@@ -243,6 +276,8 @@ async function importBundle(args, deps) {
     }
     return 0;
   } catch (error) {
+    // A stop is the caller's to report.
+    if (deps.stop?.aborted) throw error;
     errLog(`cloister runtime import: ${error.message}`);
     return 1;
   }

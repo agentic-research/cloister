@@ -6,9 +6,12 @@
 // its group, so a test that hands stand-ins to code that signals groups holds
 // that code to them (`sendNoSignals`). A test that runs the command itself
 // gives it a real program in place of one it starts by its path
-// (`nodeProgram`).
+// (`nodeProgram`), and reads whether that program still runs (`stillRuns`).
+// A test waits on the code it tests for a time it states (`within`): the run
+// gives a test no limit of its own, and code that is wrong may never end.
 
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { chmodSync, writeFileSync } from "node:fs";
 
@@ -74,4 +77,42 @@ export function nodeProgram(path, script) {
   writeFileSync(path, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(script)} "$@"\n`);
   chmodSync(path, 0o755);
   return path;
+}
+
+/**
+ * Whether process `id` still runs, as `ps` lists it. A zombie has ended: it
+ * is listed until its parent reaps it, and one whose parent has ended is
+ * reaped by whatever adopts it, which in a container may be nothing.
+ *
+ * @param {number} id
+ */
+export function stillRuns(id) {
+  const listed = spawnSync("ps", ["-o", "stat=", "-p", String(id)], { encoding: "utf8", timeout: 10_000 });
+  assert.equal(listed.error, undefined, `ps did not run: ${listed.error}`);
+  const state = listed.stdout.trim();
+  return state !== "" && !state.startsWith("Z");
+}
+
+/**
+ * What `promise` settles with, or a rejection that says what `what` says
+ * once `ms` have passed with it unsettled.
+ *
+ * @template T
+ * @param {Promise<T>} promise
+ * @param {() => string} what
+ * @param {number} [ms]
+ * @returns {Promise<T>}
+ */
+export async function within(promise, what, ms = 15_000) {
+  /** @type {NodeJS.Timeout | undefined} */
+  let timer;
+  /** @type {Promise<never>} */
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`not settled within ${ms} ms: ${what()}`)), ms);
+  });
+  try {
+    return await Promise.race([promise, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }

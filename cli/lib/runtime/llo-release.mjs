@@ -104,13 +104,15 @@ export function sha256(bytes) {
  * cache is cold or stale.
  *
  * @param {string} name
- * @param {{root: string, lock?: ReleaseLock, target?: string, fetchImpl?: typeof fetch}} options
- *   `root` is the checkout whose pins are read and whose cache is used
+ * @param {{root: string, lock?: ReleaseLock, target?: string, fetchImpl?: typeof fetch,
+ *          signal?: AbortSignal}} options
+ *   `root` is the checkout whose pins are read and whose cache is used, and
+ *   `signal` ends the download when it is aborted
  * @returns {Promise<string>} absolute path
  */
 export async function ensureBinary(name, options) {
   const root = checkout(options?.root);
-  const { lock = readLock(root), target = assetTarget(), fetchImpl = fetch } = options;
+  const { lock = readLock(root), target = assetTarget(), fetchImpl = fetch, signal } = options;
   const expected = lock.binaries?.[name]?.[target];
   if (!expected) {
     throw new Error(
@@ -125,6 +127,7 @@ export async function ensureBinary(name, options) {
     cached: join(root, "rs/target/schema-bridge", lock.version, name),
     mode: 0o755,
     fetchImpl,
+    signal,
   });
 }
 

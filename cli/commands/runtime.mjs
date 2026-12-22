@@ -4,6 +4,7 @@ import { existsSync as nodeExistsSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { listenForStop, stopHeard } from "../lib/child-processes.mjs";
 import { resolveInstallLayout } from "../lib/install-layout.mjs";
 import {
   runCompatibilityJson as invokeCompatibilityJson,
@@ -219,7 +220,10 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     errLog(`cloister runtime: ${error.message}`);
     return 2;
   }
-  const io = { ...deps, log, errLog, env };
+  // The streams a command that hears a request to stop listens on: one it can
+  // no longer write is such a request (`listenForStop`).
+  const streams = deps.streams ?? [deps.stdout ?? process.stdout, deps.stderr ?? process.stderr];
+  const io = { ...deps, log, errLog, env, streams };
   switch (declared.name) {
     case "runtime plan": return plan(flags, io);
     case "runtime install": return install(io);
@@ -272,11 +276,7 @@ async function importCommand(flags, io) {
  * `--stop-on-stdin-eof`, standard input closing.
  */
 async function run(flags, io) {
-  const held = {
-    ...io,
-    stopOnStdinEof: flags.stopOnStdinEof === true,
-    streams: io.streams ?? [io.stdout ?? process.stdout, io.stderr ?? process.stderr],
-  };
+  const held = { ...io, stopOnStdinEof: flags.stopOnStdinEof === true };
   const socketPath = io.env.CLOISTER_LLO_CONTROL_SOCKET;
   if (!socketPath) return (io.runHostRuntimePlan ?? runHostRuntimePlan)(flags.plan, held);
   return (io.holdLloRun ?? holdLloRun)(socketPath, flags.plan, held);
@@ -433,15 +433,28 @@ async function storageStatus(flags, io) {
   }
 }
 
+/**
+ * `runtime install`: build and install the compatibility provider. A request
+ * to stop (`listenForStop`) ends what the install is running, and the command,
+ * with 128 plus the signal's number, the installed files left as they were.
+ */
 async function install(io) {
   const root = resolve(io.root ?? ROOT);
   const layout = resolveInstallLayout({ env: io.env, checkoutRoot: root });
+  const listening = listenForStop({
+    signals: io.signals ?? process,
+    streams: io.streams,
+    onStop: (stop) => io.errLog(`cloister runtime install: ${stopHeard(stop)}: stopping the install`),
+    onSignalAgain: (signal, count) =>
+      io.errLog(`cloister runtime install: ${count === 1 ? signal : `${signal} again`}: still stopping the install`),
+  });
   try {
     const installProvider = io.installCompatibilityProvider
       ?? (await import("../lib/runtime/install-compatibility.mjs")).installCompatibilityProvider;
     const record = await installProvider({
       root, layout, spawn: io.spawn, platform: io.platform, env: io.env,
       log: (m) => io.log(`cloister runtime install: ${m}`),
+      stop: listening.signal,
     });
     io.log(
       `cloister runtime install: installed ${record.provider} provider ` +
@@ -455,7 +468,13 @@ async function install(io) {
     }
     return 0;
   } catch (error) {
+    if (listening.signal.aborted) {
+      io.errLog("cloister runtime install: stopped; the installed files were left as they were");
+      return /** @type {import("../lib/child-processes.mjs").StopRequested} */ (listening.signal.reason).exitCode;
+    }
     io.errLog(`cloister runtime install: ${error.message}`);
     return 1;
+  } finally {
+    listening.release();
   }
 }

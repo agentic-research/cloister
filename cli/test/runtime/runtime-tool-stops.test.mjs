@@ -1,0 +1,577 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// The commands that wait on a program to its end (docs/ARCHITECTURE.md, "A
+// run owns its processes"): `runtime import` (the host runtime's
+// `import-oci`, either form), `runtime install` and `cloister install`
+// (cargo, the worker's download, the host runtime's `provision-cas`, the
+// installed command's checks). Each program runs in a process group of its
+// own, which the first request to stop ends, and the command ends with the
+// request's status, having recorded nothing. Real processes: cli/test/fixtures/fake-tool.mjs stands in for each
+// program and starts a helper in its group, as cargo starts rustc. A request
+// to stop comes from an emitter that stands in for the process's signals,
+// except where cloister itself is started and sent one. Each wait on the code
+// under test is bounded (`within`), and what a stand-in started is ended
+// after its test, however the test ended.
+//
+// Run with: node --test cli/test/runtime/runtime-tool-stops.test.mjs
+
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { EventEmitter } from "node:events";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { test } from "node:test";
+
+import { main as installMain } from "../../commands/install.mjs";
+import { main as runtimeMain } from "../../commands/runtime.mjs";
+import { StopRequested } from "../../lib/child-processes.mjs";
+import { resolveInstallLayout } from "../../lib/install-layout.mjs";
+import {
+  CompatibilityRuntimeError,
+  runHostRuntime,
+  waitForCompatibilityJson,
+} from "../../lib/runtime/compatibility-client.mjs";
+import { defaultFetchKrunWorker, installCompatibilityProvider } from "../../lib/runtime/install-compatibility.mjs";
+import { LOCK_FILE, sha256 } from "../../lib/runtime/llo-release.mjs";
+import { STOP_SIGNALS, signalStatus } from "../../lib/stop-signals.mjs";
+import { nodeProgram, stillRuns, within } from "../fixtures/stand-ins.mjs";
+
+const HERE = import.meta.dirname;
+const CLOISTER = join(HERE, "../../../bin/cloister.mjs");
+const FAKE = join(HERE, "../fixtures/fake-tool.mjs");
+const IMAGE = `sha256:${"a".repeat(64)}`;
+const IMPORT_ARGS = ["import-oci", "--layout", "/layouts/app", "--image", IMAGE, "--symlinks", "preserve"];
+
+/**
+ * A directory of the test's own, and what to end before it is removed after
+ * the test: one hook, so nothing it ends has lost its record first.
+ *
+ * @param {import("node:test").TestContext} t
+ */
+function scratch(t) {
+  const dir = mkdtempSync(join(tmpdir(), "cloister-tool-stops-"));
+  /** @type {(() => void)[]} */
+  const ends = [];
+  t.after(() => {
+    try {
+      for (const end of ends) end();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+  return { dir, ends };
+}
+
+/**
+ * Resolves once `probe` holds; fails, saying what `what` says, after ten seconds.
+ *
+ * @param {() => boolean} probe
+ * @param {() => string} what
+ */
+async function until(probe, what) {
+  const deadline = Date.now() + 10_000;
+  while (!probe()) {
+    if (Date.now() > deadline) throw new Error(`timed out: ${what()}`);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+}
+
+/**
+ * The fake tool as the program at `name` in the scratch directory, run in
+ * `mode`, with what it did. The ids it started are ended after the test,
+ * should the test have failed before the code under test ended them.
+ *
+ * @param {{dir: string, ends: (() => void)[]}} space
+ * @param {string} name
+ * @param {string} mode
+ * @param {string} [answer]
+ */
+function fakeTool(space, name, mode, answer) {
+  const path = join(space.dir, name);
+  mkdirSync(dirname(path), { recursive: true });
+  const log = `${path}.log`;
+  writeFileSync(log, "");
+  nodeProgram(path, FAKE);
+  /** @type {Record<string, string>} */
+  const env = { FAKE_TOOL: mode, FAKE_LOG: log, ...(answer === undefined ? {} : { FAKE_ANSWER: answer }) };
+  const read = () => readFileSync(log, "utf8");
+  const events = () => read().split("\n").filter(Boolean).map((line) => {
+    const [pid, what, ...rest] = line.split(" ");
+    return { pid: Number(pid), what, rest: rest.join(" ") };
+  });
+  space.ends.push(() => {
+    for (const { pid, what, rest } of events()) {
+      const id = what === "helper" ? Number(rest) : pid;
+      if (stillRuns(id)) process.kill(id, "SIGKILL");
+    }
+  });
+  return {
+    path,
+    env,
+    read,
+    /** The arguments of each run, in order. */
+    runs: () => events().filter((e) => e.what === "start").map((e) => JSON.parse(e.rest)),
+    /** Resolves with the ids of the tool and its helper once the helper has started. */
+    held: async () => {
+      await until(() => events().some((e) => e.what === "helper"), () => `the fake tool did:\n${read()}`);
+      const seen = events();
+      return {
+        tool: /** @type {{pid: number}} */ (seen.find((e) => e.what === "start")).pid,
+        helper: Number(/** @type {{rest: string}} */ (seen.find((e) => e.what === "helper")).rest),
+      };
+    },
+  };
+}
+
+/**
+ * Resolves once the tool and its helper have both ended: a stop ends the
+ * group, the helper in it.
+ *
+ * @param {{tool: number, helper: number}} ids
+ */
+function bothEnded({ tool, helper }) {
+  return until(
+    () => !stillRuns(tool) && !stillRuns(helper),
+    () => `still running: tool ${tool} ${stillRuns(tool)}, helper ${helper} ${stillRuns(helper)}`,
+  );
+}
+
+/**
+ * Resolves once `stop` is aborted.
+ *
+ * @param {AbortSignal} stop
+ */
+function aborted(stop) {
+  return stop.aborted
+    ? Promise.resolve()
+    : new Promise((resolve) => stop.addEventListener("abort", resolve, { once: true }));
+}
+
+// ── The host runtime's commands ──────────────────────────────────────────
+
+test("a stop ends the host runtime's import, its process group with it, and the call ends with the stop", async (t) => {
+  const importer = fakeTool(scratch(t), "host-runtime", "hold");
+  const stopping = new AbortController();
+  /** @type {string[]} */
+  const said = [];
+  const call = runHostRuntime(IMPORT_ARGS, {
+    env: { CLOISTER_HOST_RUNTIME_BIN: importer.path, ...importer.env },
+    errLog: (m) => said.push(m),
+    stop: stopping.signal,
+  });
+  const ids = await importer.held();
+  const stop = new StopRequested("SIGINT");
+  stopping.abort(stop);
+  await assert.rejects(within(call, importer.read), (error) => error === stop);
+  await bothEnded(ids);
+  assert.deepEqual(importer.runs(), [IMPORT_ARGS]);
+  assert.deepEqual(said, []);
+});
+
+test("the import's status is the host runtime's, and one a signal ended is 128 plus its number", async (t) => {
+  const space = scratch(t);
+  const failing = fakeTool(space, "failing", "exit-3");
+  assert.equal(await within(runHostRuntime(IMPORT_ARGS, { env: { CLOISTER_HOST_RUNTIME_BIN: failing.path, ...failing.env }, errLog: () => {} }), failing.read), 3);
+
+  const killed = fakeTool(space, "killed", "hold");
+  /** @type {string[]} */
+  const said = [];
+  const call = runHostRuntime(IMPORT_ARGS, { env: { CLOISTER_HOST_RUNTIME_BIN: killed.path, ...killed.env }, errLog: (m) => said.push(m) });
+  const ids = await killed.held();
+  process.kill(ids.tool, "SIGKILL");
+  assert.equal(await within(call, killed.read), signalStatus("SIGKILL"));
+  assert.deepEqual(said, ["cloister: the host runtime was ended by SIGKILL"]);
+});
+
+test("a command that answers in JSON is read once it ends, and a stop ends it the same way", async (t) => {
+  const space = scratch(t);
+  const answering = fakeTool(space, "answering", "answer", JSON.stringify({ rootfs: { algorithm: "blake3-256", value: "b".repeat(64) } }));
+  const answer = await within(waitForCompatibilityJson(IMPORT_ARGS, { env: { CLOISTER_HOST_RUNTIME_BIN: answering.path, ...answering.env } }), answering.read);
+  assert.deepEqual(answer.data, { rootfs: { algorithm: "blake3-256", value: "b".repeat(64) } });
+  assert.equal(answer.command, answering.path);
+
+  const failing = fakeTool(space, "failing", "exit-3");
+  await assert.rejects(
+    within(waitForCompatibilityJson(IMPORT_ARGS, { env: { CLOISTER_HOST_RUNTIME_BIN: failing.path, ...failing.env } }), failing.read),
+    (error) => error instanceof CompatibilityRuntimeError &&
+      error.message === "compatibility runtime exited with status 3: fake tool: failed as asked",
+  );
+
+  const held = fakeTool(space, "held", "hold");
+  const stopping = new AbortController();
+  const call = waitForCompatibilityJson(IMPORT_ARGS, { env: { CLOISTER_HOST_RUNTIME_BIN: held.path, ...held.env }, stop: stopping.signal });
+  const ids = await held.held();
+  const stop = new StopRequested("SIGTERM");
+  stopping.abort(stop);
+  await assert.rejects(within(call, held.read), (error) => error === stop);
+  await bothEnded(ids);
+});
+
+// ── runtime import ──────────────────────────────────────────────────────
+
+for (const signal of STOP_SIGNALS) {
+  test(`runtime import stopped by ${signal} ends its import and ends with ${signalStatus(signal)}`, async (t) => {
+    const importer = fakeTool(scratch(t), "host-runtime", "hold");
+    const signals = new EventEmitter();
+    /** @type {string[]} */
+    const said = [];
+    const run = runtimeMain(["import", "--layout", "/layouts/app", "--image", IMAGE], {
+      env: { CLOISTER_HOST_RUNTIME_BIN: importer.path, ...importer.env },
+      log: () => {},
+      errLog: (m) => said.push(m),
+      signals,
+      streams: [],
+    });
+    const ids = await importer.held();
+    signals.emit(signal);
+    assert.equal(await within(run, importer.read), signalStatus(signal));
+    await bothEnded(ids);
+    assert.deepEqual(said, [`cloister runtime import: ${signal}: stopping the import; nothing is recorded`]);
+  });
+}
+
+test("runtime import asked to stop as its import ends ends with the signal's status, whatever the import's", async () => {
+  const signals = new EventEmitter();
+  /** @type {string[]} */
+  const said = [];
+  const status = await within(runtimeMain(["import", "--layout", "/layouts/app", "--image", IMAGE], {
+    env: {},
+    log: () => {},
+    errLog: (m) => said.push(m),
+    signals,
+    streams: [],
+    // The importer had finished when the request arrived.
+    runHostRuntime: async () => { signals.emit("SIGHUP"); return 0; },
+  }), () => said.join("\n"));
+  assert.equal(status, signalStatus("SIGHUP"));
+  assert.deepEqual(said, ["cloister runtime import: SIGHUP: stopping the import; nothing is recorded"]);
+});
+
+test("cloister runtime import, sent SIGINT alone, ends its import and ends with 130", async (t) => {
+  const importer = fakeTool(scratch(t), "host-runtime", "hold");
+  /** @type {Record<string, string | undefined>} */
+  const env = { ...process.env, CLOISTER_HOST_RUNTIME_BIN: importer.path, ...importer.env };
+  // LLO's socket, named, makes LLO the provider.
+  delete env.CLOISTER_LLO_CONTROL_SOCKET;
+  // It leads a process group of its own, as a terminal's job does, and the
+  // signal is sent to it alone.
+  const cloister = spawn(process.execPath, [CLOISTER, "runtime", "import", "--layout", "/layouts/app", "--image", IMAGE], {
+    env,
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  let stderr = "";
+  cloister.stderr.on("data", (d) => { stderr += d; });
+  cloister.stdout.resume();
+  /** @type {Promise<{code: number | null, signal: string | null}>} */
+  const exit = new Promise((resolve) => cloister.on("exit", (code, signal) => resolve({ code, signal })));
+  t.after(() => { if (cloister.exitCode === null && cloister.signalCode === null) cloister.kill("SIGKILL"); });
+  const ids = await importer.held();
+  cloister.kill("SIGINT");
+  assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: 130, signal: null }, stderr);
+  await bothEnded(ids);
+  assert.match(stderr, /cloister runtime import: SIGINT: stopping the import; nothing is recorded/);
+});
+
+// ── runtime install, cloister install ───────────────────────────────────
+
+/**
+ * A checkout to install from, a layout to install into with a previous
+ * install in it, and what that install holds.
+ *
+ * @param {string} dir
+ */
+function installFixture(dir) {
+  const root = join(dir, "checkout");
+  mkdirSync(root, { recursive: true });
+  const env = {
+    CLOISTER_BIN_DIR: join(dir, "bin"),
+    CLOISTER_LIBEXEC_DIR: join(dir, "libexec"),
+    CLOISTER_STATE_DIR: join(dir, "state"),
+  };
+  const layout = resolveInstallLayout({ env, home: dir, checkoutRoot: root });
+  mkdirSync(layout.libexecDir, { recursive: true });
+  writeFileSync(layout.providerRecord, "the previous install's record\n");
+  return { root, env, layout };
+}
+
+test("a stop ends the build the install waits on, starts no other, and leaves the installed files as they were", async (t) => {
+  const space = scratch(t);
+  const { dir } = space;
+  const { root, layout } = installFixture(dir);
+  // cargo, found on the PATH the install is given.
+  const cargo = fakeTool(space, "tools/cargo", "hold");
+  const stopping = new AbortController();
+  const install = installCompatibilityProvider({
+    root,
+    layout,
+    env: { PATH: join(dir, "tools"), ...cargo.env },
+    platform: "linux",
+    arch: "x64",
+    stop: stopping.signal,
+  });
+  const ids = await cargo.held();
+  const stop = new StopRequested("SIGTERM");
+  stopping.abort(stop);
+  await assert.rejects(within(install, cargo.read), (error) => error === stop);
+  await bothEnded(ids);
+  assert.equal(cargo.runs().length, 1, "the second build never started");
+  assert.equal(readFileSync(layout.providerRecord, "utf8"), "the previous install's record\n");
+  assert.equal(existsSync(layout.hostRuntime), false);
+});
+
+test("a request that arrives as the last step ends leaves the installed files as they were", async (t) => {
+  const { dir } = scratch(t);
+  const { root, layout } = installFixture(dir);
+  const stopping = new AbortController();
+  const stop = new StopRequested("SIGTERM");
+  const install = installCompatibilityProvider({
+    root,
+    layout,
+    env: {},
+    platform: "linux",
+    arch: "x64",
+    // Each build writes what it builds, and the second had finished when the
+    // request arrived.
+    spawn: async (/** @type {string} */ _command, /** @type {string[]} */ args) => {
+      const built = args.includes("tools/harness-sandbox/Cargo.toml")
+        ? join(root, "tools/harness-sandbox/target/release/cloister-harness")
+        : join(root, "rs/target/release/cloister-host-runtime");
+      mkdirSync(dirname(built), { recursive: true });
+      writeFileSync(built, "built\n", { mode: 0o755 });
+      if (args.includes("rs/Cargo.toml")) stopping.abort(stop);
+      return { status: 0, signal: null };
+    },
+    stop: stopping.signal,
+  });
+  await assert.rejects(within(install, () => "the install"), (error) => error === stop);
+  assert.equal(readFileSync(layout.providerRecord, "utf8"), "the previous install's record\n");
+  for (const path of [layout.nativeHelper, layout.hostRuntime]) assert.equal(existsSync(path), false, path);
+});
+
+test("a stop ends the CAS volume's provisioning, and nothing is swapped into place", async (t) => {
+  const space = scratch(t);
+  const { dir } = space;
+  const { root, layout } = installFixture(dir);
+  // The host runtime the build makes, which provisions the volume.
+  const hostRuntime = fakeTool(space, "checkout/rs/target/release/cloister-host-runtime", "hold");
+  const firmware = join(dir, "lib/libkrunfw.5.dylib");
+  mkdirSync(dirname(firmware), { recursive: true });
+  writeFileSync(firmware, "guest kernel\n");
+  const worker = join(dir, "download/leyline-krun-worker");
+  mkdirSync(dirname(worker), { recursive: true });
+  writeFileSync(worker, "krun worker\n");
+  const stopping = new AbortController();
+  const install = installCompatibilityProvider({
+    root,
+    layout,
+    env: { ...hostRuntime.env },
+    platform: "darwin",
+    arch: "arm64",
+    // The builds: the native helper is written, and the host runtime is the fake.
+    spawn: async (/** @type {string} */ _command, /** @type {string[]} */ args) => {
+      if (args.includes("tools/harness-sandbox/Cargo.toml")) {
+        const helper = join(root, "tools/harness-sandbox/target/release/cloister-harness");
+        mkdirSync(dirname(helper), { recursive: true });
+        writeFileSync(helper, "native helper\n", { mode: 0o755 });
+      }
+      return { status: 0, signal: null };
+    },
+    findLibkrunfw: () => firmware,
+    fetchKrunWorker: async () => worker,
+    stop: stopping.signal,
+  });
+  const ids = await hostRuntime.held();
+  assert.deepEqual(hostRuntime.runs(), [["provision-cas", "--state-dir", layout.stateDir]]);
+  const stop = new StopRequested("SIGHUP");
+  stopping.abort(stop);
+  await assert.rejects(within(install, hostRuntime.read), (error) => error === stop);
+  await bothEnded(ids);
+  assert.equal(readFileSync(layout.providerRecord, "utf8"), "the previous install's record\n");
+  for (const path of [layout.nativeHelper, layout.hostRuntime, layout.krunWorker]) assert.equal(existsSync(path), false, path);
+});
+
+test("a stop ends the worker's download, and nothing is swapped into place", async (t) => {
+  const space = scratch(t);
+  const { dir } = space;
+  const { root, layout } = installFixture(dir);
+  const firmware = join(dir, "lib/libkrunfw.5.dylib");
+  mkdirSync(dirname(firmware), { recursive: true });
+  writeFileSync(firmware, "guest kernel\n");
+  const stopping = new AbortController();
+  const stop = new StopRequested("SIGINT");
+  const install = installCompatibilityProvider({
+    root,
+    layout,
+    env: {},
+    platform: "darwin",
+    arch: "arm64",
+    spawn: async () => ({ status: 0, signal: null }),
+    findLibkrunfw: () => firmware,
+    // The download, which the request arrives during.
+    fetchKrunWorker: async (/** @type {string} */ _root, /** @type {string} */ _target, /** @type {{stop: AbortSignal}} */ options) => {
+      assert.equal(options.stop, stopping.signal);
+      stopping.abort(stop);
+      await aborted(options.stop);
+      throw options.stop.reason;
+    },
+    provisionCas: () => assert.fail("nothing is provisioned once the install is stopped"),
+    stop: stopping.signal,
+  });
+  await assert.rejects(within(install, () => "the install"), (error) => error === stop);
+  assert.equal(readFileSync(layout.providerRecord, "utf8"), "the previous install's record\n");
+  for (const path of [layout.nativeHelper, layout.hostRuntime, layout.krunWorker]) assert.equal(existsSync(path), false, path);
+});
+
+test("the worker's download is the checkout's pinned asset, which the install's stop ends", async (t) => {
+  const { dir } = scratch(t);
+  const worker = Buffer.from("krun worker");
+  writeFileSync(join(dir, LOCK_FILE), JSON.stringify({
+    repo: "example/release",
+    version: "v9.9.9",
+    binaries: { "leyline-krun-worker": { "darwin-arm64": sha256(worker) } },
+  }));
+  const stopping = new AbortController();
+  /** @type {unknown[][]} */
+  const asked = [];
+  // A fetch as the platform's is: it rejects with the reason its signal was
+  // aborted with.
+  const fetchImpl = async (/** @type {string} */ url, /** @type {{signal: AbortSignal}} */ options) => {
+    asked.push([url, options.signal]);
+    stopping.abort(new StopRequested("SIGTERM"));
+    options.signal.throwIfAborted();
+    throw new Error("unreachable");
+  };
+  await assert.rejects(
+    within(defaultFetchKrunWorker(dir, "darwin-arm64", { stop: stopping.signal, fetchImpl }), () => "the download"),
+    (error) => error instanceof StopRequested && error.signal === "SIGTERM",
+  );
+  assert.deepEqual(asked, [[
+    "https://github.com/example/release/releases/download/v9.9.9/leyline-krun-worker-darwin-arm64",
+    stopping.signal,
+  ]]);
+});
+
+test("runtime install, asked to stop, ends with the signal's status and says the installed files were left as they were", async (t) => {
+  const space = scratch(t);
+  const { dir } = space;
+  const { root, env } = installFixture(dir);
+  const signals = new EventEmitter();
+  /** @type {string[]} */
+  const said = [];
+  const status = await within(runtimeMain(["install"], {
+    root,
+    env,
+    log: () => {},
+    errLog: (m) => said.push(m),
+    signals,
+    streams: [],
+    // The install, which the request arrives during, ends by the stop it is given.
+    installCompatibilityProvider: async (/** @type {{stop: AbortSignal}} */ { stop }) => {
+      assert.equal(stop.aborted, false);
+      signals.emit("SIGINT");
+      signals.emit("SIGTERM");
+      await aborted(stop);
+      throw stop.reason;
+    },
+  }), () => said.join("\n"));
+  assert.equal(status, 130);
+  assert.deepEqual(said, [
+    "cloister runtime install: SIGINT: stopping the install",
+    "cloister runtime install: SIGTERM again: still stopping the install",
+    "cloister runtime install: stopped; the installed files were left as they were",
+  ]);
+});
+
+test("cloister install, asked to stop while it builds, ends with the signal's status and leaves the installed files as they were", async (t) => {
+  const space = scratch(t);
+  const { dir } = space;
+  const { root, env, layout } = installFixture(dir);
+  const signals = new EventEmitter();
+  /** @type {string[]} */
+  const said = [];
+  const status = await within(installMain(["install"], {
+    root,
+    env,
+    log: () => {},
+    errLog: (m) => said.push(m),
+    signals,
+    streams: [],
+    generateClusterArtifacts: async () => {},
+    // The install, which the request arrives during, ends by the stop it is given.
+    installCompatibilityProvider: async (/** @type {{stop: AbortSignal}} */ { stop }) => {
+      assert.equal(stop.aborted, false);
+      signals.emit("SIGQUIT");
+      await aborted(stop);
+      throw stop.reason;
+    },
+  }), () => said.join("\n"));
+  assert.equal(status, signalStatus("SIGQUIT"));
+  assert.deepEqual(said, [
+    "cloister install: SIGQUIT: stopping the install",
+    "cloister install: stopped; the installed files were left as they were",
+  ]);
+  assert.equal(existsSync(layout.cliLink), false);
+});
+
+test("cloister install asked to stop as the runtime's install ends links nothing, and says what is installed", async (t) => {
+  const space = scratch(t);
+  const { root, env, layout } = installFixture(space.dir);
+  // A command the install could link, and whose checks would pass.
+  const command = fakeTool(space, "checkout/bin/cloister.mjs", "answer");
+  const signals = new EventEmitter();
+  /** @type {string[]} */
+  const said = [];
+  const status = await within(installMain(["install"], {
+    root,
+    env: { ...env, ...command.env },
+    log: () => {},
+    errLog: (m) => said.push(m),
+    signals,
+    streams: [],
+    generateClusterArtifacts: async () => {},
+    // The runtime's install had finished when the request arrived.
+    installCompatibilityProvider: async () => {
+      signals.emit("SIGINT");
+      return { provider: "compatibility", maturity: "experimental" };
+    },
+  }), () => said.join("\n"));
+  assert.equal(status, 130);
+  assert.equal(existsSync(layout.cliLink), false);
+  assert.deepEqual(command.runs(), []);
+  assert.deepEqual(said, [
+    "cloister install: SIGINT: stopping the install",
+    `cloister install: stopped; the runtime in ${layout.libexecDir} is installed, and the installed command was not checked`,
+  ]);
+});
+
+test("cloister install, asked to stop while it checks the installed command, ends the check and says what is installed", async (t) => {
+  const space = scratch(t);
+  const { dir } = space;
+  const { root, env, layout } = installFixture(dir);
+  // The command the install links to, which the check runs.
+  const command = fakeTool(space, "checkout/bin/cloister.mjs", "hold");
+  const signals = new EventEmitter();
+  /** @type {string[]} */
+  const said = [];
+  const status = installMain(["install"], {
+    root,
+    env: { ...env, ...command.env },
+    log: () => {},
+    errLog: (m) => said.push(m),
+    signals,
+    streams: [],
+    generateClusterArtifacts: async () => {},
+    installCompatibilityProvider: async () => ({ provider: "compatibility", maturity: "experimental" }),
+  });
+  const ids = await command.held();
+  assert.deepEqual(command.runs(), [["--help"]]);
+  signals.emit("SIGINT");
+  assert.equal(await within(status, command.read), 130);
+  await bothEnded(ids);
+  assert.deepEqual(said, [
+    "cloister install: SIGINT: stopping the install",
+    `cloister install: stopped; the runtime in ${layout.libexecDir} and ${layout.cliLink} are installed, and the installed command was not checked`,
+  ]);
+});

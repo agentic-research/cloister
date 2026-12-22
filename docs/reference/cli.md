@@ -56,7 +56,7 @@ Global options may appear before or after a command. Cloister stops reading them
 cloister install
 ```
 
-Installs the locked Node dependencies, regenerates the files declared by cluster.toml, builds and digest-checks the current compatibility runtime, and puts the cloister command in ~/.local/bin (or CLOISTER_BIN_DIR). On macOS arm64 it also installs LLO's digest-pinned leyline-krun-worker and creates the microVM store; the compatibility runtime is temporary while LLO's native execution API matures.
+Installs the locked Node dependencies, regenerates the files declared by cluster.toml, builds and digest-checks the current compatibility runtime, and puts the cloister command in ~/.local/bin (or CLOISTER_BIN_DIR). On macOS arm64 it also installs LLO's digest-pinned leyline-krun-worker and creates the microVM store; the compatibility runtime is temporary while LLO's native execution API matures. The runtime's builds and the installed command's checks each run in a process group of its own: SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop the one that runs, or the worker's download, and end the command with 128 plus the signal's number. A stop before the runtime is in place leaves the installed files as they were, and one after says what is installed.
 
 ## cloister uninstall
 
@@ -402,7 +402,7 @@ Emit a fail-closed host launch plan
 cloister runtime install
 ```
 
-Builds the native confinement helper and host runtime, copies them into ~/.local/libexec/cloister (or CLOISTER_LIBEXEC_DIR), and writes a provider record containing their SHA-256 digests. Runtime commands verify those digests before execution.
+Builds the native confinement helper and host runtime, copies them into ~/.local/libexec/cloister (or CLOISTER_LIBEXEC_DIR), and writes a provider record containing their SHA-256 digests. Runtime commands verify those digests before execution. Each build runs in a process group of its own, as does the CAS volume's provisioning on macOS: SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop the one that runs, or the worker's download, leave the installed files as they were, and end the command with 128 plus the signal's number.
 
 ## cloister runtime import
 
@@ -410,7 +410,7 @@ Builds the native confinement helper and host runtime, copies them into ~/.local
 cloister runtime import (--bundle <name> [--dir <cluster>] [--layout <dir>] [--image <sha256:…>] | --layout <dir> --image <sha256:…> | --from-registry <reference>) [--symlinks preserve|refuse|resolve]
 ```
 
-With --bundle, imports the image that bundle runs, which cluster.toml decides (ADR-0083 §1), at the digest cluster.lock.toml pins for it, and records the resulting blake3-256 rootfs on that pin's row as a rootfs row for the platform LLO reports (other platforms' rows are kept). The pin is the row that decided the image: [[images]] for an operator's image that names a registry or is written by digest, [[localBuilds]] for a local build (a name with neither), the [[inputs.<input>.ociBundles]] row naming the bundle when a producer publishes several images, else [inputs.<input>.oci] of the input that runs in it. --image may be omitted, and must equal the pinned digest if given. `runtime plan` and `cluster up` run the row for the host runtime's guest platform. Idempotent. With --bundle and no --layout, the pinned `[registry/]repository@sha256:…` is pulled (anonymous HTTPS, public images only; a tag-only or unpinned image is refused), as `cluster up` pulls an image written by digest: a name with no registry is Docker Hub's, and every byte is checked against the digest. A local build is never pulled: it is imported from its layout. Without --bundle, imports the image a layout and digest (--layout with --image) or a registry reference (--from-registry) names, prints LLO's import record and writes nothing.
+With --bundle, imports the image that bundle runs, which cluster.toml decides (ADR-0083 §1), at the digest cluster.lock.toml pins for it, and records the resulting blake3-256 rootfs on that pin's row as a rootfs row for the platform LLO reports (other platforms' rows are kept). The pin is the row that decided the image: [[images]] for an operator's image that names a registry or is written by digest, [[localBuilds]] for a local build (a name with neither), the [[inputs.<input>.ociBundles]] row naming the bundle when a producer publishes several images, else [inputs.<input>.oci] of the input that runs in it. --image may be omitted, and must equal the pinned digest if given. `runtime plan` and `cluster up` run the row for the host runtime's guest platform. Idempotent. With --bundle and no --layout, the pinned `[registry/]repository@sha256:…` is pulled (anonymous HTTPS, public images only; a tag-only or unpinned image is refused), as `cluster up` pulls an image written by digest: a name with no registry is Docker Hub's, and every byte is checked against the digest. A local build is never pulled: it is imported from its layout. Without --bundle, imports the image a layout and digest (--layout with --image) or a registry reference (--from-registry) names, prints LLO's import record and writes nothing. The importer runs in a process group of its own: SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop it, record nothing, and end the command with 128 plus the signal's number.
 
 | Flag | | |
 |---|---|---|
