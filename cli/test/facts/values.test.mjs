@@ -308,6 +308,24 @@ test("without a digest on both sides, only the same reference is evidence", asyn
   assert.deepEqual(one(report, "caller", "image"), ["unknown", "cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml"]);
 });
 
+// A workload's image was split at its last ":" and "@" whatever it held, so
+// one Docker refuses was compared, and a digest it wrote matched ours.
+test("a workload's image cloister does not read is compared with nothing, and the finding names no value", async () => {
+  const REASON = "the workload's image is not a reference cloister reads: Docker refuses it, or its digest is not sha256 (ADR-0083 §2)";
+  const LOCKED = ", and --locked holds a workload only to the digest cluster.toml writes or cluster.lock.toml pins for its bundle (ADR-0083 §5)";
+  const ours = await callerImage(`${IMAGE}@${DIGEST}`);
+  for (const image of [
+    `registry.k8s.io/e2e-test-images/../agnhost:2.53@${DIGEST}`,
+    `registry.k8s.io/E2E-test-images/agnhost:2.53@${DIGEST}`,
+    `${IMAGE}@sha512:${"a".repeat(128)}`,
+  ]) {
+    const doc = plan();
+    container(doc, CALLER).planned.image = image;
+    assert.deepEqual(one(check(doc, ours), "caller", "image"), ["unknown", REASON], image);
+    assert.deepEqual(one(check(doc, ours, { locked: true }), "caller", "image"), ["contradicted", `${REASON}${LOCKED}`], image);
+  }
+});
+
 test("an image the plan withholds is unknown, never another image", async () => {
   const doc = plan();
   container(doc, CALLER).sensitive.image = true;

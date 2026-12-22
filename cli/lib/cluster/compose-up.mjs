@@ -157,7 +157,7 @@ export async function inspectImage(exec, engine, ref) {
 export function composeServices(text) {
   const doc = readYaml(text) ?? {};
   const services = Object.entries(doc.services ?? {})
-    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image).trim() : "" }))
+    .map(([service, spec]) => ({ service, image: typeof spec?.image === "string" ? literalText(spec.image) : "" }))
     .filter(({ image }) => image !== "")
     .sort((a, b) => (a.service < b.service ? -1 : a.service > b.service ? 1 : 0));
   const project = typeof doc.name === "string" ? literalText(doc.name) : "";

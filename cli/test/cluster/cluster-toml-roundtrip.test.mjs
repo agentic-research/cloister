@@ -28,6 +28,7 @@ import {
   renderClusterTs,
 } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
+import { imageRefProblem } from "../../lib/oci-artifact.mjs";
 import { ClusterSchema } from "../../../src/generated/cluster.zod.ts";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -611,6 +612,52 @@ env = []
     (err) => /bundle name "twin" is declared more than once/.test(err.message),
     "expected duplicate-bundle-name rejection citing the collision",
   );
+});
+
+// ── Contract 9a: an operator's image is a reference cloister reads ───────
+
+// An image was trimmed and split at its last ":" and "@" wherever it was read,
+// so one Docker refuses reached the registry probe and the compose file.
+test("toml-to-cluster: an operator's image Docker refuses, or whose digest is not sha256, is refused as written, naming each bundle", async () => {
+  const bundle = (name, image) => `
+[[bundles]]
+name = "${name}"
+description = "${name}"
+tier = "cluster"
+holdsCredential = []
+workerdServiceName = ""
+hypervisorRationale = ""
+kind = "external"
+[bundles.external]
+image = ${JSON.stringify(image)}
+ipcSocket = "/${name}.sock"
+httpPort = 0
+args = []
+env = []
+`;
+  const cluster = (...bundles) => `
+[metadata]
+name = "test"
+version = "0.0.1"
+${bundles.join("")}`;
+  const SPACED = " ghcr.io/acme/db:1";
+  const EMPTY_COMPONENT = "ghcr.io/acme//db:1";
+  const SHA512 = `ghcr.io/acme/db@sha512:${"a".repeat(128)}`;
+  await assert.rejects(
+    () => parseTomlToCluster(cluster(bundle("a", SPACED), bundle("b", "ghcr.io/acme/db:1"), bundle("c", EMPTY_COMPONENT), bundle("d", SHA512))),
+    (err) => err.message === [
+      `bundle "a" [bundles.external] image ${JSON.stringify(SPACED)} ${imageRefProblem(SPACED)} (ADR-0083 §2)`,
+      `bundle "c" [bundles.external] image ${JSON.stringify(EMPTY_COMPONENT)} ${imageRefProblem(EMPTY_COMPONENT)} (ADR-0083 §2)`,
+      `bundle "d" [bundles.external] image ${JSON.stringify(SHA512)} ${imageRefProblem(SHA512)} (ADR-0083 §2)`,
+    ].join("\n"),
+  );
+  // An image Docker reads is read, and so is none, which the inputs decide.
+  const read = await parseTomlToCluster(cluster(
+    bundle("a", `ghcr.io/acme/db:1@sha256:${"a".repeat(64)}`),
+    bundle("b", "dolt-grpc-demo/dolt:dev"),
+    bundle("c", ""),
+  ));
+  assert.deepEqual(read.bundles.map((b) => b.kind.external.image), [`ghcr.io/acme/db:1@sha256:${"a".repeat(64)}`, "dolt-grpc-demo/dolt:dev", ""]);
 });
 
 // ── Contract 10: an env row's name is declared once per bundle ───────────

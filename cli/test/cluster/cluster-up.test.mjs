@@ -26,6 +26,7 @@ import {
   recordRootfs,
 } from "../../lib/runtime/rootfs-lock.mjs";
 import { registryReference } from "../../commands/runtime-import.mjs";
+import { imageRefProblem } from "../../lib/oci-artifact.mjs";
 import { main as runtimeMain, parseImportArgs } from "../../commands/runtime.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
@@ -1074,6 +1075,11 @@ test("a registry pull is refused for an identifier carrying a tag or digest, an 
   assert.throws(() => registryReference("d", input({ identifier: `ghcr.io/o/app@${IMG("b")}`, digest: IMG("a") })), /carries a tag or digest of its own/);
   assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o/app", digest: "" })), /not pinned by an immutable sha256 digest .* never pulled/);
   assert.throws(() => registryReference("d", input({ identifier: "", digest: IMG("a") })), /has no \[inputs.d.oci\] identifier/);
+  // An identifier Docker refuses is refused, named, before any pull is planned.
+  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/O/app", digest: IMG("a") })),
+    { message: 'image reference "ghcr.io/O/app" names repository "O/app", and Docker reads a repository name in lowercase alone' });
+  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o//app", digest: IMG("a") })),
+    { message: `image reference "ghcr.io/o//app" ${imageRefProblem("ghcr.io/o//app")}` });
   // A name with no registry is pulled by its digest where Docker reads it, from
   // Docker Hub, as compose pulls one (ADR-0083 §4); the importer verifies the bytes.
   assert.equal(registryReference("d", input({ identifier: "o/app", digest: IMG("a") })), `o/app@${IMG("a")}`);

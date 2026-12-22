@@ -273,6 +273,15 @@ export const MUTANTS = [
     why: "ADR-0054's whole claim is that an unsatisfiable request is REJECTED, not approximated — silently binding null is the failure mode the neural experiment had",
   },
 
+  {
+    id: "build/image-reference:any-digest",
+    file: "cli/lib/oci-artifact.mjs",
+    anchor: "  const digestProblem = digest === null ? null : imageDigestProblem(digest);",
+    replace: "  const digestProblem = null;",
+    suite: node("cli/test/runtime/image-reference.test.mjs"),
+    why: "a digest the lock cannot record, or LLO's importer cannot verify, would pass as the pin a placement runs (ADR-0083 §2, amended 2026-12-22)",
+  },
+
   // ── the fail-closed security paths. A survivor here is a FINDING, not a nit.
   {
     id: "src/lease-gate:never-enforces",

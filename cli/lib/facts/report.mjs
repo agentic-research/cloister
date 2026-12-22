@@ -52,7 +52,7 @@ import { UNWIRED_ADDRESS } from "../cluster/workerd-bindings.mjs";
 import { KUBELET_KINDS, kubeletExpand } from "../cluster/kubelet-values.mjs";
 import { addressesIn, clusterService, schemePort } from "../cluster/manifest-addresses.mjs";
 import { LIMIT_FIELDS, limitUnit, limitValue } from "../cluster/limits.mjs";
-import { decidedImage, parseImageRef } from "../oci-artifact.mjs";
+import { decidedImage, imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import { SHIPPED, WITHHELD_FIELDS, bindingTarget, isWorkloadBinding, pathWithheld, reasonOf, resolveBinding, resolveRelations, withheldSpots } from "./cloudflare.mjs";
 import { AFTER_APPLY, SENSITIVE, entryOf, pairedRow, rowAt, within } from "./facts.mjs";
 
@@ -1563,6 +1563,12 @@ function compareImage({ source, linked }, bundle, run, say, locked = false) {
     return unpinned(linked.size > 1
       ? `cluster.toml writes no image for the bundle, and the inputs that run in it name ${linked.size} images: a bundle runs one, and nothing decides which`
       : "cluster.toml writes no image for the bundle, and no input that runs in it has one in cluster.lock.toml");
+  }
+  // The workload's image is read as Docker reads it (ADR-0083 §2): one
+  // cloister does not read names nothing to compare with. The reason names
+  // no value, as no finding does.
+  if (imageRefProblem(bundle.image) !== null) {
+    return unpinned("the workload's image is not a reference cloister reads: Docker refuses it, or its digest is not sha256 (ADR-0083 §2)");
   }
   const ours = source.ref;
   const ourDigest = parseImageRef(ours).digest;

@@ -56,7 +56,7 @@ import { parseAllDocuments } from "yaml";
 import { yamlStreamText } from "../yaml-text.mjs";
 
 import { addressesIn, clusterService, configSources, containerImages, containerStrings, isObject, nodeNetworking } from "./manifest-addresses.mjs";
-import { parseImageRef } from "../oci-artifact.mjs";
+import { imageRefProblem, parseImageRef } from "../oci-artifact.mjs";
 import {
   bridgedConnections,
   bridgedTargets,
@@ -1265,11 +1265,20 @@ export function lockedManifestProblems({ manifests, decided }) {
   const repository = (ref) => `${ref.registry ?? ""}/${ref.repository}`;
   for (const { bundle, path, images: running } of manifests) {
     const pin = decided.get(bundle) ?? "";
-    const pinned = parseImageRef(pin).digest ? parseImageRef(pin) : null;
+    const decidedRef = pin === "" ? null : parseImageRef(pin);
+    const pinned = decidedRef?.digest ? decidedRef : null;
     for (const { workload, container, image } of running) {
-      const ref = parseImageRef(image);
       const where = `${path}: ${workload} container ${JSON.stringify(container)}`;
-      if (!ref.digest) {
+      // A manifest is a file a person may edit: its image is read as Docker
+      // reads it (ADR-0083 §2), and one cloister does not read is said.
+      const unread = image === "" ? null : imageRefProblem(image);
+      const ref = image === "" || unread !== null ? null : parseImageRef(image);
+      if (unread !== null) {
+        problems.push(
+          `${where} runs ${JSON.stringify(image)}, which ${unread}. --locked applies only a digest cluster.toml ` +
+          `writes or cluster.lock.toml pins (ADR-0083 §5)`,
+        );
+      } else if (!ref?.digest) {
         problems.push(
           `${where} runs ${image || "no image"}, which is not pinned by digest. --locked applies only a digest ` +
           `cluster.toml writes or cluster.lock.toml pins (ADR-0083 §5)`,

@@ -541,6 +541,10 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   registry, since Docker would read it as Docker Hub's, and pinned by the
   operator's `[[localBuilds]]` row. Pass `writeLockfile` the cluster.toml, so
   declared rows survive. Don't have a placement read `image` directly.
+  A reference is read as Docker reads it, as written, by `parseImageRef`
+  (`imageRefProblem` says why one is refused), and its digest is sha256:
+  `cli/test/runtime/image-reference.test.mjs` holds the reading to Docker's
+  (ADR-0083 §2, amended 2026-12-22). Don't split or trim one by hand.
 - **Two CAS hash algorithms, intentionally distinct.** SHA-256
   (`crypto.subtle.digest`) is the application-layer digest: bead
   `content_hash`, attestation references, default BlobStore keying.

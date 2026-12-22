@@ -82,6 +82,11 @@ decide what a reference means:
 - `docker.io` is asked at `registry-1.docker.io`, where Docker asks, with a
   one-component name under `library/`.
 
+> **Amended 2026-12-22.** Docker also reads a first component that holds an
+> uppercase letter as a registry, and refuses a reference its grammar does
+> not write. A reference is now read by that grammar wherever it is read, and
+> its digest is sha256. See the amendment at the end.
+
 An image the registry does not resolve is refused by name, as an input's is
 (ADR-0041). The probe asks anonymously, as it does for inputs, so a private
 image is written by digest until the probe reads registry credentials.
@@ -401,3 +406,82 @@ they record are unchanged.
 - `runtime import --layout` could record the local build itself, from the
   layout's manifest digest. Today the operator writes the row, or a tool such
   as the demo's `pin-layouts.mjs` does.
+
+## Amendment 2026-12-22 — a reference is read as Docker reads it
+
+§2 said Docker's rules decide what a reference means. Cloister read three of
+them and nothing else.
+
+### What was there
+
+`parseImageRef` (`cli/lib/oci-artifact.mjs`) trimmed a reference, split it at
+its first `@` and at the last `:` after its last `/`, and named a registry by
+a first component holding a `.` or a `:`, or reading `localhost`. It refused
+nothing, and its callers trimmed what they passed it. So:
+
+- A reference Docker refuses was read anyway: an empty component, `..`, an
+  uppercase repository, a tag of 129 characters, text around it. Its parts
+  went to the registry probe, and the reference went into the compose file
+  and the manifests, where the engine refused it when the bundle started.
+- A first component holding an uppercase letter, which Docker reads as a
+  registry, was read as part of a local build's name.
+- A digest was the text after the `@`. The registry probe recorded any
+  `docker-content-digest` the registry sent, and `inspect` and
+  `cluster k8s --locked` compared any text there as a pin.
+
+### Decision
+
+1. **One reading, Docker's.** `parseImageRef` reads a reference as
+   `ParseNormalizedNamed` in Docker's reference package
+   (`distribution/reference` v0.6.0) reads it: its grammar, a domain where the
+   first component holds a `.`, a `:` or an uppercase letter, or reads
+   `localhost`, a repository written in lowercase, a path of at most 255
+   characters (`library/` included on Docker Hub), and a digest
+   `go-digest` verifies (`sha256`, `sha384` or `sha512`, written in lowercase
+   hexadecimal of the algorithm's length). It reads the reference as written,
+   trimming nothing. One it refuses is thrown as an `ImageReferenceError`
+   that says why; `imageRefProblem` returns the same reason without
+   throwing.
+2. **A digest is sha256.** The lock records sha256 digests and LLO's importer
+   verifies them, so a `sha384` or `sha512` digest Docker reads is refused,
+   and the refusal says so.
+3. **Each reference is read where it is read, before it is used.**
+   - The parser refuses an operator's image (`[bundles.external] image`),
+     naming the bundle.
+   - `cluster resolve` refuses an input's `packages[].oci` identifier, and
+     the reference its identifier, version and digest compose, before any
+     registry is asked.
+   - The registry probe takes only a sha256 digest from the registry's
+     answer. Any other is reported as `unreachable`, since nothing says
+     which image the tag names.
+   - `inspect` compares a workload's image only when it reads it, and says
+     so with no value when it does not. `cluster k8s --locked` refuses a
+     manifest's image it does not read, with the reason.
+   - `runtime import` reads an input's identifier the same way.
+
+### What holds it
+
+- `cli/test/runtime/image-reference.test.mjs` holds the reading to Docker's:
+  - references Docker reads, with the registry, repository, tag and digest
+    each names;
+  - references it refuses, each with the reason;
+  - digests it reads by `sha384` and `sha512`, which cloister refuses;
+  - a reference a million characters long, read in time that grows with its
+    length alone.
+
+  Where Docker's CLI is installed, the test also runs `docker pull` on each
+  vector against an engine socket that does not exist. The CLI parses a
+  reference before it connects, so its error says whether it read one.
+- `cli/test/cluster/cluster-toml-roundtrip.test.mjs` holds the parser,
+  `cli/test/cluster/resolve-inputs.test.mjs` holds `cluster resolve` and the
+  probe, `cli/test/facts/values.test.mjs` holds `inspect`,
+  `cli/test/cluster/locked.test.mjs` holds `cluster k8s --locked`, and
+  `cli/test/cluster/cluster-up.test.mjs` holds `runtime import`.
+
+### Still open
+
+- `cluster.lock.toml` is read by several commands, each with its own reading,
+  and some trim an identifier. A lock row Docker refuses fails the command
+  that reads it, but the refusal names the reference, not the row. One
+  reading of the lock, which holds each image row to this grammar and names
+  the row, is the next change.
