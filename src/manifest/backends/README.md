@@ -17,7 +17,7 @@ see [`docs/reference/backend-kinds.md`](../../../docs/reference/backend-kinds.md
 
 | File | `kind` | Transport | Notes |
 |------|--------|-----------|-------|
-| `durable-object.ts` | `durableObject` | DO RPC | Forwards JSON-RPC inner call to a DO derived from a key argument (e.g. `repo`, `session_id`). Used for BeadStore and other per-key state. |
+| `durable-object.ts` | `durableObject` | DO RPC | Sends MCP's `tools/call` to the DO a key argument names (e.g. `repo`, `session_id`), and reads its answer as an MCP upstream's (`upstreamToolCall`). Used for BeadStore and other per-key state. |
 | `mcp-proxy.ts` | `mcpProxy` | HTTP fetch | POST `tools/call` JSON-RPC to an upstream MCP HTTP endpoint via the global `fetch`. Supports MCP Streamable HTTP session handshake (`requiresSession`) and ADR-0006 derived tools (`dynamicTools`). |
 | `service-binding.ts` | `serviceBinding` | workerd `Fetcher` | Same wire shape as `mcpProxy`, but the upstream is another Worker exposed as a service binding — no network hop. |
 | `uds-forward.ts` | `udsForward` | capnp over HTTP → companion → UDS | For the socket a request names: sends the capnp `ToolCall` to cloister-companion with `X-Cloister-Transport: uds` + `X-Cloister-Socket-Path` and companion opens the UDS. Per ADR-0005 amendment 2026-04-30. A socket fixed in `cluster.toml` is a connection, which workerd dials itself (ADR-0075 §14). |

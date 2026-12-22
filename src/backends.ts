@@ -96,7 +96,7 @@ export interface CallToolResult {
 }
 
 /**
- * The result of a tool whose value cloister composes (a Durable Object's, the
+ * The result of a tool whose value cloister composes (the bead store's, the
  * bead-create orchestrator's): the value as one JSON text, as the edge has
  * always written it. No value is `null`.
  */
@@ -105,8 +105,18 @@ export function valueResult(value: unknown): CallToolResult {
 }
 
 /**
+ * The result of a tool cloister serves that ran and failed: its words, with
+ * `isError` set. MCP has a failure that originates from the tool reported so,
+ * inside the result, and not as a protocol error, so the model reads it and
+ * can correct itself (`CallToolResult.isError`, MCP 2026-07-28).
+ */
+export function toolErrorResult(text: string): CallToolResult {
+  return { content: [{ type: "text", text }], isError: true };
+}
+
+/**
  * An MCP upstream's `tools/call` result, as cloister forwards it: whole, once
- * MCP's schema holds it.
+ * MCP's schema holds it. A refusal names `who` answered.
  *
  * - `resultType` must be `complete`. A server on a revision before 2026-07-28
  *   leaves it out, and MCP has a client read that as complete. Cloister carries
@@ -119,20 +129,20 @@ export function valueResult(value: unknown): CallToolResult {
  *   `structuredContent`, `isError`, and a field a later revision adds, which
  *   MCP's schema admits.
  */
-export function upstreamToolResult(result: unknown): CallToolResult {
+export function upstreamToolResult(who: string, result: unknown): CallToolResult {
   if (!isRecord(result)) {
-    throw new JsonRpcInvocationError(-32603, "upstream answered tools/call with no result object");
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered tools/call with no result object`);
   }
   const { resultType, _meta, ...rest } = result;
   if (resultType !== undefined && resultType !== "complete") {
     throw new JsonRpcInvocationError(
-      -32603,
-      `upstream answered tools/call with resultType ${JSON.stringify(resultType)}, and cloister forwards a complete result only`,
+      INTERNAL_ERROR,
+      `${who} answered tools/call with resultType ${JSON.stringify(resultType)}, and cloister forwards a complete result only`,
     );
   }
   const problems = callToolResultProblems({ ...result, resultType: "complete" });
   if (problems.length > 0) {
-    throw new JsonRpcInvocationError(-32603, `upstream's tools/call result is not one MCP defines: ${problems.join("; ")}`);
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who}'s tools/call result is not one MCP defines: ${problems.join("; ")}`);
   }
   const kept = isRecord(_meta) ? Object.entries(_meta).filter(([key]) => !isReservedMetaKey(key)) : [];
   return { ...(rest as CallToolResult), ...(kept.length > 0 ? { _meta: Object.fromEntries(kept) } : {}) };
@@ -243,6 +253,15 @@ export const INVALID_PARAMS: number = mcpSchema.$defs.InvalidParamsError.propert
 /** MCP's code for a receiver's own failure (`InternalError`). */
 export const INTERNAL_ERROR: number = mcpSchema.$defs.InternalError.properties.code.const;
 
+/** JSON-RPC's code for a request that is not JSON (`ParseError`). */
+export const PARSE_ERROR: number = mcpSchema.$defs.ParseError.properties.code.const;
+
+/** JSON-RPC's code for JSON that is not a request (`InvalidRequestError`). */
+export const INVALID_REQUEST: number = mcpSchema.$defs.InvalidRequestError.properties.code.const;
+
+/** JSON-RPC's code for a method the receiver does not have (`MethodNotFoundError`). */
+export const METHOD_NOT_FOUND: number = mcpSchema.$defs.MethodNotFoundError.properties.code.const;
+
 /**
  * The codes an upstream's JSON-RPC error keeps at the edge: an unknown tool or
  * arguments the tool refuses, and the upstream's own failure. Each says of the
@@ -272,6 +291,66 @@ export function upstreamRpcRefusal(who: string, error: unknown): JsonRpcInvocati
   return KEPT_CODES.has(code)
     ? new JsonRpcInvocationError(code, `${who} refused the call: ${text}`)
     : new JsonRpcInvocationError(INTERNAL_ERROR, `${who} refused the call with error ${code}: ${text}`);
+}
+
+/**
+ * Something a request is sent through: a service binding, a Durable Object's
+ * stub, or the platform's `fetch`.
+ */
+export interface RequestTarget {
+  fetch(request: Request): Promise<Response>;
+}
+
+/**
+ * A call of the tool `name` with `args`, made of `who` as MCP's `tools/call`:
+ * one JSON-RPC request, POSTed to `url` through `target`. Its answer is read
+ * as every backend reads an MCP upstream's (ADR-0015, amended 2026-12-21 and
+ * 2026-12-22):
+ *
+ * - a request `target` does not deliver is `who` unreachable, `-32603`;
+ * - an HTTP status other than 2xx is `upstreamHttpRefusal`'s;
+ * - a body that is not a JSON object is refused, `-32603`;
+ * - a JSON-RPC error is `upstreamRpcRefusal`'s;
+ * - a result is `upstreamToolResult`'s: whole, once MCP's schema holds it.
+ *
+ * A service binding's backend, the bead store's and the bead-create
+ * orchestrator's call of rsry each call a tool through it.
+ */
+export async function upstreamToolCall(
+  who:    string,
+  target: RequestTarget,
+  url:    string,
+  name:   string,
+  args:   Record<string, unknown>,
+): Promise<CallToolResult> {
+  const request = new Request(url, {
+    method:  "POST",
+    headers: { "Content-Type": "application/json" },
+    body:    JSON.stringify({ jsonrpc: "2.0", id: 0, method: "tools/call", params: { name, arguments: args } }),
+  });
+  let res: Response;
+  try {
+    res = await target.fetch(request);
+  } catch (error) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} unreachable: ${errorText(error)}`);
+  }
+  if (!res.ok) throw await upstreamHttpRefusal(who, res);
+  let body: unknown;
+  try {
+    body = await res.json();
+  } catch (error) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with a body that is not JSON: ${errorText(error)}`);
+  }
+  if (!isRecord(body)) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `${who} answered with JSON that is not a JSON-RPC response`);
+  }
+  if (body.error !== undefined) throw upstreamRpcRefusal(who, body.error);
+  return upstreamToolResult(who, body.result);
+}
+
+/** What a caught value says: an error's message, or the value as text. */
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**

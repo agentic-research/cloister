@@ -178,7 +178,7 @@ describe("createBeadViaRsry: rsry MCP path (cloister-decf0d)", () => {
     }));
     const env = { ROSARY_BUNDLE: fetcher } as unknown as Env;
     await expect(createBeadViaRsry(env, { repo: "/tmp", title: "" })).rejects.toThrow(
-      /rsry_bead_create refused the call: title is required/,
+      /rsry refused the call: title is required/,
     );
   });
 

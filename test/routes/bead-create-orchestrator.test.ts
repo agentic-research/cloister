@@ -18,6 +18,7 @@ import { asDigest } from "../../src/storage/types.ts";
 import { MAX_LABELS } from "../../src/tool-schemas/beads.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
 import type { Bead, Env } from "../../src/types.ts";
+import { storeToolCall, storeToolValue, storedBead as heldBead, storedBeads } from "../helpers/bead-store.ts";
 
 const gatewayEnv = env as unknown as Env;
 const CERT = new Uint8Array([0xCA, 0xFE, 0xDE, 0xAD]);
@@ -58,20 +59,12 @@ async function refusal(toolArgs: unknown, peerFp: string): Promise<JsonRpcInvoca
   throw new Error("bead_create took the arguments");
 }
 
-/** A call of one of the store's own methods, as the bead tools reach it. */
-async function storeCall<T>(repoPath: string, method: string, params: Record<string, unknown>): Promise<T> {
-  const res = await beadStoreStub(gatewayEnv, repoPath).fetch(new Request("https://internal/", {
-    method:  "POST",
-    headers: { "content-type": "application/json" },
-    body:    JSON.stringify({ jsonrpc: "2.0", method, params, id: 1 }),
-  }));
-  const body = await res.json<{ result?: T; error?: { message: string } }>();
-  if (body.result === undefined) throw new Error(`${method} answered ${JSON.stringify(body.error)}`);
-  return body.result;
+/** The bead `id` the store holds; the test fails when it holds none. */
+async function storedBead(repoPath: string, id: string): Promise<Bead> {
+  const bead = await heldBead(gatewayEnv, repoPath, id);
+  if (bead === undefined) throw new Error(`${repoPath} holds no bead ${id}`);
+  return bead;
 }
-
-const storedBead = async (repoPath: string, id: string) =>
-  (await storeCall<{ bead: Bead }>(repoPath, "bead_get", { id })).bead;
 
 describe("bead_create's arguments are its schema's", () => {
   it("refuses arguments its schema refuses, -32602, before any store is reached", async () => {
@@ -103,7 +96,7 @@ describe("bead_create's arguments are its schema's", () => {
     const trustStore = trustStoreStub(gatewayEnv);
     expect(await trustStore.lastAttestationForPeer(peerFp)).toBeNull();
     expect(await trustStore.listPendingForPeer(peerFp)).toEqual([]);
-    expect((await storeCall<{ beads: Bead[] }>(repoPath, "bead_list", {})).beads).toEqual([]);
+    expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
   });
 });
 
@@ -157,12 +150,21 @@ describe("bead_create's row is the bead it hashed", () => {
 
   it("the store's own bead_create takes no id and no digest from its caller", async () => {
     // A call reaches it only when the lease gate is off, and such a bead has
-    // no attestation: its id is the store's, and it holds no digest.
+    // no attestation: its schema refuses an id and a digest, its id is the
+    // store's, and it holds no digest.
     const repoPath = repo();
-    const created = await storeCall<{ id: string; content_hash: string | null }>(repoPath, "bead_create", {
+    const refused = await storeToolCall(gatewayEnv, repoPath, "bead_create", {
       repo: repoPath, title: "unattested", id: "chosen", content_hash: "f".repeat(64),
     });
-    expect(created.id).not.toBe("chosen");
+    expect(refused.error).toEqual({
+      code:    INVALID_PARAMS,
+      message: 'bead_create: invalid arguments: arguments: unknown argument "id" and 1 more',
+    });
+    expect(await storedBeads(gatewayEnv, repoPath)).toEqual([]);
+
+    const created = await storeToolValue<{ id: string; content_hash: string | null }>(gatewayEnv, repoPath, "bead_create", {
+      repo: repoPath, title: "unattested",
+    });
     expect(created.content_hash).toBeNull();
     expect((await storedBead(repoPath, created.id)).content_hash).toBeUndefined();
   });

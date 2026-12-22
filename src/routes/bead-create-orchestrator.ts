@@ -31,10 +31,11 @@
 //
 // ## Why this lives in `src/routes/` and not `src/manifest/backends/`
 //
-// `bead_create` is the ONE bead method that takes the cross-DO path.
-// `bead_search`, `bead_list`, `bead_get`, `bead_close`, `bead_comment`,
-// `bead_update` are intra-DO single-statement writes per the §13.4 audit
-// — they don't participate in the cross-DO state-boundary contract. Rather
+// `bead_create` is the ONE bead tool that takes the cross-DO path. The
+// store's other tools stay inside it: `bead_search` and `bead_list` read,
+// and `bead_update`, `bead_close` and `bead_comment` write, each in one
+// transaction, per the §13.4 audit — they don't participate in the cross-DO
+// state-boundary contract. Rather
 // than thread the orchestrator through `DurableObjectToolBackend.invoke`
 // (which would require a per-method discriminator + complicate the generic
 // backend), the `McpEdgeRoute.callTool` happy path is intercepted ONLY for
@@ -69,7 +70,7 @@
 //     enqueues `pending_attestations` and returns SUCCESS to the caller.
 //     The bead row stays committed. Retry pump drains the queue.
 
-import type { Env, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.ts";
+import type { Env, Bead, BeadPriority, BeadState } from "../types.ts";
 import { addressed } from "../core-env.ts";
 import {
   INTERNAL_ERROR,
@@ -77,9 +78,8 @@ import {
   boundedUpstreamText,
   isTextBlock,
   textOf,
-  upstreamHttpRefusal,
-  upstreamRpcRefusal,
-  upstreamToolResult,
+  upstreamToolCall,
+  type CallToolResult,
 } from "../backends.ts";
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
@@ -462,9 +462,11 @@ async function writeBeadToBeadStore(
  * `rs/rosary/src/dolt/migrate.rs`). The audit chain reconstitutes via
  * the bead_id column on `peer_attestations` (sub-bead 1, cloister-dea77c).
  *
- * rsry's result is read as any MCP upstream's is (`upstreamToolResult`). Its
- * `isError` stops the handoff with rsry's own text, bounded, before an
- * attestation is written. The bead row is its `structuredContent`, else the
+ * The call is made, and its answer read, as every backend calls a tool
+ * (`upstreamToolCall`): rsry's refusals are named as an upstream's, and its
+ * result is held to MCP's schema (`upstreamToolResult`). Its `isError` stops
+ * the handoff with rsry's own text, bounded, before an attestation is
+ * written. The bead row is its `structuredContent`, else the
  * JSON of its one text block, re-shaped to `{id, title, state}` (ADR-0015,
  * amendment 2026-12-21).
  */
@@ -472,66 +474,30 @@ export async function createBeadViaRsry(
   env:    Env,
   params: Record<string, unknown>,
 ): Promise<{ id: string; title: string; state: BeadState }> {
-  // The mcpProxy wire (per ADR-0033 D1): ROSARY_BUNDLE service binding
-  // preferred, ROSARY_MCP_URL var fallback (dev). Mirrors mcp-proxy.ts's
-  // resolution shape but inlined to avoid the orchestrator depending on
-  // the backend's transport machinery. ROSARY_BUNDLE is the gateway's one
-  // name for its connection to rosary (ADR-0075 §13).
+  // ROSARY_BUNDLE, the gateway's one name for its connection to rosary
+  // (ADR-0075 §13), is the service binding a production gateway calls,
+  // addressed to the authority its host dials rosary at (§18). A local dev
+  // run names rsry's MCP endpoint by URL instead (ROSARY_MCP_URL). A refusal
+  // or a failure to reach rsry throws, so no attestation is written (§13.4).
   const binding = env.ROSARY_BUNDLE;
   const url     = typeof env.ROSARY_MCP_URL === "string" ? env.ROSARY_MCP_URL : "";
-
-  const innerReq = {
-    jsonrpc: "2.0" as const,
-    id:      0,
-    method:  "tools/call",
-    params: {
-      name: "rsry_bead_create",
-      arguments: params,
-    },
-  };
-  const body    = JSON.stringify(innerReq);
-  const headers = { "content-type": "application/json" };
-
-  let res: Response;
-  try {
-    if (binding && typeof binding.fetch === "function") {
-      // Production / workerd-native: ROSARY_BUNDLE service binding, addressed
-      // to the authority the gateway's host dials rosary at (ADR-0075 §18).
-      res = await binding.fetch(
-        new Request(addressed(env, "ROSARY_BUNDLE", "/mcp"), { method: "POST", body, headers }),
-      );
-    } else if (url.length > 0) {
-      // Local-dev: URL var fallback to rsry MCP HTTP endpoint.
-      res = await fetch(url, { method: "POST", body, headers });
-    } else {
-      throw new JsonRpcInvocationError(
-        INTERNAL_ERROR,
-        "bead_create rsry-mode: neither ROSARY_BUNDLE service binding nor ROSARY_MCP_URL is wired",
-      );
-    }
-  } catch (e) {
-    if (e instanceof JsonRpcInvocationError) throw e;
+  let result: CallToolResult;
+  if (binding && typeof binding.fetch === "function") {
+    result = await upstreamToolCall("rsry", binding, addressed(env, "ROSARY_BUNDLE", "/mcp"), "rsry_bead_create", params);
+  } else if (url.length > 0) {
+    result = await upstreamToolCall("rsry", { fetch: (request) => fetch(request) }, url, "rsry_bead_create", params);
+  } else {
     throw new JsonRpcInvocationError(
       INTERNAL_ERROR,
-      `bead_create rsry-mode: rsry unreachable: ${e instanceof Error ? e.message : String(e)}`,
+      "bead_create rsry-mode: neither ROSARY_BUNDLE service binding nor ROSARY_MCP_URL is wired",
     );
   }
 
-  if (!res.ok) throw await upstreamHttpRefusal("bead_create rsry-mode: rsry", res);
-
-  const body2 = await res.json() as JsonRpcResponse;
-  if (body2.error !== undefined) {
-    // §13.4 short-circuit — propagate so TrustStore write doesn't happen.
-    throw upstreamRpcRefusal("bead_create: rsry_bead_create", body2.error);
-  }
-
-  // rsry_bead_create's result, held to MCP's schema (`upstreamToolResult`).
   // A result whose `isError` is set is the tool's own failure: no row was
   // written, so the chain stops here, with rsry's words. Otherwise the row is
   // the tool's structured result, or, from a tool that writes none, the JSON
   // its one text block holds (MCP has a tool that writes both write the
   // second as the first's serialization).
-  const result = upstreamToolResult(body2.result);
   if (result.isError === true) {
     throw new JsonRpcInvocationError(
       INTERNAL_ERROR,

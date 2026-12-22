@@ -17,30 +17,29 @@ its own DO instance.
 > `cloister-f34f7b` and gate on operator-rollout decisions. Until
 > then, this doc remains accurate for the legacy path.
 
-## Wire (current as of 2026-05-12; see [`cluster.toml`](../../cluster.toml) for source of truth)
+## Wire
 
-```capnp
-( name          = "bead",
-  handlesPrefix = "bead_",
-  kind = (durableObject = (
-    binding = "BEAD_STORE",
-    keyArg  = "repo",
-    tools = [
-      ( name = "bead_create",  description = "...", inputSchemaJson = "" ),
-      ( name = "bead_update",  description = "...", inputSchemaJson = "" ),
-      ( name = "bead_search",  description = "...", inputSchemaJson = "" ),
-      ( name = "bead_list",    description = "...", inputSchemaJson = "" ),
-      ( name = "bead_close",   description = "...", inputSchemaJson = "" ),
-      ( name = "bead_comment", description = "...", inputSchemaJson = "" ),
-    ],
-  )),
-),
-```
+The tools are declared in [`cluster.toml`](../../cluster.toml)'s `/mcp`
+route, as a `durableObject` backend bound to `BEAD_STORE` and keyed by
+`repo`: `bead_create`, `bead_update`, `bead_search`, `bead_list`,
+`bead_close` and `bead_comment`. Each tool's input schema is
+[`src/tool-schemas/beads.ts`](../../src/tool-schemas/beads.ts)'s (zod), which
+`tools/list` gives and the store reads each call's arguments by: a call whose
+arguments the schema refuses, an argument the tool does not take included, is
+refused `-32602`, naming each problem
+([ADR-0006](../adr/0006-derived-tool-schemas.md), amended 2026-12-22).
 
-Tool input schemas are sourced from
-[`src/tool-schemas/beads.ts`](../../src/tool-schemas/beads.ts) (zod);
-`inputSchemaJson = ""` is the explicit "use the TS schema" marker.
-Drift between the two is a build error.
+The backend sends the call to the store `repo` names as MCP's `tools/call`,
+and the store answers as an MCP server does
+([ADR-0015](../adr/0015-mcp-spec-alignment.md), amended 2026-12-22): its
+result is a `CallToolResult`, forwarded whole, whose one text is the tool's
+value as JSON. A call of a bead the store does not hold (`bead_update`,
+`bead_close` or `bead_comment` with an `id` it has no bead of) is the tool's
+failure: its result names the repository and the id, with `isError` set, and
+nothing is written. `bead_search` finds its `query` as text in a title or a
+description, the case of ASCII letters aside, so `%` and `_` are themselves.
+`bead_list` returns at most 100 beads and `bead_search` at most 50, the most
+recently updated first.
 
 ## Required bindings
 
@@ -72,8 +71,8 @@ ADR-0012 §13.4 audit handoff. Per
 4. Optional pending-attestation enqueue if step 3 saw a contention 409
 
 `McpEdgeRoute.callTool` intercepts `tools/call bead_create` and
-delegates to the orchestrator when the lease gate is on. Other bead
-methods stay intra-DO. See [CLAUDE.md](../../CLAUDE.md) §"Cross-DO
+delegates to the orchestrator when the lease gate is on. The store's
+other tools stay intra-DO. See [CLAUDE.md](../../CLAUDE.md) §"Cross-DO
 `bead_create` orchestration."
 
 ## Auth

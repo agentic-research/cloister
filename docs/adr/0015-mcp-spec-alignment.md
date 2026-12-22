@@ -460,3 +460,48 @@ backend that calls an upstream uses it:
 
 The codes are read from the vendored schema (`$defs.InvalidParamsError`,
 `$defs.InternalError`), not written by hand.
+
+## Amendment 2026-12-22 — the bead store answers MCP's `tools/call`
+
+The `durableObject` backend sent its object a JSON-RPC request of a shape of
+its own: the method was the tool's name, `bead_update`, the params were the
+call's arguments, and the object's result was read as a value cloister
+composes (`valueResult`). So the store spoke a protocol no other server
+speaks, and three callers each wrote their own `tools/call`: the
+`durableObject` and `serviceBinding` backends and the bead-create
+orchestrator's call of rsry. A call of a bead the store does not hold was
+answered as a success: `bead_update`, `bead_close` and `bead_comment`
+answered that the bead had changed, and changed nothing.
+
+- **The object answers MCP's `tools/call`** (`BeadStore.fetch`,
+  `src/beads.ts`), and one function writes every such call and reads its
+  answer (`upstreamToolCall`, `src/backends.ts`): for the `durableObject`
+  and `serviceBinding` backends and for `rsry_bead_create`. The answer is
+  read as an upstream's is, by the two amendments above: a JSON-RPC error is
+  the object's refusal of the call (`upstreamRpcRefusal`), so a `-32602` the
+  store writes reaches the client after the binding's name, and the result is
+  forwarded whole once MCP's schema holds it (`upstreamToolResult`), which
+  names who answered when it refuses one. A value cloister composes is still
+  one text (`valueResult`): the store writes its tools' results with it, so
+  the backend forwards a result and composes none.
+- **The store answers as an MCP server does.** A body that is not JSON is
+  `-32700`, one that is not a JSON-RPC request is `-32600`, a method other
+  than `tools/call` is `-32601`, naming it, and a tool it does not serve is
+  `-32602`, as are arguments its schema refuses (ADR-0006, amended
+  2026-12-22). The codes are read from the vendored schema. It serves the six
+  tools the declaration lists. `bead_get`, which no declaration lists and
+  only tests called (ADR-0002, amended 2026-12-22), is gone.
+- **A call of a bead the store does not hold is the tool's failure.**
+  `bead_update`, `bead_close` and `bead_comment` name a bead by its id. When
+  the store holds none, the tool ran and failed, so its result says so,
+  naming the repository and the id, with `isError` set, and nothing is
+  written. A comment and the bead's `updated_at` are one write
+  (`transactionSync`).
+- **The backend refuses a call that names no object.** The key argument
+  (`keyArg`) names the Durable Object a call goes to, so a key that is not a
+  non-empty string is refused `-32602`, by the argument's name, before any
+  object is reached. The backend read the key as text, so `repo: 5` reached
+  the store named `5`.
+- **The edge calls only the tools a route declares**, `bead_create` among
+  them, with the lease gate on as with it off: it finds the backend that
+  declares the tool, then runs `bead_create` through the orchestrator.

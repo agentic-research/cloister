@@ -19,6 +19,11 @@ export type ServedTool = keyof typeof schemas;
 /** The tools the gateway serves itself, each with the schema it reads a call's arguments by. */
 export const servedToolSchemas: { readonly [T in ServedTool]: (typeof schemas)[T] } = schemas;
 
+/** Whether `name` is a tool the gateway serves itself. */
+export function isServedTool(name: string): name is ServedTool {
+  return Object.hasOwn(schemas, name);
+}
+
 /**
  * The arguments of a call of the tool `name`, as its schema reads them. A
  * call whose arguments the schema refuses is refused with `-32602`, MCP's

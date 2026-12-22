@@ -71,7 +71,7 @@ is lease-gated whenever the gate enforces, `resolveLeaseGate`).
   workerd-native, no regex maintenance burden. See top-level
   [`CLAUDE.md`](../../CLAUDE.md).
 - **Why bead-create has its own orchestrator** — it's the ONE bead
-  method that participates in the §13.4 audit; other bead methods stay
+  tool that participates in the §13.4 audit; the store's other tools stay
   intra-DO. See
   [`docs/security/threat-model.md`](../../docs/security/threat-model.md)
   §13.4.

@@ -204,3 +204,16 @@ A refused call is answered `-32602`, which MCP's schema gives invalid tool
 arguments (`InvalidParamsError`), and nothing is read from or written to a
 store. `test/manifest/tool-schemas.test.ts` holds every served tool's
 published schema to closed objects and bounded arrays.
+
+## Amendment 2026-12-22 — every tool the gateway serves reads its arguments by its schema (cloister-ca2582)
+
+The previous amendment left the bead store's other tools reading their
+arguments by hand. The store now reads each call of each tool it serves
+through `toolArguments` (`src/beads.ts`), so each takes the arguments its
+listing describes: an `id` that is not a string, a `state` the schema does
+not name, or an argument the tool does not take is refused `-32602`, naming
+each problem, before the store reads or writes anything. A call that sends no
+arguments sends none, and a value that is not an object is the schema's to
+refuse. The `durableObject` backend reads the one argument it needs before
+the store does, the key that names the object a call goes to
+(ADR-0015, amended 2026-12-22).

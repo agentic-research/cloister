@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//
+// A test's reach into a repository's bead store: MCP's `tools/call`, which
+// the store answers for the tools it serves (src/beads.ts), sent as the
+// gateway's `durableObject` backend sends it. A test reads the store through
+// the tools a client is given, so it reads what a client would.
+
+import { beadStoreStub } from "../../src/beads.ts";
+import type { Bead, Env, JsonRpcResponse } from "../../src/types.ts";
+
+/** A tool's result as the store writes it: MCP's `CallToolResult`. */
+export interface StoreToolResult {
+  content: Array<{ type: string; text: string }>;
+  isError?: boolean;
+}
+
+/** The store's JSON-RPC answer to a `tools/call` of `name` with `args`. */
+export async function storeToolCall(env: Env, repo: string, name: string, args: unknown): Promise<JsonRpcResponse> {
+  return storeRequest(env, repo, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } });
+}
+
+/** The store's answer to a request body, whatever it holds. */
+export async function storeRequest(env: Env, repo: string, body: unknown): Promise<JsonRpcResponse> {
+  const res = await beadStoreStub(env, repo).fetch(new Request("https://durable-object.invalid/", {
+    method:  "POST",
+    headers: { "content-type": "application/json" },
+    body:    typeof body === "string" ? body : JSON.stringify(body),
+  }));
+  return res.json<JsonRpcResponse>();
+}
+
+/**
+ * The value a tool answered with: the JSON of its one text block. An error,
+ * and a result whose `isError` is set, fail the test with what the store said.
+ */
+export async function storeToolValue<T>(env: Env, repo: string, name: string, args: unknown): Promise<T> {
+  const answer = await storeToolCall(env, repo, name, args);
+  if (answer.error !== undefined) throw new Error(`${name} answered ${JSON.stringify(answer.error)}`);
+  const result = answer.result as StoreToolResult;
+  if (result.isError === true) throw new Error(`${name} failed: ${JSON.stringify(result.content)}`);
+  return JSON.parse(result.content[0]!.text) as T;
+}
+
+/** The beads a repository's store holds, as `bead_list` reads them. */
+export async function storedBeads(env: Env, repo: string): Promise<Bead[]> {
+  return (await storeToolValue<{ beads: Bead[] }>(env, repo, "bead_list", { repo })).beads;
+}
+
+/** The bead `id` a repository's store holds, or `undefined` when it holds none. */
+export async function storedBead(env: Env, repo: string, id: string): Promise<Bead | undefined> {
+  return (await storedBeads(env, repo)).find((bead) => bead.id === id);
+}

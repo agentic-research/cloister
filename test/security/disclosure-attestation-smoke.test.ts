@@ -22,7 +22,6 @@
 
 import { env } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
-import { McpEdgeRoute } from "../../src/routes/mcp.ts";
 import { DisclosureRoute } from "../../src/routes/disclosure.ts";
 import { signedMcpRequest } from "../helpers/signed-request.ts";
 import { _resetCache } from "../../src/storage/ca-bundle-cache.ts";
@@ -30,6 +29,8 @@ import { bundleCanonical } from "../../src/storage/bundle-canonical.ts";
 import { MASTER_PUBKEY_B64_STD } from "../wire/fixtures/cert-chain.ts";
 import type { Env } from "../../src/types.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
+import { storedBead } from "../helpers/bead-store.ts";
+import { shippedMcpRoute } from "../helpers/shipped-gateway.ts";
 import { asDigest } from "../../src/storage/types.ts";
 
 // The peer fingerprint embedded in the CERT_FULL_B64 fixture (per the
@@ -101,7 +102,7 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     const bundle = await makeBundle(root.privateKey);
 
     // ── Step 1: POST /mcp tools/call bead_create through the gate. ──
-    const mcpRoute = new McpEdgeRoute([]);
+    const mcpRoute = shippedMcpRoute();
     const { request: mcpReq } = await signedMcpRequest({
       method: "tools/call",
       params: { name: "bead_create", arguments: {
@@ -193,23 +194,9 @@ describe("disclosure → attestation smoke (cloister-492c08)", () => {
     expect(decoded["id"]).toBe(expectedBeadId);
 
     // ── Step 3c: the bead row in BeadStore carries the same content_hash. ──
-    const beadStoreStub = env.BEAD_STORE.get(env.BEAD_STORE.idFromName("/repos/foo"));
-    const getReq = new Request("https://internal/", {
-      method:  "POST",
-      headers: { "content-type": "application/json" },
-      body:    JSON.stringify({
-        jsonrpc: "2.0",
-        method:  "bead_get",
-        params:  { id: expectedBeadId },
-        id:      1,
-      }),
-    });
-    const getRes = await beadStoreStub.fetch(getReq);
-    const getBody = await getRes.json() as {
-      result?: { bead: { id: string; content_hash?: string; title: string } };
-    };
-    expect(getBody.result?.bead.id).toBe(expectedBeadId);
-    expect(getBody.result?.bead.title).toBe("smoke-test-bead");
-    expect(getBody.result?.bead.content_hash).toBe(expectedDigest);
+    const stored = await storedBead(env, "/repos/foo", expectedBeadId);
+    expect(stored?.id).toBe(expectedBeadId);
+    expect(stored?.title).toBe("smoke-test-bead");
+    expect(stored?.content_hash).toBe(expectedDigest);
   });
 });

@@ -226,6 +226,17 @@ cloister's own reads and no declaration lists, is no longer reached through
 the edge. A test holds every tool a Durable Object backend declares to a
 method its store serves (`test/mcp.test.ts`).
 
+## Amendment — 2026-12-22, the bead store's tools (cloister-ca2582)
+
+The amendment above left `bead_get` in the bead store, unreached through the
+edge. Only tests called it, and no declaration lists it, so it is gone: the
+store serves the six tools its declaration lists and answers MCP's
+`tools/call` for each (ADR-0015, amended 2026-12-22). The test holds every
+tool a Durable Object backend declares, in this repository's declaration and
+in each recipe's, which `cloister init` copies as it is, to one the store
+serves: a call of it reaches the tool's schema, which names what its
+arguments lack (`test/mcp.test.ts`).
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice and packaging story
