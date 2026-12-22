@@ -161,6 +161,12 @@ export interface MetricEmitter {
  */
 export interface VaultProxyRequest {
   request: Request;
+  /**
+   * The length of the body `request` carries: the bytes the caller's lease
+   * verified, which the receipt records as `requestSizeBytes`
+   * (credential-isolation/v1). The route reads them once (`receivedBody`).
+   */
+  requestSizeBytes: number;
   service: string;
   upstreamPath: string;
   verifiedLease: VerifiedLease | null;
@@ -271,11 +277,10 @@ export function __resetRateBuckets(): void {
 /**
  * Phase 5 — wrap `proxyToUpstream` with measure-and-emit. One
  * receipt per call regardless of outcome (success, upstream 5xx,
- * thrown). The receipt commits only non-sensitive metadata; the
- * helpers `requestSizeFromHeaders` + `peekResponseSize` use
- * content-length when available and fall back to 0 (an unknown size
- * is information about the body, but it's not credential bytes —
- * acceptable per spec).
+ * thrown). The receipt commits only non-sensitive metadata: the
+ * request's size is the length of the body the lease verified
+ * (`requestSizeBytes`), and `peekResponseSize` reads the response's
+ * from its content-length, 0 when it has none.
  */
 async function proxyWithReceipt(
   req: VaultProxyRequest,
@@ -284,7 +289,7 @@ async function proxyWithReceipt(
 ): Promise<Response> {
   const peerFp = req.verifiedLease!.peerFp;
   const startMs = Date.now();
-  const reqSize = requestSizeFromHeaders(req.request);
+  const reqSize = req.requestSizeBytes;
   let status = 0;
   let respSize = 0;
   try {
@@ -489,15 +494,6 @@ export function consoleMetricEmitter(): MetricEmitter {
       console.log(JSON.stringify({ kind: "metric", ...m }));
     },
   };
-}
-
-function requestSizeFromHeaders(r: Request): number {
-  const cl = r.headers.get("content-length");
-  if (cl !== null) {
-    const n = Number.parseInt(cl, 10);
-    return Number.isFinite(n) && n >= 0 ? n : 0;
-  }
-  return 0;
 }
 
 function peekResponseSize(r: Response): number {

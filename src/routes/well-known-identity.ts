@@ -96,6 +96,7 @@ import { resolveActorFingerprint } from "./actor-fingerprint.ts";
 import { ERR_CA_UNAVAILABLE, gateAndVerify } from "./lease-middleware.ts";
 import { logEvent } from "../obs/log.ts";
 import { base64Decode, base64ToBase64Url, base64UrlEncode } from "../wire/base64.ts";
+import { bodyText } from "../wire/body-text.ts";
 import { hexEncode } from "../wire/hex.ts";
 
 /** The lease gate, injectable for tests. Production uses `gateAndVerify`. */
@@ -357,12 +358,13 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
       return oauthError("invalid_request", "content-type must be application/x-www-form-urlencoded", 400);
     }
     // Kept as read: the lease gate verifies the caller's signature over these
-    // exact bytes.
-    const bodyText = await request.text();
+    // bytes as they arrived (interlace-spec 0.1.0 §3.2), and the form is
+    // their text, as `request.text()` reads it (`bodyText`).
+    const requestBody = new Uint8Array(await request.arrayBuffer());
     // Reading a string as a form never fails: the URL Standard's
     // application/x-www-form-urlencoded parser decodes what it cannot read
     // as U+FFFD.
-    const form = new URLSearchParams(bodyText);
+    const form = new URLSearchParams(bodyText(requestBody));
     const grantType = form.get("grant_type");
     if (grantType !== "client_credentials") {
       // RFC 6749 §5.2 — `unsupported_grant_type` is the canonical code.
@@ -383,7 +385,7 @@ export class WellKnownIdentityBridgeRoute implements EdgeRoute {
     // `denyWhenOff`: the token names its caller, so even the dev opt-out
     // (gate off, no lease) is refused rather than minting a nameless token.
     const verdict = await this.gate(env, Date.now(), {
-      req: request, body: bodyText, id: null, method: "oauth-token", params: undefined,
+      req: request, body: requestBody, id: null, method: "oauth-token", params: undefined,
       requestedScope,
     }, { denyWhenOff: true });
     if (verdict.kind === "reject" && verdict.code === ERR_CA_UNAVAILABLE) {

@@ -35,7 +35,8 @@ async function importVerifyKey(): Promise<CryptoKey> {
 }
 
 const URL_ = "https://cloister.test/vault/proxy/openai/v1/chat/completions";
-const BODY = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] });
+const BODY_TEXT = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] });
+const BODY = new TextEncoder().encode(BODY_TEXT);
 const NONCE = new Uint8Array(16).fill(0x42);
 const TS = 1_700_000_100_000;
 
@@ -51,7 +52,7 @@ describe("harness-shim lease-signer", () => {
   it("produces a signature that verifies over the canonical bytes", async () => {
     const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     const canonical = new TextEncoder().encode(
-      `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY}`,
+      `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY_TEXT}`,
     );
     const ok = await crypto.subtle.verify(
       "Ed25519", await importVerifyKey(), b64uDecode(h["x-signet-sig"]) as BufferSource, canonical as BufferSource,
@@ -62,7 +63,7 @@ describe("harness-shim lease-signer", () => {
   it("signature does NOT verify if the body changes (binds the body)", async () => {
     const h = await signLeaseHeaders({ method: "POST", url: URL_, body: BODY, identity: IDENTITY, tsMs: TS, nonce: NONCE });
     const tamperedCanonical = new TextEncoder().encode(
-      `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY}TAMPERED`,
+      `POST\n${URL_}\n${TS}\n${base64UrlEncode(NONCE)}\n${BODY_TEXT}TAMPERED`,
     );
     const ok = await crypto.subtle.verify(
       "Ed25519", await importVerifyKey(), b64uDecode(h["x-signet-sig"]) as BufferSource, tamperedCanonical as BufferSource,

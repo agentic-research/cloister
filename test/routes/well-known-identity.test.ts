@@ -436,7 +436,7 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
     // carries, over the exact bytes sent, and an off gate would have denied.
     expect(asks).toHaveLength(1);
     expect(asks[0]!.requestedScope).toBe("read:*");
-    expect(asks[0]!.body).toBe(form);
+    expect(Array.from(asks[0]!.body)).toEqual(Array.from(new TextEncoder().encode(form)));
     expect(asks[0]!.denyWhenOff).toBe(true);
     expect(tokenRes.headers.get("cache-control")).toBe("no-store");
     const token = await tokenRes.json() as {
@@ -580,6 +580,47 @@ describe("WellKnownIdentityBridgeRoute — /oauth/token", () => {
       expect((await res.json() as Record<string, unknown>).error, form).toBe("invalid_scope");
       expect(asks, form).toHaveLength(0);
     }
+  });
+
+  // The gate verifies the bytes the caller sent (interlace-spec 0.1.0 §3.2),
+  // and the form is their text, as `request.text()` reads it. A byte UTF-8
+  // does not read is U+FFFD in the text, whose UTF-8 is EF BF BD, so a gate
+  // asked about the text's bytes would be asked about another body.
+  it("asks the gate about the bytes sent, a byte UTF-8 does not read included, and reads the form from their text", async () => {
+    const form = "grant_type=client_credentials&scope=read%3A%2A&audience=https%3A%2F%2Frp.example";
+    const sent = new Uint8Array([...new TextEncoder().encode(form), 0xFF]);
+    const asks: GateAsk[] = [];
+    const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks)).handle(
+      makeReq(PATH_OAUTH_TOKEN, {
+        method:  "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body:    sent,
+      }),
+      envWith(),
+    );
+    await res.arrayBuffer();
+    expect(asks).toHaveLength(1);
+    expect(asks[0]!.requestedScope).toBe("read:*");
+    expect(Array.from(asks[0]!.body)).toEqual(Array.from(sent));
+  });
+
+  // `request.text()` keeps a leading byte order mark, and so does the form
+  // parser (the URL Standard decodes each name "without BOM"), so the first
+  // name is not `grant_type`, as it was not when the route read `text()`.
+  it("reads a form that starts with a byte order mark as request.text() reads it, so its first name is not grant_type", async () => {
+    const form = "grant_type=client_credentials&scope=read%3A%2A";
+    const asks: GateAsk[] = [];
+    const res = await new WellKnownIdentityBridgeRoute(makeManifest(), passingGate(asks)).handle(
+      makeReq(PATH_OAUTH_TOKEN, {
+        method:  "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body:    new Uint8Array([0xEF, 0xBB, 0xBF, ...new TextEncoder().encode(form)]),
+      }),
+      envWith(),
+    );
+    expect(res.status).toBe(400);
+    expect((await res.json() as Record<string, unknown>).error).toBe("unsupported_grant_type");
+    expect(asks).toHaveLength(0);
   });
 });
 

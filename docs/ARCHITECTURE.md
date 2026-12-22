@@ -848,8 +848,11 @@ the JSON-RPC dispatch. The pipeline:
 5. **Validity window** — server clock ∈ `[not_before, not_after]`.
 6. **Request signature** — `crypto.subtle.verify("Ed25519", …)` over
    `canonicalRequestBytes(method, url, ts, nonce, body)`, with `ts` the
-   `X-Signet-Ts` text as sent (interlace-spec 0.1.0 §3.2). Web Crypto's
-   raw-key import path; no extra wasm hop.
+   `X-Signet-Ts` text as sent and `body` the bytes the request carried,
+   which the route reads once and acts on: the MCP edge dispatches their
+   text, the vault forwards and counts them (interlace-spec 0.1.0 §3.2;
+   ADR-0007, second amendment of 2026-12-22). Web Crypto's raw-key import
+   path; no extra wasm hop.
 7. **Scope match** — `scopeAllows(cert.scope, deriveRequestScope(...))`.
    Glob semantics: `X:*` matches any `X:Y`; `*` matches anything (admin
    only).

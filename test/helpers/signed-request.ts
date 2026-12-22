@@ -36,9 +36,21 @@ interface SignedRequestArgs {
   certB64?: string;
 }
 
+interface SignedBodyArgs {
+  /** The HTTP method; POST when unset. */
+  method?: string;
+  /** The body's bytes, signed and sent as they are. */
+  body: Uint8Array;
+  url?: string;
+  tsMs?: number;
+  nonce?: Uint8Array;
+  certB64?: string;
+}
+
 export interface SignedRequestResult {
   request: Request;
-  body: string;
+  /** The body's bytes: the ones the lease signs and the request carries. */
+  body: Uint8Array;
   nowMs: number;
 }
 
@@ -64,10 +76,17 @@ function b64uEncode(bytes: Uint8Array): string {
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
+// interlace-spec 0.1.0 §3.2: the four fields as UTF-8 text, each ended by an
+// LF, and then the body's bytes as they are. Written here, not imported from
+// the middleware, so a test holds the middleware to the spec's form.
 function canonicalBytes(
-  method: string, url: string, ts: number, nonceB64: string, body: string,
+  method: string, url: string, ts: number, nonceB64: string, body: Uint8Array,
 ): Uint8Array {
-  return new TextEncoder().encode(`${method}\n${url}\n${ts}\n${nonceB64}\n${body}`);
+  const head = new TextEncoder().encode(`${method}\n${url}\n${ts}\n${nonceB64}\n`);
+  const bytes = new Uint8Array(head.length + body.length);
+  bytes.set(head, 0);
+  bytes.set(body, head.length);
+  return bytes;
 }
 
 export const DEFAULT_NOW_MS = (NOT_BEFORE + 100) * 1000;
@@ -81,26 +100,37 @@ function freshNonce(): Uint8Array {
 }
 
 export async function signedMcpRequest(args: SignedRequestArgs): Promise<SignedRequestResult> {
-  const id     = args.id     ?? 1;
+  const body = new TextEncoder().encode(JSON.stringify({
+    jsonrpc: "2.0",
+    id: args.id ?? 1,
+    method: args.method,
+    params: args.params,
+  }));
+  return signedRequest({ body, url: args.url, tsMs: args.tsMs, nonce: args.nonce, certB64: args.certB64 });
+}
+
+/**
+ * A request whose lease signs `body` as it is, whatever its bytes: one that
+ * is not UTF-8, or that starts with a byte order mark, is signed and sent
+ * unchanged. A GET or HEAD carries no body, and its lease signs an empty one.
+ */
+export async function signedRequest(args: SignedBodyArgs): Promise<SignedRequestResult> {
+  const method = args.method ?? "POST";
   const url    = args.url    ?? SAMPLE_URL;
   const tsMs   = args.tsMs   ?? DEFAULT_NOW_MS;
   const nonce  = args.nonce  ?? freshNonce();
   const nonceB64 = b64uEncode(nonce);
-  const body = JSON.stringify({
-    jsonrpc: "2.0",
-    id,
-    method: args.method,
-    params: args.params,
-  });
+  const bodiless = method === "GET" || method === "HEAD";
+  const body = bodiless ? new Uint8Array(0) : args.body;
 
-  const canonical = canonicalBytes("POST", url, tsMs, nonceB64, body);
+  const canonical = canonicalBytes(method, url, tsMs, nonceB64, body);
   const key = await getEphemeralKey();
   const sigBytes = new Uint8Array(
     (await crypto.subtle.sign("Ed25519", key, canonical as BufferSource)) as ArrayBuffer,
   );
 
   const request = new Request(url, {
-    method: "POST",
+    method,
     headers: {
       "content-type":   "application/json",
       "authorization":  `Signet ${args.certB64 ?? CERT_FULL_B64}`,
@@ -108,7 +138,7 @@ export async function signedMcpRequest(args: SignedRequestArgs): Promise<SignedR
       "x-signet-ts":    String(tsMs),
       "x-signet-nonce": nonceB64,
     },
-    body,
+    body: bodiless ? undefined : body,
   });
 
   return { request, body, nowMs: tsMs };

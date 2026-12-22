@@ -79,10 +79,7 @@ function realVerifier(): LeaseVerifier {
     issuedAt:  1_700_000_050,
     signature: "",
   };
-  return async (request, verifierEnv, parsed) => {
-    const body = request.method === "GET" || request.method === "HEAD"
-      ? ""
-      : await request.clone().text();
+  return async (request, body, verifierEnv, parsed) => {
     const verdict = await verifyAndUpsertLease({
       req: request, body, id: 0, method: "vaultProxy",
       params: parsed ?? {}, env: verifierEnv, bundle, nowMs: HAPPY_NOW_MS,
@@ -115,7 +112,7 @@ beforeEach(async () => {
 
 describe("vault proxy — real lease gate (shim-signed)", () => {
   it("shim-signed request passes the live gate and the vaulted key is injected upstream", async () => {
-    const body = JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] });
+    const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "hi" }] }));
     const headers = await signLeaseHeaders({
       method: "POST", url: CLOISTER_URL, body,
       identity: ADMIN_IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(1),
@@ -144,7 +141,7 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
   });
 
   it("tampered signature is rejected 401 (gate is real)", async () => {
-    const body = JSON.stringify({ model: "gpt-4o", messages: [] });
+    const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [] }));
     const headers = await signLeaseHeaders({
       method: "POST", url: CLOISTER_URL, body,
       identity: ADMIN_IDENTITY, tsMs: HAPPY_NOW_MS, nonce: fixedNonce(2),
@@ -169,7 +166,7 @@ describe("vault proxy — real lease gate (shim-signed)", () => {
   });
 
   it("bare request with no lease headers (stock harness) is rejected 401", async () => {
-    const body = JSON.stringify({ model: "gpt-4o", messages: [] });
+    const body = new TextEncoder().encode(JSON.stringify({ model: "gpt-4o", messages: [] }));
     let upstreamCalled = false;
     const upstream: UpstreamFetcher = {
       fetch: async () => { upstreamCalled = true; return new Response("nope", { status: 200 }); },

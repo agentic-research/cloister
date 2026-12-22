@@ -16,6 +16,7 @@
 import { env } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  DEFAULT_BUNDLE_ID_NAME,
   VaultProxyRoute,
   applyDevAllowedSubs,
   applyDevPassthrough,
@@ -24,9 +25,12 @@ import { devCaBundle } from "../../src/storage/ca-bundle-source.ts";
 import { InMemoryCredentialStore } from "../../src/routes/vault-proxy-credential-store.ts";
 import {
   passthroughToUpstream,
+  type ProxyCallReceipt,
+  type ReceiptEmitter,
   type UpstreamFetcher,
   type VaultProxyService,
 } from "../../src/routes/vault-proxy.ts";
+import { hexEncode } from "../../src/wire/hex.ts";
 import type { Env } from "../../src/types.ts";
 import { answer, refusal } from "../helpers/vault-outcome.ts";
 import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
@@ -97,7 +101,7 @@ beforeEach(async () => {
 
 describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
   it("dev-signed request passes the REAL gate via the static dev bundle (no notme); key injected", async () => {
-    const body = JSON.stringify({ model: "claude-sonnet-5", messages: [] });
+    const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
     const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
 
     let injected: string | null = null;
@@ -113,7 +117,7 @@ describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
   });
 
   it("dev mode OFF → same request fails closed (ADR-0053 rule 5: 503, safe-closed, no notme, no anchor)", async () => {
-    const body = JSON.stringify({ model: "claude-sonnet-5", messages: [] });
+    const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
     const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
 
     let called = false;
@@ -130,6 +134,75 @@ describe("vault proxy — CLOISTER_MODE=dev (ADR-0042)", () => {
     expect(res.status).toBe(503);
     expect(called).toBe(false);
   });
+});
+
+// The lease signs the body's bytes as sent (interlace-spec 0.1.0 §3.2). The
+// request the vault forwards is made from the bytes the lease verified, and
+// its receipt counts them (credential-isolation/v1 `requestSizeBytes`), on
+// each path a call takes to an upstream. Each makes its request on the test
+// worker's network, whose echo answers with the bytes it received
+// (`bodyHex`, vitest.config.ts), and the vault returns the answer as the
+// upstream wrote it.
+describe("vault proxy — the body's bytes", () => {
+  // A gzip header, a byte order mark, and bytes no UTF-8 reads.
+  const BYTES = new Uint8Array([0x1F, 0x8B, 0x08, 0x00, 0xEF, 0xBB, 0xBF, 0xFF, 0xFE, 0x80, 0x00]);
+  const services = (name: string) => (name === "anthropic" ? anthropicService() : null);
+  const PATHS: Array<[name: string, overrides: Partial<Env>, route: (receipts: ReceiptEmitter) => Promise<VaultProxyRoute>]> = [
+    ["the vault's Durable Object", {}, async (receipts) => {
+      const vault = env.VAULT_STORE!.get(env.VAULT_STORE!.idFromName(DEFAULT_BUNDLE_ID_NAME));
+      await vault.putCredential(DEV_PEER_FP, "anthropic", {
+        upstream: anthropicService().upstreamBaseUrl, credential: VAULTED_KEY, allowedSubs: ["*"],
+      });
+      return new VaultProxyRoute({ services, receipts });
+    }],
+    ["the in-memory path a test store takes", {}, async (receipts) => {
+      const credentials = new InMemoryCredentialStore();
+      credentials.set(DEV_PEER_FP, "anthropic", { credential: VAULTED_KEY });
+      return new VaultProxyRoute({ credentials, services, receipts });
+    }],
+    ["an audit passthrough", { DEV_PASSTHROUGH_SERVICES: "anthropic" }, async (receipts) =>
+      new VaultProxyRoute({ services, receipts })],
+  ];
+
+  /** Call through one path with a lease over BYTES; what the upstream received, in hex, and the receipts. */
+  async function sent(
+    [, overrides, routed]: (typeof PATHS)[number],
+    body: () => BodyInit,
+  ): Promise<{ request: Request; status: number; receivedHex: string; receipts: ProxyCallReceipt[] }> {
+    const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body: BYTES, identity: DEV_IDENTITY });
+    const receipts: ProxyCallReceipt[] = [];
+    const route = await routed({ emit: (r) => { receipts.push(r); } });
+    const request = new Request(CLOISTER_URL, {
+      method: "POST", headers: new Headers(Object.entries(headers)), body: body(),
+    });
+    const res = await route.handle(request, devEnv(overrides));
+    const { bodyHex } = await res.json() as { bodyHex: string };
+    return { request, status: res.status, receivedHex: bodyHex, receipts };
+  }
+
+  for (const path of PATHS) {
+    it(`${path[0]}: forwards a body that is not UTF-8 as the caller signed it, and counts its bytes`, async () => {
+      const { status, receivedHex, receipts } = await sent(path, () => BYTES);
+      expect(status).toBe(200);
+      expect(receivedHex).toBe(hexEncode(BYTES));
+      expect(receipts.map((r) => r.requestSizeBytes)).toEqual([BYTES.length]);
+    });
+
+    it(`${path[0]}: counts the bytes of a body sent with no Content-Length`, async () => {
+      const stream = () => new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(BYTES.slice(0, 5));
+          controller.enqueue(BYTES.slice(5));
+          controller.close();
+        },
+      });
+      const { request, status, receivedHex, receipts } = await sent(path, stream);
+      expect(request.headers.get("content-length")).toBeNull();
+      expect(status).toBe(200);
+      expect(receivedHex).toBe(hexEncode(BYTES));
+      expect(receipts.map((r) => r.requestSizeBytes)).toEqual([BYTES.length]);
+    });
+  }
 });
 
 describe("dev-mode seams are pure + gated (ADR-0042)", () => {
@@ -159,7 +232,7 @@ describe("dev-mode seams are pure + gated (ADR-0042)", () => {
 
 describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
   it("forwards the harness's own auth + anthropic-beta, injects nothing, needs no credential, hides the lease", async () => {
-    const body = JSON.stringify({ model: "claude-sonnet-5", messages: [] });
+    const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
     const headers = await signLeaseHeaders({ method: "POST", url: CLOISTER_URL, body, identity: DEV_IDENTITY });
     const HARNESS_OAUTH = "Bearer max-oauth-token-xyz";
 
@@ -213,7 +286,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
     ];
     for (const [sent, expected] of cases) {
       const url = `https://cloister.test/vault/proxy/anthropic${sent}`;
-      const body = JSON.stringify({ model: "claude-sonnet-5", messages: [] });
+      const body = new TextEncoder().encode(JSON.stringify({ model: "claude-sonnet-5", messages: [] }));
       const headers = await signLeaseHeaders({ method: "POST", url, body, identity: DEV_IDENTITY });
 
       const requested: string[] = [];
@@ -260,7 +333,7 @@ describe("vault proxy — audit passthrough (ADR-0040 amendment)", () => {
       // The URL the server observes is the one a URL parser writes, and it is
       // what the lease signs.
       const observed = new Request(url).url;
-      const headers = await signLeaseHeaders({ method: "GET", url: observed, body: "", identity: DEV_IDENTITY });
+      const headers = await signLeaseHeaders({ method: "GET", url: observed, body: new Uint8Array(0), identity: DEV_IDENTITY });
 
       const requested: string[] = [];
       const upstream: UpstreamFetcher = {

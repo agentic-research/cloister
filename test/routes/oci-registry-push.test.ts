@@ -11,6 +11,13 @@ import { OciRegistryRoute } from "../../src/routes/oci-registry.ts";
 import { type Digest } from "../../src/storage/types.ts";
 import { blobStoreStub } from "../../src/blob-store.ts";
 import { trustStoreStub } from "../../src/trust-store.ts";
+import { signLeaseHeaders, type EphemeralIdentity } from "../../src/harness-shim/lease-signer.ts";
+import {
+  CERT_ADMIN_B64,
+  EPHEMERAL_PRIV_SEED_B64,
+  EPHEMERAL_PUBKEY_B64,
+  MASTER_PUBKEY_B64_STD,
+} from "../wire/fixtures/cert-chain.ts";
 
 // ── Helpers ──────────────────────────────────────────────────────────────
 
@@ -528,6 +535,57 @@ describe("OciRegistryRoute — auth gate (INTERLACE_ROOT_PUBKEY set)", () => {
     expect(blob.status).toBe(404);
     const body = await blob.json() as { errors: { code: string }[] };
     expect(body.errors[0]!.code).toBe("BLOB_UNKNOWN");
+  });
+});
+
+// A write the gate verifies: the lease signs the blob's bytes as they are sent
+// (interlace-spec 0.1.0 §3.2), and a blob is bytes, mostly not UTF-8. The
+// static dev bundle (CLOISTER_MODE=dev with DEV_CA_MASTER, ADR-0042) is the
+// authority, so the fixture's admin certificate, whose scope is `*`, verifies
+// with no notme.
+describe("OciRegistryRoute — a lease-gated write signs the blob's bytes", () => {
+  const route = new OciRegistryRoute();
+  const ADMIN: EphemeralIdentity = {
+    certB64:     CERT_ADMIN_B64,
+    privSeedB64: EPHEMERAL_PRIV_SEED_B64,
+    pubKeyB64:   EPHEMERAL_PUBKEY_B64,
+  };
+  const devEnv = () => Object.assign({}, env, {
+    CLOISTER_MODE: "dev",
+    DEV_CA_MASTER: MASTER_PUBKEY_B64_STD,
+    DEV_CA_EPOCH:  "7",
+  }) as typeof env;
+  // A gzip header, then bytes no UTF-8 reads.
+  const BLOB = new Uint8Array([0x1F, 0x8B, 0x08, 0x00, 0xFF, 0xFE, 0x80, 0xC0, 0x00, 0x7F]);
+
+  async function push(sent: Uint8Array): Promise<{ res: Response; digest: string }> {
+    const digest = await sha256Hex(BLOB);
+    const url = `http://x/v2/notme/blobs/uploads/?digest=sha256:${digest}`;
+    const headers = await signLeaseHeaders({ method: "POST", url, body: BLOB, identity: ADMIN });
+    const res = await route.handle(
+      new Request(url, { method: "POST", headers: new Headers(Object.entries(headers)), body: sent }),
+      devEnv(),
+    );
+    return { res, digest };
+  }
+
+  it("stores a blob whose bytes the lease signs", async () => {
+    const { res, digest } = await push(BLOB);
+    expect(res.status).toBe(201);
+    const stored = await blobStoreStub(env).get(digest as Digest);
+    expect(Array.from(stored ?? [])).toEqual(Array.from(BLOB));
+  });
+
+  // 0xFF and 0xFE each decode to U+FFFD, so the two bodies are one text: the
+  // gate refuses the bytes it was not given a signature for, before the
+  // digest is compared.
+  it("refuses a blob whose bytes differ from the signed ones, though they decode to the same text", async () => {
+    const altered = BLOB.slice();
+    altered[4] = 0xFE;
+    const { res } = await push(altered);
+    expect(res.status).toBe(401);
+    const body = await res.json() as { errors: { code: string }[] };
+    expect(body.errors[0]!.code).toBe("DENIED");
   });
 });
 

@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { McpEdgeRoute } from "../src/routes/mcp.ts";
 import type { Env } from "../src/types.ts";
 import { MASTER_PUBKEY_B64_STD, NOT_BEFORE } from "./wire/fixtures/cert-chain.ts";
-import { signedMcpRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.ts";
+import { signedMcpRequest, signedRequest, DEFAULT_NOW_MS } from "./helpers/signed-request.ts";
+import { ERR_BAD_REQUEST_SIG } from "../src/routes/lease-middleware.ts";
 import { _resetCache } from "../src/storage/ca-bundle-cache.ts";
 import { bundleCanonical } from "../src/storage/bundle-canonical.ts";
 
@@ -223,6 +224,69 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     expect(orchestratorResult.id).toMatch(/^[0-9a-f]{8}$/);
     expect(orchestratorResult.content_hash).toMatch(/^[0-9a-f]{64}$/);
     expect(orchestratorResult.state).toBe("open");
+  });
+
+  // The lease signs the body's bytes as sent (interlace-spec 0.1.0 §3.2), and
+  // the route verifies the bytes that arrive, before any decoding: a byte
+  // order mark the caller sent is in what it signed, and decoding drops it.
+  describe("the body's bytes", () => {
+    const utf8 = (text: string) => [...new TextEncoder().encode(text)];
+    // A bead_create call whose JSON-RPC id is a string holding `idBytes`.
+    const callWithId = (idBytes: number[]) => new Uint8Array([
+      ...utf8('{"jsonrpc":"2.0","id":"'), ...idBytes,
+      ...utf8('","method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/foo"}}}'),
+    ]);
+
+    async function handled(request: Request): Promise<Response> {
+      _resetCache();
+      const root = await makeRootKey();
+      const bundle = await makeBundleResponder(root.privateKey);
+      return new McpEdgeRoute([]).handle(request, envWith(
+        { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
+        async () => Response.json(bundle),
+      ));
+    }
+
+    it("dispatches a call whose body is not UTF-8 once the lease verifies its bytes as they arrived", async () => {
+      const { request } = await signedRequest({ body: callWithId([0xFF]), tsMs: Date.now() });
+      const res = await handled(request);
+      expect(res.status).toBe(200);
+      const body = await res.json() as { id?: unknown; result?: unknown; error?: { code: number } };
+      expect(body.error).toBeUndefined();
+      expect(body.result).toBeDefined();
+      expect(body.id).toBe("\uFFFD");
+    });
+
+    // Decoding reads 0xFF as U+FFFD, whose UTF-8 is EF BF BD, so a lease
+    // verified over the body's decoded text accepted this signature.
+    it("refuses a call holding 0xFF under a signature over the call holding EF BF BD, the bytes its decoded text writes", async () => {
+      const signed = await signedRequest({ body: callWithId([0xEF, 0xBF, 0xBD]), tsMs: Date.now() });
+      const sent = new Request(signed.request.url, {
+        method: "POST",
+        headers: signed.request.headers,
+        body: callWithId([0xFF]),
+      });
+      const res = await handled(sent);
+      expect(res.status).toBe(401);
+      const body = await res.json() as { error?: { code: number } };
+      expect(body.error?.code).toBe(ERR_BAD_REQUEST_SIG);
+    });
+
+    // The lease verifies the bytes, and dispatch reads their text as
+    // `request.text()` reads it, which keeps a leading byte order mark. JSON
+    // admits none (RFC 8259 §8.1 lets a parser refuse one), so the call is
+    // refused before the lease is read, as it was when the edge read `text()`.
+    it("reads the text of a body that starts with a byte order mark as request.text() reads it, which is not JSON", async () => {
+      const { request } = await signedRequest({
+        body: new Uint8Array([0xEF, 0xBB, 0xBF, ...callWithId(utf8("1"))]),
+        tsMs: Date.now(),
+      });
+      const res = await handled(request);
+      expect(res.status).toBe(400);
+      const body = await res.json() as { id?: unknown; error?: { code: number } };
+      expect(body.error?.code).toBe(-32700);
+      expect(body.id).toBeNull();
+    });
   });
 
   it("CORS Access-Control-Allow-Origin is set on lease-error responses", async () => {

@@ -60,7 +60,7 @@ describe("signedMcpRequest helper", () => {
       params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
     });
 
-    const args = (sr: { request: Request; body: string }) => ({
+    const args = (sr: { request: Request; body: Uint8Array }) => ({
       req: sr.request,
       body: sr.body,
       id: 1,
@@ -131,7 +131,7 @@ describe("signedMcpRequest helper", () => {
   describe("MRTR retry", () => {
     const ORIGINAL = { name: "bead_create", arguments: { repo: "/repos/foo" } };
     const RETRY    = { ...ORIGINAL, inputResponses: [{ requestId: "r1", value: "yes" }] };
-    const verify = (r: { request: Request; body: string }, params: unknown) =>
+    const verify = (r: { request: Request; body: Uint8Array }, params: unknown) =>
       verifyAndUpsertLease({
         req: r.request, body: r.body, id: 1, method: "tools/call", params,
         env, bundle: BUNDLE, nowMs: DEFAULT_NOW_MS,

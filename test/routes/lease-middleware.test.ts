@@ -38,6 +38,7 @@ import {
   SAMPLE_TS_MS,
   SAMPLE_URL,
 } from "../wire/fixtures/cert-chain.ts";
+import { signedRequest } from "../helpers/signed-request.ts";
 
 // ── Fixture helpers ──────────────────────────────────────────────────────
 
@@ -46,6 +47,11 @@ function b64(bytes: number[] | Uint8Array): string {
   let bin = "";
   for (let i = 0; i < arr.length; i++) bin += String.fromCharCode(arr[i]!);
   return btoa(bin).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/** A text's UTF-8 bytes: a body as the lease signs it. */
+function utf8(text: string): Uint8Array {
+  return new TextEncoder().encode(text);
 }
 
 function makeReq(headers: Record<string, string> = {}, options: RequestInit = {}): Request {
@@ -208,19 +214,19 @@ describe("parseAuthHeaders", () => {
 describe("canonicalRequestBytes", () => {
   it("produces deterministic bytes for the same inputs", () => {
     const nonce = new Uint8Array(16).fill(0xAB);
-    const a = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":1}');
-    const b = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":1}');
+    const a = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
+    const b = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
     expect(Array.from(a)).toEqual(Array.from(b));
   });
 
   it("changes when any input changes", () => {
     const nonce = new Uint8Array(16).fill(0xAB);
-    const base       = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":1}');
-    const diffMethod = canonicalRequestBytes("GET",  "http://x/mcp", "1000", nonce, '{"a":1}');
-    const diffUrl    = canonicalRequestBytes("POST", "http://x/health", "1000", nonce, '{"a":1}');
-    const diffTs     = canonicalRequestBytes("POST", "http://x/mcp", "1001", nonce, '{"a":1}');
-    const diffNonce  = canonicalRequestBytes("POST", "http://x/mcp", "1000", new Uint8Array(16).fill(0xCD), '{"a":1}');
-    const diffBody   = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, '{"a":2}');
+    const base       = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
+    const diffMethod = canonicalRequestBytes("GET",  "http://x/mcp", "1000", nonce, utf8('{"a":1}'));
+    const diffUrl    = canonicalRequestBytes("POST", "http://x/health", "1000", nonce, utf8('{"a":1}'));
+    const diffTs     = canonicalRequestBytes("POST", "http://x/mcp", "1001", nonce, utf8('{"a":1}'));
+    const diffNonce  = canonicalRequestBytes("POST", "http://x/mcp", "1000", new Uint8Array(16).fill(0xCD), utf8('{"a":1}'));
+    const diffBody   = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8('{"a":2}'));
 
     const baseStr = new TextDecoder().decode(base);
     expect(new TextDecoder().decode(diffMethod)).not.toBe(baseStr);
@@ -232,9 +238,37 @@ describe("canonicalRequestBytes", () => {
 
   it("uses LF separators in the documented order", () => {
     const nonce = new Uint8Array(3).fill(0x00);  // base64-encodes to "AAAA" (no padding)
-    const bytes = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, "BODY");
+    const bytes = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, utf8("BODY"));
     const text  = new TextDecoder().decode(bytes);
     expect(text).toBe("POST\nhttp://x/mcp\n1000\nAAAA\nBODY");
+  });
+
+  // §3.2: "<body>: the raw request body". The form is the four fields' UTF-8
+  // and then the body's bytes, as the reference implementation passes them.
+  it("appends the body's bytes after the fourth LF as they are, a byte order mark and bytes no UTF-8 reads included", () => {
+    const nonce = new Uint8Array(3).fill(0x00);
+    const head = utf8("POST\nhttp://x/mcp\n1000\nAAAA\n");
+    const bodies = [
+      new Uint8Array([0xEF, 0xBB, 0xBF, 0x7B, 0x7D]),  // a byte order mark, then {}
+      new Uint8Array([0x00, 0xFF, 0xFE, 0x80]),        // no UTF-8 text is written so
+      new Uint8Array(0),
+    ];
+    for (const body of bodies) {
+      const bytes = canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, body);
+      expect(Array.from(bytes)).toEqual([...head, ...body]);
+    }
+  });
+
+  // Decoding reads 0xFF as U+FFFD, whose UTF-8 is EF BF BD, and the Encoding
+  // Standard's UTF-8 decode (TextDecoder's default) drops a leading byte order
+  // mark, so a form written from a body's decoded text would be one form for
+  // each pair here.
+  it("gives two bodies that decode to one text two forms", () => {
+    const nonce = new Uint8Array(16).fill(0xAB);
+    const form = (body: number[]) =>
+      Array.from(canonicalRequestBytes("POST", "http://x/mcp", "1000", nonce, new Uint8Array(body)));
+    expect(form([0xFF])).not.toEqual(form([0xEF, 0xBF, 0xBD]));
+    expect(form([0xEF, 0xBB, 0xBF, 0x7B, 0x7D])).not.toEqual(form([0x7B, 0x7D]));
   });
 });
 
@@ -413,6 +447,9 @@ const SAMPLE_PARAMS = {
   arguments: { repo: "/repos/foo" },
 } as const;
 
+// The SAMPLE_* request's body, as its bytes.
+const SAMPLE_BODY = utf8(SAMPLE_BODY_JSON);
+
 // The bytes the caller signed for the SAMPLE_* request (interlace-spec 0.1.0
 // §3.2), written from the fixture rather than by canonicalRequestBytes.
 const SAMPLE_SIGNED_BYTES = new TextEncoder().encode(
@@ -447,7 +484,7 @@ beforeEach(async () => {
 describe("verifyAndUpsertLease", () => {
   it("happy path: full cert + valid sig + matching scope → VerifiedLease", async () => {
     const req  = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
-    const body = SAMPLE_BODY_JSON;
+    const body = SAMPLE_BODY;
 
     const result = await verifyAndUpsertLease({
       req, body, id: 1,
@@ -469,7 +506,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call",
       params: SAMPLE_PARAMS,
       env, bundle: makeBundle(),
@@ -486,7 +523,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -503,7 +540,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -522,7 +559,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -538,7 +575,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({ epoch: 5 }), nowMs: HAPPY_NOW_MS,
     });
@@ -551,7 +588,7 @@ describe("verifyAndUpsertLease", () => {
 
     // Bundle two epochs ahead, no prevKeyId → cert.epoch=7 invalid.
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({ epoch: 9 }), nowMs: HAPPY_NOW_MS,
     });
@@ -565,7 +602,7 @@ describe("verifyAndUpsertLease", () => {
     // bundle.epoch = 8, but prevKeyId points to the same master that
     // signed our cert at epoch 7. cert.epoch=7 is accepted.
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({
         epoch: 8,
@@ -584,7 +621,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle({ keys: {} }),  // active key id present but key missing
       nowMs: HAPPY_NOW_MS,
@@ -606,7 +643,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: NEAR_NB_PAST_NOW_MS,
     });
@@ -627,7 +664,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: NEAR_NA_FUTURE_NOW_MS,
     });
@@ -649,7 +686,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: NEAR_NB_HAPPY_NOW_MS,
     });
@@ -663,7 +700,7 @@ describe("verifyAndUpsertLease", () => {
     // Body differs from what the signature was computed over → sig fails.
     const result = await verifyAndUpsertLease({
       req,
-      body: '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/BAR"}}}',
+      body: utf8('{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/BAR"}}}'),
       id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -678,7 +715,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -695,7 +732,7 @@ describe("verifyAndUpsertLease", () => {
       const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
       const result = await verifyAndUpsertLease({
-        req, body: SAMPLE_BODY_JSON, id: 1,
+        req, body: SAMPLE_BODY, id: 1,
         method: "tools/call", params: SAMPLE_PARAMS,
         env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
       });
@@ -713,7 +750,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call",
       params: { name: "bead_create", arguments: { repo: "/repos/BAR" } },
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
@@ -734,7 +771,7 @@ describe("verifyAndUpsertLease", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -750,7 +787,7 @@ describe("verifyAndUpsertLease", () => {
 
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: HAPPY_NOW_MS,
     });
@@ -776,7 +813,7 @@ describe("verifyAndUpsertLease", () => {
     const nowMs = SAMPLE_TS_MS + 5_000;
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs,
     });
@@ -794,11 +831,48 @@ describe("verifyAndUpsertLease", () => {
   });
 });
 
+// ── The body's bytes (interlace-spec 0.1.0 §3.2) ─────────────────────────
+//
+// The caller signs the body's bytes as it sends them, and the gateway verifies
+// the bytes that arrive. Each request here is signed over its own bytes
+// (`signedRequest`), with the fixture's certificate and ephemeral key.
+
+describe("verifyAndUpsertLease — the body's bytes", () => {
+  const verify = (req: Request, body: Uint8Array, nowMs: number) => verifyAndUpsertLease({
+    req, body, id: 1,
+    method: "tools/call", params: SAMPLE_PARAMS,
+    env, bundle: makeBundle(), nowMs,
+  });
+
+  it("verifies a body that is not UTF-8 over its bytes as they arrived", async () => {
+    const signed = await signedRequest({ body: new Uint8Array([0x00, 0xFF, 0xFE, 0x80, 0xEF, 0xBB, 0xBF]) });
+    const result = await verify(signed.request, signed.body, signed.nowMs);
+    if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
+    expect(result.peerFp).toBe("sha256:abc123def456");
+    // What the receipt hashes (RECEIPTS.md §5) holds the body that arrived.
+    const h = signed.request.headers;
+    const head = utf8(`POST\n${signed.request.url}\n${h.get("x-signet-ts")}\n${h.get("x-signet-nonce")}\n`);
+    expect(Array.from(result.requestCanon)).toEqual([...head, ...signed.body]);
+  });
+
+  it("refuses the byte 0xFF under a signature over EF BF BD, the bytes its decoded text writes", async () => {
+    const signed = await signedRequest({ body: new Uint8Array([0xEF, 0xBF, 0xBD]) });
+    const result = await verify(signed.request, new Uint8Array([0xFF]), signed.nowMs);
+    expect(result).toMatchObject({ code: ERR_BAD_REQUEST_SIG });
+  });
+
+  it("refuses a body that starts with a byte order mark under a signature over the body without it", async () => {
+    const signed = await signedRequest({ body: utf8('{"a":1}') });
+    const result = await verify(signed.request, new Uint8Array([0xEF, 0xBB, 0xBF, ...utf8('{"a":1}')]), signed.nowMs);
+    expect(result).toMatchObject({ code: ERR_BAD_REQUEST_SIG });
+  });
+});
+
 // ── Replay defense (cloister-c5c846 / threat-model §6.2.3) ───────────────
 
 describe("verifyAndUpsertLease — replay defense", () => {
   const baseArgs = () => ({
-    body: SAMPLE_BODY_JSON,
+    body: SAMPLE_BODY,
     id: 1,
     method: "tools/call",
     params: SAMPLE_PARAMS,
@@ -884,7 +958,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 65_000,
     });
@@ -897,7 +971,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS - 65_000,
     });
@@ -909,7 +983,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 30_000,  // 30s skew
     });
@@ -926,7 +1000,7 @@ describe("verifyAndUpsertLease — clock-skew bound", () => {
     const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: h });
 
     const result = await verifyAndUpsertLease({
-      req, body: SAMPLE_BODY_JSON, id: 1,
+      req, body: SAMPLE_BODY, id: 1,
       method: "tools/call", params: SAMPLE_PARAMS,
       env, bundle: makeBundle(), nowMs: SAMPLE_TS_MS + 200_000,
     });

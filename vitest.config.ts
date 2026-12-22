@@ -58,8 +58,10 @@ const ANSWER_HEADERS: Array<[string, string]> = [
 /**
  * The worker's outbound network in tests (ADR-0082 §5). A request to a host
  * the injection vectors name is echoed back as JSON: its method, URL,
- * headers and body. That lets the conformance test compare what the vault
- * actually sent upstream with what a vector pins. A request to
+ * headers and body, the body both as text and as its bytes in hex. That lets
+ * the conformance test compare what the vault actually sent upstream with
+ * what a vector pins, and a test see the bytes the text does not keep. A
+ * request to
  * `REDIRECT_HOST` is answered with a redirect to an echoed host, and one to
  * `ANSWER_HOST` with the status its path names. Every other outbound request
  * is answered 502, so no test reaches the real network.
@@ -80,11 +82,17 @@ async function testOutbound(request: Request): Promise<Response> {
   if (!ECHO_HOSTS.has(url.host)) {
     return new Response(`no network in tests: ${url.host}`, { status: 502 });
   }
+  const bytes = new Uint8Array(await request.arrayBuffer());
   return Response.json({
     method: request.method,
     url: request.url,
     headers: [...request.headers],
-    body: await request.text(),
+    // Decoded as `request.text()` decodes it here, in Node (the Fetch
+    // Standard's UTF-8 decode; workerd's keeps the mark), which drops a byte
+    // order mark and replaces a byte UTF-8 does not read, so the bytes come in
+    // hex too.
+    body: new TextDecoder().decode(bytes),
+    bodyHex: Buffer.from(bytes).toString("hex"),
   });
 }
 

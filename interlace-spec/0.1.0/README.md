@@ -94,6 +94,17 @@ cached or older copy of this README should treat these as binding.
    `test-vectors/lease-envelope.json`, its nonce and its timestamp,
    under the cert that binds the key that signed it. `updated_at` is
    the actor's clock. §4.1 now says so.
+5. **`<body>` is the body's bytes** (§3.2). §3.2 introduced the signed
+   form as "UTF-8 bytes of a fixed-format string" and `<body>` as "the
+   raw request body". The four fields before the body are text, written
+   as UTF-8; the body is the bytes the request carries, appended as they
+   are. It is not decoded and encoded again: decoding replaces each byte
+   UTF-8 does not read with U+FFFD, and the Encoding Standard's UTF-8
+   decode drops a leading byte order mark too, so a decoded body gives
+   one form to bodies that differ, and changes a body that is not UTF-8. `ref-impl-py/interlace/lease.py` passes a `bytes` body
+   through verbatim. Every body in `test-vectors/` is UTF-8 JSON with no
+   byte order mark, whose bytes are its encoding, so no vector changes.
+   §3.2 and `wire/lease-envelope.md` now say so.
 
 The cloister-side threat-model document (`docs/security/threat-model.md`
 §7.7.e) inherits the same "alphabetical keys" wording as item (1); it
@@ -340,7 +351,8 @@ or `SIGNET` are non-conformant. Base64url uses `-` and `_`, no padding.
 
 ### 3.2 Canonical request bytes
 
-The signature is computed over UTF-8 bytes of a fixed-format string:
+The signature is computed over the UTF-8 bytes of four fields, each
+followed by a LF, and then the bytes of the request body as sent:
 
 ```
 <method>\n<url>\n<ts>\n<nonce-b64url-no-pad>\n<body>
@@ -361,7 +373,8 @@ The signature is computed over UTF-8 bytes of a fixed-format string:
   nonce bytes (NOT the header value itself — equivalent because the
   header encoding is the same, but the canonical bytes are computed
   from the raw nonce).
-- `<body>`: the raw request body. For `GET` requests, the empty string.
+- `<body>`: the raw request body: its bytes, appended as they are sent,
+  never decoded and encoded again. For `GET` requests, empty.
 
 The signature MUST be valid Ed25519 under the cert's `ephemeral_pubkey`.
 

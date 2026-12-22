@@ -733,13 +733,15 @@ export class OciRegistryRoute implements EdgeRoute {
     name:    string,
   ): Promise<Response | null> {
     // ADR-0053 (cloister-220c9d): one flow owns gate → verify → verdict. The
-    // gate reads a CLONE of the body (verifyAndUpsertLease signs over the exact
-    // bytes the client sent); the handler re-reads the original after the gate.
+    // gate reads a CLONE of the body: the signature covers the bytes the
+    // client sent, as they arrived (interlace-spec 0.1.0 §3.2), and a clone's
+    // bytes are the original's, which the handler reads after the gate and
+    // stores.
     const nowMs = Date.now();
-    const bodyText = await request.clone().text();
+    const body = new Uint8Array(await request.clone().arrayBuffer());
     const verdict = await gateAndVerify(env, nowMs, {
       req:    request,
-      body:   bodyText,
+      body,
       id:     null,
       method: "oci-write",
       params: undefined,
