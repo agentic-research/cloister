@@ -681,7 +681,8 @@ test("cluster up starts in order, waits for each bind socket, and stops in rever
       if (bundle === "orders") setTimeout(() => signals.emit("SIGINT", "SIGINT"), 20);
     },
   });
-  assert.equal(r.code, 0, r.err.join("\n"));
+  // A stop that was asked for ends `up` as a shell reports Ctrl-C: 128 + 2.
+  assert.equal(r.code, 130, r.err.join("\n"));
   assert.deepEqual(r.children.map((c) => c.bundle), ["dolt", "orders"]);
   assert.ok(r.log.some((l) => /orders\.grpc \(art\.grpc\): unix:\/\/.*\/orders\.grpc\.sock$/.test(l)), r.log.join("\n"));
   const stops = r.log.filter((l) => l.startsWith("cloister cluster up: stopped"));
@@ -700,7 +701,8 @@ test("stderr that can no longer be written stops the cluster, in reverse order, 
       if (bundle === "orders") setTimeout(() => stderr.emit("error", Object.assign(new Error("write EIO"), { code: "EIO" })), 20);
     },
   });
-  assert.equal(r.code, 0);
+  // Nothing can say why `up` stopped, so its status does.
+  assert.equal(r.code, 1);
   const stops = r.log.filter((l) => l.startsWith("cloister cluster up: stopped"));
   assert.deepEqual(stops.map((l) => l.match(/"(\w+)"/)[1]), ["orders", "dolt"], "reverse start order");
   assert.deepEqual(r.err, []);
@@ -1270,7 +1272,7 @@ test("edge ports are reserved before anything starts, relay after their bundle i
       if (bundle === "orders") setTimeout(() => signals.emit("SIGINT", "SIGINT"), 20);
     },
   });
-  assert.equal(r.code, 0, r.err.join("\n"));
+  assert.equal(r.code, 130, r.err.join("\n"));
   assert.deepEqual(events, [
     "reserve dolt.mysql:3306",
     "reserve orders.grpc:50051",

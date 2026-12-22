@@ -38,15 +38,20 @@
 //     the record never makes compose recreate a container.
 // The next `up` reads them back, prints each digest that moved, and removes
 // the tag the previous local build ran under.
+//
+// `up` hears a request to stop from its first check until it has removed the
+// run's files, and stops what it started (`composeUp`, ADR-0071).
 
-import { spawn as nodeSpawn, spawnSync } from "node:child_process";
+import { spawn as nodeSpawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 
+import { StopRequested, listenForStop, runInGroup } from "../child-processes.mjs";
 import { isSha256Digest, parseImageRef } from "../oci-artifact.mjs";
+import { signalStatus } from "../stop-signals.mjs";
 import { readYaml } from "../yaml-text.mjs";
-import { ComposeMap, composeText, literalText, quoted } from "./compose-file.mjs";
+import { ComposeMap, composeText, literalText, quoted, withoutSecrets } from "./compose-file.mjs";
 import { generatedCompose, lockPins } from "./emit-compose.mjs";
 import { stateName } from "./state.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
@@ -96,18 +101,34 @@ function said(result) {
   return text === "" ? "" : ` (${text})`;
 }
 
-/** Run a command and collect its output; never throws. */
-export function execCollect(bin, args) {
-  const r = spawnSync(bin, args, { encoding: "utf8" });
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", error: r.error ?? null };
+/**
+ * Run an engine command to its end, in a process group of its own, and
+ * collect what it writes. It runs without blocking, so `up` hears a stop
+ * while a pull takes minutes, and `stop` ends it (../child-processes.mjs). A
+ * program that cannot be started, or that a signal ended, is a failed result.
+ *
+ * @param {string} bin
+ * @param {string[]} args
+ * @param {{stop?: AbortSignal}} [options]
+ * @returns {Promise<{status: number | null, stdout: string, stderr: string, error: Error | null}>}
+ * @throws the stop's reason when `stop` is aborted, once the command has ended
+ */
+export async function engineExec(bin, args, { stop } = {}) {
+  try {
+    const r = await runInGroup(bin, args, { stdout: "capture", stderr: "capture", stop });
+    return { status: r.status, stdout: r.stdout, stderr: r.stderr, error: r.signal ? new Error(`ended by ${r.signal}`) : null };
+  } catch (error) {
+    stop?.throwIfAborted();
+    return { status: null, stdout: "", stderr: "", error: error instanceof Error ? error : new Error(String(error)) };
+  }
 }
 
 /**
  * What the engine holds under `ref`: its image ID. Null, with the engine's
  * words, when it holds nothing by that name or cannot be asked.
  */
-export function inspectImage(exec, engine, ref) {
-  const r = exec(engine, ["image", "inspect", ref]);
+export async function inspectImage(exec, engine, ref) {
+  const r = await exec(engine, ["image", "inspect", ref]);
   if (r.status !== 0) return { held: null, said: said(r) };
   let rows;
   try {
@@ -166,13 +187,13 @@ function byDigest(image) {
  *
  * @returns {{resolved: Array<{service, image, run, digest, by}>, failures: string[]}}
  */
-export function resolveRunImages(services, { exec, engine }) {
+export async function resolveRunImages(services, { exec, engine }) {
   const failures = [];
   const plan = [];
   for (const { service, image } of services) {
     const ref = parseImageRef(image);
     const asked = ref.digest ? byDigest(image) : image;
-    const { held, said: why } = inspectImage(exec, engine, asked);
+    const { held, said: why } = await inspectImage(exec, engine, asked);
     if (held || ref.digest || ref.registry) {
       plan.push({ service, image, ref, asked, held });
       continue;
@@ -190,8 +211,8 @@ export function resolveRunImages(services, { exec, engine }) {
   for (const step of plan) {
     if (step.held) continue;
     if (!pulled.has(step.asked)) {
-      const pull = exec(engine, ["pull", "--quiet", step.asked]);
-      pulled.set(step.asked, pull.status === 0 ? inspectImage(exec, engine, step.asked) : { held: null, said: said(pull) });
+      const pull = await exec(engine, ["pull", "--quiet", step.asked]);
+      pulled.set(step.asked, pull.status === 0 ? await inspectImage(exec, engine, step.asked) : { held: null, said: said(pull) });
     }
     const after = pulled.get(step.asked);
     if (after.held) step.held = after.held;
@@ -206,7 +227,7 @@ export function resolveRunImages(services, { exec, engine }) {
       continue;
     }
     const tag = contentTag(image, held.id);
-    const r = exec(engine, ["tag", held.id, tag]);
+    const r = await exec(engine, ["tag", held.id, tag]);
     if (r.status !== 0) {
       failures.push(`image ${image} (service ${service}) could not be tagged ${tag}${said(r)}`);
       continue;
@@ -221,16 +242,16 @@ export function resolveRunImages(services, { exec, engine }) {
  * labels. Best effort: a run that cannot read them still starts, and simply
  * has nothing to compare against.
  *
- * @returns {Map<string, {image: string, digest: string, by: string}>}
+ * @returns {Promise<Map<string, {image: string, digest: string, by: string}>>}
  */
-export function previousRecords({ exec, engine, project }) {
+export async function previousRecords({ exec, engine, project }) {
   const records = new Map();
   if (!project) return records;
-  const ps = exec(engine, ["ps", "-a", "-q", "--filter", `label=${PROJECT_LABEL}=${project}`]);
+  const ps = await exec(engine, ["ps", "-a", "-q", "--filter", `label=${PROJECT_LABEL}=${project}`]);
   if (ps.status !== 0) return records;
   const ids = ps.stdout.split(/\s+/).filter(Boolean);
   if (ids.length === 0) return records;
-  const inspected = exec(engine, ["container", "inspect", ...ids]);
+  const inspected = await exec(engine, ["container", "inspect", ...ids]);
   if (inspected.status !== 0) return records;
   let rows;
   try {
@@ -362,69 +383,347 @@ export function lockedProblems(services) {
 }
 
 /**
- * `cloister cluster up` without --env: check, resolve, record and start.
+ * What a compose command that only stops the cluster (`stop`, `kill`) is
+ * given for each variable the compose file requires (`withoutSecrets`).
+ */
+export const NOT_READ_TO_STOP = "not read by cloister cluster up to stop the cluster";
+
+/**
+ * `cloister cluster up` without --env: check, resolve, record and start, and
+ * stop what was started when a stop is asked for (ADR-0071 §1).
+ *
+ * A stop is asked for by a stop signal (STOP_SIGNALS) or by a standard stream
+ * that can no longer be written (`listenForStop`). `up` hears both from its
+ * first check until it has removed the run's files:
+ *   - before compose starts, the engine command that is running is stopped,
+ *     nothing starts, and `up` ends with the stop's status;
+ *   - while a foreground compose runs, SIGINT is the terminal's Ctrl-C, which
+ *     compose hears too and stops the cluster on. Any other request can have
+ *     reached `up` alone, so `up` runs `compose stop` itself, at once. It never
+ *     signals compose, which takes a second signal as a request to kill. Once
+ *     compose has ended after a stop, or a signal has ended it, `up` runs
+ *     `compose stop` if it has not, so nothing is left running;
+ *   - `up -d` leaves what it starts running, as compose does, so a stop waits
+ *     for compose to end.
+ * A repeated signal escalates (ADR-0071 §4), and each says what `up` waits
+ * for. In the foreground the second runs `compose stop` if it has not, the
+ * third runs `compose kill`, and the fourth stops the wait; with `-d` the
+ * third stops it. A wait that stops ends what `up` runs itself, and leaves
+ * compose and what it runs, and `up` ends with status 1, saying what may
+ * still run.
+ *
+ * Compose stays in the terminal's process group, so its Ctrl-C, its keys and
+ * its colours are its own. What `up` runs itself (the engine's commands,
+ * `compose stop` and `compose kill`) runs in a group of its own with no
+ * terminal (../child-processes.mjs), and its output is passed on while `up`
+ * can write it.
  *
  * @param {{root: string, file: string, compose: string[], detach: boolean, locked?: boolean}} run
- * @returns {Promise<number>} compose's exit status, or 1 when the compose file is not what
- *   cluster.toml renders, a locked image has no digest, or an image cannot be resolved
+ * @param {{log?: (line: string) => void, errLog?: (line: string) => void,
+ *          exec?: (bin: string, args: string[], options?: {stop?: AbortSignal}) => any,
+ *          spawn?: Function, env?: Record<string, string | undefined>, tmpdir?: string,
+ *          signals?: {on: Function, off: Function},
+ *          stdout?: {on: Function, off: Function, write: (text: string) => unknown},
+ *          stderr?: {on: Function, off: Function, write: (text: string) => unknown}}} [deps]
+ * @returns {Promise<number>} 1 when the compose file is not what cluster.toml
+ *   renders, a locked image has no digest, an image cannot be resolved, or the
+ *   cluster could not be stopped, was killed, or was no longer waited for;
+ *   after a stop, the stop's status (128 plus the signal's number, 141 for
+ *   output nobody reads, 1 for an error stream that cannot be written);
+ *   otherwise compose's status, or 128 plus the number of the signal that
+ *   ended it
  */
 export async function composeUp({ root, file, compose, detach, locked = false }, deps = {}) {
-  const log = deps.log ?? console.log;
-  const errLog = deps.errLog ?? console.error;
-  const exec = deps.exec ?? execCollect;
-  const spawnImpl = deps.spawn ?? nodeSpawn;
   const env = deps.env ?? process.env;
+  const spawnImpl = deps.spawn ?? nodeSpawn;
+  const out = deps.stdout ?? process.stdout;
+  const err = deps.stderr ?? process.stderr;
   const engine = engineFor(compose, env);
+  // What can no longer be written is not written to.
+  const broken = { out: false, err: false };
+  const outFailed = () => { broken.out = true; };
+  const errFailed = () => { broken.err = true; };
+  out.on("error", outFailed);
+  err.on("error", errFailed);
+  const log = (/** @type {string} */ line) => { if (!broken.out) (deps.log ?? console.log)(line); };
+  const errLog = (/** @type {string} */ line) => { if (!broken.err) (deps.errLog ?? console.error)(line); };
 
-  const drift = await composeDrift({ root, file, env });
-  if (drift) {
-    errLog(`cloister cluster up: ${drift}`);
-    errLog("cloister cluster up: nothing was started");
-    return 1;
-  }
-  const { project, services } = composeServices(readFileSync(file, "utf8"));
-  if (locked) {
-    const problems = lockedProblems(services);
-    if (problems.length > 0) {
-      for (const problem of problems) errLog(`cloister cluster up: ${problem}`);
+  /** How far the run has got, which decides what a stop does. */
+  let phase = /** @type {"check" | "compose" | "cleanup"} */ ("check");
+  /** @type {StopRequested | null} */
+  let first = null;
+  // Ends the engine command that runs: on the first stop before compose
+  // starts, and on a third signal while the run's files are removed.
+  let engineStop = new AbortController();
+  /** @type {{pid?: number, unref?: () => void} | null} */
+  let child = null;
+  let composeEnded = false;
+  /** @type {Promise<boolean> | null} */
+  let stopping = null;
+  let stopDone = false;
+  /** @type {Promise<boolean> | null} */
+  let killing = null;
+  let killDone = false;
+  // Nothing `up` runs itself outlives it: the kill ends its `compose stop`,
+  // and the end of the wait ends its `compose kill`.
+  const ownStop = new AbortController();
+  const ownKill = new AbortController();
+  let abandoned = false;
+  /** Resolved when `up` no longer waits for compose. */
+  let giveUp = () => {};
+  /** @type {Promise<null>} */
+  const givenUp = new Promise((resolve) => { giveUp = () => resolve(null); });
+  /** @type {{env: Record<string, string | undefined>, required: string[]}} */
+  let quiet = { env, required: [] };
+
+  const shown = (/** @type {string} */ verb) => [...compose, "-f", file, verb].join(" ");
+  const composeShown = () => `compose (pid ${child?.pid ?? "unknown"})`;
+  const waitingFor = () => [
+    composeEnded ? null : composeShown(),
+    stopping && !stopDone ? shown("stop") : null,
+    killing && !killDone ? shown("kill") : null,
+  ].filter(Boolean).join(" and ") || "nothing";
+  const mayRun = () => `the cluster may still be running: \`${shown("ps")}\` shows what runs`;
+  const removing = "removing the tags an earlier build ran under. A third signal stops that";
+  /** What ending each of `up`'s own commands early means. */
+  const endedAs = { stop: "as the cluster is killed", kill: "as up no longer waits for it" };
+
+  /**
+   * Run `compose <verb>`, which starts nothing, and say whether it did what
+   * it was asked. `stop` ends it, with the processes it started.
+   *
+   * @param {"stop" | "kill"} verb
+   * @param {AbortSignal} stop
+   */
+  const composeRun = async (verb, stop) => {
+    try {
+      const r = await runInGroup(compose[0], [...compose.slice(1), "-f", file, verb], {
+        spawn: spawnImpl,
+        cwd: root,
+        env: quiet.env,
+        stdout: (text) => { if (!broken.out) out.write(text); },
+        stderr: (text) => { if (!broken.err) err.write(text); },
+        stop,
+      });
+      if (r.status === 0) return true;
+      errLog(`cloister cluster up: ${shown(verb)} ${r.signal ? `was ended by ${r.signal}` : `exited ${r.status}`}`);
+    } catch (error) {
+      errLog(stop.aborted
+        ? `cloister cluster up: ended ${shown(verb)}, ${endedAs[verb]}`
+        : `cloister cluster up: ${shown(verb)}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+    return false;
+  };
+  /** @param {string} why */
+  const stopCluster = (why) => {
+    if (stopping) return;
+    errLog(`cloister cluster up: ${why}: stopping the cluster: ${shown("stop")}`);
+    if (quiet.required.length > 0) {
+      errLog(`  (compose is given no secret to stop it: ${quiet.required.join(", ")} set to ${JSON.stringify(NOT_READ_TO_STOP)})`);
+    }
+    stopping = composeRun("stop", ownStop.signal).then((done) => { stopDone = true; return done; });
+  };
+  /**
+   * Stop waiting for compose, which keeps running, as does what it runs.
+   *
+   * @param {string | null} line  what `up` says of it
+   * @param {StopRequested} reason
+   */
+  const abandon = (line, reason) => {
+    if (abandoned) return;
+    abandoned = true;
+    if (line) errLog(line);
+    ownStop.abort(reason);
+    ownKill.abort(reason);
+    // A process the command's loop still holds keeps the command running.
+    child?.unref?.();
+    giveUp();
+  };
+  /** @param {string} signal */
+  const killCluster = (signal) => {
+    errLog(`cloister cluster up: ${signal} again: killing the cluster: ${shown("kill")}. A fourth signal stops the wait`);
+    const reason = new StopRequested(signal);
+    // What `compose stop` waits for is killed now.
+    ownStop.abort(reason);
+    killing = composeRun("kill", ownKill.signal).then((done) => { killDone = true; return done; });
+    // A kill that failed leaves nothing more `up` can do.
+    void killing.then((killed) => { if (!killed) abandon(null, reason); });
+  };
+
+  const listening = listenForStop({
+    signals: deps.signals ?? process,
+    streams: [out, err],
+    onStop: (stop) => {
+      first = stop;
+      const cause = /** @type {{code?: string, message?: string} | undefined} */ (stop.cause);
+      const why = cause ? `output cannot be written (${cause.code ?? cause.message})` : String(stop.signal);
+      if (phase === "check") {
+        errLog(`cloister cluster up: ${why}: stopping; nothing was started`);
+        engineStop.abort(stop);
+      } else if (phase === "compose" && detach) {
+        errLog(`cloister cluster up: ${why}: waiting for ${composeShown()} to end. What \`up -d\` has started keeps running, as compose leaves it`);
+      } else if (phase === "compose" && stop.signal === "SIGINT") {
+        errLog(`cloister cluster up: SIGINT: compose stops the cluster on Ctrl-C; waiting for ${composeShown()}`);
+      } else if (phase === "compose") {
+        stopCluster(why);
+      } else {
+        // Compose has ended, and its status is the run's: what is left is
+        // removing the tags an earlier build ran under.
+        errLog(`cloister cluster up: ${why}: compose has ended; ${removing}`);
+      }
+    },
+    onSignalAgain: (signal, count) => {
+      const again = count === 1 ? signal : `${signal} again`;
+      if (phase === "compose" && !abandoned) {
+        if (detach && count >= 3) {
+          abandon(`cloister cluster up: ${again}: no longer waiting for ${composeShown()}; what it starts keeps running`, new StopRequested(signal));
+        } else if (detach) {
+          errLog(`cloister cluster up: ${again}: waiting for ${composeShown()}. A third signal stops the wait`);
+        } else if (killing) {
+          abandon(`cloister cluster up: ${again}: no longer waiting for ${waitingFor()}`, new StopRequested(signal));
+        } else if (count >= 3) {
+          killCluster(signal);
+        } else {
+          stopCluster(again);
+          errLog(`cloister cluster up: ${again}: waiting for ${waitingFor()}. A third signal kills the cluster (${shown("kill")})`);
+        }
+      } else if (phase === "cleanup" && count >= 3) {
+        engineStop.abort(new StopRequested(signal));
+      } else if (phase === "cleanup") {
+        errLog(`cloister cluster up: ${again}: ${removing}`);
+      } else {
+        errLog(`cloister cluster up: ${again}: still stopping`);
+      }
+    },
+  });
+
+  try {
+    const drift = await composeDrift({ root, file, env });
+    if (drift) {
+      errLog(`cloister cluster up: ${drift}`);
       errLog("cloister cluster up: nothing was started");
       return 1;
     }
-  }
-  const previous = previousRecords({ exec, engine, project });
-  const { resolved, failures } = resolveRunImages(services, { exec, engine });
-  if (failures.length > 0) {
-    for (const failure of failures) errLog(`cloister cluster up: ${failure}`);
-    errLog("cloister cluster up: nothing was started");
-    return 1;
-  }
+    const text = readFileSync(file, "utf8");
+    const { project, services } = composeServices(text);
+    if (locked) {
+      const problems = lockedProblems(services);
+      if (problems.length > 0) {
+        for (const problem of problems) errLog(`cloister cluster up: ${problem}`);
+        errLog("cloister cluster up: nothing was started");
+        return 1;
+      }
+    }
+    // How the cluster is stopped is known before anything starts.
+    try {
+      quiet = withoutSecrets(text, env, NOT_READ_TO_STOP);
+    } catch (error) {
+      errLog(`cloister cluster up: ${error instanceof Error ? error.message : String(error)}`);
+      errLog("cloister cluster up: nothing was started");
+      return 1;
+    }
 
-  const runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
-  const override = join(runDir, "images.compose.yaml");
-  writeFileSync(override, runOverride(resolved), { mode: 0o600 });
-  const composeArgs = ["-f", file, "-f", override, "up", ...(detach ? ["-d"] : [])];
-  log("cloister cluster up: images, resolved now (ADR-0083 §4):");
-  for (const line of describeRun(resolved, previous)) log(line);
-  log(`cloister cluster up: ${compose.join(" ")} ${composeArgs.join(" ")}`);
+    const exec = deps.exec ?? engineExec;
+    const query = (/** @type {string} */ bin, /** @type {string[]} */ args) => exec(bin, args, { stop: engineStop.signal });
+    let previous, resolved, failures;
+    try {
+      previous = await previousRecords({ exec: query, engine, project });
+      ({ resolved, failures } = await resolveRunImages(services, { exec: query, engine }));
+    } catch (error) {
+      if (first) return first.exitCode;
+      throw error;
+    }
+    if (first) return first.exitCode;
+    if (failures.length > 0) {
+      for (const failure of failures) errLog(`cloister cluster up: ${failure}`);
+      errLog("cloister cluster up: nothing was started");
+      return 1;
+    }
 
-  // Compose stops a foreground run on Ctrl-C. Wait for it, so the run's
-  // directory is removed and old tags are cleared after it has finished.
-  const hold = () => {};
-  process.on("SIGINT", hold);
-  process.on("SIGTERM", hold);
-  const code = await new Promise((done) => {
-    const child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], { cwd: root, stdio: "inherit" });
-    child.on("error", (e) => { errLog(`cloister cluster up: ${e.message}`); done(1); });
-    child.on("close", (status) => done(status ?? 0));
-  });
-  process.off("SIGINT", hold);
-  process.off("SIGTERM", hold);
-  rmSync(runDir, { recursive: true, force: true });
+    const runDir = mkdtempSync(join(deps.tmpdir ?? tmpdir(), "cloister-up-"));
+    let status;
+    try {
+      const override = join(runDir, "images.compose.yaml");
+      writeFileSync(override, runOverride(resolved), { mode: 0o600 });
+      const composeArgs = ["-f", file, "-f", override, "up", ...(detach ? ["-d"] : [])];
+      log("cloister cluster up: images, resolved now (ADR-0083 §4):");
+      for (const line of describeRun(resolved, previous)) log(line);
+      log(`cloister cluster up: ${compose.join(" ")} ${composeArgs.join(" ")}`);
 
-  for (const tag of staleTags(resolved, previous)) {
-    const r = exec(engine, ["image", "rm", tag]);
-    if (r.status === 0) log(`cloister cluster up: removed ${tag}, which an earlier build ran under`);
-    else log(`cloister cluster up: kept ${tag}${said(r)}`);
+      // Started, and the phase moved on, with no wait between: a stop is
+      // heard on either side of the start, never in between.
+      /** @type {Promise<{status: number | null, signal: string | null, error: Error | null}>} */
+      const ended = new Promise((done) => {
+        const end = (/** @type {{status: number | null, signal: string | null, error: Error | null}} */ how) => {
+          composeEnded = true;
+          done(how);
+        };
+        try {
+          child = spawnImpl(compose[0], [...compose.slice(1), ...composeArgs], { cwd: root, stdio: "inherit" });
+        } catch (error) {
+          end({ status: null, signal: null, error: error instanceof Error ? error : new Error(String(error)) });
+          return;
+        }
+        phase = "compose";
+        const started = /** @type {{on: Function}} */ (child);
+        started.on("error", (/** @type {Error} */ error) => end({ status: null, signal: null, error }));
+        started.on("close", (/** @type {number | null} */ code, /** @type {string | null} */ signal) => end({ status: code, signal: signal ?? null, error: null }));
+      });
+
+      const outcome = await Promise.race([ended, givenUp]);
+      // A foreground compose that ended after a stop, or that a signal ended,
+      // may have left the cluster running: `compose stop` stops what it left.
+      if (outcome && !detach && !outcome.error && (first || outcome.signal) && !killing) {
+        stopCluster(first ? "compose has ended" : `compose was ended by ${outcome.signal}`);
+      }
+      // Each ends, once `up` stops waiting, by its group.
+      const stopped = stopping ? await Promise.race([stopping, givenUp]) : true;
+      const killed = killing ? await killing : null;
+      if (stopping) await stopping;
+      if (killed) {
+        errLog(`cloister cluster up: killed the cluster${composeEnded ? "" : `; ${composeShown()} has not ended`}`);
+        status = 1;
+      } else if (abandoned) {
+        // `up -d` said what keeps running when it stopped waiting.
+        if (!detach) errLog(`cloister cluster up: ${mayRun()}`);
+        status = 1;
+      } else if (stopped === false) {
+        errLog(`cloister cluster up: ${mayRun()}`);
+        status = 1;
+      } else if (first) {
+        status = first.exitCode;
+      } else if (outcome?.error) {
+        errLog(`cloister cluster up: ${outcome.error.message}`);
+        status = 1;
+      } else if (outcome?.signal) {
+        status = signalStatus(outcome.signal);
+      } else {
+        status = outcome?.status ?? 1;
+      }
+    } finally {
+      phase = "cleanup";
+      engineStop = new AbortController();
+      rmSync(runDir, { recursive: true, force: true });
+    }
+
+    const stale = staleTags(resolved, previous);
+    for (const [i, tag] of stale.entries()) {
+      let r;
+      try {
+        r = await query(engine, ["image", "rm", tag]);
+      } catch (error) {
+        // A third signal stops the removal, and the tags left are named.
+        if (!engineStop.signal.aborted) throw error;
+        errLog(`cloister cluster up: kept ${stale.slice(i).join(", ")}, which an earlier build ran under`);
+        break;
+      }
+      if (r.status === 0) log(`cloister cluster up: removed ${tag}, which an earlier build ran under`);
+      else log(`cloister cluster up: kept ${tag}${said(r)}`);
+    }
+    return status;
+  } finally {
+    listening.release();
+    out.off("error", outFailed);
+    err.off("error", errFailed);
   }
-  return code;
 }

@@ -10,6 +10,7 @@ relates_to:
   - 0049-cloister-host-runtime.md
   - 0069-declared-connections.md
   - 0070-placements-and-channel-strength.md
+  - 0083-every-placement-runs-images-by-digest-resolved-for-you.md
 ---
 
 # ADR-0071: Who owns a running workload
@@ -132,12 +133,12 @@ running.
 
 | Rule | State |
 |---|---|
-| §1 foreground `up` stops everything on every observable exit path | built: `cluster up` (#287, `cloister-991e65`) |
+| §1 foreground `up` stops everything on every observable exit path | built: `cluster up` (#287, `cloister-991e65`), and its compose run (`cloister-ca2582`, amendment below) |
 | §1 host TCP for `expose = "edge"` lives and dies with `up` | built (`cloister-991e65`): each edge port is reserved before anything starts, relays once its bundle is bound, and is closed before the runs stop. If `up` is killed, the OS closes the listeners; tested with real processes for SIGINT and `kill -9`. The relay is interim; replaced by LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`). |
 | §1 worker stops with its supervisor; stop during boot | not built (`ley-line-open-f963e6`) |
 | §2 argv delivered exactly | built: LLO v0.30.0 delivers argv and environment byte for byte (ley-line-open-d4b07f). Cloister lowers a bundle's declared env into the plan (cloister-2af426). The parser refuses what no process can be given, by bundle and field and never by value, for every placement: a NUL in `entryPoint`, an argument, or an env row's name, value or path; an env row with no name; an "=" in a name; and a name declared twice (`assertEnvBindings`). |
 | §3 `up` distinguishes bound from healthy; health gates dependents | partly: `up` reports "bound", never "ready" (#287). Health checks and gating are not built. |
-| §4 declared grace period and enforced escalation | not built |
+| §4 declared grace period and enforced escalation | partly, for the compose run: `compose stop` kills a service once compose's grace period has passed, and a third signal runs `compose kill` (amendment below). No grace period is declared: cluster.toml has no field for one. Not built for a microVM |
 | §5 restart policy | not built. Any exit ends `up`. |
 | §6 ceiling stop reported distinctly | built (#287): the host runtime exits 124 and `up` names the ceiling. No guest output is printed for it (#289). "No ceiling" is not built (`ley-line-open-e6b1bb`). |
 
@@ -160,3 +161,52 @@ running.
   shipped, or kept beyond that one report.
 - Restart back-off tuning, rolling updates, autoscaling. A forwarded
   placement already has these; a constructed one does not need them yet.
+
+## Amendment 2026-12-22 — the compose run (`cloister-ca2582`)
+
+`cluster up` without `--env` runs the cluster's compose file in the
+foreground
+([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md)
+§4), and §1 holds it as it holds the microVM run: what `up` started stops
+when `up` stops, on every exit path it can observe. Until this amendment `up`
+held SIGINT and SIGTERM, did nothing on either, and reported a compose that a
+signal had ended as a success.
+
+Compose already owns the stop. `compose stop` sends each service its stop
+signal and kills it once its grace period has passed, and `compose kill`
+kills at once. The compose file cloister writes leaves both at compose's
+defaults, since cluster.toml declares neither, so `up` adds no grace period
+of its own, and §4's declared one waits on a field to declare it in. What
+`up` decides is when to ask:
+
+- **Ctrl-C is compose's.** Compose runs in the terminal's process group, so
+  its keys and its own Ctrl-C handling stay its own, and a SIGINT from the
+  terminal reaches it and `up` alike. Compose takes a second signal as a
+  request to kill, so `up` never signals compose: it waits, and runs
+  `compose stop` once compose has ended, for anything left.
+- **Any other request is `up`'s to act on.** SIGTERM, SIGHUP, SIGQUIT, and
+  output that can no longer be written, may have reached `up` alone, so `up`
+  runs `compose stop` itself, at once. A compose a signal ended is stopped
+  after it the same way.
+- **A repeated signal escalates.** The second runs `compose stop` if it has
+  not run, the third runs `compose kill`, and the fourth stops the wait: `up`
+  ends what it runs itself, leaves compose, and says the cluster may still be
+  running. With `-d` compose leaves the cluster running, so a stop waits for
+  compose to end, and the third signal stops the wait.
+- **Before compose starts, nothing does.** A stop during the checks and the
+  image resolution ends the engine command that runs, by its process group.
+- **The status says how `up` ended:** 128 plus the number of the signal that
+  stopped it, or that ended compose, as a shell reports a command a signal
+  ended; 1 when the cluster was killed, could not be stopped, or was no
+  longer waited for; otherwise compose's own.
+
+A SIGTERM sent to the whole group (`kill -- -<pgid>`, or a service manager
+that signals every process of a unit) reaches compose as well as `up`, so a
+service can be sent its stop signal twice: by compose's own stop, and by
+`up`'s `compose stop`. A program that takes a second signal as a request to
+end at once does so. A SIGINT sent to `up` alone reaches no compose, so the
+cluster stops at the second signal. The rails:
+`cli/test/cluster/compose-up.test.mjs` holds what `up` decides,
+`cli/test/cluster/compose-up-process.test.mjs` sends a real `up` each stop
+with real signals, and CI's compose-hold job sends them to a real compose
+(`dev/compose-up-images.mjs`).

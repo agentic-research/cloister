@@ -25,13 +25,19 @@
 //      §4, amended 2026-12-09): the file names the variable and holds no
 //      value, `up` without it is refused by compose and starts nothing, the
 //      container is given the value from the shell or from the .env file
-//      beside the compose file, and `down` takes the cluster down without it.
+//      beside the compose file, and `down` takes the cluster down without it;
+//   9. a foreground `up` stops the cluster it started on every request to stop
+//      (ADR-0071, amended 2026-12-22): SIGTERM, SIGHUP or SIGQUIT sent to `up`
+//      alone, and Ctrl-C or SIGTERM sent to its whole process group, as a
+//      terminal or a service manager sends them. Each ends `up` with 128 plus
+//      the signal's number, no container of the cluster runs, and `up` has
+//      removed the files of its run.
 //
 // Needs docker with the compose plugin. Run from the repository root:
 // `task smoke:compose-up-images`. KEEP_CLUSTER=1 leaves the containers up.
 
-import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -66,6 +72,10 @@ const secrets = mkdtempSync(join(tmpdir(), "cloister-up-secrets-"));
 const SECRETS_PROJECT = "up-secrets";
 const SECRET_VARIABLE = "UP_SECRETS_RECEIPT_KEY";
 const { [SECRET_VARIABLE]: _unset, ...withoutSecret } = env;
+// Scenario 9's cluster, likewise.
+const stops = mkdtempSync(join(tmpdir(), "cloister-up-stops-"));
+const STOPS_PROJECT = "up-stops";
+const inStops = (...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", stops], { encoding: "utf8", env }));
 const inSecrets = (extra, ...args) => (last = spawnSync(process.execPath, [CLI, "cluster", ...args, "--dir", secrets], { encoding: "utf8", env: { ...withoutSecret, ...extra } }));
 const projectContainers = (project) => docker("ps", "-a", "-q", "--filter", `label=com.docker.compose.project=${project}`).split("\n").filter(Boolean);
 const docker = (...args) => execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -92,6 +102,50 @@ function declare(appImage, { generate = true } = {}) {
   if (!generate) return;
   const r = cluster("generate");
   if (r.status !== 0) throw new Error(`cluster generate failed:\n${r.stdout}${r.stderr}`);
+}
+
+const after = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/** Resolves true once `done()` holds, polling every half second, or false after `ms`. */
+async function within(ms, done) {
+  for (const deadline = Date.now() + ms; Date.now() < deadline; await after(500)) if (done()) return true;
+  return done();
+}
+const runningIn = (project) => docker("ps", "-q", "--filter", `label=com.docker.compose.project=${project}`, "--filter", "status=running").split("\n").filter(Boolean);
+
+/**
+ * Start a foreground `cloister cluster up` on scenario 9's cluster, leading a
+ * process group of its own as a terminal's job does, wait until its container
+ * runs, send `signal` to `up` alone or to the whole group, and say how it ended.
+ */
+async function stopUp(signal, { group }) {
+  const runTmp = mkdtempSync(join(tmpdir(), "cloister-up-stops-tmp-"));
+  const child = spawn(process.execPath, [CLI, "cluster", "up", "--dir", stops], { env: { ...env, TMPDIR: runTmp }, stdio: ["ignore", "pipe", "pipe"], detached: true });
+  const said = { stdout: "", stderr: "" };
+  child.stdout.on("data", (d) => { said.stdout += d; });
+  child.stderr.on("data", (d) => { said.stderr += d; });
+  let exited = null;
+  // `close`, not `exit`: what up said is whole once its streams have closed.
+  const exit = new Promise((resolve) => child.on("close", (code, sig) => { exited = { code, signal: sig }; resolve(exited); }));
+  try {
+    if (!(await within(60_000, () => exited !== null || runningIn(STOPS_PROJECT).length === 1))) throw new Error("the cluster did not start within 60s");
+    if (exited) throw new Error(`up ended before it was stopped (exit ${exited.code})`);
+    process.kill(group ? -child.pid : child.pid, signal);
+    if (!(await within(60_000, () => exited !== null))) throw new Error(`up did not end within 60s of ${signal}`);
+    const ended = await exit;
+    return { ...ended, left: readdirSync(runTmp).filter((name) => name.startsWith("cloister-up-")) };
+  } finally {
+    // Only what this run started, and only if it is still there.
+    if (exited === null) {
+      try {
+        process.kill(-child.pid, "SIGKILL");
+      } catch (error) {
+        if (error.code !== "ESRCH") fail(`could not end up's process group: ${error.message}`);
+      }
+    }
+    // What this up said, however it ended, for a failure to show.
+    last = { status: exited?.code ?? null, stdout: said.stdout, stderr: said.stderr };
+    rmSync(runTmp, { recursive: true, force: true });
+  }
 }
 
 /** The service's one container, running or not: its ID, its image ID, its labels and whether it runs. */
@@ -209,15 +263,44 @@ try {
   r = inSecrets({}, "down", "--destroy");
   check(r.status === 0 && r.stdout.includes("compose is given no secret to take the cluster down"), `down takes it down without the variable (exit ${r.status})`);
   check(projectContainers(SECRETS_PROJECT).length === 0, "and nothing of it is left running");
+
+  // 9: a foreground `up` stops what it started on every request to stop.
+  // The compose file names a bundle's container cloister-<bundle>, whatever
+  // its project (emit-compose.mjs), and scenario 1's app still runs.
+  writeFileSync(join(stops, "cluster.toml"), [
+    "[metadata]", `name = "${STOPS_PROJECT}"`, 'version = "0.1.0"', "",
+    "[[bundles]]", 'name = "stopped"', 'kind = "external"', 'tier = "cluster"', "",
+    "[bundles.external]", `image = "${PINNED}"`, `args = ${JSON.stringify(["python3", "-c", SLEEP])}`, "",
+  ].join("\n"));
+  r = inStops("generate");
+  check(r.status === 0, `generate writes the cluster a stop is sent to (exit ${r.status})`);
+  for (const [signal, status, group] of [["SIGTERM", 143, false], ["SIGHUP", 129, false], ["SIGQUIT", 131, false], ["SIGINT", 130, true], ["SIGTERM", 143, true]]) {
+    const to = group ? "its process group" : "up alone";
+    try {
+      const ended = await stopUp(signal, { group });
+      check(ended.code === status, `${signal} sent to ${to} ends up with ${status} (exit ${ended.code}, signal ${ended.signal})`);
+      check(runningIn(STOPS_PROJECT).length === 0, `and no container of the cluster runs (${signal} to ${to})`);
+      check(ended.left.length === 0, `and up removed its run's files (${signal} to ${to}: ${ended.left.join(", ")})`);
+    } catch (error) {
+      fail(`${signal} sent to ${to}: ${error.message}`);
+      if (last) console.error(`  up said:\n${`${last.stdout}${last.stderr}`.replace(/^/gm, "    | ")}`);
+      // What did not start or end in time would not for the next signal either.
+      break;
+    }
+  }
+  r = inStops("down");
+  check(r.status === 0 && projectContainers(STOPS_PROJECT).length === 0, `down removes the stopped cluster (exit ${r.status})`);
 } catch (error) {
   fail(error.message);
 } finally {
   if (process.env.KEEP_CLUSTER === "1") {
-    say(`left up: ${work} and ${secrets}`);
+    say(`left up: ${work}, ${secrets} and ${stops}`);
   } else {
     cluster("down");
     if (projectContainers(SECRETS_PROJECT).length > 0) inSecrets({}, "down", "--destroy");
     rmSync(secrets, { recursive: true, force: true });
+    if (projectContainers(STOPS_PROJECT).length > 0) inStops("down");
+    rmSync(stops, { recursive: true, force: true });
     for (const row of tryDocker("image", "ls", "--format", "{{.Repository}}:{{.Tag}}", LOCAL.split(":")[0]).stdout.split("\n").filter(Boolean)) {
       tryDocker("image", "rm", row);
     }
@@ -226,4 +309,4 @@ try {
 }
 
 if (failed) process.exit(1);
-say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), and gives the gateway's host a secret from compose's environment alone (ADR-0074 §4)");
+say("PASS: cluster up starts only what cluster.toml renders (ADR-0087), runs each image by the content address it resolved when it started it (ADR-0083 §4), gives the gateway's host a secret from compose's environment alone (ADR-0074 §4), and stops what it started on every request to stop (ADR-0071)");

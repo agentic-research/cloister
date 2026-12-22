@@ -187,6 +187,15 @@ test("down gives compose no secret: each variable the file requires is set to a 
   assert.match(errors.join("\n"), /\$\{IMG:\?…\} is written at services\.gw\.image/);
 });
 
+test("down reports a compose that a signal ended as a shell does, 128 plus the signal's number", async (t) => {
+  const d = clusterDir(t);
+  const ending = (code, signal) => () => ({ on: (e, cb) => { if (e === "close") queueMicrotask(() => cb(code, signal)); } });
+  assert.equal(await main(["down", "--dir", d], { spawn: ending(null, "SIGTERM"), composeCmd: ["docker", "compose"], log: () => {} }), 143);
+  assert.equal(await main(["down", "--dir", d], { spawn: ending(null, "SIGKILL"), composeCmd: ["docker", "compose"], log: () => {} }), 137);
+  assert.equal(await main(["down", "--dir", d], { spawn: ending(3, null), composeCmd: ["docker", "compose"], log: () => {} }), 3);
+  assert.equal(await main(["down", "--dir", d], { spawn: ending(0, null), composeCmd: ["docker", "compose"], log: () => {} }), 0);
+});
+
 test("COMPOSE_CMD overrides runtime detection", () => {
   assert.deepEqual(
     resolveComposeCmd({ env: { COMPOSE_CMD: "podman compose" } }),

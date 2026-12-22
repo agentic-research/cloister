@@ -378,7 +378,10 @@ export const COMMANDS = [
       "SIGINT/SIGTERM/SIGHUP/SIGQUIT stops every run in reverse order; a second signal " +
       "reports progress, a third SIGKILLs the host runtimes (a krun worker from LLO 0.31 " +
       "or later exits with its host runtime; one installed before that can outlive it " +
-      "until `cloister runtime install` is re-run). If `up` is killed, each host runtime stops on " +
+      "until `cloister runtime install` is re-run). A stop ends `up` with the status a shell " +
+      "gives a command the signal ended, 128 plus its number (130 for Ctrl-C, 143 for " +
+      "SIGTERM), 141 when its output cannot be written, and 1 after the third signal or when " +
+      "its error stream cannot be written. If `up` is killed, each host runtime stops on " +
       "stdin EOF. If a run ends on its own, the rest " +
       "are stopped and the command exits non-zero, naming it. Kubernetes-placed bundles " +
       "are skipped (`cluster k8s`). Needs each bundle's rootfs imported for this host's " +
@@ -402,6 +405,22 @@ export const COMMANDS = [
       "digest cluster.toml writes or cluster.lock.toml pins, and refuses, before " +
       "anything starts, an image with no digest. It asks no registry what a tag " +
       "names today.\n\n" +
+      "Compose runs in the foreground, in the terminal's process group, so its keys and " +
+      "its Ctrl-C work as compose has them: on Ctrl-C compose stops the cluster, `up` " +
+      "waits for it, then runs `compose stop` for anything left. SIGTERM, SIGHUP, " +
+      "SIGQUIT, or output that cannot be written, may reach `up` alone, so `up` runs " +
+      "`compose stop` at once, and does the same after a compose a signal ended; `up` " +
+      "never signals compose. A second signal runs `compose stop` if it has not run, a " +
+      "third runs `compose kill`, and a fourth stops the wait: `up` ends what it runs " +
+      "itself, leaves compose, and says the cluster may still be running. A SIGTERM sent " +
+      "to the whole process group reaches compose as well, so a service may be sent its " +
+      "stop signal twice. A stop before compose starts ends the engine command that runs " +
+      "and starts nothing. With -d, a stop waits for compose to end and leaves what it " +
+      "started running, and a third signal stops the wait. `up` exits with compose's " +
+      "status, or 128 plus the number of the signal that stopped `up` or ended compose " +
+      "(130 for Ctrl-C, 143 for SIGTERM, 141 for output that cannot be written), or 1 " +
+      "when the cluster was killed, could not be stopped, or was no longer waited for " +
+      "(ADR-0071).\n\n" +
       "A scaffolded cluster includes a small Taskfile, and its `task up` command " +
       "delegates to this CLI command. Both paths therefore use one implementation " +
       "of starting a cluster.",

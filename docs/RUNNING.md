@@ -345,6 +345,14 @@ task down        # volumes preserved — DO SQLite state lives there
 The scaffold ships a `Taskfile.yml` whose every task delegates to the CLI, so a
 cluster you own behaves exactly like the reference one.
 
+`task up` runs compose in the foreground, in the terminal's process group:
+Ctrl-C stops the cluster as compose stops it, and `up` then stops anything
+left. SIGTERM, SIGHUP or SIGQUIT stops the cluster too, with `compose stop`.
+A second signal asks again, a third runs `compose kill`, and a fourth stops
+the wait. [`cloister cluster up`](reference/cli.md#cloister-cluster-up) says
+what each ends `up` with, and
+[ADR-0071](adr/0071-who-owns-a-running-workload.md) why.
+
 ---
 
 ## Known gaps

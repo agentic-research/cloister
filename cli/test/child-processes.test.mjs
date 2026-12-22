@@ -17,9 +17,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
-  StopRequested, endedWithin, listenForStop, runInGroup, signalStatus, stopGroup,
+  StopRequested, endedWithin, listenForStop, runInGroup, stopGroup,
 } from "../lib/child-processes.mjs";
-import { STOP_SIGNALS } from "../lib/stop-signals.mjs";
+import { STOP_SIGNALS, signalStatus } from "../lib/stop-signals.mjs";
 
 const MODULE = pathToFileURL(join(import.meta.dirname, "../lib/child-processes.mjs")).href;
 
@@ -157,10 +157,23 @@ test("endedWithin stops listening for an exit it no longer waits for", async () 
 });
 
 test("runInGroup returns a program's status and the output it was asked for", async () => {
-  const ran = await runInGroup(process.execPath, ["-e", "process.stdout.write('made'); process.exitCode = 3"], { captureOutput: true });
-  assert.deepEqual(ran, { status: 3, signal: null, output: "made" });
+  const both = "process.stdout.write('made'); process.stderr.write('said'); process.exitCode = 3";
+  const ran = await runInGroup(process.execPath, ["-e", both], { stdout: "capture", stderr: "capture" });
+  assert.deepEqual(ran, { status: 3, signal: null, stdout: "made", stderr: "said" });
   const quiet = await runInGroup(process.execPath, ["-e", "process.stdout.write('dropped')"]);
-  assert.deepEqual(quiet, { status: 0, signal: null, output: "" });
+  assert.deepEqual(quiet, { status: 0, signal: null, stdout: "", stderr: "" });
+});
+
+test("runInGroup gives a stream's text, as it arrives and whole, to a function it is given", async () => {
+  // Three bytes of one character, written in two pieces: the function is given
+  // the character whole.
+  const program = "process.stdout.write(Buffer.from([0xe2, 0x82])); setTimeout(() => { process.stdout.write(Buffer.from([0xac])); process.stderr.write('done'); }, 50)";
+  const out = [];
+  const err = [];
+  const ran = await runInGroup(process.execPath, ["-e", program], { stdout: (text) => out.push(text), stderr: (text) => err.push(text) });
+  assert.deepEqual(ran, { status: 0, signal: null, stdout: "", stderr: "" });
+  assert.equal(out.join(""), "\u20ac");
+  assert.equal(err.join(""), "done");
 });
 
 test("runInGroup throws what the system says when a program cannot start", async () => {
@@ -238,6 +251,36 @@ for (const signal of STOP_SIGNALS) {
     stop.release();
   });
 }
+
+test("each stop signal after the first request is counted to onSignalAgain, and a stream that fails again is no request", () => {
+  const signals = new EventEmitter();
+  const stdout = new EventEmitter();
+  const stops = [];
+  const again = [];
+  const stop = listenForStop({
+    signals,
+    streams: [stdout],
+    onStop: (reason) => stops.push(reason.signal),
+    onSignalAgain: (signal, count) => again.push([signal, count]),
+  });
+  signals.emit("SIGTERM");
+  signals.emit("SIGINT");
+  stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+  signals.emit("SIGINT");
+  assert.deepEqual(stops, ["SIGTERM"]);
+  assert.deepEqual(again, [["SIGINT", 2], ["SIGINT", 3]]);
+  assert.equal(stop.signal.reason.signal, "SIGTERM");
+  stop.release();
+
+  // A stream that fails first: the first signal after it is counted as the first.
+  const after = [];
+  const piped = listenForStop({ signals, streams: [stdout], onSignalAgain: (signal, count) => after.push([signal, count]) });
+  stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+  signals.emit("SIGHUP");
+  assert.equal(piped.signal.reason.signal, "SIGPIPE");
+  assert.deepEqual(after, [["SIGHUP", 1]]);
+  piped.release();
+});
 
 test("a signal listenForStop is told not to hear is still listened for, so it ends nothing", () => {
   const signals = new EventEmitter();

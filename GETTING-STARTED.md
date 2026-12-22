@@ -447,7 +447,9 @@ or later exits with its host runtime, SIGKILL included, and takes its VM with it
 (ley-line-open-f963e6). One installed before that can outlive it, so re-run
 `cloister runtime install` after upgrading. If
 any run ends on its own, the rest are stopped and `up` exits non-zero, naming
-the bundle and its status. Kubernetes-placed bundles are skipped with a pointer
+the bundle and its status. A stop that was asked for ends `up` with the status
+a shell gives a command the signal ended, 128 plus its number: 130 after
+Ctrl-C, 143 after SIGTERM. After the third signal it ends with 1. Kubernetes-placed bundles are skipped with a pointer
 to `cluster k8s`. Every run is also stopped at its wall-clock ceiling, which is
 15 minutes for now; a service cannot yet ask for "no ceiling"
 (ley-line-open-e6b1bb). The host runtime exits 124 for that stop, and `up`

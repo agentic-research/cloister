@@ -35,6 +35,7 @@ import { FlagsError, parseFlags } from "../lib/flags.mjs";
 /** The `cluster` subcommands, each parsed from its declaration in cli/surface.mjs. */
 export const DECLARED_PARSE = Object.freeze(["generate", "resolve", "up", "down", "k8s", "lower", "graph"]);
 import { startedAsScript } from "../lib/started-as-script.mjs";
+import { signalStatus } from "../lib/stop-signals.mjs";
 import { helpFor } from "../help.mjs";
 
 export class ClusterUsageError extends Error {}
@@ -551,15 +552,14 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   // the cluster down starts nothing, so compose is given no secret for it:
   // each such variable is set to a text that says so, and what compose builds
   // from the file does not depend on it (`requiredVariables`).
-  let required;
+  let required, env;
   try {
-    const { requiredVariables } = await import("../lib/cluster/compose-file.mjs");
-    required = requiredVariables(readFileSync(file, "utf8"));
+    const { withoutSecrets } = await import("../lib/cluster/compose-file.mjs");
+    ({ env, required } = withoutSecrets(readFileSync(file, "utf8"), deps.env ?? process.env, NOT_READ_BY_DOWN));
   } catch (error) {
     errLog(`cloister cluster ${args.sub}: ${error.message}`);
     return 1;
   }
-  const env = { ...(deps.env ?? process.env), ...Object.fromEntries(required.map((name) => [name, NOT_READ_BY_DOWN])) };
 
   // Volumes survive by default: a `down` that silently destroyed DO SQLite
   // state would be an unrecoverable action behind a routine-looking verb.
@@ -578,7 +578,8 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       cwd: root, stdio: "inherit", env,
     });
     child.on("error", (e) => { errLog(`cloister cluster: ${e.message}`); res(1); });
-    child.on("close", (code) => res(code ?? 0));
+    // A compose that a signal ended is reported as a shell reports it.
+    child.on("close", (code, signal) => res(code ?? (signal ? signalStatus(signal) : 1)));
   });
 }
 
