@@ -12,12 +12,13 @@
 
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { nodeProgram } from "../fixtures/stand-ins.mjs";
 
 const HERE = import.meta.dirname;
 const CLOISTER = join(HERE, "../../../bin/cloister.mjs");
@@ -26,9 +27,6 @@ const FAKES = join(HERE, "fixtures/compose-up");
 const DECLARATION =
   '[metadata]\nname = "shop"\nversion = "0.1.0"\n\n[[bundles]]\nname = "router"\nkind = "external"\ntier = "cluster"\n\n' +
   '[bundles.external]\nimage = "cloister:0.1.0"\n';
-
-/** A word a POSIX shell reads as `text`. */
-const shellWord = (text) => `'${text.replaceAll("'", () => "'\\''")}'`;
 
 /**
  * Start `cloister cluster up` on a cluster directory of its own, with `env`
@@ -45,12 +43,7 @@ async function startUp({ env = {}, args = [] } = {}) {
   for (const made of [root, state, runTmp]) mkdirSync(made);
   writeFileSync(join(root, "cluster.toml"), DECLARATION);
   await generateClusterArtifacts({ root, env: {}, warn: () => {} });
-  const wrapper = (name, script) => {
-    const path = join(dir, name);
-    writeFileSync(path, `#!/bin/sh\nexec ${shellWord(process.execPath)} ${shellWord(join(FAKES, script))} "$@"\n`);
-    chmodSync(path, 0o755);
-    return path;
-  };
+  const wrapper = (name, script) => nodeProgram(join(dir, name), join(FAKES, script));
   const compose = wrapper("compose", "fake-compose.mjs");
   const composeLog = join(dir, "compose.log");
   const engineLog = join(dir, "engine.log");

@@ -15,9 +15,11 @@
  * cluster up`'s compose run (./cluster/compose-up.mjs) and a run of the Node
  * tests stop what they start here, and so does the dev launcher
  * (dev/cluster-dev.mjs).
+ *
+ * It starts nothing itself: `runInGroup` is given the function that starts a
+ * process, so the module that imports node:child_process is the one that
+ * starts processes, which lint:runtime-processes reads.
  */
-
-import { spawn as nodeSpawn } from "node:child_process";
 
 import { STOP_SIGNALS, signalStatus } from "./stop-signals.mjs";
 
@@ -43,6 +45,17 @@ export class StopRequested extends Error {
     /** The status a command that stops for it ends with. */
     this.exitCode = signal ? signalStatus(signal) : 1;
   }
+}
+
+/**
+ * What asked a command to stop, as the command says it: the signal, or that
+ * its output cannot be written, and why.
+ *
+ * @param {StopRequested} stop
+ */
+export function stopHeard(stop) {
+  const cause = /** @type {{code?: string, message?: string} | undefined} */ (stop.cause);
+  return cause ? `output cannot be written (${cause.code ?? cause.message})` : String(stop.signal);
 }
 
 /**
@@ -148,12 +161,13 @@ export function stopGroup(child, { graceMs = STOP_GRACE_MS } = {}) {
 /**
  * Run a program to its end, in a process group of its own, and stop the group
  * when `stop` is aborted. Its output is dropped and its standard error is the
- * command's, unless `stdout` and `stderr` say where each goes.
+ * command's, unless `stdout` and `stderr` say where each goes. `spawn` starts
+ * it: node:child_process's, or what stands in for it in a test.
  *
  * @param {string} command
  * @param {string[]} args
- * @param {{spawn?: Function, cwd?: string, env?: Record<string, string | undefined>,
- *          stdout?: Sink, stderr?: Sink, stop?: AbortSignal, graceMs?: number}} [options]
+ * @param {{spawn: Function, cwd?: string, env?: Record<string, string | undefined>,
+ *          stdout?: Sink, stderr?: Sink, stop?: AbortSignal, graceMs?: number}} options
  * @returns {Promise<{status: number | null, signal: string | null, stdout: string, stderr: string}>}
  *   with the text of each stream that was captured, and "" for one that was not
  * @throws the stop's reason when `stop` is aborted, once the group has ended or
@@ -161,8 +175,9 @@ export function stopGroup(child, { graceMs = STOP_GRACE_MS } = {}) {
  *   started
  */
 export async function runInGroup(command, args, {
-  spawn = nodeSpawn, cwd, env, stdout = "ignore", stderr = "inherit", stop, graceMs,
-} = {}) {
+  spawn, cwd, env, stdout = "ignore", stderr = "inherit", stop, graceMs,
+}) {
+  if (typeof spawn !== "function") throw new TypeError("runInGroup: spawn must be the function that starts a process");
   stop?.throwIfAborted();
   /** @param {Sink} sink */
   const stdio = (sink) => (sink === "ignore" || sink === "inherit" ? sink : "pipe");

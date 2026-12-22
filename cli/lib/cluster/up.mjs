@@ -42,7 +42,7 @@ import { dialerOf, hostNameOf, isHosted, placedConnections } from "./hosts.mjs";
 import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platform.mjs";
-import { hostRuntimeEnv, resolveHostRuntime } from "../runtime/compatibility-client.mjs";
+import { KILLED_HOST_RUNTIME, hostRuntimeEnv, resolveHostRuntime } from "../runtime/compatibility-client.mjs";
 import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
 import { MAX_UNIX_SOCKET_PATH } from "./connections.mjs";
 import { describeEdge, edgePorts, openEdgeListeners } from "./edge-relay.mjs";
@@ -240,9 +240,7 @@ export async function clusterUp({ root, env, deps = {} }) {
     }
     errLog(
       `cloister cluster up: SIGKILLed host runtimes ${left.map((run) => `${run.bundle} (pid ${run.child.pid})`).join(", ") || "none"}. ` +
-        `A krun worker from LLO 0.31 or later exits with its host runtime and takes its VM ` +
-        `with it (ley-line-open-f963e6). One installed before that can still be running: ` +
-        `check \`ps\` for leyline-krun-worker, and re-run \`cloister runtime install\`.`,
+        KILLED_HOST_RUNTIME,
     );
   };
   const onSignal = (sig) => {

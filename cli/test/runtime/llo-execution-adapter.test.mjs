@@ -296,6 +296,47 @@ test("the limits-revision gate reads the entry by name, not by position", () => 
   assert.throws(() => requireResourceLimitsRevision(undefined), /no such entry/);
 });
 
+test("LLO envelope client starts nothing once a stop has been asked for", async () => {
+  const daemon = fakeDaemon({
+    llo_execution_capabilities: V021_CAPABILITIES,
+    llo_execution_start: { runId: "run-1", state: "running" },
+  });
+  const stop = new AbortController();
+  const reason = new Error("stopped by SIGINT");
+  stop.abort(reason);
+  await assert.rejects(
+    runLloEnvelope("/run/llo.sock", writeEnvelope(envelope()), { connect: daemon.connect, stop: stop.signal }),
+    (error) => error === reason,
+  );
+  assert.deepEqual(daemon.sent.map((request) => request.op), ["llo_execution_capabilities"]);
+});
+
+test("an aborted signal ends a call to LLO at once, and one aborted before it connects nothing", async () => {
+  // A daemon that never answers.
+  let destroyed = 0;
+  let connected = 0;
+  const connect = () => {
+    connected += 1;
+    const socket = new EventEmitter();
+    socket.setEncoding = () => {};
+    socket.write = () => {};
+    socket.destroy = () => { destroyed += 1; };
+    return socket;
+  };
+  const giveUp = new AbortController();
+  const reason = new Error("stopped waiting");
+  const call = callLloJson("/run/llo.sock", lloExecutionRequest.inspect("run-1", 0), { connect, signal: giveUp.signal });
+  giveUp.abort(reason);
+  await assert.rejects(call, (error) => error === reason);
+  assert.deepEqual({ connected, destroyed }, { connected: 1, destroyed: 1 });
+
+  await assert.rejects(
+    callLloJson("/run/llo.sock", lloExecutionRequest.inspect("run-1", 0), { connect, signal: giveUp.signal }),
+    (error) => error === reason,
+  );
+  assert.equal(connected, 1, "an aborted call connects nothing");
+});
+
 test("LLO envelope client rejects an envelope without both generated objects", async () => {
   const root = mkdtempSync(join(work, "invalid-"));
   const envelopePath = join(root, "invalid.json");

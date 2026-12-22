@@ -133,14 +133,14 @@ running.
 
 | Rule | State |
 |---|---|
-| §1 foreground `up` stops everything on every observable exit path | built: `cluster up` (#287, `cloister-991e65`), and its compose run (`cloister-ca2582`, amendment below) |
+| §1 foreground `up` stops everything on every observable exit path | built: `cluster up` (#287, `cloister-991e65`), its compose run, and `runtime run` on either provider (`cloister-ca2582`, amendments below). A `runtime run` killed outright on LLO leaves its run to its ceiling (ADR-0079, amended 2026-12-22) |
 | §1 host TCP for `expose = "edge"` lives and dies with `up` | built (`cloister-991e65`): each edge port is reserved before anything starts, relays once its bundle is bound, and is closed before the runs stop. If `up` is killed, the OS closes the listeners; tested with real processes for SIGINT and `kill -9`. The relay is interim; replaced by LLO's publish channel (`ley-line-open-797917`, `cloister-79bdeb`). |
 | §1 worker stops with its supervisor; stop during boot | not built (`ley-line-open-f963e6`) |
 | §2 argv delivered exactly | built: LLO v0.30.0 delivers argv and environment byte for byte (ley-line-open-d4b07f). Cloister lowers a bundle's declared env into the plan (cloister-2af426). The parser refuses what no process can be given, by bundle and field and never by value, for every placement: a NUL in `entryPoint`, an argument, or an env row's name, value or path; an env row with no name; an "=" in a name; and a name declared twice (`assertEnvBindings`). |
 | §3 `up` distinguishes bound from healthy; health gates dependents | partly: `up` reports "bound", never "ready" (#287). Health checks and gating are not built. |
 | §4 declared grace period and enforced escalation | partly, for the compose run: `compose stop` kills a service once compose's grace period has passed, and a third signal runs `compose kill` (amendment below). No grace period is declared: cluster.toml has no field for one. Not built for a microVM |
 | §5 restart policy | not built. Any exit ends `up`. |
-| §6 ceiling stop reported distinctly | built (#287): the host runtime exits 124 and `up` names the ceiling. No guest output is printed for it (#289). "No ceiling" is not built (`ley-line-open-e6b1bb`). |
+| §6 ceiling stop reported distinctly | built (#287): the host runtime exits 124 and `up` names the ceiling. No guest output is printed for it (#289). "No ceiling" is not built (`ley-line-open-e6b1bb`). On LLO, `runtime run` reports a ceiling stop as a failure: LLO returns no reason for it (ADR-0079, amended 2026-12-22) |
 
 ## Rails to ship with the implementation
 
@@ -210,3 +210,57 @@ cluster stops at the second signal. The rails:
 `cli/test/cluster/compose-up-process.test.mjs` sends a real `up` each stop
 with real signals, and CI's compose-hold job sends them to a real compose
 (`dev/compose-up-images.mjs`).
+
+## Amendment 2026-12-22 — `runtime run` (`cloister-ca2582`)
+
+`cloister runtime run` runs one plan in the foreground, on whichever provider
+is set, and §1 holds it as it holds `cluster up`: what it started stops when
+it stops, on every exit path it can observe. Until this amendment the
+compatibility runtime shared cloister's signals and standard input, so a stop
+signal sent to cloister alone ended cloister and left the run. On LLO,
+`runtime run` stopped waiting after 30 seconds, a limit of its own that §4
+does not allow. It cancelled nothing, left each run it started for
+`runtime cleanup`, and ended with 0 for a run that failed, once its receipt
+verified.
+
+- **Every request to stop is heard,** on either provider: SIGINT, SIGTERM,
+  SIGHUP and SIGQUIT, and output that can no longer be written. With
+  `--stop-on-stdin-eof`, standard input closing asks as SIGTERM does.
+- **The compatibility runtime is held by a pipe.** The host runtime runs in a
+  process group of its own, with `--stop-on-stdin-eof` and a pipe for its
+  standard input that cloister holds and never writes. A `runtime run` killed
+  outright closes the pipe, and the host runtime cancels the run. cloister
+  passes each stop signal to the host runtime as heard, and any other request
+  as SIGTERM; the host runtime cancels the run and exits with 128 plus the
+  signal's number. The second request reports progress, and the third kills
+  the host runtime's group.
+- **On LLO, a stop is a cancel.** `runtime run` waits for the run with no
+  limit of its own: LLO holds the run to the `wallTimeMs` its grant resolves,
+  which it refuses as zero. The first request asks LLO to cancel the run, and
+  one heard before the start is sent starts nothing. Losing sight of the run
+  cancels it too, since cloister can no longer see it end. A cancel that
+  fails is named with the command that sends it again. The third request
+  stops the wait: each call to LLO in flight ends, and `runtime run` names
+  the run and the commands that collect and release it. A cancel and a
+  release each carry an idempotency key made from the run's id, so asking
+  again is the same request.
+- **A run is released once its receipt is printed.** LLO's collect only
+  reads, and leaves releasing the run (`cleanup`) to its caller. A run whose
+  receipt was not collected, did not verify or was not printed is kept, and
+  named, for whoever looks.
+- **The status says how `runtime run` ended.** A stop ends it with 128 plus
+  the number of the signal that asked, whatever the run did then, as
+  `cluster up`'s does: SIGTERM's for standard input closing, SIGPIPE's (141)
+  when the reader of its output is gone, and 1 when its output cannot be
+  written for another reason or after the third request. Otherwise it ends
+  with the host runtime's own status, or 128 plus the number of a signal that
+  ended the host runtime; on LLO, with 0 for a run that succeeded and whose
+  receipt was verified, printed and released, and 1 for any other end.
+
+A `runtime run` killed outright on LLO leaves its run running until its
+ceiling: an execution/v1 run is not tied to its caller, which only LLO can
+change (ADR-0079, amended 2026-12-22). The rails:
+`cli/test/runtime/runtime-run-process.test.mjs` sends a real `runtime run`
+each stop with real signals, against a host runtime that stops as the real
+one does (`cli/test/fixtures/fake-host-runtime.mjs`), and
+`cli/test/runtime/llo-run.test.mjs` holds the LLO path to a scripted LLO.

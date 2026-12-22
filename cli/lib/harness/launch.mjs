@@ -776,7 +776,7 @@ export function resolveNativeHelper({ root, env = process.env, access = accessSy
  * @returns {Promise<import("./types.mjs").DevIdentity>}
  * @throws the stop's reason when `stop` is aborted
  */
-export async function mintIdentity({ root, manifestPath, env, stop, spawn }) {
+export async function mintIdentity({ root, manifestPath, env, stop, spawn = nodeSpawn }) {
   const { status, signal, stdout } = await runInGroup(
     "cargo",
     ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"],

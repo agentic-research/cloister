@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { tableAdmits } from "../../../fixtures/platform-admits-table.mjs";
 import { clusterUp } from "../../../../lib/cluster/up.mjs";
 
-const fake = join(import.meta.dirname, "fake-host-runtime.mjs");
+const fake = join(import.meta.dirname, "../../../fixtures/fake-host-runtime.mjs");
 const code = await clusterUp({
   root: process.argv[2],
   env: "local",
