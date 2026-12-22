@@ -106,15 +106,24 @@ test("buildLaunchPlan lowers the declared port to a §6 grant, and the locked ar
 });
 
 test("buildLaunchPlan refuses a mutable OCI tag", () => {
+  // The row `cluster resolve` writes when an operator accepts a tag the
+  // registry did not resolve (mutableTagReason): no digest, and why.
   const mutable = structuredClone(lock);
   delete mutable.inputs.mache.oci.digest;
+  mutable.inputs.mache.oci.unresolved = "unauthorized";
   assert.throws(
     () => buildLaunchPlan(cluster, mutable, {
       bundle: "mache",
       workspace: "/workspace",
       controlSocket: "/tmp/mache.sock",
     }),
-    /immutable sha256 digest/,
+    /^Error: bundle "mache"'s image \S+ is pinned by its tag, not by a digest: \[inputs\.mache\.oci\] records why it has none \(unresolved = "unauthorized"\), and an image is run and imported by its digest alone/,
+  );
+  // A row with no digest that does not say why is no row a writer writes.
+  delete mutable.inputs.mache.oci.unresolved;
+  assert.throws(
+    () => buildLaunchPlan(cluster, mutable, { bundle: "mache", workspace: "/workspace", controlSocket: "/tmp/mache.sock" }),
+    { message: /\n {2}- \[inputs\.mache\.oci\]: it records no digest, and not why: a row with no digest says why, as unresolved\n/ },
   );
 });
 

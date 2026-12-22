@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // What a set of scripts does with the files it reads: each read, what the
-// program says of the name of the file it reads, and each place the text it
-// read is matched. lint/structured-parse.mjs decides which of those a parser
-// should read instead.
+// program says of the name of the file it reads, each place the text it read
+// is matched, and each place it is parsed. lint/structured-parse.mjs decides
+// which matches a parser should read instead, and which parses belong to a
+// file's one reader.
 //
 // TypeScript's parser reads every script, and the scripts are read as one
 // program, the way a taint analysis reads one (Semgrep's taint mode, CodeQL's
@@ -72,7 +73,8 @@
 // written through a second name for the object, a module held by a binding
 // written again, or a value carried by a call it does not model. A text
 // handed to such a call is no longer followed, which is what handing it to a
-// parser does.
+// parser does: a call of a parser (PARSER_MODULES' functions, and `JSON.parse`)
+// is where a text's reading ends, and is reported as such.
 
 import { posix } from "node:path";
 import ts from "typescript";
@@ -85,6 +87,10 @@ const READS = new Set(["readFileSync", "readFile"]);
 const FS_MODULES = new Set(["fs", "node:fs", "fs/promises", "node:fs/promises"]);
 const URL_MODULES = new Set(["url", "node:url"]);
 const CHILD_PROCESS_MODULES = new Set(["child_process", "node:child_process"]);
+
+/** The packages that parse a format this tree reads, and the functions of theirs that parse a text. */
+const PARSER_MODULES = new Set(["smol-toml", "yaml"]);
+const PARSER_FUNCTIONS = new Set(["parse", "parseAllDocuments", "parseDocument"]);
 
 /** `node:path`, by each name it is imported by. */
 const PATH_MODULES = new Set(["path", "node:path", "path/posix", "node:path/posix", "path/win32", "node:path/win32"]);
@@ -339,10 +345,13 @@ const EMPTY_GUARDS = new Map();
  * @returns {{
  *   matches: {sinkFile: string, sinkLine: number, sinkColumn: number, sinkText: string, op: string,
  *     readFile: string, readLine: number, names: string[], open: boolean}[],
+ *   parses: {sinkFile: string, sinkLine: number, sinkColumn: number, sinkText: string, op: string,
+ *     readFile: string, readLine: number, names: string[], open: boolean}[],
  *   reads: {file: string, line: number, names: string[], params: number, open: boolean}[],
  *   sources: Map<string, ts.SourceFile>,
- * }} each match of a read's text, with the endings its file's name may have and whether it may be
- *   a name the program does not say; and each read, with what its file's name is known to be
+ * }} each match of a read's text and each parse of it, with the endings its file's name may have
+ *   and whether it may be a name the program does not say; and each read, with what its file's
+ *   name is known to be
  */
 export function readFlow(files) {
   const modules = new Map();
@@ -604,6 +613,17 @@ export function readFlow(files) {
     if (ts.isIdentifier(callee)) return declarationOf(callee) === null ? READS.has(callee.text) : READS.has(fsFunction(callee));
     const member = memberOf(callee);
     return member !== null && READS.has(member.name);
+  };
+
+  /** Whether a call parses its first argument: a parser package's function, or the global `JSON`'s `parse`. */
+  const isParse = (call) => {
+    const callee = unwrap(call.expression);
+    const name = importedFunction(callee, PARSER_MODULES);
+    if (name !== null) return PARSER_FUNCTIONS.has(name);
+    const member = memberOf(callee);
+    if (member === null || member.name !== "parse") return false;
+    const receiver = unwrap(member.receiver);
+    return ts.isIdentifier(receiver) && receiver.text === "JSON" && declarationOf(receiver) === null;
   };
 
   // ── What the program writes, found once ────────────────────────────────
@@ -2168,18 +2188,21 @@ export function readFlow(files) {
 
   // ── Where a text is matched ────────────────────────────────────────────
 
+  // Where a text is parsed is recorded the same way, apart.
   const found = new Map();
+  const parsed = new Map();
   const record = (sink, node, facts) => {
     if (facts.names.length === 0 && !facts.open) return;
+    const into = sink.parse ? parsed : found;
     const key = `${uid(sink.call)}:${uid(node)}`;
-    const match = found.get(key);
+    const match = into.get(key);
     if (match) {
       match.names = [...new Set([...match.names, ...facts.names])];
       match.open ||= facts.open;
       return;
     }
     const at = position(sink.call);
-    found.set(key, {
+    into.set(key, {
       sinkFile: moduleOf(sink.call).path,
       sinkLine: at.line + 1,
       sinkColumn: at.character + 1,
@@ -2215,6 +2238,9 @@ export function readFlow(files) {
         if (member && (PATTERN_METHODS.has(member.name) || ASSERTIONS.has(member.name)) && node.arguments.length > 0) {
           follow({ call: node, op: `.${member.name}` }, flow(node.arguments[0], [], TEXT));
         }
+        if (isParse(node) && node.arguments.length > 0) {
+          follow({ call: node, op: unwrap(node.expression).getText(), parse: true }, flow(node.arguments[0], [], TEXT));
+        }
       }
       ts.forEachChild(node, visit);
     };
@@ -2249,5 +2275,5 @@ export function readFlow(files) {
   }
 
   const order = (a, b) => a.sinkFile.localeCompare(b.sinkFile) || a.sinkLine - b.sinkLine || a.sinkColumn - b.sinkColumn;
-  return { matches: [...found.values()].sort(order), reads, sources };
+  return { matches: [...found.values()].sort(order), parses: [...parsed.values()].sort(order), reads, sources };
 }

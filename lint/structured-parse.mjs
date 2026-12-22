@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // lint:structured-parse — a file in a format with a parser is parsed, not
-// matched by hand (cloister-2fb46a, cloister-ca2582).
+// matched by hand, and a file with one reader is parsed by it alone
+// (cloister-2fb46a, cloister-ca2582).
 //
 // ── The bug this is made of ───────────────────────────────────────────────
 //
@@ -49,6 +50,20 @@
 // an unrelated `.slice(`, passed a text matched thirteen lines down, and
 // never read a file another function listed.
 //
+// ── One reader ────────────────────────────────────────────────────────────
+//
+// Some files are parsed in one module, which every other module asks, so
+// every command reads the file alike (READERS). The lock, cluster.lock.toml,
+// is one: each command once parsed it itself, and read its rows its own way
+// (ADR-0083, amended 2026-12-22). lib/read-flow.mjs also says where a read's
+// text is parsed, by smol-toml, the yaml package or `JSON.parse`, and a
+// parse of a file whose name the program says ends in a READERS name is
+// refused anywhere but that name's reader, tests included: a test reads the
+// file as a command does. So is a row whose reader parses no such file, and,
+// over the whole tree, one whose reader is not a tracked script. No marker
+// exempts a parse: a reader that hands on the text as written serves a
+// caller that needs it so.
+//
 // ── The escape hatch ──────────────────────────────────────────────────────
 //
 // A comment that starts with `lint-allow-rawparse:` and says why a parser
@@ -84,6 +99,21 @@ export const PARSERS = [
   { ending: ".yml", format: "YAML", parser: "the yaml package's parse, or parseAllDocuments for a file of several" },
 ];
 
+/**
+ * Files one module parses: a file whose name ends in `name` is parsed in
+ * `reader` alone, and every other module reads it `through` the reader's
+ * functions, so every command reads it alike. Names are compared without
+ * case, as PARSERS' endings are.
+ */
+export const READERS = [
+  {
+    name: "cluster.lock.toml",
+    reader: "cli/lib/cluster/lockfile.mjs",
+    through: "readLock or readLockText, or previousLock to read a lock that is replaced as written",
+    decision: "ADR-0083, amended 2026-12-22",
+  },
+];
+
 /** The parser for a file name, or null when its format has none here. */
 export function parserFor(name) {
   const lower = name.toLowerCase();
@@ -112,19 +142,24 @@ const formatList = (formats) => {
 const parserList = (formats) => [...new Map(formats.map((p) => [p.format, p])).values()].map((p) => `${p.format}'s is ${p.parser}`).join("; ");
 
 /**
- * Each refusal across a set of scripts: a match no marker exempts, and a
- * marker that exempts nothing or gives no reason. Its kind says which: a
+ * Each refusal across a set of scripts: a match no marker exempts, a marker
+ * that exempts nothing or gives no reason, a parse of a file outside its one
+ * reader, and a reader that parses no such file. Its kind says which: a
  * match on a file in a format with a parser (`format`), on one whose name may
  * be (`maybe`), on one whose name the program does not say (`unnamed`), a
  * marker that exempts nothing (`unused-marker`) and one with no reason
- * (`bare-marker`); `formats` names the formats of the first two.
+ * (`bare-marker`), a parse outside the reader (`reader`) and a READERS row
+ * that holds nothing (`unread`); `formats` names the formats of the first
+ * two.
  *
  * @param {Map<string, string>} files
  * @param {ReturnType<typeof readFlow>} [flow]  what lib/read-flow.mjs says of `files`, when the caller has it
+ * @param {{readers?: typeof READERS, whole?: boolean}} [options]  the files with one reader, and whether
+ *   `files` is every tracked script, so a reader that is not among them is not one
  * @returns {{file: string, line: number, column: number, text: string, kind: string, formats: string[], reason: string}[]}
  */
-export function refusals(files, flow = readFlow(files)) {
-  const { matches, sources } = flow;
+export function refusals(files, flow = readFlow(files), { readers = READERS, whole = false } = {}) {
+  const { matches, parses, sources } = flow;
   const markers = new Map([...sources].map(([path, source]) => [path, markersIn(source, ALLOW_MARKER)]));
   const out = [];
   const used = new Set();
@@ -171,6 +206,34 @@ export function refusals(files, flow = readFlow(files)) {
       });
     }
   }
+  // A file with one reader: each parse of it elsewhere, and a row that holds nothing.
+  const parsing = new Set();
+  for (const parse of parses) {
+    for (const row of readers) {
+      const named = parse.names.filter((name) => name.toLowerCase().endsWith(row.name));
+      if (named.length === 0) continue;
+      if (parse.sinkFile === row.reader) {
+        parsing.add(row);
+        continue;
+      }
+      out.push({
+        file: parse.sinkFile, line: parse.sinkLine, column: parse.sinkColumn, text: parse.sinkText, kind: "reader", formats: [],
+        reason: `${parse.op} parses a file whose name ends in ${quoted(named)}, read at ${readAt(parse)}, which ${row.reader} ` +
+          `parses alone, so every command reads it alike (${row.decision}): read it through ${row.through}`,
+      });
+    }
+  }
+  for (const row of readers) {
+    if (parsing.has(row) || (!whole && !files.has(row.reader))) continue;
+    out.push({
+      file: row.reader, line: 1, column: 1, text: row.name, kind: "unread", formats: [],
+      reason: files.has(row.reader)
+        ? `READERS names this script the reader of a file whose name ends in ${JSON.stringify(row.name)}, and it parses none: ` +
+          "correct the row, or remove it"
+        : `READERS names ${row.reader} the reader of a file whose name ends in ${JSON.stringify(row.name)}, and it is not a ` +
+          "tracked script: correct the row, or remove it",
+    });
+  }
   for (const [file, list] of markers) {
     for (const marker of list) {
       const at = { file, line: marker.line, column: marker.column, text: marker.text, formats: [] };
@@ -211,16 +274,20 @@ export function program(root = ROOT) {
 
 /** Every refusal across the tracked tree: [{file, line, column, text, reason}]. */
 export function problems(root = ROOT) {
-  return refusals(program(root));
+  const files = program(root);
+  return refusals(files, readFlow(files), { whole: true });
 }
 
 if (startedAsScript(import.meta)) {
   const files = program();
-  const found = refusals(files);
+  const found = refusals(files, readFlow(files), { whole: true });
   if (found.length > 0) {
     console.error(`lint-structured-parse: ${found.length} problem(s):`);
     for (const p of found) console.error(`  ${p.file}:${p.line}:${p.column}: ${p.text}\n    ${p.reason}`);
     process.exit(1);
   }
-  console.log(`lint-structured-parse: every file that ${files.size} tracked scripts read and match is named, and parsed where it has a parser, or matched where a marker says why ✓`);
+  console.log(
+    `lint-structured-parse: every file that ${files.size} tracked scripts read and match is named, and parsed where it has a parser, ` +
+      `or matched where a marker says why, and ${READERS.map((row) => row.name).join(", ")} is parsed by its reader alone ✓`,
+  );
 }

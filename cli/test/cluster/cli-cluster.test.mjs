@@ -14,7 +14,6 @@ import { mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync
 import { tmpdir } from "node:os";
 import { join, resolve, dirname } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 
 import {
@@ -22,6 +21,7 @@ import {
 } from "../../commands/cluster.mjs";
 import { main as cliMain } from "../../index.mjs";
 import { SHARED_FILES } from "../../commands/init.mjs";
+import { readLock } from "../../lib/cluster/lockfile.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
@@ -129,7 +129,7 @@ test("resolve materializes lockfile pins from the selected cluster.toml", async 
     errLog: (line) => errors.push(line),
   });
   assert.equal(status, 0, errors.join("\n"));
-  const lock = parseToml(readFileSync(join(root, "cluster.lock.toml"), "utf8"));
+  const lock = readLock(join(root, "cluster.lock.toml"));
   assert.match(lock.inputs.fixture.sha256, /^sha256:[0-9a-f]{64}$/);
 });
 

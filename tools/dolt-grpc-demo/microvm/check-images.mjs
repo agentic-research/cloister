@@ -17,6 +17,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
+import { readLockText } from "../../../cli/lib/cluster/lockfile.mjs";
+
 const HERE = import.meta.dirname;
 const REPO = resolve(HERE, "../../..");
 const refFlag = process.argv.indexOf("--ref");
@@ -51,11 +53,12 @@ try {
   const failures = [];
   for (const [demo, images] of Object.entries(LOCKS)) {
     const show = (file) => execFileSync("git", ["-C", REPO, "show", `${ref}:tools/dolt-grpc-demo/${demo}/${file}`], { encoding: "utf8" });
-    const lock = parseToml(show("cluster.lock.toml"));
+    // Read as every command reads a lock (`readLockText`).
+    const lock = readLockText(show("cluster.lock.toml"), `${ref}:tools/dolt-grpc-demo/${demo}/cluster.lock.toml`);
     const cluster = parseToml(show("cluster.toml"));
     for (const image of images) {
       const declared = cluster.bundles.find((b) => b.name === image)?.external?.image;
-      const pinned = (lock.localBuilds ?? []).find((row) => row?.ref === declared)?.digest;
+      const pinned = (lock.localBuilds ?? []).find((row) => row.ref === declared)?.digest;
       const line = `${demo}/${image}: built ${built[image]}, ${demo}/cluster.lock.toml pins ${pinned}`;
       console.log(`${pinned === built[image] ? "ok  " : "DIFF"} ${line}`);
       if (pinned !== built[image]) failures.push(line);

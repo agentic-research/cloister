@@ -225,7 +225,6 @@
 //   2 — toolchain error (capnp eval / dynamic import failed, source unreadable, etc.)
 
 import { existsSync, readFileSync } from "node:fs";
-import { parse as parseToml } from "smol-toml";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
@@ -240,6 +239,7 @@ import { STATE_PATH, stateName } from "../cli/lib/cluster/state.mjs";
 import { GATEWAY_CONFIG_FILE, KEY_SOURCE_BINDING, keySourceVariable } from "../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_WORKER, gatewayHost } from "../cli/lib/cluster/gateway-host.mjs";
 import { lockedGeneratedBackends } from "../cli/lib/cluster/emit-gateway.mjs";
+import { readLock } from "../cli/lib/cluster/lockfile.mjs";
 import { renderGateway } from "../cli/lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../cli/lib/cluster/toml-to-cluster.mjs";
 import { UNWIRED_ADDRESS, configConnections, configHost, inputBindings } from "../cli/lib/cluster/workerd-bindings.mjs";
@@ -1908,10 +1908,12 @@ function checkInvariant16Inputs(cluster, config, hostName, written, violations) 
 
 // ADR-0038 (Inv 10): load each input's self-declared oci image from the
 // cluster directory's lockfile (resolve-inputs records packages[].oci there;
-// CLOISTER_LOCKFILE points a test at its own). Missing lockfile → empty map →
-// Inv 10 treats every image-less external bundle as un-derivable. An
-// unreadable one does the same and says why, as a warning: the reason is what
-// to fix.
+// CLOISTER_LOCKFILE points a test at its own), read as every command reads it
+// (`readLock`). Missing lockfile → empty map → Inv 10 treats every
+// image-less external bundle as un-derivable. One not read does the same and
+// says why, as a warning: the reason is what to fix, and a tracked lock no
+// command reads fails the gate in its own test
+// (cli/test/cluster/lock-reading.test.mjs).
 function loadOci(lockfile, warnings) {
   const byInput = new Map();
   // An input that publishes SEVERAL images names which bundle runs which, in
@@ -1919,16 +1921,16 @@ function loadOci(lockfile, warnings) {
   // `ociBundles`; without it the lockfile's `oci` is merely the FIRST artifact,
   // and a bundle that runs the second one has no derivable image at all.
   const byBundle = new Map();
-  if (!existsSync(lockfile)) return { byInput, byBundle };
   try {
+    const lock = readLock(lockfile);
+    if (lock === null) return { byInput, byBundle };
     // The one reading of the lock's pins, shared with compose and the runtime.
-    const { ociByInput, ociByBundle } = ociPins(parseToml(readFileSync(lockfile, "utf8")));
+    const { ociByInput, ociByBundle } = ociPins(lock);
     return { byInput: ociByInput, byBundle: ociByBundle };
   } catch (e) {
     // Warn-level invariant: a bad lockfile never fails the substrate lint.
-    warnings.push(
-      `${lockfile} was not read (${e.message}), so Inv 10 derives no image from it (ADR-0038).`,
-    );
+    // The reader's refusal names the file and each row it cannot read.
+    warnings.push(`${e.message}\nInv 10 derives no image from it (ADR-0038).`);
   }
   return { byInput, byBundle };
 }
@@ -2560,7 +2562,8 @@ async function checkDirectory(directory, shared) {
   if (!existsSync(file)) {
     let refusal = null;
     try {
-      const generatedBackends = await lockedGeneratedBackends(resolve(directory.root, "cluster.lock.toml"));
+      const lockfile = resolve(directory.root, "cluster.lock.toml");
+      const generatedBackends = await lockedGeneratedBackends(readLock(lockfile) ?? {}, lockfile);
       await renderGateway(cluster, generatedBackends, { template: resolve(REPO, "config.capnp"), warn: () => {} });
     } catch (e) {
       refusal = e.message;

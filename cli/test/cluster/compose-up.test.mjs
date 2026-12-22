@@ -340,7 +340,7 @@ test("a pin cluster.lock.toml has moved since the compose file was written is re
     // A lock that does not parse is named, never read as one with no pins.
     writeFileSync(join(root, "cluster.lock.toml"), "[[images]\n");
     const unparsed = await composeDrift({ root, file, env: {} });
-    assert.ok(unparsed.startsWith(`${join(root, "cluster.lock.toml")}: `), unparsed);
+    assert.ok(unparsed.startsWith(`${join(root, "cluster.lock.toml")} is not read: it is not TOML: `), unparsed);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

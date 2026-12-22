@@ -146,14 +146,13 @@ export async function lowerDir({ root, env }) {
   const { parseTomlToCluster, checkableBundle } = await import("../lib/cluster/toml-to-cluster.mjs");
   const { placementFor, requireManifest } = await import("../lib/cluster/connections.mjs");
   const { kubernetesWorkload, knativeWorkload, LOWERED_KINDS } = await import("../lib/cluster/emit-workload.mjs");
-  const { parse: parseToml } = await import("smol-toml");
+  const { readLock } = await import("../lib/cluster/lockfile.mjs");
   const cluster = await parseTomlToCluster(readFileSync(resolve(root, "cluster.toml"), "utf8"));
   const bundles = cluster.bundles.map(checkableBundle);
   const connections = cluster.connections ?? [];
   // The lock, from which with cluster.toml a workload's image is decided, as
   // every placement decides it, and run by digest (ADR-0083 §1).
-  const lockPath = resolve(root, "cluster.lock.toml");
-  const lock = existsSync(lockPath) ? parseToml(readFileSync(lockPath, "utf8")) : {};
+  const lock = readLock(resolve(root, "cluster.lock.toml")) ?? {};
   const written = [];
   const kept = [];
   const pending = [];
@@ -268,9 +267,8 @@ export async function emitK8sDir({ root, env, out, locked = false, failOn = [] }
     // Before anything is written: a locked lowering applies only pinned images (ADR-0083 §5).
     const { lockedManifestProblems } = await import("../lib/cluster/emit-k8s.mjs");
     const { decidedImage } = await import("../lib/oci-artifact.mjs");
-    const { parse: parseToml } = await import("smol-toml");
-    const lockPath = resolve(root, "cluster.lock.toml");
-    const lock = existsSync(lockPath) ? parseToml(readFileSync(lockPath, "utf8")) : {};
+    const { readLock } = await import("../lib/cluster/lockfile.mjs");
+    const lock = readLock(resolve(root, "cluster.lock.toml")) ?? {};
     // The image each bundle runs, as every placement decides it (ADR-0083 §1).
     const decided = new Map(manifests.map(({ bundle }) => [bundle, decidedImage(lock, bundle, cluster).source?.ref ?? ""]));
     const problems = lockedManifestProblems({ manifests, decided });

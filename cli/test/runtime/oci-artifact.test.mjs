@@ -13,9 +13,11 @@ import {
 } from "../../lib/oci-artifact.mjs";
 
 test("ociImageRef applies the one digest-version-bare precedence", () => {
+  // A row as the lock's readers hold it (heldLock): its identifier is the
+  // image's name, written as Docker reads it, never trimmed.
   assert.equal(
     ociImageRef({
-      identifier: " ghcr.io/art/mache ",
+      identifier: "ghcr.io/art/mache",
       version: "0.17.0",
       digest: `sha256:${"a".repeat(64)}`,
     }),
@@ -26,7 +28,7 @@ test("ociImageRef applies the one digest-version-bare precedence", () => {
     "ghcr.io/art/mache:0.17.0",
   );
   assert.equal(ociImageRef({ identifier: "ghcr.io/art/mache" }), "ghcr.io/art/mache");
-  assert.equal(ociImageRef({ identifier: " " }), null);
+  assert.equal(ociImageRef(undefined), null, "no row names no image");
 });
 
 test("isSha256Digest accepts only a complete sha256 content address", () => {
@@ -124,21 +126,33 @@ test("ociBundleClaims maps each bundle a multi-image producer names to its row",
   assert.equal(claims.get("dolt").input, "producer");
 });
 
-test("ociBundleClaims skips rows naming no bundle and reads an absent lock as none", () => {
-  const claims = ociBundleClaims({ inputs: { p: { ociBundles: [null, { identifier: "x" }, { bundle: "" }, { bundle: 7 }] } } });
-  assert.equal(claims.size, 0);
-  for (const lock of [undefined, null, {}, { inputs: {} }]) assert.equal(ociBundleClaims(lock).size, 0);
+test("ociBundleClaims reads a lock with no producer as none, and refuses a row it cannot read, by name", () => {
+  for (const lock of [{}, { inputs: {} }]) assert.equal(ociBundleClaims(lock).size, 0);
+  // A row naming no bundle was skipped, so the image it pins ran nowhere and
+  // nothing said so. Each is now refused where every command reads the lock.
+  const rows = [null, { identifier: "ghcr.io/o/x", digest: DIGEST("a") }, { bundle: "", identifier: "ghcr.io/o/x", digest: DIGEST("a") }];
+  assert.throws(() => ociBundleClaims({ inputs: { p: { ociBundles: rows } } }), {
+    message: /\n {2}- \[inputs\.p\] ociBundles is not a list of \[\[inputs\.p\.ociBundles\]\] tables\n/,
+  });
+  assert.throws(() => ociBundleClaims({ inputs: { p: { ociBundles: rows.slice(1) } } }), {
+    message: new RegExp(
+      "\\n {2}- \\[\\[inputs\\.p\\.ociBundles\\]\\] row 1: it names no bundle, the one that runs its image\\n" +
+        " {2}- \\[\\[inputs\\.p\\.ociBundles\\]\\] row 2: it names no bundle, the one that runs its image\\n",
+    ),
+  });
+  for (const lock of [undefined, null, []]) {
+    assert.throws(() => ociBundleClaims(lock), { message: /^cluster\.lock\.toml is not read: .*\n {2}- the lock is not a table\n/ });
+  }
 });
 
 test("ociBundleClaims refuses two producers naming one bundle, naming both", () => {
   const lock = { inputs: {
-    a: { ociBundles: [{ bundle: "dolt", identifier: "x/dolt" }] },
-    b: { ociBundles: [{ bundle: "dolt", identifier: "y/dolt" }] },
+    a: { ociBundles: [{ bundle: "dolt", identifier: "ghcr.io/x/dolt", digest: DIGEST("a") }] },
+    b: { ociBundles: [{ bundle: "dolt", identifier: "ghcr.io/y/dolt", digest: DIGEST("b") }] },
   } };
-  assert.throws(
-    () => ociBundleClaims(lock),
-    /bundle "dolt" is pinned by two multi-image producers, \[\[inputs.a.ociBundles\]\] and \[\[inputs.b.ociBundles\]\]; which one runs it would be a guess/,
-  );
+  assert.throws(() => ociBundleClaims(lock), {
+    message: /\n {2}- \[\[inputs\.b\.ociBundles\]\] row 1 \(bundle "dolt"\): \[\[inputs\.a\.ociBundles\]\] row 1 names the same bundle, and which image runs it would be a guess\n/,
+  });
 });
 
 test("ociPins gives compose and the lint the maps resolveBundleImage reads", () => {
@@ -148,15 +162,19 @@ test("ociPins gives compose and the lint the maps resolveBundleImage reads", () 
       ociBundles: [
         { bundle: "notme-identity", identifier: "ghcr.io/o/notme", digest: DIGEST("a") },
         { bundle: "notme-proxy", identifier: "ghcr.io/o/notme-proxy", digest: DIGEST("b") },
-        { bundle: "unnamed-image" },
       ],
     },
     mache: { oci: { identifier: "ghcr.io/o/mache", digest: DIGEST("c") } },
     docs: { sha256: "sha256:1" },
   } };
   const { ociByInput, ociByBundle } = ociPins(lock);
-  assert.deepEqual([...ociByInput.keys()], ["notme", "mache"]);
-  assert.deepEqual([...ociByBundle.keys()], ["notme-identity", "notme-proxy"], "a row with no identifier pins nothing");
+  assert.deepEqual([...ociByInput.keys()], ["notme", "mache"], "an input with no image pins none");
+  assert.deepEqual([...ociByBundle.keys()], ["notme-identity", "notme-proxy"]);
+  // A row naming no image was read as pinning nothing; it is refused, by name.
+  lock.inputs.notme.ociBundles.push({ bundle: "unnamed-image" });
+  assert.throws(() => ociPins(lock), {
+    message: /\n {2}- \[\[inputs\.notme\.ociBundles\]\] row 3 \(bundle "unnamed-image"\): it names no identifier, the image's name\n/,
+  });
   assert.equal(
     resolveBundleImage("", ["notme"], ociByInput, "notme-proxy", ociByBundle),
     `ghcr.io/o/notme-proxy@${DIGEST("b")}`,

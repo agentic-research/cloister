@@ -43,6 +43,8 @@ import { dirname, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
+import { readLock } from "../cli/lib/cluster/lockfile.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolvePath(HERE, "..");
 
@@ -66,6 +68,22 @@ function readToml(path) {
   }
 }
 
+// The lock, read as every command reads it (`readLock`).
+function readLockfile(path) {
+  let lock;
+  try {
+    lock = readLock(path);
+  } catch (e) {
+    console.error(`lint-lockfile-drift: ${e.message}`);
+    process.exit(2);
+  }
+  if (lock === null) {
+    console.error(`lint-lockfile-drift: missing ${path}`);
+    process.exit(2);
+  }
+  return lock;
+}
+
 function fileUrlToPath(url) {
   if (url.startsWith("file:///")) return "/" + url.slice("file:///".length);
   if (url.startsWith("file://"))  return url.slice("file://".length);
@@ -74,7 +92,7 @@ function fileUrlToPath(url) {
 
 function main() {
   const cluster = readToml(CLUSTER_TOML);
-  const lock    = readToml(LOCKFILE_TOML);
+  const lock    = readLockfile(LOCKFILE_TOML);
 
   const inputs = cluster.inputs ?? {};
   const locked = lock.inputs    ?? {};

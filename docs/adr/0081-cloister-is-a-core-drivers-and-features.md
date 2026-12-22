@@ -6,7 +6,7 @@ tags: [architecture, core, drivers, features, layering, tcb, budget]
 tracking-bead: cloister-ca2582
 # A coarse ceiling on core's size in lines, read by lint/layers.mjs (§4). A
 # tripwire, not a target: raising it is a change here that says why.
-core-budget: 26000
+core-budget: 27000
 relates_to:
   - 0002-edge-router-protocol-agnostic-backends.md
   - 0011-hypervisor-bundle-boundary.md
@@ -341,6 +341,28 @@ error, the authority each binding's requests name (`CoreEnv`), and the
 signals that ask a command to stop. Authority and content addressing shrank
 by 178 lines. No other driver or feature moved
 in. This ceiling sits 841 lines above core.
+
+**Raised from 26,000 to 27,000 on 2026-12-22.** With the lock read one way
+([ADR-0083](0083-every-placement-runs-images-by-digest-resolved-for-you.md),
+amended 2026-12-22 again), core is 26,052 lines, 52 over the ceiling; it was
+25,829 before, 670 lines above where the raise above left it. Each command
+that read `cluster.lock.toml` parsed it and read its rows itself. Now the
+declaration's reader does (`readLock`, `cli/lib/cluster/lockfile.mjs`), and
+holds each image row to the rows the lock's writers write (`heldLock`,
+`cli/lib/oci-artifact.mjs`). Those two files grew by 223 lines, and the
+drivers and features that read the lock shrank by 75: compose's by 16 and the
+microVM's by 32. Since the raise above, the declaration grew from 10,753
+lines to 11,189: an image reference read as Docker reads it, and the registry
+probe, which asks once more after a failed request and reads a 401's
+challenge as RFC 9110 writes one (`cli/lib/cluster/resolve-inputs.mjs`).
+Support grew from 1,285 lines to 1,491: a command a signal stopped ends by
+that signal (`cli/lib/child-processes.mjs`), a canonical path is written one
+way, and decimal and base64 texts are read by their grammar
+(`src/wire/decimal.ts`, `src/wire/base64.ts`). Audit grew from 3,554 lines to
+3,598, with a malformed receipt setting refused by name. Authority shrank
+from 4,464 lines to 4,452, as the lease counter came to have one writer, and
+credentials by 4. No driver or feature moved in. This ceiling sits 948 lines
+above core.
 
 What core must do is checked another way: by tests of its guarantees (§2),
 and by the import rule (§3), which keeps any one driver or feature out of
