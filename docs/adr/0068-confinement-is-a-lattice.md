@@ -37,13 +37,18 @@ lattice**. Its own schema says so without using the word:
 Five dimensions, each default-deny, is a *product* of five component
 semilattices:
 
-| §  | Dimension | Component order | Meet |
-|---|---|---|---|
-| §2 | `fs.allow` | prefix containment × rights `{read, write}` | longer path, intersected rights |
-| §3 | `network.allowHosts` | pattern subsumption (`*.d` over `x.d`) | the more specific pattern |
-| §4 | `port` | absent < bound; `0.0.0.0` over a concrete address | same port or nothing |
-| §6 | `unixSocket.allow` | exact path × rights `{connect, bind}` | intersected rights |
-| §5 | `credentialSource` | absent < one URI | same URI or nothing |
+| §  | Dimension | Component order | Meet | Meet in v1 |
+|---|---|---|---|---|
+| §2 | `fs.allow` | prefix containment × rights `{read, write}` | longer path, intersected rights | equal, or refused |
+| §3 | `network.allowHosts` | pattern subsumption (`*.d` over `x.d`) | the more specific pattern | equal, or refused |
+| §3 | `network.connectLocal` | | | set intersection |
+| §4 | `port` | absent < bound; `0.0.0.0` over a concrete address | same port or nothing | set intersection of canonical grants |
+| §6 | `unixSocket.allow` | exact path × rights `{connect, bind}` | intersected rights | equal, or refused |
+| §5 | `credentialSource` | absent < one URI | same URI or nothing | equal, or refused |
+
+*The order and meet columns are this ADR's proposal. The last column, and the
+`connectLocal` row, are the meet confinement/v1 has since defined, which `meet`
+implements (amendment 2026-12-22).*
 
 Bottom is `{version}` alone — total denial — and note that **⊥ is an ordinary
 valid document**, which is what lets fail-closed be a state rather than an error
@@ -67,7 +72,9 @@ solved; it stops existing.
 ## Decision
 
 1. **The ratchet is `meet`.** `cli/lib/harness/confinement-lattice.mjs` implements
-   it componentwise over the five dimensions.
+   it componentwise over the five dimensions. *Amended 2026-12-22: it implements
+   the meet confinement/v1 defines, which narrows `port` and `connectLocal` and
+   refuses a difference in any other dimension.*
 2. **The order is defined *via* meet** — `a ≤ b` iff `a ∧ b = a` — so there is
    one implementation of the ordering and no second opinion to drift from it.
 3. **Nothing is rewired yet.** This ADR ships the algebra and its properties. It
@@ -98,6 +105,8 @@ grant arrays and drops subsumed entries, so `normalize(d) ≠ d` byte-wise for
 every document cloister ships today — `confinementManifest()` emits neither
 sorted nor deduplicated. Two byte-different documents can denote the same grant
 set. Equality-on-bytes conflates the representation with the thing represented.
+*Amended 2026-12-22: `normalize` is removed, and this reason now holds for the
+dimensions v1 gives no meet (below).*
 
 Each dimension needs a stated ≤ for this to be implementable on LLO's side, and
 this ADR's table is the proposal. §7 canonical serialization is unaffected — it
@@ -109,12 +118,14 @@ documents are compared *with*.
 - `cli/lib/harness/confinement-lattice.mjs` — `meet`, `ratchet`, `leq`,
   `normalize`, `bottom`. Beside the emitter, under the same
   `lint:harness-types` strictness, per ADR-0067's finding that a check agreeing
-  with a document nobody emits proves nothing.
+  with a document nobody emits proves nothing. *Amended 2026-12-22: `meet`,
+  `ratchet` and `leq`, on v1's meet.*
 - `cli/test/harness/confinement-lattice.test.mjs`. The laws are
   quantified over a corpus that includes the **real emitted documents**; the
   closure property drives each meet through the vendored confinement/v1 schema
   using ADR-0067's L1 validator, so a narrowed state no runner would accept
-  fails here rather than at exec time.
+  fails here rather than at exec time. *Amended 2026-12-22: and the meet is held
+  to every meet and refusal ley-line-open's vectors pin.*
 
 ### Two findings from mutation-testing the properties
 
@@ -179,7 +190,8 @@ consensus problem we do not have.
   ADR deliberately does not answer.
 - `normalize(d) ≠ d` for shipped documents is now a stated fact rather than a
   latent surprise. Normalizing the emitter's output would change the digest and
-  invalidate every minted cert, for no gain.
+  invalidate every minted cert, for no gain. *Amended 2026-12-22: `normalize`
+  is removed, since a document's own meet in v1 is its §7 canonical form.*
 
 ## What this does not fix
 
@@ -194,3 +206,49 @@ consensus problem we do not have.
   naming the mathematics is not having built it.
 - **Anything about what the model did inside the isolate.** ADR-0065's limit
   applies unchanged.
+
+## Amendment 2026-12-22 — v1 defines the meet, and `meet` is it (`cloister-ca2582`)
+
+ley-line-open answered part of the ask. confinement/v1 now defines the meet of
+two documents (README §7 "Meet", in the release cloister pins):
+
+- §4 `port` and §3 `network.connectLocal` meet by **set intersection** of
+  canonical grants. A grant survives when both documents carry it, so an
+  omitted address and an explicit `127.0.0.1` do not meet, and neither do
+  `0.0.0.0` and an address it covers. An empty intersection omits the clause.
+- **Every other dimension must be equal.** v1 defines no meet for path
+  prefixes, host patterns, socket modes or vault backends, and a runner MUST
+  refuse to meet two documents that differ in one, naming the dimension,
+  rather than invent a rule.
+
+`meet` was this ADR's componentwise algebra, which met the dimensions v1
+refuses, ordered `port` by the interfaces a grant reaches, read no `port`
+list, and dropped `connectLocal`. It is now v1's meet. Every meet and refusal
+the pinned release's vectors carry holds it, in both operand orders, as §9
+holds a second implementation, and a vector file a later release adds is read
+without an edit. `leq` and `ratchet` are defined through it. The tests hold
+the laws over a corpus that includes the emitted documents, and hold a
+refusal to be the same whichever document is first.
+
+What changes in the argument:
+
+- **The table is a proposal**, now beside what v1 defines. The code
+  implements neither the proposed meets nor the proposed `port` order: a meet
+  that invented them would decide policy no document stated, and its
+  refinement is one no conforming runner computes.
+- **The ratchet narrows listeners and local connections only.** A restriction
+  in any other dimension is refused. The motivating case, a network grant
+  narrowed after a protected read, waits on ley-line-open defining a meet for
+  `allowHosts`, which joins refinement as the ask.
+- **The second reason holds for the dimensions v1 refuses.** §7 rule 5 sorts
+  the list clauses, so two orders of them are one canonical form and one
+  digest. Two orders of the same path grants are still two documents, and v1
+  refuses their meet.
+- **`normalize` and `bottom` are removed.** A document's meet with itself is
+  its §7 canonical form, and the order v1's meet induces has no least
+  document: it orders two documents only when they agree in every dimension
+  but the two list clauses, so `{version}` alone is below only the documents
+  that declare nothing else. The mutation-testing
+  findings above were made on the proposed algebra; the second of them, that
+  the laws check consistency and only named examples check correctness, is
+  why the vectors are held case by case.
