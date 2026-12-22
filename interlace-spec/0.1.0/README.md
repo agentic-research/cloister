@@ -83,6 +83,17 @@ cached or older copy of this README should treat these as binding.
    using an empty-string value when no rotation is in flight. The JSON
    wire form MAY omit the field entirely in the same case. §1.3 now
    spells this out explicitly to head off implementor confusion.
+4. **`ts_str` is the timestamp the caller signed** (§4.1). §4.1 wrote
+   `ts_str` as decimal Unix-ms without saying whose clock. It is the
+   request's `X-Signet-Ts` (§3.1), the value the request signature
+   covers (§3.2), as `nonce_b64` is the header's nonce. The chain is
+   what a peer reconstructs and compares with the actor's
+   (`ref-impl-py/interlace/lease.py`), and a peer knows the timestamps
+   it signed, not the actor's clock. The vectors agree: the genesis
+   observation in `test-vectors/lease-counter.json` is the request of
+   `test-vectors/lease-envelope.json`, its nonce and its timestamp,
+   under the cert that binds the key that signed it. `updated_at` is
+   the actor's clock. §4.1 now says so.
 
 The cloister-side threat-model document (`docs/security/threat-model.md`
 §7.7.e) inherits the same "alphabetical keys" wording as item (1); it
@@ -442,7 +453,10 @@ four ASCII fields, *no separator*:
   or 64 zeros at genesis).
 - `cert_fp` — 64 lowercase hex chars (`sha256_hex` of cert DER).
 - `nonce_b64` — base64url no-padding (same value as in the header).
-- `ts_str` — decimal Unix-ms (no padding, no separator).
+- `ts_str` — the request's `X-Signet-Ts` (§3.1), the timestamp the
+  caller signed: decimal Unix-ms, identical to the header value as in
+  §3.2 (no padding, no separator). Not the actor's clock, which
+  `updated_at` records.
 
 Genesis: when no row exists for the peer, treat `prev_chain_hash` as
 `"00...0"` (64 zeros) and `prev_seq` as `0`. The first observation

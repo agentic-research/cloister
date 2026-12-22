@@ -375,6 +375,15 @@ export class TrustStore extends DurableObject<Env> {
    *      wrong). Wrapping the two writes in a single `transactionSync`
    *      closes this window.
    *
+   * Two times, two uses (ADR-0007, amendment 2026-12-22):
+   *
+   *   - `signedTs` is the `X-Signet-Ts` the caller signed (interlace-spec
+   *     0.1.0 §3.1). The chain folds it, as it folds the header's nonce
+   *     (§4.1), so a peer reconstructs each step from what it sent.
+   *   - `nowMs` is the gateway's clock when it verified the request: the
+   *     row's `updated_at`, and the time the ledger records the nonce at,
+   *     which its retention is measured on.
+   *
    * Return values:
    *
    *   - `{ replayed: true }`  — duplicate (cert_fp, nonce); caller MUST
@@ -402,10 +411,11 @@ export class TrustStore extends DurableObject<Env> {
    * `interlace-spec/0.1.0/test-vectors/lease-counter.json`.
    */
   async verifyLeaseAndAdvanceChain(args: {
-    peerFp: string;
-    certFp: string;
-    nonce:  string;
-    ts:     number;
+    peerFp:   string;
+    certFp:   string;
+    nonce:    string;
+    signedTs: number;
+    nowMs:    number;
   }): Promise<
     | { replayed: true }
     | { replayed: false; seq: number; last_chain_hash: string }
@@ -421,7 +431,7 @@ export class TrustStore extends DurableObject<Env> {
         args.peerFp,
         args.certFp,
         args.nonce,
-        args.ts,
+        args.signedTs,
       );
 
       // Atomic write: nonce ledger + counter UPSERT in one txn. Throwing
@@ -431,7 +441,7 @@ export class TrustStore extends DurableObject<Env> {
       let replayed = false;
       try {
         this.ctx.storage.transactionSync(() => {
-          const nonceResult = recordSeenNonceHelper(this.db, args.certFp, args.nonce, args.ts);
+          const nonceResult = recordSeenNonceHelper(this.db, args.certFp, args.nonce, args.nowMs);
           if (!nonceResult.fresh) {
             replayed = true;
             throw REPLAY_SENTINEL;
@@ -440,7 +450,7 @@ export class TrustStore extends DurableObject<Env> {
             this.db,
             args.peerFp,
             args.certFp,
-            args.ts,
+            args.nowMs,
             step.seq,
             step.last_chain_hash,
           );

@@ -209,7 +209,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
   it("genesis call: returns seq=1 + computed chain hash, NOT replayed", async () => {
     const stub = freshStub();
     const r = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-1", ts: 1_000,
+      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-1", signedTs: 1_000, nowMs: 1_000,
     });
     expect(r.replayed).toBe(false);
     if (!r.replayed) {
@@ -221,10 +221,10 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
   it("second call: monotonic seq advance + chain extension", async () => {
     const stub = freshStub();
     await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-1", ts: 1_000,
+      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-1", signedTs: 1_000, nowMs: 1_000,
     });
     const r2 = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-2", ts: 2_000,
+      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-2", signedTs: 2_000, nowMs: 2_000,
     });
     expect(r2.replayed).toBe(false);
     if (!r2.replayed) {
@@ -235,7 +235,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
   it("duplicate (cert_fp, nonce) returns replayed:true; chain does NOT advance", async () => {
     const stub = freshStub();
     const r1 = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-dup", ts: 1_000,
+      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-dup", signedTs: 1_000, nowMs: 1_000,
     });
     expect(r1.replayed).toBe(false);
     if (r1.replayed) throw new Error("first call should not be replayed");
@@ -248,7 +248,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     // Replay the same (cert_fp, nonce). MUST be rejected and MUST NOT
     // advance the counter.
     const r2 = await stub.verifyLeaseAndAdvanceChain({
-      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-dup", ts: 2_000,
+      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-dup", signedTs: 2_000, nowMs: 2_000,
     });
     expect(r2.replayed).toBe(true);
 
@@ -257,6 +257,29 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     const afterReplay = await stub.getLeaseCounter(PEER_FP);
     expect(afterReplay?.seq).toBe(1);
     expect(afterReplay?.last_chain_hash).toBe(headHashBefore);
+  });
+
+  it("folds the timestamp the caller signed; updated_at and the replay ledger take the gateway's clock", async () => {
+    // ADR-0007, amendment 2026-12-22: a peer reconstructs the chain from
+    // the X-Signet-Ts it signed, and the gateway reads the request later.
+    const stub = freshStub();
+    const signedTs = 1_000;
+    const nowMs = 100_000;
+    const r = await stub.verifyLeaseAndAdvanceChain({
+      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-clock", signedTs, nowMs,
+    });
+    if (r.replayed) throw new Error("first call should not be replayed");
+    expect(r.last_chain_hash).toBe(await nextChainHash(ZERO_HASH, CERT_FP, "nonce-clock", signedTs));
+    expect((await stub.getLeaseCounter(PEER_FP))?.updated_at).toBe(nowMs);
+
+    // The ledger records the nonce at the gateway's clock: pruning every
+    // nonce recorded before a time between the two keeps it, so the same
+    // envelope is still refused.
+    expect(await stub.pruneSeenNonces((signedTs + nowMs) / 2)).toBe(0);
+    const replay = await stub.verifyLeaseAndAdvanceChain({
+      peerFp: PEER_FP, certFp: CERT_FP, nonce: "nonce-clock", signedTs, nowMs: nowMs + 1,
+    });
+    expect(replay.replayed).toBe(true);
   });
 
   it("concurrent calls for one peer advance one chain: seq 1..N, each step folding the one before", async () => {
@@ -268,10 +291,12 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
     // chain they leave.
     const stub = freshStub();
     const N = 16;
-    const calls = Array.from({ length: N }, (_, i) => ({ nonce: `concurrent-${i}`, ts: 1_000 + i }));
+    const calls = Array.from({ length: N }, (_, i) => ({ nonce: `concurrent-${i}`, signedTs: 1_000 + i }));
     const results = await Promise.all(calls.map(async (call) => ({
       call,
-      result: await stub.verifyLeaseAndAdvanceChain({ peerFp: PEER_FP, certFp: CERT_FP, ...call }),
+      result: await stub.verifyLeaseAndAdvanceChain({
+        peerFp: PEER_FP, certFp: CERT_FP, ...call, nowMs: 5_000,
+      }),
     })));
 
     const steps = results
@@ -284,7 +309,7 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
 
     let head = ZERO_HASH;
     for (const step of steps) {
-      expect(step.hash).toBe(await nextChainHash(head, CERT_FP, step.nonce, step.ts));
+      expect(step.hash).toBe(await nextChainHash(head, CERT_FP, step.nonce, step.signedTs));
       head = step.hash;
     }
     const row = await stub.getLeaseCounter(PEER_FP);
@@ -304,6 +329,8 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
 
     // Drive the writer through the spec inputs, from genesis. The chain
     // head after each step must match the spec's `expected_last_chain_hash`.
+    // Each vector's ts_ms is the time its request was signed; the gateway
+    // reads each request 5 s later, which the chain does not fold.
     const stub = freshStub();
     const SPEC_PEER_FP = "sha256:spec-vector-peer";
     let head = ZERO_HASH;
@@ -311,7 +338,8 @@ describe("TrustStore.verifyLeaseAndAdvanceChain (RPC, cloister-ee51b8)", () => {
       // Each vector continues the chain the one before it left.
       expect(v.inputs.prev_chain_hash).toBe(head);
       const r = await stub.verifyLeaseAndAdvanceChain({
-        peerFp: SPEC_PEER_FP, certFp: v.inputs.cert_fp, nonce: v.inputs.nonce_b64, ts: v.inputs.ts_ms,
+        peerFp: SPEC_PEER_FP, certFp: v.inputs.cert_fp, nonce: v.inputs.nonce_b64,
+        signedTs: v.inputs.ts_ms, nowMs: v.inputs.ts_ms + 5_000,
       });
       expect(r.replayed).toBe(false);
       if (!r.replayed) {

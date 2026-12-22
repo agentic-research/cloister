@@ -1,6 +1,7 @@
 /// <reference types="@cloudflare/vitest-pool-workers/types" />
 import { env, runInDurableObject } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import leaseCounterVectors from "../../interlace-spec/0.1.0/test-vectors/lease-counter.json";
 import {
   ERR_BAD_REQUEST_SIG,
   ERR_CA_UNAVAILABLE,
@@ -758,6 +759,38 @@ describe("verifyAndUpsertLease", () => {
     const after = await trustStub.getLeaseCounter("sha256:abc123def456");
     expect(after).not.toBeNull();
     expect(after?.seq).toBeGreaterThan(beforeSeq);
+  });
+
+  it("the counter chain folds the X-Signet-Ts the caller signed: the spec's envelope request leaves the spec's genesis hash", async () => {
+    // ADR-0007, amendment 2026-12-22; interlace-spec 0.1.0 §4.1. The
+    // SAMPLE_* request is the spec's: its cert is lease-counter.json's
+    // fixed cert, and its nonce and X-Signet-Ts are the genesis vector's.
+    // The gateway reads it 5 s after it was signed, inside the ±60 s
+    // bound. A peer derives the chain from what it signed, so the head
+    // is the spec's; only updated_at records the gateway's clock.
+    const genesis = leaseCounterVectors.vectors.find((v) => v.seq === 1);
+    if (!genesis) throw new Error("lease-counter.json holds no genesis vector");
+    expect(genesis.inputs.nonce_b64).toBe(SAMPLE_NONCE_B64);
+    expect(genesis.inputs.ts_ms).toBe(SAMPLE_TS_MS);
+
+    const nowMs = SAMPLE_TS_MS + 5_000;
+    const req = new Request(SAMPLE_URL, { method: SAMPLE_METHOD, headers: happyHeaders() });
+    const result = await verifyAndUpsertLease({
+      req, body: SAMPLE_BODY_JSON, id: 1,
+      method: "tools/call", params: SAMPLE_PARAMS,
+      env, bundle: makeBundle(), nowMs,
+    });
+    if ("code" in result) throw new Error(`expected ok, got ${result.code}: ${result.message}`);
+    expect(result.certFp).toBe(genesis.inputs.cert_fp);
+
+    const trustStub = env.TRUST_STORE.get(env.TRUST_STORE.idFromName("cluster"));
+    expect(await trustStub.getLeaseCounter("sha256:abc123def456")).toEqual({
+      peer_fingerprint: "sha256:abc123def456",
+      seq:              genesis.seq,
+      last_chain_hash:  genesis.expected_last_chain_hash,
+      last_cert_fp:     genesis.inputs.cert_fp,
+      updated_at:       nowMs,
+    });
   });
 });
 
