@@ -104,7 +104,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const route = new McpEdgeRoute([NOOP_BACKEND]);
     const { request, body, nowMs } = await signedMcpRequest({
       method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
       url: "https://example.com/mcp",
       tsMs: Date.now(),
     });
@@ -146,7 +146,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const route = new McpEdgeRoute([NOOP_BACKEND]);
     const { request } = await signedMcpRequest({
       method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
       url: "https://example.com/mcp",
       tsMs: Date.now(),
     });
@@ -172,7 +172,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       const route = new McpEdgeRoute([NOOP_BACKEND]);
       const { request } = await signedMcpRequest({
         method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
         url: "https://example.com/mcp",
         tsMs: Date.now(),
       });
@@ -222,7 +222,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       const route = new McpEdgeRoute([NOOP_BACKEND]);
       const { request } = await signedMcpRequest({
         method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
         url: "https://example.com/mcp",
         tsMs: Date.now(),
       });
@@ -262,7 +262,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       const route = new McpEdgeRoute([NOOP_BACKEND]);
       const { request } = await signedMcpRequest({
         method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
         url: "https://example.com/mcp",
         tsMs: Date.now(),
       });
@@ -319,7 +319,7 @@ describe("integration: receipt emission on POST /mcp", () => {
       const route = new McpEdgeRoute([NOOP_BACKEND]);
       const { request } = await signedMcpRequest({
         method: "tools/call",
-        params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+        params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
         url: "https://example.com/mcp",
         tsMs: Date.now(),
       });
@@ -388,7 +388,7 @@ describe("integration: receipt emission on POST /mcp", () => {
     const route = new McpEdgeRoute([NOOP_BACKEND]);
     const { request } = await signedMcpRequest({
       method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
       url: "https://example.com/mcp",
       tsMs: Date.now() - 5_000,
     });
@@ -521,7 +521,7 @@ async function receiptFor(backend: ToolBackend) {
   const route = new McpEdgeRoute([backend]);
   const { request } = await signedMcpRequest({
     method: "tools/call",
-    params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+    params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "receipted" } },
     url: "https://example.com/mcp",
     tsMs: Date.now(),
   });

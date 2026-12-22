@@ -8,11 +8,15 @@
 // like `bead_create` does NOT run as a single intra-DO INSERT. The
 // production sequence is:
 //
-//   1. Build canonical `bead/v1` bytes from the bead-create params,
-//      a pre-allocated id, and timestamps.
+//   0. Read the call's arguments by bead_create's schema, the one its
+//      `tools/list` entry is generated from (`toolArguments`). A call it
+//      refuses is refused here, -32602, and nothing is written.
+//   1. Build canonical `bead/v1` bytes from the arguments, a pre-allocated
+//      id, and timestamps.
 //   2. `BlobStore.put(bytes) → digest`   — idempotent CAS per ADR-0003.
-//   3. `BeadStore.bead_create({id, content_hash: digest, ...})`
-//                                         — per-repo DO write, ACID.
+//   3. `BeadStore.writeBead(bead, digest)` — per-repo DO write, ACID: the
+//      row is the bead step 1 hashed, every field of it, so the digest
+//      recomputed from the row is the one the attestation names.
 //   4. `TrustStore.applyAttestation({contentHash: digest, peerFp, scope,
 //                                    cert, sig, prevSelfRef, prevPeerRef,
 //                                    nowMs})`
@@ -51,10 +55,13 @@
 //
 // ## Failure semantics
 //
+//   - The arguments are not the schema's → refused (-32602) before step 1;
+//     nothing is written.
 //   - BlobStore.put throws (sentinel digest in test mode) → orchestrator
 //     short-circuits; no BeadStore/TrustStore writes; bubble JsonRpcInvocationError.
-//   - BeadStore.bead_create returns JSON-RPC error → orchestrator
-//     short-circuits; bubble JsonRpcInvocationError; no TrustStore write.
+//   - BeadStore.writeBead fails (it answers `ok: false`, or the call to it
+//     throws) → orchestrator short-circuits; bubble JsonRpcInvocationError
+//     (-32603); no TrustStore write.
 //     The BlobStore put already landed (idempotent CAS); a retry produces
 //     the same digest. Per §13.4 invariant: "BeadStore failure short-
 //     circuits before TrustStore is touched."
@@ -62,9 +69,10 @@
 //     enqueues `pending_attestations` and returns SUCCESS to the caller.
 //     The bead row stays committed. Retry pump drains the queue.
 
-import type { Env, JsonRpcRequest, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.ts";
+import type { Env, JsonRpcResponse, Bead, BeadPriority, BeadState } from "../types.ts";
 import { addressed } from "../core-env.ts";
 import {
+  INTERNAL_ERROR,
   JsonRpcInvocationError,
   boundedUpstreamText,
   isTextBlock,
@@ -76,13 +84,13 @@ import {
 import { beadCanonicalBytesV1 } from "../storage/bead-canonical.ts";
 import type { Digest } from "../storage/types.ts";
 import { BLOB_PUT_FAULT_DIGEST, blobStoreStub } from "../blob-store.ts";
+import { beadStoreStub, type WriteBeadResult } from "../beads.ts";
 import { trustStoreStub } from "../trust-store.ts";
+import { toolArguments } from "../tool-schemas/arguments.ts";
+import type { ArgsOf } from "../tool-schemas/index.ts";
 import { logEvent } from "../obs/log.ts";
 import { hexEncode } from "../wire/hex.ts";
-import {
-  MAX_DECLARED_ORIGINS, MAX_ORIGIN_URI_LENGTH, OriginBoundsError,
-  declaredOrigin, serializeOrigins, unionOrigins,
-} from "../wire/origin.ts";
+import { declaredOrigin, serializeOrigins, unionOrigins } from "../wire/origin.ts";
 
 /**
  * Lease + cert material passed from the verified lease envelope to the
@@ -138,13 +146,13 @@ function generateBeadId(): string {
  *                    on a retry.
  *   - updated_at   — equal to `created_at` at create time
  *
- * The `nowMs` parameter is `Date.now()` from the calling context. SQLite
- * formats datetime as `YYYY-MM-DD HH:MM:SS` (UTC); we render it that way
- * so the bead row's stored timestamps match what BeadStore would have
- * inserted with `datetime('now')`. Determinism across the orchestrator
- * (canonical bytes) + BeadStore (row insert) is critical: a third party
- * recomputing `digest(canonical(bead))` from the row alone must get the
- * same value the attestation references.
+ * The `nowMs` parameter is `Date.now()` from the calling context, rendered
+ * as SQLite writes `datetime('now')`, `YYYY-MM-DD HH:MM:SS` (UTC), the form
+ * of every other row's timestamps. The row BeadStore writes is this bead,
+ * its timestamps included (`BeadStore.writeBead`), not stamped by the
+ * store's own clock: a third party recomputing `digest(canonical(bead))`
+ * from the row alone must get the value the attestation references, and
+ * two clocks agree only within a second.
  */
 function formatSqliteUtcNow(nowMs: number): string {
   const d = new Date(nowMs);
@@ -210,59 +218,41 @@ function buildBead(args: {
  * only for having identified the peer. A caller therefore cannot reach
  * origin-attested by declaring anything at all — that requires an origin cloister
  * minted because it performed the fetch, which is phase 2.
+ *
+ * The declaration is the one bead_create's schema read (`toolArguments`):
+ * each origin a string of at least one character and at most
+ * `MAX_ORIGIN_URI_LENGTH`, and at most `MAX_DECLARED_ORIGINS` of them
+ * (threat model §21.5). A declaration the schema refuses is refused with the
+ * call, whole: none is dropped and none is cut.
  */
 export function buildContentOrigins(
-  toolArgs: Record<string, unknown>,
+  args: ArgsOf<"bead_create">,
   peerFp: string,
 ): ReturnType<typeof unionOrigins> {
-  const raw = Array.isArray(toolArgs["origins"]) ? (toolArgs["origins"] as unknown[]) : [];
-  // Bound BEFORE filtering, so a caller cannot hide a huge declaration behind
-  // mostly-malformed entries and land under the cap after the filter.
-  if (raw.length > MAX_DECLARED_ORIGINS) {
-    throw new OriginBoundsError(
-      `bead_create: ${raw.length} declared origins exceeds the ${MAX_DECLARED_ORIGINS} cap ` +
-      `(threat model §21.5). Refused rather than truncated — keeping the first ` +
-      `${MAX_DECLARED_ORIGINS} would record a provenance claim narrower than the one made.`,
-    );
-  }
-  const declared = raw.filter((u): u is string => typeof u === "string" && u !== "");
-  for (const uri of declared) {
-    if (uri.length > MAX_ORIGIN_URI_LENGTH) {
-      throw new OriginBoundsError(
-        `bead_create: a declared origin is ${uri.length} chars, over the ` +
-        `${MAX_ORIGIN_URI_LENGTH} cap (threat model §21.5).`,
-      );
-    }
-  }
-  return unionOrigins(declared.map((uri) => declaredOrigin(uri, peerFp)));
+  return unionOrigins((args.origins ?? []).map((uri) => declaredOrigin(uri, peerFp)));
 }
 
 export async function runBeadCreateOrchestrator(args: {
-  toolArgs:   Record<string, unknown>;
+  toolArgs:   unknown;
   env:        Env;
   context:    BeadCreateContext;
   nowMs:      number;
 }): Promise<{ id: string; title: string; state: BeadState; content_hash: Digest }> {
-  const a = args.toolArgs;
-  const repo = String(a.repo ?? "");
+  // ── Step 0: the call's arguments, as bead_create's schema reads them. One
+  //           it refuses is refused here (-32602), before anything is
+  //           written; `repo` is one of them, and names the bead's store.
+  const a = toolArguments("bead_create", args.toolArgs);
   const origins = buildContentOrigins(a, args.context.peerFp);
-  if (!repo) {
-    throw new JsonRpcInvocationError(
-      -32602,
-      "bead_create: repo is required (key for BeadStore DO instance)",
-    );
-  }
-
-  // ── Step 0: shape the bead struct (deterministic, retry-safe inputs).
-  const id = generateBeadId();
-  const title       = String(a.title ?? "");
-  const description = String(a.description ?? "");
-  const priority    = Number(a.priority ?? 0) as BeadPriority;
-  const labels      = Array.isArray(a.labels) ? (a.labels as string[]).slice() : [];
-  const created_by  = a.created_by != null ? String(a.created_by) : undefined;
   const bead = buildBead({
-    id, title, description, priority, labels, created_by, repo,
-    nowMs: args.nowMs,
+    id:          generateBeadId(),
+    title:       a.title,
+    description: a.description ?? "",
+    // The schema holds a priority to an integer from 0 to 4.
+    priority:    (a.priority ?? 0) as BeadPriority,
+    labels:      [...(a.labels ?? [])],
+    created_by:  a.created_by,
+    repo:        a.repo,
+    nowMs:       args.nowMs,
   });
 
   // ── Step 1: BlobStore.put — idempotent CAS. Same canonical bytes →
@@ -274,7 +264,7 @@ export async function runBeadCreateOrchestrator(args: {
     digest = await blobStore.put(canonicalBytes);
   } catch (err) {
     throw new JsonRpcInvocationError(
-      -32603,
+      INTERNAL_ERROR,
       `bead_create: BlobStore.put failed: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
@@ -283,7 +273,7 @@ export async function runBeadCreateOrchestrator(args: {
   // BLOB_PUT_FAULT_DIGEST header in src/blob-store.ts.
   if (digest === BLOB_PUT_FAULT_DIGEST) {
     throw new JsonRpcInvocationError(
-      -32603,
+      INTERNAL_ERROR,
       "bead_create: BlobStore.put faulted (test-only sentinel)",
     );
   }
@@ -299,8 +289,8 @@ export async function runBeadCreateOrchestrator(args: {
   if (backend === "do") emitBeadStoreDoDeprecationWarningOnce();
   const beadResult: { id: string; title: string; state: BeadState } =
     backend === "rsry"
-      ? await createBeadViaRsry(args.env, { ...a, id, repo, content_hash: digest })
-      : await createBeadViaBeadStoreDO(args.env, repo, { ...a, id, repo, content_hash: digest });
+      ? await createBeadViaRsry(args.env, { ...a, id: bead.id, content_hash: digest })
+      : await writeBeadToBeadStore(args.env, bead, digest);
 
   // ── Step 3: TrustStore.applyAttestation — singleton DO. We recompute
   //           prev_self_ref from the CURRENT chain head (per the
@@ -369,7 +359,7 @@ export async function runBeadCreateOrchestrator(args: {
       // cloister-dea77c — the bead_id link makes the §13.4 chain audit
       // queryable.
       throw new JsonRpcInvocationError(
-        -32603,
+        INTERNAL_ERROR,
         `bead_create: TrustStore.applyAttestation failed AND pending enqueue failed for bead ${beadResult.id} ` +
         `(content_hash=${digest}): ${err instanceof Error ? err.message : String(err)}`,
       );
@@ -438,37 +428,28 @@ export function __resetBeadStoreDoWarnedForTest(): void {
 }
 
 /**
- * Legacy Step 2 — BeadStore DurableObject write, per-repo, ACID. The
- * pre-allocated id + content_hash flow through so the row references the
- * same digest the attestation will reference. Throws JsonRpcInvocationError
- * on JSON-RPC error response (§13.4 short-circuit invariant — no TrustStore
- * write if BeadStore failed).
+ * Legacy Step 2 — BeadStore DurableObject write, per-repo, ACID. The store
+ * writes the bead step 1 hashed, as it is, with the digest, so the row is
+ * what the attestation names (`BeadStore.writeBead`). Throws
+ * JsonRpcInvocationError when the write fails or the store cannot be
+ * reached (§13.4 short-circuit invariant — no TrustStore write if BeadStore
+ * failed).
  */
-async function createBeadViaBeadStoreDO(
+async function writeBeadToBeadStore(
   env:    Env,
-  repo:   string,
-  params: Record<string, unknown>,
+  bead:   Bead,
+  digest: Digest,
 ): Promise<{ id: string; title: string; state: BeadState }> {
-  const beadStoreStub = env.BEAD_STORE.get(env.BEAD_STORE.idFromName(repo));
-  const innerReq: JsonRpcRequest = {
-    jsonrpc: "2.0",
-    method:  "bead_create",
-    params,
-    id:      0,
-  };
-  const beadRes = await beadStoreStub.fetch(new Request("https://internal/", {
-    method:  "POST",
-    body:    JSON.stringify(innerReq),
-    headers: { "content-type": "application/json" },
-  }));
-  const beadBody = await beadRes.json() as JsonRpcResponse;
-  if (beadBody.error !== undefined) {
-    throw new JsonRpcInvocationError(
-      beadBody.error.code,
-      `bead_create: BeadStore.bead_create failed: ${beadBody.error.message}`,
-    );
+  let written: WriteBeadResult;
+  try {
+    written = await beadStoreStub(env, bead.repo).writeBead(bead, digest);
+  } catch (err) {
+    written = { ok: false, message: err instanceof Error ? err.message : String(err) };
   }
-  return beadBody.result as { id: string; title: string; state: BeadState };
+  if (!written.ok) {
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, `bead_create: BeadStore.writeBead failed: ${written.message}`);
+  }
+  return { id: bead.id, title: bead.title, state: bead.state };
 }
 
 /**
@@ -524,14 +505,14 @@ export async function createBeadViaRsry(
       res = await fetch(url, { method: "POST", body, headers });
     } else {
       throw new JsonRpcInvocationError(
-        -32603,
+        INTERNAL_ERROR,
         "bead_create rsry-mode: neither ROSARY_BUNDLE service binding nor ROSARY_MCP_URL is wired",
       );
     }
   } catch (e) {
     if (e instanceof JsonRpcInvocationError) throw e;
     throw new JsonRpcInvocationError(
-      -32603,
+      INTERNAL_ERROR,
       `bead_create rsry-mode: rsry unreachable: ${e instanceof Error ? e.message : String(e)}`,
     );
   }
@@ -553,7 +534,7 @@ export async function createBeadViaRsry(
   const result = upstreamToolResult(body2.result);
   if (result.isError === true) {
     throw new JsonRpcInvocationError(
-      -32603,
+      INTERNAL_ERROR,
       `bead_create: rsry_bead_create failed: ${boundedUpstreamText(textOf(result)) || "it wrote no text"}`,
     );
   }
@@ -564,7 +545,7 @@ export async function createBeadViaRsry(
     const texts = result.content.filter(isTextBlock);
     if (texts.length !== 1 || result.content.length !== 1) {
       throw new JsonRpcInvocationError(
-        -32603,
+        INTERNAL_ERROR,
         "bead_create rsry-mode: rsry's result holds no structured content and not one text block",
       );
     }
@@ -572,17 +553,17 @@ export async function createBeadViaRsry(
       parsed = JSON.parse(texts[0]!.text) as { id?: string; title?: string; state?: BeadState };
     } catch (e) {
       throw new JsonRpcInvocationError(
-        -32603,
+        INTERNAL_ERROR,
         `bead_create rsry-mode: rsry returned non-JSON tool result: ${e instanceof Error ? e.message : String(e)}`,
       );
     }
   }
   if (typeof parsed !== "object" || parsed === null) {
-    throw new JsonRpcInvocationError(-32603, "bead_create rsry-mode: rsry's result is not a bead row");
+    throw new JsonRpcInvocationError(INTERNAL_ERROR, "bead_create rsry-mode: rsry's result is not a bead row");
   }
   if (typeof parsed.id !== "string") {
     throw new JsonRpcInvocationError(
-      -32603,
+      INTERNAL_ERROR,
       "bead_create rsry-mode: rsry response missing `id` field",
     );
   }

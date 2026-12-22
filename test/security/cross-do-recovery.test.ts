@@ -9,7 +9,7 @@
 // design doc. This file exercises the full pipeline:
 //
 //   1. BlobStore.put       (digest)                          — idempotent CAS
-//   2. BeadStore.bead_create (bead row references digest)    — per-repo ACID
+//   2. BeadStore.writeBead (bead row references digest)      — per-repo ACID
 //   3. TrustStore.applyAttestation (attestation row)         — INJECTED FAIL
 //   4. Caller enqueues pending_attestations after step 3      — retry queue
 //   5. Drain pending retries; attestation now lands           — recovery
@@ -94,8 +94,8 @@ const clusterTrustStore = () =>
 //
 //   - BlobStore.put faulted → JsonRpcInvocationError with
 //     "BlobStore.put faulted (test-only sentinel)" / "BlobStore.put failed"
-//   - BeadStore.bead_create returned a JSON-RPC error → JsonRpcInvocationError
-//     with "BeadStore.bead_create failed"
+//   - BeadStore.writeBead threw → JsonRpcInvocationError
+//     with "BeadStore.writeBead failed"
 //   - TrustStore.applyAttestation failed → orchestrator catches + enqueues;
 //     return shape says success with attestationOk=false, pendingEnqueued=true
 //
@@ -105,7 +105,7 @@ const clusterTrustStore = () =>
 interface PipelineResult {
   /** Digest from BlobStore.put. `null` if step 1 short-circuited (e.g. BlobStore fault). */
   digest:          Digest | null;
-  /** Bead id from BeadStore.bead_create. `null` if step 1 or 2 short-circuited. */
+  /** Bead id the orchestrator wrote. `null` if step 1 or 2 short-circuited. */
   bead_id:         string | null;
   /** Which step failed, or null if the pipeline completed. */
   failedStep:      "blobStorePut" | "beadStoreWrite" | "applyAttestation" | null;
@@ -164,7 +164,7 @@ async function runBeadCreatePipeline(args: {
         pendingEnqueued: false,
       };
     }
-    if (/BeadStore\.bead_create/.test(err.message)) {
+    if (/BeadStore\.writeBead/.test(err.message)) {
       return {
         digest:          null,
         bead_id:         null,
@@ -481,7 +481,7 @@ describe("cross-DO recovery (cloister-fff647, wired to production orchestrator i
     const peer = freshPeer("bead-fault");
     const repoPath = repo();
 
-    // ── Step A: inject fault for the next BeadStore.bead_create call.
+    // ── Step A: inject fault for the next BeadStore.writeBead call.
     installFault("beadStoreWrite");
 
     // ── Step B: drive bead_create. Step 1 (BlobStore) succeeds; step 2

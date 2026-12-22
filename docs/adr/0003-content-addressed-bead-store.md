@@ -240,6 +240,32 @@ for low-write-volume mutable indices. The immutable layer is untouched.
 See [ADR-0002 amendment 2026-05-11](0002-edge-router-protocol-agnostic-backends.md#amendment--2026-05-11-cloister-cabd57)
 for the routing-side write-up.
 
+## Amendment 2026-12-22 — the row is the bead that was hashed (cloister-ca2582)
+
+`bead_create`'s orchestrator (`src/routes/bead-create-orchestrator.ts`) builds
+a bead, puts its canonical bytes in `BlobStore`, and writes the row with the
+digest. The row was written by the store's JSON-RPC `bead_create`, which took
+the fields it was passed and stamped `created_at` and `updated_at` with its
+own clock, so the row and the bytes the digest is over could disagree on the
+time. The store now takes the bead itself through a typed call,
+`BeadStore.writeBead(bead, digest)`, and writes every field of it, its
+timestamps included: the digest recomputed from the row is the row's
+`content_hash`, `BlobStore` holds the row's canonical bytes, and the
+attestation names that digest (`test/routes/bead-create-orchestrator.test.ts`).
+The bead is made of the arguments `bead_create`'s schema takes (ADR-0006,
+amended 2026-12-22).
+
+The store's JSON-RPC `bead_create`, which serves the tool when the lease gate
+is off (dev mode with no authority, ADR-0053), takes no id and no digest from
+its caller: it makes the id and writes no `content_hash`, so a row that holds
+a digest is one the orchestrator wrote from the bead it hashed.
+
+`content_hash` names the bead as created. `bead_update`, `bead_close` and
+`bead_comment` change the row in place (a comment moves its `updated_at`)
+and write no blob, which this ADR's write-blob-then-CAS-ref work item
+replaces; until it lands, a row changed since it was created holds the
+digest of its first state.
+
 ## See also
 
 - [ADR-0001](0001-workerd-mcp-gateway.md) — workerd choice; this ADR

@@ -32,7 +32,7 @@ import type { EdgeRoute } from "../router.ts";
 import type { OriginSet } from "../wire/origin.ts";
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../types.ts";
 import { okResponse, errResponse } from "../types.ts";
-import { INVALID_PARAMS, JsonRpcInvocationError, valueResult, writtenToolResult, type ToolBackend } from "../backends.ts";
+import { INTERNAL_ERROR, INVALID_PARAMS, JsonRpcInvocationError, valueResult, writtenToolResult, type ToolBackend } from "../backends.ts";
 import { pickAllowedOrigin } from "../cors.ts";
 import { logEvent } from "../obs/log.ts";
 import {
@@ -688,7 +688,7 @@ export class McpEdgeRoute implements EdgeRoute {
         return okResponse(req.id, writtenToolResult(valueResult(result)));
       } catch (e) {
         if (e instanceof JsonRpcInvocationError) return errResponse(req.id, e.code, e.message);
-        return errResponse(req.id, -32603, e instanceof Error ? e.message : String(e));
+        return errResponse(req.id, INTERNAL_ERROR, e instanceof Error ? e.message : String(e));
       }
     }
 
@@ -709,7 +709,7 @@ export class McpEdgeRoute implements EdgeRoute {
       return okResponse(req.id, writtenToolResult(await backend.invoke(name, args, env, peerFp)));
     } catch (e) {
       if (e instanceof JsonRpcInvocationError) return errResponse(req.id, e.code, e.message);
-      return errResponse(req.id, -32603, e instanceof Error ? e.message : String(e));
+      return errResponse(req.id, INTERNAL_ERROR, e instanceof Error ? e.message : String(e));
     }
   }
 

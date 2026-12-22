@@ -5,7 +5,7 @@
 //
 // Wire-shape:
 //   1. POST /mcp with a signed envelope, tools/call bead_create
-//      → orchestrator runs (BlobStore.put → BeadStore.bead_create →
+//      → orchestrator runs (BlobStore.put → BeadStore.writeBead →
 //        TrustStore.applyAttestation)
 //   2. GET /interlace/peers/<actor_fp>
 //      → JSONL stream of the peer's attestation chain

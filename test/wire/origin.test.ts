@@ -11,7 +11,6 @@ import {
   declaredOrigin,
   MAX_DECLARED_ORIGINS,
   MAX_ORIGIN_URI_LENGTH,
-  OriginBoundsError,
   deriveConfidence,
   fetchedOrigin,
   originsDigest,
@@ -22,6 +21,8 @@ import {
   unvouchedOrigin,
 } from "../../src/wire/origin.ts";
 import { buildContentOrigins } from "../../src/routes/bead-create-orchestrator.ts";
+import { INVALID_PARAMS, JsonRpcInvocationError } from "../../src/backends.ts";
+import { toolArguments } from "../../src/tool-schemas/arguments.ts";
 
 const PEER = "sha256:" + "a".repeat(64);
 const TRUSTED = new Set([CLOISTER_AUTHORITY]);
@@ -163,21 +164,35 @@ describe("parseOrigins", () => {
 // to be origin-unknown, correctly, while the orchestrator unioned the submitter
 // into every set and so never produced an empty one. The function was tested and
 // the path was not, so silence derived origin-attested in production while the
-// suite stayed green. These drive the real composition.
+// suite stayed green. These drive the real composition: the call's arguments,
+// read by bead_create's schema as the orchestrator reads them, then built.
+
+/** The content origins of a bead_create called with these arguments. */
+function declared(args: Record<string, unknown>): ReturnType<typeof buildContentOrigins> {
+  return buildContentOrigins(toolArguments("bead_create", { repo: "/repos/r", title: "t", ...args }), PEER);
+}
+
+/** How a bead_create called with these arguments is refused. */
+function refusal(args: Record<string, unknown>): JsonRpcInvocationError {
+  try {
+    declared(args);
+  } catch (error) {
+    if (error instanceof JsonRpcInvocationError) return error;
+    throw error;
+  }
+  throw new Error("bead_create's schema took the arguments");
+}
 
 describe("buildContentOrigins — the bead_create path", () => {
   it("silence derives origin-unknown, NOT attested — the inverted incentive", () => {
-    const origins = buildContentOrigins({ title: "t" }, PEER);
+    const origins = declared({});
     expect(origins).toEqual([]);
     expect(deriveConfidence(origins, TRUSTED)).toBe("origin-unknown");
   });
 
   it("honesty ranks ABOVE silence — declaring an untrusted source is rewarded", () => {
-    const silent = deriveConfidence(buildContentOrigins({}, PEER), TRUSTED);
-    const honest = deriveConfidence(
-      buildContentOrigins({ origins: ["https://evil.example/x"] }, PEER),
-      TRUSTED,
-    );
+    const silent = deriveConfidence(declared({}), TRUSTED);
+    const honest = deriveConfidence(declared({ origins: ["https://evil.example/x"] }), TRUSTED);
     expect(silent).toBe("origin-unknown");
     expect(honest).toBe("origin-asserted");
     // The ordering IS the property. If these are ever equal, or inverted, a
@@ -194,16 +209,20 @@ describe("buildContentOrigins — the bead_create path", () => {
       { origins: ["https://a.example/", "https://b.example/"] },
       { origins: [`interlace:peer/${PEER}`] },
     ]) {
-      const c = deriveConfidence(buildContentOrigins(args, PEER), TRUSTED);
+      const c = deriveConfidence(declared(args), TRUSTED);
       expect(c).not.toBe("origin-attested");
       expect(mayAttestFully(c)).toBe(false);
     }
   });
 
-  it("ignores malformed declarations rather than trusting them", () => {
-    const origins = buildContentOrigins({ origins: ["", 42, null, "https://ok.example/"] }, PEER);
-    expect(origins).toHaveLength(1);
-    expect(origins[0]?.uri).toBe("https://ok.example/");
+  it("refuses a malformed declaration whole, neither trusting nor dropping any of it", () => {
+    // Dropping the entries that are not well formed would record a claim
+    // narrower than the one made, as truncating would (§21.5).
+    for (const origins of [[""], [42], [null], ["", "https://ok.example/"], "https://ok.example/"]) {
+      const refused = refusal({ origins });
+      expect(refused.code, JSON.stringify(origins)).toBe(INVALID_PARAMS);
+      expect(refused.message, JSON.stringify(origins)).toContain("bead_create: invalid arguments: origins");
+    }
   });
 });
 
@@ -234,22 +253,29 @@ describe("§21.5 — declared origins are bounded, and REFUSED not truncated", (
     // reads complete while missing sources, which is the failure mode the whole
     // vocabulary exists to prevent.
     const many = Array.from({ length: MAX_DECLARED_ORIGINS + 1 }, (_, i) => `https://e.example/${i}`);
-    expect(() => buildContentOrigins({ origins: many }, PEER)).toThrow(OriginBoundsError);
+    expect(refusal({ origins: many }).code).toBe(INVALID_PARAMS);
   });
 
-  it("counts BEFORE filtering, so malformed padding cannot hide the size", () => {
-    const padded = Array.from({ length: MAX_DECLARED_ORIGINS + 1 }, () => null);
-    expect(() => buildContentOrigins({ origins: padded }, PEER)).toThrow(OriginBoundsError);
+  it("counts before reading the entries, so a declaration over the bound is one problem whatever it holds", () => {
+    // Each entry the schema refuses is a problem it reports, so an entry read
+    // before the count would make the refusal as large as the declaration.
+    const padded = Array.from({ length: 100_000 }, () => null);
+    const refused = refusal({ origins: padded });
+    expect(refused.code).toBe(INVALID_PARAMS);
+    expect(refused.message.startsWith("bead_create: invalid arguments: origins: ")).toBe(true);
+    expect(refused.message.split("; ")).toHaveLength(1);
   });
 
-  it("refuses an over-long single URI", () => {
+  it("refuses an over-long single URI, and takes one at the bound", () => {
     const long = "https://e.example/" + "a".repeat(MAX_ORIGIN_URI_LENGTH);
-    expect(() => buildContentOrigins({ origins: [long] }, PEER)).toThrow(OriginBoundsError);
+    expect(refusal({ origins: [long] }).code).toBe(INVALID_PARAMS);
+    const atBound = "https://e.example/".padEnd(MAX_ORIGIN_URI_LENGTH, "a");
+    expect(declared({ origins: [atBound] })).toHaveLength(1);
   });
 
   it("accepts a declaration at exactly the cap — the bound is not off by one", () => {
     const atCap = Array.from({ length: MAX_DECLARED_ORIGINS }, (_, i) => `https://e.example/${i}`);
-    expect(buildContentOrigins({ origins: atCap }, PEER)).toHaveLength(MAX_DECLARED_ORIGINS);
+    expect(declared({ origins: atCap })).toHaveLength(MAX_DECLARED_ORIGINS);
   });
 });
 

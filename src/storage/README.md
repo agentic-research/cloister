@@ -63,7 +63,7 @@ no helpers in this dir today.
 flowchart LR
     BCO["bead-create-orchestrator"]
     BLOB["BlobStore.put<br/>(workerd.ts)"]
-    BEAD["BeadStore.bead_create<br/>(per-repo DO)"]
+    BEAD["BeadStore.writeBead<br/>(per-repo DO)"]
     TRUST["TrustStore.applyAttestation<br/>(singleton DO)"]
     PEND["pending-attestations<br/>(retry queue)"]
 

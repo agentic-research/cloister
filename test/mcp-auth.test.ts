@@ -190,9 +190,10 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // and `bead_create` fell through to the post-gate dispatch error.
     // The cross-DO orchestrator interceptor now handles `bead_create`
     // INSIDE McpEdgeRoute (regardless of backends), so the call now
-    // succeeds end-to-end: BlobStore.put → BeadStore.bead_create →
+    // succeeds end-to-end: BlobStore.put → BeadStore.writeBead →
     // TrustStore.applyAttestation. The new "lease gate passed" signal
-    // is "HTTP 200 with a successful bead-create result body".
+    // is "HTTP 200 with a successful bead-create result body", for a
+    // call whose arguments are bead_create's schema's.
     _resetCache();
     const root = await makeRootKey();
     const bundle = await makeBundleResponder(root.privateKey);
@@ -200,7 +201,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
 
     const { request } = await signedMcpRequest({
       method: "tools/call",
-      params: { name: "bead_create", arguments: { repo: "/repos/foo" } },
+      params: { name: "bead_create", arguments: { repo: "/repos/foo", title: "leased" } },
       tsMs: Date.now(),  // real wall-clock — works because cert.not_after = 2049
     });
 
@@ -226,6 +227,31 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     expect(orchestratorResult.state).toBe("open");
   });
 
+  it("answers a leased bead_create whose arguments its schema refuses with -32602, naming each problem", async () => {
+    // The orchestrator reads the arguments by the schema tools/list gives
+    // before it writes anything (src/routes/bead-create-orchestrator.ts).
+    _resetCache();
+    const root = await makeRootKey();
+    const bundle = await makeBundleResponder(root.privateKey);
+    const { request } = await signedMcpRequest({
+      method: "tools/call",
+      params: { name: "bead_create", arguments: { repo: "/repos/foo", labels: "one" } },
+      tsMs: Date.now(),
+    });
+    const res = await new McpEdgeRoute([]).handle(request, envWith(
+      { INTERLACE_ROOT_PUBKEY: root.publicKeyB64 },
+      async () => Response.json(bundle),
+    ));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { result?: unknown; error?: { code: number; message: string } };
+    expect(body.result).toBeUndefined();
+    expect(body.error?.code).toBe(-32602);
+    const prefix = "bead_create: invalid arguments: ";
+    expect(body.error?.message.startsWith(prefix)).toBe(true);
+    const problems = body.error!.message.slice(prefix.length).split("; ");
+    expect(problems.map((problem) => problem.slice(0, problem.indexOf(":")))).toEqual(["title", "labels"]);
+  });
+
   // The lease signs the body's bytes as sent (interlace-spec 0.1.0 §3.2), and
   // the route verifies the bytes that arrive, before any decoding: a byte
   // order mark the caller sent is in what it signed, and decoding drops it.
@@ -234,7 +260,7 @@ describe("McpEdgeRoute.handlePost — lease gate (INTERLACE_ROOT_PUBKEY set)", (
     // A bead_create call whose JSON-RPC id is a string holding `idBytes`.
     const callWithId = (idBytes: number[]) => new Uint8Array([
       ...utf8('{"jsonrpc":"2.0","id":"'), ...idBytes,
-      ...utf8('","method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/foo"}}}'),
+      ...utf8('","method":"tools/call","params":{"name":"bead_create","arguments":{"repo":"/repos/foo","title":"leased"}}}'),
     ]);
 
     async function handled(request: Request): Promise<Response> {

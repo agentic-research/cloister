@@ -13,7 +13,8 @@ export const toolSchemas: Record<string, unknown> = {
     "type": "object",
     "properties": {
       "repo": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       },
       "id": {
         "type": "string"
@@ -29,7 +30,8 @@ export const toolSchemas: Record<string, unknown> = {
     "type": "object",
     "properties": {
       "repo": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       },
       "id": {
         "type": "string"
@@ -52,7 +54,8 @@ export const toolSchemas: Record<string, unknown> = {
     "type": "object",
     "properties": {
       "repo": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       },
       "title": {
         "type": "string"
@@ -66,6 +69,7 @@ export const toolSchemas: Record<string, unknown> = {
         "maximum": 4
       },
       "labels": {
+        "maxItems": 64,
         "type": "array",
         "items": {
           "type": "string"
@@ -73,6 +77,15 @@ export const toolSchemas: Record<string, unknown> = {
       },
       "created_by": {
         "type": "string"
+      },
+      "origins": {
+        "maxItems": 64,
+        "type": "array",
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        }
       }
     },
     "required": [
@@ -85,7 +98,8 @@ export const toolSchemas: Record<string, unknown> = {
     "type": "object",
     "properties": {
       "repo": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       },
       "state": {
         "type": "string",
@@ -106,7 +120,8 @@ export const toolSchemas: Record<string, unknown> = {
     "type": "object",
     "properties": {
       "repo": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       },
       "query": {
         "type": "string"
@@ -122,7 +137,8 @@ export const toolSchemas: Record<string, unknown> = {
     "type": "object",
     "properties": {
       "repo": {
-        "type": "string"
+        "type": "string",
+        "minLength": 1
       },
       "id": {
         "type": "string"
@@ -148,6 +164,7 @@ export const toolSchemas: Record<string, unknown> = {
         "maximum": 4
       },
       "labels": {
+        "maxItems": 64,
         "type": "array",
         "items": {
           "type": "string"
