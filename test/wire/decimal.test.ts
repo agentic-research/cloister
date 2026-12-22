@@ -2,7 +2,7 @@
 // text `String` writes of a safe integer, and no other.
 
 import { describe, expect, it } from "vitest";
-import { canonicalDecimalValue } from "../../src/wire/decimal.ts";
+import { canonicalDecimalValue, tcpPortValue } from "../../src/wire/decimal.ts";
 
 describe("canonicalDecimalValue", () => {
   it("reads the text String writes of a safe integer", () => {
@@ -32,6 +32,20 @@ describe("canonicalDecimalValue", () => {
     for (let i = 0; i < 1000; i++) {
       const value = Math.floor(Math.random() * Number.MAX_SAFE_INTEGER);
       expect(canonicalDecimalValue(String(value))).toBe(value);
+    }
+  });
+});
+
+describe("tcpPortValue", () => {
+  it("reads a port from 1 to 65535, written as String writes it", () => {
+    for (const port of [1, 80, 8799, 65_535]) {
+      expect(tcpPortValue(String(port))).toBe(port);
+    }
+  });
+
+  it("refuses 0, which names no port to dial, a number past 65535, and every other text of a number", () => {
+    for (const other of ["0", "00", "65536", "99999", "08799", "+8799", "8799.0", " 8799", "8799 ", "8799abc", "0x1f", "1e3", "-1", ""]) {
+      expect(tcpPortValue(other), JSON.stringify(other)).toBeNull();
     }
   });
 });

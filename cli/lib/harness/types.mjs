@@ -104,7 +104,9 @@ export class PreconditionError extends Error {
  *                                     value, unlike the roots a run is confined
  *                                     to, which are arguments and travel as them.
  * @property {SandboxRequest|null} sandbox  null ⇒ unconfined.
- * @property {string} [shimPort]       Defaults to the declared shim port.
+ * @property {string} [shimPort]       As the operator writes it
+ *                                     (HARNESS_SHIM_PORT); 8799 when absent
+ *                                     or empty (`requestedShimPort`).
  */
 
 /**
@@ -182,7 +184,7 @@ export class PreconditionError extends Error {
  * @property {SandboxPlan|null} sandbox
  * @property {CompanionWorker[]} companions  The Workers a launch starts beside
  *                                         cloister; none for --setup-only.
- * @property {string} shimPort
+ * @property {number} shimPort
  * @property {string} baseUrl
  * @property {boolean} setupOnly
  * @property {string} runDir              The run's own directory, named and

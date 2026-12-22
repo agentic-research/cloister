@@ -20,6 +20,7 @@
 import type { EdgeRoute } from "../router.ts";
 import type { Env } from "../types.ts";
 import { trustStoreStub } from "../trust-store.ts";
+import { canonicalDecimalValue } from "../wire/decimal.ts";
 
 const PATTERN_LIST   = "/interlace/ca-bundle";
 const PATTERN_LOOKUP = new URLPattern({ pathname: "/interlace/ca-bundle/:epoch" });
@@ -82,11 +83,9 @@ export class CaBundleRoute implements EdgeRoute {
 
     const m = PATTERN_LOOKUP.exec(request.url);
     const epochRaw = m?.pathname.groups.epoch;
-    if (!epochRaw) return notFound();
-    const epoch = Number.parseInt(epochRaw, 10);
-    if (!Number.isFinite(epoch) || epoch < 0 || String(epoch) !== epochRaw) {
-      return notFound();
-    }
+    // An epoch is found by the one text `String` writes of it, and by no other.
+    const epoch = epochRaw === undefined ? null : canonicalDecimalValue(epochRaw);
+    if (epoch === null) return notFound();
 
     const entry = await trust.getCaBundle(epoch);
     if (entry === null) return notFound();

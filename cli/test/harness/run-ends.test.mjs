@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 import { listenForStop, StopRequested } from "../../lib/child-processes.mjs";
 import { STOP_SIGNALS } from "../../lib/stop-signals.mjs";
 import {
-  launch, launchSession, mintIdentity, PreconditionError, readIdentity,
+  HARNESS_SHIM, launch, launchSession, mintIdentity, PreconditionError, readIdentity,
 } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { confinedSession, testDirectory } from "../fixtures/run-session.mjs";
@@ -66,6 +66,23 @@ test("the run's status is the harness's, and everything else it started is stopp
   assert.deepEqual(shimOf(started).signals, ["SIGTERM"]);
   assert.equal(existsSync(runDir), false);
   assert.equal(existsSync(scratchDir), false);
+});
+
+test("the shim is started at the plan's port, as the text String writes of it, and the run waits on that port", async (t) => {
+  const { plan, artifacts, deps, started } = confinedSession(t);
+  plan.shimPort = 9123;
+  /** @type {string[]} */
+  const waited = [];
+  const session = await launchSession(plan, artifacts, {
+    ...deps,
+    waitForPort: async (/** @type {string} */ url) => { waited.push(url); },
+  });
+  const shim = started.find(({ command }) => command === process.execPath);
+  assert.deepEqual(shim?.args, [HARNESS_SHIM]);
+  assert.equal(shim?.options.env.HARNESS_SHIM_PORT, "9123");
+  assert.deepEqual(waited, ["http://127.0.0.1:9123/"]);
+  harnessOf(plan, started).end(0);
+  assert.deepEqual(await session.done, { code: 0, signal: null });
 });
 
 test("a harness a signal ended gives the run that signal's status, as a shell gives a command's", async (t) => {

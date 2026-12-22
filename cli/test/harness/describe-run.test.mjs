@@ -91,7 +91,7 @@ test("a confined run is described by the declared target's state directory and e
       undeclared: ["extra"],
     },
     // The one port the agent may dial, and nothing the run withholds is reached.
-    shimPort: "8799",
+    shimPort: 8799,
     withheld: null,
     // What the harness's environment holds in each mode its target declares:
     // the subscription token is kept in audit alone.
@@ -221,6 +221,12 @@ test("it refuses what a run refuses of the declaration, in the same words", asyn
       config: SHIPPED,
       refusal: /does not support --audit \(declared modes: custody\)/,
     },
+    {
+      name: "a shim port that is no TCP port",
+      request: { targetName: null, shimPort: "0" },
+      config: SHIPPED,
+      refusal: /^the shim's port \(HARNESS_SHIM_PORT\) must be a TCP port from 1 to 65535 written in decimal digits with no leading zero, got "0"$/,
+    },
   ];
   const root = mkdtempSync(join(tmpdir(), "describe-run-refused-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
@@ -239,6 +245,16 @@ test("it refuses what a run refuses of the declaration, in the same words", asyn
     assert.ok(run instanceof LaunchUsageError, `${name}: ${run}`);
     assert.equal(described.message, run.message, `${name}: the dry run and the run refuse in the same words`);
   }
+});
+
+test("an unconfined dry run reads the shim's port, as an unconfined run does", async () => {
+  const deps = { ...INERT, env: {}, loadHarnessConfig: declaring([]) };
+  const request = { root: "/nowhere", targetName: null, sandbox: null };
+  await assert.rejects(
+    describeRun({ ...request, shimPort: "08799" }, deps),
+    (error) => error instanceof LaunchUsageError && error.message.startsWith("the shim's port (HARNESS_SHIM_PORT) must be"),
+  );
+  assert.equal((await describeRun({ ...request, shimPort: "9123" }, deps)).confined, null);
 });
 
 test("a cluster.toml the parser refuses is refused with its path, by the reader a run uses", async (t) => {

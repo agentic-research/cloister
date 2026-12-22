@@ -16,6 +16,7 @@
 import { boundText, type CoreEnv } from "../core-env.ts";
 import { CaUnavailableError, getCABundle, type CABundle } from "./ca-bundle-cache.ts";
 import { notmeBundleFetcher } from "./notme-bundle-fetcher.ts";
+import { canonicalDecimalValue } from "../wire/decimal.ts";
 
 /**
  * Static dev CA bundle (ADR-0042). When `CLOISTER_MODE === "dev"` and
@@ -30,15 +31,33 @@ import { notmeBundleFetcher } from "./notme-bundle-fetcher.ts";
  */
 export function devCaBundle(env: CoreEnv): CABundle | null {
   if (env.CLOISTER_MODE !== "dev" || !env.DEV_CA_MASTER) return null;
-  const epoch = Number.parseInt(env.DEV_CA_EPOCH ?? "1", 10);
   return {
-    epoch: Number.isFinite(epoch) ? epoch : 1,
+    epoch: devCaEpoch(env),
     seqno: 1,
     keys: { active: env.DEV_CA_MASTER },
     keyId: "active",
     issuedAt: Math.floor(Date.now() / 1000),
     signature: "",
   };
+}
+
+/**
+ * The dev bundle's epoch: `DEV_CA_EPOCH` read as `canonicalDecimalValue`
+ * reads an integer, as `RECEIPT_EPOCH` is, or 1 when it is unset or empty.
+ * One set any other way throws `CaUnavailableError`, which names the setting
+ * and not its value, so the gate refuses each lease and records why
+ * (ADR-0085).
+ */
+function devCaEpoch(env: CoreEnv): number {
+  const text = boundText(env.DEV_CA_EPOCH);
+  if (text === undefined) return 1;
+  const epoch = canonicalDecimalValue(text);
+  if (epoch === null) {
+    throw new CaUnavailableError(
+      "DEV_CA_EPOCH is set but is not a whole number written in decimal digits with no leading zero",
+    );
+  }
+  return epoch;
 }
 
 /**

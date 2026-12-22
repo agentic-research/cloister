@@ -104,7 +104,7 @@ test("the manifest states each grant as the run grants it, and the shim's port",
     grant("/work/repo", "readwrite", "directory"),
     grant("/home/agent/.harness.json", "readwrite", "file"),
     grant("/", "read", "directory"),
-  ], "8799", AS_WRITTEN), {
+  ], 8799, AS_WRITTEN), {
     version: "cloister/confinement/v1",
     fs: {
       // In the run's order. A directory ends in a slash, as LLO's runtime reads
@@ -136,7 +136,7 @@ test("each path is the one the kernel resolves, stated once", (t) => {
     // A path that does not exist yet, the run's scratch directory, is placed by
     // the nearest ancestor that does.
     grant(join(dir, "link", "not-yet"), "readwrite", "directory"),
-  ], "8799");
+  ], 8799);
   assert.deepEqual(manifest.fs.allow, [
     // One path granted twice is one entry, read-write if either is.
     { path: `${join(dir, "repo")}/`, mode: "rw" },
@@ -146,20 +146,36 @@ test("each path is the one the kernel resolves, stated once", (t) => {
 
 test("one path granted as a directory and as a file refuses the run", () => {
   assert.throws(
-    () => confinementManifest([grant("/x", "read", "directory"), grant("/x", "read", "file")], "8799", AS_WRITTEN),
+    () => confinementManifest([grant("/x", "read", "directory"), grant("/x", "read", "file")], 8799, AS_WRITTEN),
     (error) => error instanceof PreconditionError && /one path, \/x, granted as a file and as a directory/.test(error.message),
   );
 });
 
-test("the shim's port is a TCP port, and a run grants something", () => {
-  const one = [grant("/w", "readwrite", "directory")];
-  assert.deepEqual(confinementManifest(one, "65535", AS_WRITTEN).network, { connectLocal: 65535 });
-  for (const port of ["0", "65536", "80a", "", "-1", "8799.0"]) {
-    assert.throws(() => confinementManifest(one, port, AS_WRITTEN), LaunchUsageError, port);
-  }
+test("a run grants something", () => {
   // An empty fs.allow is a valid-looking document that grants nothing: the
   // harness would launch and fail on its first read.
-  assert.throws(() => confinementManifest([], "8799", AS_WRITTEN), /grants nothing/);
+  assert.throws(() => confinementManifest([], 8799, AS_WRITTEN), /grants nothing/);
+});
+
+test("a run reads the shim's port as the shim reads HARNESS_SHIM_PORT, confined or not", async (t) => {
+  const { plan, deps } = machine(t);
+  const repo = scratch(t, "confinement-shape-repo-");
+  const highest = await plan([repo], { shimPort: "65535" });
+  assert.equal(highest.shimPort, 65535);
+  assert.deepEqual(highest.confinementManifest.network, { connectLocal: 65535 });
+  assert.equal(highest.baseUrl, `http://127.0.0.1:65535/vault/proxy/${highest.target.service}`);
+  // Unset or empty is the shim's default, as the shim reads its own.
+  assert.equal((await plan([repo])).shimPort, 8799);
+  assert.equal((await plan([repo], { shimPort: "" })).shimPort, 8799);
+  /** A run that confines nothing, which reads the port all the same. */
+  const unconfined = (/** @type {string} */ shimPort) => resolvePlan({
+    root: highest.root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {}, sandbox: null, shimPort,
+  }, deps);
+  assert.equal((await unconfined("9123")).shimPort, 9123);
+  for (const port of ["0", "65536", "80a", "-1", "8799.0", "08799", "+8799", " 8799", "1e3"]) {
+    await assert.rejects(plan([repo], { shimPort: port }), LaunchUsageError, port);
+    await assert.rejects(unconfined(port), LaunchUsageError, `${port}, unconfined`);
+  }
 });
 
 test("a run's manifest is a confinement/v1 document", async (t) => {
@@ -178,7 +194,7 @@ test("a run's manifest is its grants and its shim's port, and an unconfined run 
   const resolved = await plan([repo], { shimPort: "9123" });
   assert.deepEqual(
     resolved.confinementManifest,
-    confinementManifest(resolved.sandbox.filesystem.grants, "9123"),
+    confinementManifest(resolved.sandbox.filesystem.grants, 9123),
   );
   // Every grant, not only the roots: the system's, the harness's state,
   // config file, runtime and install tree, and the run's scratch directory.

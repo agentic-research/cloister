@@ -54,3 +54,31 @@ describe("resolveCABundle — fail-closed trust anchor", () => {
     expect(bundle.keys[bundle.keyId]).toBe("ZGV2LW1hc3Rlci1wdWJrZXktYjY0");
   });
 });
+
+describe("resolveCABundle — the dev bundle's epoch", () => {
+  const DEV = { CLOISTER_MODE: "dev", DEV_CA_MASTER: "ZGV2LW1hc3Rlci1wdWJrZXktYjY0" };
+
+  it("reads DEV_CA_EPOCH as the decimal text of a whole number, and 1 when it is unset or empty", async () => {
+    for (const epoch of [0, 7, Number.MAX_SAFE_INTEGER]) {
+      const bundle = await resolveCABundle(envWith({ ...DEV, DEV_CA_EPOCH: String(epoch) }), Date.now());
+      expect(bundle.epoch).toBe(epoch);
+    }
+    expect((await resolveCABundle(envWith(DEV), Date.now())).epoch).toBe(1);
+    expect((await resolveCABundle(envWith({ ...DEV, DEV_CA_EPOCH: "" }), Date.now())).epoch).toBe(1);
+  });
+
+  it("refuses a DEV_CA_EPOCH written any other way, naming the setting and not its value", async () => {
+    // Number.parseInt read "7abc" as 7 and "-1" as -1, and a text with no
+    // digits as epoch 1: each a bundle of an epoch the setting does not write.
+    for (const text of ["07", "7abc", "-1", "7.0", "1e1", " 7", "+7", "abc", "9007199254740992"]) {
+      const refused: unknown = await resolveCABundle(envWith({ ...DEV, DEV_CA_EPOCH: text }), Date.now()).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      expect(refused, text).toBeInstanceOf(CaUnavailableError);
+      const message = (refused as Error).message;
+      expect(message, text).toContain("DEV_CA_EPOCH");
+      expect(message.includes(text), text).toBe(false);
+    }
+  });
+});

@@ -39,7 +39,7 @@ Config comes from env:
 | Env | Meaning |
 |---|---|
 | `CLOISTER_BASE_URL` | cloister origin, e.g. `https://cloister.example` (no trailing slash) |
-| `HARNESS_SHIM_PORT` | local listen port (default `8799`) |
+| `HARNESS_SHIM_PORT` | local listen port, 1 to 65535 in decimal digits with no leading zero (`8799` when unset or empty; the shim refuses any other text at start) |
 | `HARNESS_SHIM_CERT_B64` | base64url DER of a notme-minted lease cert, without padding (the gateway reads no other text of it, and the shim refuses one at start) |
 | `HARNESS_SHIM_PRIV_SEED_B64` | base64url 32-byte Ed25519 private seed (the cert's ephemeral key) |
 | `HARNESS_SHIM_PUBKEY_B64` | base64url 32-byte Ed25519 public key (matches the cert) |

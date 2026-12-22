@@ -26,6 +26,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from "node:ht
 import { Readable } from "node:stream";
 import { signLeaseHeaders, type EphemeralIdentity } from "./lease-signer.ts";
 import { canonicalBase64UrlBytes } from "../wire/base64.ts";
+import { tcpPortValue } from "../wire/decimal.ts";
 
 interface ShimConfig {
   /** Local listen port. */
@@ -176,8 +177,26 @@ export function createShimServer(cfg: ShimConfig, source: CertSource) {
   });
 }
 
+/**
+ * The port `HARNESS_SHIM_PORT` names, read as `tcpPortValue` reads one, or
+ * 8799 when it is unset or empty. A value set any other way stops the shim,
+ * by the setting's name, rather than have it listen where the text does not
+ * say.
+ */
+function listenPort(getEnv: (k: string) => string | undefined): number {
+  const text = getEnv("HARNESS_SHIM_PORT");
+  if (!text) return 8799;
+  const port = tcpPortValue(text);
+  if (port === null) {
+    throw new Error(
+      "harness-shim: HARNESS_SHIM_PORT is not a TCP port from 1 to 65535 written in decimal digits with no leading zero",
+    );
+  }
+  return port;
+}
+
 function loadConfig(getEnv: (k: string) => string | undefined): ShimConfig {
-  const port = Number.parseInt(getEnv("HARNESS_SHIM_PORT") ?? "8799", 10);
+  const port = listenPort(getEnv);
   const cloisterBaseUrl = required(getEnv, "CLOISTER_BASE_URL").replace(/\/+$/, "");
   const preserveAuth = (getEnv("HARNESS_SHIM_PRESERVE_AUTH") ?? "") !== "";
   return { port, cloisterBaseUrl, identity: envCertSource(getEnv), preserveAuth };
