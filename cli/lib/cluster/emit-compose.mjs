@@ -318,7 +318,7 @@ function resolveBundleImageOrWarn(ext, colocatedInputs, ociByInput, bundleName, 
 /**
  * Write the compose service of one bundle instance into `services`. If
  * `tenant` is non-null, this is a perTenant fanout instance — the
- * service + container names get the `-<tenant.name>` suffix, the
+ * service name gets the `-<tenant.name>` suffix, the
  * environment gets `TENANT_ID` + `TENANT_MODE` + `TENANT_MATCH_VALUE`
  * + `TENANT_SOCKET` (Phase 3 piece 1), and, when the bundle declares
  * state, the container mounts its tenant's, `<state>-<tenant>` (ADR-0078
@@ -336,7 +336,6 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
   const ext = b.kind.external;
   const colocatedInputs = colocation.get(b.name) ?? [];
   const serviceName = tenant ? `${b.name}-${tenant.name}` : b.name;
-  const containerName = `cloister-${serviceName}`;
   // ADR-0038: operator ext.image wins; else derive from a linked input's
   // self-declared packages[].oci; else a loud warning + empty image. Either
   // way the lock's digest is what runs when it pins one (ADR-0083 §1).
@@ -345,10 +344,12 @@ function emitBundleContainer(services, b, cluster, colocation, tenant, stateVolu
     pins.unpinned.set(image, [...(pins.unpinned.get(image) ?? []), serviceName]);
   }
 
+  // No `container_name`: compose names the container within the file's
+  // project, as it names each volume and network the file declares, so two
+  // clusters on one engine whose bundles share a name both run (ADR-0078 §7).
   const svc = new ComposeMap()
     .set("image", image)
-    .set("pull_policy", "never")
-    .set("container_name", containerName);
+    .set("pull_policy", "never");
   // A description is free text, and compose interpolates a label as it does
   // every value: compose-file.mjs writes each as it reads (cloister-cb735c).
   const labels = [

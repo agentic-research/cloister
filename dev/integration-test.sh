@@ -19,8 +19,9 @@
 #
 #   B. Cluster boot via `task cluster:up`
 #      1. `task cluster:emit` produces cluster.compose.yaml
-#      2. `task cluster:up` (background) brings up the four-bundle topology
-#      3. Wait ≤60s for all four services to be Up
+#      2. `task cluster:up` (background) brings up the services the compose
+#         file runs
+#      3. Wait ≤60s for every one of them to be Up
 #      4. GET :8787/health         → expect 200
 #      5. GET :8787/.well-known/interlace/index.json → expect valid JSON
 #      6. `task cluster:down` always runs via EXIT trap
@@ -110,11 +111,14 @@ cleanup_smoke_containers() {
 
 # shellcheck disable=SC2317,SC2329
 cleanup_cluster() {
-  # Skip if no compose file or if no cloister-* containers remain (the
-  # success path already ran `task cluster:down` and the trap would be
-  # a no-op otherwise — keep it silent).
+  # Skip if no compose file, or if compose says no container of its project
+  # remains (the success path already ran `task cluster:down` and the trap
+  # would be a no-op otherwise — keep it silent). Compose names each
+  # container within the project (ADR-0078 §7), so it is asked, not the
+  # engine for names. When compose cannot say, the cluster is taken down.
   if [ ! -f "$CLOISTER_DIR/cluster.compose.yaml" ]; then return 0; fi
-  if ! docker ps -a --format '{{.Names}}' | grep -q '^cloister-' ; then return 0; fi
+  local left
+  if left=$(docker compose -f "$CLOISTER_DIR/cluster.compose.yaml" ps --all --quiet 2>/dev/null) && [ -z "$left" ]; then return 0; fi
   log "tearing down cluster (trap)"
   (cd "$CLOISTER_DIR" && task cluster:down >>"$LOG_DIR/cluster-down.log" 2>&1) || true
 }
@@ -407,26 +411,30 @@ if [ "${SKIP_PHASE_B:-0}" != "1" ]; then
     log "starting cluster (background)"
     # Capture t0 immediately before `task cluster:up` invocation. This
     # is the baseline for the boot-time-to-/health-200 metric reported
-    # alongside the 4/4-services-Up timing.
+    # alongside the every-service-Up timing.
     boot_t0_ms=$(epoch_ms)
     (cd "$CLOISTER_DIR" && task cluster:up) >"$LOG_DIR/cluster-up.log" 2>&1 &
     CLUSTER_PID=$!
 
-    # Wait for all 4 services to be running. Compose names services by their
-    # bundle name. container_name in compose is "cloister-<bundle>".
-    local_services=(cloister-cloister-router cloister-notme-identity cloister-mache cloister-rosary)
+    # Wait for every service the compose file runs to be running. Compose
+    # names each container within the cluster's project (ADR-0078 §7), so it
+    # is asked which of its services run, not the engine for names.
+    local_services=()
+    while IFS= read -r s; do
+      [ -n "$s" ] && local_services+=("$s")
+    done < <(docker compose -f "$local_compose" config --services 2>>"$LOG_DIR/cluster-up.log")
     boot_start=$(date +%s)
     all_up=0
-    last_status=""
+    last_status="0/${#local_services[@]}"
     for i in $(seq 1 "$CLUSTER_WAIT_SECS"); do
+      [ "${#local_services[@]}" -gt 0 ] || break
+      running_services=$(docker compose -f "$local_compose" ps --services --status running 2>/dev/null)
       up_count=0
       for s in "${local_services[@]}"; do
-        if docker ps --format '{{.Names}}' | grep -qx "$s"; then
-          up_count=$((up_count + 1))
-        fi
+        if printf '%s\n' "$running_services" | grep -qxF -- "$s"; then up_count=$((up_count + 1)); fi
       done
-      last_status="$up_count/4"
-      if [ "$up_count" -eq 4 ]; then all_up=1; break; fi
+      last_status="$up_count/${#local_services[@]}"
+      if [ "$up_count" -eq "${#local_services[@]}" ]; then all_up=1; break; fi
       # Detect compose-side failure early
       if ! kill -0 "$CLUSTER_PID" 2>/dev/null; then
         # `task cluster:up` exited unexpectedly — services may have
@@ -440,8 +448,8 @@ if [ "${SKIP_PHASE_B:-0}" != "1" ]; then
     boot_secs=$((boot_end - boot_start))
 
     if [ "$all_up" = "1" ]; then
-      step "B-02" "OK" "task cluster:up — 4/4 services Up in $(human_secs $boot_secs)"
-      CLUSTER_ROWS+=("task cluster:up|OK|4/4 services up in $(human_secs $boot_secs)")
+      step "B-02" "OK" "task cluster:up — $last_status services Up in $(human_secs $boot_secs)"
+      CLUSTER_ROWS+=("task cluster:up|OK|$last_status services up in $(human_secs $boot_secs)")
     else
       step "B-02" "FAIL" "task cluster:up — only $last_status services Up after $(human_secs $boot_secs)"
       CLUSTER_ROWS+=("task cluster:up|FAIL|$last_status services up after $(human_secs $boot_secs)")
@@ -540,7 +548,7 @@ except Exception:
       step "B-03" "SKIP" "/health (cluster not up)"
       step "B-04" "SKIP" "/.well-known (cluster not up)"
       step "B-04b" "SKIP" "/mcp tools/list (cluster not up)"
-      CLUSTER_ROWS+=("/health 200 first reached|SKIP|cluster did not reach 4/4")
+      CLUSTER_ROWS+=("/health 200 first reached|SKIP|only $last_status services Up")
     fi
 
     # Step B-5: cluster:down (also covered by trap; this catches the

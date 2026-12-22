@@ -17,7 +17,6 @@ services:
   cloister-router:
     image: cloister:0.1.0
     pull_policy: never
-    container_name: cloister-cloister-router
     labels:
       - "cloister.bundle=cloister-router"
       - "cloister.tier=hypervisor"
@@ -44,7 +43,6 @@ services:
   alice-tenant:
     image: cloister:0.1.0
     pull_policy: never
-    container_name: cloister-alice-tenant
     labels:
       - "cloister.bundle=alice-tenant"
       - "cloister.tier=cluster"
@@ -57,7 +55,6 @@ services:
   bob-tenant:
     image: cloister:0.1.0
     pull_policy: never
-    container_name: cloister-bob-tenant
     labels:
       - "cloister.bundle=bob-tenant"
       - "cloister.tier=cluster"

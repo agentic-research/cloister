@@ -71,6 +71,13 @@ say(`wrote ${file}`);
 console.log(renderGraph(graph));
 
 const compose = (...args) => execFileSync("docker", ["compose", "-f", file, ...args], { stdio: ["ignore", "pipe", "inherit"], encoding: "utf8" });
+// A service's one container, by the name compose gave it within the file's
+// project: the file names none (ADR-0078 §7).
+function containerOf(service) {
+  const ids = compose("ps", "--quiet", service).split("\n").filter(Boolean);
+  if (ids.length !== 1) throw new Error(`"${service}" has ${ids.length} containers, not one`);
+  return ids[0];
+}
 
 // One line of Python, run inside a container: connect, read the greeting, and
 // print either what came back or the NAME of the error. The name is the
@@ -146,7 +153,7 @@ try {
   let dollars = 0;
   for (const service of running) {
     const spec = meant[service];
-    const [{ Config: given }] = JSON.parse(execFileSync("docker", ["container", "inspect", spec.container_name], { encoding: "utf8" }));
+    const [{ Config: given }] = JSON.parse(execFileSync("docker", ["container", "inspect", containerOf(service)], { encoding: "utf8" }));
     const problems = [];
     const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
     if (spec.command && !same(given.Cmd, spec.command)) problems.push(`its command is ${JSON.stringify(given.Cmd)}, not ${JSON.stringify(spec.command)}`);
@@ -225,7 +232,7 @@ try {
     const port = edges[0].port;
     const allowed = new Set(edges.flatMap((e) => serviceMap.get(e.from)));
     const named = new Set(edges.flatMap((e) => networkExposure(e, nets, serviceMap).undeclared));
-    const addresses = JSON.parse(execFileSync("docker", ["inspect", "--format", "{{json .NetworkSettings.Networks}}", `cloister-${target}`], { encoding: "utf8" }));
+    const addresses = JSON.parse(execFileSync("docker", ["container", "inspect", "--format", "{{json .NetworkSettings.Networks}}", containerOf(target)], { encoding: "utf8" }));
     const ips = Object.values(addresses).map((n) => n.IPAddress).filter(Boolean);
     if (ips.length === 0) throw new Error(`"${target}" has no address to try`);
 
