@@ -43,20 +43,20 @@
 
 import { readFileSync, existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { parse as parseToml } from "smol-toml";
 
 import { listenForStop, stopHeard } from "../lib/child-processes.mjs";
 import { runHostRuntime, waitForCompatibilityJson } from "../lib/runtime/compatibility-client.mjs";
 import { prepareCas } from "../lib/runtime/cas-root.mjs";
 import { writeGeneratedFile } from "../lib/atomic-write.mjs";
-import { imageName, isSha256Digest, parseImageRef } from "../lib/oci-artifact.mjs";
+import { imageName } from "../lib/oci-artifact.mjs";
+import { readLock, readLockText } from "../lib/cluster/lockfile.mjs";
 import { parseTomlToCluster } from "../lib/cluster/toml-to-cluster.mjs";
 import {
   DEFAULT_SYMLINKS,
   SYMLINK_MODES,
+  digestMissing,
   lockedOci,
   lockedPin,
-  pinDigestRemedy,
   recordRootfs,
 } from "../lib/runtime/rootfs-lock.mjs";
 import { queryPlatformAdmits } from "../lib/runtime/guest-platform.mjs";
@@ -99,13 +99,13 @@ export function importOptions(given) {
 
 /**
  * The registry reference for a lock-pinned image (`pin`, a `lockedPin`
- * result): `[registry/]repository@digest`. Only a digest pin is pulled, so
- * what is fetched is exactly what the lock pins, as compose pulls an image
- * written by digest (ADR-0083 §4):
+ * result, from a lock read as every command reads it): `[registry/]repository@digest`.
+ * Only a digest pin is pulled, so what is fetched is exactly what the lock
+ * pins, as compose pulls an image written by digest (ADR-0083 §4):
  *   - an `[[images]]` row is pulled by its declared reference's registry and
  *     repository, without its tag, at the row's digest;
- *   - an input's row is pulled by its identifier, which must be a repository
- *     name with no tag or digest of its own;
+ *   - an input's or a producer's row is pulled by its identifier, the
+ *     image's name, at its digest;
  *   - a name with no registry is Docker Hub's, as Docker reads it, and LLO's
  *     importer reads it the same way;
  *   - a local build is never pulled, and is refused here: it is imported
@@ -115,37 +115,16 @@ export function importOptions(given) {
  * (no credentials in this slice).
  */
 export function registryReference(bundle, pin) {
-  const { oci, kind, table } = pin;
+  const { oci, kind } = pin;
   if (kind === "localBuilds") {
     throw new Error(
       `bundle "${bundle}" runs ${oci.ref}, a local build: it names no registry and writes no digest, and no ` +
         `registry is asked for one (ADR-0083 §2, §4); import it from its OCI layout with --layout`,
     );
   }
-  let name;
-  if (kind === "images") {
-    name = imageName(oci.ref);
-  } else {
-    name = typeof oci.identifier === "string" ? oci.identifier.trim() : "";
-    if (name === "") {
-      throw new Error(`bundle "${bundle}" has no ${table} identifier to pull from`);
-    }
-    // Read as Docker reads it (ADR-0083 §2): one it refuses is thrown, named.
-    const { tag, digest } = parseImageRef(name);
-    if (tag !== null || digest !== null) {
-      throw new Error(
-        `bundle "${bundle}"'s identifier ${JSON.stringify(name)} carries a tag or digest of its own; ` +
-          `a registry pull uses only the bare repository name plus the locked digest`,
-      );
-    }
-  }
-  if (!isSha256Digest(oci.digest)) {
-    throw new Error(
-      `bundle "${bundle}" is not pinned by an immutable sha256 digest (${JSON.stringify(oci.digest)}); ` +
-        `an unpinned or tag-only image is never pulled`,
-    );
-  }
-  return `${name}@${oci.digest}`;
+  const missing = digestMissing(pin, bundle);
+  if (missing !== null) throw new Error(missing);
+  return `${kind === "images" ? imageName(oci.ref) : oci.identifier}@${oci.digest}`;
 }
 
 /**
@@ -205,7 +184,8 @@ async function importBundle(args, deps) {
     // a download (cloister-727354).
     (deps.prepareCas ?? prepareCas)({ env, warn: errLog });
     const lockPath = resolve(args.dir, "cluster.lock.toml");
-    if (!existsSync(lockPath)) {
+    const lock = readLock(lockPath);
+    if (lock === null) {
       throw new Error(`no cluster.lock.toml in ${resolve(args.dir)}; --bundle records into the cluster's lock`);
     }
     // Which image the bundle runs is cluster.toml's to say (ADR-0083 §1), so
@@ -218,16 +198,11 @@ async function importBundle(args, deps) {
     if (!cluster.bundles.some((b) => b.name === args.bundle)) {
       throw new Error(`bundle ${JSON.stringify(args.bundle)} is not declared in ${clusterPath}`);
     }
-    const lockText = readFileSync(lockPath, "utf8");
-    const pin = lockedPin(parseToml(lockText), args.bundle, cluster);
+    const pin = lockedPin(lock, args.bundle, cluster);
     const oci = pin.oci;
     if (oci === null) throw new Error(pin.why);
-    if (!oci.digest) {
-      throw new Error(
-        `cluster.lock.toml pins no digest for bundle "${args.bundle}"'s image (${pin.table} digest); ` +
-          `${pinDigestRemedy(pin)} before importing`,
-      );
-    }
+    const missing = digestMissing(pin, args.bundle);
+    if (missing !== null) throw new Error(missing);
     const image = args.image ?? oci.digest;
     if (image !== oci.digest) {
       throw new Error(
@@ -252,7 +227,7 @@ async function importBundle(args, deps) {
     // text read before it: if the pin moved meanwhile (a resolve, an edit),
     // recordRootfs refuses — this rootfs is not from the image now pinned.
     const current = readFileSync(lockPath, "utf8");
-    if (lockedOci(parseToml(current), args.bundle, cluster)?.digest !== image) {
+    if (lockedOci(readLockText(current, lockPath), args.bundle, cluster)?.digest !== image) {
       throw new Error(
         `bundle "${args.bundle}"'s pin changed in cluster.lock.toml while importing ` +
           `(was ${image}); the rootfs was NOT recorded. Re-run the import against the new pin.`,

@@ -6,7 +6,9 @@ import { resolve } from "node:path";
 import { writeGeneratedFile } from "../atomic-write.mjs";
 import { clusterToToml } from "./cluster-to-toml.mjs";
 import { GATEWAY_DECLARATION, lockedGeneratedBackends, renderGatewayDeclaration } from "./emit-gateway.mjs";
-import { generatedCompose, lockPins } from "./emit-compose.mjs";
+import { generatedCompose } from "./emit-compose.mjs";
+import { readLock } from "./lockfile.mjs";
+import { ociPins } from "../oci-artifact.mjs";
 import { GATEWAY_CONFIG_FILE, renderGatewayConfig } from "./gateway-config.mjs";
 import { gatewayHost } from "./gateway-host.mjs";
 import { parseTomlToCluster } from "./toml-to-cluster.mjs";
@@ -80,15 +82,17 @@ export async function generateClusterArtifacts({
     throw new ClusterGenerationError(`${paths.toml}: ${error.message}`);
   }
 
-  // Every pin the lock holds reaches the render as one object, so a pin added
-  // to `ociPins` cannot be dropped by a destructuring list here. One was:
-  // operator image pins (ADR-0083 §2) reached emit-compose's own main and not
-  // this path, which writes the committed file.
+  // The lock is read once, as every command reads it (`readLock`). Every pin
+  // it holds reaches the render as one object, so a pin added to `ociPins`
+  // cannot be dropped by a destructuring list here. One was: operator image
+  // pins (ADR-0083 §2) reached emit-compose's own main and not this path,
+  // which writes the committed file.
   let pins;
   let generatedBackends;
   try {
-    pins = lockPins(paths.lockfile);
-    generatedBackends = await lockedGeneratedBackends(paths.lockfile);
+    const lock = readLock(paths.lockfile) ?? {};
+    pins = ociPins(lock);
+    generatedBackends = await lockedGeneratedBackends(lock, paths.lockfile);
   } catch (error) {
     throw new ClusterGenerationError(error.message);
   }

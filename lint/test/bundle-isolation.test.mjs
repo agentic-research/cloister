@@ -28,10 +28,11 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { resolve, dirname, join as tmpResolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { stringify as stringifyToml } from "smol-toml";
 
 import { BUILT_MODULES_MARKER, GATEWAY_CONFIG_FILE, renderGatewayConfig } from "../../cli/lib/cluster/gateway-config.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES, GATEWAY_WORKER, gatewayHost } from "../../cli/lib/cluster/gateway-host.mjs";
+import { readLock } from "../../cli/lib/cluster/lockfile.mjs";
 import { BINDINGS_MARKER, SERVICES_MARKER } from "../../cli/lib/cluster/workerd-bindings.mjs";
 import { NO_NETWORK_SERVICE, noNetworkServiceLines, noNetworkServiceValue } from "../../cli/lib/cluster/workerd-no-network.mjs";
 import { IMPLICIT_SERVICE, IMPLICIT_SERVICE_TEXT, IMPLICIT_TLS } from "../lib/workerd-config.mjs";
@@ -2794,7 +2795,7 @@ test("Inv 10 — image-less external bundle with a linked input's oci is clean (
       'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.mache]\nref = "github://test/mache@main"\nresolved = "0.13.0"\n' +
       'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
-      '[inputs.mache.oci]\nidentifier = "ghcr.io/agentic-research/mache"\nversion = "0.13.0"\n',
+      '[inputs.mache.oci]\nidentifier = "ghcr.io/agentic-research/mache"\nversion = "0.13.0"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
     assert.equal(r.status, 0, `expected clean; got ${r.status}\n${r.stderr}`);
@@ -2826,7 +2827,7 @@ test("Inv 10 — a hand-set image that DISAGREES with the input's resolved oci w
       'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.rosary]\nref = "github://test/rosary@main"\nresolved = "0.8.1"\n' +
       'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
-      '[inputs.rosary.oci]\nidentifier = "ghcr.io/agentic-research/rosary"\nversion = "0.8.1"\n',
+      '[inputs.rosary.oci]\nidentifier = "ghcr.io/agentic-research/rosary"\nversion = "0.8.1"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
     assert.equal(r.status, 0, `Inv 10 stays warn-level; got ${r.status}\n${r.stderr}`);
@@ -2856,7 +2857,7 @@ test("Inv 10 — a hand-set image that AGREES with the resolved oci is clean", (
       'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.rosary]\nref = "github://test/rosary@main"\nresolved = "0.8.1"\n' +
       'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
-      '[inputs.rosary.oci]\nidentifier = "ghcr.io/agentic-research/rosary"\nversion = "0.8.1"\n',
+      '[inputs.rosary.oci]\nidentifier = "ghcr.io/agentic-research/rosary"\nversion = "0.8.1"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
     assert.equal(r.status, 0, `expected clean; got ${r.status}\n${r.stderr}`);
@@ -2891,7 +2892,7 @@ test("Inv 10 — a ROUTER's own image is not compared against the inputs it rout
       'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.llo]\nref = "github://test/llo@main"\nresolved = "v0.13.0"\n' +
       'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
-      '[inputs.llo.oci]\nidentifier = "ghcr.io/agentic-research/ley-line-open"\nversion = "v0.13.0"\n',
+      '[inputs.llo.oci]\nidentifier = "ghcr.io/agentic-research/ley-line-open"\nversion = "v0.13.0"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
     assert.equal(r.status, 0, `expected clean; got ${r.status}\n${r.stderr}`);
@@ -2921,7 +2922,7 @@ test("Inv 10 — an image-less gateway takes no image from an input that runs ou
       'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.mache]\nref = "github://test/mache@main"\nresolved = "0.13.0"\n' +
       'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
-      '[inputs.mache.oci]\nidentifier = "ghcr.io/agentic-research/mache"\nversion = "0.13.0"\n',
+      '[inputs.mache.oci]\nidentifier = "ghcr.io/agentic-research/mache"\nversion = "0.13.0"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
     assert.equal(r.status, 0, `Inv 10 is warn-level (non-fatal); got ${r.status}\n${r.stderr}`);
@@ -2949,7 +2950,7 @@ test("Inv 10 — inputs that run in one image-less bundle and name two images de
     const input = (name, version) =>
       `[inputs.${name}]\nref = "github://test/${name}@main"\nresolved = "${version}"\n` +
       `sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n` +
-      `[inputs.${name}.oci]\nidentifier = "ghcr.io/agentic-research/${name}"\nversion = "${version}"\n`;
+      `[inputs.${name}.oci]\nidentifier = "ghcr.io/agentic-research/${name}"\nversion = "${version}"\nunresolved = "unauthorized"\n`;
     writeFileSync(lockfile,
       'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
       input("mache", "0.13.0") + input("rosary", "0.8.1"),
@@ -2966,8 +2967,8 @@ test("Inv 10 — inputs that run in one image-less bundle and name two images de
 });
 
 test("Inv 10 — a lockfile it cannot read is a warning that says why, never a failure", () => {
-  // Two producers naming one bundle is refused by the one shared reading of the
-  // lock's pins (ociPins). The lint stays warn-level about it, but says so,
+  // Two producers naming one bundle is refused by the one reading of the lock
+  // (readLock). The lint stays warn-level about it, but says so,
   // rather than reporting every image as underivable with no reason given.
   const scenario = makeScenario({
     clusterTs: clusterTs({
@@ -2982,15 +2983,17 @@ test("Inv 10 — a lockfile it cannot read is a warning that says why, never a f
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     writeFileSync(lockfile,
       'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
-      '[[inputs.a.ociBundles]]\nbundle = "dolt"\nidentifier = "x/dolt"\ndigest = "sha256:aa"\n' +
-      '[[inputs.b.ociBundles]]\nbundle = "dolt"\nidentifier = "y/dolt"\ndigest = "sha256:bb"\n',
+      `[[inputs.a.ociBundles]]\nbundle = "dolt"\nidentifier = "ghcr.io/x/dolt"\ndigest = "sha256:${"a".repeat(64)}"\n` +
+      `[[inputs.b.ociBundles]]\nbundle = "dolt"\nidentifier = "ghcr.io/y/dolt"\ndigest = "sha256:${"b".repeat(64)}"\n`,
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
     assert.equal(r.status, 0, `a bad lockfile must not fail the lint; got ${r.status}\n${r.stderr}`);
-    assert.match(
-      r.stderr,
-      /cluster\.lock\.toml was not read \(bundle "dolt" is pinned by two multi-image producers, \[\[inputs\.a\.ociBundles\]\] and \[\[inputs\.b\.ociBundles\]\]; which one runs it would be a guess\), so Inv 10 derives no image from it/,
-    );
+    // Refused as every command refuses it (heldLock), naming the file and the row.
+    assert.ok(r.stderr.includes(
+      `${lockfile} is not read: no writer of the lock writes this row, and every command reads the lock alike (ADR-0083 §2):\n` +
+        '  - [[inputs.b.ociBundles]] row 1 (bundle "dolt"): [[inputs.a.ociBundles]] row 1 names the same bundle, and which image runs it would be a guess\n',
+    ), r.stderr);
+    assert.match(r.stderr, /\nInv 10 derives no image from it \(ADR-0038\)\.\n/);
   } finally {
     scenario.cleanup();
   }
@@ -3208,14 +3211,14 @@ test("Inv 14 holds on the SHIPPED tree — not just on fixtures", async () => {
 test("Inv 14 FIRES when the operator's value disagrees with the producer's", async () => {
   // The falsifier. Without this the test above is satisfied by an invariant
   // that never looks at anything.
-  const { readFileSync, writeFileSync, mkdtempSync, rmSync } = await import("node:fs");
+  const { writeFileSync, mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const dir = mkdtempSync(tmpResolve(tmpdir(), "inv14-"));
   try {
     const lockPath = tmpResolve(dir, "cluster.lock.toml");
     // Flip the PRODUCER's side, leaving cluster.toml untouched — so the
     // disagreement is unambiguous and the operator surface is not mutated.
-    const lock = parseToml(readFileSync(resolve(REPO_ROOT, "cluster.lock.toml"), "utf8"));
+    const lock = readLock(resolve(REPO_ROOT, "cluster.lock.toml"));
     const declaring = Object.values(lock.inputs ?? {}).flatMap((input) => input.ociBundles ?? []).filter((row) => "declaredHttpPort" in row);
     assert.ok(declaring.length > 0, "the fixture must actually contain a declared port to flip");
     declaring[0].declaredHttpPort = 9999;
@@ -3237,12 +3240,12 @@ test("Inv 14 treats an ABSENT fact as not-stated, never as disagreement", async 
   // A producer may legitimately declare fewer facts than the operator
   // configures. Reporting that as drift would make the rail fire on every input
   // that declares only an image — noise that gets the rail turned off.
-  const { readFileSync, writeFileSync, mkdtempSync, rmSync } = await import("node:fs");
+  const { writeFileSync, mkdtempSync, rmSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
   const dir = mkdtempSync(tmpResolve(tmpdir(), "inv14-absent-"));
   try {
     const lockPath = tmpResolve(dir, "cluster.lock.toml");
-    const lock = parseToml(readFileSync(resolve(REPO_ROOT, "cluster.lock.toml"), "utf8"));
+    const lock = readLock(resolve(REPO_ROOT, "cluster.lock.toml"));
     const rows = Object.values(lock.inputs ?? {}).flatMap((input) => input.ociBundles ?? []);
     let stripped = 0;
     for (const row of rows) {

@@ -14,10 +14,10 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, resolve as resolvePath, dirname, relative as relativePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { parse as parseToml } from "smol-toml";
 import { CANONICAL_PATH_RULE, isCanonicalAbsolutePath } from "../lib/canonical-path.mjs";
-import { isSha256Digest } from "../lib/oci-artifact.mjs";
+import { readLock } from "../lib/cluster/lockfile.mjs";
 import {
+  digestMissing,
   importCommand,
   lockedPin,
   pullable,
@@ -157,19 +157,15 @@ export function buildLaunchPlan(cluster, lock, options) {
 
   // The pin of the image every placement runs for the bundle, which the
   // cluster decides (ADR-0083 §1): the lock row that decided it (lockedPin).
+  // The lock is held as every command reads it (`heldLock`), so the row
+  // names the image (`pin.image`, by which the host runtime names the image
+  // it runs, `artifact.image`) and records its sha256 digest, or why it has
+  // none.
   const pin = lockedPin(lock, options.bundle, cluster);
   const oci = pin.oci;
   if (oci === null) throw new Error(pin.why);
-  // The host runtime names the image it runs by this (`artifact.image`), and
-  // refuses a plan without it.
-  if (pin.image.trim() === "") {
-    throw new Error(`bundle ${JSON.stringify(options.bundle)}'s image has no name to run it by (${pin.table} identifier)`);
-  }
-  if (!isSha256Digest(oci.digest)) {
-    throw new Error(
-      `bundle ${JSON.stringify(options.bundle)} requires an immutable sha256 digest in cluster.lock.toml (${pin.table})`,
-    );
-  }
+  const missing = digestMissing(pin, options.bundle);
+  if (missing !== null) throw new Error(missing);
   // The microVM tier runs a CAS rootfs (`blake3-256:`), never an OCI image
   // reference: the host runtime refuses a sha256 artifact for LLO execution.
   // The rootfs is the one `runtime import --bundle` derived from THIS pinned
@@ -437,15 +433,21 @@ function microvmRootfs(lock, pin, options) {
 export async function emitPlan(opts, io = {}) {
   const log = io.log ?? console.log;
   const error = io.error ?? console.error;
+  // The environment the command is given, for which files it reads as for
+  // everything else it reads there.
+  const env = io.env ?? process.env;
   try {
     const root = opts.dir ? resolvePath(opts.dir) : REPO_ROOT;
-    const clusterPath = process.env.CLOISTER_CLUSTER_TOML
-      ? resolvePath(process.env.CLOISTER_CLUSTER_TOML)
+    const clusterPath = env.CLOISTER_CLUSTER_TOML
+      ? resolvePath(env.CLOISTER_CLUSTER_TOML)
       : resolvePath(root, "cluster.toml");
-    const lockPath = process.env.CLOISTER_LOCKFILE
-      ? resolvePath(process.env.CLOISTER_LOCKFILE)
+    const lockPath = env.CLOISTER_LOCKFILE
+      ? resolvePath(env.CLOISTER_LOCKFILE)
       : resolvePath(root, "cluster.lock.toml");
-    const lock = parseToml(readFileSync(lockPath, "utf8"));
+    const lock = readLock(lockPath);
+    if (lock === null) {
+      throw new Error(`no cluster.lock.toml at ${lockPath}, which pins the image each bundle runs (ADR-0083)`);
+    }
     const plan = await planFromToml(readFileSync(clusterPath, "utf8"), lock, {
       ...opts,
       // Only used to spell the fix in a refusal: the directory `runtime
@@ -453,13 +455,13 @@ export async function emitPlan(opts, io = {}) {
       dir: opts.dir ?? (relativePath(process.cwd(), root) || "."),
       // Attaches the CAS volume (or refuses by name) on first use, before
       // the presence check — a detached volume is never read as "re-import".
-      rootfsInCas: io.rootfsInCas ?? lazyRootfsInCas({ env: io.env ?? process.env, warn: error }),
-      guestPlatform: io.guestPlatform ?? lazyGuestPlatform({ env: io.env ?? process.env }),
+      rootfsInCas: io.rootfsInCas ?? lazyRootfsInCas({ env, warn: error }),
+      guestPlatform: io.guestPlatform ?? lazyGuestPlatform({ env }),
       readManifest: io.readManifest ?? ((path) => readFileSync(resolvePath(dirname(clusterPath), path), "utf8")),
       // From the composition root (cli/index.mjs): the kubernetes driver's.
       nodePortReader: io.nodePortReader,
       platformAdmits:
-        io.platformAdmits ?? ((p, c) => queryPlatformAdmits(p, c, { env: io.env ?? process.env })),
+        io.platformAdmits ?? ((p, c) => queryPlatformAdmits(p, c, { env })),
     });
     const json = `${JSON.stringify(plan, null, 2)}\n`;
     if (opts.output) {

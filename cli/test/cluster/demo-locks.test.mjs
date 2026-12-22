@@ -20,6 +20,8 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseToml } from "smol-toml";
+
+import { readLock } from "../../lib/cluster/lockfile.mjs";
 import { parse as parseYaml } from "yaml";
 
 import { planFromToml } from "../../commands/runtime-plan.mjs";
@@ -41,7 +43,7 @@ const ARM = "linux/arm64";
 async function demo(name) {
   const dir = join(DEMO, name);
   const toml = readFileSync(join(dir, "cluster.toml"), "utf8");
-  const lock = parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8"));
+  const lock = readLock(join(dir, "cluster.lock.toml"));
   const cluster = await parseTomlToCluster(toml);
   const bundles = parseToml(toml).bundles.filter((b) => b.external?.executionMode === "microvm");
   return { dir, toml, lock, cluster, bundles };

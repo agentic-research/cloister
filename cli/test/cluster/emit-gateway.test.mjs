@@ -26,6 +26,7 @@ import {
   minimalForm,
 } from "../../lib/cluster/emit-gateway.mjs";
 import { ClusterGenerationError, generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
+import { readLock } from "../../lib/cluster/lockfile.mjs";
 import { stringsIn } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -187,14 +188,17 @@ test("a row with no name is refused rather than left out", async (t) => {
 test("the shipped cluster.lock.toml's rows read", async () => {
   // The shape must be one the real lock has, or the check refuses nothing
   // anyone writes.
-  const rows = await lockedGeneratedBackends(join(ROOT, "cluster.lock.toml"));
+  const path = join(ROOT, "cluster.lock.toml");
+  const rows = await lockedGeneratedBackends(readLock(path), path);
   assert.ok(rows.length > 0, "the shipped lock generates backends");
   for (const row of rows) assert.notEqual(row.name, "");
 });
 
 test("no lock reads as no rows", async (t) => {
-  const dir = clusterDir({}, t);
-  assert.deepEqual(await lockedGeneratedBackends(join(dir, "cluster.lock.toml")), []);
+  const path = join(clusterDir({}, t), "cluster.lock.toml");
+  assert.equal(readLock(path), null);
+  // Each caller reads a lock that is not there as one with no rows.
+  assert.deepEqual(await lockedGeneratedBackends(readLock(path) ?? {}, path), []);
 });
 
 // ── The lock's backends on the /mcp route (cloister-05334b) ──────────────

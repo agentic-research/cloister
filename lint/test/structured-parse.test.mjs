@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { parse as parseToml } from "smol-toml";
 
 import { readFlow } from "../lib/read-flow.mjs";
-import { ALLOW_LOOKBACK, ALLOW_MARKER, PARSERS, formatsOf, parserFor, program, refusals, refusedIn } from "../structured-parse.mjs";
+import { ALLOW_LOOKBACK, ALLOW_MARKER, PARSERS, READERS, formatsOf, parserFor, program, refusals, refusedIn } from "../structured-parse.mjs";
 
 // A script names Node's functions by importing them, so each script here
 // imports what it calls, on a first line of its own. A refusal's line is
@@ -555,12 +555,83 @@ test("a marker that exempts nothing, or gives no reason, is refused", () => {
   ]);
 });
 
+// ── One reader ────────────────────────────────────────────────────────────
+
+const LOCK_READER = [
+  'import { readFileSync } from "node:fs";',
+  'import { parse as parseToml } from "smol-toml";',
+  'export function readLock(path) { return readLockText(readFileSync(path, "utf8")); }',
+  "export function readLockText(text) { return parseToml(text); }",
+].join("\n");
+
+test("a file with one reader is parsed there alone, whoever reads it, and a parse of it elsewhere is refused, a test's too", () => {
+  const asks = [
+    'import { readFileSync } from "node:fs";',
+    'import { join } from "node:path";',
+    'import { readLock, readLockText } from "../lib/cluster/lockfile.mjs";',
+    'export const a = readLock(join("dir", "cluster.lock.toml"));',
+    'export const b = readLockText(readFileSync("cluster.lock.toml", "utf8"));',
+    // Another file that is TOML is no lock.
+    'export const c = readLockText(readFileSync("cluster.toml", "utf8"));',
+  ].join("\n");
+  const own = [
+    'import { readFileSync } from "node:fs";',
+    'import TOML from "smol-toml";',
+    'export const d = TOML.parse(readFileSync("dir/CLUSTER.LOCK.TOML", "utf8"));',
+  ].join("\n");
+  const files = new Map([
+    ["cli/lib/cluster/lockfile.mjs", LOCK_READER],
+    ["cli/commands/x.mjs", asks],
+    ["cli/test/x.test.mjs", own],
+  ]);
+  const found = refusals(files);
+  assert.deepEqual(found.map((refusal) => [refusal.file, refusal.line, refusal.kind]), [["cli/test/x.test.mjs", 3, "reader"]]);
+  assert.equal(
+    found[0].reason,
+    'TOML.parse parses a file whose name ends in "dir/CLUSTER.LOCK.TOML", read at line 3, which cli/lib/cluster/lockfile.mjs ' +
+      "parses alone, so every command reads it alike (ADR-0083, amended 2026-12-22): read it through readLock or readLockText, " +
+      "or previousLock to read a lock that is replaced as written",
+  );
+  // So is a command's own parse, by any parser.
+  const json = 'import { readFileSync } from "node:fs";\nexport const e = JSON.parse(readFileSync("cluster.lock.toml", "utf8"));';
+  assert.deepEqual(
+    refusals(new Map([...files, ["cli/commands/y.mjs", json]])).map((refusal) => [refusal.file, refusal.kind]),
+    [["cli/commands/y.mjs", "reader"], ["cli/test/x.test.mjs", "reader"]],
+  );
+});
+
+test("a reader that parses no file of its name is refused, and over the whole tree, one that is not a tracked script", () => {
+  const readers = [{ name: "x.lock", reader: "r.mjs", through: "readX", decision: "a decision" }];
+  const reads = 'import { readFileSync } from "node:fs";\nexport const t = readFileSync("x.lock", "utf8");';
+  const unread = (files, whole) =>
+    refusals(new Map(Object.entries(files)), undefined, { readers, whole }).map((refusal) => [refusal.file, refusal.kind, refusal.reason]);
+  assert.deepEqual(unread({ "r.mjs": reads }, false), [
+    ["r.mjs", "unread", 'READERS names this script the reader of a file whose name ends in "x.lock", and it parses none: correct the row, or remove it'],
+  ]);
+  // A set of scripts that is not the tree says nothing of a reader not in it.
+  assert.deepEqual(unread({ "s.mjs": reads }, false), []);
+  assert.deepEqual(unread({ "s.mjs": reads }, true), [
+    ["r.mjs", "unread", 'READERS names r.mjs the reader of a file whose name ends in "x.lock", and it is not a tracked script: correct the row, or remove it'],
+  ]);
+  assert.deepEqual(unread({ "r.mjs": `${reads}\nexport const u = JSON.parse(t);` }, true), []);
+});
+
 // ── The rail on the real tree ─────────────────────────────────────────────
 
 test("the shipped tree parses every file with a parser it reads, or says why not, and the rail reads what it reads", () => {
   const files = program();
   const flow = readFlow(files);
-  assert.deepEqual(refusals(files, flow).map((p) => `${p.file}:${p.line}: ${p.reason}`), []);
+  assert.deepEqual(refusals(files, flow, { whole: true }).map((p) => `${p.file}:${p.line}: ${p.reason}`), []);
+
+  // The lock's reader parses it for the commands that read it: the rail
+  // follows a read into the module that parses it.
+  const lock = READERS.find((row) => row.name === "cluster.lock.toml");
+  const askers = new Set(flow.parses
+    .filter((parse) => parse.sinkFile === lock.reader && parse.names.some((name) => name.toLowerCase().endsWith(lock.name)))
+    .map((parse) => parse.readFile));
+  for (const asker of ["cli/commands/cluster.mjs", "cli/commands/inspect.mjs", "cli/lib/cluster/up.mjs", "lint/lockfile-drift.mjs"]) {
+    assert.ok(askers.has(asker), `${asker} reads the lock through ${lock.reader}, and the rail does not follow it there`);
+  }
 
   // Each directory that reads files reads some with a parser, and the rail
   // finds those reads: a rail that read none would pass on any tree.

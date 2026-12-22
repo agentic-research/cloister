@@ -26,12 +26,12 @@ import {
   recordRootfs,
 } from "../../lib/runtime/rootfs-lock.mjs";
 import { registryReference } from "../../commands/runtime-import.mjs";
-import { imageRefProblem } from "../../lib/oci-artifact.mjs";
+import { heldLock, imageRefProblem } from "../../lib/oci-artifact.mjs";
 import { main as runtimeMain, parseImportArgs } from "../../commands/runtime.mjs";
 import { planFromToml } from "../../commands/runtime-plan.mjs";
 import { nodePortReader } from "../../lib/cluster/emit-k8s.mjs";
 import { carryRootfsFromPreviousLock } from "../../lib/cluster/resolve-inputs.mjs";
-import { carryDerived, LEGACY_ROOTFS_KEYS, ROOTFS_KEY } from "../../lib/cluster/lockfile.mjs";
+import { carryDerived, LEGACY_ROOTFS_KEYS, readLock, readLockText, ROOTFS_KEY } from "../../lib/cluster/lockfile.mjs";
 import { tableAdmits } from "../fixtures/platform-admits-table.mjs";
 import { bundleIn, editToml } from "../fixtures/parsed.mjs";
 
@@ -65,7 +65,7 @@ function declared(bundle) {
 }
 /** The [[localBuilds]] row of the image `bundle` runs, in a lock given as text or parsed. */
 function built(lock, bundle) {
-  const doc = typeof lock === "string" ? parseToml(lock) : lock;
+  const doc = typeof lock === "string" ? readLockText(lock, "the lock") : lock;
   return (doc.localBuilds ?? []).find((row) => row.ref === declared(bundle));
 }
 
@@ -245,7 +245,8 @@ test("a re-import replaces the old flat record with a platform row", () => {
 
 const recordRefusals = [
   ["no row for a local build", lockText({}), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, /bundle "dolt" runs image dolt-grpc-demo\/dolt, a local build: it names no registry and writes no digest, so no registry is asked for it \(ADR-0083 §2\), and cluster.lock.toml records no build of it\. Record the build to run as a \[\[localBuilds\]\] row with ref = "dolt-grpc-demo\/dolt" and digest = its OCI layout's manifest digest$/],
-  ["a row with no digest", lockText({ dolt: {} }), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, /cluster.lock.toml pins no digest for bundle "dolt"'s image \(\[\[localBuilds\]\] \(ref "dolt-grpc-demo\/dolt"\) digest\); record the digest of the build to run before importing$/],
+  // No writer writes a [[localBuilds]] row with no digest, so the lock is refused as every command reads it.
+  ["a row with no digest", lockText({ dolt: {} }), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, { message: /^cluster\.lock\.toml is not read: no writer of the lock writes this row, and every command reads the lock alike \(ADR-0083 §2\):\n {2}- \[\[localBuilds\]\] row 1 \(ref "dolt-grpc-demo\/dolt"\): it records no digest\n/ }],
   ["a different image", lockText({ dolt: { digest: IMG("a") } }), { bundle: "dolt", image: IMG("c"), rootfs: RFS("b"), symlinks: "preserve", platform: ARM }, /--image sha256:c+ is not bundle "dolt"'s locked image sha256:a+/],
   ["a non-blake3 rootfs", lockText({ dolt: { digest: IMG("a") } }), { bundle: "dolt", image: IMG("a"), rootfs: IMG("b"), symlinks: "preserve", platform: ARM }, /the importer returned rootfs "sha256:b+", not a blake3-256 digest/],
   ["an unknown symlink mode", lockText({ dolt: { digest: IMG("a") } }), { bundle: "dolt", image: IMG("a"), rootfs: RFS("b"), symlinks: "follow", platform: ARM }, /--symlinks must be one of preserve, refuse, resolve/],
@@ -899,7 +900,7 @@ test("runtime import --bundle records the rootfs on the [[inputs.<input>.ociBund
       importOci: (args) => { calls.push(args); return imported("b"); },
     }), 0, out.err.join("\n"));
     assert.deepEqual(calls, [["import-oci", "--from-registry", `ghcr.io/example/dolt@${IMG("a")}`, "--symlinks", "preserve"]]);
-    const after = parseToml(readFileSync(lockPath, "utf8"));
+    const after = readLock(lockPath);
     const rows = ociBundlesOf(after);
     assert.deepEqual(rows.dolt.rootfs, [{ platform: ARM, digest: RFS("b"), image: IMG("a") }]);
     assert.equal(rows.orders.rootfs, undefined, "the producer's other bundle is untouched");
@@ -942,7 +943,7 @@ test("a lock regeneration carries an [[inputs.<input>.ociBundles]] row's rootfs 
 test("two producers naming one bundle are refused by name: which one runs it would be a guess", async () => {
   const lock = producerLock();
   lock.inputs.other = { ociBundles: [{ bundle: "dolt", identifier: "ghcr.io/other/dolt", digest: IMG("f") }] };
-  const pattern = /bundle "dolt" is pinned by two multi-image producers, \[\[inputs.producer.ociBundles\]\] and \[\[inputs.other.ociBundles\]\]; which one runs it would be a guess/;
+  const pattern = /\n {2}- \[\[inputs\.other\.ociBundles\]\] row 1 \(bundle "dolt"\): \[\[inputs\.producer\.ociBundles\]\] row 2 names the same bundle, and which image runs it would be a guess\n/;
   await assert.rejects(
     planFromToml(PRODUCER_TOML, parseToml(stringifyToml(lock)), { ...PLAN_OPTS, bundle: "dolt", rootfsInCas: () => ({ present: true, casRoot: "/cas" }) }),
     pattern,
@@ -1025,7 +1026,7 @@ test("runtime import --bundle with no --layout pulls an input's pinned identifie
     });
     assert.equal(code, 0, out.err.join("\n"));
     assert.deepEqual(calls, [["import-oci", "--from-registry", `${INPUT_ID}@${IMG("a")}`, "--symlinks", "resolve"]]);
-    const oci = plain(parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8")).inputs.dolt.oci);
+    const oci = plain(readLock(join(dir, "cluster.lock.toml")).inputs.dolt.oci);
     assert.deepEqual(oci.rootfs, [{ platform: ARM, digest: RFS("b"), image: IMG("a"), symlinks: "resolve" }]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -1048,7 +1049,7 @@ test("runtime import --bundle with no --layout pulls an operator's image by regi
     assert.equal(code, 0, out.err.join("\n"));
     // The reference's tag says nothing the lock's digest does not.
     assert.deepEqual(calls, [["import-oci", "--from-registry", `ghcr.io/example/dolt@${IMG("a")}`, "--symlinks", "resolve"]]);
-    assert.deepEqual(plain(parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8")).images), [
+    assert.deepEqual(plain(readLock(join(dir, "cluster.lock.toml")).images), [
       { ref: REF, digest: IMG("a"), rootfs: [{ platform: ARM, digest: RFS("b"), image: IMG("a"), symlinks: "resolve" }] },
     ]);
   } finally {
@@ -1067,19 +1068,15 @@ test("runtime import --bundle never asks a registry for a local build: with no -
   }
 });
 
-test("a registry pull is refused for an identifier carrying a tag or digest, an unpinned image, or a local build", () => {
-  const input = (oci) => ({ oci, kind: "oci", table: "[inputs.d.oci]" });
+test("a registry pull is refused for an unpinned image or a local build, and a row naming its image otherwise where the lock is read", () => {
+  const input = (oci) => ({ oci, kind: "oci", table: "[inputs.d.oci]", image: oci.identifier });
   assert.equal(registryReference("d", input({ identifier: "ghcr.io:443/o/app", digest: IMG("a") })), `ghcr.io:443/o/app@${IMG("a")}`,
     "a registry port is not a tag");
-  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o/app:1.2", digest: IMG("a") })), /carries a tag or digest of its own/);
-  assert.throws(() => registryReference("d", input({ identifier: `ghcr.io/o/app@${IMG("b")}`, digest: IMG("a") })), /carries a tag or digest of its own/);
-  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o/app", digest: "" })), /not pinned by an immutable sha256 digest .* never pulled/);
-  assert.throws(() => registryReference("d", input({ identifier: "", digest: IMG("a") })), /has no \[inputs.d.oci\] identifier/);
-  // An identifier Docker refuses is refused, named, before any pull is planned.
-  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/O/app", digest: IMG("a") })),
-    { message: 'image reference "ghcr.io/O/app" names repository "O/app", and Docker reads a repository name in lowercase alone' });
-  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o//app", digest: IMG("a") })),
-    { message: `image reference "ghcr.io/o//app" ${imageRefProblem("ghcr.io/o//app")}` });
+  assert.throws(() => registryReference("d", input({ identifier: "ghcr.io/o/app", version: "1.2", unresolved: "unauthorized" })), {
+    message: 'bundle "d"\'s image ghcr.io/o/app is pinned by its tag, not by a digest: [inputs.d.oci] records why it has none ' +
+      '(unresolved = "unauthorized"), and an image is run and imported by its digest alone. Run `cloister cluster resolve` ' +
+      "when its registry gives one (ADR-0041)",
+  });
   // A name with no registry is pulled by its digest where Docker reads it, from
   // Docker Hub, as compose pulls one (ADR-0083 §4); the importer verifies the bytes.
   assert.equal(registryReference("d", input({ identifier: "o/app", digest: IMG("a") })), `o/app@${IMG("a")}`);
@@ -1092,6 +1089,42 @@ test("a registry pull is refused for an identifier carrying a tag or digest, an 
     `dolthub/dolt-sql-server@${IMG("a")}`);
   assert.throws(() => registryReference("d", { oci: { ref: "o/app", digest: IMG("a") }, kind: "localBuilds", table: '[[localBuilds]] (ref "o/app")' }),
     /bundle "d" runs o\/app, a local build: it names no registry and writes no digest, and no registry is asked for one \(ADR-0083 §2, §4\); import it from its OCI layout with --layout/);
+  // A row that names its image any other way never reaches a pull: every
+  // command refuses the lock as it reads it, naming the row, so the pull read
+  // no identifier of its own (it trimmed one, and refused one carrying a tag).
+  const refusal = (oci) => {
+    try {
+      heldLock({ inputs: { d: { oci } } });
+    } catch (error) {
+      return error.message.split("\n")[1];
+    }
+    return null;
+  };
+  const named = (identifier) => refusal({ identifier, digest: IMG("a") });
+  assert.equal(named("ghcr.io/o/app:1.2"), '  - [inputs.d.oci]: its identifier "ghcr.io/o/app:1.2" writes a tag: an identifier is the ' +
+    "image's name, and the row records its tag as version and its digest as digest");
+  assert.equal(named(`ghcr.io/o/app@${IMG("b")}`), `  - [inputs.d.oci]: its identifier "ghcr.io/o/app@${IMG("b")}" writes a digest: an ` +
+    "identifier is the image's name, and the row records its tag as version and its digest as digest");
+  for (const identifier of ["", " ghcr.io/o/app", "ghcr.io/O/app", "ghcr.io/o//app"]) {
+    assert.equal(named(identifier), `  - [inputs.d.oci]: its identifier ${JSON.stringify(identifier)} ${imageRefProblem(identifier)}`);
+  }
+  assert.equal(refusal({ digest: IMG("a") }), "  - [inputs.d.oci]: it names no identifier, the image's name");
+  assert.equal(refusal({ identifier: "ghcr.io/o/app", digest: "" }),
+    '  - [inputs.d.oci]: its digest "" is not a sha256 digest, "sha256:" and 64 lowercase hexadecimal characters');
+  assert.equal(refusal({ identifier: "ghcr.io/o/app" }),
+    "  - [inputs.d.oci]: it records no digest, and not why: a row with no digest says why, as unresolved");
+  assert.equal(refusal({ identifier: "o/app", unresolved: "unauthorized" }),
+    '  - [inputs.d.oci]: its identifier "o/app" names no registry, and it records no digest: a bare name is a local build ' +
+      "(ADR-0083 §4), which no input's row records");
+  assert.equal(refusal({ identifier: "ghcr.io/o/app", digest: IMG("a"), unresolved: "unauthorized" }),
+    "  - [inputs.d.oci]: it records both a digest and why it has none (unresolved)");
+  for (const version of ["", ".1", "-1", "a".repeat(129), "1 2", 1]) {
+    assert.equal(refusal({ identifier: "ghcr.io/o/app", version, digest: IMG("a") }),
+      `  - [inputs.d.oci]: its version ${JSON.stringify(version)} is not a tag Docker reads: 1 to 128 letters, digits, "_", "." ` +
+        'and "-", starting with neither "." nor "-"');
+  }
+  assert.equal(refusal({ identifier: "ghcr.io/o/app", version: `_${"a".repeat(127)}`, digest: IMG("a") }), null,
+    "a tag of 128 characters that starts with an underscore is one Docker reads");
 });
 
 // ── one rootfs row per platform (cloister-1c4ef5) ─────────────────────────
@@ -1413,9 +1446,13 @@ test("lockedPin: a local build is pinned by its [[localBuilds]] row, and is neve
 
 test("lockedPin: the digest a declaration writes is what runs, and a row recording another is refused", async () => {
   const pulled = `ghcr.io/example/dolt@${IMG("a")}`;
-  const refused = lockedPin({ images: [{ ref: pulled, digest: IMG("b") }] }, "dolt", await parseTomlToCluster(withDolt(pulled)));
-  assert.equal(refused.oci, null);
-  assert.equal(refused.why, `bundle "dolt" runs image ${pulled}, which writes digest ${IMG("a")}, but cluster.lock.toml records "${IMG("b")}" for it ([[images]] (ref "${pulled}")). The digest the declaration writes is what runs: run \`cloister cluster resolve\``);
+  const row = (ref, digest) => `\n {2}- \\[\\[images\\]\\] row 1 \\(ref "${ref.replace(/[./]/g, (c) => `\\${c}`)}"\\): ` +
+    `its digest is not ${digest}, the one the reference writes\n`;
+  // No writer records another digest for a reference that writes one, so
+  // every command refuses the lock, naming the row, before anything runs.
+  assert.throws(() => lockedPin({ images: [{ ref: pulled, digest: IMG("b") }] }, "dolt", DEMO_CLUSTER), {
+    message: new RegExp(row(pulled, IMG("a"))),
+  });
   // A name with no registry written by digest is not a local build: the digest
   // says which bytes it is, and they are pulled where Docker reads the name (§4).
   const hub = `dolthub/dolt-sql-server:1.86.1@${IMG("a")}`;
@@ -1425,10 +1462,15 @@ test("lockedPin: the digest a declaration writes is what runs, and a row recordi
     kind: "images", image: "dolthub/dolt-sql-server", table: `[[images]] (ref "${hub}")`, rows: `[[images.rootfs]] (ref "${hub}")`, digest: IMG("a"),
   });
   assert.equal(pullable(pin), true);
-  assert.match(lockedPin({ images: [{ ref: hub, digest: IMG("b") }] }, "dolt", hubCluster).why,
-    /records "sha256:b+" for it \(\[\[images\]\] \(ref "dolthub\/dolt-sql-server:1\.86\.1@sha256:a+"\)\)\. The digest the declaration writes is what runs: run `cloister cluster resolve`$/);
-  // No [[localBuilds]] row stands in for it.
-  assert.equal(lockedPin({ localBuilds: [{ ref: hub, digest: IMG("a") }] }, "dolt", hubCluster).why,
+  assert.throws(() => lockedPin({ images: [{ ref: hub, digest: IMG("b") }] }, "dolt", hubCluster), {
+    message: new RegExp(row(hub, IMG("a"))),
+  });
+  // No [[localBuilds]] row stands in for it: a reference that writes a digest is an [[images]] row's.
+  assert.throws(() => lockedPin({ localBuilds: [{ ref: hub, digest: IMG("a") }] }, "dolt", hubCluster), {
+    message: /\n {2}- \[\[localBuilds\]\] row 1 \(ref "dolthub\/dolt-sql-server:1\.86\.1@sha256:a{64}"\): the reference names a registry or writes a digest, so \[\[images\]\] records it\n/,
+  });
+  // A lock with no row for it pins nothing, and says where the row belongs.
+  assert.equal(lockedPin({}, "dolt", hubCluster).why,
     `bundle "dolt" runs image ${hub}, which cluster.lock.toml does not pin (no [[images]] row for it). Run \`cloister cluster resolve\` (ADR-0083 §2)`);
 });
 

@@ -188,16 +188,175 @@ export function registryApi(registry, repository) {
   return { host: registry, repository };
 }
 
+// ── The lock's image rows ─────────────────────────────────────────────────
+
+/**
+ * Why each image row of a parsed cluster.lock.toml is not as the lock's
+ * writers write one, each naming its row; empty when every row is (ADR-0083
+ * §2, amended 2026-12-22). A row names its image as written, by the grammar
+ * above:
+ *
+ *   - an `[[images]]` row records an image that names a registry or writes a
+ *     digest, and a `[[localBuilds]]` row a local build, each by the
+ *     reference a bundle declares (`ref`), in one row of its table, at its
+ *     sha256 `digest`: the one the reference writes, when it writes one;
+ *   - an input's `oci` row and each of its `ociBundles` rows name the image
+ *     by `identifier`, a name with no tag or digest, and record its tag as
+ *     `version` and its sha256 digest as `digest`, each when there is one.
+ *     A row with no digest says why (`unresolved`), and its identifier names
+ *     a registry: a bare name is a local build (§4), which no input's row
+ *     records;
+ *   - each `ociBundles` row names the bundle that runs its image, and no two
+ *     rows name one bundle, since which image runs it would be a guess.
+ *
+ * What a driver derives from an image and records on its row (`rootfs`) is
+ * the driver's to read.
+ *
+ * @param {unknown} lock
+ * @returns {string[]}
+ */
+export function lockImageProblems(lock) {
+  if (!isTable(lock)) return ["the lock is not a table"];
+  const problems = [];
+  for (const table of ["images", "localBuilds"]) {
+    const rows = lock[table];
+    if (rows === undefined) continue;
+    if (!Array.isArray(rows) || !rows.every(isTable)) {
+      problems.push(`${table} is not a list of [[${table}]] tables`);
+      continue;
+    }
+    const refs = new Map();
+    for (const [i, row] of rows.entries()) {
+      const problem = operatorRowProblem(table, row, refs, i + 1);
+      const ref = typeof row.ref === "string" ? ` (ref ${JSON.stringify(row.ref)})` : "";
+      if (problem !== null) problems.push(`[[${table}]] row ${i + 1}${ref}: ${problem}`);
+    }
+  }
+  if (lock.inputs === undefined) return problems;
+  if (!isTable(lock.inputs)) return [...problems, "inputs is not a table of [inputs.<name>] tables"];
+  const bundles = new Map();
+  for (const [name, row] of Object.entries(lock.inputs)) {
+    if (!isTable(row)) {
+      problems.push(`[inputs.${name}] is not a table`);
+      continue;
+    }
+    if (row.oci !== undefined) {
+      const problem = isTable(row.oci) ? namedImageProblem(row.oci) : "it is not a table";
+      if (problem !== null) problems.push(`[inputs.${name}.oci]: ${problem}`);
+    }
+    if (row.ociBundles === undefined) continue;
+    if (!Array.isArray(row.ociBundles) || !row.ociBundles.every(isTable)) {
+      problems.push(`[inputs.${name}] ociBundles is not a list of [[inputs.${name}.ociBundles]] tables`);
+      continue;
+    }
+    for (const [i, entry] of row.ociBundles.entries()) {
+      const named = typeof entry.bundle === "string" && entry.bundle !== "";
+      const where = `[[inputs.${name}.ociBundles]] row ${i + 1}${named ? ` (bundle ${JSON.stringify(entry.bundle)})` : ""}`;
+      let problem;
+      if (!named) problem = "it names no bundle, the one that runs its image";
+      else if (bundles.has(entry.bundle)) {
+        problem = `${bundles.get(entry.bundle)} names the same bundle, and which image runs it would be a guess`;
+      } else {
+        bundles.set(entry.bundle, `[[inputs.${name}.ociBundles]] row ${i + 1}`);
+        problem = namedImageProblem(entry);
+      }
+      if (problem !== null) problems.push(`${where}: ${problem}`);
+    }
+  }
+  return problems;
+}
+
+/** A TOML table as the parser gives one: an object that is not a list. */
+function isTable(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Why row `number` of `[[images]]` or `[[localBuilds]]` is not one, or null;
+ * `refs` holds the reference of each row above, with its number.
+ */
+function operatorRowProblem(table, row, refs, number) {
+  if (typeof row.ref !== "string") return "it names no ref, the reference a bundle declares";
+  const problem = imageRefProblem(row.ref);
+  if (problem !== null) return `the reference ${problem}`;
+  if (isLocalBuild(row.ref) !== (table === "localBuilds")) {
+    return table === "images"
+      ? "the reference is a local build, which [[localBuilds]] records"
+      : "the reference names a registry or writes a digest, so [[images]] records it";
+  }
+  if (refs.has(row.ref)) return `[[${table}]] row ${refs.get(row.ref)} records the same reference`;
+  refs.set(row.ref, number);
+  const written = parseImageRef(row.ref).digest;
+  return digestProblem(row.digest) ??
+    (written !== null && row.digest !== written ? `its digest is not ${written}, the one the reference writes` : null);
+}
+
+/** Why an input's `oci` row, or a producer's `ociBundles` row, does not name its image, or null. */
+function namedImageProblem(row) {
+  if (typeof row.identifier !== "string") return "it names no identifier, the image's name";
+  const problem = imageRefProblem(row.identifier);
+  if (problem !== null) return `its identifier ${JSON.stringify(row.identifier)} ${problem}`;
+  const { registry, tag, digest } = parseImageRef(row.identifier);
+  if (tag !== null || digest !== null) {
+    return `its identifier ${JSON.stringify(row.identifier)} writes a ${tag !== null ? "tag" : "digest"}: an identifier ` +
+      "is the image's name, and the row records its tag as version and its digest as digest";
+  }
+  if (row.version !== undefined) {
+    const tagged = `${row.identifier}:${row.version}`;
+    if (typeof row.version !== "string" || imageRefProblem(tagged) !== null || parseImageRef(tagged).tag !== row.version) {
+      return `its version ${JSON.stringify(row.version)} is not a tag Docker reads: 1 to 128 letters, digits, "_", "." ` +
+        `and "-", starting with neither "." nor "-"`;
+    }
+  }
+  if (row.digest !== undefined) {
+    return digestProblem(row.digest) ?? (row.unresolved === undefined ? null : "it records both a digest and why it has none (unresolved)");
+  }
+  if (typeof row.unresolved !== "string" || row.unresolved === "") {
+    return "it records no digest, and not why: a row with no digest says why, as unresolved";
+  }
+  return registry === null
+    ? `its identifier ${JSON.stringify(row.identifier)} names no registry, and it records no digest: a bare name is a ` +
+      "local build (ADR-0083 §4), which no input's row records"
+    : null;
+}
+
+/** Why a row's `digest` is not a sha256 digest, or null. */
+function digestProblem(digest) {
+  if (digest === undefined) return "it records no digest";
+  return isSha256Digest(digest)
+    ? null
+    : `its digest ${JSON.stringify(digest)} is not a sha256 digest, "sha256:" and 64 lowercase hexadecimal characters`;
+}
+
+/**
+ * `lock`, a parsed cluster.lock.toml, when every image row it holds is as
+ * the lock's writers write one (`lockImageProblems`). Otherwise it throws,
+ * naming `where` and each row that is not, so every command refuses the
+ * same rows: `readLock` (cluster/lockfile.mjs) holds a lock as it reads the
+ * file, and each function here that derives an image from one holds it
+ * again, whoever parsed it. A lock is a table; `{}` stands for none.
+ *
+ * @template T
+ * @param {T} lock
+ * @returns {T}
+ */
+export function heldLock(lock, where = "cluster.lock.toml") {
+  const problems = lockImageProblems(lock);
+  if (problems.length === 0) return lock;
+  throw new Error(
+    `${where} is not read: no writer of the lock writes ${problems.length === 1 ? "this row" : "these rows"}, and ` +
+      `every command reads the lock alike (ADR-0083 §2):\n${problems.map((problem) => `  - ${problem}`).join("\n")}\n` +
+      "Correct each, or remove it: `cloister cluster resolve` writes an input's rows and an [[images]] row again, " +
+      "and a [[localBuilds]] row records the digest of the build to run.",
+  );
+}
+
 /**
  * The lock's pins for operator images (ADR-0083 §2): Map(declared reference →
  * digest), from its `[[images]]` rows. `cluster resolve` writes them.
  */
 export function lockedImages(lock) {
-  const images = new Map();
-  for (const row of Array.isArray(lock?.images) ? lock.images : []) {
-    if (typeof row?.ref === "string" && isSha256Digest(row.digest)) images.set(row.ref, row.digest);
-  }
-  return images;
+  return new Map((heldLock(lock).images ?? []).map((row) => [row.ref, row.digest]));
 }
 
 /**
@@ -236,13 +395,16 @@ export function pinnedImage(ref, images = new Map()) {
   return digest ? `${ref}@${digest}` : null;
 }
 
+/**
+ * The reference an input's `oci` row, or a producer's `ociBundles` row,
+ * names, from a lock held as its readers hold it (`heldLock`): its digest
+ * when it records one, else its tag. Null for no row.
+ */
 export function ociImageRef(oci) {
-  if (!oci || typeof oci !== "object") return null;
-  const identifier = typeof oci.identifier === "string" ? oci.identifier.trim() : "";
-  if (!identifier) return null;
-  if (oci.digest) return `${identifier}@${oci.digest}`;
-  if (oci.version) return `${identifier}:${oci.version}`;
-  return identifier;
+  if (oci === undefined || oci === null) return null;
+  if (oci.digest !== undefined) return `${oci.identifier}@${oci.digest}`;
+  if (oci.version !== undefined) return `${oci.identifier}:${oci.version}`;
+  return oci.identifier;
 }
 
 /**
@@ -358,24 +520,14 @@ export function decidedImage(lock, bundle, cluster) {
  * (resolve-inputs records `_meta["art.cloister/v1"].bundles[]` there), and that
  * mapping is not derivable from the image addresses. This is the one reading
  * of it: compose and the isolation lint read it through `ociPins`, and the
- * runtime through `lockedPin` (runtime/rootfs-lock.mjs). Two producers naming
- * one bundle are refused by name, since which one runs it would be a guess.
+ * runtime through `lockedPin` (runtime/rootfs-lock.mjs). The lock is held
+ * first (`heldLock`), which refuses two rows naming one bundle, since which
+ * one runs it would be a guess.
  */
 export function ociBundleClaims(lock) {
   const claims = new Map();
-  for (const [input, row] of Object.entries(lock?.inputs ?? {})) {
-    for (const entry of row?.ociBundles ?? []) {
-      if (!entry || typeof entry !== "object" || typeof entry.bundle !== "string" || entry.bundle === "") continue;
-      const prior = claims.get(entry.bundle);
-      if (prior) {
-        throw new Error(
-          `bundle "${entry.bundle}" is pinned by two multi-image producers, ` +
-            `[[inputs.${prior.input}.ociBundles]] and [[inputs.${input}.ociBundles]]; ` +
-            `which one runs it would be a guess`,
-        );
-      }
-      claims.set(entry.bundle, { input, row: entry });
-    }
+  for (const [input, row] of Object.entries(heldLock(lock).inputs ?? {})) {
+    for (const entry of row.ociBundles ?? []) claims.set(entry.bundle, { input, row: entry });
   }
   return claims;
 }
@@ -386,12 +538,9 @@ export function ociBundleClaims(lock) {
  */
 export function ociPins(lock) {
   const ociByInput = new Map();
-  for (const [name, row] of Object.entries(lock?.inputs ?? {})) {
-    if (row && typeof row === "object" && row.oci && row.oci.identifier) ociByInput.set(name, row.oci);
+  for (const [name, row] of Object.entries(heldLock(lock).inputs ?? {})) {
+    if (row.oci !== undefined) ociByInput.set(name, row.oci);
   }
-  const ociByBundle = new Map();
-  for (const [bundle, { row }] of ociBundleClaims(lock)) {
-    if (row.identifier) ociByBundle.set(bundle, row);
-  }
+  const ociByBundle = new Map([...ociBundleClaims(lock)].map(([bundle, { row }]) => [bundle, row]));
   return { ociByInput, ociByBundle, images: lockedImages(lock) };
 }

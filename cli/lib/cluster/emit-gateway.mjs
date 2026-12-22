@@ -21,10 +21,6 @@
 // file only when it is set, so a file a newer `cloister` writes stays
 // readable by an older gateway unless it uses what the older one lacks.
 
-import { existsSync, readFileSync } from "node:fs";
-
-import { parse as parseToml } from "smol-toml";
-
 import { loadClusterSchema } from "./cluster-schema.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES } from "./gateway-host.mjs";
 
@@ -79,27 +75,22 @@ async function load() {
 // ── The lock's generated backends ─────────────────────────────────────────
 
 /**
- * The `[[generated_backends]]` rows of the lock at `lockPath`, each read by
- * the schema cluster.capnp declares for it (`struct GeneratedBackend`): a key
- * it does not define is refused, and one a row leaves out takes the schema's
+ * The `[[generated_backends]]` rows of `lock`, the lock read from `where` as
+ * every command reads it (`readLock`, ./lockfile.mjs), each read by the
+ * schema cluster.capnp declares for it (`struct GeneratedBackend`): a key it
+ * does not define is refused, and one a row leaves out takes the schema's
  * default, so a lock written before a field existed still reads. `cloister
  * cluster resolve` writes one row per group an input's server.json declares
- * (cloister-05334b). No lock, or one with no rows, has none.
+ * (cloister-05334b). A lock with no rows, or `{}` for none, has none.
  *
- * @param {string} lockPath
+ * @param {object} lock
+ * @param {string} where the file the lock was read from, for a message
  * @returns {Promise<Array<import("../../../src/generated/cluster.zod.ts").GeneratedBackend>>}
  */
-export async function lockedGeneratedBackends(lockPath) {
-  if (!existsSync(lockPath)) return [];
-  let doc;
-  try {
-    doc = parseToml(readFileSync(lockPath, "utf8"));
-  } catch (error) {
-    throw new Error(`${lockPath}: ${error.message}`, { cause: error });
-  }
-  const rows = doc.generated_backends ?? [];
+export async function lockedGeneratedBackends(lock, where) {
+  const rows = lock.generated_backends ?? [];
   if (!Array.isArray(rows)) {
-    throw new Error(`${lockPath}: generated_backends is not an array of tables`);
+    throw new Error(`${where}: generated_backends is not an array of tables`);
   }
   if (rows.length === 0) return [];
   const { GeneratedBackendSchema } = await loadClusterSchema();
@@ -108,11 +99,11 @@ export async function lockedGeneratedBackends(lockPath) {
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
       const name = row && typeof row === "object" && typeof row.name === "string" ? row.name : "(unnamed)";
-      const where = issue.path.length > 0 ? ` field ${JSON.stringify(issue.path.map(String).join("."))}` : "";
-      throw new Error(`${lockPath}: [[generated_backends]] row ${JSON.stringify(name)}${where}: ${issue.message}`);
+      const field = issue.path.length > 0 ? ` field ${JSON.stringify(issue.path.map(String).join("."))}` : "";
+      throw new Error(`${where}: [[generated_backends]] row ${JSON.stringify(name)}${field}: ${issue.message}`);
     }
     if (parsed.data.name === "") {
-      throw new Error(`${lockPath}: a [[generated_backends]] row has no name`);
+      throw new Error(`${where}: a [[generated_backends]] row has no name`);
     }
     return parsed.data;
   });

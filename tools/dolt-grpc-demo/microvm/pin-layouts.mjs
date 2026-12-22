@@ -19,7 +19,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 
-import { imageTable, IMAGE_TABLES, writeLockfile } from "../../../cli/lib/cluster/lockfile.mjs";
+import { imageTable, IMAGE_TABLES, previousLock, writeLockfile } from "../../../cli/lib/cluster/lockfile.mjs";
 
 // Usage: node pin-layouts.mjs [--dir <cluster-dir>] <bundle>=<layout-dir | sha256:…> ...
 //   <bundle>=<layout-dir>  pin a locally built layout's digest (from its index.json)
@@ -66,14 +66,10 @@ for (const table of IMAGE_TABLES) {
 }
 // A pin that moves is the demo no longer reproducing its committed lock (or a
 // deliberate rebuild). Say so loudly before writing; git diff then shows it.
-let previous = {};
-try {
-  previous = parseToml(readFileSync(lockPath, "utf8"));
-} catch (error) {
-  if (error.code !== "ENOENT") throw error;
-}
+// The lock is read as the writer reads the one it replaces (`previousLock`).
+const previous = previousLock(lockPath);
 for (const { bundle, table, row } of rows) {
-  const before = (previous[table] ?? []).find((r) => r?.ref === row.ref)?.digest;
+  const before = (Array.isArray(previous[table]) ? previous[table] : []).find((r) => r?.ref === row.ref)?.digest;
   if (before && before !== row.digest) {
     console.error(
       `pin-layouts: WARNING: ${bundle}'s pin changed: ${before} → ${row.digest}. If this was not a ` +

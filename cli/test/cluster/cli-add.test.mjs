@@ -22,6 +22,8 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
+import { readLock } from "../../lib/cluster/lockfile.mjs";
+
 import { parseArgs, deriveName, addInputToClusterToml, main } from "../../commands/add.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
 import { clusterToToml } from "../../lib/cluster/cluster-to-toml.mjs";
@@ -276,7 +278,7 @@ test("main: happy path with file:// — mutates cluster.toml + writes lockfile",
     assert.ok(mutated.inputs["test-skill"], "input was added");
     assert.equal(mutated.inputs["test-skill"].ref, `file://${payloadPath}`);
 
-    const lockfile = parseToml(readFileSync(lockPath, "utf8"));
+    const lockfile = readLock(lockPath);
     assert.ok(lockfile.inputs["test-skill"], "lockfile row added");
     assert.ok(lockfile.inputs["test-skill"].sha256.startsWith("sha256:"));
     assert.equal(lockfile.inputs["test-skill"].bytes, Buffer.from("skill content").length);
@@ -334,7 +336,7 @@ socketPath = "/run/local/mcp.sock"
     const quiet = { log: () => {}, errLog: () => {} };
     assert.equal(await main([`file://${payloadPath}`, "--name", "test-skill"], quiet), 0);
 
-    const added = parseToml(readFileSync(lockPath, "utf8"));
+    const added = readLock(lockPath);
     assert.deepEqual(
       added.generated_backends.filter((row) => row.input === "local").map((row) => ({ kind: row.kind, socketPath: row.socketPath })),
       [{ kind: "udsForward", socketPath: "/run/local/mcp.sock" }],
@@ -421,7 +423,7 @@ image = "${digest}"
     writeFileSync(payloadPath, "skill content");
     const code = await main([`file://${payloadPath}`, "--name", "test-skill"]);
     assert.equal(code, 0);
-    const lock = parseToml(readFileSync(lockPath, "utf8"));
+    const lock = readLock(lockPath);
     assert.ok(lock.inputs["test-skill"], "the new input is locked");
     assert.equal(lock.inputs.dolt.oci.digest, digest);
     assert.deepEqual(JSON.parse(JSON.stringify(lock.inputs.dolt.oci.rootfs)), [
@@ -464,7 +466,7 @@ image = "${digest}"
     const payloadPath = resolve(dir, "skill.md");
     writeFileSync(payloadPath, "skill content");
     assert.equal(await main([`file://${payloadPath}`, "--name", "test-skill"]), 0);
-    const lock = JSON.parse(JSON.stringify(parseToml(readFileSync(lockPath, "utf8"))));
+    const lock = JSON.parse(JSON.stringify(readLock(lockPath)));
     assert.ok(lock.inputs["test-skill"], "the new input is locked");
     // `add` resolves inputs only and re-derives no image, so each declared
     // image keeps its row as it was (ADR-0083, amended 2026-12-09). It used

@@ -35,6 +35,7 @@ import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { parse as parseYaml } from "yaml";
 import { discoverNodeTests } from "../../cli/lib/dev/test-runner.mjs";
+import { readLock } from "../../cli/lib/cluster/lockfile.mjs";
 import { bindingsInWrangler, bindingsOnWorkerd } from "../binding-parity.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -143,7 +144,7 @@ function operatorDeclaredInputs() {
 }
 
 function resolvedInputs() {
-  const lock = parseToml(readFileSync(resolve(ROOT, "cluster.lock.toml"), "utf8"));
+  const lock = readLock(resolve(ROOT, "cluster.lock.toml"));
   const byInput = new Map();
   for (const row of lock.generated_backends ?? []) {
     if (!byInput.has(row.input)) byInput.set(row.input, row);

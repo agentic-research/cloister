@@ -48,13 +48,13 @@
 // from its registry (cloister-727354). The source changes where the blobs come
 // from, not this record: both give the same rootfs.
 
-import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
+import { stringify as stringifyToml } from "smol-toml";
 
 import { isPlatform } from "./platform.mjs";
-import { decidedImage, imageName, ociBundleClaims, parseImageRef } from "../oci-artifact.mjs";
+import { decidedImage, imageName, ociBundleClaims } from "../oci-artifact.mjs";
 // The lock's keys for these rows are core's, with the rule that carries them
-// across a regeneration (ADR-0081).
-import { imageTable, LEGACY_ROOTFS_KEYS as LEGACY_KEYS, ROOTFS_KEY } from "../cluster/lockfile.mjs";
+// across a regeneration, and so is its one reading (ADR-0081).
+import { imageTable, LEGACY_ROOTFS_KEYS as LEGACY_KEYS, readLockText, ROOTFS_KEY } from "../cluster/lockfile.mjs";
 
 export const DEFAULT_SYMLINKS = "preserve";
 export const SYMLINK_MODES = Object.freeze(["preserve", "refuse", "resolve"]);
@@ -89,9 +89,10 @@ export function rootfsHex(digest) {
  *   - `oci`: `[inputs.<input>.oci]`, of the first input by name of those
  *     that run in the bundle and name its image.
  *
- * Every pin row has a digest and the bundle's imported rootfs rows, so
- * everything that reads or records a pin treats them alike, and an import
- * records its rows on whichever row this returns. `table` and `rows` name
+ * Every pin row has the bundle's imported rootfs rows, and a digest unless
+ * it says why it has none (`digestMissing`), so everything that reads or
+ * records a pin treats them alike, and an import records its rows on
+ * whichever row this returns. `table` and `rows` name
  * the row and its rootfs rows in a message. `image` is the image's name, the
  * repository it is pulled from or built as, with no tag or digest: an input's
  * or a producer's row records it as `identifier`, and an operator's image is
@@ -112,7 +113,7 @@ export function lockedPin(lock, bundle, cluster) {
     return {
       oci: row,
       kind: "ociBundles",
-      image: String(row.identifier ?? ""),
+      image: row.identifier,
       table: `[[inputs.${source.input}.ociBundles]] ${of}`,
       rows: `[[inputs.${source.input}.ociBundles.${ROOTFS_KEY}]] ${of}`,
       why: null,
@@ -122,7 +123,7 @@ export function lockedPin(lock, bundle, cluster) {
     return {
       oci: lock.inputs[source.input].oci,
       kind: "oci",
-      image: String(lock.inputs[source.input].oci.identifier ?? ""),
+      image: lock.inputs[source.input].oci.identifier,
       table: `[inputs.${source.input}.oci]`,
       rows: `[[inputs.${source.input}.oci.${ROOTFS_KEY}]]`,
       why: null,
@@ -139,22 +140,20 @@ function absent(why) {
 /**
  * The row an operator's image `ref` is pinned by: `[[images]]`, or
  * `[[localBuilds]]` for a local build, matched by the reference as declared.
- * A row whose digest is not the one the reference writes is refused: the
- * declaration's digest is what runs.
+ * The lock was held as `decidedImage` read it, so the row records the digest
+ * the reference writes, when it writes one.
  */
 function operatorPin(lock, bundle, ref) {
   const table = imageTable(ref);
   const of = `(ref ${JSON.stringify(ref)})`;
-  const rows = Array.isArray(lock?.[table]) ? lock[table] : [];
-  const row = rows.find((candidate) => candidate?.ref === ref) ?? null;
-  const written = parseImageRef(ref).digest;
+  const row = (lock[table] ?? []).find((candidate) => candidate.ref === ref) ?? null;
   const runs = `bundle "${bundle}" runs image ${ref}`;
   if (row === null) {
     // Where the microVM placement read a bundle's image before ADR-0083's
     // 2026-12-09 amendment: an input named after the bundle, which a lock
     // could hold with no such input declared. Matched by the image's name.
-    const old = lock?.inputs?.[bundle]?.oci;
-    const held = old && old.identifier === imageName(ref)
+    const old = lock.inputs?.[bundle]?.oci;
+    const held = old !== undefined && old.identifier === imageName(ref)
       ? `cluster.lock.toml holds it at [inputs.${bundle}.oci], where the microVM placement read a bundle's image ` +
         `before ADR-0083's 2026-12-09 amendment`
       : null;
@@ -172,14 +171,6 @@ function operatorPin(lock, bundle, ref) {
         `(ADR-0083 §2), and cluster.lock.toml records no build of it. Record the build to run as a [[localBuilds]] ` +
         `row with ref = ${JSON.stringify(ref)} and digest = its OCI layout's manifest digest` +
         (held ? `. ${held}; move that row's digest and rootfs rows to the [[localBuilds]] row` : ""),
-    );
-  }
-  // Only an [[images]] row can disagree with a written digest: a reference
-  // written by digest is not a local build.
-  if (written && row.digest !== written) {
-    return absent(
-      `${runs}, which writes digest ${written}, but cluster.lock.toml records ${JSON.stringify(row.digest)} for it ` +
-        `([[images]] ${of}). The digest the declaration writes is what runs: run \`cloister cluster resolve\``,
     );
   }
   return {
@@ -205,11 +196,17 @@ export function pullable(pin) {
 }
 
 /**
- * How to record the digest a pin row lacks: a local build's is recorded from
- * the build (no registry is asked for it), every other image's by resolve.
+ * Why the image `pin` (a `lockedPin` result) names has no digest to be run
+ * or imported by, or null when its row records one. Only an input's or a
+ * producer's row records none (`heldLock`), and it says why: resolve pinned
+ * the image by its tag, as the input's `mutableTagReason` accepts (ADR-0041),
+ * because its registry gave no digest.
  */
-export function pinDigestRemedy(pin) {
-  return pin?.kind === "localBuilds" ? "record the digest of the build to run" : "run `cloister cluster resolve`";
+export function digestMissing(pin, bundle) {
+  if (pin.oci.digest !== undefined) return null;
+  return `bundle "${bundle}"'s image ${pin.image} is pinned by its tag, not by a digest: ${pin.table} records why ` +
+    `it has none (unresolved = ${JSON.stringify(pin.oci.unresolved)}), and an image is run and imported by its ` +
+    "digest alone. Run `cloister cluster resolve` when its registry gives one (ADR-0041)";
 }
 
 /** The row `bundle`'s image is pinned by (see `lockedPin`), or null when the lock has none. */
@@ -353,16 +350,12 @@ export function importCommand(bundle, dir, symlinks = DEFAULT_SYMLINKS, pulls = 
  * @returns {{text: string, changed: boolean, previous: string|null}}
  */
 export function recordRootfs(lockText, { cluster, bundle, image, rootfs, symlinks, platform }, admits) {
-  const lock = parseToml(lockText);
+  const lock = readLockText(lockText, "cluster.lock.toml");
   const pin = lockedPin(lock, bundle, cluster);
   const oci = pin.oci;
   if (oci === null) throw new Error(pin.why);
-  if (typeof oci.digest !== "string" || oci.digest === "") {
-    throw new Error(
-      `cluster.lock.toml pins no digest for bundle "${bundle}"'s image (${pin.table} digest); ` +
-        `${pinDigestRemedy(pin)} before importing`,
-    );
-  }
+  const missing = digestMissing(pin, bundle);
+  if (missing !== null) throw new Error(missing);
   if (image !== oci.digest) {
     throw new Error(
       `--image ${image} is not bundle "${bundle}"'s locked image ${oci.digest}; ` +

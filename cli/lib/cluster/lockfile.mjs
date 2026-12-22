@@ -1,7 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// cli/lib/cluster/lockfile.mjs — the ONE function that writes a regenerated
-// cluster.lock.toml (cloister-991e65).
+// cli/lib/cluster/lockfile.mjs — the ONE function that reads cluster.lock.toml
+// (`readLock`), and the ONE that writes a regenerated one (cloister-991e65).
+//
+// Every command reads the lock through `readLock`, which parses it and holds
+// its image rows to the rows the lock's writers write (`heldLock`,
+// ../oci-artifact.mjs), naming the file and each row it refuses. A command
+// that read the lock its own way read a row another refused, or trimmed it
+// first (ADR-0083 §2, amended 2026-12-22).
 //
 // Every writer that rebuilds the lock from scratch (`cluster resolve`,
 // `cloister add`, the demo's pin script) goes through `writeLockfile`, so none
@@ -23,11 +29,50 @@
 // keeps every row for an image the declaration still names, whether or not
 // it wrote that row itself.
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { writeGeneratedFile } from "../atomic-write.mjs";
-import { isLocalBuild, operatorImages } from "../oci-artifact.mjs";
+import { heldLock, isLocalBuild, operatorImages } from "../oci-artifact.mjs";
+
+/**
+ * The cluster.lock.toml at `path`, as every command reads it
+ * (`readLockText`), or null when there is none. A command that needs a lock
+ * says so itself.
+ *
+ * @param {string} path
+ * @returns {object|null}
+ */
+export function readLock(path) {
+  let text;
+  try {
+    text = readFileSync(path, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
+  return readLockText(text, path);
+}
+
+/**
+ * A lock's text, read from `where`, as every command reads it: parsed, and
+ * held to the image rows the lock's writers write (`heldLock`). Text that is
+ * not TOML, or a lock holding a row no writer writes, is refused, naming
+ * `where`, and each row.
+ *
+ * @param {string} text
+ * @param {string} where the file, or what the text is, for a message
+ * @returns {object}
+ */
+export function readLockText(text, where) {
+  let lock;
+  try {
+    lock = parseToml(text);
+  } catch (error) {
+    throw new Error(`${where} is not read: it is not TOML: ${error.message}`, { cause: error });
+  }
+  return heldLock(lock, where);
+}
 
 /**
  * The lock's tables that record an operator's image, each row keyed by the
@@ -117,17 +162,7 @@ export function carryRootfsFromPreviousLock(lockfilePath, doc, cluster) {
   if (cluster === undefined) {
     throw new Error("internal: a regenerated lock keeps the images its cluster.toml declares, and none was given");
   }
-  let previous = {};
-  if (existsSync(lockfilePath)) {
-    try {
-      previous = parseToml(readFileSync(lockfilePath, "utf8"));
-    } catch (e) {
-      // The old lock is about to be replaced; an unparseable one carries
-      // nothing forward, and saying so beats a silent drop.
-      console.error(`cluster.lock.toml: previous lock unreadable, no rootfs carried forward: ${e.message}`);
-      previous = {};
-    }
-  }
+  const previous = previousLock(lockfilePath);
   keepImageRows(previous, doc, declaredImageRefs(cluster));
   for (const [name, row] of Object.entries(doc.inputs ?? {})) {
     const before = previous?.inputs?.[name];
@@ -136,11 +171,41 @@ export function carryRootfsFromPreviousLock(lockfilePath, doc, cluster) {
     // lockedPin), and carry the same way. They are matched by the bundle each
     // names, never by position: a producer may list its bundles in any order.
     for (const entry of row?.ociBundles ?? []) {
-      const prior = (before?.ociBundles ?? []).find((b) => b?.bundle === entry?.bundle);
+      const prior = (Array.isArray(before?.ociBundles) ? before.ociBundles : []).find((b) => b?.bundle === entry?.bundle);
       carryDerived(prior, entry);
     }
   }
   return doc;
+}
+
+/**
+ * The lock at `lockfilePath` as a writer that regenerates it reads it, before
+ * writing one in its place, or `{}` when there is none. It is parsed and not
+ * held (`readLock` holds a lock): a regeneration is how a row no writer
+ * writes is replaced. A lock that is not TOML is refused, since what it
+ * records would be lost: rootfs rows no writer can derive again, and every
+ * local build's digest.
+ *
+ * @param {string} lockfilePath
+ * @returns {object}
+ */
+export function previousLock(lockfilePath) {
+  let text;
+  try {
+    text = readFileSync(lockfilePath, "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return {};
+    throw error;
+  }
+  try {
+    return parseToml(text);
+  } catch (error) {
+    throw new Error(
+      `${lockfilePath} is not TOML, so nothing it records can be carried into a lock written in its place: ` +
+        `correct it, or remove it to write a lock without what it records (${error.message})`,
+      { cause: error },
+    );
+  }
 }
 
 /**
@@ -167,12 +232,21 @@ function keepImageRows(previous, doc, declared) {
 
 /**
  * Write a regenerated lock document: carry what the previous lock records
- * (`carryRootfsFromPreviousLock`), then write atomically.
+ * (`carryRootfsFromPreviousLock`), read the text back as every command will
+ * (`readLockText`), then write atomically. A row the lock would hold that no
+ * command reads, which a carried row can be, is refused by name, and the
+ * previous lock is left as it is.
  *
  * @param {object} cluster the cluster.toml the lock is written for, as the
  *   parser reads it (`parseTomlToCluster`)
  */
 export function writeLockfile(lockfilePath, doc, cluster) {
   carryRootfsFromPreviousLock(lockfilePath, doc, cluster);
-  writeGeneratedFile(lockfilePath, stringifyToml(doc));
+  const text = stringifyToml(doc);
+  try {
+    readLockText(text, `the lock that would replace ${lockfilePath}`);
+  } catch (error) {
+    throw new Error(`${error.message}\n${lockfilePath} is left as it was.`, { cause: error });
+  }
+  writeGeneratedFile(lockfilePath, text);
 }

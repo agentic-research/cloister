@@ -13,7 +13,6 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { parse as parseToml } from "smol-toml";
 
 import { lockedImages, parseImageRef, pinnedImage, registryApi } from "../../lib/oci-artifact.mjs";
 import { ResolutionFailedError, operatorImagesToPin, resolveClusterInputs } from "../../lib/cluster/resolve-inputs.mjs";
@@ -21,6 +20,7 @@ import { emitCompose } from "../../lib/cluster/emit-compose.mjs";
 import { lowerDir } from "../../commands/cluster.mjs";
 import { generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
+import { readLock } from "../../lib/cluster/lockfile.mjs";
 import { bundleIn, editToml, headerOf, objectsIn } from "../fixtures/parsed.mjs";
 
 const DIGEST = `sha256:${"e".repeat(64)}`;
@@ -130,7 +130,7 @@ test("cluster resolve records the registry's digest in [[images]], asking only t
   await inDir({ "cluster.toml": RESOLVE_TOML }, async (dir) => {
     const { asked, fetchImpl } = registry(DIGEST);
     await resolveClusterInputs({ root: dir, fetchImpl, env: {}, ...quiet });
-    const lock = parseToml(readFileSync(join(dir, "cluster.lock.toml"), "utf8"));
+    const lock = readLock(join(dir, "cluster.lock.toml"));
     // The row of an image written by digest is where the microVM placement
     // records the rootfs it imports from it (ADR-0083, amended 2026-12-09).
     // One that names no registry is recorded too: its digest says which bytes

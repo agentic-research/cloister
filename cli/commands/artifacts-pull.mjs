@@ -45,19 +45,18 @@
 // Wire:
 //   Exit 0 — all images pulled (or --print).
 //   Exit 1 — one or more pulls failed (unpublished image / not authed).
-//   Exit 2 — toolchain error (lockfile missing, no runtime, unparseable).
+//   Exit 2 — toolchain error (no lockfile, or one not read, `readLock`; no runtime).
 //   Exit 128 plus the signal's number — stopped (141 when the reader of its
 //     output is gone, 1 when its output fails another way). After a stop
 //     signal, the CLI's root ends by that signal (`endWith`,
 //     ../lib/child-processes.mjs).
 
-import { existsSync, readFileSync } from "node:fs";
 import { resolve as resolvePath, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn as nodeSpawn } from "node:child_process";
 
-import { parse as parseToml } from "smol-toml";
-import { ociBundleClaims, ociImageRef, isSha256Digest, parseImageRef } from "../lib/oci-artifact.mjs";
+import { imageName, ociBundleClaims, ociImageRef } from "../lib/oci-artifact.mjs";
+import { readLock } from "../lib/cluster/lockfile.mjs";
 import { engineFor } from "../lib/cluster/compose-up.mjs";
 import { ClusterUsageError, resolveComposeCmd } from "./cluster.mjs";
 import { createOutputContext } from "../lib/output.mjs";
@@ -80,43 +79,32 @@ function lockfilePath(env) {
 }
 
 /**
- * Compute the pullable image reference for one lockfile `oci` row, using
- * the ADR-0038 precedence. Returns `null` when the row is absent or names
- * no identifier (→ the caller skips + warns).
- *
- * Exported for unit tests.
- */
-export function ociPullRef(oci) {
-  return ociImageRef(oci);
-}
-
-/**
- * Walk a parsed lockfile document's `[inputs.*]` tables and return one row
- * per image an input pins: `{ name, ref, pinned }`, plus `bundle` for an
- * image only a multi-image producer's `[[inputs.<input>.ociBundles]]` row
- * names (read through `ociBundleClaims`, as compose reads it). An image is
- * listed once per input, however many rows name it. An input that pins no
- * image is one row with `ref` null; `pinned` is true only for digest-pinned
- * refs (content-addressed, reproducible).
+ * The images a parsed lock pins, as every command reads a lock (`heldLock`,
+ * through `ociBundleClaims`): one row per image an input pins,
+ * `{ name, ref, pinned }`, by the ADR-0038 precedence (`ociImageRef`), plus
+ * `bundle` for an image only a multi-image producer's
+ * `[[inputs.<input>.ociBundles]]` row names, as compose reads it. An image
+ * is listed once per input, however many rows name it. An input that pins
+ * no image is one row with `ref` null; `pinned` is true only for
+ * digest-pinned refs (content-addressed, reproducible). Then one row per
+ * `[[images]]` row (`imageRows`).
  *
  * Exported for unit tests.
  */
 export function collectOciRefs(lockDoc) {
-  const inputs = (lockDoc && typeof lockDoc === "object" && lockDoc.inputs) || {};
   const claimed = new Map();
   for (const [bundle, { input, row }] of ociBundleClaims(lockDoc)) {
     if (!claimed.has(input)) claimed.set(input, []);
     claimed.get(input).push({ bundle, row });
   }
-  return Object.entries(inputs).flatMap(([name, spec]) => {
-    const oci = spec && typeof spec === "object" ? spec.oci : null;
+  return Object.entries(lockDoc.inputs ?? {}).flatMap(([name, spec]) => {
     const rows = [];
-    const own = ociPullRef(oci);
-    if (own !== null) rows.push({ name, ref: own, pinned: !!(oci && typeof oci === "object" && oci.digest) });
+    const own = ociImageRef(spec.oci);
+    if (own !== null) rows.push({ name, ref: own, pinned: spec.oci.digest !== undefined });
     for (const { bundle, row } of claimed.get(name) ?? []) {
-      const ref = ociPullRef(row);
-      if (ref === null || rows.some((r) => r.ref === ref)) continue;
-      rows.push({ name, bundle, ref, pinned: !!row.digest });
+      const ref = ociImageRef(row);
+      if (rows.some((r) => r.ref === ref)) continue;
+      rows.push({ name, bundle, ref, pinned: row.digest !== undefined });
     }
     return rows.length > 0 ? rows : [{ name, ref: null, pinned: false }];
   }).concat(imageRows(lockDoc));
@@ -128,13 +116,8 @@ export function collectOciRefs(lockDoc) {
  * names one set of bytes, and the tag is not the engine's to resolve again.
  */
 function imageRows(lockDoc) {
-  const images = Array.isArray(lockDoc?.images) ? lockDoc.images : [];
-  return images
-    .filter((row) => typeof row?.ref === "string" && isSha256Digest(row.digest))
-    .map(({ ref, digest }) => {
-      const { registry, repository } = parseImageRef(ref);
-      return { name: ref, ref: `${registry ? `${registry}/` : ""}${repository}@${digest}`, pinned: true, image: true };
-    });
+  return (lockDoc.images ?? [])
+    .map(({ ref, digest }) => ({ name: ref, ref: `${imageName(ref)}@${digest}`, pinned: true, image: true }));
 }
 
 /**
@@ -253,18 +236,17 @@ export async function main(argv = process.argv.slice(2), io = {}) {
 
   const env = io.env ?? process.env;
   const lockfile = lockfilePath(env);
-  if (!existsSync(lockfile)) {
+  let doc;
+  try {
+    doc = readLock(lockfile);
+  } catch (e) {
+    error(`pull-inputs: ${e.message}`);
+    return 2;
+  }
+  if (doc === null) {
     error(
       `pull-inputs: lockfile not found at ${lockfile} — run \`cloister cluster resolve\` first`,
     );
-    return 2;
-  }
-
-  let doc;
-  try {
-    doc = parseToml(readFileSync(lockfile, "utf8"));
-  } catch (e) {
-    error(`pull-inputs: failed to parse ${lockfile}: ${e.message}`);
     return 2;
   }
 

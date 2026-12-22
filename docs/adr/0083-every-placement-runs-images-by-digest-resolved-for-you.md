@@ -85,7 +85,10 @@ decide what a reference means:
 > **Amended 2026-12-22.** Docker also reads a first component that holds an
 > uppercase letter as a registry, and refuses a reference its grammar does
 > not write. A reference is now read by that grammar wherever it is read, and
-> its digest is sha256. See the amendment at the end.
+> its digest is sha256 ("a reference is read as Docker reads it", below).
+> Every command reads the lock through one function, which holds each image
+> row to that grammar and names a row it refuses ("the lock is read one way",
+> below).
 
 An image the registry does not resolve is refused by name, as an input's is
 (ADR-0041). The probe asks anonymously, as it does for inputs, so a private
@@ -484,4 +487,87 @@ nothing, and its callers trimmed what they passed it. So:
   and some trim an identifier. A lock row Docker refuses fails the command
   that reads it, but the refusal names the reference, not the row. One
   reading of the lock, which holds each image row to this grammar and names
-  the row, is the next change.
+  the row, is the next change. (Made by the next amendment.)
+
+## Amendment 2026-12-22 — the lock is read one way
+
+The amendment above reads a reference as Docker reads it. The lock records
+references too, and each command read it its own way.
+
+### What was there
+
+- Each command parsed `cluster.lock.toml` itself: `cluster generate` and the
+  compose drift check through `lockPins`, and `cluster lower`,
+  `cluster k8s --locked`, `inspect`, `runtime plan`, `runtime import`,
+  `artifacts pull`, `lint:lockfile-drift`, `lint:bundle-isolation` and the
+  demo's scripts each with a parse of its own.
+- The functions that derive an image from a lock skipped a row they could
+  not read. `lockedImages` skipped an `[[images]]` row with no sha256 digest,
+  so the compose file ran that image by its tag. `ociPins` skipped an input's
+  row with no identifier, and `ociBundleClaims` a producer's row that named no
+  bundle. `ociImageRef` and `runtime import` trimmed an identifier first. So
+  one command refused a row that another skipped or read trimmed.
+- A regeneration (`cluster resolve`, `cloister add`) that found the previous
+  lock was not TOML printed a line and wrote a lock without what the old one
+  recorded: each rootfs row, and each local build's digest.
+
+### Decision
+
+1. **One reader.** `readLock` (`cli/lib/cluster/lockfile.mjs`) reads the
+   file. No file is no lock, and text that is not TOML is refused, naming the
+   file. The lock is held (`heldLock`, `cli/lib/oci-artifact.mjs`) before it
+   is returned. `readLockText` reads a lock's text from elsewhere the same
+   way, named by where it came from. Every command and rail above reads the
+   lock through one of the two.
+2. **The rows the writers write, and no others.** `lockImageProblems` says
+   why each image row is not as a writer writes one, naming its table and
+   row:
+   - An `[[images]]` row records an image that names a registry or writes a
+     digest, and a `[[localBuilds]]` row records a local build. Each records
+     the reference a bundle declares, in one row of its table, at a sha256
+     digest: the one the reference writes, when it writes one.
+   - An input's `oci` row, and each of its `ociBundles` rows, names the image
+     by an identifier with no tag or digest, read by the grammar above. It
+     records the tag as `version` and the sha256 digest as `digest`. A row
+     with no digest says why (`unresolved`), and its identifier names a
+     registry, since a bare name is a local build (§4).
+   - Each `ociBundles` row names the bundle that runs its image, and no two
+     rows name one bundle.
+
+   `heldLock` throws with every problem it finds. Each function that derives
+   an image from a lock (`lockedImages`, `ociPins`, `ociBundleClaims`,
+   `decidedImage`) holds the lock again, whoever parsed it, and none skips or
+   trims a row. What a driver records on a row (`rootfs`) is still the
+   driver's to read.
+3. **A regeneration reads the old lock as written.** `previousLock` parses
+   the lock a writer replaces and does not hold it, since writing a row again
+   is how a bad row is replaced. A lock that is not TOML is refused, since
+   what it records would be lost. `writeLockfile` reads the text it would
+   write as every command will. A carried row that no command reads is
+   refused by name, and the old lock is left as it was.
+
+### What holds it
+
+- `cli/test/cluster/lock-reading.test.mjs` holds:
+  - each rule, with the line a reader prints for a row that breaks it, and
+    the rows each writer writes, which are read;
+  - `readLock`, `readLockText`, `previousLock` and `writeLockfile`, each
+    refusal naming its file;
+  - every tracked `cluster.lock.toml`, which is read;
+  - every command that reads the lock, given one bad row: `cluster generate`,
+    `lower`, `k8s --locked`, `up` on compose and on a microVM, `inspect`,
+    `runtime plan`, `runtime import`, `artifacts pull` and
+    `lint:lockfile-drift`. Each prints the same refusal, changes no file, and
+    starts nothing.
+- `lint:structured-parse` refuses a parse of a file the program names
+  `cluster.lock.toml` anywhere but `cli/lib/cluster/lockfile.mjs`, a test's
+  included (`READERS`, `lint/structured-parse.mjs`), and a row whose reader
+  parses no such file. It follows each read to where its text is parsed, by
+  `smol-toml`, the `yaml` package or `JSON.parse`, through every function and
+  module the text passes.
+
+### Still open
+
+- The lock's rows are not declared in a schema, so a key no writer writes
+  is read as nothing. Declaring them in capnp, read strictly as
+  `cluster.toml` is, would refuse one by name.
