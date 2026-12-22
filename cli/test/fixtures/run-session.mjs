@@ -4,11 +4,12 @@
 // setup `launchSession` takes (cli/lib/harness/launch.mjs), and seams that
 // start stand-ins (./stand-ins.mjs) where it starts processes.
 
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { GATEWAY_VARIABLES } from "../../lib/harness/launch.mjs";
 import { scratchPath } from "../../lib/harness/run-filesystem.mjs";
 import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { sendNoSignals, standIn } from "./stand-ins.mjs";
@@ -43,8 +44,11 @@ export function confinedSession(t, { companions = [] } = {}) {
   const repo = testDirectory(t, "run-session-repo-");
   const scratchDir = scratchPath(testDirectory(t, "run-session-tmp-"));
   const target = SHIPPED.targets.find((row) => row.name === DEFAULT_TARGET);
-  const devVars = join(root, ".dev.vars");
-  writeFileSync(devVars, "written by setup");
+  // The run's own directory, as setup makes it, beside the checkout.
+  const runDir = join(testDirectory(t, "run-session-runs-"), "run");
+  mkdirSync(runDir, { mode: 0o700 });
+  const variablesPath = join(runDir, GATEWAY_VARIABLES);
+  writeFileSync(variablesPath, "written by setup", { mode: 0o600 });
   const plan = {
     root,
     target,
@@ -72,7 +76,9 @@ export function confinedSession(t, { companions = [] } = {}) {
       certDerB64Url: "cert", masterPubB64Std: "master", peerFp: "fp", epoch: 1,
       ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
     },
-    ephemeralPaths: [devVars],
+    runDir,
+    variablesPath,
+    ephemeralPaths: [runDir],
   };
   /** @type {{command: string, args: string[], options: any, child: ReturnType<typeof standIn>}[]} */
   const started = [];
@@ -96,5 +102,5 @@ export function confinedSession(t, { companions = [] } = {}) {
     },
   };
   sendNoSignals(t);
-  return { plan, artifacts, deps, started, router, devVars, scratchDir };
+  return { plan, artifacts, deps, started, router, runDir, scratchDir };
 }

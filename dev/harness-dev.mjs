@@ -3,8 +3,10 @@
 // cloister — the turnkey local run (ADR-0042). One command:
 //
 //   1. mint a fresh ephemeral dev master + Interlace cert (rust mint-dev-cert)
-//   2. write .dev.vars so `wrangler dev` binds the dev-mode seams:
-//      CLOISTER_MODE=dev + DEV_CA_MASTER/EPOCH + DEV_VAULT_SEED + DEV_ALLOWED_SUBS
+//   2. write the gateway's variables in a directory of the run's own, outside
+//      the checkout, which `wrangler dev` is named after .env.local, so it
+//      binds the dev-mode seams: CLOISTER_MODE=dev + DEV_CA_MASTER/EPOCH +
+//      DEV_ALLOWED_SUBS + DEV_PASSTHROUGH_SERVICES + DEV_VAULT_SEED
 //   3. launch cloister (`task dev`, :8787) + the lease shim (:8799)
 //   4. print the target's base-URL export — point the harness at it
 //
@@ -27,14 +29,15 @@
 // enforces it, so adding a third harness is a new row and no edit to this path.
 // Per cloister-742e19 + ADR-0057.
 //
-// The API key comes from the target's declared key env var. It is written to
-// .dev.vars (gitignored) as the vault seed and injected INSIDE the vault DO —
-// never into the harness's environment. Everything here is dev-only +
-// runtime-only; lint:no-dev-mode forbids any of it in committed config.
+// The API key comes from the target's declared key env var. It is written in
+// the vault seed, to that file, readable by the operator alone, and injected
+// INSIDE the vault DO — never into the harness's environment. Everything here
+// is dev-only + runtime-only; lint:no-dev-mode forbids any of it in committed
+// config.
 //
 // Prereq: run `task dev:bootstrap` once (writes .env.local with VAULT_KEK_SOURCE
-// for the local vault). `--setup-only` mints + writes .dev.vars without
-// launching (used by the setup test).
+// for the local vault). `--setup-only` mints and writes, then removes what it
+// wrote, without launching: a check of the setup.
 
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,14 +53,15 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 // ── --help, before ANY side effect (cloister-eb33d4) ──────────────────────
 //
 // `--help` used to fall through to the main path, so asking what the command
-// does MINTED AN EPHEMERAL DEV MASTER AND CERT and wrote .dev.vars. `--help` is
+// does MINTED AN EPHEMERAL DEV MASTER AND CERT and wrote the key to disk. `--help` is
 // what you type when you do not yet know what something does; making it the most
 // side-effectful path inverts that, and the side effect was minting a credential.
 if (process.argv.includes("--help") || process.argv.includes("-h")) {
   process.stdout.write(
     `cloister — launch a harness against a local cloister, kernel-confined.\n\n` +
     `  --target <name>   harness to launch (default: the declared DEFAULT_TARGET)\n` +
-    `  --setup-only      mint the dev identity + write .dev.vars, do not launch\n` +
+    `  --setup-only      mint the dev identity and write the gateway's variables,\n` +
+    `                    then remove them; launch nothing\n` +
     `  --audit           forward harness auth and emit a receipt; no key vaulted\n` +
     `  --help            this text — mints nothing, writes nothing\n\n` +
     `  SANDBOX=nono      apply the declared default-deny confinement profile\n` +

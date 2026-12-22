@@ -1999,7 +1999,7 @@ turn a production deployment into a dev one.
 
 **The trees a run is served from lie outside the agent's grants (amended
 2026-12-21).** The dev material above is written into the tree `wrangler dev`
-serves the gateway from, beside `.env.local` (the vault's key), `.wrangler/`
+serves the gateway from *(since 2026-12-22, outside it: below)*, beside `.env.local` (the vault's key), `.wrangler/`
 (the sealed credentials) and the source wrangler reloads when it changes; each
 companion Worker's directory holds its own. Confinement is what keeps them from
 the agent, so no grant of a confined run is one of those trees, lies inside one
@@ -2047,6 +2047,27 @@ own among them, and lets one through that holds `CAP_SYS_ADMIN` or
 `CAP_PERFMON` (measured on Linux 6.18). Open: whether Seatbelt keeps a
 confined process on macOS from another process's environment.
 
+**What a run gives the gateway is the run's own, and is bound as written
+(amended 2026-12-22).** The dev material (dev mode, the dev CA's master, the
+peer the cert names, and in custody the seed with the provider's key) is
+written in a file readable by the operator alone, in a directory of the
+run's own beneath cloister's state directory, outside every tree the run is
+served from, and removed with the directory when the run ends or its setup
+fails. No grant of a confined run reaches the directory runs keep it in, as
+none reaches those trees, and a `--repo` that holds it is refused. Every
+launch names the files `wrangler dev` binds, `.env.local` and then the run's
+own, with wrangler's settings that it bind those alone and no variable of its
+process, so which values the gateway binds does not turn on which files
+exist; a `.dev.vars` in the checkout, which a `wrangler dev` started by hand
+binds instead, refuses the launch and the gate. The run writes every dev-mode
+name the gateway reads, an unused one empty, so `.env.local` sets none of
+them for a run, and writes each value as wrangler's reader reads it back,
+refusing before the mint, by the variable's name alone, one it would read as
+another. wrangler loads each file it is named into its own environment, which
+it starts workerd with; the processes a run starts on the host hold the
+operator's environment as well. Open: a run's host processes start with only
+what each needs.
+
 **Related:** ADR-0042; `lint/no-dev-mode.mjs`; `cli/lib/harness/run-filesystem.mjs`
 (`cli/test/harness/checkout-roots.test.mjs`, `cli/test/harness/run-scratch.test.mjs`);
 `confinementManifest` (`cli/lib/harness/launch.mjs`) and `capabilities_from_manifest`
@@ -2055,7 +2076,9 @@ and the crate's own tests; `environmentNames` (`cli/lib/harness/environment.mjs`
 `cli/test/harness/environment.test.mjs`), and `harness_environment` and
 `drop_capabilities` (`tools/harness-sandbox/src/main.rs`), held by
 `tools/harness-sandbox/test/cloister-harness-binary.test.mjs`, which CI runs
-unprivileged and as root; `test/routes/vault-proxy-dev-mode.test.ts`. Open:
+unprivileged and as root; `test/routes/vault-proxy-dev-mode.test.ts`;
+`cli/lib/dev/wrangler-env-files.mjs` (`cli/test/dev/wrangler-env-files.test.mjs`,
+`cli/test/harness/run-variables.test.mjs`). Open:
 notme-minting `CertSource` (`cloister-c3c7b9`); prod credential-ingestion surface
 (own ADR).
 

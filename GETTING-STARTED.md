@@ -251,8 +251,8 @@ task cluster:dev                          # spawn it
 
 Each process gets its bundle's env rows over this shell's environment. The
 launcher gives no secret: it runs cloister-router through `wrangler dev`,
-which reads one from `.dev.vars`, under the env row's name, and the plan
-names each such row. A secret row on any other bundle stops the run, as it
+which reads one from `.env.local`, the one file it is named, under the env
+row's name, and the plan names each such row. A secret row on any other bundle stops the run, as it
 stops `task cluster:toml`
 ([ADR-0074 §4](docs/adr/0074-the-graph-is-derived-cluster-toml-holds-intent.md)).
 
@@ -774,11 +774,11 @@ ALLOWED_ORIGINS="https://app.example.com,http://localhost:*"
 always enforces, and with no authority it fails closed (`-32005 CA bundle
 unavailable`). It is off only under `CLOISTER_MODE=dev` with no authority set
 ([ADR-0053](docs/adr/0053-lease-gate-authority-resolution.md)), so unsetting
-`INTERLACE_ROOT_PUBKEY` does not turn it off. Wrangler uses `.dev.vars` for
-local-dev overrides:
+`INTERLACE_ROOT_PUBKEY` does not turn it off. `task dev` names `.env.local` to
+`wrangler dev`, which binds it over `wrangler.toml`'s `[vars]`:
 
 ```sh
-# .dev.vars (gitignored by default; create if you don't have one)
+# .env.local (gitignored; `task dev:bootstrap` writes it)
 INTERLACE_ROOT_PUBKEY=<base64-of-master-pubkey>
 INTERLACE_MASTER_PUBKEY=<same>
 INTERLACE_DISCLOSURE_HMAC_KEY=<random-hmac-key>
@@ -787,19 +787,17 @@ RECEIPT_SIGNING_KEY=<base64-of-receipt-signer-64-byte-keypair>
 RECEIPT_EPOCH=1
 ```
 
-> **Why `.dev.vars` and not `.env.local`?** wrangler's `[vars]` block
-> in `wrangler.toml` is overridden by `.dev.vars`; `.env.local` only
-> feeds the shell-sourced KEK path (`VAULT_KEK_SOURCE` / `DEV_VAULT_KEK`,
-> per `task dev:bootstrap`). Setting `INTERLACE_ROOT_PUBKEY` in
-> `.env.local` does NOT activate the lease gate — wrangler's dev
-> runtime doesn't auto-thread shell env to declared `[vars]`. This
-> was the discovery in
-> [`docs/launch/PRE-LAUNCH-VERIFICATION.md`](docs/archive/launch/PRE-LAUNCH-VERIFICATION.md)
-> (cloister-e14804, fixed by wiring the activation vars into
-> `wrangler.toml [vars]` with empty defaults).
+> **Why not `.dev.vars`?** Named no file, `wrangler dev` binds `.dev.vars`
+> in place of `.env.local`, so one there dropped every value of
+> `.env.local`, the vault's key among them, and an `INTERLACE_ROOT_PUBKEY`
+> fell back to `wrangler.toml`'s empty default. Every launch now names the
+> files wrangler binds, and none names `.dev.vars`; `task lint` and each
+> launch refuse one in the checkout. wrangler binds no variable of your
+> shell either: a value reaches the Worker from a file it is named, or as a
+> `--var`. See [config sources](docs/reference/config-sources.md).
 
 Production deploys use `wrangler secret put <NAME>` instead of
-`.dev.vars`. With the gate active, `POST /mcp` requires a Signet lease
+`.env.local`. With the gate active, `POST /mcp` requires a Signet lease
 cert; bundles like notme issue them.
 
 Under workerd (the image, `task serve:local`, compose), the gateway reads
@@ -813,7 +811,7 @@ not hold.
 **Optional — opt into the rsry/bd bead substrate** (cloister-c8b907):
 
 ```sh
-# wrangler.toml [vars] or .dev.vars
+# wrangler.toml [vars] or .env.local
 BEAD_STORAGE_BACKEND="rsry"
 ```
 

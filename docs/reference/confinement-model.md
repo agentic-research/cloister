@@ -87,12 +87,15 @@ environment — cloister injects it at the proxy and **receipts every call**
 (`cloister/credential-isolation/v1`).
 
 No grant reaches a tree the run is served from: the cloister checkout, which
-holds the run's keys (`.dev.vars`, `.env.local`), the gateway's state
-(`.wrangler/`) and the code `wrangler dev` reloads, and each companion Worker's
-directory. A run checks every grant against them, a system directory as much
-as a `--repo`, and refuses to start when one is the tree, lies inside it or
-holds it ([ADR-0042](../adr/0042-turnkey-harness-dev-run.md), amended
-2026-12-21).
+holds the vault's key (`.env.local`), the gateway's state (`.wrangler/`) and
+the code `wrangler dev` reloads, and each companion Worker's directory. A run
+checks every grant against them, a system directory as much as a `--repo`, and
+refuses to start when one is the tree, lies inside it or holds it
+([ADR-0042](../adr/0042-turnkey-harness-dev-run.md), amended 2026-12-21). Nor
+does one reach the directory runs keep what they give the gateway in, the dev
+CA's master and, in custody, the harness's key
+(`~/.local/state/cloister/harness-runs/`, beneath `$CLOISTER_STATE_DIR` when
+that is set; amended 2026-12-22).
 
 ### What is proven today
 

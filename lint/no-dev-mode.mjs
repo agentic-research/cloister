@@ -219,7 +219,7 @@ async function main() {
   if (result.problems.length > 0) {
     console.error("lint-no-dev-mode: FAIL — a configuration this repository ships turns dev mode on (ADR-0042):");
     for (const problem of result.problems) console.error(`  ✘ ${problem}`);
-    console.error("\n  A dev run supplies CLOISTER_MODE=dev and the DEV_* inputs at runtime (`task harness:dev`, `.dev.vars`).");
+    console.error("\n  A dev run supplies CLOISTER_MODE=dev and the DEV_* inputs at runtime: `cloister run` names `wrangler dev` a file of the run's own.");
     process.exit(1);
   }
   console.log(`lint-no-dev-mode: OK — no dev mode in ${result.read.map((r) => `${r.file} (${r.entries} ${r.of})`).join(", ")}`);

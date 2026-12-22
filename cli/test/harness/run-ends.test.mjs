@@ -10,7 +10,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn as nodeSpawn } from "node:child_process";
 import { EventEmitter } from "node:events";
-import { existsSync, mkdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -58,13 +58,13 @@ const shimOf = (/** @type {any[]} */ started) =>
 // ── the session ──────────────────────────────────────────────────────────
 
 test("the run's status is the harness's, and everything else it started is stopped", async (t) => {
-  const { plan, artifacts, deps, started, router, devVars, scratchDir } = confinedSession(t);
+  const { plan, artifacts, deps, started, router, runDir, scratchDir } = confinedSession(t);
   const session = await launchSession(plan, artifacts, deps);
   harnessOf(plan, started).end(3);
   assert.deepEqual(await session.done, { code: 3, signal: null });
   assert.deepEqual(router.signals, ["SIGTERM"]);
   assert.deepEqual(shimOf(started).signals, ["SIGTERM"]);
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
   assert.equal(existsSync(scratchDir), false);
 });
 
@@ -77,14 +77,14 @@ test("a harness a signal ended gives the run that signal's status, as a shell gi
 
 for (const which of ["the router (wrangler dev)", "the harness shim"]) {
   test(`${which} ending first ends the run with 1, says so, and stops the harness`, async (t) => {
-    const { plan, artifacts, deps, started, router, devVars, scratchDir } = confinedSession(t);
+    const { plan, artifacts, deps, started, router, runDir, scratchDir } = confinedSession(t);
     const said = [];
     const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
     (which === "the harness shim" ? shimOf(started) : router).end(1);
     assert.deepEqual(await session.done, { code: 1, signal: null });
     assert.ok(said.includes(`cloister — ${which} exited 1, so the run cannot go on; stopping it`), said.join("\n"));
     assert.deepEqual(harnessOf(plan, started).signals, ["SIGTERM"]);
-    assert.equal(existsSync(devVars), false);
+    assert.equal(existsSync(runDir), false);
     assert.equal(existsSync(scratchDir), false);
   });
 }
@@ -108,7 +108,7 @@ test("a companion Worker that ends costs the routes its binding serves, not the 
 });
 
 test("a stop ends the run with the stop's status, once what it started is stopped and what it wrote is removed", async (t) => {
-  const { plan, artifacts, deps, started, router, devVars, scratchDir } = confinedSession(t);
+  const { plan, artifacts, deps, started, router, runDir, scratchDir } = confinedSession(t);
   const stop = new AbortController();
   const session = await launchSession(plan, artifacts, { ...deps, stop: stop.signal });
   const policy = harnessOf(plan, started) && started.find(({ command }) => command === plan.sandbox.confineBin).args[0];
@@ -116,11 +116,11 @@ test("a stop ends the run with the stop's status, once what it started is stoppe
   assert.deepEqual(await session.done, { code: 143, signal: "SIGTERM" });
   assert.deepEqual(harnessOf(plan, started).signals, ["SIGTERM"]);
   assert.deepEqual(router.signals, ["SIGTERM"]);
-  for (const path of [devVars, policy, scratchDir]) assert.equal(existsSync(path), false, path);
+  for (const path of [runDir, policy, scratchDir]) assert.equal(existsSync(path), false, path);
 });
 
 test("a stop during the start ends the start, which throws the stop, with what it started stopped", async (t) => {
-  const { plan, artifacts, deps, started, router, devVars } = confinedSession(t);
+  const { plan, artifacts, deps, started, router, runDir } = confinedSession(t);
   const stop = new AbortController();
   const starting = launchSession(plan, artifacts, { ...deps, stop: stop.signal, waitForHealth: waitsForTheEnd });
   const asked = new StopRequested("SIGINT");
@@ -128,17 +128,17 @@ test("a stop during the start ends the start, which throws the stop, with what i
   await assert.rejects(starting, (error) => error === asked);
   assert.deepEqual(router.signals, ["SIGTERM"]);
   assert.equal(harnessOf(plan, started), undefined, "no harness is started");
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
 });
 
 test("a child that cannot start ends the start, which says why", async (t) => {
-  const { plan, artifacts, deps, router, devVars } = confinedSession(t);
+  const { plan, artifacts, deps, router, runDir } = confinedSession(t);
   const starting = launchSession(plan, artifacts, { ...deps, waitForHealth: waitsForTheEnd });
   // What the system says of a program it cannot start: an error, and no exit.
   router.pid = undefined;
   router.emit("error", Object.assign(new Error("spawn pnpm ENOENT"), { code: "ENOENT" }));
   await assert.rejects(starting, /^Error: the router \(wrangler dev\) could not start: spawn pnpm ENOENT$/);
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
 });
 
 test("a signal a started child could not be sent is reported, however often, and the run goes on", async (t) => {
@@ -155,7 +155,7 @@ test("a signal a started child could not be sent is reported, however often, and
 });
 
 test("a port taken when the session starts is refused, with what the run wrote removed and nothing started", async (t) => {
-  const { plan, artifacts, deps, started, router, devVars } = confinedSession(t);
+  const { plan, artifacts, deps, started, router, runDir } = confinedSession(t);
   const taken = new PreconditionError("port 8787 is in use");
   await assert.rejects(
     launchSession(plan, artifacts, { ...deps, assertPortsFree: () => { throw taken; } }),
@@ -163,7 +163,7 @@ test("a port taken when the session starts is refused, with what the run wrote r
   );
   assert.deepEqual(started, []);
   assert.deepEqual(router.signals, []);
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
 });
 
 test("a run ends once: every caller of shutdown awaits the one teardown", async (t) => {
@@ -182,7 +182,7 @@ test("a run ends once: every caller of shutdown awaits the one teardown", async 
 });
 
 test("what the run wrote is removed while its processes end, not after", async (t) => {
-  const { plan, artifacts, deps, started, devVars, scratchDir } = confinedSession(t);
+  const { plan, artifacts, deps, started, runDir, scratchDir } = confinedSession(t);
   /** @type {(how: string) => void} */
   let release = () => {};
   const held = new Promise((done) => { release = done; });
@@ -190,7 +190,7 @@ test("what the run wrote is removed while its processes end, not after", async (
   const policy = started.find(({ command }) => command === plan.sandbox.confineBin).args[0];
   void session.shutdown();
   await settled();
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
   assert.equal(existsSync(policy), false);
   assert.equal(existsSync(scratchDir), false, "the agent has ended, so its scratch goes");
   assert.equal(await hasSettled(session.done), false, "the router and the shim have not ended yet");
@@ -199,7 +199,7 @@ test("what the run wrote is removed while its processes end, not after", async (
 });
 
 test("a step of the teardown that fails is reported, and the run still ends, with what it wrote removed", async (t) => {
-  const { plan, artifacts, deps, started, devVars } = confinedSession(t);
+  const { plan, artifacts, deps, started, runDir } = confinedSession(t);
   const said = [];
   const session = await launchSession(plan, artifacts, {
     ...deps,
@@ -209,7 +209,7 @@ test("a step of the teardown that fails is reported, and the run still ends, wit
   harnessOf(plan, started).end(0);
   assert.deepEqual(await session.done, { code: 1, signal: null });
   assert.ok(said.includes("cloister — stopping the run failed: no such group"), said.join("\n"));
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
 });
 
 // ── the run, from the plan ───────────────────────────────────────────────
@@ -229,6 +229,7 @@ function machine(t) {
   const router = standIn({ pid: 4999 });
   const said = [];
   const deps = {
+    env: {},
     homedir: () => home,
     tmpdir: () => testDirectory(t, "run-ends-tmp-"),
     systemGrants: () => ({ readDirectories: [], readWriteDirectories: [], readFiles: [] }),
@@ -261,14 +262,18 @@ function machine(t) {
     sandbox: { provider: "nono", workdirs: [repo], label: "--repo" },
   };
   const manifest = join(root, ".harness-confinement.json");
-  const devVars = join(root, ".dev.vars");
+  // Where each run makes a directory of its own (`resolveInstallLayout`), in
+  // the test's home: the run is given no CLOISTER_STATE_DIR.
+  const runs = join(home, ".local/state/cloister/harness-runs");
+  /** The run directories left where runs make them. */
+  const runsLeft = () => (existsSync(runs) ? readdirSync(runs) : []);
   /** Whether the run still listens to any signal it hears a stop by. */
   const listening = () => STOP_SIGNALS.some((signal) => signals.listenerCount(signal) > 0);
-  return { root, request, deps, signals, started, router, said, manifest, devVars, listening };
+  return { root, request, deps, signals, started, router, said, manifest, runs, runsLeft, listening };
 }
 
 test("a stop while the identity is minted ends the mint and the run, and leaves nothing the run wrote", async (t) => {
-  const { request, deps, signals, said, manifest, devVars, listening } = machine(t);
+  const { request, deps, signals, said, manifest, runsLeft, listening } = machine(t);
   /** @type {() => void} */
   let minting = () => {};
   const mintStarted = new Promise((done) => { minting = done; });
@@ -285,18 +290,18 @@ test("a stop while the identity is minted ends the mint and the run, and leaves 
   await assert.rejects(running, (error) => error instanceof StopRequested && error.exitCode === 130);
   assert.ok(said.includes("cloister — stopped by SIGINT; stopping the run"), said.join("\n"));
   assert.equal(existsSync(manifest), false);
-  assert.equal(existsSync(devVars), false);
+  assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false, "the run no longer listens");
 });
 
 test("a mint that fails leaves no manifest and writes no identity", async (t) => {
-  const { request, deps, manifest, devVars, listening } = machine(t);
+  const { request, deps, manifest, runsLeft, listening } = machine(t);
   await assert.rejects(
     launch(request, { ...deps, mintIdentity: async () => { throw new Error("the minter failed"); } }),
     /^Error: the minter failed$/,
   );
   assert.equal(existsSync(manifest), false);
-  assert.equal(existsSync(devVars), false);
+  assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false);
 });
 
@@ -316,7 +321,7 @@ test("a port taken before the mint refuses the run, which mints and writes nothi
 });
 
 test("while the confined harness runs the terminal's keys are its own, and SIGHUP stops the run", async (t) => {
-  const { request, deps, signals, started, router, devVars, listening } = machine(t);
+  const { request, deps, signals, started, router, runsLeft, listening } = machine(t);
   const { session } = await launch(request, deps);
   const harness = started.find(({ command }) => command === "/usr/bin/true").child;
   // ^C and ^\ reach the harness from the terminal, as they reach cloister:
@@ -329,7 +334,7 @@ test("while the confined harness runs the terminal's keys are its own, and SIGHU
   assert.deepEqual(await session.done, { code: 129, signal: "SIGHUP" });
   assert.deepEqual(harness.signals, ["SIGTERM"]);
   assert.deepEqual(router.signals, ["SIGTERM"]);
-  assert.equal(existsSync(devVars), false);
+  assert.deepEqual(runsLeft(), []);
   assert.equal(listening(), false);
 });
 
@@ -343,11 +348,12 @@ test("before the harness runs, ^C stops the run", async (t) => {
   assert.equal(listening(), false);
 });
 
-test("--setup-only keeps .dev.vars, removes the manifest, and stops listening", async (t) => {
-  const { request, deps, manifest, devVars, listening } = machine(t);
+test("--setup-only mints and writes the gateway's variables, then removes them and the manifest, and stops listening", async (t) => {
+  const { request, deps, said, manifest, runs, runsLeft, listening } = machine(t);
   const { session } = await launch({ ...request, setupOnly: true }, deps);
   assert.equal(session, null);
-  assert.ok(existsSync(devVars));
+  assert.ok(said.some((line) => line.startsWith(`cloister — wrote the gateway's variables in ${runs}/`)), said.join("\n"));
+  assert.deepEqual(runsLeft(), []);
   assert.equal(existsSync(manifest), false);
   assert.equal(listening(), false);
 });

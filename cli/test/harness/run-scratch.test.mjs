@@ -125,7 +125,7 @@ test("a directory a run did not make is never removed", async (t) => {
 // ── a session makes the scratch it grants, and removes it ─────────────────
 
 test("a confined session makes the scratch it grants, points TMPDIR at it, and removes it when the agent ends", async (t) => {
-  const { plan, artifacts, deps, started, devVars, scratchDir } = confinedSession(t);
+  const { plan, artifacts, deps, started, runDir, scratchDir } = confinedSession(t);
   const session = await launchSession(plan, artifacts, deps);
   assert.ok(statSync(scratchDir).isDirectory(), "made before the agent starts");
   const confined = started.find(({ command }) => command === plan.sandbox.confineBin);
@@ -135,12 +135,12 @@ test("a confined session makes the scratch it grants, points TMPDIR at it, and r
   confined.child.end(0);
   assert.deepEqual(await session.done, { code: 0, signal: null });
   assert.equal(existsSync(scratchDir), false, "removed once the agent has ended");
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
   assert.equal(existsSync(confined.args[0]), false, "the policy is removed too");
 });
 
 test("a session that cannot start its agent ends, and removes what it made", async (t) => {
-  const { plan, artifacts, deps, started, devVars, scratchDir } = confinedSession(t);
+  const { plan, artifacts, deps, started, runDir, scratchDir } = confinedSession(t);
   const said = [];
   const session = await launchSession(plan, artifacts, { ...deps, errLog: (line) => said.push(line) });
   const confined = started.find(({ command }) => command === plan.sandbox.confineBin);
@@ -150,11 +150,11 @@ test("a session that cannot start its agent ends, and removes what it made", asy
   assert.deepEqual(await session.done, { code: 1, signal: null });
   assert.ok(said.includes("cloister — the confined harness could not start: spawn ENOENT"), said.join("\n"));
   assert.equal(existsSync(scratchDir), false);
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
 });
 
 test("a start that fails part way stops what it started and removes what it wrote", async (t) => {
-  const { plan, artifacts, deps, devVars, scratchDir } = confinedSession(t);
+  const { plan, artifacts, deps, runDir, scratchDir } = confinedSession(t);
   /** @type {unknown[]} */
   const stopped = [];
   const failed = new Error("cloister did not come up");
@@ -167,16 +167,16 @@ test("a start that fails part way stops what it started and removes what it wrot
     (error) => error === failed,
   );
   assert.ok(stopped.some((child) => child && /** @type {any} */ (child).pid === 4999), "the router it started is stopped");
-  assert.equal(existsSync(devVars), false, "what setup wrote is removed");
+  assert.equal(existsSync(runDir), false, "what setup wrote is removed");
   assert.equal(existsSync(scratchDir), false, "no scratch is made for an agent that never starts");
 });
 
 test("a scratch path someone placed first refuses the session, which stops what it started", async (t) => {
-  const { plan, artifacts, deps, started, devVars, scratchDir } = confinedSession(t);
+  const { plan, artifacts, deps, started, runDir, scratchDir } = confinedSession(t);
   const victim = scratch(t, "run-scratch-victim-");
   symlinkSync(victim, scratchDir);
   await assert.rejects(launchSession(plan, artifacts, deps), (error) => error instanceof PreconditionError);
   assert.equal(started.some(({ command }) => command === plan.sandbox.confineBin), false, "no agent started");
-  assert.equal(existsSync(devVars), false);
+  assert.equal(existsSync(runDir), false);
   assert.ok(existsSync(victim), "the directory the link names is not removed");
 });

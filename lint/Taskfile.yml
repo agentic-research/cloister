@@ -11,7 +11,7 @@ tasks:
       - node lint/origin-derivation.mjs
 
   config:check:
-    desc: "cloister-21f273 — preflight the config-source resolution: fail if a .env.local value would be SHADOWED under `wrangler dev` (because .dev.vars exists and wrangler ignores process env) or CONFLICTs with .dev.vars. No-op in CI (gitignored dev files absent). Values never printed."
+    desc: "cloister-21f273 — fail on a .dev.vars in the checkout. Each launch names the files `wrangler dev` binds, and none names it, but a `wrangler dev` started by hand binds it in place of .env.local, and a run once wrote one. Passes in CI, where the file is gitignored and absent. Values never printed."
     cmds:
       - node cli/lib/dev/config-sources.mjs
 

@@ -490,7 +490,9 @@ One function now names the variable, `secretVariables`
   row the rule refuses, with the same refusal. It runs the gateway's host
   through `wrangler dev`, which gives a Worker no variable of its own
   process and takes a secret from `.dev.vars`, under the row's name
-  ([config sources](../reference/config-sources.md)). So the launcher gives
+  ([config sources](../reference/config-sources.md)) *(amended 2026-12-22,
+  [ADR-0042](0042-turnkey-harness-dev-run.md): from `.env.local`, the one
+  file the launcher names it)*. So the launcher gives
   no secret and reads no secret's value, and its plan names each such row
   with the variable compose reads. That is still a second source for the
   value. Running the gateway there on the rendered config, as
@@ -991,7 +993,7 @@ A microVM is still given no secret (above), whatever the secret holds.
 | §4 What a workload runs held to its bundle in each environment, and which container is the bundle per placement (amendment of 2026-12-04, decisions 3 and 4) | built (`inspect --env`): placement, runs, container, image, command, env and ports, and a host's addresses on workerd's command line (ADR-0075 §15), each found `evidenced`, `contradicted`, `undeclared` or `unknown` by name, never by value; the draft reads env as the check does. Run in CI (`task smoke:lowered-drafted`) |
 | §4 A secret's name and key per environment (`[[bundles.placements.secrets]]`, amendment of 2026-12-05) | built: lowered for Kubernetes and Knative, and held by `inspect --env`, through one function (`secretIn`) |
 | §4 A secret of the gateway's host under compose, from compose's environment (amendment of 2026-12-09) | built: written `${VARIABLE:?…}` and named in the file's header; any other bundle's secret row is refused. Run against a real engine (`task smoke:compose-up-images`) |
-| §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` still reads from `.dev.vars` |
+| §4 A run on this host reads a secret from the variable compose reads (amendment of 2026-12-19) | built: `task serve:local` reads it from its shell and stops without it; `task cluster:dev` stops at a row compose refuses and names each secret row of the gateway's host, which `wrangler dev` reads from `.env.local`, the one file the launcher names it (ADR-0042, amended 2026-12-22) |
 | §6 Any forwarded placement as a checked connection end | built |
 | §6 A mapping names the placement kind its workloads satisfy | built; the list of kinds is still closed in code |
 | Nodes from Kubernetes resources declared in Terraform | built (a mapping; ADR-0073 amendment 2026-11-19) |

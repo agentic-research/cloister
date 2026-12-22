@@ -19,7 +19,13 @@
 
 import { spawn } from "node:child_process";
 import { request } from "node:http";
+import { dirname, resolve } from "node:path";
 import { performance } from "node:perf_hooks";
+import { fileURLToPath } from "node:url";
+
+import { ENV_FILE_SETTINGS, envFileArgs } from "../cli/lib/dev/wrangler-env-files.mjs";
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 const N_RUNS         = 5;
 const POLL_INTERVAL_MS = 10;
@@ -70,13 +76,15 @@ async function killChild(child) {
 }
 
 async function oneRun() {
-  // pnpm exec wrangler dev — same path `task dev` uses. Suppress its
-  // stdout/stderr so the bench output is clean.
+  // pnpm exec wrangler dev, bound to the checkout's .env.local as `task dev`
+  // binds it (cli/lib/dev/router.mjs). Suppress its stdout/stderr so the
+  // bench output is clean.
   const start = performance.now();
-  const child = spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(PORT)], {
+  const child = spawn("pnpm", ["exec", "wrangler", "dev", "--port", String(PORT), ...envFileArgs([resolve(ROOT, ".env.local")])], {
+    cwd: ROOT,
     stdio: ["ignore", "ignore", "ignore"],
     detached: false,
-    env: { ...process.env, NO_COLOR: "1" },
+    env: { ...process.env, ...ENV_FILE_SETTINGS, NO_COLOR: "1" },
   });
   try {
     const firstHealthyMs = await poll();

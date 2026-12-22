@@ -275,8 +275,10 @@ test("the roots are validated BEFORE the toolchain — the error names the real 
       sandbox: { provider: "nono", workdirs: ["/tmp/x", "/tmp/x/inner"], label: "--repo" },
     }, {
       // Both would fail loudly if reached. Reaching either means the shape was
-      // not checked first.
+      // not checked first. The root is this checkout, whose own config
+      // sources are not what the test reads.
       exists: () => false,
+      assertConfigSourcesSafe: () => {},
       execFileSync: () => { throw new Error("toolchain reached before the shape was checked"); },
     }),
     /is inside/,

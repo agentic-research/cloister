@@ -3,7 +3,7 @@
 // The harness launch pipeline — the orchestration itself, as a library.
 //
 //     resolvePlan(request)  → LaunchPlan       every precondition checked
-//     performSetup(plan)    → SetupArtifacts   mints, writes .dev.vars
+//     performSetup(plan)    → SetupArtifacts   mints, writes the gateway's variables
 //     launchSession(plan, artifacts) → HarnessSession
 //
 // ── Why this is a library and not a script ────────────────────────────────
@@ -39,6 +39,7 @@
 // (--help minted a credential). Both were ordering bugs in a script.
 
 import { execFileSync, spawn as nodeSpawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import {
   writeFileSync, rmSync, existsSync, readFileSync, realpathSync,
   lstatSync, mkdirSync, accessSync, constants,
@@ -55,8 +56,10 @@ import {
   runInGroup,
   stopGroup,
 } from "../child-processes.mjs";
+import { assertConfigSourcesSafe, ConfigSourceError } from "../dev/config-sources.mjs";
 import { startLocalRouter } from "../dev/router.mjs";
 import { ensureWorkerArtifacts } from "../dev/worker-artifacts.mjs";
+import { EnvFileError, envFileText } from "../dev/wrangler-env-files.mjs";
 import { resolveInstallLayout } from "../install-layout.mjs";
 import { signalStatus } from "../stop-signals.mjs";
 import {
@@ -110,6 +113,18 @@ const DEFAULT_SHIM_PORT = "8799";
 function requestedShimPort(request) {
   return request.shimPort ?? DEFAULT_SHIM_PORT;
 }
+
+/**
+ * The directory each run keeps what it gives the gateway in, a directory of
+ * its own beneath it (`performSetup`): one of the operator's state, which no
+ * grant of a confined run reaches (`withheldTrees`).
+ *
+ * @param {LaunchDeps} deps
+ */
+function harnessRuns(deps) {
+  return resolveInstallLayout({ env: deps.env ?? process.env, home: (deps.homedir ?? homedir)() }).harnessRuns;
+}
+
 /**
  * The harness shim, from the checkout's root. A run starts it with the Node
  * the CLI runs on and no loader: Node strips its types, as it does the rest of
@@ -332,6 +347,19 @@ export async function resolvePlan(request, deps = {}) {
     );
   }
 
+  // A .dev.vars there is bound by no launch, but a wrangler dev started by
+  // hand binds it in place of .env.local, and an older run's may hold its key.
+  // The router refuses one; a run refuses it first, as a setup check would.
+  try {
+    (deps.assertConfigSourcesSafe ?? assertConfigSourcesSafe)(root);
+  } catch (error) {
+    if (!(error instanceof ConfigSourceError)) throw error;
+    throw new PreconditionError(
+      `${error.message}\n  (checked BEFORE minting, so nothing has been written and no cert exists yet)`,
+      1,
+    );
+  }
+
   // Which harness. Declared in harness-targets.mjs; this file holds NO provider
   // literals (lint:harness-target-literals enforces it). Cross-checked against
   // cluster.toml's vaultProxyServices before anything is minted, so a
@@ -343,11 +371,24 @@ export async function resolvePlan(request, deps = {}) {
   // the policy a confined run writes was checked before anything is minted.
   const auth = resolveAuth(target, request);
 
+  // What the run gives the gateway, written once the identity is minted
+  // (`performSetup`), as wrangler's reader reads it. Each value but the
+  // identity's is known now, the key and what the declaration names, so one
+  // the file cannot carry is refused before anything is minted. The
+  // identity's are base64, hex and a number, which it carries as written.
+  try {
+    envFileText(runVariables({ target, service, auth }, { masterPubB64Std: "", epoch: 0, peerFp: "" }));
+  } catch (error) {
+    if (!(error instanceof EnvFileError)) throw error;
+    throw new LaunchUsageError(`the run cannot write what it gives the gateway: ${error.message}.`);
+  }
+
   // The companion Workers a launch starts beside cloister. Read here, before
   // anything is minted, since each one's directory serves the run as the
   // checkout does, and the sandbox is held to both. --setup-only starts none.
   const companions = setupOnly ? [] : companionWorkers(root, deps);
 
+  const runs = harnessRuns(deps);
   let sandbox = null;
   if (request.sandbox) {
     sandbox = resolveSandbox(request.sandbox, target, root, companions, {
@@ -355,6 +396,7 @@ export async function resolvePlan(request, deps = {}) {
       env: deps.env ?? process.env,
       deps,
       resolveNativeHelper: deps.resolveNativeHelper ?? resolveNativeHelper,
+      runs,
     });
   }
 
@@ -369,6 +411,9 @@ export async function resolvePlan(request, deps = {}) {
     shimPort,
     baseUrl: `http://127.0.0.1:${shimPort}/vault/proxy/${target.service}`,
     setupOnly,
+    // The run's own directory, named now and made once the identity is
+    // minted, beneath one no grant reaches (`withheldTrees`).
+    runDir: join(runs, randomUUID()),
     // Declared skills, carried so verifySkills can run against the resolved
     // plan — BEFORE performSetup mints anything (ADR-0061).
     skills,
@@ -443,7 +488,7 @@ export async function describeRun(request, deps = {}) {
   const confined = confinedFilesystem(request.sandbox, workdirs, target, null, deps);
   const overlaps = withheldOverlaps(
     confined.filesystem.grants,
-    withheldTrees(request.root, companions, confined.home),
+    withheldTrees(request.root, companions, confined.home, harnessRuns(deps)),
   );
   // A root the command names that reaches a tree is the command's to change,
   // so the dry run refuses it as a run does, in the same words.
@@ -621,10 +666,11 @@ function resolveAuth(target, request) {
  * @param {{service: string, envVar: string, dir: string | null}[]} companions  the Workers the run
  *   starts, whose directories serve it as the checkout does
  * @param {{run: Function, env: Record<string,string|undefined>, deps: LaunchDeps,
- *          resolveNativeHelper: Function}} io
+ *          resolveNativeHelper: Function, runs: string}} io  `runs` is the directory each
+ *   run keeps its gateway variables in, which no grant may reach
  * @returns {import("./types.mjs").SandboxPlan}
  */
-function resolveSandbox(requested, target, root, companions, { run, env, deps, resolveNativeHelper }) {
+function resolveSandbox(requested, target, root, companions, { run, env, deps, resolveNativeHelper, runs }) {
   // The roots are checked first, and what the run grants is held to the trees
   // no grant may reach before the installed helper is read and before the
   // executable's refusal is made. Neither of those is the security
@@ -689,7 +735,7 @@ function resolveSandbox(requested, target, root, companions, { run, env, deps, r
   // and 2026-12-22). One list: the run's manifest states the grants checked
   // here, and the sandbox applies that manifest.
   const placed = confinedFilesystem(requested, workdirs, target, installDir, deps);
-  refuseWithheld(withheldOverlaps(placed.filesystem.grants, withheldTrees(root, companions, placed.home)));
+  refuseWithheld(withheldOverlaps(placed.filesystem.grants, withheldTrees(root, companions, placed.home, runs)));
   if (unresolved) throw unresolved;
 
   const confineBin = resolveNativeHelper({ root, env });
@@ -829,13 +875,100 @@ export function readIdentity(output) {
   };
 }
 
+/** The file a run writes in its directory, which wrangler dev binds after `.env.local`. */
+export const GATEWAY_VARIABLES = "gateway.env";
+
 /**
- * Mint the dev identity and write .dev.vars, and for a confined run the
- * confinement manifest its identity commits to.
+ * What a run gives the gateway's Worker (ADR-0042): each name of dev mode the
+ * gateway reads, every one of them written, empty where this run uses none.
+ * wrangler binds the run's file after `.env.local`, a later file's value over
+ * an earlier one's, so no value `.env.local` holds for one of them reaches a
+ * run. `cli/test/harness/run-variables.test.mjs` holds the names to the ones
+ * the gateway's code reads.
+ *
+ * @param {Pick<import("./types.mjs").LaunchPlan, "target" | "service" | "auth">} plan
+ * @param {Pick<import("./types.mjs").DevIdentity, "masterPubB64Std" | "epoch" | "peerFp">} identity
+ * @returns {Record<string, string>}
+ */
+export function runVariables(plan, identity) {
+  const service = plan.target.service;
+  return {
+    CLOISTER_MODE: "dev",
+    // The dev master the run's identity is minted under, which the lease gate
+    // trusts in place of notme's bundle (`devCaBundle`).
+    DEV_CA_MASTER: identity.masterPubB64Std,
+    DEV_CA_EPOCH: String(identity.epoch),
+    // Merged into the service's allowed subjects (`applyDevAllowedSubs`),
+    // which reads a list as JSON or as names split at commas: one name is both.
+    DEV_ALLOWED_SUBS: identity.peerFp,
+    // Audit: the service is passed through, and the vault holds no key.
+    DEV_PASSTHROUGH_SERVICES: plan.auth.mode === "audit" ? service : "",
+    // Custody: the vault holds the key, as JSON its seed reads
+    // (`#maybeDevSeed`), and presents it as the service declares (ADR-0082).
+    DEV_VAULT_SEED: plan.auth.mode === "custody"
+      ? JSON.stringify({
+        peerFp: identity.peerFp,
+        service,
+        upstream: plan.service.upstreamBaseUrl,
+        credential: plan.auth.apiKey,
+        allowedSubs: [identity.peerFp],
+      })
+      : "",
+  };
+}
+
+/**
+ * Make a run's own directory: its parent, the directory runs keep what they
+ * give the gateway in, as needed, and the run's directory itself, new, which
+ * only the operator may open.
+ *
+ * @param {string} runDir
+ * @param {(path: string, options: {recursive?: boolean, mode: number}) => void} mkdir
+ */
+function makeRunDir(runDir, mkdir) {
+  try {
+    mkdir(dirname(runDir), { recursive: true, mode: 0o700 });
+    mkdir(runDir, { mode: 0o700 });
+  } catch (error) {
+    throw new PreconditionError(
+      `the run's directory ${runDir} could not be made ` +
+      `(${String(/** @type {{code?: unknown}} */ (error)?.code ?? error)}). A run makes it beneath ` +
+      `cloister's state directory: set CLOISTER_STATE_DIR to a directory you can write.`,
+      2,
+    );
+  }
+}
+
+/**
+ * Remove what a run wrote, each path whole, and say which one stays.
+ *
+ * @param {string[]} paths
+ * @param {typeof rmSync} rm
+ * @param {(line: string) => void} log
+ */
+function removeWritten(paths, rm, log) {
+  for (const path of paths) {
+    try {
+      rm(path, { force: true, recursive: true });
+    } catch (error) {
+      log(`cloister — ${path} was not removed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+}
+
+/**
+ * Mint the dev identity and write what the run gives the gateway, and for a
+ * confined run the confinement manifest its identity commits to.
+ *
+ * The variables go in a file of the run's own, in a directory only the
+ * operator may open, beneath one no grant of a confined run reaches
+ * (`withheldTrees`). The file is written as wrangler's reader reads it, every
+ * value as given (`envFileText`).
  *
  * Requires a LaunchPlan, which only resolvePlan produces — so this cannot run
  * before the preconditions were checked. A mint that fails or is stopped
- * leaves nothing behind: the manifest it read is removed with it.
+ * leaves nothing behind: the manifest it read is removed with it, and so is
+ * anything written after it.
  *
  * @param {import("./types.mjs").LaunchPlan} plan
  * @param {LaunchDeps} [deps]
@@ -845,6 +978,7 @@ export function readIdentity(output) {
 export async function performSetup(plan, deps = {}) {
   const write = deps.writeFileSync ?? writeFileSync;
   const rm = deps.rmSync ?? rmSync;
+  const mkdir = deps.mkdirSync ?? mkdirSync;
   const log = deps.errLog ?? ((/** @type {string} */ m) => process.stderr.write(`${m}\n`));
   const mint = deps.mintIdentity ?? mintIdentity;
 
@@ -857,68 +991,48 @@ export async function performSetup(plan, deps = {}) {
   const confinementManifestPath = plan.confinementManifest
     ? resolve(plan.root, ".harness-confinement.json")
     : null;
-  if (confinementManifestPath) write(confinementManifestPath, canonicalJson(plan.confinementManifest));
-
-  log("cloister — minting a fresh ephemeral dev master + cert…");
-  /** @type {import("./types.mjs").DevIdentity} */
-  let identity;
+  /** What this run has written, in order: teardown removes exactly this list. */
+  const written = [];
   try {
-    identity = await mint({
+    if (confinementManifestPath) {
+      write(confinementManifestPath, canonicalJson(plan.confinementManifest));
+      written.push(confinementManifestPath);
+    }
+
+    log("cloister — minting a fresh ephemeral dev master + cert…");
+    const identity = await mint({
       root: plan.root,
       manifestPath: confinementManifestPath,
       env: deps.env ?? process.env,
       stop: deps.stop,
       spawn: deps.spawn,
     });
+
+    // Every value but the identity's was held to the file when the run was
+    // planned (`resolvePlan`), and the identity's are base64, hex and a
+    // number, which the file carries as written.
+    const text = envFileText(runVariables(plan, identity));
+    deps.stop?.throwIfAborted();
+    makeRunDir(plan.runDir, mkdir);
+    written.push(plan.runDir);
+    const variablesPath = join(plan.runDir, GATEWAY_VARIABLES);
+    // Made by this write alone (`wx`), and readable by the operator alone.
+    write(variablesPath, text, { mode: 0o600, flag: "wx" });
+    log(`cloister — wrote the gateway's variables in ${plan.runDir} (peerFp ${identity.peerFp}, ` +
+        `service ${plan.target.service}, ${plan.auth.mode === "audit" ? "passthrough" : "vaulted"}).`);
+
+    // What the run wrote is DATA, and teardown removes exactly this list. The
+    // alternative — a hand-mirrored `rm` list at the bottom of the file — is
+    // how a written file gets left behind: nothing fails, the disk just keeps
+    // a dev credential nobody meant to persist. The policy file is appended by
+    // launchSession, which is the step that writes it.
+    return { identity, runDir: plan.runDir, variablesPath, confinementManifestPath, ephemeralPaths: written };
   } catch (error) {
-    // The manifest is the mint's input, and no run follows a mint that did
-    // not finish.
-    if (confinementManifestPath) rm(confinementManifestPath, { force: true });
+    // No run follows a setup that did not finish, so what it wrote goes: the
+    // manifest, the mint's input, and the run's directory.
+    removeWritten(written, rm, log);
     throw error;
   }
-
-  // .dev.vars — wrangler dev binds these into the Worker env. Common seams (dev
-  // CA master + gate + authz overlay) apply to both modes; the credential path
-  // differs.
-  const common = [
-    `CLOISTER_MODE = "dev"`,
-    `DEV_CA_MASTER = ${JSON.stringify(identity.masterPubB64Std)}`,
-    `DEV_CA_EPOCH = ${JSON.stringify(String(identity.epoch))}`,
-    // Plain value (the comma-list form applyDevAllowedSubs accepts), NOT a JSON
-    // array — .dev.vars dotenv parsing mangles escaped quotes inside `"[\"…\"]"`,
-    // which silently breaks the allowedSubs overlay → manifest_deny. Found live.
-    `DEV_ALLOWED_SUBS = ${JSON.stringify(identity.peerFp)}`,
-  ];
-  const service = plan.target.service;
-  const modeVars = plan.auth.mode === "audit"
-    // Audit: force the service to passthrough — no seed, no vaulted key.
-    ? [`DEV_PASSTHROUGH_SERVICES = ${JSON.stringify(service)}`]
-    // Custody: seed the vaulted key for injection.
-    : [`DEV_VAULT_SEED = ${JSON.stringify(JSON.stringify({
-        peerFp: identity.peerFp,
-        service,
-        upstream: plan.service.upstreamBaseUrl,
-        // The key itself: the vault presents it as the service declares
-        // (ADR-0082), so the harness no longer formats a header.
-        credential: plan.auth.apiKey,
-        allowedSubs: [identity.peerFp],
-      }))}`];
-  const devVarsPath = resolve(plan.root, ".dev.vars");
-  write(devVarsPath, `${[...common, ...modeVars].join("\n")}\n`);
-  log(`cloister — wrote .dev.vars (peerFp ${identity.peerFp}, service ${service}, ` +
-      `${plan.auth.mode === "audit" ? "passthrough" : "vaulted"}).`);
-
-  // ephemeralPaths is DATA, and teardown removes exactly this list. The
-  // alternative — a hand-mirrored `rm` list at the bottom of the file — is how a
-  // fourth written file gets left behind: nothing fails, the tree just keeps a
-  // dev credential nobody meant to persist. The policy file is appended by
-  // launchSession, which is the step that writes it.
-  return {
-    identity,
-    devVarsPath,
-    confinementManifestPath,
-    ephemeralPaths: confinementManifestPath ? [devVarsPath, confinementManifestPath] : [devVarsPath],
-  };
 }
 
 /**
@@ -1232,14 +1346,8 @@ export async function launchSession(plan, artifacts, deps = {}) {
         // when a file it reads changes. Removes exactly what was written —
         // ephemeral is accumulated at each write site, not restated here. A
         // hand-mirrored list is how a fourth written file gets left behind:
-        // nothing fails, the tree just keeps a dev credential.
-        for (const path of ephemeral) {
-          try {
-            rm(path, { force: true });
-          } catch (error) {
-            log(`cloister — ${path} was not removed: ${error instanceof Error ? error.message : String(error)}`);
-          }
-        }
+        // nothing fails, the disk just keeps a dev credential.
+        removeWritten(ephemeral, rm, log);
       }
       const [stopped] = await Promise.all([
         Promise.all(stopping),
@@ -1370,10 +1478,12 @@ export async function launchSession(plan, artifacts, deps = {}) {
       }
     }
 
+    // The gateway binds .env.local, then what the run gives it, over it.
     const cloister = (deps.startLocalRouter ?? startLocalRouter)({
       root: plan.root,
       env: deps.env ?? process.env,
       spawn,
+      envFiles: [artifacts.variablesPath],
     });
     started.push({ name: "the router (wrangler dev)", child: cloister });
     watch("the router (wrangler dev)", cloister, "required");
@@ -1584,19 +1694,14 @@ export async function launch(request, deps = {}) {
 
     const artifacts = await performSetup(plan, { ...deps, stop });
     if (plan.setupOnly) {
-      // The confinement manifest is an INPUT to minting — the minter digests it
-      // into the cert — so once the cert exists it has done its job. Without this
-      // the setup-only path left `.harness-confinement.json` in the tree, which
-      // the launch path removes on shutdown and this path never reached. Found by
-      // running it: an untracked file appeared in `git status`.
-      //
-      // .dev.vars is deliberately NOT removed: producing it is what --setup-only
-      // is FOR.
-      const rm = deps.rmSync ?? rmSync;
-      for (const path of artifacts.ephemeralPaths.filter((p) => p !== artifacts.devVarsPath)) {
-        try { rm(path, { force: true }); } catch { /* lint-allow-silent: best-effort cleanup */ }
-      }
-      log("cloister — --setup-only: skipping launch. .dev.vars is ready.");
+      // A check that the identity mints and its variables are written: no
+      // session follows to read them, so what was written goes. The
+      // confinement manifest is an INPUT to minting — the minter digests it
+      // into the cert — and the run's variables are the gateway's, which only
+      // a session starts.
+      removeWritten(artifacts.ephemeralPaths, deps.rmSync ?? rmSync, log);
+      log("cloister — --setup-only: the identity was minted and the gateway's variables written, " +
+          "then removed; nothing is launched.");
       listening.release();
       return { plan, artifacts, session: null };
     }

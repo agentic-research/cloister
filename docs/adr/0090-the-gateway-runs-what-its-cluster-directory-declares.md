@@ -285,7 +285,9 @@ bindings these are, and found that not every placement gives a secret:
   by both.
   `task cluster:dev` gives `wrangler dev` each literal as `--var`, and
   refuses a `CLUSTER_DEV_<NAME>` for a name `cluster.toml` gives the router.
-  It gives no secret: `wrangler dev` reads one from `.dev.vars`.
+  It gives no secret: `wrangler dev` reads one from `.dev.vars`
+  *(amended 2026-12-22, [ADR-0042](0042-turnkey-harness-dev-run.md): from
+  `.env.local`, the one file the launcher names it)*.
 - Each value the code reads has a test that `null` reads as unset, beside its
   empty case. `kekSourceSpec` (`src/vault-store.ts`) is now the one reading
   of `VAULT_KEK_SOURCE`, for the pin and the key alike.

@@ -308,11 +308,17 @@ test("the plan names each secret row of the gateway's host with the variable com
   const plan = r.stdout.split("\n");
   // The bundle that runs the gateway's Worker is run by `wrangler dev`,
   // whatever it is named, with each literal as a var.
-  assert.ok(plan.includes(`  ✓ front              ${standIn} dev --local --port 8787 --inspector-port 9229 --var LEVEL:debug`), r.stdout);
-  assert.ok(plan.includes(`    env: LEVEL=debug CLOISTER_DO_STORAGE_DIR=${join(dir, "do")}`), r.stdout);
+  // It binds the checkout's .env.local alone, and none of its own variables.
+  assert.ok(plan.includes(
+    `  ✓ front              ${standIn} dev --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
+  ), r.stdout);
+  assert.ok(plan.includes(
+    `    env: LEVEL=debug CLOISTER_DO_STORAGE_DIR=${join(dir, "do")} ` +
+    "CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV=true CLOUDFLARE_INCLUDE_PROCESS_ENV=false",
+  ), r.stdout);
   assert.deepEqual(plan.filter((line) => line.startsWith("    secret: ")), [
-    "    secret: KEY is not given here. wrangler dev reads it from .dev.vars; compose and `task serve:local` read it from the variable GATEWAY_KEY",
-    "    secret: PLACED is not given here. wrangler dev reads it from .dev.vars; compose and `task serve:local` read it from the variable PLACED_VARIABLE",
+    "    secret: KEY is not given here. wrangler dev reads it from .env.local; compose and `task serve:local` read it from the variable GATEWAY_KEY",
+    "    secret: PLACED is not given here. wrangler dev reads it from .env.local; compose and `task serve:local` read it from the variable PLACED_VARIABLE",
   ]);
   assert.ok(plan.includes(`  ✓ tool               ${standIn} --flag`), r.stdout);
   assert.ok(plan.includes("    env: DECLARED=declared OVER=declared"), r.stdout);
@@ -345,7 +351,7 @@ test("a process is given its bundle's declared rows over this shell's environmen
   // name or as a var: the shell's variable compose reads it from is the
   // shell's, and stays where it was.
   assert.deepEqual(printedBy(r.stdout, "front"), [
-    "argv dev --local --port 8787 --inspector-port 9229 --var LEVEL:debug",
+    `argv dev --local --port 8787 --inspector-port 9229 --env-file ${join(dir, ".env.local")} --var LEVEL:debug`,
     "LEVEL=debug",
     "KEY=<unset>",
     "PLACED=<unset>",

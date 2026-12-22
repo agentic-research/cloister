@@ -55,7 +55,7 @@ function devEnv(overrides: Partial<Env> = {}): Env {
     DEV_CA_MASTER:    MASTER_PUBKEY_B64_STD,
     DEV_CA_EPOCH:     "7",
     DEV_ALLOWED_SUBS: JSON.stringify([DEV_PEER_FP]),
-    // A real local `cloister run --audit` writes this to .dev.vars. Tests must
+    // A real local `cloister run --audit` gives the gateway this. Tests must
     // choose custody/passthrough explicitly instead of inheriting operator state.
     DEV_PASSTHROUGH_SERVICES: "",
     INTERLACE_ROOT_PUBKEY: "",

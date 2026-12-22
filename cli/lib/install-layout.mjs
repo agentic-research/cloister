@@ -31,5 +31,9 @@ export function resolveInstallLayout({
     stateDir,
     casRoot: join(stateDir, "cas"),
     runRoot: join(stateDir, "run"),
+    // A directory of each harness run's own, which holds what the run gives
+    // the gateway and no grant of a confined run reaches (ADR-0042, amended
+    // 2026-12-22). The run makes it and removes it.
+    harnessRuns: join(stateDir, "harness-runs"),
   };
 }

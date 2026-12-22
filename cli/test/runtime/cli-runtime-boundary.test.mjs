@@ -7,7 +7,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { launchSession } from "../../lib/harness/launch.mjs";
-import { startLocalRouter } from "../../lib/dev/router.mjs";
+import { LocalDevError, startLocalRouter } from "../../lib/dev/router.mjs";
 import { sendNoSignals } from "../fixtures/stand-ins.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -65,6 +65,8 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
       ephemeralPrivSeedB64Url: "seed",
       ephemeralPubB64Url: "pub",
     },
+    // Never read: the router is started through the seam below.
+    variablesPath: "/run/fixture/gateway.env",
     ephemeralPaths: [],
   };
 
@@ -76,7 +78,6 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
       ...options,
       existsSync: () => true,
       assertConfigSourcesSafe: () => {},
-      loadLocalEnv: (_root, env) => env,
     }),
     assertPortsFree: () => {},
     waitForHealth: async () => {},
@@ -86,9 +87,10 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
   });
   await session.shutdown();
 
+  // wrangler binds the checkout's .env.local, then what the run gives it.
   assert.deepEqual(calls[0].slice(0, 2), [
     "pnpm",
-    ["exec", "wrangler", "dev"],
+    ["exec", "wrangler", "dev", "--env-file", resolve(ROOT, ".env.local"), "--env-file", "/run/fixture/gateway.env"],
   ]);
   assert.equal(calls[0][2].cwd, ROOT);
   assert.equal(calls[0][2].stdio, "inherit");
@@ -96,25 +98,46 @@ test("launchSession starts the local router directly through pnpm", async (t) =>
   assert.equal(calls.some(([command]) => command === "task"), false);
 });
 
-test("startLocalRouter loads .env.local without a shell and runs the safety check", () => {
+test("startLocalRouter names .env.local to wrangler, without a shell, and runs the safety check", () => {
   const calls = [];
-  let checked = false;
+  /** @type {string[]} */
+  const checked = [];
   const child = startLocalRouter({
     root: "/tmp/cloister-fixture",
-    env: { BASE: "kept" },
+    // The shell's own settings, which the launch pins: wrangler reads both
+    // from its environment.
+    env: { BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "true", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "false" },
     existsSync: () => true,
-    assertConfigSourcesSafe: () => { checked = true; },
-    loadLocalEnv: (_root, env) => ({ ...env, LOCAL: "loaded" }),
+    assertConfigSourcesSafe: (/** @type {string} */ root) => { checked.push(root); },
     spawn: (...args) => { calls.push(args); return fakeChild(); },
   });
 
   assert.equal(child.pid, 1234);
-  assert.equal(checked, true);
-  assert.deepEqual(calls[0].slice(0, 2), ["pnpm", ["exec", "wrangler", "dev"]]);
-  assert.deepEqual(calls[0][2].env, { BASE: "kept", LOCAL: "loaded" });
+  assert.deepEqual(checked, ["/tmp/cloister-fixture"]);
+  assert.deepEqual(calls[0].slice(0, 2), ["pnpm", ["exec", "wrangler", "dev", "--env-file", "/tmp/cloister-fixture/.env.local"]]);
+  // .env.local is wrangler's to read: the environment it is started with
+  // holds the caller's variables and the two settings, as the launch pins them.
+  assert.deepEqual(calls[0][2].env, {
+    BASE: "kept", CLOUDFLARE_INCLUDE_PROCESS_ENV: "false", CLOUDFLARE_LOAD_DEV_VARS_FROM_DOT_ENV: "true",
+  });
 });
 
-test("Vitest reuses the real Wrangler config without loading operator .dev.vars", () => {
+test("startLocalRouter refuses a checkout with no .env.local, and starts nothing", () => {
+  const calls = [];
+  assert.throws(
+    () => startLocalRouter({
+      root: "/tmp/cloister-fixture",
+      env: {},
+      existsSync: (/** @type {string} */ path) => path !== "/tmp/cloister-fixture/.env.local",
+      assertConfigSourcesSafe: () => {},
+      spawn: (...args) => { calls.push(args); return fakeChild(); },
+    }),
+    (error) => error instanceof LocalDevError && error.message === ".env.local is missing.\nRun: cloister dev bootstrap",
+  );
+  assert.deepEqual(calls, []);
+});
+
+test("Vitest reuses the real Wrangler config from a directory of its own, so it binds none of the operator's env files", () => {
   const link = resolve(ROOT, "test/wrangler.vitest.toml");
   assert.equal(lstatSync(link).isSymbolicLink(), true, "test config must remain a single-source symlink");
   assert.equal(readlinkSync(link), "../wrangler.toml");

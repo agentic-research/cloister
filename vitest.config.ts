@@ -89,9 +89,10 @@ async function testOutbound(request: Request): Promise<Response> {
  */
 export const workerConfig = {
   // The symlink points at the real Wrangler config from a test-only directory.
-  // Wrangler resolves .dev.vars beside the configured path, so this keeps an
-  // operator's live harness credentials out of the test Worker without a
-  // second copy of deployment configuration.
+  // Wrangler reads the files it binds beside the configured path (`.dev.vars`,
+  // or else `.env` and `.env.local`), so this keeps an operator's, the vault's
+  // key in `.env.local` among them, out of the test Worker without a second
+  // copy of deployment configuration.
   wrangler: { configPath: "./test/wrangler.vitest.toml" },
   main: "./src/cloudflare.ts",
   miniflare: {

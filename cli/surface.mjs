@@ -180,7 +180,7 @@ export const COMMANDS = [
       { flag: "--harness", value: "<name>", summary: "harness to launch (default: the declared default target)" },
       { flag: "--target", value: "<name>", summary: "deprecated spelling of --harness; accepted during migration and warns once" },
       { flag: "--dry-run", summary: "print what a run would be held to and the state of each declared skill, read from the declaration a run reads; mint nothing, launch nothing. Exits 0 when a declared skill is ABSENT, CHANGED or UNREADABLE, and says a run refuses to start" },
-      { flag: "--setup-only", summary: "mint the identity and write .dev.vars, do not launch" },
+      { flag: "--setup-only", summary: "mint the identity and write the gateway's variables, then remove them; launch nothing" },
       { flag: "--audit", summary: "forward harness auth and emit a receipt; no key vaulted" },
       { flag: "--harness-bin", value: "<abs>", summary: "absolute path to the harness executable. Required under confinement when the target declares no entryPoint, because there is no $PATH inside the sandbox — and the path is machine-local, so it belongs on the invocation rather than in a shared manifest" },
       { flag: "--no-sandbox", summary: "DANGEROUS: skip kernel confinement (debugging only)" },

@@ -77,6 +77,7 @@ test("install layout has stable XDG-like defaults and explicit overrides", () =>
     stateDir: "/home/example/.local/state/cloister",
     casRoot: "/home/example/.local/state/cloister/cas",
     runRoot: "/home/example/.local/state/cloister/run",
+    harnessRuns: "/home/example/.local/state/cloister/harness-runs",
   });
 
   const overridden = resolveInstallLayout({

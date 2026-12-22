@@ -185,6 +185,11 @@ export class PreconditionError extends Error {
  * @property {string} shimPort
  * @property {string} baseUrl
  * @property {boolean} setupOnly
+ * @property {string} runDir              The run's own directory, named and
+ *                                         NOT yet made: performSetup makes it
+ *                                         and writes the gateway's variables
+ *                                         there, beneath a directory no grant
+ *                                         of a confined run reaches.
  * @property {object | null} confinementManifest  The confinement/v1 manifest
  *                                         a confined run's identity commits to and
  *                                         its sandbox applies, built from its
@@ -208,18 +213,22 @@ export class PreconditionError extends Error {
 /**
  * Produced ONLY by performSetup().
  *
- * The proof-token that the identity was minted and .dev.vars + the confinement
- * manifest were written. launchSession() REQUIRES one, so launching without
- * having minted does not type-check. Today that ordering is line numbers.
+ * The proof-token that the identity was minted and the gateway's variables +
+ * the confinement manifest were written. launchSession() REQUIRES one, so
+ * launching without having minted does not type-check. Today that ordering is
+ * line numbers.
  *
  * @typedef {object} SetupArtifacts
  * @property {DevIdentity} identity
- * @property {string} devVarsPath
+ * @property {string} runDir             The run's own directory, which holds
+ *                                      its variables file.
+ * @property {string} variablesPath      What the run gives the gateway, the
+ *                                      file wrangler dev binds after .env.local.
  * @property {string | null} confinementManifestPath  null for a run that
  *                                      confines nothing, which writes none.
- * @property {string[]} ephemeralPaths  Everything teardown removes. DATA, so the
- *                                      cleanup cannot drift from what was written
- *                                      — today it is a hand-mirrored rm list.
+ * @property {string[]} ephemeralPaths  Everything teardown removes, each path
+ *                                      whole. DATA, so the cleanup cannot drift
+ *                                      from what was written.
  */
 
 /**
@@ -268,9 +277,12 @@ export class PreconditionError extends Error {
  * @typedef {object} LaunchDeps
  * @property {Function} [execFileSync]
  * @property {Function} [spawn]
- * @property {(path: string, data: string) => void} [writeFileSync]
+ * @property {(path: string, data: string, options?: {mode?: number, flag?: string}) => void} [writeFileSync]
  * @property {(path: string, options?: object) => void} [rmSync]
  * @property {(path: string) => boolean} [exists]
+ * @property {(root: string) => void} [assertConfigSourcesSafe]  Refuses a
+ *   checkout whose config sources a launch would not read as written
+ *   (`../dev/config-sources.mjs`).
  * @property {(message: string) => void} [errLog]
  * @property {(url: string, timeoutMs: number, signal?: AbortSignal) => Promise<void>} [waitForHealth]
  * @property {(url: string, timeoutMs: number, signal?: AbortSignal) => Promise<void>} [waitForPort]
@@ -301,7 +313,7 @@ export class PreconditionError extends Error {
  * @property {(path: string) => string} [realpathSync]
  *   Follows the harness's executable to the install tree a run grants, and a
  *   relocated skills link to its store.
- * @property {(path: string, options: {mode: number}) => void} [mkdirSync]
+ * @property {(path: string, options: {recursive?: boolean, mode: number}) => void} [mkdirSync]
  * @property {(dir: string) => {status: number | null, error?: Error}} [removeTree]
  *   Removes the run's scratch directory once the agent has ended.
  */

@@ -53,8 +53,9 @@
  *   only the gateway's host reads a secret, and this run stops at any other
  *   such row, as `cloister cluster generate` does. The gateway's host runs
  *   through `wrangler dev` here, which gives its Worker no variable of its
- *   process and takes a secret from `.dev.vars`, under the row's name. So
- *   the plan names each such row, and this launcher reads no secret's value.
+ *   process and takes a secret from the checkout's `.env.local`, under the
+ *   row's name: the one file it is named (cli/lib/dev/wrangler-env-files.mjs).
+ *   So the plan names each such row, and this launcher reads no secret's value.
  *   Compose and `task serve:local` read one from the variable its secret
  *   names.
  * - **This shell's environment beneath those.** Each process is a program of
@@ -126,6 +127,7 @@ import { URL_SCHEMES, envSource, hostAddresses, hostTarget, isSocketPort, startO
 import { placedEnvRows, runsGateway } from "../cli/lib/cluster/hosts.mjs";
 import { WORKSPACE_PATH } from "../cli/lib/cluster/workspace.mjs";
 import { endWith, isRunning as childIsRunning, listenForStop, signalGroup as signalChildGroup } from "../cli/lib/child-processes.mjs";
+import { ENV_FILE_SETTINGS, envFileArgs } from "../cli/lib/dev/wrangler-env-files.mjs";
 import { signalStatus } from "../cli/lib/stop-signals.mjs";
 
 const REPO  = process.cwd();
@@ -300,7 +302,7 @@ for (const b of cluster.bundles) {
   // `wrangler dev` gives a Worker no variable of its own process, so the
   // router's are also passed to it as vars, below. A row that reads a secret
   // is none of this launcher's to give (`secretRows`, above): only the
-  // gateway's host has one, and `wrangler dev` reads it from `.dev.vars`.
+  // gateway's host has one, and `wrangler dev` reads it from `.env.local`.
   const env = {};
   for (const e of placedEnvRows(b)) {
     const source = envSource(e);
@@ -320,6 +322,8 @@ for (const b of cluster.bundles) {
   // if it needs to (and so the operator can see what we picked).
   if (gateway) {
     env.CLOISTER_DO_STORAGE_DIR = DO_DIR;
+    // wrangler binds the files it is named, and none of its own variables.
+    Object.assign(env, ENV_FILE_SETTINGS);
   }
 
   let resolvedArgs = args;
@@ -333,6 +337,7 @@ for (const b of cluster.bundles) {
       String(ext.httpPort || 8787),
       "--inspector-port",
       String(inspectorPortFor(b.name)),
+      ...envFileArgs([resolve(REPO, ".env.local")]),
       ...gatewayVarArgs(b),
       ...interlaceWranglerVarArgs(b),
     ];
@@ -388,7 +393,7 @@ for (const l of launches) {
     // Named, never read. Only the gateway's host has one (`secretRows`), and
     // it runs through wrangler dev.
     for (const s of l.secrets) {
-      console.log(`    secret: ${s.row} is not given here. wrangler dev reads it from .dev.vars; compose and \`task serve:local\` read it from the variable ${s.variable}`);
+      console.log(`    secret: ${s.row} is not given here. wrangler dev reads it from .env.local; compose and \`task serve:local\` read it from the variable ${s.variable}`);
     }
     if (l.cwd !== REPO) console.log(`    cwd: ${l.cwd}`);
   }
@@ -589,7 +594,7 @@ console.log(`cluster-dev: ${runnable.length} bundle(s) running. Ctrl-C to stop.`
 /**
  * The gateway's configuration values its host gives as literals, as
  * `wrangler dev` takes a var. A secret row has no value here: wrangler dev
- * reads a secret from `.dev.vars`, which the operator writes.
+ * reads a secret from `.env.local`, which the operator writes.
  */
 function gatewayVarArgs(b) {
   return placedEnvRows(b).flatMap((row) => (typeof row.value === "string" && row.value !== "" ? ["--var", `${row.name}:${row.value}`] : []));
