@@ -1,0 +1,25 @@
+{
+  "description": "Paths, and whether each is a canonical absolute path and a canonical confinement/v1 §2 prefix. The CLI's rules (cli/lib/canonical-path.mjs) and the host runtime's (rs/crates/host-runtime) are held to this one table.",
+  "cases": [
+    { "path": "/", "absolute": true, "prefix": true },
+    { "path": "/run", "absolute": true, "prefix": true },
+    { "path": "/run/cloister/x.sock", "absolute": true, "prefix": true },
+    { "path": "/run/.hidden", "absolute": true, "prefix": true },
+    { "path": "/...", "absolute": true, "prefix": true, "why": "three dots is a name" },
+    { "path": "/var/lib/bundle-X/", "absolute": false, "prefix": true, "why": "a directory, written as the spec's canonical vector writes one" },
+    { "path": "", "absolute": false, "prefix": false },
+    { "path": "run/x.sock", "absolute": false, "prefix": false },
+    { "path": " /run", "absolute": false, "prefix": false },
+    { "path": "//", "absolute": false, "prefix": false, "why": "the root takes no trailing slash" },
+    { "path": "//run", "absolute": false, "prefix": false, "why": "POSIX leaves a leading // to the implementation" },
+    { "path": "/run//x.sock", "absolute": false, "prefix": false },
+    { "path": "/run//", "absolute": false, "prefix": false },
+    { "path": "/run/./x", "absolute": false, "prefix": false },
+    { "path": "/run/.", "absolute": false, "prefix": false },
+    { "path": "/run/./", "absolute": false, "prefix": false },
+    { "path": "/run/../x", "absolute": false, "prefix": false },
+    { "path": "/..", "absolute": false, "prefix": false },
+    { "path": "/../", "absolute": false, "prefix": false },
+    { "path": "/run/x\u0000.sock", "absolute": false, "prefix": false, "why": "the kernel reads a path to its first NUL" }
+  ]
+}
