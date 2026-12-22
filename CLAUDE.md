@@ -449,8 +449,9 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
 - **A field list that mirrors the schema is a bug waiting to happen.**
   `cluster.capnp` is projected to a strict zod schema (`src/generated/
   cluster.zod.ts`, every object `.strict()`), and consumers read the field list
-  from *that* rather than enumerating it. `[[generated_backends]]` rows are
-  declared as `struct GeneratedBackend`. Every command reads cluster.toml
+  from *that* rather than enumerating it. The lock's rows are declared too
+  (`struct ClusterLock`), a `[[generatedBackends]]` row as
+  `struct GeneratedBackend`. Every command reads cluster.toml
   through the parser (`parseTomlToCluster`), `cluster resolve` and `add`
   included, which resolve one way (`resolveDeclaredInputs`). The parser lists
   no struct's fields and no union's members: it holds every key to the
@@ -548,10 +549,14 @@ says. Don't edit `CHANGELOG.md`; `task changelog:fold` writes it.
   `cli/test/runtime/image-reference.test.mjs` holds the reading to Docker's
   (ADR-0083 §2, amended 2026-12-22). Don't split or trim one by hand.
   Every command reads `cluster.lock.toml` through `readLock`
-  (`cli/lib/cluster/lockfile.mjs`), which holds each image row to the rows
-  the lock's writers write and names a row it refuses (`heldLock`), and a
-  regeneration reads the lock it replaces with `previousLock` (ADR-0083,
-  amended 2026-12-22 again). Don't parse the lock anywhere else.
+  (`cli/lib/cluster/lockfile.mjs`). A lock names its format first
+  (`cloister/lockfile/v2`, and a v1 lock is read as v2), its rows are the
+  ones `struct ClusterLock` declares, read strictly by the schema generated
+  from it, and `heldLock` holds them to the rows the lock's writers write,
+  naming a row it refuses. Every writer writes the lock through `lockText`,
+  and a regeneration reads the lock it replaces with `previousLock`
+  (ADR-0083, amended 2026-12-22: the lock is read one way, and its rows are
+  declared). Don't parse the lock anywhere else.
 - **Two CAS hash algorithms, intentionally distinct.** SHA-256
   (`crypto.subtle.digest`) is the application-layer digest: bead
   `content_hash`, attestation references, default BlobStore keying.

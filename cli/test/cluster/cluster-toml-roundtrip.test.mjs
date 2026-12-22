@@ -1101,7 +1101,7 @@ test("inputs: empty inputs array omits the [inputs] section from emitted TOML (b
 
 // ── cloister-05334b (P1 of LLO arc): urlBinding + serviceBinding on InputSpec ──
 //
-// The transport-binding hints thread through to [[generated_backends]] rows in
+// The transport-binding hints thread through to [[generatedBackends]] rows in
 // cluster.lock.toml when the resolved input carries _meta.art.cloister/v1
 // (or when the heuristic fallback fires). `cloister cluster generate` then
 // adds the generated mcpProxy backend, with those bindings, to the gateway's

@@ -805,7 +805,7 @@ const PULLED = [`ghcr.io/example/one@sha256:${"1".repeat(64)}`, `ghcr.io/example
 function pullLock(space) {
   const lock = join(space.dir, "cluster.lock.toml");
   writeFileSync(lock, [
-    'schema = "cloister/lockfile/v1"',
+    'schema = "cloister/lockfile/v2"',
     "[inputs.one.oci]",
     'identifier = "ghcr.io/example/one"',
     `digest = "sha256:${"1".repeat(64)}"`,

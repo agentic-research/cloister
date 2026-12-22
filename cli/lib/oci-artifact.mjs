@@ -4,7 +4,11 @@
 // and host-runtime launch-plan lowering. Keep registry-reference precedence in
 // one place; callers own presentation and fail/warn policy.
 
+import { ClusterLockSchema } from "../../src/generated/cluster.zod.ts";
+import { CANONICAL_PATH_RULE, isCanonicalAbsolutePath } from "./canonical-path.mjs";
+import { issueLines } from "./cluster/cluster-schema.mjs";
 import { inputHosts } from "./cluster/hosts.mjs";
+import { capnpShape } from "./cluster/toml-shape.mjs";
 
 /** A sha256 digest as go-digest and LLO's importer verify one: 64 lowercase hex characters. */
 const SHA256 = /^sha256:[0-9a-f]{64}$/;
@@ -188,13 +192,19 @@ export function registryApi(registry, repository) {
   return { host: registry, repository };
 }
 
-// ── The lock's image rows ─────────────────────────────────────────────────
+// ── The lock's rows ───────────────────────────────────────────────────────
 
 /**
- * Why each image row of a parsed cluster.lock.toml is not as the lock's
- * writers write one, each naming its row; empty when every row is (ADR-0083
- * §2, amended 2026-12-22). A row names its image as written, by the grammar
- * above:
+ * Why each row of a parsed cluster.lock.toml is not as the lock's writers
+ * write one, each naming its row; empty when every row is (ADR-0083 §2,
+ * amended 2026-12-22).
+ *
+ * A row holds the keys its struct declares (`struct ClusterLock`,
+ * manifest/cluster.capnp), each of the type declared, read by the schema
+ * generated from it: a key the struct does not define, or a value of another
+ * type, is refused at its path, as cluster.toml's parser refuses one
+ * (`issueLines`). A lock of that shape names each image as written, by the
+ * grammar above:
  *
  *   - an `[[images]]` row records an image that names a registry or writes a
  *     digest, and a `[[localBuilds]]` row a local build, each by the
@@ -209,47 +219,42 @@ export function registryApi(registry, repository) {
  *   - each `ociBundles` row names the bundle that runs its image, and no two
  *     rows name one bundle, since which image runs it would be a guess.
  *
- * What a driver derives from an image and records on its row (`rootfs`) is
- * the driver's to read.
+ * And each `[[generatedBackends]]` row names its backend, and writes only the
+ * fields every row writes and the ones its kind reads (`GENERATED_KINDS`): a
+ * udsForward row names its socket as a canonical absolute path, as the
+ * input's connection does (ADR-0051 §3, §5, §6).
+ *
+ * What a driver derives from an image and records on its row (`rootfs`)
+ * holds the keys its struct declares, and what each value means is the
+ * driver's to read.
  *
  * @param {unknown} lock
  * @returns {string[]}
  */
-export function lockImageProblems(lock) {
+export function lockProblems(lock) {
   if (!isTable(lock)) return ["the lock is not a table"];
+  // The rules below read a lock of the declared shape, so a lock of another
+  // is refused for its shape alone. The schema reads the lock as capnp reads
+  // one, where a table the lock leaves out is a struct capnp has not set; the
+  // rules read the tables it writes, as every reader does.
+  const shape = ClusterLockSchema.safeParse(capnpShape(lock, "ClusterLock"));
+  if (!shape.success) return issueLines(shape.error.issues);
   const problems = [];
   for (const table of ["images", "localBuilds"]) {
-    const rows = lock[table];
-    if (rows === undefined) continue;
-    if (!Array.isArray(rows) || !rows.every(isTable)) {
-      problems.push(`${table} is not a list of [[${table}]] tables`);
-      continue;
-    }
     const refs = new Map();
-    for (const [i, row] of rows.entries()) {
+    for (const [i, row] of (lock[table] ?? []).entries()) {
       const problem = operatorRowProblem(table, row, refs, i + 1);
       const ref = typeof row.ref === "string" ? ` (ref ${JSON.stringify(row.ref)})` : "";
       if (problem !== null) problems.push(`[[${table}]] row ${i + 1}${ref}: ${problem}`);
     }
   }
-  if (lock.inputs === undefined) return problems;
-  if (!isTable(lock.inputs)) return [...problems, "inputs is not a table of [inputs.<name>] tables"];
   const bundles = new Map();
-  for (const [name, row] of Object.entries(lock.inputs)) {
-    if (!isTable(row)) {
-      problems.push(`[inputs.${name}] is not a table`);
-      continue;
-    }
+  for (const [name, row] of Object.entries(lock.inputs ?? {})) {
     if (row.oci !== undefined) {
-      const problem = isTable(row.oci) ? namedImageProblem(row.oci) : "it is not a table";
+      const problem = namedImageProblem(row.oci);
       if (problem !== null) problems.push(`[inputs.${name}.oci]: ${problem}`);
     }
-    if (row.ociBundles === undefined) continue;
-    if (!Array.isArray(row.ociBundles) || !row.ociBundles.every(isTable)) {
-      problems.push(`[inputs.${name}] ociBundles is not a list of [[inputs.${name}.ociBundles]] tables`);
-      continue;
-    }
-    for (const [i, entry] of row.ociBundles.entries()) {
+    for (const [i, entry] of (row.ociBundles ?? []).entries()) {
       const named = typeof entry.bundle === "string" && entry.bundle !== "";
       const where = `[[inputs.${name}.ociBundles]] row ${i + 1}${named ? ` (bundle ${JSON.stringify(entry.bundle)})` : ""}`;
       let problem;
@@ -261,6 +266,51 @@ export function lockImageProblems(lock) {
         problem = namedImageProblem(entry);
       }
       if (problem !== null) problems.push(`${where}: ${problem}`);
+    }
+  }
+  for (const [i, row] of (lock.generatedBackends ?? []).entries()) {
+    const named = typeof row.name === "string" && row.name !== "" ? ` (name ${JSON.stringify(row.name)})` : "";
+    for (const problem of generatedRowProblems(row)) problems.push(`[[generatedBackends]] row ${i + 1}${named}: ${problem}`);
+  }
+  return problems;
+}
+
+/**
+ * The fields of a `[[generatedBackends]]` row that one kind of backend reads,
+ * beside those every row writes (ADR-0051 §3). The gateway reaches an
+ * mcpProxy upstream by a binding, and a udsForward one at its socket, so a
+ * row that writes the other kind's field writes one nothing reads. capnp
+ * cannot say so of fields a struct already holds, which no union can take
+ * in, so it is said here; the test holds the kinds to `GeneratedBackendKind`.
+ */
+export const GENERATED_KINDS = Object.freeze({
+  mcpProxy: Object.freeze({ row: "an mcpProxy row", fields: Object.freeze(["urlBinding", "serviceBinding", "requiresSession"]) }),
+  udsForward: Object.freeze({ row: "a udsForward row", fields: Object.freeze(["socketPath"]) }),
+});
+
+/**
+ * Why a `[[generatedBackends]]` row of the declared shape is not as the
+ * resolver writes one.
+ *
+ * @param {Record<string, unknown>} row
+ * @returns {string[]}
+ */
+function generatedRowProblems(row) {
+  const problems = [];
+  if (row.name === undefined || row.name === "") problems.push("it names no backend");
+  const kind = typeof row.kind === "string" ? row.kind : "mcpProxy";
+  const its = `${GENERATED_KINDS[kind].row}${"kind" in row ? "" : " (it names no kind)"}`;
+  for (const [other, { row: otherRow, fields }] of Object.entries(GENERATED_KINDS)) {
+    if (other === kind) continue;
+    for (const field of fields) {
+      if (field in row) problems.push(`it writes ${field}, which only ${otherRow} reads, and it is ${its}`);
+    }
+  }
+  if (kind === "udsForward") {
+    if (row.socketPath === undefined || row.socketPath === "") {
+      problems.push("it is a udsForward row and names no socket (socketPath)");
+    } else if (!isCanonicalAbsolutePath(row.socketPath)) {
+      problems.push(`its socketPath, ${JSON.stringify(row.socketPath)}, is not a canonical absolute path: ${CANONICAL_PATH_RULE}`);
     }
   }
   return problems;
@@ -329,8 +379,8 @@ function digestProblem(digest) {
 }
 
 /**
- * `lock`, a parsed cluster.lock.toml, when every image row it holds is as
- * the lock's writers write one (`lockImageProblems`). Otherwise it throws,
+ * `lock`, a parsed cluster.lock.toml, when every row it holds is as the
+ * lock's writers write one (`lockProblems`). Otherwise it throws,
  * naming `where` and each row that is not, so every command refuses the
  * same rows: `readLock` (cluster/lockfile.mjs) holds a lock as it reads the
  * file, and each function here that derives an image from one holds it
@@ -341,13 +391,14 @@ function digestProblem(digest) {
  * @returns {T}
  */
 export function heldLock(lock, where = "cluster.lock.toml") {
-  const problems = lockImageProblems(lock);
+  const problems = lockProblems(lock);
   if (problems.length === 0) return lock;
   throw new Error(
     `${where} is not read: no writer of the lock writes ${problems.length === 1 ? "this row" : "these rows"}, and ` +
       `every command reads the lock alike (ADR-0083 §2):\n${problems.map((problem) => `  - ${problem}`).join("\n")}\n` +
-      "Correct each, or remove it: `cloister cluster resolve` writes an input's rows and an [[images]] row again, " +
-      "and a [[localBuilds]] row records the digest of the build to run.",
+      "Correct each, or remove it: `cloister cluster resolve` writes an input's rows, an [[images]] row and the " +
+      "[[generatedBackends]] rows again, `cloister runtime import` a rootfs row, and a [[localBuilds]] row records " +
+      "the digest of the build to run.",
   );
 }
 

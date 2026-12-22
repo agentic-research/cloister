@@ -190,6 +190,35 @@ canonical vector gives a directory (`/var/lib/bundle-X/`). Inv 11 reads each
 there too. The host runtime holds the same two rules, and one table holds
 both implementations to them (`test/fixtures/canonical-paths.json`).
 
+**7. Amendment (2026-12-22): a generated `udsForward` row is declared, and
+generation refuses it.**
+
+§3 said the machinery downstream of a `udsForward` row is reused unchanged.
+Two things stood between the row and a working backend:
+
+- The resolver writes the row's `kind` and `socketPath`, and
+  `struct GeneratedBackend` declared neither. `cluster generate` reads each
+  row strictly, so it refused every such row as keys it does not define.
+- The gateway's `udsForward` backend lists the tools its declaration gives it
+  (`UdsForwardToolBackend`, `src/manifest/backends/uds-forward.ts`). A
+  generated backend declares none: the gateway lists its tools by asking its
+  upstream (`dynamicTools`), and the companion the gateway reaches a socket
+  through carries a tool call and its result alone (`wire/cloister.capnp`).
+  A generated `udsForward` backend would list no tool.
+
+The lock now declares the row: `kind` and `socketPath` in
+`struct GeneratedBackend`, a row that writes only its kind's fields, and a
+socket written as a canonical absolute path (§6; ADR-0083, amended
+2026-12-22). `cluster generate` refuses a `udsForward` row by its input and
+says why, rather than render a backend that lists no tool.
+
+What ends this is a way for the gateway to list a socket upstream's tools.
+Either the companion's wire carries a listing (an ADR-0005 amendment), or
+workerd dials the socket itself, as an external service whose address is
+`unix:<path>` (ADR-0075 §14), and the upstream answers MCP over HTTP there,
+as one reached by a binding does. Choosing between the two is the next
+decision for this transport.
+
 ## Why this shape (alternatives considered)
 
 - **A flat `socketPath` scalar with transport inferred.** Rejected: it

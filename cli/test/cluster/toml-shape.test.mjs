@@ -182,6 +182,29 @@ test("every other value is carried as written, and a bare fs.allow path is the r
   assert.deepEqual(tool.confinement.fs.allow, [{ path: "/srv" }, { path: "/workspace", mode: "RW" }]);
 });
 
+test("a document of another definition is read in its shape, and each value of a map as the definition the map holds", () => {
+  // cluster.lock.toml is a ClusterLock, whose inputs are a map of LockedInput.
+  const digest = `sha256:${"a".repeat(64)}`;
+  const lock = parseToml(`schema = "s"\n\n[inputs.x]\nref = "r"\n\n[inputs.y.oci]\nidentifier = "ghcr.io/o/y"\ndigest = "${digest}"\n`);
+  assert.deepEqual(capnpShape(lock, "ClusterLock"), {
+    schema: "s",
+    inputs: { x: { ref: "r", oci: {} }, y: { oci: { identifier: "ghcr.io/o/y", digest } } },
+  });
+  // A map, or a value in one, that is not a table is carried as written.
+  assert.deepEqual(capnpShape({ inputs: [] }, "ClusterLock"), { inputs: [] });
+  assert.deepEqual(capnpShape({ inputs: { x: "r" } }, "ClusterLock"), { inputs: { x: "r" } });
+});
+
+test("each key is one of its table's own, so a key named for a property every object has is carried for the schema to refuse", () => {
+  // An assignment to `__proto__` sets an object's prototype, so a table built
+  // by assigning its keys would drop that one, and nothing would refuse it.
+  const shaped = capnpShape(parseToml('schema = "s"\n__proto__ = 1\n\n[inputs.x]\nconstructor = 2\n'), "ClusterLock");
+  assert.deepEqual(Object.keys(shaped), ["schema", "inputs", "__proto__"]);
+  assert.equal(Object.getOwnPropertyDescriptor(shaped, "__proto__").value, 1);
+  assert.deepEqual(Object.keys(shaped.inputs.x), ["oci", "constructor"]);
+  assert.equal(Object.getOwnPropertyDescriptor(shaped.inputs.x, "constructor").value, 2);
+});
+
 test("a union whose members carry nothing, left out, is its first member, which is what capnp reads one that is not set as", (t) => {
   // memberOf gives the first member; capnp gives the member with the lowest
   // ordinal. This holds the two to one another for every such union, by

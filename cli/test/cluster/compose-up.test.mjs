@@ -206,7 +206,7 @@ async function clusterDir(image = "cloister:0.1.0", { files = {}, extra = "", en
 }
 
 /** cluster.lock.toml pinning `ref` at `digest`. */
-const pinning = (ref, digest) => `schema = "cloister/lockfile/v1"\n\n[[images]]\nref = "${ref}"\ndigest = "${digest}"\n`;
+const pinning = (ref, digest) => `schema = "cloister/lockfile/v2"\n\n[[images]]\nref = "${ref}"\ndigest = "${digest}"\n`;
 
 /** `up` in `root` with `env`, against an engine and a compose that record whether they were asked anything. */
 async function upIn(root, env = {}) {

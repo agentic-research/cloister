@@ -227,7 +227,7 @@ manifest = "orders.yaml"
 `;
 
 test("a lowered Kubernetes workload runs the lock's digest, and says whether its image is pinned", async () => {
-  const lock = `schema = "cloister/lockfile/v1"\n\n[[images]]\nref = "example.com/orders:1"\ndigest = "${DIGEST}"\n`;
+  const lock = `schema = "cloister/lockfile/v2"\n\n[[images]]\nref = "example.com/orders:1"\ndigest = "${DIGEST}"\n`;
   await inDir({ "cluster.toml": LOWER_TOML, "cluster.lock.toml": lock }, async (dir) => {
     await lowerDir({ root: dir, env: "local" });
     const manifest = readFileSync(join(dir, "orders.yaml"), "utf8");

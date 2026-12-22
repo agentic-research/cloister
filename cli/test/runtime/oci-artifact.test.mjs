@@ -132,7 +132,7 @@ test("ociBundleClaims reads a lock with no producer as none, and refuses a row i
   // nothing said so. Each is now refused where every command reads the lock.
   const rows = [null, { identifier: "ghcr.io/o/x", digest: DIGEST("a") }, { bundle: "", identifier: "ghcr.io/o/x", digest: DIGEST("a") }];
   assert.throws(() => ociBundleClaims({ inputs: { p: { ociBundles: rows } } }), {
-    message: /\n {2}- \[inputs\.p\] ociBundles is not a list of \[\[inputs\.p\.ociBundles\]\] tables\n/,
+    message: /\n {2}- inputs\.p\.ociBundles\.0: Invalid input: expected object, received null\n/,
   });
   assert.throws(() => ociBundleClaims({ inputs: { p: { ociBundles: rows.slice(1) } } }), {
     message: new RegExp(

@@ -16,7 +16,7 @@ fails if a tenant declared in either file lacks a matching page here.
 | Tenant | Tier | Backend kind | Handles-prefix | Scopes / paths |
 |---|---|---|---|---|
 | [bead-mcp](bead-mcp.md) | hypervisor | `durableObject` (`BEAD_STORE`) | `bead_` | `bead_create`, `bead_update`, `bead_search`, `bead_list`, `bead_close`, `bead_comment` — **deprecation in flight (cloister-c8b907), see [rsry-mcp](rsry-mcp.md)** |
-| [rsry-mcp](rsry-mcp.md) | cluster | `mcpProxy` (Service binding `ROSARY_BUNDLE`) | `rsry_` | `rsry_*` tools — `rsry_bead_create`, `rsry_bead_search`, `rsry_status`, `rsry_dispatch`, … (the `rosary` row of `[[generated_backends]]` in `cluster.lock.toml` claims each by name, from rosary's `server.json`) |
+| [rsry-mcp](rsry-mcp.md) | cluster | `mcpProxy` (Service binding `ROSARY_BUNDLE`) | `rsry_` | `rsry_*` tools — `rsry_bead_create`, `rsry_bead_search`, `rsry_status`, `rsry_dispatch`, … (the `rosary` row of `[[generatedBackends]]` in `cluster.lock.toml` claims each by name, from rosary's `server.json`) |
 | [mache-mcp](mache-mcp.md) | cluster | `mcpProxy` (Service binding `MACHE_MCP`) | `mache_` | `mache_*` — derived from upstream (ADR-0006) |
 | [identity-bridge](identity-bridge.md) | hypervisor | `wellKnownIdentityBridge` | *(non-MCP)* | `/.well-known/openid-configuration`, `/.well-known/jwks.json`, `/.well-known/webfinger`, `/.well-known/nostr.json`, `/oauth/token` |
 | [notme-proxy](notme-proxy-mcp.md) | hypervisor | *(egress mediator, not a backend)* | *(non-MCP)* | Reached only by the `COMPANION` connection from cloister-router — no public path. Holds the bridge cert; every outbound call and every UDS dial transits it. |
@@ -25,11 +25,11 @@ fails if a tenant declared in either file lacks a matching page here.
 `lsp_diagnostics`) plus the `reparse` / `enrich` / `status` lifecycle
 tools are not declared as hand-coded backends in `cluster.toml`. They
 arrive via the [`inputs.llo`](../../cluster.toml) declaration:
-`cloister cluster resolve` derives a `[[generated_backends]]` row from the
+`cloister cluster resolve` derives a `[[generatedBackends]]` row from the
 LLO server.json, and `cloister cluster generate` adds it to the gateway's
 declaration (`gateway/gateway.json`) as a backend that claims those tool
 names against the `LSP_MCP` service binding. So they're real and live,
-but not first-class tenants — see the `[[generated_backends]]` block in
+but not first-class tenants — see the `[[generatedBackends]]` block in
 `cluster.lock.toml` for the canonical list.
 
 Tier comes from each bundle's `tier` in [`cluster.toml`](../../cluster.toml) per ADR-0011's

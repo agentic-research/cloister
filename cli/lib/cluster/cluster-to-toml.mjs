@@ -382,7 +382,7 @@ function canonicalizeInputs(arr) {
     if (typeof inp.digest         === "string" && inp.digest         !== "") body.digest         = inp.digest;
     if (typeof inp.from           === "string" && inp.from           !== "") body.from           = inp.from;
     // cloister-05334b (P1 of LLO arc): transport binding hints —
-    // pass through to [[generated_backends]] rows in cluster.lock.toml.
+    // pass through to [[generatedBackends]] rows in cluster.lock.toml.
     if (typeof inp.urlBinding     === "string" && inp.urlBinding     !== "") body.urlBinding     = inp.urlBinding;
     if (typeof inp.serviceBinding === "string" && inp.serviceBinding !== "") body.serviceBinding = inp.serviceBinding;
     // requiresSession is NOT rendered back: it was retired as an operator-facing

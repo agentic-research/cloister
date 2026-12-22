@@ -21,6 +21,8 @@ import { tmpdir } from "node:os";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { LOCK_SCHEMA } from "../../cli/lib/cluster/lockfile.mjs";
+
 const HERE = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(HERE, "..", "..");
 const LINT_SCRIPT = resolve(REPO_ROOT, "lint/lockfile-drift.mjs");
@@ -36,7 +38,8 @@ function makeFixture({ clusterToml, lockToml, sourceBody }) {
   const clusterPath = resolve(dir, "cluster.toml");
   const lockPath = resolve(dir, "cluster.lock.toml");
   writeFileSync(clusterPath, clusterToml.replaceAll("{SOURCE}", () => sourcePath));
-  writeFileSync(lockPath, lockToml.replaceAll("{SOURCE}", () => sourcePath));
+  // A lock names its format first (ADR-0083, amended 2026-12-22).
+  writeFileSync(lockPath, `schema = "${LOCK_SCHEMA}"\n\n${lockToml.replaceAll("{SOURCE}", () => sourcePath)}`);
   return {
     dir,
     sourcePath,
@@ -164,7 +167,7 @@ test("multiple file:// inputs, one drifted → exit 1 only on the drifted one", 
     );
     writeFileSync(
       lockPath,
-      `[inputs.good]\nsha256 = "${sha256(goodBody)}"\n[inputs.drifted]\nsha256 = "${sha256(driftedOld)}"\n`,
+      `schema = "${LOCK_SCHEMA}"\n\n[inputs.good]\nsha256 = "${sha256(goodBody)}"\n[inputs.drifted]\nsha256 = "${sha256(driftedOld)}"\n`,
     );
 
     const r = runLint({ clusterPath, lockPath });

@@ -146,7 +146,7 @@ function operatorDeclaredInputs() {
 function resolvedInputs() {
   const lock = readLock(resolve(ROOT, "cluster.lock.toml"));
   const byInput = new Map();
-  for (const row of lock.generated_backends ?? []) {
+  for (const row of lock.generatedBackends ?? []) {
     if (!byInput.has(row.input)) byInput.set(row.input, row);
   }
   return byInput;

@@ -4,6 +4,9 @@
   "$id": "cluster.schema.json",
   "$defs": {
     "Tier": { "type": "string", "enum": ["hypervisor", "cluster"] },
+    "GeneratedBackendKind": { "type": "string", "enum": ["mcpProxy", "udsForward"] },
+    "UnresolvedReason": { "type": "string", "description": "Why a pin records no digest: what the registry answered.", "enum": ["absent", "unauthorized", "unreachable"] },
+    "SymlinkMode": { "type": "string", "description": "How LLO's importer treats an image's symbolic links.", "enum": ["preserve", "refuse", "resolve"] },
     "ClusterMetadata": {
       "type": "object",
       "description": "Names the cluster.",
@@ -646,9 +649,107 @@
         "serviceBinding": { "type": "string" },
         "dynamicTools": { "type": "boolean", "default": true },
         "requiresSession": { "type": "boolean" },
-        "claims": { "type": "array", "items": { "type": "string" } }
+        "claims": { "type": "array", "items": { "type": "string" } },
+        "kind": { "$ref": "#/$defs/GeneratedBackendKind" },
+        "socketPath": { "type": "string" }
       },
-      "required": ["name", "input", "handlesPrefix", "stripPrefix", "urlBinding", "serviceBinding", "dynamicTools", "requiresSession", "claims"],
+      "required": ["name", "input", "handlesPrefix", "stripPrefix", "urlBinding", "serviceBinding", "dynamicTools", "requiresSession", "claims", "kind", "socketPath"],
+      "additionalProperties": false
+    },
+    "LockedInputEntry": {
+      "type": "object",
+      "properties": {
+        "key": { "type": "string" },
+        "value": { "$ref": "#/$defs/LockedInput" }
+      },
+      "required": ["key", "value"],
+      "additionalProperties": false
+    },
+    "OperatorImagePin": {
+      "type": "object",
+      "description": "An operator's image: a row of [[images]] or [[localBuilds]].",
+      "properties": {
+        "ref": { "type": "string", "description": "The image as a bundle declares it ([bundles.external] image)." },
+        "digest": { "type": "string", "description": "Its sha256 digest." },
+        "rootfs": { "type": "array", "items": { "$ref": "#/$defs/RootfsRow" }, "description": "The rootfs imported from it, one row per platform." }
+      },
+      "required": ["ref", "digest", "rootfs"],
+      "additionalProperties": false
+    },
+    "ClusterLock": {
+      "type": "object",
+      "description": "cluster.lock.toml: what a cluster.toml resolves to, by digest.",
+      "properties": {
+        "schema": { "type": "string", "description": "The lock's format: cloister/lockfile/v2." },
+        "cluster": { "type": "string", "description": "The name of the cluster the lock was written for." },
+        "version": { "type": "string", "description": "That cluster's version." },
+        "inputs": { "type": "object", "additionalProperties": { "$ref": "#/$defs/LockedInput" }, "description": "Each input cluster.toml declares, resolved, by its name." },
+        "generatedBackends": { "type": "array", "items": { "$ref": "#/$defs/GeneratedBackend" }, "description": "The backends the inputs' server.json documents declare." },
+        "images": { "type": "array", "items": { "$ref": "#/$defs/OperatorImagePin" }, "description": "Each operator image that names a registry or writes a digest, pinned." },
+        "localBuilds": { "type": "array", "items": { "$ref": "#/$defs/OperatorImagePin" }, "description": "Each local build, at the digest of the build to run." }
+      },
+      "required": ["schema", "cluster", "version", "inputs", "generatedBackends", "images", "localBuilds"],
+      "additionalProperties": false
+    },
+    "LockedInput": {
+      "type": "object",
+      "description": "An input, resolved: [inputs.<name>].",
+      "properties": {
+        "ref": { "type": "string", "description": "The input's ref, as cluster.toml declares it." },
+        "resolved": { "type": "string", "description": "The version cluster.toml declares for it." },
+        "sha256": { "type": "string", "description": "The sha256 digest of the server.json fetched." },
+        "fetchedFrom": { "type": "string", "description": "The URL or path the server.json was fetched from." },
+        "signer": { "type": "string", "description": "Who signed the server.json; empty until inputs are signed (ADR-0026)." },
+        "bytes": { "type": "integer", "minimum": 0, "description": "The server.json's size in bytes." },
+        "oci": { "$ref": "#/$defs/ImagePin", "description": "The image the server.json names, when it names one." },
+        "ociBundles": { "type": "array", "items": { "$ref": "#/$defs/BundleImagePin" }, "description": "The image of each bundle the server.json says runs one of its images." }
+      },
+      "required": ["ref", "resolved", "sha256", "fetchedFrom", "signer", "bytes", "oci", "ociBundles"],
+      "additionalProperties": false
+    },
+    "ImagePin": {
+      "type": "object",
+      "description": "An input's image: [inputs.<name>.oci].",
+      "properties": {
+        "identifier": { "type": "string", "description": "The image's name, with no tag or digest." },
+        "version": { "type": "string", "description": "The image's tag, when it has one." },
+        "digest": { "type": "string", "description": "The image's sha256 digest." },
+        "unresolved": { "$ref": "#/$defs/UnresolvedReason", "description": "Why the pin records no digest." },
+        "unresolvedDetail": { "type": "string", "description": "What the registry answered, when it answered." },
+        "rootfs": { "type": "array", "items": { "$ref": "#/$defs/RootfsRow" }, "description": "The rootfs imported from the image, one row per platform." }
+      },
+      "required": ["identifier", "version", "digest", "unresolved", "unresolvedDetail", "rootfs"],
+      "additionalProperties": false
+    },
+    "BundleImagePin": {
+      "type": "object",
+      "description": "The image a producer says a bundle runs: [[inputs.<name>.ociBundles]].",
+      "properties": {
+        "bundle": { "type": "string", "description": "The bundle that runs the image." },
+        "identifier": { "type": "string", "description": "The image's name, with no tag or digest." },
+        "version": { "type": "string", "description": "The image's tag, when it has one." },
+        "digest": { "type": "string", "description": "The image's sha256 digest." },
+        "unresolved": { "$ref": "#/$defs/UnresolvedReason", "description": "Why the pin records no digest." },
+        "unresolvedDetail": { "type": "string", "description": "What the registry answered, when it answered." },
+        "rootfs": { "type": "array", "items": { "$ref": "#/$defs/RootfsRow" }, "description": "The rootfs imported from the image, one row per platform." },
+        "declaredTier": { "type": "string", "description": "The tier the producer says the bundle has, for Inv 14 to compare." },
+        "declaredKind": { "type": "string", "description": "The kind the producer says the bundle is." },
+        "declaredHttpPort": { "type": "integer", "minimum": 0, "description": "The HTTP port the producer says the bundle serves." },
+        "declaredIpcSocket": { "type": "string", "description": "The IPC socket the producer says the bundle serves." }
+      },
+      "required": ["bundle", "identifier", "version", "digest", "unresolved", "unresolvedDetail", "rootfs", "declaredTier", "declaredKind", "declaredHttpPort", "declaredIpcSocket"],
+      "additionalProperties": false
+    },
+    "RootfsRow": {
+      "type": "object",
+      "description": "A rootfs imported from an image: a row of [[<pin>.rootfs]].",
+      "properties": {
+        "platform": { "type": "string", "description": "The platform it is for, as LLO read it from the image: os/architecture[/variant]." },
+        "digest": { "type": "string", "description": "The rootfs, by blake3-256 over its manifest." },
+        "image": { "type": "string", "description": "The sha256 digest of the image it was imported from." },
+        "symlinks": { "$ref": "#/$defs/SymlinkMode", "description": "How the import treated the image's symbolic links." }
+      },
+      "required": ["platform", "digest", "image", "symlinks"],
       "additionalProperties": false
     }
   }

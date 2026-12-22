@@ -2792,9 +2792,9 @@ test("Inv 10 — image-less external bundle with a linked input's oci is clean (
   try {
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     writeFileSync(lockfile,
-      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.mache]\nref = "github://test/mache@main"\nresolved = "0.13.0"\n' +
-      'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
+      'sha256 = "sha256:aa"\nfetchedFrom = "file:///x"\nsigner = ""\nbytes = 10\n' +
       '[inputs.mache.oci]\nidentifier = "ghcr.io/agentic-research/mache"\nversion = "0.13.0"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
@@ -2824,9 +2824,9 @@ test("Inv 10 — a hand-set image that DISAGREES with the input's resolved oci w
   try {
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     writeFileSync(lockfile,
-      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.rosary]\nref = "github://test/rosary@main"\nresolved = "0.8.1"\n' +
-      'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
+      'sha256 = "sha256:aa"\nfetchedFrom = "file:///x"\nsigner = ""\nbytes = 10\n' +
       '[inputs.rosary.oci]\nidentifier = "ghcr.io/agentic-research/rosary"\nversion = "0.8.1"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
@@ -2854,9 +2854,9 @@ test("Inv 10 — a hand-set image that AGREES with the resolved oci is clean", (
   try {
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     writeFileSync(lockfile,
-      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.rosary]\nref = "github://test/rosary@main"\nresolved = "0.8.1"\n' +
-      'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
+      'sha256 = "sha256:aa"\nfetchedFrom = "file:///x"\nsigner = ""\nbytes = 10\n' +
       '[inputs.rosary.oci]\nidentifier = "ghcr.io/agentic-research/rosary"\nversion = "0.8.1"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
@@ -2889,9 +2889,9 @@ test("Inv 10 — a ROUTER's own image is not compared against the inputs it rout
   try {
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     writeFileSync(lockfile,
-      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.llo]\nref = "github://test/llo@main"\nresolved = "v0.13.0"\n' +
-      'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
+      'sha256 = "sha256:aa"\nfetchedFrom = "file:///x"\nsigner = ""\nbytes = 10\n' +
       '[inputs.llo.oci]\nidentifier = "ghcr.io/agentic-research/ley-line-open"\nversion = "v0.13.0"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
@@ -2919,9 +2919,9 @@ test("Inv 10 — an image-less gateway takes no image from an input that runs ou
   try {
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     writeFileSync(lockfile,
-      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
       '[inputs.mache]\nref = "github://test/mache@main"\nresolved = "0.13.0"\n' +
-      'sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n' +
+      'sha256 = "sha256:aa"\nfetchedFrom = "file:///x"\nsigner = ""\nbytes = 10\n' +
       '[inputs.mache.oci]\nidentifier = "ghcr.io/agentic-research/mache"\nversion = "0.13.0"\nunresolved = "unauthorized"\n',
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
@@ -2949,10 +2949,10 @@ test("Inv 10 — inputs that run in one image-less bundle and name two images de
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     const input = (name, version) =>
       `[inputs.${name}]\nref = "github://test/${name}@main"\nresolved = "${version}"\n` +
-      `sha256 = "sha256:aa"\nfetched_from = "file:///x"\nsigner = ""\nbytes = 10\n` +
+      `sha256 = "sha256:aa"\nfetchedFrom = "file:///x"\nsigner = ""\nbytes = 10\n` +
       `[inputs.${name}.oci]\nidentifier = "ghcr.io/agentic-research/${name}"\nversion = "${version}"\nunresolved = "unauthorized"\n`;
     writeFileSync(lockfile,
-      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
       input("mache", "0.13.0") + input("rosary", "0.8.1"),
     );
     const r = runLint(scenario.workDir, scenario.clusterTsPath, lockfile);
@@ -2982,7 +2982,7 @@ test("Inv 10 — a lockfile it cannot read is a warning that says why, never a f
   try {
     const lockfile = resolve(scenario.workDir, "cluster.lock.toml");
     writeFileSync(lockfile,
-      'schema = "cloister/lockfile/v1"\ncluster = "test"\nversion = "0.0.1"\n' +
+      'schema = "cloister/lockfile/v2"\ncluster = "test"\nversion = "0.0.1"\n' +
       `[[inputs.a.ociBundles]]\nbundle = "dolt"\nidentifier = "ghcr.io/x/dolt"\ndigest = "sha256:${"a".repeat(64)}"\n` +
       `[[inputs.b.ociBundles]]\nbundle = "dolt"\nidentifier = "ghcr.io/y/dolt"\ndigest = "sha256:${"b".repeat(64)}"\n`,
     );

@@ -357,7 +357,8 @@ the image:
 - `[[localBuilds]]`: a local build, an image whose name has no registry and
   writes no digest. No registry is asked for it, so you record the digest of
   the build to run (its OCI layout's manifest digest). The refusal says so
-  when the row is missing.
+  when the row is missing. A lock you write by hand starts
+  `schema = "cloister/lockfile/v2"`, the format its rows are in.
 - `[[inputs.<input>.ociBundles]]`: the image a producer that publishes several
   names for the bundle.
 - `[inputs.<input>.oci]`: the image of the input that runs in the bundle.
@@ -402,9 +403,10 @@ keeps the row of each image `cluster.toml` still declares, so a local build's
 row survives a `cluster resolve`.
 
 A lock written before rows existed (`[inputs.<input>.oci] rootfs =
-"blake3-256:…"` with `rootfsImage`) is refused by name. It does not say which
-platform its rootfs is for, so it is not migrated. Re-run the `runtime import`
-command the refusal prints; that replaces it with a row.
+"blake3-256:…"` with `rootfsImage` and `rootfsSymlinks`) is refused by those
+keys: the lock does not declare them, and the record does not say which
+platform its rootfs is for, so it is not migrated. Remove the three keys and
+re-run `runtime import`, which writes a row.
 
 **From `cluster.toml` to running microVMs.**
 
@@ -1152,7 +1154,7 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    ```
 
    `task cluster:resolve` pins it in `cluster.lock.toml` and writes one
-   `[[generated_backends]]` row for each tool group its `server.json`
+   `[[generatedBackends]]` row for each tool group its `server.json`
    declares ([authoring-server-json.md](docs/integration/authoring-server-json.md)).
    `task cluster:toml` adds each row to the `/mcp` route as an `mcpProxy`
    backend. A generated backend replaces one of the same name declared by

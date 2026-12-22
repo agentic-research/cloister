@@ -44,7 +44,7 @@ function clusterDir(toml = SOCKET_ONLY_TOML) {
   writeFileSync(join(dir, "cluster.toml"), toml);
   const row = (ref, img, rfs) => ({ ref, digest: img, rootfs: [{ platform: "linux/arm64", digest: rfs, image: img }] });
   writeFileSync(join(dir, "cluster.lock.toml"), stringifyToml({
-    schema: "cloister/lockfile/v1", cluster: "t", version: "0.0.1",
+    schema: "cloister/lockfile/v2", cluster: "t", version: "0.0.1",
     localBuilds: [
       row(DECLARED.dolt, `sha256:${"a".repeat(64)}`, `blake3-256:${"b".repeat(64)}`),
       row(DECLARED.orders, `sha256:${"c".repeat(64)}`, `blake3-256:${"d".repeat(64)}`),
