@@ -5,6 +5,7 @@
 // and that both kinds read every answer of the companion's the same.
 
 import { describe, it, expect } from "vitest";
+import { MAX_UPSTREAM_TEXT } from "../../src/backends.ts";
 import { callThroughCompanion, type CompanionCall, type CompanionSend } from "../../src/manifest/backends/companion.ts";
 import { LeylineNetToolBackend } from "../../src/manifest/backends/leyline-net.ts";
 import { UdsForwardToolBackend } from "../../src/manifest/backends/uds-forward.ts";
@@ -83,11 +84,11 @@ describe("callThroughCompanion", () => {
     }
   });
 
-  it("passes on 200 characters of a refusing companion's body", async () => {
-    const { send } = companion(() => new Response("x".repeat(201), { status: 502 }));
+  it("passes on a refusing companion's body, bounded", async () => {
+    const { send } = companion(() => new Response("x".repeat(MAX_UPSTREAM_TEXT + 1), { status: 502 }));
     await expect(callThroughCompanion(send, CALL)).rejects.toMatchObject({
       code: -32603,
-      message: `companion HTTP 502: ${"x".repeat(200)}…`,
+      message: `companion returned HTTP 502: ${"x".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`,
     });
   });
 

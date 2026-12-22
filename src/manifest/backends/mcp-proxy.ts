@@ -60,7 +60,14 @@ import { fetchedOrigin } from "../../wire/origin.ts";
 import type { OriginSet } from "../../wire/origin.ts";
 import type { Env, JsonRpcResponse, McpTool } from "../../types.ts";
 import { addressed, bindingEndpoint, bindingText } from "../../core-env.ts";
-import { JsonRpcInvocationError, upstreamToolResult, type CallToolResult, type ToolBackend } from "../../backends.ts";
+import {
+  JsonRpcInvocationError,
+  upstreamHttpRefusal,
+  upstreamRpcRefusal,
+  upstreamToolResult,
+  type CallToolResult,
+  type ToolBackend,
+} from "../../backends.ts";
 import type { HttpForwardBackend } from "../types.ts";
 import { toolsFromSpecs } from "../spec.ts";
 import { ANONYMOUS_PEER, getRoots } from "../../routes/roots-state.ts";
@@ -655,13 +662,7 @@ export class McpProxyToolBackend implements ToolBackend {
       headers: { "Content-Type": "application/json", "Accept": ACCEPT_HEADER },
       body:    JSON.stringify(innerReq),
     });
-    if (!res.ok) {
-      await res.text().catch(() => "");
-      throw new JsonRpcInvocationError(
-        -32603,
-        `upstream initialize failed: HTTP ${res.status}`,
-      );
-    }
+    if (!res.ok) throw await upstreamHttpRefusal("upstream initialize", res);
     // ── Step 2: validate the initialize response body ───────────────────
     //
     // Wire-level schema check before trusting any field. Drain-and-ignore
@@ -800,14 +801,7 @@ export class McpProxyToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(-32603, `upstream unreachable: ${msg}`);
     }
 
-    if (!res.ok) {
-      const body = await res.text().catch(() => "");
-      const snippet = body.length > 200 ? body.slice(0, 200) + "…" : body;
-      throw new JsonRpcInvocationError(
-        -32603,
-        snippet ? `upstream returned HTTP ${res.status}: ${snippet}` : `upstream returned HTTP ${res.status}`,
-      );
-    }
+    if (!res.ok) throw await upstreamHttpRefusal("upstream", res);
 
     // Read the upstream response as a multi-message JSON-RPC stream. The
     // upstream MAY return a single `application/json` body (legacy fast
@@ -853,9 +847,7 @@ export class McpProxyToolBackend implements ToolBackend {
       throw new JsonRpcInvocationError(-32603, "upstream closed stream without responding");
     }
 
-    if (body.error) {
-      throw new JsonRpcInvocationError(body.error.code, body.error.message);
-    }
+    if (body.error !== undefined) throw upstreamRpcRefusal("upstream", body.error);
 
     return upstreamToolResult(body.result);
   }

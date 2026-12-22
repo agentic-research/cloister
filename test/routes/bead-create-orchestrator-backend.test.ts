@@ -178,7 +178,7 @@ describe("createBeadViaRsry: rsry MCP path (cloister-decf0d)", () => {
     }));
     const env = { ROSARY_BUNDLE: fetcher } as unknown as Env;
     await expect(createBeadViaRsry(env, { repo: "/tmp", title: "" })).rejects.toThrow(
-      /rsry_bead_create failed.*title is required/,
+      /rsry_bead_create refused the call: title is required/,
     );
   });
 
@@ -258,7 +258,7 @@ describe("createBeadViaRsry: rsry MCP path (cloister-decf0d)", () => {
     } as unknown as Fetcher;
     const env = { ROSARY_BUNDLE: broken } as unknown as Env;
     await expect(createBeadViaRsry(env, { repo: "/tmp", title: "x" })).rejects.toThrow(
-      /rsry returned 503/,
+      /rsry returned HTTP 503: upstream unavailable/,
     );
   });
 });

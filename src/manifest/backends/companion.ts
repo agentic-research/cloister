@@ -25,7 +25,7 @@
 
 import type { Env } from "../../types.ts";
 import { addressed } from "../../core-env.ts";
-import { JsonRpcInvocationError, type CallToolResult } from "../../backends.ts";
+import { JsonRpcInvocationError, upstreamHttpRefusal, type CallToolResult } from "../../backends.ts";
 import { canonical, type CanonicalValue } from "../../storage/canonical.ts";
 import { base64Encode } from "../../wire/base64.ts";
 import { encodeToolCall } from "../../wire/tool-call.ts";
@@ -73,9 +73,6 @@ export function companionUnconfigured(urlBinding: string): string {
 
 /** The content type of a request whose body is a capnp `ToolCall`. */
 const TOOL_CALL_CONTENT_TYPE = "application/x-capnp; type=ToolCall";
-
-/** How much of a refusing companion's body its refusal passes on. */
-const REFUSAL_SNIPPET_CHARS = 200;
 
 /** Reads a resource item's bytes, which are UTF-8 JSON: invalid UTF-8 is refused, not replaced. */
 const RESOURCE_DECODER = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
@@ -126,14 +123,7 @@ export async function callThroughCompanion(send: CompanionSend, call: CompanionC
     throw new JsonRpcInvocationError(-32603, `companion unreachable: ${msg}`);
   }
 
-  if (!res.ok) {
-    const body = await res.text().catch(() => "");
-    const snippet = body.length > REFUSAL_SNIPPET_CHARS ? body.slice(0, REFUSAL_SNIPPET_CHARS) + "…" : body;
-    throw new JsonRpcInvocationError(
-      -32603,
-      snippet ? `companion HTTP ${res.status}: ${snippet}` : `companion HTTP ${res.status}`,
-    );
-  }
+  if (!res.ok) throw await upstreamHttpRefusal("companion", res);
 
   let respBytes: Uint8Array;
   try {

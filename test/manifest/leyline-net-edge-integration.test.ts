@@ -184,7 +184,7 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
     expect(body.error?.message).toContain("COMPANION_URL");
   });
 
-  it("tools/call: unknown tool name (not handled by any backend) → JSON-RPC error -32601", async () => {
+  it("tools/call: unknown tool name (not handled by any backend) → JSON-RPC error -32602", async () => {
     const upstream = encodeToolResult({ content: [{ kind: "text", text: "{}" }], isError: false });
     const backend = new LeylineNetToolBackend(BASE_SPEC, "rsry_", () => Promise.resolve(new Response(bin(upstream))));
     const route = new McpEdgeRoute([backend]);
@@ -195,6 +195,6 @@ describe("McpEdgeRoute + LeylineNetToolBackend integration", () => {
       envWith("http://x/"),
     );
     const body = (await res.json()) as JsonRpcResponse;
-    expect(body.error?.code).toBe(-32601);
+    expect(body.error?.code).toBe(-32602);
   });
 });

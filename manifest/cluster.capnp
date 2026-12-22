@@ -1187,7 +1187,11 @@ struct Backend {
   # Human-friendly id, must be unique within the McpRouteSpec.
   name          @0 :Text;
 
-  # Tool-name prefix. Two backends sharing a prefix is a build error.
+  # Tool-name prefix: every tool the backend declares starts with it. Two
+  # backends sharing one is a build error, unless each claims its tools by
+  # name (`claims`). An mcpProxy backend passes a call under it to its
+  # upstream (ADR-0006); a backend whose tools are all declared handles those
+  # alone (ADR-0002, amended 2026-12-22).
   handlesPrefix @1 :Text;
 
   kind :union {

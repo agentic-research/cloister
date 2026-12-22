@@ -3,14 +3,23 @@
 // A tool's result as the edge writes it (src/backends.ts): an upstream's,
 // forwarded whole once MCP's schema holds it (`upstreamToolResult`), a value
 // cloister composes (`valueResult`), and the check every result passes before
-// the edge writes it (`writtenToolResult`).
+// the edge writes it (`writtenToolResult`). And an upstream's refusal of a
+// call, as the edge passes it on: its body, read to a bound
+// (`upstreamBodyText`), and its JSON-RPC error (`upstreamRpcRefusal`).
 
 import { describe, it, expect } from "vitest";
 import {
   boundedUpstreamText,
+  INTERNAL_ERROR,
+  INVALID_PARAMS,
   isReservedMetaKey,
+  JsonRpcInvocationError,
+  MAX_UPSTREAM_BYTES,
   MAX_UPSTREAM_TEXT,
   textOf,
+  upstreamBodyText,
+  upstreamHttpRefusal,
+  upstreamRpcRefusal,
   upstreamToolResult,
   valueResult,
   writtenToolResult,
@@ -160,5 +169,164 @@ describe("boundedUpstreamText", () => {
   it("cuts longer text at the bound, by code point, and says so", () => {
     const cut = boundedUpstreamText("😀".repeat(MAX_UPSTREAM_TEXT + 1));
     expect(cut).toBe(`${"😀".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`);
+  });
+});
+
+/** A response whose body is `bytes`, sent `size` bytes at a time. */
+function chunked(bytes: Uint8Array, size: number): Response {
+  let at = 0;
+  return new Response(new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (at >= bytes.byteLength) {
+        controller.close();
+        return;
+      }
+      controller.enqueue(bytes.slice(at, at + size));
+      at += size;
+    },
+  }));
+}
+
+/** `count` copies of `text`, as UTF-8. */
+function repeated(text: string, count: number): Uint8Array {
+  return new TextEncoder().encode(text.repeat(count));
+}
+
+function joined(...parts: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(parts.reduce((n, part) => n + part.byteLength, 0));
+  let at = 0;
+  for (const part of parts) {
+    out.set(part, at);
+    at += part.byteLength;
+  }
+  return out;
+}
+
+describe("upstreamBodyText", () => {
+  it("passes on what reading the whole body passes on, however the body is written and sent", async () => {
+    // Bodies on both sides of the bound, in characters UTF-8 writes in one to
+    // four bytes, with a character, a byte that is not UTF-8 and the start of
+    // a character that never ends where the bound cuts, and a byte order mark.
+    // The whole body is read by the Encoding standard's UTF-8 decode, which
+    // fetch's text() is defined by; workerd's own text() keeps a leading byte
+    // order mark.
+    const near = MAX_UPSTREAM_BYTES - 2;
+    const bodies: Uint8Array[] = [
+      new Uint8Array(0),
+      repeated("the companion is down", 1),
+      joined(new Uint8Array([0xef, 0xbb, 0xbf]), repeated("a", 3)),
+      new Uint8Array([0x61, 0xff, 0x62, 0xe2, 0x82]),
+      repeated("x", MAX_UPSTREAM_TEXT),
+      repeated("x", MAX_UPSTREAM_TEXT + 1),
+      repeated("x", MAX_UPSTREAM_BYTES + 10),
+      repeated("é", MAX_UPSTREAM_TEXT + 3),
+      repeated("€", MAX_UPSTREAM_TEXT + 3),
+      repeated("🦀", MAX_UPSTREAM_TEXT),
+      repeated("🦀", MAX_UPSTREAM_TEXT + 1),
+      repeated("🦀", MAX_UPSTREAM_TEXT + 40),
+      joined(repeated("x", near), repeated("€", 5)),
+      joined(repeated("x", near), new Uint8Array([0xe2, 0x82]), repeated("y", 9)),
+      joined(repeated("x", near), new Uint8Array([0xff, 0xff, 0xff, 0xff]), repeated("y", 9)),
+      // The fewest code points the bytes before the bound decode to: a byte
+      // order mark, which the decode drops, then characters of four bytes.
+      // One byte less would cut the last in two and leave MAX_UPSTREAM_TEXT.
+      joined(new Uint8Array([0xef, 0xbb, 0xbf]), repeated("🦀", MAX_UPSTREAM_TEXT + 2)),
+      new Uint8Array(MAX_UPSTREAM_BYTES + 7).fill(0xff),
+    ];
+    for (const [i, body] of bodies.entries()) {
+      const whole = boundedUpstreamText(new TextDecoder().decode(body));
+      for (const size of [1, 3, 1000, body.byteLength || 1]) {
+        expect(await upstreamBodyText(chunked(body, size)), `body ${i}, ${size} bytes at a time`).toBe(whole);
+      }
+    }
+  });
+
+  it("stops reading a body that does not end at the bound, and cancels the rest", async () => {
+    let cancelled = false;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.enqueue(new Uint8Array(1000).fill(0x78));
+      },
+      cancel() {
+        cancelled = true;
+      },
+    });
+    expect(await upstreamBodyText(new Response(endless))).toBe(`${"x".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`);
+    expect(cancelled).toBe(true);
+  });
+
+  it("reads a response with no body as no text", async () => {
+    expect(await upstreamBodyText(new Response(null, { status: 502 }))).toBe("");
+  });
+
+  it("says a body that fails as it is read has failed", async () => {
+    const failing = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        controller.error(new Error("connection reset"));
+      },
+    });
+    expect(await upstreamBodyText(new Response(failing))).toMatch(/^its body failed as it was read: .*connection reset/);
+  });
+});
+
+describe("upstreamHttpRefusal", () => {
+  it("is an internal error naming the status and what the body says, bounded", async () => {
+    const refusal = await upstreamHttpRefusal("companion", new Response("x".repeat(MAX_UPSTREAM_TEXT + 1), { status: 502 }));
+    expect(refusal).toBeInstanceOf(JsonRpcInvocationError);
+    expect(refusal).toMatchObject({
+      code: INTERNAL_ERROR,
+      message: `companion returned HTTP 502: ${"x".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`,
+    });
+  });
+
+  it("names the status alone when the body says nothing", async () => {
+    expect(await upstreamHttpRefusal("upstream", new Response("", { status: 503 })))
+      .toMatchObject({ code: INTERNAL_ERROR, message: "upstream returned HTTP 503" });
+  });
+});
+
+describe("upstreamRpcRefusal", () => {
+  it("reads MCP's codes from its schema", () => {
+    expect([INVALID_PARAMS, INTERNAL_ERROR]).toEqual([-32602, -32603]);
+  });
+
+  it("keeps an unknown tool, refused arguments and the upstream's own failure, with its words after who said them", () => {
+    for (const code of [INVALID_PARAMS, INTERNAL_ERROR]) {
+      expect(upstreamRpcRefusal("upstream", { code, message: "unknown tool: hover" }))
+        .toMatchObject({ code, message: "upstream refused the call: unknown tool: hover" });
+    }
+  });
+
+  it("writes every other code as the edge's internal error, naming it", () => {
+    // JSON-RPC's and MCP's other codes, which describe the request cloister
+    // made, and codes that are the upstream's own, among them each one
+    // cloister writes for a lease refusal.
+    for (const code of [-32700, -32600, -32601, -32020, -32021, -32022, -32000, -32001, -32002, -32005, -32008, -32019, -32099, 0, 1, 404]) {
+      expect(upstreamRpcRefusal("upstream", { code, message: "no" }), String(code))
+        .toMatchObject({ code: INTERNAL_ERROR, message: `upstream refused the call with error ${code}: no` });
+    }
+  });
+
+  it("bounds the upstream's message", () => {
+    const refusal = upstreamRpcRefusal("upstream", { code: INVALID_PARAMS, message: "🦀".repeat(MAX_UPSTREAM_TEXT + 1) });
+    expect(refusal.message).toBe(`upstream refused the call: ${"🦀".repeat(MAX_UPSTREAM_TEXT)}… (truncated)`);
+  });
+
+  it("refuses an error MCP does not define, naming where", () => {
+    const cases: [unknown, string][] = [
+      [undefined, "error"],
+      [null, "error"],
+      ["boom", "error"],
+      [{ code: INVALID_PARAMS }, "message"],
+      [{ message: "no" }, "code"],
+      [{ code: -32602.5, message: "no" }, "code"],
+      [{ code: "-32602", message: "no" }, "code"],
+      [{ code: INVALID_PARAMS, message: 7 }, "message"],
+    ];
+    for (const [error, where] of cases) {
+      const refusal = upstreamRpcRefusal("upstream", error);
+      expect(refusal.code, JSON.stringify(error)).toBe(INTERNAL_ERROR);
+      expect(refusal.message, JSON.stringify(error)).toMatch(new RegExp(`^upstream answered with an error MCP does not define: .*${where}`));
+    }
   });
 });

@@ -1255,10 +1255,11 @@ To add a service (`rsry_*`, `mache_*`, `crumb_*`, …):
    per-backend tests in `test/manifest/` if the wire-shape needs explicit
    coverage.
 
-Empty `handlesPrefix` is allowed and means "exact-match against the
-advertised tool names". A `dynamicTools` backend with no prefix names its
-tools in `claims`; the LLO groups with no shared prefix (`lifecycle`,
-`sql`, …) do.
+A backend whose tools are all declared answers a call of those alone, and
+its `handlesPrefix`, which may be empty, names them: each declared tool
+starts with it. A `dynamicTools` backend passes a call under its prefix on to
+its upstream, and one with no prefix names its tools in `claims`, as the LLO
+groups with no shared prefix (`lifecycle`, `sql`, …) do.
 
 ## 13. Reference — adding a new HTTP route (not MCP)
 

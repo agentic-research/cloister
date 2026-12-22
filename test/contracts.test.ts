@@ -124,14 +124,14 @@ describe("McpEdgeRoute tools/call dispatch", () => {
     expect(JSON.parse(result.content[0].text)).toEqual({ count: 42 });
   });
 
-  it("returns -32601 for an unknown tool name", async () => {
+  it("returns -32602 for an unknown tool name, as MCP's InvalidParamsError", async () => {
     const a = new FakeBackend("a_", [tool("a_x")]);
     const route = new McpEdgeRoute([a]);
     const res = await postMcp(route, {
       jsonrpc: "2.0", method: "tools/call",
       params: { name: "z_unknown", arguments: {} }, id: 9,
     });
-    expect(res.error?.code).toBe(-32601);
+    expect(res.error?.code).toBe(-32602);
   });
 
   it("maps JsonRpcInvocationError to a structured JSON-RPC error", async () => {

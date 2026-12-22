@@ -413,11 +413,11 @@ if [[ "$MACHE_OK" == "OK" ]]; then pass "mache_list_directory round-trips throug
 else fail "mache_list_directory failed: $MACHE_OK (raw: $MACHE_OUT)"; fi
 
 echo
-echo "── unknown tool returns -32601 ──────────────────────────────────────"
+echo "── unknown tool returns -32602 ──────────────────────────────────────"
 UNK=$(post_mcp "$CLST_PORT" \
   '{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"does_not_exist","arguments":{}}}')
 UNK_CODE=$(echo "$UNK" | python3 -c "import json,sys; r=json.load(sys.stdin); print(r.get('error',{}).get('code',''))")
-if [[ "$UNK_CODE" == "-32601" ]]; then pass "unknown tool → -32601"
+if [[ "$UNK_CODE" == "-32602" ]]; then pass "unknown tool → -32602"
 else fail "unknown tool got: $UNK"; fi
 
 # ── Summary ───────────────────────────────────────────────────────────────

@@ -11,8 +11,9 @@
  * convert errors to JsonRpcInvocationError.
  *
  * Which calls are its own is the rule of every backend whose tools are
- * declared (`DeclaredTools`, src/manifest/spec.ts), with the manifest's
- * `handlesPrefix` (set at construction by the runtime registry).
+ * declared (`DeclaredTools`, src/manifest/spec.ts): the tools it declares.
+ * The manifest's `handlesPrefix` (set at construction by the runtime
+ * registry) names them in a refusal.
  */
 
 import type { Env, JsonRpcRequest, JsonRpcResponse, McpTool } from "../../types.ts";
@@ -31,7 +32,7 @@ export class DurableObjectToolBackend implements ToolBackend {
   constructor(spec: DoBackend, handlesPrefix: string) {
     this.spec = spec;
     this.handlesPrefix = handlesPrefix;
-    this.declared = new DeclaredTools(spec.tools, handlesPrefix);
+    this.declared = new DeclaredTools(spec.tools);
   }
 
   tools(): McpTool[] { return this.declared.list; }
