@@ -570,4 +570,110 @@ references too, and each command read it its own way.
 
 - The lock's rows are not declared in a schema, so a key no writer writes
   is read as nothing. Declaring them in capnp, read strictly as
-  `cluster.toml` is, would refuse one by name.
+  `cluster.toml` is, would refuse one by name. (Made by the next amendment.)
+
+## Amendment 2026-12-22 — the lock's rows are declared
+
+The amendment above reads the lock one way. What it read was still a shape no
+schema stated.
+
+### What was there
+
+- The rows were checked by hand (`lockImageProblems`): each image row's
+  table, reference and digest. A key no writer writes was read as nothing,
+  so a misspelled key was a row without it, and a value of another type was
+  refused only where a rule happened to read it.
+- `cluster generate` read each `[[generated_backends]]` row strictly, by
+  `struct GeneratedBackend`, which did not declare the `kind` and
+  `socketPath` the resolver writes for an input reached at a unix socket. So
+  generate refused that row.
+- A lock named its format (`schema = "cloister/lockfile/v1"`), and nothing
+  read the name: a lock with none, or another, was read the same way, and so
+  was an empty text. Its writer put a note in a key, `_comment`, and two
+  names had an underscore no capnp field is named with, `generated_backends`
+  and each input's `fetched_from`.
+- The rootfs record an import wrote before cloister-1c4ef5 was refused by
+  code that listed its keys (`LEGACY_ROOTFS_KEYS`), and a regeneration
+  carried those keys forward.
+
+### Decision
+
+1. **The rows are declared.** `struct ClusterLock` (`manifest/cluster.capnp`)
+   declares the lock: its format, the cluster's name and version, each
+   input's row (`LockedInput`, with the image it names, `ImagePin`, and a
+   producer's images, `BundleImagePin`), `[[generatedBackends]]`,
+   `[[images]]` and `[[localBuilds]]` (`OperatorImagePin`), and the rootfs
+   rows of each image row (`RootfsRow`). The schema generated from it,
+   `ClusterLockSchema`, reads the lock first: a key a struct does not define
+   is refused, and a value of another type, each at its path. It reads the
+   lock as capnp reads one, by the rules a cluster.toml is read by
+   (`capnpShape`, `cli/lib/cluster/toml-shape.mjs`): a field the lock leaves
+   out has its default, and a table it leaves out is a struct capnp has not
+   set. `lockProblems` (formerly `lockImageProblems`) holds a lock of that
+   shape to the rows the writers write, and `heldLock` refuses one either
+   finds. They, and every reader, read the rows as the lock writes them: an
+   input whose server.json names no image writes no `oci` table, and a pin
+   that records a digest writes no `unresolved`.
+2. **A backend row writes its kind's fields.** `struct GeneratedBackend`
+   declares `kind`, `mcpProxy` or `udsForward`, and `socketPath`. The fields
+   an `mcpProxy` row reads were declared before there was a second kind, and
+   they stay where the rows written so far have them, so `GENERATED_KINDS`
+   (`cli/lib/oci-artifact.mjs`) says which fields each kind reads: a row
+   that writes another kind's field is refused, and a `udsForward` row names
+   its socket as a canonical absolute path (ADR-0051 §6). A test holds the
+   table's kinds to the enum and its fields to the struct's.
+   `cluster generate` refuses a `udsForward` row (ADR-0051 §7).
+3. **A lock names its format, and is read in it.** A lock says first which
+   format it is in, `schema = "cloister/lockfile/v2"`, whose rows the struct
+   declares. One that says none, an empty text included, or names another is
+   refused: no reader guesses a format. A `cloister/lockfile/v1` lock is read
+   as v2: its `generated_backends` and each input's `fetched_from` are read
+   by v2's names, in their places, and its `_comment` is dropped. A v1 lock
+   that writes a v2 name is refused, since no v1 writer wrote one.
+4. **One function writes the lock's text.** `lockText`
+   (`cli/lib/cluster/lockfile.mjs`) writes a lock in v2, with a TOML comment
+   above the rows where v1 wrote `_comment`, and refuses a document in another
+   format. `cluster resolve`, `cloister add`, `runtime import` and the demo's
+   `pin-layouts.mjs` write through it, and each tracked lock is its output.
+5. **The flat rootfs record is undeclared keys.** No row declares
+   `rootfsImage` or `rootfsSymlinks`, or `rootfs` as one digest, so the record
+   is refused as any undeclared key is, naming each, and nothing carries it.
+   The record says no platform, so it is still not migrated: remove the keys
+   and import again.
+
+### What holds it
+
+- `cli/test/cluster/lock-reading.test.mjs` holds:
+  - each rule, with the line a reader prints: the schema's, by path, and the
+    writers' rows, by table and row;
+  - every table `ClusterLockSchema` declares, found by walking the schema,
+    which refuses a key it does not define, one named for a property every
+    object has included, read from a value and from a file;
+  - `GENERATED_KINDS`, against the struct and its enum;
+  - the format: a lock with none or another refused, a v1 lock read as v2,
+    and the text `lockText` writes;
+  - every tracked `cluster.lock.toml`, which is read and is `lockText`'s
+    output.
+- `cli/test/cluster/toml-shape.test.mjs` holds the capnp reading: each
+  value of a map is read as the definition it holds, and each key is one of
+  its table's own, so one named `__proto__` is carried for the schema to
+  refuse.
+- `cluster:zod:check-drift`: the schema the reader runs is the one
+  `cluster.capnp` generates.
+
+### Still open
+
+- An input's `oci` and a pin's `unresolved` are written in some rows and
+  not in others. capnp says whether a struct is set, and not whether an enum
+  is, so the readers read either from the file as written. schema-bridge
+  says both with `$Traits.optional`, but its pinned release, v0.32.0, writes
+  the trait into the zod schema and not into the TypeScript type the schema
+  is declared as, so the schema does not type-check. LLO's main writes it
+  into both, in no release yet; a release that does lets the two fields be
+  declared optional.
+- A rootfs row's values beyond their types are read by the driver that
+  records them (`cli/lib/runtime/rootfs-lock.mjs`): a platform's grammar, and
+  one row per platform.
+- A capnp integer's width is not carried into the generated schema, so
+  `declaredHttpPort`, a `UInt16`, reads as any nonnegative integer. The
+  generator is LLO's schema-bridge.

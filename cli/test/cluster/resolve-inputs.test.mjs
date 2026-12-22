@@ -40,7 +40,8 @@ import {
   deriveRequiresSession,
   declaredTransportTypes,
 } from "../../lib/cluster/resolve-inputs.mjs";
-import { ImageReferenceError } from "../../lib/oci-artifact.mjs";
+import { LOCK_SCHEMA } from "../../lib/cluster/lockfile.mjs";
+import { ImageReferenceError, lockProblems } from "../../lib/oci-artifact.mjs";
 
 function sha256hex(bytes) {
   return createHash("sha256").update(bytes).digest("hex");
@@ -77,7 +78,7 @@ test("resolveInput: file:// — happy path returns resolved row with sha256", as
     assert.equal(row.ref, `file://${path}`);
     assert.equal(row.resolved, "0.1.0");
     assert.equal(row.sha256, `sha256:${sha256hex(payload)}`);
-    assert.equal(row.fetched_from, `file://${path}`);
+    assert.equal(row.fetchedFrom, `file://${path}`);
     assert.equal(row.signer, "");
     assert.equal(row.bytes, payload.length);
   } finally {
@@ -104,7 +105,7 @@ test("resolveInput: `from` (dev-loop override) wins over `ref`", async () => {
       from: `file://${path}`,
     }));
 
-    assert.equal(row.fetched_from, `file://${path}`, "from must take precedence over ref");
+    assert.equal(row.fetchedFrom, `file://${path}`, "from must take precedence over ref");
     assert.equal(row.bytes, "dev-loop content".length);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -131,7 +132,7 @@ test("resolveInput: https:// — happy path fetches + hashes", async () => {
     assert.equal(row.name, "remote");
     assert.equal(row.ref, "https://example.com/server.json");
     assert.equal(row.resolved, "1.2.3");
-    assert.equal(row.fetched_from, "https://example.com/server.json");
+    assert.equal(row.fetchedFrom, "https://example.com/server.json");
     assert.equal(row.bytes, payload.length);
     assert.equal(row.sha256, `sha256:${sha256hex(payload)}`);
   } finally {
@@ -235,26 +236,29 @@ test("buildLockfile: produces canonical document with schema marker + per-input 
   const inputs = [
     {
       name: "alpha", ref: "file:///foo", resolved: "0.1.0",
-      sha256: "sha256:abc", fetched_from: "file:///foo", signer: "", bytes: 42,
+      sha256: "sha256:abc", fetchedFrom: "file:///foo", signer: "", bytes: 42,
     },
     {
       name: "beta", ref: "https://x/y", resolved: "^1.0",
-      sha256: "sha256:def", fetched_from: "https://x/y", signer: "", bytes: 100,
+      sha256: "sha256:def", fetchedFrom: "https://x/y", signer: "", bytes: 100,
     },
   ];
 
   const doc = buildLockfile(metadata, inputs);
 
-  assert.equal(doc.schema, "cloister/lockfile/v1");
+  assert.equal(doc.schema, LOCK_SCHEMA);
   assert.equal(doc.cluster, "test-cluster");
   assert.equal(doc.version, "0.1.0");
-  assert.ok(doc._comment.includes("ADR-0026 Phase 1b"), "comment must cite the ADR + phase");
+  // What the file is, is a comment above its rows (`lockText`), not a key.
+  assert.equal("_comment" in doc, false);
+  // Every key it writes is one the lock's reader reads.
+  assert.deepEqual(lockProblems(doc), []);
 
   // Per-input rows present + carry the right fields.
   assert.deepEqual(Object.keys(doc.inputs).sort(), ["alpha", "beta"]);
   assert.equal(doc.inputs.alpha.sha256, "sha256:abc");
   assert.equal(doc.inputs.alpha.bytes, 42);
-  assert.equal(doc.inputs.beta.fetched_from, "https://x/y");
+  assert.equal(doc.inputs.beta.fetchedFrom, "https://x/y");
   assert.equal(doc.inputs.beta.signer, "", "Phase 3 will populate; Phase 1b leaves empty");
 });
 
@@ -409,8 +413,8 @@ test("resolveInput: github:// integration — full code path with fetch mock", a
       "https://codeload.github.com/anthropic/skills/tar.gz/main",
       "resolver must transform github:// → codeload tarball URL for whole-repo refs",
     );
-    assert.equal(row.fetched_from, "https://codeload.github.com/anthropic/skills/tar.gz/main",
-      "fetched_from records the actual https URL fetched, not the source github:// ref");
+    assert.equal(row.fetchedFrom, "https://codeload.github.com/anthropic/skills/tar.gz/main",
+      "fetchedFrom records the actual https URL fetched, not the source github:// ref");
     assert.equal(row.ref, "github://anthropic/skills@main",
       "ref preserves the operator-authored shape (github://) for round-trip back to cluster.toml");
     assert.equal(row.sha256, `sha256:${sha256hex(payload)}`);
@@ -505,8 +509,8 @@ test("resolveInput: io.github.org/ sugar routes through github:// resolver via f
     // so subsequent re-resolves see the same input string.
     assert.equal(row.ref, "io.github.org/anthropics/skills@main",
       "ref column records the operator-authored io.github.org/ form, not the rewritten github://");
-    // fetched_from records the actual URL, same as the github:// path.
-    assert.equal(row.fetched_from, "https://codeload.github.com/anthropics/skills/tar.gz/main");
+    // fetchedFrom records the actual URL, same as the github:// path.
+    assert.equal(row.fetchedFrom, "https://codeload.github.com/anthropics/skills/tar.gz/main");
     assert.equal(row.sha256, `sha256:${sha256hex(payload)}`);
   } finally {
     globalThis.fetch = originalFetch;
@@ -980,14 +984,14 @@ test("resolveInput: file:// pointing at a group with mixed bare + already-prefix
   }
 });
 
-// ── buildLockfile augmentation — [generated_backends] section ────────────
+// ── buildLockfile augmentation — [[generatedBackends]] section ───────────
 
-test("buildLockfile: emits [generated_backends] when rows carry generatedBackends[]", () => {
+test("buildLockfile: emits [[generatedBackends]] when rows carry generatedBackends[]", () => {
   const metadata = { name: "test-cluster", version: "0.1.0" };
   const inputs = [
     {
       name: "llo", ref: "file:///foo", resolved: "0.2.0",
-      sha256: "sha256:abc", fetched_from: "file:///foo", signer: "", bytes: 42,
+      sha256: "sha256:abc", fetchedFrom: "file:///foo", signer: "", bytes: 42,
       generatedBackends: [
         { input: "llo", name: "lsp", handlesPrefix: "lsp_", claims: ["lsp_hover", "lsp_defs"], dynamicTools: true, urlBinding: "", serviceBinding: "" },
         { input: "llo", name: "lifecycle", handlesPrefix: "", claims: ["status"], dynamicTools: true, urlBinding: "", serviceBinding: "" },
@@ -995,30 +999,30 @@ test("buildLockfile: emits [generated_backends] when rows carry generatedBackend
     },
   ];
   const doc = buildLockfile(metadata, inputs);
-  assert.ok(Array.isArray(doc.generated_backends), "lockfile carries generated_backends[]");
-  assert.equal(doc.generated_backends.length, 2);
-  assert.equal(doc.generated_backends[0].input, "llo");
-  assert.equal(doc.generated_backends[0].name, "lsp");
-  assert.deepEqual(doc.generated_backends[0].claims, ["lsp_hover", "lsp_defs"]);
-  assert.equal(doc.generated_backends[1].name, "lifecycle");
+  assert.ok(Array.isArray(doc.generatedBackends), "lockfile carries generatedBackends[]");
+  assert.equal(doc.generatedBackends.length, 2);
+  assert.equal(doc.generatedBackends[0].input, "llo");
+  assert.equal(doc.generatedBackends[0].name, "lsp");
+  assert.deepEqual(doc.generatedBackends[0].claims, ["lsp_hover", "lsp_defs"]);
+  assert.equal(doc.generatedBackends[1].name, "lifecycle");
 });
 
-test("buildLockfile: omits [generated_backends] when no input carries generated rows", () => {
-  // Back-compat: existing lockfiles without [generated_backends] are
+test("buildLockfile: omits [[generatedBackends]] when no input carries generated rows", () => {
+  // Back-compat: existing lockfiles without [[generatedBackends]] are
   // still valid. The resolver only emits the section when at least one
   // input has produced backend rows.
   const doc = buildLockfile({ name: "x", version: "0.0.1" }, [
-    { name: "alpha", ref: "file:///x", resolved: "0.1", sha256: "sha256:a", fetched_from: "file:///x", signer: "", bytes: 10 },
+    { name: "alpha", ref: "file:///x", resolved: "0.1", sha256: "sha256:a", fetchedFrom: "file:///x", signer: "", bytes: 10 },
   ]);
-  assert.equal(doc.generated_backends, undefined,
-    "no [generated_backends] section when no input carries rows");
+  assert.equal(doc.generatedBackends, undefined,
+    "no [[generatedBackends]] section when no input carries rows");
 });
 
 // ── End-to-end recipe — LLO via canonical _meta vector ───────────────────
 
 test("e2e: file:// LLO server.json with canonical _meta block produces 3-backend lockfile", async () => {
   // Stage the canonical LLO vector in a tmpdir, resolve via file://,
-  // assert the lockfile body has 3 [[generated_backends]] entries with
+  // assert the lockfile body has 3 [[generatedBackends]] entries with
   // names/handlesPrefix/claims matching the spec vector exactly.
   const dir = mkdtempSync(resolve(tmpdir(), "e2e-llo-meta-"));
   try {
@@ -1043,10 +1047,10 @@ test("e2e: file:// LLO server.json with canonical _meta block produces 3-backend
 
     const row = await resolveInput(specDefaults({ name: "lloMcp", ref: `file://${path}` }));
     const doc = buildLockfile({ name: "test-cluster", version: "0.1.0" }, [row]);
-    assert.ok(Array.isArray(doc.generated_backends));
-    assert.equal(doc.generated_backends.length, 3);
+    assert.ok(Array.isArray(doc.generatedBackends));
+    assert.equal(doc.generatedBackends.length, 3);
 
-    const byName = Object.fromEntries(doc.generated_backends.map((b) => [b.name, b]));
+    const byName = Object.fromEntries(doc.generatedBackends.map((b) => [b.name, b]));
     assert.deepEqual(byName.lsp.claims, ["lsp_hover", "lsp_defs", "lsp_refs", "lsp_symbols", "lsp_diagnostics"]);
     assert.equal(byName.lsp.handlesPrefix, "lsp_");
     assert.equal(byName.lsp.input, "lloMcp");
@@ -1177,7 +1181,7 @@ test("resolveInput: file:// server.json with no packages → row.oci is null", a
 test("buildLockfile: emits inputs.<name>.oci (identifier+version) when a row carries oci", () => {
   const doc = buildLockfile({ name: "c", version: "0.1.0" }, [{
     name: "mache", ref: "io.github.org/mache@main", resolved: "0.13.0",
-    sha256: "sha256:aa", fetched_from: "file:///x", signer: "", bytes: 10,
+    sha256: "sha256:aa", fetchedFrom: "file:///x", signer: "", bytes: 10,
     generatedBackends: [],
     oci: { identifier: "ghcr.io/agentic-research/mache", version: "0.13.0", digest: "" },
   }]);
@@ -1189,7 +1193,7 @@ test("buildLockfile: emits inputs.<name>.oci (identifier+version) when a row car
 test("buildLockfile: omits oci key when a row has no oci (back-compat)", () => {
   const doc = buildLockfile({ name: "c", version: "0.1.0" }, [{
     name: "llo", ref: "x", resolved: "1", sha256: "sha256:bb",
-    fetched_from: "file:///y", signer: "", bytes: 5, generatedBackends: [], oci: null,
+    fetchedFrom: "file:///y", signer: "", bytes: 5, generatedBackends: [], oci: null,
   }]);
   assert.equal("oci" in doc.inputs.llo, false);
 });

@@ -23,7 +23,7 @@
 // Group ownership note (cloister-05334b, P1 of LLO arc): the root
 // cluster.toml does not declare the `lsp_*` or `leyline-lifecycle`
 // (status / enrich / reparse) catalogs — they're generated from
-// `cluster.lock.toml` `[[generated_backends]]` rows produced by
+// `cluster.lock.toml` `[[generatedBackends]]` rows produced by
 // cli/lib/cluster/resolve-inputs.mjs, and `cloister cluster generate` adds
 // them to the /mcp route's backends in gateway/gateway.json.
 //

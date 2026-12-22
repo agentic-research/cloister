@@ -871,7 +871,7 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   #
   # When this input resolves to an MCP server.json with
   # `_meta.art.cloister/v1.groups[]`, the resolver writes one
-  # `[[generated_backends]]` row per group into `cluster.lock.toml`.
+  # `[[generatedBackends]]` row per group into `cluster.lock.toml`.
   # `cloister cluster generate` reads those rows and adds them to the /mcp
   # route's backends in the gateway's declaration (gateway/gateway.json,
   # ADR-0090).
@@ -887,7 +887,7 @@ struct InputSpec $Traits.doc("An external tool, skill or bundle the cluster comp
   # in manifest/cloister.capnp for the precedence rules.
   #
   # Both fields are optional. Phase 1 keeps existing hand-declared
-  # backend shells as the fallback; when both an [[generated_backends]]
+  # backend shells as the fallback; when both a [[generatedBackends]]
   # row AND a hand-shell with the same backend name exist, generation
   # warns + prefers the generated row (so operators can stage the
   # migration upstream by upstream).
@@ -1633,7 +1633,7 @@ struct InterlacePolicy {
   minAlgorithm           @2 :Text;
 }
 
-# ── GeneratedBackend: one [[generated_backends]] row in cluster.lock.toml ──
+# ── GeneratedBackend: one [[generatedBackends]] row in cluster.lock.toml ───
 #
 # Declared here so the row shape is DERIVED rather than hand-maintained
 # (cloister-71a9f4 / cloister-11cd61). schema-bridge emits a strict
@@ -1678,4 +1678,123 @@ struct GeneratedBackend {
   requiresSession @7 :Bool;
   # Bare upstream tool names this backend claims.
   claims          @8 :List(Text);
+  # The backend the row is (ADR-0051 §3). An input whose connection is a
+  # unix socket writes udsForward, with the socket; every other input's row
+  # writes none and is mcpProxy, reached by urlBinding or serviceBinding.
+  # Neither kind's row writes the other's fields (`lockProblems`,
+  # cli/lib/oci-artifact.mjs).
+  kind            @9 :GeneratedBackendKind;
+  # A udsForward row's socket: the input's connection.socketPath, a
+  # canonical absolute path (ADR-0051 §5, §6).
+  socketPath      @10 :Text;
+}
+
+enum GeneratedBackendKind {
+  mcpProxy   @0;
+  udsForward @1;
+}
+
+# ── ClusterLock: cluster.lock.toml ──────────────────────────────────────────
+#
+# What a cluster.toml resolves to: each input's server.json by digest, the
+# backends those documents declare, each image a bundle runs by digest, and
+# each rootfs the microVM placement imports from an image (ADR-0026,
+# ADR-0083). `cluster resolve`, `cloister add` and `runtime import` write
+# it, and an operator writes a local build's row. Every command reads it
+# through `readLock` (cli/lib/cluster/lockfile.mjs), by these structs: a key
+# one does not define, or a value of another type, is refused at its path
+# (ADR-0083, amended 2026-12-22).
+#
+# Like GeneratedBackend, no struct here is reachable from Cluster. A field's
+# name is its key in the file. capnp names a field in camelCase, so v1's
+# `generated_backends` and `fetched_from` are read by these names, and its
+# `_comment` is a comment above the tables (`lockText`).
+#
+# The structs are the lock's shape. The schema reads a lock as capnp reads
+# one: a field the lock leaves out has its default, and a table it leaves
+# out is a struct capnp has not set (`capnpShape`,
+# cli/lib/cluster/toml-shape.mjs). A reader reads the rows the lock writes,
+# never a default: an input whose server.json names no image writes no
+# `oci`, and a pin that records a digest writes no `unresolved`.
+struct ClusterLock $Traits.doc("cluster.lock.toml: what a cluster.toml resolves to, by digest.") {
+  schema            @0 :Text $Traits.doc("The lock's format: cloister/lockfile/v2.");
+  cluster           @1 :Text $Traits.doc("The name of the cluster the lock was written for.");
+  version           @2 :Text $Traits.doc("That cluster's version.");
+  inputs            @3 :List(LockedInputEntry) $Traits.map $Traits.doc("Each input cluster.toml declares, resolved, by its name.");
+  generatedBackends @4 :List(GeneratedBackend) $Traits.doc("The backends the inputs' server.json documents declare.");
+  images            @5 :List(OperatorImagePin) $Traits.doc("Each operator image that names a registry or writes a digest, pinned.");
+  localBuilds       @6 :List(OperatorImagePin) $Traits.doc("Each local build, at the digest of the build to run.");
+}
+
+struct LockedInputEntry {
+  key   @0 :Text;
+  value @1 :LockedInput;
+}
+
+struct LockedInput $Traits.doc("An input, resolved: [inputs.<name>].") {
+  ref         @0 :Text $Traits.doc("The input's ref, as cluster.toml declares it.");
+  resolved    @1 :Text $Traits.doc("The version cluster.toml declares for it.");
+  sha256      @2 :Text $Traits.doc("The sha256 digest of the server.json fetched.");
+  fetchedFrom @3 :Text $Traits.doc("The URL or path the server.json was fetched from.");
+  signer      @4 :Text $Traits.doc("Who signed the server.json; empty until inputs are signed (ADR-0026).");
+  bytes       @5 :UInt64 $Traits.doc("The server.json's size in bytes.");
+  oci         @6 :ImagePin $Traits.doc("The image the server.json names, when it names one.");
+  ociBundles  @7 :List(BundleImagePin) $Traits.doc("The image of each bundle the server.json says runs one of its images.");
+}
+
+# A pin with no digest says why (`unresolved`): only an input's image that its
+# operator accepts by a mutable tag has none (`mutableTagReason`, ADR-0041).
+struct ImagePin $Traits.doc("An input's image: [inputs.<name>.oci].") {
+  identifier       @0 :Text $Traits.doc("The image's name, with no tag or digest.");
+  version          @1 :Text $Traits.doc("The image's tag, when it has one.");
+  digest           @2 :Text $Traits.doc("The image's sha256 digest.");
+  unresolved       @3 :UnresolvedReason $Traits.doc("Why the pin records no digest.");
+  unresolvedDetail @4 :Text $Traits.doc("What the registry answered, when it answered.");
+  rootfs           @5 :List(RootfsRow) $Traits.doc("The rootfs imported from the image, one row per platform.");
+}
+
+struct BundleImagePin $Traits.doc("The image a producer says a bundle runs: [[inputs.<name>.ociBundles]].") {
+  bundle            @0 :Text $Traits.doc("The bundle that runs the image.");
+  identifier        @1 :Text $Traits.doc("The image's name, with no tag or digest.");
+  version           @2 :Text $Traits.doc("The image's tag, when it has one.");
+  digest            @3 :Text $Traits.doc("The image's sha256 digest.");
+  unresolved        @4 :UnresolvedReason $Traits.doc("Why the pin records no digest.");
+  unresolvedDetail  @5 :Text $Traits.doc("What the registry answered, when it answered.");
+  rootfs            @6 :List(RootfsRow) $Traits.doc("The rootfs imported from the image, one row per platform.");
+  declaredTier      @7 :Text $Traits.doc("The tier the producer says the bundle has, for Inv 14 to compare.");
+  declaredKind      @8 :Text $Traits.doc("The kind the producer says the bundle is.");
+  declaredHttpPort  @9 :UInt16 $Traits.doc("The HTTP port the producer says the bundle serves.");
+  declaredIpcSocket @10 :Text $Traits.doc("The IPC socket the producer says the bundle serves.");
+}
+
+struct OperatorImagePin $Traits.doc("An operator's image: a row of [[images]] or [[localBuilds]].") {
+  ref    @0 :Text $Traits.doc("The image as a bundle declares it ([bundles.external] image).");
+  digest @1 :Text $Traits.doc("Its sha256 digest.");
+  rootfs @2 :List(RootfsRow) $Traits.doc("The rootfs imported from it, one row per platform.");
+}
+
+# The microVM placement runs a rootfs LLO's importer builds from an image for
+# one platform (cli/lib/runtime/rootfs-lock.mjs), so a row binds the rootfs to
+# the image it came from and to the platform it is for.
+struct RootfsRow $Traits.doc("A rootfs imported from an image: a row of [[<pin>.rootfs]].") {
+  platform @0 :Text $Traits.doc("The platform it is for, as LLO read it from the image: os/architecture[/variant].");
+  digest   @1 :Text $Traits.doc("The rootfs, by blake3-256 over its manifest.");
+  image    @2 :Text $Traits.doc("The sha256 digest of the image it was imported from.");
+  symlinks @3 :SymlinkMode $Traits.doc("How the import treated the image's symbolic links.");
+}
+
+# The registry probe's answer for an image it did not resolve
+# (`probeOciDigest`, cli/lib/cluster/resolve-inputs.mjs). An identifier that
+# names no registry is refused before any registry is asked, so the probe's
+# fourth answer, that none was, is never a reason a pin records.
+enum UnresolvedReason $Traits.doc("Why a pin records no digest: what the registry answered.") {
+  absent       @0;  # the registry has no such tag
+  unauthorized @1;  # it would not show the image to an anonymous request
+  unreachable  @2;  # it gave no answer that names a digest
+}
+
+enum SymlinkMode $Traits.doc("How LLO's importer treats an image's symbolic links.") {
+  preserve @0;  # kept as links; the importer's default since LLO v0.30.0
+  refuse   @1;
+  resolve  @2;
 }

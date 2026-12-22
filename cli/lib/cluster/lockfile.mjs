@@ -3,11 +3,13 @@
 // cli/lib/cluster/lockfile.mjs — the ONE function that reads cluster.lock.toml
 // (`readLock`), and the ONE that writes a regenerated one (cloister-991e65).
 //
-// Every command reads the lock through `readLock`, which parses it and holds
-// its image rows to the rows the lock's writers write (`heldLock`,
-// ../oci-artifact.mjs), naming the file and each row it refuses. A command
-// that read the lock its own way read a row another refused, or trimmed it
-// first (ADR-0083 §2, amended 2026-12-22).
+// Every command reads the lock through `readLock`, which parses it, reads it
+// in its format (`LOCK_SCHEMA`, or v1's, as v2: `fromV1`), and holds each row
+// to the rows the lock's writers write (`heldLock`, ../oci-artifact.mjs): the
+// keys `struct ClusterLock` declares (manifest/cluster.capnp), each image as
+// written, naming the file and each row it refuses. A command that read the
+// lock its own way read a row another refused, or trimmed it first, and a key
+// no writer writes was read as nothing (ADR-0083 §2, amended 2026-12-22).
 //
 // Every writer that rebuilds the lock from scratch (`cluster resolve`,
 // `cloister add`, the demo's pin script) goes through `writeLockfile`, so none
@@ -18,6 +20,8 @@
 //
 // `runtime import --bundle` does not regenerate; it edits one row of the lock
 // it re-read after importing, and writes that with the same atomic writer.
+// Each writer writes the lock's text with `lockText`, in this cloister's
+// format, whatever format it read.
 //
 // The carry rule is core's, not a driver's (ADR-0081): a record a driver
 // derives from a pinned image follows that image's digest. A hook the driver
@@ -34,6 +38,16 @@ import { parse as parseToml, stringify as stringifyToml } from "smol-toml";
 
 import { writeGeneratedFile } from "../atomic-write.mjs";
 import { heldLock, isLocalBuild, operatorImages } from "../oci-artifact.mjs";
+
+/**
+ * The lock's format, which every writer writes as its `schema`: the rows
+ * `struct ClusterLock` declares (manifest/cluster.capnp; ADR-0083, amended
+ * 2026-12-22).
+ */
+export const LOCK_SCHEMA = "cloister/lockfile/v2";
+
+/** The format before the lock's rows were declared, which every command reads as v2 (`fromV1`). */
+export const V1_SCHEMA = "cloister/lockfile/v1";
 
 /**
  * The cluster.lock.toml at `path`, as every command reads it
@@ -55,23 +69,142 @@ export function readLock(path) {
 }
 
 /**
- * A lock's text, read from `where`, as every command reads it: parsed, and
- * held to the image rows the lock's writers write (`heldLock`). Text that is
- * not TOML, or a lock holding a row no writer writes, is refused, naming
- * `where`, and each row.
+ * A lock's text, read from `where`, as every command reads it: parsed, read
+ * in its format (`inFormat`), and held to the rows the lock's writers write
+ * (`heldLock`). Text that is not TOML, a lock in no format this cloister
+ * reads, or one holding a row no writer writes, is refused, naming `where`,
+ * and each row.
  *
  * @param {string} text
  * @param {string} where the file, or what the text is, for a message
- * @returns {object}
+ * @returns {object} the lock as written, in this cloister's format: what a
+ *   row leaves out is left out, so a writer that edits it writes no more
  */
 export function readLockText(text, where) {
-  let lock;
+  let parsed;
   try {
-    lock = parseToml(text);
+    parsed = parseToml(text);
   } catch (error) {
     throw new Error(`${where} is not read: it is not TOML: ${error.message}`, { cause: error });
   }
-  return heldLock(lock, where);
+  const lock = inFormat(parsed, where);
+  try {
+    return heldLock(lock, where);
+  } catch (error) {
+    if (parsed.schema !== V1_SCHEMA) throw error;
+    throw new Error(
+      `${error.message}\nIt is a ${V1_SCHEMA} lock, read as ${LOCK_SCHEMA}: its ${namesRead()}.`,
+      { cause: error },
+    );
+  }
+}
+
+/**
+ * `lock`, a parsed lock, read in this cloister's format (`LOCK_SCHEMA`): a v2
+ * lock as written, and a v1 lock as `fromV1` reads it. A lock that does not
+ * say which format it is in, or names one this cloister does not read, is
+ * refused, naming `where`: which keys a lock holds, and what each means, is
+ * its format's.
+ */
+function inFormat(lock, where) {
+  if (lock.schema === LOCK_SCHEMA) return lock;
+  if (lock.schema === V1_SCHEMA) return fromV1(lock, where);
+  const said = lock.schema === undefined
+    ? "it does not say which format it is in"
+    : `its schema, ${JSON.stringify(lock.schema)}, is not a format this cloister reads (${LOCK_SCHEMA}, or ` +
+      `${V1_SCHEMA})`;
+  throw new Error(
+    `${where} is not read: ${said}. A lock names its format first, as schema = ${JSON.stringify(LOCK_SCHEMA)}, ` +
+      "whose rows manifest/cluster.capnp declares (struct ClusterLock).",
+  );
+}
+
+/** v1's names for the keys v2 declares under another, by the table each is in. */
+const V1_NAMES = Object.freeze({
+  lock: new Map([["generated_backends", "generatedBackends"]]),
+  input: new Map([["fetched_from", "fetchedFrom"]]),
+});
+
+/** What `fromV1` reads under another name, for a message. */
+function namesRead() {
+  return [...V1_NAMES.lock, ...V1_NAMES.input].map(([v1, v2]) => `${v1} is read as ${v2}`).join(", and ");
+}
+
+/**
+ * A v1 lock, read as v2. v1 wrote the rows v2 declares, with two keys named
+ * otherwise, `generated_backends` and each input's `fetched_from`, since a
+ * capnp field's name has no underscore, and said what wrote it in `_comment`,
+ * a key no command read, which v2 writes as a comment (`lockText`). So the two
+ * are read by v2's names, in their places, `_comment` is left out, and every
+ * other key is read as written and held to v2's rows, as any lock is. A v1
+ * lock that writes a key by v2's name is refused: no v1 writer wrote one, and
+ * beside v1's own, which of the two it means would be a guess.
+ */
+function fromV1(lock, where) {
+  const inputs = isTable(lock.inputs) ? Object.entries(lock.inputs).filter(([, row]) => isTable(row)) : [];
+  const written = [
+    ...v2Names(lock, V1_NAMES.lock),
+    ...inputs.flatMap(([name, row]) => v2Names(row, V1_NAMES.input).map((key) => `[inputs.${name}] ${key}`)),
+  ];
+  if (written.length > 0) {
+    throw new Error(
+      `${where} is not read: it is a ${V1_SCHEMA} lock, and it writes ${written.join(", ")}, a key no ${V1_SCHEMA} ` +
+        `writer wrote (${namesRead()}). Write schema = ${JSON.stringify(LOCK_SCHEMA)} if the lock is in that ` +
+        "format, or correct the key.",
+    );
+  }
+  const read = renamed(lock, V1_NAMES.lock);
+  delete read._comment;
+  read.schema = LOCK_SCHEMA;
+  if (inputs.length > 0) {
+    read.inputs = Object.fromEntries(
+      Object.entries(lock.inputs).map(([name, row]) => [name, isTable(row) ? renamed(row, V1_NAMES.input) : row]),
+    );
+  }
+  return read;
+}
+
+/** The keys of `table` that are v2's name for a key `names` renames. */
+function v2Names(table, names) {
+  const v2 = new Set(names.values());
+  return Object.keys(table).filter((key) => v2.has(key));
+}
+
+/** `table` with each key `names` renames under its new name, in its place. */
+function renamed(table, names) {
+  return Object.fromEntries(Object.entries(table).map(([key, value]) => [names.get(key) ?? key, value]));
+}
+
+/** A TOML table as the parser gives one: an object that is not a list. */
+function isTable(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * What every lock says of itself, above its rows. v1 wrote what wrote it as
+ * `_comment`, a key; a comment is the file's to hold, and no reader reads it.
+ */
+const LOCK_HEADER = [
+  "# cluster.lock.toml: what cluster.toml resolves to, by digest (ADR-0026,",
+  "# ADR-0083). `cloister cluster resolve` writes it, `cloister runtime import`",
+  "# records each rootfs it imports, and a [[localBuilds]] row records a local",
+  "# build's digest. struct ClusterLock (manifest/cluster.capnp) declares each",
+  "# row. Commit it beside cluster.toml.",
+].join("\n");
+
+/**
+ * The text of the lock `doc`, as every writer writes one: what the file is,
+ * as a comment, and its rows. A writer writes this cloister's format
+ * (`LOCK_SCHEMA`), whatever format the lock it replaces or edits was in.
+ *
+ * @param {object} doc
+ * @returns {string}
+ */
+export function lockText(doc) {
+  if (doc.schema !== LOCK_SCHEMA) {
+    throw new Error(`internal: a lock is written as ${LOCK_SCHEMA}, and this one says ${JSON.stringify(doc.schema)}`);
+  }
+  return `${LOCK_HEADER}\n\n${stringifyToml(doc)}`;
 }
 
 /**
@@ -107,28 +240,18 @@ export function declaredImageRefs(cluster) {
 
 /** The microVM driver's rootfs rows, one per guest platform (cli/lib/runtime/rootfs-lock.mjs). */
 export const ROOTFS_KEY = "rootfs";
-/** That driver's flat, platform-less keys from before cloister-1c4ef5. */
-export const LEGACY_ROOTFS_KEYS = Object.freeze(["rootfsImage", "rootfsSymlinks"]);
-const DERIVED_KEYS = Object.freeze([ROOTFS_KEY, ...LEGACY_ROOTFS_KEYS]);
 
 /**
  * Carry the records derived from a pinned image across a lock regeneration
- * (`cluster resolve`, `cloister add`, a demo re-pin):
+ * (`cluster resolve`, `cloister add`, a demo re-pin), which is its rootfs
+ * rows:
  *   - a row that carries its own rootfs rows (a fresh import) keeps them, and
  *     takes nothing from the old row;
  *   - a pin that moved, or that either row lacks, carries nothing, because
  *     each record is a derivation of the pinned image. The driver that made
  *     it then asks for a fresh one by name (`runtime plan` does);
- *   - otherwise every record the old row holds is carried, and a record the
- *     new row holds wins over the old row's.
- * Nothing else is dropped. A flat pre-cloister-1c4ef5 record is carried as it
- * is, so plan can refuse it by name rather than report it missing.
- *
- * #366 moved this from the microVM driver (`carryRootfs`) and changed its
- * guard to skip the carry when the new row held any derived record, so a row
- * holding only a flat record lost the old row's rootfs rows. The guard is the
- * driver's again. Unlike the driver's version, a record the new row holds is
- * never overwritten; the driver overwrote a flat one.
+ *   - otherwise the old row's rows are carried.
+ * Nothing else is dropped.
  *
  * @param {object} previousPin the old lock's pin row (`[inputs.<n>.oci]`, or the
  *   `[[inputs.<input>.ociBundles]]` entry naming the same bundle), or undefined
@@ -138,9 +261,7 @@ export function carryDerived(previousPin, nextPin) {
   if (!previousPin || !nextPin) return nextPin;
   if (nextPin[ROOTFS_KEY] !== undefined) return nextPin;
   if (!nextPin.digest || previousPin.digest !== nextPin.digest) return nextPin;
-  for (const key of DERIVED_KEYS) {
-    if (previousPin[key] !== undefined && nextPin[key] === undefined) nextPin[key] = structuredClone(previousPin[key]);
-  }
+  if (previousPin[ROOTFS_KEY] !== undefined) nextPin[ROOTFS_KEY] = structuredClone(previousPin[ROOTFS_KEY]);
   return nextPin;
 }
 
@@ -180,9 +301,10 @@ export function carryRootfsFromPreviousLock(lockfilePath, doc, cluster) {
 
 /**
  * The lock at `lockfilePath` as a writer that regenerates it reads it, before
- * writing one in its place, or `{}` when there is none. It is parsed and not
- * held (`readLock` holds a lock): a regeneration is how a row no writer
- * writes is replaced. A lock that is not TOML is refused, since what it
+ * writing one in its place, or `{}` when there is none. It is parsed and read
+ * in its format (`inFormat`), and not held (`readLock` holds a lock): a
+ * regeneration is how a row no writer writes is replaced. A lock that is not
+ * TOML, or is in no format this cloister reads, is refused, since what it
  * records would be lost: rootfs rows no writer can derive again, and every
  * local build's digest.
  *
@@ -197,8 +319,9 @@ export function previousLock(lockfilePath) {
     if (error.code === "ENOENT") return {};
     throw error;
   }
+  let lock;
   try {
-    return parseToml(text);
+    lock = parseToml(text);
   } catch (error) {
     throw new Error(
       `${lockfilePath} is not TOML, so nothing it records can be carried into a lock written in its place: ` +
@@ -206,6 +329,7 @@ export function previousLock(lockfilePath) {
       { cause: error },
     );
   }
+  return inFormat(lock, lockfilePath);
 }
 
 /**
@@ -231,18 +355,18 @@ function keepImageRows(previous, doc, declared) {
 }
 
 /**
- * Write a regenerated lock document: carry what the previous lock records
- * (`carryRootfsFromPreviousLock`), read the text back as every command will
- * (`readLockText`), then write atomically. A row the lock would hold that no
- * command reads, which a carried row can be, is refused by name, and the
- * previous lock is left as it is.
+ * Write a regenerated lock document, in this cloister's format: carry what
+ * the previous lock records (`carryRootfsFromPreviousLock`), read the text
+ * back as every command will (`readLockText`), then write atomically. A row
+ * the lock would hold that no command reads, which a carried row can be, is
+ * refused by name, and the previous lock is left as it is.
  *
  * @param {object} cluster the cluster.toml the lock is written for, as the
  *   parser reads it (`parseTomlToCluster`)
  */
 export function writeLockfile(lockfilePath, doc, cluster) {
   carryRootfsFromPreviousLock(lockfilePath, doc, cluster);
-  const text = stringifyToml(doc);
+  const text = lockText(doc);
   try {
     readLockText(text, `the lock that would replace ${lockfilePath}`);
   } catch (error) {

@@ -22,7 +22,7 @@ import { tmpdir } from "node:os";
 import { resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 
-import { readLock } from "../../lib/cluster/lockfile.mjs";
+import { LOCK_SCHEMA, readLock } from "../../lib/cluster/lockfile.mjs";
 
 import { parseArgs, deriveName, addInputToClusterToml, main } from "../../commands/add.mjs";
 import { parseTomlToCluster } from "../../lib/cluster/toml-to-cluster.mjs";
@@ -338,7 +338,7 @@ socketPath = "/run/local/mcp.sock"
 
     const added = readLock(lockPath);
     assert.deepEqual(
-      added.generated_backends.filter((row) => row.input === "local").map((row) => ({ kind: row.kind, socketPath: row.socketPath })),
+      added.generatedBackends.filter((row) => row.input === "local").map((row) => ({ kind: row.kind, socketPath: row.socketPath })),
       [{ kind: "udsForward", socketPath: "/run/local/mcp.sock" }],
     );
     const resolvedPath = resolve(dir, "resolved.lock.toml");
@@ -402,7 +402,7 @@ test("main: adding an input keeps every recorded rootfs row for an unchanged ima
 [inputs.dolt]
 ref = "file://${serverJson}"
 `);
-    writeFileSync(lockPath, `schema = "cloister/lockfile/v1"
+    writeFileSync(lockPath, `schema = "${LOCK_SCHEMA}"
 
 [inputs.dolt.oci]
 identifier = "example/dolt"
@@ -439,7 +439,7 @@ test("main: adding an input keeps the row of each image cluster.toml declares, a
   const bundle = (name, image) => `[[bundles]]\nname = "${name}"\nkind = "external"\n\n[bundles.external]\nimage = "${image}"\n\n`;
   const declared = MINIMAL_CLUSTER_TOML + bundle("api", "ghcr.io/example/api:1") + bundle("app", "example-local/app");
   await withClusterTomlFixture(declared, async ({ dir, lockPath }) => {
-    writeFileSync(lockPath, `schema = "cloister/lockfile/v1"
+    writeFileSync(lockPath, `schema = "${LOCK_SCHEMA}"
 
 [[images]]
 ref = "ghcr.io/example/api:1"

@@ -216,7 +216,7 @@ function withPullFixture({ pinned = true, lockText }, fn) {
   const oci = pinned
     ? `identifier = "ghcr.io/art/tool"\ndigest = "${D("a")}"`
     : 'identifier = "ghcr.io/art/tool"\nversion = "1.2.3"\nunresolved = "unauthorized"';
-  writeFileSync(lock, lockText ?? `schema = "cloister/lockfile/v1"\n[inputs.tool.oci]\n${oci}\n`);
+  writeFileSync(lock, lockText ?? `schema = "cloister/lockfile/v2"\n[inputs.tool.oci]\n${oci}\n`);
   writeFileSync(runtime, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$PULL_LOG"\n');
   chmodSync(runtime, 0o755);
   try {
@@ -260,7 +260,7 @@ test("--yes materializes the exact digest-pinned reference", () => {
 
 test("--yes pulls every image a multi-image producer pins, naming each bundle's", () => {
   const lockText = [
-    'schema = "cloister/lockfile/v1"',
+    'schema = "cloister/lockfile/v2"',
     "[inputs.notme.oci]",
     'identifier = "ghcr.io/art/notme"',
     `digest = "${D("a")}"`,
@@ -289,7 +289,7 @@ test("a lock no command reads is refused, naming the file and each row, and noth
   // The pull read the lock its own way: a row with no bundle, or a digest
   // that is not sha256, was skipped, so an image the lock names went unpulled.
   const lockText = [
-    'schema = "cloister/lockfile/v1"',
+    'schema = "cloister/lockfile/v2"',
     "[inputs.tool.oci]",
     'identifier = "ghcr.io/art/tool:1.2"',
     `digest = "${D("a")}"`,
@@ -306,7 +306,7 @@ test("a lock no command reads is refused, naming the file and each row, and noth
     assert.match(r.stderr, /\n {2}- \[inputs\.tool\.oci\]: its identifier "ghcr\.io\/art\/tool:1\.2" writes a tag/);
     assert.equal(existsSync(fixture.log), false);
   });
-  withPullFixture({ lockText: "schema = \"cloister/lockfile/v1\"\n[inputs.tool\n" }, (fixture) => {
+  withPullFixture({ lockText: "schema = \"cloister/lockfile/v2\"\n[inputs.tool\n" }, (fixture) => {
     const r = runPull(["--yes"], fixture);
     assert.equal(r.status, 2, r.stderr);
     assert.ok(r.stderr.startsWith(`pull-inputs: ${fixture.lock} is not read: it is not TOML: `), r.stderr);

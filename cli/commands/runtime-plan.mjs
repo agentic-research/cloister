@@ -359,7 +359,7 @@ export function lowerEnvironment(bundleName, env, dials = new Map()) {
 function microvmRootfs(lock, pin, options) {
   const bundle = options.bundle;
   const oci = pin.oci;
-  const rows = rootfsRows(pin, bundle, { dir: options.dir });
+  const rows = rootfsRows(pin, bundle);
   const pulls = pullable(pin);
   // Where the rows live, for messages: on the row that pins the image
   // (lockedPin), which a bundle shares with every bundle that runs the image.

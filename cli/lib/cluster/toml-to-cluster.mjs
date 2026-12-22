@@ -41,7 +41,7 @@
  */
 
 import { parse as parseToml } from "smol-toml";
-import { loadClusterSchema } from "./cluster-schema.mjs";
+import { issueLines, loadClusterSchema } from "./cluster-schema.mjs";
 import { assertMicrovmConfinement } from "./confinement.mjs";
 import { assertWorkspaces } from "./workspace.mjs";
 import { assertStates } from "./state.mjs";
@@ -589,31 +589,9 @@ function refuseExternalShapes(bundles) {
 
 /**
  * Format a ZodError into a multi-line message that names every
- * field path that failed. Mirrors the shape operators see from
- * the rest of the cloister manifest-validation surface.
+ * field path that failed (`issueLines`).
  */
 function formatZodError(err) {
   if (!Array.isArray(err?.issues)) return String(err);
-  return issueLines(err.issues, []).join("\n");
-}
-
-/**
- * One line per issue, at its full path. A capnp union is a choice of strict
- * objects, each keyed by its member, and the value the parser hands it holds
- * one member (toml-shape.mjs). zod reports a mistake inside that member as the
- * union's own "Invalid input", with each member's issues beside it, and the
- * member that defines the value's key is the one whose issues say what is
- * wrong: every other member reports that key as one it does not recognise.
- */
-function issueLines(issues, prefix) {
-  return issues.flatMap((issue) => {
-    const path = [...prefix, ...issue.path];
-    if (issue.code === "invalid_union" && Array.isArray(issue.errors)) {
-      const defining = issue.errors.filter(
-        (member) => !member.some((i) => i.code === "unrecognized_keys" && i.path.length === 0),
-      );
-      if (defining.length === 1) return issueLines(defining[0], path);
-    }
-    return [`  - ${path.join(".") || "<root>"}: ${issue.message}`];
-  });
+  return issueLines(err.issues).map((line) => `  - ${line}`).join("\n");
 }

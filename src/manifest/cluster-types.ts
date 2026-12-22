@@ -226,7 +226,7 @@ export interface InputSpec {
   /**
    * Optional name of the env-var binding holding the upstream URL
    * (e.g. `"LLO_MCP_URL"`). Threaded through to the
-   * `[[generated_backends]]` row in `cluster.lock.toml` so the
+   * `[[generatedBackends]]` row in `cluster.lock.toml` so the
    * downstream manifest emitter can wire the resulting `mcpProxy`
    * backend to the right binding. Empty string = unset (the resolver
    * still emits the generated backend but with `urlBinding=""`).

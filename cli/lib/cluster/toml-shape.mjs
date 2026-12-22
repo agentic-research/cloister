@@ -11,7 +11,8 @@
 // schema from the capnp one, and toml-to-cluster.mjs reads a cluster.toml into
 // the capnp shape before it validates. Both take the rules from here, so the
 // schema an editor holds a file to and the parser that reads it agree on what
-// the file means:
+// the file means. cluster.lock.toml is read by them too, as the ClusterLock
+// it is (`lockProblems`, cli/lib/oci-artifact.mjs):
 //
 //   - A union. capnp writes `kind: { external: {...} }`. TOML writes the
 //     member as a word, `kind = "external"`, and a member that carries a
@@ -124,6 +125,10 @@ export const TOML_SUGAR = Object.freeze({
 });
 
 const isStruct = (schema) => schema?.type === "object" && isTable(schema.properties);
+// A `$Traits.map` field: a table keyed by name, whose values are each one
+// definition. schema-bridge writes it with no properties of its own.
+const isMap = (schema) =>
+  schema?.type === "object" && !isTable(schema.properties) && isTable(schema.additionalProperties);
 const words = (variants) => variants.map((v) => JSON.stringify(v.tag)).join(", ");
 const kindOf = (v) => (Array.isArray(v) ? "a list" : isTable(v) ? "a table" : typeof v === "string" ? "a string" : `a ${typeof v}`);
 
@@ -149,54 +154,67 @@ function memberOf(table, key, variants, at) {
 }
 
 /**
- * A parsed cluster.toml in the capnp shape, for the schema validation to read.
+ * A parsed TOML document in the capnp shape, for the schema validation to
+ * read: a cluster.toml as a Cluster, or a document of another definition the
+ * schema holds (cluster.lock.toml is a ClusterLock).
  *
  * Each union's word, and its member's table, become the member capnp writes;
  * a member's table the file leaves out is an empty one, and a table of a
  * member the union is not is refused. A struct the file
  * leaves out is an empty table too, so each of its fields takes its default,
  * as capnp reads a struct that is not set, unless the schema states the
- * field's default. Every other value is carried as written, of whatever type,
- * with any key the schema does not define.
+ * field's default. Each value of a map (a `$Traits.map` field, a table keyed
+ * by name) is read as the definition the map holds. Every other value is
+ * carried as written, of whatever type, with any key the schema does not
+ * define. Each key is one of the table's own, so a key that names a property
+ * every object has, `__proto__`, is carried for the schema to refuse.
  *
- * @param {unknown} value a parsed cluster.toml
- * @param {object} [root] defaults to the schema of a Cluster
- * @returns {unknown} the same declaration in the capnp shape
+ * @param {unknown} value a parsed TOML document
+ * @param {string} [definition] the definition it is one of, a Cluster unless
+ *   it says
+ * @returns {unknown} the same document in the capnp shape
  * @throws {Error} when a union's word is left out, is not a word, or names no
  *   member, or a table of another member is written, naming its path in the
  *   file
  */
-export function capnpShape(value, root = CAPNP_SCHEMA) {
+export function capnpShape(value, definition = ROOT) {
+  const root = CAPNP_SCHEMA;
   const walk = (written, node, at) => {
     const { name, schema } = resolveNamed(node, root);
+    const path = (key) => (at ? `${at}.${key}` : key);
     if (schema.type === "array") {
       return Array.isArray(written) ? written.map((item, i) => walk(item, schema.items, `${at}[${i}]`)) : written;
     }
+    if (isMap(schema)) {
+      if (!isTable(written)) return written;
+      return Object.fromEntries(
+        Object.entries(written).map(([key, v]) => [key, walk(v, schema.additionalProperties, path(key))]),
+      );
+    }
     if (!isStruct(schema) || !isTable(written)) return written;
-    const out = {};
+    const out = [];
     const read = new Set();
     for (const [key, field] of Object.entries(schema.properties)) {
-      const here = at ? `${at}.${key}` : key;
+      const here = path(key);
       const fieldSchema = resolve(field, root);
       const variants = taggedUnion(fieldSchema);
       if (variants) {
         const member = memberOf(written, key, variants, here);
-        const tablePath = (tag) => (at ? `${at}.${tag}` : tag);
         for (const other of variants) {
           if (other !== member && !isVoid(other.payload) && Object.hasOwn(written, other.tag)) {
             throw new Error(
-              `${tablePath(other.tag)} is the table of ${key} = "${other.tag}", and ${here} is "${member.tag}": ` +
+              `${path(other.tag)} is the table of ${key} = "${other.tag}", and ${here} is "${member.tag}": ` +
                 `remove the table, or set ${key} = "${other.tag}"`,
             );
           }
         }
         read.add(key);
         if (isVoid(member.payload)) {
-          out[key] = { [member.tag]: null };
+          out.push([key, { [member.tag]: null }]);
         } else {
           read.add(member.tag);
           const table = Object.hasOwn(written, member.tag) ? written[member.tag] : {};
-          out[key] = { [member.tag]: walk(table, member.payload, tablePath(member.tag)) };
+          out.push([key, { [member.tag]: walk(table, member.payload, path(member.tag)) }]);
         }
         continue;
       }
@@ -204,13 +222,13 @@ export function capnpShape(value, root = CAPNP_SCHEMA) {
         read.add(key);
         const sugar = name !== null && Object.hasOwn(TOML_SUGAR, `${name}.${key}`) ? TOML_SUGAR[`${name}.${key}`] : null;
         const rows = sugar ? sugar(written[key], here) : null;
-        out[key] = rows ? rows.map((row) => walk(row.value, fieldSchema.items, row.at)) : walk(written[key], field, here);
+        out.push([key, rows ? rows.map((row) => walk(row.value, fieldSchema.items, row.at)) : walk(written[key], field, here)]);
       } else if (isStruct(fieldSchema) && !Object.hasOwn(field, "default")) {
-        out[key] = walk({}, field, here);
+        out.push([key, walk({}, field, here)]);
       }
     }
-    for (const [key, v] of Object.entries(written)) if (!read.has(key)) out[key] = v;
-    return out;
+    for (const [key, v] of Object.entries(written)) if (!read.has(key)) out.push([key, v]);
+    return Object.fromEntries(out);
   };
-  return walk(value, { $ref: `${REF_PREFIX}${ROOT}` }, "");
+  return walk(value, { $ref: `${REF_PREFIX}${definition}` }, "");
 }

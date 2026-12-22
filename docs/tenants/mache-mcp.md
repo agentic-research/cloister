@@ -10,7 +10,7 @@ pipeline** (the same one `llo`/ley-line-open uses) instead of a single
 hand-written `dynamicTools=true` catch-all backend. mache's own
 `server.json` carries a 6-group `_meta.art.cloister/v1` block
 (navigation, callgraph, lsp, lifecycle, linter, mutate); `task
-cluster:resolve` reads it and emits one `[[generated_backends]]` row
+cluster:resolve` reads it and emits one `[[generatedBackends]]` row
 per group into `cluster.lock.toml`, and `cloister cluster generate`
 (`task cluster:toml`) adds those rows to the `/mcp` route of the
 gateway's declaration, `gateway/gateway.json`.
@@ -20,7 +20,7 @@ resolver wiring: one `[inputs.*]` entry fanning out into several named
 backends, each claiming a disjoint slice of the upstream's tool
 catalog, rather than one backend claiming everything.
 
-## Wire (current as of cloister-2d987e; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
+## Wire (current as of cloister-2d987e; see [`cluster.lock.toml`](../../cluster.lock.toml) `[[generatedBackends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for source of truth)
 
 ```toml
 # cluster.toml

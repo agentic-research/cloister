@@ -10,6 +10,17 @@ import { z } from "zod";
 export const TierSchema = z.enum(["hypervisor", "cluster"]);
 export type Tier = "hypervisor" | "cluster";
 
+export const GeneratedBackendKindSchema = z.enum(["mcpProxy", "udsForward"]);
+export type GeneratedBackendKind = "mcpProxy" | "udsForward";
+
+/** Why a pin records no digest: what the registry answered. */
+export const UnresolvedReasonSchema = z.enum(["absent", "unauthorized", "unreachable"]);
+export type UnresolvedReason = "absent" | "unauthorized" | "unreachable";
+
+/** How LLO's importer treats an image's symbolic links. */
+export const SymlinkModeSchema = z.enum(["preserve", "refuse", "resolve"]);
+export type SymlinkMode = "preserve" | "refuse" | "resolve";
+
 /** Names the cluster. */
 export const ClusterMetadataSchema: z.ZodType<ClusterMetadata> = z.lazy(() =>
   z.object({
@@ -957,6 +968,8 @@ export const GeneratedBackendSchema: z.ZodType<GeneratedBackend> = z.lazy(() =>
     dynamicTools: z.boolean().default(true),
     requiresSession: z.boolean().default(false),
     claims: z.array(z.string()).readonly().default([]),
+    kind: GeneratedBackendKindSchema.default("mcpProxy"),
+    socketPath: z.string().default(""),
   }).strict());
 
 export interface GeneratedBackend {
@@ -969,5 +982,183 @@ export interface GeneratedBackend {
   dynamicTools: boolean;
   requiresSession: boolean;
   claims: readonly string[];
+  kind: GeneratedBackendKind;
+  socketPath: string;
+}
+
+export const LockedInputEntrySchema: z.ZodType<LockedInputEntry> = z.lazy(() =>
+  z.object({
+    key: z.string().default(""),
+    value: LockedInputSchema,
+  }).strict());
+
+export interface LockedInputEntry {
+  key: string;
+  value: LockedInput;
+}
+
+/** An operator's image: a row of [[images]] or [[localBuilds]]. */
+export const OperatorImagePinSchema: z.ZodType<OperatorImagePin> = z.lazy(() =>
+  z.object({
+    /** The image as a bundle declares it ([bundles.external] image). */
+    ref: z.string().default(""),
+    /** Its sha256 digest. */
+    digest: z.string().default(""),
+    /** The rootfs imported from it, one row per platform. */
+    rootfs: z.array(RootfsRowSchema).readonly().default([]),
+  }).strict());
+
+export interface OperatorImagePin {
+  ref: string;
+  digest: string;
+  rootfs: readonly RootfsRow[];
+}
+
+/** cluster.lock.toml: what a cluster.toml resolves to, by digest. */
+export const ClusterLockSchema: z.ZodType<ClusterLock> = z.lazy(() =>
+  z.object({
+    /** The lock's format: cloister/lockfile/v2. */
+    schema: z.string().default(""),
+    /** The name of the cluster the lock was written for. */
+    cluster: z.string().default(""),
+    /** That cluster's version. */
+    version: z.string().default(""),
+    /** Each input cluster.toml declares, resolved, by its name. */
+    inputs: z.record(z.string(), LockedInputSchema).readonly().default({}),
+    /** The backends the inputs' server.json documents declare. */
+    generatedBackends: z.array(GeneratedBackendSchema).readonly().default([]),
+    /** Each operator image that names a registry or writes a digest, pinned. */
+    images: z.array(OperatorImagePinSchema).readonly().default([]),
+    /** Each local build, at the digest of the build to run. */
+    localBuilds: z.array(OperatorImagePinSchema).readonly().default([]),
+  }).strict());
+
+export interface ClusterLock {
+  schema: string;
+  cluster: string;
+  version: string;
+  inputs: Readonly<Record<string, LockedInput>>;
+  generatedBackends: readonly GeneratedBackend[];
+  images: readonly OperatorImagePin[];
+  localBuilds: readonly OperatorImagePin[];
+}
+
+/** An input, resolved: [inputs.<name>]. */
+export const LockedInputSchema: z.ZodType<LockedInput> = z.lazy(() =>
+  z.object({
+    /** The input's ref, as cluster.toml declares it. */
+    ref: z.string().default(""),
+    /** The version cluster.toml declares for it. */
+    resolved: z.string().default(""),
+    /** The sha256 digest of the server.json fetched. */
+    sha256: z.string().default(""),
+    /** The URL or path the server.json was fetched from. */
+    fetchedFrom: z.string().default(""),
+    /** Who signed the server.json; empty until inputs are signed (ADR-0026). */
+    signer: z.string().default(""),
+    /** The server.json's size in bytes. */
+    bytes: z.number().int().nonnegative().default(0),
+    /** The image the server.json names, when it names one. */
+    oci: ImagePinSchema,
+    /** The image of each bundle the server.json says runs one of its images. */
+    ociBundles: z.array(BundleImagePinSchema).readonly().default([]),
+  }).strict());
+
+export interface LockedInput {
+  ref: string;
+  resolved: string;
+  sha256: string;
+  fetchedFrom: string;
+  signer: string;
+  bytes: number;
+  oci: ImagePin;
+  ociBundles: readonly BundleImagePin[];
+}
+
+/** An input's image: [inputs.<name>.oci]. */
+export const ImagePinSchema: z.ZodType<ImagePin> = z.lazy(() =>
+  z.object({
+    /** The image's name, with no tag or digest. */
+    identifier: z.string().default(""),
+    /** The image's tag, when it has one. */
+    version: z.string().default(""),
+    /** The image's sha256 digest. */
+    digest: z.string().default(""),
+    /** Why the pin records no digest. */
+    unresolved: UnresolvedReasonSchema.default("absent"),
+    /** What the registry answered, when it answered. */
+    unresolvedDetail: z.string().default(""),
+    /** The rootfs imported from the image, one row per platform. */
+    rootfs: z.array(RootfsRowSchema).readonly().default([]),
+  }).strict());
+
+export interface ImagePin {
+  identifier: string;
+  version: string;
+  digest: string;
+  unresolved: UnresolvedReason;
+  unresolvedDetail: string;
+  rootfs: readonly RootfsRow[];
+}
+
+/** The image a producer says a bundle runs: [[inputs.<name>.ociBundles]]. */
+export const BundleImagePinSchema: z.ZodType<BundleImagePin> = z.lazy(() =>
+  z.object({
+    /** The bundle that runs the image. */
+    bundle: z.string().default(""),
+    /** The image's name, with no tag or digest. */
+    identifier: z.string().default(""),
+    /** The image's tag, when it has one. */
+    version: z.string().default(""),
+    /** The image's sha256 digest. */
+    digest: z.string().default(""),
+    /** Why the pin records no digest. */
+    unresolved: UnresolvedReasonSchema.default("absent"),
+    /** What the registry answered, when it answered. */
+    unresolvedDetail: z.string().default(""),
+    /** The rootfs imported from the image, one row per platform. */
+    rootfs: z.array(RootfsRowSchema).readonly().default([]),
+    /** The tier the producer says the bundle has, for Inv 14 to compare. */
+    declaredTier: z.string().default(""),
+    /** The kind the producer says the bundle is. */
+    declaredKind: z.string().default(""),
+    /** The HTTP port the producer says the bundle serves. */
+    declaredHttpPort: z.number().int().nonnegative().default(0),
+    /** The IPC socket the producer says the bundle serves. */
+    declaredIpcSocket: z.string().default(""),
+  }).strict());
+
+export interface BundleImagePin {
+  bundle: string;
+  identifier: string;
+  version: string;
+  digest: string;
+  unresolved: UnresolvedReason;
+  unresolvedDetail: string;
+  rootfs: readonly RootfsRow[];
+  declaredTier: string;
+  declaredKind: string;
+  declaredHttpPort: number;
+  declaredIpcSocket: string;
+}
+
+/** A rootfs imported from an image: a row of [[<pin>.rootfs]]. */
+export const RootfsRowSchema: z.ZodType<RootfsRow> = z.lazy(() =>
+  z.object({
+    /** The platform it is for, as LLO read it from the image: os/architecture[/variant]. */
+    platform: z.string().default(""),
+    /** The rootfs, by blake3-256 over its manifest. */
+    digest: z.string().default(""),
+    /** The sha256 digest of the image it was imported from. */
+    image: z.string().default(""),
+    /** How the import treated the image's symbolic links. */
+    symlinks: SymlinkModeSchema.default("preserve"),
+  }).strict());
+
+export interface RootfsRow {
+  platform: string;
+  digest: string;
+  image: string;
+  symlinks: SymlinkMode;
 }
 

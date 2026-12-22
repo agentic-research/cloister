@@ -40,24 +40,34 @@
 // digest; "preserve" (links kept as links, rootfs manifest v2) is the
 // importer's default since LLO v0.30.0 and is omitted.
 //
-// The flat shape before cloister-1c4ef5 (`rootfs = "blake3-256:…"`,
-// `rootfsImage`, `rootfsSymlinks`) is refused by name and never migrated: it
-// does not say which platform its rootfs is for. A re-import replaces it.
+// The lock declares these rows (`struct RootfsRow`, manifest/cluster.capnp),
+// and every command holds a lock to its declaration as it reads it
+// (`heldLock`), so a row here holds those keys alone, each of its type. A
+// rootfs recorded before cloister-1c4ef5 as keys of the pin (`rootfs =
+// "blake3-256:…"`, `rootfsImage`, `rootfsSymlinks`) said no platform, and is
+// refused as any key the lock does not declare is: remove the keys and import
+// again, on each platform the bundle runs on.
 //
 // The source of the import is an on-disk OCI layout or the pinned image pulled
 // from its registry (cloister-727354). The source changes where the blobs come
 // from, not this record: both give the same rootfs.
 
-import { stringify as stringifyToml } from "smol-toml";
-
 import { isPlatform } from "./platform.mjs";
+import { RootfsRowSchema, SymlinkModeSchema } from "../../../src/generated/cluster.zod.ts";
 import { decidedImage, imageName, ociBundleClaims } from "../oci-artifact.mjs";
 // The lock's keys for these rows are core's, with the rule that carries them
-// across a regeneration, and so is its one reading (ADR-0081).
-import { imageTable, LEGACY_ROOTFS_KEYS as LEGACY_KEYS, readLockText, ROOTFS_KEY } from "../cluster/lockfile.mjs";
+// across a regeneration, and so are its one reading and its one writing
+// (ADR-0081).
+import { imageTable, LOCK_SCHEMA, lockText, readLockText, ROOTFS_KEY } from "../cluster/lockfile.mjs";
 
-export const DEFAULT_SYMLINKS = "preserve";
-export const SYMLINK_MODES = Object.freeze(["preserve", "refuse", "resolve"]);
+/** How LLO's importer may treat an image's symbolic links, as the lock declares them (`enum SymlinkMode`). */
+export const SYMLINK_MODES = Object.freeze([...SymlinkModeSchema.options]);
+/**
+ * The mode a row that records none was imported with: the declaration's
+ * default, the importer's own since LLO v0.30.0 (links kept as links). A row
+ * imported with it records none.
+ */
+export const DEFAULT_SYMLINKS = RootfsRowSchema.parse({}).symlinks;
 
 const BLAKE3_PREFIX = "blake3-256:";
 const HEX = "0123456789abcdef";
@@ -169,7 +179,8 @@ function operatorPin(lock, bundle, ref) {
     return absent(
       `${runs}, a local build: it names no registry and writes no digest, so no registry is asked for it ` +
         `(ADR-0083 §2), and cluster.lock.toml records no build of it. Record the build to run as a [[localBuilds]] ` +
-        `row with ref = ${JSON.stringify(ref)} and digest = its OCI layout's manifest digest` +
+        `row with ref = ${JSON.stringify(ref)} and digest = its OCI layout's manifest digest (a lock written by ` +
+        `hand starts schema = ${JSON.stringify(LOCK_SCHEMA)})` +
         (held ? `. ${held}; move that row's digest and rootfs rows to the [[localBuilds]] row` : ""),
     );
   }
@@ -214,81 +225,32 @@ export function lockedOci(lock, bundle, cluster) {
   return lockedPin(lock, bundle, cluster).oci;
 }
 
-/** The flat, platform-less keys `oci` carries (`rootfsImage`, `rootfsSymlinks`). */
-function legacyKeysIn(oci) {
-  return LEGACY_KEYS.filter((k) => oci?.[k] !== undefined);
-}
-
-/** True when `oci` carries the flat, platform-less rootfs shape and no rows. */
-function isLegacyShape(oci) {
-  return !Array.isArray(oci?.[ROOTFS_KEY]) &&
-    (typeof oci?.[ROOTFS_KEY] === "string" || legacyKeysIn(oci).length > 0);
-}
-
-/**
- * Refuse rows AND flat keys in one pin. Neither shape can be trusted over the
- * other (a hand merge, or an old writer touching a new lock), and an import
- * must not collapse them: that would drop other platforms' rows.
- */
-function assertNotMixed(pin, bundle) {
-  const stray = legacyKeysIn(pin?.oci);
-  if (Array.isArray(pin?.oci?.[ROOTFS_KEY]) && stray.length > 0) {
-    throw new Error(
-      `bundle "${bundle}" records BOTH ${pin.rows} rows and the old flat ` +
-        `key(s) ${stray.join(", ")} in ${pin.table}. A lock holds one shape; the rows are ` +
-        `the current one. Remove ${stray.join(" and ")} from ${pin.table} by hand, after ` +
-        `checking the rows are what you expect.`,
-    );
-  }
-}
-
 /**
  * The recorded rootfs rows on `pin` (a `lockedPin` result) for `bundle`:
  * `[{platform, digest, image, symlinks}]`, empty when none is recorded.
  *
- * Checked here, for every row: that `rootfs` is a list; that `platform` is
- * `os/architecture[/variant]` and appears once; and that `symlinks` is a
- * known mode — so a hand-edited value is refused before it is echoed into a
- * command line. NOT checked here: `digest` (blake3-256) and `image` (equal to
- * the pin), which `runtime plan` checks on the row it selects.
- *
- * Refuses by name the flat pre-cloister-1c4ef5 shape (with the command that
- * replaces it) and a mix of rows and flat keys.
+ * The pin is a row of a lock read as every command reads one (`heldLock`), so
+ * each row holds the keys `struct RootfsRow` declares, each of its type, and
+ * its `symlinks` is a mode the importer takes. Checked here, for every row:
+ * that `platform` is `os/architecture[/variant]` and appears once, so a
+ * hand-edited value is refused before it is echoed into a command line. NOT
+ * checked here: `digest` (blake3-256) and `image` (equal to the pin), which
+ * `runtime plan` checks on the row it selects.
  */
-export function rootfsRows(pin, bundle, { dir } = {}) {
-  const oci = pin?.oci;
-  assertNotMixed(pin, bundle);
-  if (!oci || oci[ROOTFS_KEY] === undefined && !isLegacyShape(oci)) return [];
-  if (isLegacyShape(oci)) {
-    const symlinks = SYMLINK_MODES.includes(oci.rootfsSymlinks) ? oci.rootfsSymlinks : DEFAULT_SYMLINKS;
-    throw new Error(
-      `bundle "${bundle}" records its rootfs in the old flat shape (${pin.table} ` +
-        `${ROOTFS_KEY} = "…" / rootfsImage), which does not say which platform it is for, so it ` +
-        `is not migrated. Re-import on each platform you run it on; that replaces it with ` +
-        `${pin.rows}:\n  ${importCommand(bundle, dir, symlinks, pullable(pin))}`,
-    );
-  }
-  const rows = oci[ROOTFS_KEY];
-  if (!Array.isArray(rows)) {
-    throw new Error(`bundle "${bundle}"'s ${pin.table} ${ROOTFS_KEY} must be a list of rows`);
-  }
+export function rootfsRows(pin, bundle) {
+  const rows = pin?.oci?.[ROOTFS_KEY];
+  if (rows === undefined) return [];
   const seen = new Set();
   return rows.map((row, i) => {
     const where = `${pin.rows} row ${i + 1}`;
-    if (!isPlatform(row?.platform)) {
-      throw new Error(`${where} has platform ${JSON.stringify(row?.platform)}, not os/architecture[/variant]`);
+    if (!isPlatform(row.platform)) {
+      throw new Error(`${where} has platform ${JSON.stringify(row.platform)}, not os/architecture[/variant]`);
     }
     if (seen.has(row.platform)) {
       throw new Error(`${where} repeats platform ${row.platform}; each platform has one row`);
     }
     seen.add(row.platform);
-    const symlinks = row.symlinks ?? DEFAULT_SYMLINKS;
-    if (!SYMLINK_MODES.includes(symlinks)) {
-      throw new Error(
-        `${where} records symlinks = ${JSON.stringify(symlinks)}; it must be one of ${SYMLINK_MODES.join(", ")}`,
-      );
-    }
-    return { platform: row.platform, digest: row.digest, image: row.image ?? null, symlinks };
+    return { platform: row.platform, digest: row.digest, image: row.image ?? null, symlinks: row.symlinks ?? DEFAULT_SYMLINKS };
   });
 }
 
@@ -328,29 +290,29 @@ export function importCommand(bundle, dir, symlinks = DEFAULT_SYMLINKS, pulls = 
 /**
  * Record an import result in the lock text. Pure: returns the new text and
  * whether anything changed (idempotent — re-importing the same image with the
- * same policy yields the same rootfs and an unchanged lock).
+ * same policy yields the same rootfs and an unchanged lock). A lock that
+ * changes is written in this cloister's format (`lockText`), whatever format
+ * it was read in.
  *
  * Adds or replaces ONLY the row(s) for `platform`: every row whose platform
  * overlaps it (`linux/arm64` and `linux/arm64/v8`, which one host would both
  * select) is replaced, so a re-import repairs what plan would refuse as
- * ambiguous. Every other platform's row is kept. A flat pre-cloister-1c4ef5
- * record is replaced (the fresh import says which platform it is for; the old
- * one did not). Rows mixed with flat keys are refused, never collapsed.
+ * ambiguous. Every other platform's row is kept.
  *
  * Refuses when the lock does not pin `bundle`'s image, the import was of a
  * different image than the one pinned in THIS text (callers pass the lock as
  * re-read after the import, so a pin that moved meanwhile is caught), or the
  * importer reported no platform.
  *
- * @param {string} lockText
+ * @param {string} current the lock's text
  * @param {{cluster: object, bundle: string, image: string, rootfs: string, symlinks: string, platform: string}} rec
  *   `cluster` is the validated cluster, which says which image the bundle runs
  * @param {(platform: string, candidates: string[]) => {admitted: string[], overlapping: string[]}} admits
  *   answers platform overlap (the host runtime's `platform-admits`); needed only to replace rows
  * @returns {{text: string, changed: boolean, previous: string|null}}
  */
-export function recordRootfs(lockText, { cluster, bundle, image, rootfs, symlinks, platform }, admits) {
-  const lock = readLockText(lockText, "cluster.lock.toml");
+export function recordRootfs(current, { cluster, bundle, image, rootfs, symlinks, platform }, admits) {
+  const lock = readLockText(current, "cluster.lock.toml");
   const pin = lockedPin(lock, bundle, cluster);
   const oci = pin.oci;
   if (oci === null) throw new Error(pin.why);
@@ -377,20 +339,13 @@ export function recordRootfs(lockText, { cluster, bundle, image, rootfs, symlink
   const row = { platform, digest: rootfs, image };
   if (symlinks !== DEFAULT_SYMLINKS) row.symlinks = symlinks;
 
-  assertNotMixed(pin, bundle);
-  if (isLegacyShape(oci)) {
-    const previous = typeof oci[ROOTFS_KEY] === "string" ? oci[ROOTFS_KEY] : null;
-    for (const key of LEGACY_KEYS) delete oci[key];
-    oci[ROOTFS_KEY] = [row];
-    return { text: stringifyToml(lock), changed: true, previous };
-  }
-  const rows = Array.isArray(oci[ROOTFS_KEY]) ? oci[ROOTFS_KEY] : [];
+  const rows = oci[ROOTFS_KEY] ?? [];
   if (typeof admits !== "function") throw new Error("internal: recordRootfs needs admits");
   const { overlapping } = admits(
     platform,
-    rows.map((r) => r?.platform).filter((p) => typeof p === "string"),
+    rows.map((r) => r.platform),
   );
-  const replaced = rows.filter((r) => overlapping.includes(r?.platform));
+  const replaced = rows.filter((r) => overlapping.includes(r.platform));
   const [only] = replaced;
   if (
     replaced.length === 1 &&
@@ -399,14 +354,14 @@ export function recordRootfs(lockText, { cluster, bundle, image, rootfs, symlink
     only.image === image &&
     (only.symlinks ?? DEFAULT_SYMLINKS) === symlinks
   ) {
-    return { text: lockText, changed: false, previous: only.digest };
+    return { text: current, changed: false, previous: only.digest };
   }
   const next = rows.filter((r) => !replaced.includes(r));
   next.push(row);
   next.sort((x, y) => (x.platform < y.platform ? -1 : x.platform > y.platform ? 1 : 0));
   oci[ROOTFS_KEY] = next;
   return {
-    text: stringifyToml(lock),
+    text: lockText(lock),
     changed: true,
     previous: replaced.length ? replaced.map((r) => r.digest).join(", ") : null,
   };

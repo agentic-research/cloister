@@ -45,7 +45,7 @@ tier = "cluster"
 image = "${image}"
 `;
 const toml = (...bundles) => `[metadata]\nname = "locked"\nversion = "0.1.0"\n\n${bundles.join("")}`;
-const lock = (rows) => `schema = "cloister/lockfile/v1"\n${rows.map(([ref, digest]) => `\n[[images]]\nref = "${ref}"\ndigest = "${digest}"\n`).join("")}`;
+const lock = (rows) => `schema = "cloister/lockfile/v2"\n${rows.map(([ref, digest]) => `\n[[images]]\nref = "${ref}"\ndigest = "${digest}"\n`).join("")}`;
 
 /** Generate the committed compose file as `cluster generate` does, and return its services. */
 async function committed(dir) {
@@ -202,7 +202,7 @@ test("`cluster k8s --locked` refuses a manifest lowered before its image was pin
 // lowering writes it, by the digest the lock pins, and --locked holds the
 // manifest to it as every placement decides it (ADR-0083 §1).
 const NAMED_BY_INPUT = LOWER.replace('image = "example.com/orders:1"\n', "").replace("[[bundles]]", '[inputs.orders]\nref = "file:///orders/server.json"\n\n[[bundles]]');
-const INPUT_LOCK = `schema = "cloister/lockfile/v1"\n\n[inputs.orders.oci]\nidentifier = "example.com/orders"\ndigest = "${A}"\n`;
+const INPUT_LOCK = `schema = "cloister/lockfile/v2"\n\n[inputs.orders.oci]\nidentifier = "example.com/orders"\ndigest = "${A}"\n`;
 
 test("a bundle whose image its input names is lowered by the lock's digest, and --locked holds its manifest to it", async () => {
   await inDir({ "cluster.toml": NAMED_BY_INPUT, "cluster.lock.toml": INPUT_LOCK }, async (dir) => {

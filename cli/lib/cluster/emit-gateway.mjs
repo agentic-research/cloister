@@ -4,7 +4,7 @@
 // gateway/gateway.json, the gateway's declaration (ADR-0090 §2): the
 // `Cloister.Gateway` value of manifest/cloister.capnp in capnp's JSON form,
 // rendered from cluster.toml's [[routes]] and [gateway] and the lock's
-// [[generated_backends]] rows. `cloister cluster generate` writes it into a
+// [[generatedBackends]] rows. `cloister cluster generate` writes it into a
 // cluster directory, and the gateway reads it when it starts: on workerd from
 // gateway/config.capnp beside it, which embeds it, and on Cloudflare from the
 // import built into the Worker (src/cloudflare.ts).
@@ -21,6 +21,7 @@
 // file only when it is set, so a file a newer `cloister` writes stays
 // readable by an older gateway unless it uses what the older one lacks.
 
+import { heldLock } from "../oci-artifact.mjs";
 import { loadClusterSchema } from "./cluster-schema.mjs";
 import { GATEWAY_DIRECTORY, GATEWAY_FILES } from "./gateway-host.mjs";
 
@@ -75,38 +76,23 @@ async function load() {
 // ── The lock's generated backends ─────────────────────────────────────────
 
 /**
- * The `[[generated_backends]]` rows of `lock`, the lock read from `where` as
- * every command reads it (`readLock`, ./lockfile.mjs), each read by the
- * schema cluster.capnp declares for it (`struct GeneratedBackend`): a key it
- * does not define is refused, and one a row leaves out takes the schema's
- * default, so a lock written before a field existed still reads. `cloister
- * cluster resolve` writes one row per group an input's server.json declares
- * (cloister-05334b). A lock with no rows, or `{}` for none, has none.
+ * The `[[generatedBackends]]` rows of `lock`, the lock read from `where` as
+ * every command reads it (`readLock`, ./lockfile.mjs), which holds each row
+ * to the struct cluster.capnp declares for it (`struct GeneratedBackend`,
+ * `heldLock`), each with the schema's default for a field it leaves out, so a
+ * lock written before a field existed still reads. `cloister cluster resolve`
+ * writes one row per group an input's server.json declares (cloister-05334b).
+ * A lock with no rows, or `{}` for none, has none.
  *
  * @param {object} lock
  * @param {string} where the file the lock was read from, for a message
  * @returns {Promise<Array<import("../../../src/generated/cluster.zod.ts").GeneratedBackend>>}
  */
 export async function lockedGeneratedBackends(lock, where) {
-  const rows = lock.generated_backends ?? [];
-  if (!Array.isArray(rows)) {
-    throw new Error(`${where}: generated_backends is not an array of tables`);
-  }
+  const rows = heldLock(lock, where).generatedBackends ?? [];
   if (rows.length === 0) return [];
   const { GeneratedBackendSchema } = await loadClusterSchema();
-  return rows.map((row) => {
-    const parsed = GeneratedBackendSchema.safeParse(row);
-    if (!parsed.success) {
-      const issue = parsed.error.issues[0];
-      const name = row && typeof row === "object" && typeof row.name === "string" ? row.name : "(unnamed)";
-      const field = issue.path.length > 0 ? ` field ${JSON.stringify(issue.path.map(String).join("."))}` : "";
-      throw new Error(`${where}: [[generated_backends]] row ${JSON.stringify(name)}${field}: ${issue.message}`);
-    }
-    if (parsed.data.name === "") {
-      throw new Error(`${where}: a [[generated_backends]] row has no name`);
-    }
-    return parsed.data;
-  });
+  return rows.map((row) => GeneratedBackendSchema.parse(row));
 }
 
 // ── The render ────────────────────────────────────────────────────────────
@@ -231,6 +217,13 @@ function holdsAnyValue(value) {
  * operator can remove it. Two inputs may name a group alike, since
  * meta-groups.md makes a group's name unique only within one server.json, so
  * the later input's row is named `<input>/<name>` and both keep their tools.
+ *
+ * A udsForward row, which an input whose connection is a unix socket writes
+ * (ADR-0051 §3), is refused by its input. The gateway lists a generated
+ * backend's tools by asking its upstream (`dynamicTools`), and reaches a
+ * socket through the companion, whose wire carries a tool call and its result
+ * alone (wire/cloister.capnp), so the backend would list no tool. It is not
+ * rendered as one that lists none (ADR-0051, amended 2026-12-22).
  */
 function withGeneratedBackends(value, rows, warn) {
   if (rows.length === 0) return value;
@@ -249,6 +242,15 @@ function withGeneratedBackends(value, rows, warn) {
   /** @type {Map<string, string>} name → the input whose row has it */
   const generatedBy = new Map();
   for (const row of rows) {
+    if (row.kind === "udsForward") {
+      throw new TypeError(
+        `cluster.lock.toml generates backend "${row.name}" for input "${row.input}", whose connection is a unix socket ` +
+        "(ADR-0051 §3), and the gateway cannot list that backend's tools: it lists a generated backend's tools by " +
+        "asking its upstream, and the companion it reaches a socket through carries a tool call and its result alone " +
+        "(wire/cloister.capnp). The row is refused rather than rendered as a backend that lists no tool " +
+        "(ADR-0051, amended 2026-12-22).",
+      );
+    }
     let name = row.name;
     const prior = generatedBy.get(name);
     if (prior !== undefined && prior === row.input) {

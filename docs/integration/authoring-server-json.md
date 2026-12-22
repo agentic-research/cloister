@@ -181,7 +181,7 @@ your server.json  ──cloister add──▶  [inputs.<name>] in cluster.toml
                                         task cluster:resolve
                                              │  (fetch + hash + parse _meta)
                                              ▼
-                                     cluster.lock.toml  (pinned sha256 + generated_backends)
+                                     cluster.lock.toml  (pinned sha256 + generatedBackends)
                                              │
                                         task cluster:toml
                                              ▼

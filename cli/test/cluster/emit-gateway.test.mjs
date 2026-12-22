@@ -26,7 +26,7 @@ import {
   minimalForm,
 } from "../../lib/cluster/emit-gateway.mjs";
 import { ClusterGenerationError, generateClusterArtifacts } from "../../lib/cluster/generate.mjs";
-import { readLock } from "../../lib/cluster/lockfile.mjs";
+import { LOCK_SCHEMA, readLock } from "../../lib/cluster/lockfile.mjs";
 import { stringsIn } from "../fixtures/parsed.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -97,10 +97,10 @@ path = "/vault/proxy"
 bundleIdName = ""
 `;
 const clusterToml = (...parts) => `[metadata]\nname = "gateway-test"\nversion = "0.0.0"\n${parts.join("")}`;
-const lockToml = (...rows) => `schema = "cloister/lockfile/v1"\n${rows.join("")}`;
+const lockToml = (...rows) => `schema = "${LOCK_SCHEMA}"\n${rows.join("")}`;
 
 const VALID_ROW = `
-[[generated_backends]]
+[[generatedBackends]]
 input = "llo"
 name = "probe"
 handlesPrefix = "probe_"
@@ -113,7 +113,7 @@ claims = ["a_tool"]
 `;
 
 const generatedRow = ({ input, name, handlesPrefix, claims, urlBinding = "LLO_MCP_URL", serviceBinding = "LSP_MCP" }) => `
-[[generated_backends]]
+[[generatedBackends]]
 input = "${input}"
 name = "${name}"
 handlesPrefix = "${handlesPrefix}"
@@ -126,13 +126,14 @@ serviceBinding = "${serviceBinding}"
 const mcpBackends = (gateway) => gateway.routes.find((r) => "mcp" in r.kind).kind.mcp.backends;
 const backendNamed = (gateway, name) => mcpBackends(gateway).find((b) => b.name === name);
 
-// ── A [[generated_backends]] row is read by its schema (cloister-71a9f4) ──
+// ── A [[generatedBackends]] row is read by its schema (cloister-71a9f4) ──
 //
 // Each field was once read as `typeof x === "string" ? x : ""`, which made a
 // typo'd key (`handlesPrefixx`) and a wrong type (`handlesPrefix = 42`) both
 // read as a legitimate empty prefix: a clean build, and a backend matching
 // nothing. A row is now read by `struct GeneratedBackend` in
-// manifest/cluster.capnp, as schema-bridge generates it.
+// manifest/cluster.capnp, as schema-bridge generates it, where every command
+// reads the lock (`heldLock`), so `cluster generate` refuses it as each does.
 
 test("a well-formed row is an mcpProxy backend on /mcp, with the fields the row writes", async (t) => {
   const { gateway } = await generated({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(VALID_ROW) }, t);
@@ -153,7 +154,7 @@ test("a well-formed row is an mcpProxy backend on /mcp, with the fields the row 
 test("a row that leaves fields out takes the schema's defaults, so a lock written before a field existed still reads", async (t) => {
   // handlesPrefix is written because a row with neither a prefix nor claims
   // is unroutable, which is refused on its own grounds (below).
-  const row = `\n[[generated_backends]]\ninput = "llo"\nname = "probe"\nhandlesPrefix = "probe_"\n`;
+  const row = `\n[[generatedBackends]]\ninput = "llo"\nname = "probe"\nhandlesPrefix = "probe_"\n`;
   const { gateway } = await generated({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(row) }, t);
   const proxy = backendNamed(gateway, "probe").kind.mcpProxy;
   // cluster.capnp defaults `dynamicTools` to true, not to its type's zero.
@@ -163,26 +164,31 @@ test("a row that leaves fields out takes the schema's defaults, so a lock writte
 });
 
 for (const [what, from, to, message] of [
-  ["a typo'd field name", "handlesPrefix =", "handlesPrefixx =", /row "probe": Unrecognized key: "handlesPrefixx"/],
-  ["`claim` for `claims`", "claims =", "claim =", /row "probe": Unrecognized key: "claim"/],
-  ["a handlesPrefix that is not a string", 'handlesPrefix = "probe_"', "handlesPrefix = 42", /row "probe" field "handlesPrefix": Invalid input: expected string, received number/],
-  ["a claims that is not an array", 'claims = ["a_tool"]', 'claims = "a_tool"', /row "probe" field "claims": Invalid input: expected array/],
-  ["a claim that is not a string", 'claims = ["a_tool"]', 'claims = ["a_tool", 7]', /row "probe" field "claims\.1": Invalid input: expected string, received number/],
-  ["a dynamicTools that is a string", "dynamicTools = true", 'dynamicTools = "false"', /row "probe" field "dynamicTools": Invalid input: expected boolean/],
+  ["a typo'd field name", "handlesPrefix =", "handlesPrefixx =", 'generatedBackends.0: Unrecognized key: "handlesPrefixx"'],
+  ["`claim` for `claims`", "claims =", "claim =", 'generatedBackends.0: Unrecognized key: "claim"'],
+  ["a handlesPrefix that is not a string", 'handlesPrefix = "probe_"', "handlesPrefix = 42", "generatedBackends.0.handlesPrefix: Invalid input: expected string, received number"],
+  ["a claims that is not an array", 'claims = ["a_tool"]', 'claims = "a_tool"', "generatedBackends.0.claims: Invalid input: expected array, received string"],
+  ["a claim that is not a string", 'claims = ["a_tool"]', 'claims = ["a_tool", 7]', "generatedBackends.0.claims.1: Invalid input: expected string, received number"],
+  ["a dynamicTools that is a string", "dynamicTools = true", 'dynamicTools = "false"', "generatedBackends.0.dynamicTools: Invalid input: expected boolean, received string"],
+  ["a kind no backend is", 'serviceBinding = ""', 'serviceBinding = ""\nkind = "tcp"', 'generatedBackends.0.kind: Invalid option: expected one of "mcpProxy"|"udsForward"'],
+  ["a socket on a row reached by a binding", 'serviceBinding = ""', 'serviceBinding = ""\nsocketPath = "/run/probe.sock"',
+    '[[generatedBackends]] row 1 (name "probe"): it writes socketPath, which only a udsForward row reads, and it is an mcpProxy row (it names no kind)'],
 ]) {
   test(`${what} in a row is refused, naming the lock and the row`, async (t) => {
     const lock = VALID_ROW.replace(from, () => to);
     assert.notEqual(lock, VALID_ROW, `the case must change the row: ${from}`);
-    const text = await refusal({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(lock) }, t);
-    assert.match(text, /cluster\.lock\.toml: \[\[generated_backends\]\] row /);
-    assert.match(text, message);
+    const files = { "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(lock) };
+    const text = await refusal(files, t);
+    assert.ok(text.includes(`cluster.lock.toml is not read: no writer of the lock writes this row`), text);
+    assert.ok(text.includes(`\n  - ${message}\n`), text);
   });
 }
 
 test("a row with no name is refused rather than left out", async (t) => {
-  const row = `\n[[generated_backends]]\ninput = "llo"\nhandlesPrefix = "probe_"\n`;
+  const row = `\n[[generatedBackends]]\ninput = "llo"\nhandlesPrefix = "probe_"\n`;
   const text = await refusal({ "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(row) }, t);
-  assert.match(text, /cluster\.lock\.toml: a \[\[generated_backends\]\] row has no name/);
+  assert.ok(text.includes("cluster.lock.toml is not read: "), text);
+  assert.ok(text.includes("\n  - [[generatedBackends]] row 1: it names no backend\n"), text);
 });
 
 test("the shipped cluster.lock.toml's rows read", async () => {
@@ -273,6 +279,32 @@ test("two inputs generating a backend of one name both keep it: the later input'
   assert.deepEqual(backendNamed(gateway, "mache/lsp").kind.mcpProxy.claims, ["get_type_info", "get_diagnostics"]);
   assert.equal(warnings.length, 1, warnings.join("\n"));
   assert.match(warnings[0], /generated backend "lsp" comes from input "llo" and input "mache"; the second is named "mache\/lsp"/);
+});
+
+// ADR-0051 §3: an input whose connection is a unix socket writes a udsForward
+// row. The lock declares it, so it reads, and the gateway could not list the
+// backend's tools, so generate refuses it by its input.
+test("a udsForward row reads, and generate refuses it by its input rather than render a backend that lists no tool", async (t) => {
+  const row = `
+[[generatedBackends]]
+input = "local"
+name = "local"
+handlesPrefix = ""
+claims = []
+dynamicTools = true
+kind = "udsForward"
+socketPath = "/run/local/mcp.sock"
+`;
+  const files = { "cluster.toml": clusterToml(HEALTH, MCP), "cluster.lock.toml": lockToml(row) };
+  const dir = clusterDir(files, t);
+  const path = join(dir, "cluster.lock.toml");
+  assert.deepEqual(
+    (await lockedGeneratedBackends(readLock(path), path)).map(({ kind, socketPath }) => ({ kind, socketPath })),
+    [{ kind: "udsForward", socketPath: "/run/local/mcp.sock" }],
+  );
+  const text = await refusal(files, t);
+  assert.ok(!text.includes("is not read"), text);
+  assert.ok(text.includes('cluster.lock.toml generates backend "local" for input "local", whose connection is a unix socket (ADR-0051 §3), and the gateway cannot list that backend\'s tools'), text);
 });
 
 test("one input generating a backend of one name twice is refused", async (t) => {

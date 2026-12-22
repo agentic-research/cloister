@@ -14,7 +14,7 @@ unprefixed group covering all four tools — the resolver-fallback shape
 this doc's own onboarding surfaced a real gap in (see "Resolver
 requirement" below), not a real partitioning need.
 
-## Wire (see [`cluster.toml`](../../cluster.toml), and [`cluster.lock.toml`](../../cluster.lock.toml) `[[generated_backends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for what it resolves to)
+## Wire (see [`cluster.toml`](../../cluster.toml), and [`cluster.lock.toml`](../../cluster.lock.toml) `[[generatedBackends]]` + [`gateway/gateway.json`](../../gateway/gateway.json) for what it resolves to)
 
 ```toml
 # cluster.toml
@@ -33,12 +33,12 @@ never reads the `ref`: `gateway/gateway.json` is written from the backend
 
 `task cluster:resolve` reads canonical-hours' `server.json`
 `_meta.art.cloister/v1.groups[]` (one group, name `canonical-hours`,
-empty `advertisedPrefix`) and derives a single `[[generated_backends]]`
+empty `advertisedPrefix`) and derives a single `[[generatedBackends]]`
 row, which takes the input's two bindings:
 
 ```toml
 # cluster.lock.toml
-[[generated_backends]]
+[[generatedBackends]]
 input = "canonical-hours"
 name = "canonical-hours"
 handlesPrefix = ""
@@ -65,7 +65,7 @@ canonical-hours' `server.json` originally declared only
 `_meta.art.cloister/v1.tenancy` (external/untrusted, no
 `shares_workerd_with`) — no `groups[]`. `cli/lib/cluster/resolve-inputs.mjs`
 accepts that (the documented "single-backend fallback," a warning not
-an error) and emits a `generated_backends` row with empty
+an error) and emits a `[[generatedBackends]]` row with empty
 `handlesPrefix` **and** empty `claims`. That row is what the resolver
 produces — but `wrangler dev` genuinely refused to boot on it:
 

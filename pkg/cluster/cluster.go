@@ -16,6 +16,31 @@ const (
 	TierCluster    Tier = "cluster"
 )
 
+type GeneratedBackendKind string
+
+const (
+	GeneratedBackendKindMcpProxy   GeneratedBackendKind = "mcpProxy"
+	GeneratedBackendKindUdsForward GeneratedBackendKind = "udsForward"
+)
+
+// Why a pin records no digest: what the registry answered.
+type UnresolvedReason string
+
+const (
+	UnresolvedReasonAbsent       UnresolvedReason = "absent"
+	UnresolvedReasonUnauthorized UnresolvedReason = "unauthorized"
+	UnresolvedReasonUnreachable  UnresolvedReason = "unreachable"
+)
+
+// How LLO's importer treats an image's symbolic links.
+type SymlinkMode string
+
+const (
+	SymlinkModePreserve SymlinkMode = "preserve"
+	SymlinkModeRefuse   SymlinkMode = "refuse"
+	SymlinkModeResolve  SymlinkMode = "resolve"
+)
+
 // Names the cluster.
 type ClusterMetadata struct {
 	// The cluster's name. Required. Appears in container labels.
@@ -757,13 +782,122 @@ type InspectCrd struct {
 }
 
 type GeneratedBackend struct {
-	Name            string   `json:"name"`
-	Input           string   `json:"input"`
-	HandlesPrefix   string   `json:"handlesPrefix"`
-	StripPrefix     string   `json:"stripPrefix"`
-	UrlBinding      string   `json:"urlBinding"`
-	ServiceBinding  string   `json:"serviceBinding"`
-	DynamicTools    bool     `json:"dynamicTools"`
-	RequiresSession bool     `json:"requiresSession"`
-	Claims          []string `json:"claims"`
+	Name            string               `json:"name"`
+	Input           string               `json:"input"`
+	HandlesPrefix   string               `json:"handlesPrefix"`
+	StripPrefix     string               `json:"stripPrefix"`
+	UrlBinding      string               `json:"urlBinding"`
+	ServiceBinding  string               `json:"serviceBinding"`
+	DynamicTools    bool                 `json:"dynamicTools"`
+	RequiresSession bool                 `json:"requiresSession"`
+	Claims          []string             `json:"claims"`
+	Kind            GeneratedBackendKind `json:"kind"`
+	SocketPath      string               `json:"socketPath"`
+}
+
+type LockedInputEntry struct {
+	Key   string      `json:"key"`
+	Value LockedInput `json:"value"`
+}
+
+// An operator's image: a row of [[images]] or [[localBuilds]].
+type OperatorImagePin struct {
+	// The image as a bundle declares it ([bundles.external] image).
+	Ref string `json:"ref"`
+	// Its sha256 digest.
+	Digest string `json:"digest"`
+	// The rootfs imported from it, one row per platform.
+	Rootfs []RootfsRow `json:"rootfs"`
+}
+
+// cluster.lock.toml: what a cluster.toml resolves to, by digest.
+type ClusterLock struct {
+	// The lock's format: cloister/lockfile/v2.
+	Schema string `json:"schema"`
+	// The name of the cluster the lock was written for.
+	Cluster string `json:"cluster"`
+	// That cluster's version.
+	Version string `json:"version"`
+	// Each input cluster.toml declares, resolved, by its name.
+	Inputs map[string]LockedInput `json:"inputs"`
+	// The backends the inputs' server.json documents declare.
+	GeneratedBackends []GeneratedBackend `json:"generatedBackends"`
+	// Each operator image that names a registry or writes a digest, pinned.
+	Images []OperatorImagePin `json:"images"`
+	// Each local build, at the digest of the build to run.
+	LocalBuilds []OperatorImagePin `json:"localBuilds"`
+}
+
+// An input, resolved: [inputs.<name>].
+type LockedInput struct {
+	// The input's ref, as cluster.toml declares it.
+	Ref string `json:"ref"`
+	// The version cluster.toml declares for it.
+	Resolved string `json:"resolved"`
+	// The sha256 digest of the server.json fetched.
+	Sha256 string `json:"sha256"`
+	// The URL or path the server.json was fetched from.
+	FetchedFrom string `json:"fetchedFrom"`
+	// Who signed the server.json; empty until inputs are signed (ADR-0026).
+	Signer string `json:"signer"`
+	// The server.json's size in bytes.
+	Bytes uint64 `json:"bytes"`
+	// The image the server.json names, when it names one.
+	Oci ImagePin `json:"oci"`
+	// The image of each bundle the server.json says runs one of its images.
+	OciBundles []BundleImagePin `json:"ociBundles"`
+}
+
+// An input's image: [inputs.<name>.oci].
+type ImagePin struct {
+	// The image's name, with no tag or digest.
+	Identifier string `json:"identifier"`
+	// The image's tag, when it has one.
+	Version string `json:"version"`
+	// The image's sha256 digest.
+	Digest string `json:"digest"`
+	// Why the pin records no digest.
+	Unresolved UnresolvedReason `json:"unresolved"`
+	// What the registry answered, when it answered.
+	UnresolvedDetail string `json:"unresolvedDetail"`
+	// The rootfs imported from the image, one row per platform.
+	Rootfs []RootfsRow `json:"rootfs"`
+}
+
+// The image a producer says a bundle runs: [[inputs.<name>.ociBundles]].
+type BundleImagePin struct {
+	// The bundle that runs the image.
+	Bundle string `json:"bundle"`
+	// The image's name, with no tag or digest.
+	Identifier string `json:"identifier"`
+	// The image's tag, when it has one.
+	Version string `json:"version"`
+	// The image's sha256 digest.
+	Digest string `json:"digest"`
+	// Why the pin records no digest.
+	Unresolved UnresolvedReason `json:"unresolved"`
+	// What the registry answered, when it answered.
+	UnresolvedDetail string `json:"unresolvedDetail"`
+	// The rootfs imported from the image, one row per platform.
+	Rootfs []RootfsRow `json:"rootfs"`
+	// The tier the producer says the bundle has, for Inv 14 to compare.
+	DeclaredTier string `json:"declaredTier"`
+	// The kind the producer says the bundle is.
+	DeclaredKind string `json:"declaredKind"`
+	// The HTTP port the producer says the bundle serves.
+	DeclaredHttpPort uint16 `json:"declaredHttpPort"`
+	// The IPC socket the producer says the bundle serves.
+	DeclaredIpcSocket string `json:"declaredIpcSocket"`
+}
+
+// A rootfs imported from an image: a row of [[<pin>.rootfs]].
+type RootfsRow struct {
+	// The platform it is for, as LLO read it from the image: os/architecture[/variant].
+	Platform string `json:"platform"`
+	// The rootfs, by blake3-256 over its manifest.
+	Digest string `json:"digest"`
+	// The sha256 digest of the image it was imported from.
+	Image string `json:"image"`
+	// How the import treated the image's symbolic links.
+	Symlinks SymlinkMode `json:"symlinks"`
 }
