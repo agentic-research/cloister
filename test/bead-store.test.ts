@@ -6,13 +6,15 @@
 // arguments the tool's schema refuses are JSON-RPC errors, with the codes
 // JSON-RPC and MCP give them. A tool that runs answers MCP's CallToolResult,
 // and its own failure, a bead the store does not hold, is in it, with
-// `isError` set and nothing written.
+// `isError` set and nothing written. A store started on a table made before
+// the table gained `content_hash` adds the column, read from the table's
+// columns as SQLite lists them.
 
 import { env, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it } from "vitest";
 
 import { INVALID_PARAMS } from "../src/backends.ts";
-import { beadStoreStub, type BeadStore } from "../src/beads.ts";
+import { BeadStore, beadStoreStub } from "../src/beads.ts";
 import { servedToolSchemas } from "../src/tool-schemas/arguments.ts";
 import { asDigest } from "../src/storage/types.ts";
 import type { Bead, Env } from "../src/types.ts";
@@ -198,5 +200,30 @@ describe("bead_search", () => {
     expect(await titlesFound(repoPath, "dONE")).toEqual(["Done Right"]);
     expect(await titlesFound(repoPath, "CAF")).toEqual(["café"]);
     expect(await titlesFound(repoPath, "CAFÉ")).toEqual([]);
+  });
+});
+
+describe("the bead store's table", () => {
+  /** The columns of the store's `beads` table, as SQLite lists them. */
+  const columns = (sql: SqlStorage): string[] =>
+    sql.exec<{ name: string }>("PRAGMA table_info(beads)").toArray().map((column) => column.name);
+  const held = (sql: SqlStorage): number => columns(sql).filter((name) => name === "content_hash").length;
+
+  it("gains content_hash where a table made before it lacks it, and keeps one where it has it", async () => {
+    const repoPath = repo();
+    const created = await storeToolValue<{ id: string }>(gatewayEnv, repoPath, "bead_create", { repo: repoPath, title: "kept" });
+    await runInDurableObject(beadStoreStub(gatewayEnv, repoPath), (_store: BeadStore, state) => {
+      const sql = state.storage.sql;
+      expect(held(sql)).toBe(1);
+      // The table as a store made it before cloister-492c08 added the column.
+      sql.exec("ALTER TABLE beads DROP COLUMN content_hash");
+      expect(held(sql)).toBe(0);
+      // A store started on it adds the column; one started again adds none.
+      new BeadStore(state, gatewayEnv);
+      expect(held(sql)).toBe(1);
+      new BeadStore(state, gatewayEnv);
+      expect(held(sql)).toBe(1);
+    });
+    expect((await storedBead(gatewayEnv, repoPath, created.id))?.title).toBe("kept");
   });
 });
