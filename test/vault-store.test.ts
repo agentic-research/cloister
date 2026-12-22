@@ -570,7 +570,12 @@ describe("CredentialVault DO — F1 rate budget (refusals, not throws)", () => {
       credential: "x",
       allowedSubs: ["*"],
     });
-    await seedBucket(fp, 0, Date.now());
+    // Empty, and last refilled at a time no clock reaches: refillBucket adds
+    // nothing for time before the stamp, so the bucket is empty when the call
+    // comes, however long the test takes. A bucket emptied now holds a proxy
+    // call's 5 tokens again 500 ms later (it refills 10 a second), which a
+    // loaded machine can take between the seed and the call.
+    await seedBucket(fp, 0, Number.MAX_SAFE_INTEGER);
     const probe = new Request("https://example.test/proxy/endpoint", { method: "GET" });
     const resp = refusal(await v.proxyRequest(fp, "test-svc", "anybody", probe, ANY_DECLARED));
     expect(resp.status).toBe(429);
