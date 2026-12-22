@@ -80,6 +80,17 @@ describe("ReceiptSigner (Ed25519)", () => {
     await expect(makeReceiptSignerFromKeypair(new Uint8Array(65))).rejects.toThrow();
   });
 
+  it("rejects a keypair whose second half is not its seed's public key", async () => {
+    const flipped = KEYPAIR.slice();
+    flipped[63] ^= 1;
+    const seedTwice = new Uint8Array(64);
+    seedTwice.set(SEED, 0);
+    seedTwice.set(SEED, 32);
+    for (const keypair of [flipped, seedTwice]) {
+      await expect(makeReceiptSignerFromKeypair(keypair)).rejects.toThrow("second half is not its seed's public key");
+    }
+  });
+
   it("verifyEd25519 returns false on length mismatches without throwing", async () => {
     expect(await verifyEd25519(new Uint8Array(31), new Uint8Array(64), new Uint8Array(1))).toBe(false);
     expect(await verifyEd25519(new Uint8Array(32), new Uint8Array(63), new Uint8Array(1))).toBe(false);

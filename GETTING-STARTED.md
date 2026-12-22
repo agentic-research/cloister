@@ -808,7 +808,7 @@ INTERLACE_ROOT_PUBKEY=<base64-of-master-pubkey>
 INTERLACE_MASTER_PUBKEY=<same>
 INTERLACE_DISCLOSURE_HMAC_KEY=<random-hmac-key>
 # Interlace 0.2.0 receipts (optional Phase 1 emit; Phase 2 cutover is operator action)
-RECEIPT_SIGNING_KEY=<base64-of-receipt-signer-64-byte-keypair>
+RECEIPT_SIGNING_KEY=<base64 of the signer's 64-byte Ed25519 keypair: its seed, then the seed's public key>
 RECEIPT_EPOCH=1
 ```
 

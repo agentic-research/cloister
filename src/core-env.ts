@@ -271,16 +271,24 @@ export interface CoreEnv {
   /// `NOTME` one — that is the `/identity/*` fetch binding). Empty AND
   /// no signer binding means
   /// receipts are NOT emitted (dev/test mode; the 0.2.0 spec Phase 1
-  /// migration allows this — see RECEIPTS.md §8.2).
+  /// migration allows this — see RECEIPTS.md §8.2). A value that is set
+  /// and is not such a keypair, its second half the seed's public key,
+  /// stops every receipt, and the MCP edge logs this binding's name
+  /// (`ReceiptConfigError`, `src/routes/receipt-emitter.ts`).
   RECEIPT_SIGNING_KEY?: string | null;
-  /// Current key epoch for this actor (decimal uint). Defaults to 1
-  /// when unset. Increments when the master signing key rotates; old
-  /// epochs remain resolvable via TrustStore's actor_ca_bundle table.
+  /// Current key epoch for this actor (a uint, RECEIPTS.md §2.1), written
+  /// in decimal digits with no sign, point or leading zero. 1 when unset
+  /// or empty; a value set any other way stops every receipt
+  /// (`ReceiptConfigError`). Increments when the master signing key
+  /// rotates; old epochs remain resolvable via TrustStore's
+  /// actor_ca_bundle table.
   RECEIPT_EPOCH?: string | null;
-  /// Actor fingerprint (SHA-256 of master pubkey, hex). Committed to
-  /// every receipt's `actor_fp` field. When unset, derived from the
-  /// pubkey at startup. Pinning it via binding lets the operator
-  /// publish a stable fingerprint across pubkey reloads in dev.
+  /// Actor fingerprint (SHA-256 of master pubkey, 64 hex digits in either
+  /// case). Committed to every receipt's `actor_fp` field. When unset or
+  /// empty, SHA-256 of the signer's public key; a value set that is not 64
+  /// hex digits stops every receipt (`ReceiptConfigError`). Pinning it via
+  /// binding lets the operator publish a stable fingerprint across pubkey
+  /// reloads in dev.
   RECEIPT_ACTOR_FP?: string | null;
   /// Interlace receipt signing delegated to notme's `ReceiptSigner` RPC
   /// entrypoint (notme ADR-014 / cloister-35ccf7). Its OWN binding, NOT an
