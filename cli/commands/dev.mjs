@@ -45,10 +45,11 @@ function parse(argv) {
  * Wait for the router `dev serve` started, which runs in a process group of
  * its own, and stop the group when `stop` is aborted.
  *
- * `dev serve` is a server, so a stop it was asked for is how it is meant to
- * end, as `cluster up`'s is: it ends with 0 once the router's group has ended,
- * and 1 when the group had to be killed, or did not end. A router that ends by
- * itself gives `dev serve` its status, and 1 when a signal ended it.
+ * A stop ends `dev serve` as it ends `cluster up`: with the stop's status once
+ * the router's group has ended, and the CLI's root then ends it by the signal
+ * (`endWith`, ../lib/child-processes.mjs); with 1 when the group had to be
+ * killed, or did not end. A router that ends by itself gives `dev serve` its
+ * status, and 1 when a signal ended it.
  *
  * @param {import("../lib/child-processes.mjs").ChildLike & {once(event: "error", listener: (error: Error) => void): unknown}} child
  * @param {{stop?: AbortSignal, stopGroup?: typeof defaultStopGroup, errLog?: (message: string) => void}} [options]
@@ -59,9 +60,10 @@ export function waitForChild(child, { stop, stopGroup = defaultStopGroup, errLog
     let stopping = false;
     const onStop = () => {
       stopping = true;
+      const status = stop?.reason instanceof StopRequested ? stop.reason.exitCode : 1;
       void stopGroup(child).then((how) => {
         if (how === "running") errLog(`cloister dev serve: the router (process group ${child.pid}) has not ended after SIGKILL`);
-        resolveExit(how === "ended" ? 0 : 1);
+        resolveExit(how === "ended" ? status : 1);
       });
     };
     child.once("error", (error) => {
@@ -151,10 +153,9 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
       });
       return await (deps.waitForChild ?? waitForChild)(child, { stop: listening.signal, errLog });
     } catch (error) {
-      // A stop before the router runs: `wasm` ends as a signal ends a
-      // command, so a script can tell a build it stopped from one that
-      // finished; `serve`, a server, ends as it does when it is stopped.
-      if (error instanceof StopRequested) return args.subcommand === "wasm" ? error.exitCode : 0;
+      // A stop before the router runs ends either with the stop's status, so
+      // a script can tell a build it stopped from one that finished.
+      if (error instanceof StopRequested) return error.exitCode;
       throw error;
     } finally {
       listening.release();

@@ -575,7 +575,7 @@ async function eventually(found, ms, otherwise) {
 // own process alone, which is all a supervisor signals: Task passes on none of
 // the signals it is sent.
 for (const signal of ["SIGINT", "SIGTERM"]) {
-  test(`cloister dev test, sent ${signal} while its tests run: every process of theirs is killed, nothing is left, and it exits with the signal's status`, async (t) => {
+  test(`cloister dev test, sent ${signal} while its tests run: every process of theirs is killed, nothing is left, and it ends by the signal`, async (t) => {
     const { root, temp, seen } = slowCheckout(t);
     const env = { ...process.env, TMPDIR: temp, CLOISTER_STOPPED_RUN_SEEN: seen };
     // A run started from a test file is told it is one, and runs no file
@@ -606,7 +606,7 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
       const timer = setTimeout(() => resolveLate(`the run had not ended ${SLOW_TEST_MS / 2000} seconds after ${signal}`), SLOW_TEST_MS / 2);
       t.after(() => clearTimeout(timer));
     });
-    assert.deepEqual(await Promise.race([over, late]), { status: 128 + constants.signals[signal], signal: null }, stderr);
+    assert.deepEqual(await Promise.race([over, late]), { status: null, signal }, stderr);
 
     // The tests' runner, the test file's process, and the process the test
     // started: each was killed before the run ended, and a killed process is

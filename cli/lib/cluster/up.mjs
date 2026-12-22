@@ -43,7 +43,8 @@ import { buildLaunchPlan, planOptions } from "../../commands/runtime-plan.mjs";
 import { lazyRootfsInCas } from "../runtime/cas-root.mjs";
 import { lazyGuestPlatform, queryPlatformAdmits } from "../runtime/guest-platform.mjs";
 import { KILLED_HOST_RUNTIME, hostRuntimeEnv, resolveHostRuntime } from "../runtime/compatibility-client.mjs";
-import { STOP_SIGNALS, signalStatus } from "../stop-signals.mjs";
+import { listenForStop } from "../child-processes.mjs";
+import { signalStatus } from "../stop-signals.mjs";
 import { MAX_UNIX_SOCKET_PATH } from "./connections.mjs";
 import { describeEdge, edgePorts, openEdgeListeners } from "./edge-relay.mjs";
 
@@ -163,7 +164,8 @@ export function bindPaths(plan) {
  *   - a stop that was asked for ends `up` with the status a shell gives a
  *     command the signal ended, 128 plus its number: 130 for Ctrl-C, 143 for
  *     SIGTERM, 141 for output nobody reads; 1 for an error stream that cannot
- *     be written, and 1 after a forced stop.
+ *     be written, and 1 after a forced stop. The CLI's root then ends by the
+ *     signal itself (`endWith`, ../child-processes.mjs).
  *
  * @param {object} o
  * @param {string} o.root cluster directory
@@ -217,7 +219,6 @@ export async function clusterUp({ root, env, deps = {} }) {
   let stopRequested = false;
   /** What asked for the stop first, which decides the status `up` ends with. */
   let stopReason = null;
-  let signalCount = 0;
   let internalError = null;
   let forced = false;
   let resolveStop;
@@ -243,12 +244,14 @@ export async function clusterUp({ root, env, deps = {} }) {
         KILLED_HOST_RUNTIME,
     );
   };
-  const onSignal = (sig) => {
-    signalCount += 1;
-    if (signalCount === 1) {
-      log(`cloister cluster up: ${sig}: stopping every run in reverse start order`);
-      requestStop({ signal: sig });
-    } else if (signalCount === 2) {
+  // The first stop signal stops every run; the second says what is still
+  // stopping, and the third kills the host runtimes.
+  const onStop = (stop) => {
+    log(`cloister cluster up: ${stop.signal}: stopping every run in reverse start order`);
+    requestStop({ signal: stop.signal });
+  };
+  const onSignalAgain = (sig, count) => {
+    if (count === 2) {
       errLog(
         `cloister cluster up: ${sig} again: still stopping ${describePending()}. ` +
           `Waiting for them; one more signal SIGKILLs the host runtimes.`,
@@ -282,7 +285,9 @@ export async function clusterUp({ root, env, deps = {} }) {
     requestStop({ stderrLost: true });
   };
   // Installed BEFORE anything exists to clean up, removed only after teardown.
-  for (const sig of STOP_SIGNALS) signals.on(sig, onSignal);
+  // `up` reads its two streams' failures itself (above): which one failed says
+  // what it may still write.
+  const listening = listenForStop({ signals, streams: [], onStop, onSignalAgain });
   signals.on("uncaughtException", onInternal);
   signals.on("unhandledRejection", onInternal);
   stdout?.on?.("error", onStdoutError);
@@ -458,7 +463,7 @@ export async function clusterUp({ root, env, deps = {} }) {
       }
     }
     if (channelDir) rmSync(channelDir, { recursive: true, force: true });
-    for (const sig of STOP_SIGNALS) signals.off?.(sig, onSignal);
+    listening.release();
     signals.off?.("uncaughtException", onInternal);
     signals.off?.("unhandledRejection", onInternal);
     stdout?.off?.("error", onStdoutError);
@@ -474,9 +479,10 @@ export async function clusterUp({ root, env, deps = {} }) {
     return allCeiling ? EXIT_WALL_CLOCK : 1;
   }
   // A stop that was asked for ends `up` as a shell reports a command a signal
-  // ended: 128 plus the signal's number. Output nobody reads is SIGPIPE's, as
-  // write(2) sends it with EPIPE, and an error stream that cannot be written
-  // ends it with 1.
+  // ended: 128 plus the signal's number, by which the CLI's root ends by the
+  // signal itself (`endWith`). Output nobody reads is SIGPIPE's, as write(2)
+  // sends it with EPIPE, and an error stream that cannot be written ends it
+  // with 1.
   if (stopReason?.signal) return signalStatus(stopReason.signal);
   if (stopReason?.epipe) return signalStatus("SIGPIPE");
   if (stopReason?.stderrLost) return 1;

@@ -17,9 +17,9 @@ import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import {
-  StopRequested, endedWithin, listenForStop, runInGroup, stopGroup,
+  StopRequested, endWith, endedWithin, listenForStop, runInGroup, stopGroup, stopSignalHeard,
 } from "../lib/child-processes.mjs";
-import { STOP_SIGNALS, signalStatus } from "../lib/stop-signals.mjs";
+import { CORE_DUMP_SIGNALS, STOP_SIGNALS, signalStatus } from "../lib/stop-signals.mjs";
 
 const MODULE = pathToFileURL(join(import.meta.dirname, "../lib/child-processes.mjs")).href;
 
@@ -331,18 +331,174 @@ test("release stops listening, to every signal and stream, once", () => {
   assert.deepEqual(streams.map((stream) => stream.listenerCount("error")), [0, 0]);
 });
 
+test("stopSignalHeard is the first stop signal a source sent that listenForStop heard: no stream that failed, and no signal it was told not to hear", () => {
+  const signals = new EventEmitter();
+  const stdout = new EventEmitter();
+  assert.equal(stopSignalHeard(signals), null);
+  let hearing = false;
+  const stop = listenForStop({ signals, streams: [stdout], heard: () => hearing });
+  signals.emit("SIGINT");
+  assert.equal(stopSignalHeard(signals), null, "a signal it was told not to hear asked for nothing");
+  stdout.emit("error", Object.assign(new Error("write EPIPE"), { code: "EPIPE" }));
+  assert.equal(stop.signal.reason.signal, "SIGPIPE");
+  assert.equal(stopSignalHeard(signals), null, "a stream that fails sends no signal");
+  hearing = true;
+  signals.emit("SIGTERM");
+  signals.emit("SIGHUP");
+  assert.equal(stopSignalHeard(signals), "SIGTERM");
+  stop.release();
+  // What stopped it stays what stopped it, whoever listens after.
+  const later = listenForStop({ signals, streams: [] });
+  signals.emit("SIGINT");
+  assert.equal(stopSignalHeard(signals), "SIGTERM");
+  later.release();
+  assert.equal(stopSignalHeard(new EventEmitter()), null, "each source is its own");
+});
+
+/**
+ * A stand-in for this process, for `endWith`, and what it was made to do, in
+ * order. Its kill never reaches the system's, and each write is done on a
+ * later turn, as a write to a pipe can be.
+ */
+function processStandIn() {
+  /** @type {unknown[][]} */
+  const did = [];
+  const proc = Object.assign(new EventEmitter(), {
+    pid: 4242,
+    /** @type {number | undefined} */
+    exitCode: undefined,
+    kill: (/** @type {number} */ pid, /** @type {string} */ signal) => { did.push(["kill", pid, signal]); },
+    exit: () => { did.push(["exit", proc.exitCode]); proc.emit("exit", proc.exitCode); },
+    stdout: { write: (/** @type {string} */ chunk, /** @type {() => void} */ done) => { did.push(["stdout", chunk]); setImmediate(done); } },
+    stderr: { write: (/** @type {string} */ chunk, /** @type {() => void} */ done) => { did.push(["stderr", chunk]); setImmediate(done); } },
+  });
+  return { proc, did };
+}
+
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"]) {
+  test(`endWith ends a process ${signal} stopped by ${signal} as it exits, with its listeners for the signal removed`, () => {
+    const { proc, did } = processStandIn();
+    proc.on(signal, () => {});
+    endWith(signalStatus(signal), { proc, signal });
+    assert.equal(proc.exitCode, signalStatus(signal));
+    assert.deepEqual(did, [], "nothing until it exits");
+    proc.emit("exit", proc.exitCode);
+    assert.equal(proc.listenerCount(signal), 0);
+    assert.deepEqual(did, [["kill", 4242, signal]]);
+  });
+}
+
+test("endWith ends a process SIGQUIT stopped with 131: ending by SIGQUIT would write a core", () => {
+  // POSIX <signal.h>: of the stop signals, SIGQUIT alone writes a core as its
+  // default action ends a process.
+  assert.deepEqual(CORE_DUMP_SIGNALS, ["SIGQUIT"]);
+  const { proc, did } = processStandIn();
+  proc.on("SIGQUIT", () => {});
+  endWith(signalStatus("SIGQUIT"), { proc, signal: "SIGQUIT" });
+  proc.emit("exit", proc.exitCode);
+  assert.equal(proc.exitCode, 131);
+  assert.equal(proc.listenerCount("SIGQUIT"), 1);
+  assert.deepEqual(did, []);
+});
+
+test("endWith ends with any other status as it is: a stop it could not complete, output nobody reads, no stop signal heard, another signal", () => {
+  for (const [status, signal] of [[1, "SIGINT"], [141, "SIGTERM"], [130, null], [143, "SIGINT"], [signalStatus("SIGUSR2"), "SIGUSR2"]]) {
+    const { proc, did } = processStandIn();
+    endWith(/** @type {number} */ (status), { proc, signal: /** @type {string | null} */ (signal) });
+    proc.emit("exit", proc.exitCode);
+    assert.equal(proc.exitCode, status);
+    assert.deepEqual(did, [], `${status} after ${signal}`);
+  }
+});
+
+test("endWith: a status set after it decides how the process ends", () => {
+  const { proc, did } = processStandIn();
+  endWith(signalStatus("SIGINT"), { proc, signal: "SIGINT" });
+  proc.exitCode = 1;
+  proc.emit("exit", 1);
+  assert.deepEqual(did, []);
+});
+
+test("endWith takes the signal listenForStop heard on the process, by default", () => {
+  const { proc, did } = processStandIn();
+  const stop = listenForStop({ signals: proc, streams: [] });
+  proc.emit("SIGHUP");
+  endWith(stop.signal.reason.exitCode, { proc });
+  proc.emit("exit", proc.exitCode);
+  assert.deepEqual(did, [["kill", 4242, "SIGHUP"]]);
+  stop.release();
+});
+
+test("endWith, told to end now, exits once both standard streams have written what they hold", async () => {
+  const { proc, did } = processStandIn();
+  const exited = new Promise((resolve) => proc.once("exit", resolve));
+  endWith(2, { proc, now: true });
+  assert.equal(await exited, 2);
+  assert.deepEqual(did, [["stdout", ""], ["stderr", ""], ["exit", 2]]);
+});
+
+const PIPE_FULL = 1 << 20;
+for (const [signal, ending] of /** @type {const} */ ([
+  ["SIGINT", { status: null, signal: "SIGINT" }],
+  ["SIGTERM", { status: null, signal: "SIGTERM" }],
+  ["SIGHUP", { status: null, signal: "SIGHUP" }],
+  ["SIGQUIT", { status: 131, signal: null }],
+])) {
+  test(`a process ${signal} stopped ends ${ending.signal === null ? "with 131" : "by it"}, once what it wrote after the stop has been read`, async (t) => {
+    const program = `
+      const { endWith, listenForStop } = await import(${JSON.stringify(MODULE)});
+      const timer = setInterval(() => {}, 1000);
+      listenForStop({
+        onStop: (stop) => {
+          clearInterval(timer);
+          process.stdout.write("x".repeat(${PIPE_FULL}) + "\\nend\\n");
+          endWith(stop.exitCode);
+        },
+      });
+      process.stdout.write("listening\\n");
+    `;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", program], { stdio: ["ignore", "pipe", "pipe"] });
+    t.after(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", (text) => { stderr += text; });
+    /** @type {Buffer[]} */
+    const chunks = [];
+    child.stdout.on("data", (chunk) => chunks.push(chunk));
+    const read = () => Buffer.concat(chunks).toString();
+    const over = new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("close", (status, by) => resolve({ status, signal: by }));
+    });
+    await eventually(() => read() === "listening\n", 30_000, () => `it did not listen: ${read()} ${stderr}`);
+    // Nobody reads what it writes after the stop for a while: more than a pipe
+    // holds waits to be written as it would exit.
+    child.stdout.pause();
+    child.kill(signal);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    child.stdout.resume();
+    const late = new Promise((resolve) => {
+      const timer = setTimeout(() => resolve(`still running 30 seconds after ${signal}`), 30_000);
+      t.after(() => clearTimeout(timer));
+    });
+    assert.deepEqual(await Promise.race([over, late]), ending, stderr);
+    assert.equal(read(), `listening\n${"x".repeat(PIPE_FULL)}\nend\n`);
+    assert.equal(stderr, "");
+  });
+}
+
 test("a process whose output nobody reads any more stops, instead of crashing at the write", async (t) => {
   // Node ends a process at a failed write to a stream with no listener for
   // the failure. One that listens for a stop is told to stop instead, and
-  // ends as it chooses: here, with the stop's status.
+  // ends with the stop's status, 141: Node ignores SIGPIPE, so no signal ends
+  // it.
   const program = `
-    const { listenForStop } = await import(${JSON.stringify(MODULE)});
+    const { endWith, listenForStop } = await import(${JSON.stringify(MODULE)});
     const stop = listenForStop();
     const timer = setInterval(() => process.stdout.write("line\\n"), 10);
     stop.signal.addEventListener("abort", () => {
       clearInterval(timer);
       stop.release();
-      process.exitCode = stop.signal.reason.exitCode;
+      endWith(stop.signal.reason.exitCode);
     });
   `;
   const child = spawn(process.execPath, ["--input-type=module", "-e", program], { stdio: ["ignore", "pipe", "pipe"] });

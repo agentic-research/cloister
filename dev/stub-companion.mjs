@@ -44,6 +44,7 @@
 
 import { createServer } from "node:http";
 import { createConnection } from "node:net";
+import { endWith, listenForStop } from "../cli/lib/child-processes.mjs";
 import { decodeToolCall } from "../src/wire/tool-call.ts";
 import { encodeToolResult } from "../src/wire/tool-result.ts";
 
@@ -201,8 +202,17 @@ server.listen(PORT, () => {
   console.error(`stub-companion: STUB_COMPANION_VERBOSE=1 to see per-request log lines`);
 });
 
-process.on("SIGINT",  () => { console.error("\nstub-companion: shutting down"); server.close(() => process.exit(0)); });
-process.on("SIGTERM", () => { server.close(() => process.exit(0)); });
+// A stop closes the server, and the stub ends once the calls it is serving
+// are answered, by the signal that stopped it (`endWith`). Another ends it
+// at once.
+listenForStop({
+  onStop: (stop) => {
+    if (stop.signal === "SIGINT") console.error("\nstub-companion: shutting down");
+    endWith(stop.exitCode);
+    server.close();
+  },
+  onSignalAgain: () => endWith(process.exitCode, { now: true }),
+});
 
 function log(msg) {
   if (VERBOSE) console.error(`stub-companion ${new Date().toISOString().slice(11, 19)} ${msg}`);

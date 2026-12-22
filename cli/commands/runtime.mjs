@@ -436,7 +436,9 @@ async function storageStatus(flags, io) {
 /**
  * `runtime install`: build and install the compatibility provider. A request
  * to stop (`listenForStop`) ends what the install is running, and the command,
- * with 128 plus the signal's number, the installed files left as they were.
+ * with 128 plus the signal's number, the installed files left as they were:
+ * the CLI's root ends by the signal itself (`endWith`,
+ * ../lib/child-processes.mjs).
  */
 async function install(io) {
   const root = resolve(io.root ?? ROOT);

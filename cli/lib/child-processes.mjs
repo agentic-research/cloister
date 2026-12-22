@@ -21,7 +21,7 @@
  * starts processes, which lint:runtime-processes reads.
  */
 
-import { STOP_SIGNALS, signalStatus } from "./stop-signals.mjs";
+import { CORE_DUMP_SIGNALS, STOP_SIGNALS, signalStatus } from "./stop-signals.mjs";
 
 /** How long a process group is given to end after SIGTERM, before SIGKILL. */
 export const STOP_GRACE_MS = 5_000;
@@ -221,6 +221,94 @@ export async function runInGroup(command, args, {
 }
 
 /**
+ * The first signal each source of signals sent that a `listenForStop`
+ * listening there heard: what the process ends by (`endWith`).
+ *
+ * @type {WeakMap<object, string>}
+ */
+const firstStopSignal = new WeakMap();
+
+/**
+ * The first signal that asked a command to stop, as a `listenForStop`
+ * listening on `signals` heard it, or null when none has: a stream that could
+ * not be written sends no signal, and a signal `heard` declined asked for
+ * nothing.
+ *
+ * @param {object} [signals]
+ * @returns {string | null}
+ */
+export function stopSignalHeard(signals = process) {
+  return firstStopSignal.get(signals) ?? null;
+}
+
+/**
+ * @typedef {object} ProcessLike  This process, or what stands in for it in a test.
+ * @property {number} pid
+ * @property {number | string | null | undefined} exitCode
+ * @property {(event: "exit", listener: (code: number) => void) => unknown} once
+ * @property {(event: string) => unknown} removeAllListeners
+ * @property {(pid: number, signal: string) => unknown} kill
+ * @property {() => void} exit
+ * @property {{write: (chunk: string, done: () => void) => unknown}} stdout
+ * @property {{write: (chunk: string, done: () => void) => unknown}} stderr
+ */
+
+/**
+ * End this process with `status`, or by the signal that stopped it.
+ *
+ * A process that stopped for a signal it heard, and ends with that signal's
+ * status (`signalStatus`), ends by the signal, as a program with no handler
+ * for it does, so whoever waits for it reads the stop: bash, running a
+ * script, ends the script where Ctrl-C ended the command it waited for, and
+ * runs on past one that exited 130; systemd counts a service SIGTERM ended
+ * as a clean exit, and one that exited 143 as a failure. Any other status is
+ * the one it exits with: 1 for a stop it could not complete, and 141 for
+ * output nobody reads, since Node ignores SIGPIPE.
+ *
+ * It ends by a signal only where that writes no core of its own, as GNU
+ * timeout does, which relays a signal once it has turned its core dumps off
+ * and exits with the status where it cannot. Node cannot, so a process that
+ * SIGQUIT stopped (CORE_DUMP_SIGNALS) exits with 131: a core of a command
+ * that stopped as it was asked would report a crash that did not happen.
+ *
+ * It ends by the signal when it exits, so what it wrote is written first: the
+ * signal's listeners are removed, which gives the signal its default action
+ * back, and the process sends it to itself, from an `exit` listener, so one
+ * added after this call does not run. A status set later decides: a process
+ * that exits with another ends with that one. Node resets its standard
+ * streams when it exits, and before SIGINT or SIGTERM ends it while nothing
+ * listens for them; a process that listened cannot ask it to, so a pipe it
+ * shared with its caller is left in non-blocking mode, as Node leaves one
+ * when SIGHUP or SIGKILL ends it. A terminal is not: libuv opens one afresh
+ * rather than share it.
+ *
+ * With `now` it exits once what it wrote to its standard streams is written,
+ * whatever else it holds open; without, once nothing is left for it to do.
+ *
+ * @param {number} status
+ * @param {{proc?: ProcessLike, signal?: string | null, now?: boolean}} [options]
+ *   `signal`: the stop signal it heard, by default the first `listenForStop`
+ *   heard (`stopSignalHeard`)
+ */
+export function endWith(status, { proc = process, signal = stopSignalHeard(proc), now = false } = {}) {
+  proc.exitCode = status;
+  if (
+    signal !== null &&
+    STOP_SIGNALS.includes(signal) &&
+    !CORE_DUMP_SIGNALS.includes(signal) &&
+    signalStatus(signal) === status
+  ) {
+    proc.once("exit", (code) => {
+      if (code !== status) return;
+      proc.removeAllListeners(signal);
+      proc.kill(proc.pid, signal);
+    });
+  }
+  // A write to a pipe can be pending, and `exit` drops what is.
+  if (now) proc.stdout.write("", () => proc.stderr.write("", () => proc.exit()));
+}
+
+/**
  * @typedef {object} StopListening
  * @property {AbortSignal} signal  Aborted, with a StopRequested as its reason,
  *   by the first request to stop that is heard.
@@ -276,6 +364,7 @@ export function listenForStop({
     () => {
       if (!heard(signal)) return;
       signalsHeard += 1;
+      if (!firstStopSignal.has(signals)) firstStopSignal.set(signals, signal);
       if (controller.signal.aborted) onSignalAgain(signal, signalsHeard);
       else ask(new StopRequested(signal));
     },

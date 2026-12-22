@@ -7,7 +7,8 @@
 // runtime's `provision-cas`, the installed command's checks), and `artifacts
 // pull` (the container runtime's pulls). Each program runs in a process group
 // of its own, which the first request to stop ends, and the command ends with
-// the request's status, having recorded nothing. Real processes:
+// the request's status, having recorded nothing; cloister then ends by the
+// signal that asked (`endWith`, cli/lib/child-processes.mjs). Real processes:
 // cli/test/fixtures/fake-tool.mjs stands in for each
 // program and starts a helper in its group, as cargo starts rustc. A request
 // to stop comes from an emitter that stands in for the process's signals,
@@ -254,7 +255,7 @@ test("runtime import asked to stop as its import ends ends with the signal's sta
   assert.deepEqual(said, ["cloister runtime import: SIGHUP: stopping the import; nothing is recorded"]);
 });
 
-test("cloister runtime import, sent SIGINT alone, ends its import and ends with 130", async (t) => {
+test("cloister runtime import, sent SIGINT alone, ends its import and ends by SIGINT", async (t) => {
   const importer = fakeTool(scratch(t), "host-runtime", "hold");
   /** @type {Record<string, string | undefined>} */
   const env = { ...process.env, CLOISTER_HOST_RUNTIME_BIN: importer.path, ...importer.env };
@@ -275,7 +276,7 @@ test("cloister runtime import, sent SIGINT alone, ends its import and ends with 
   t.after(() => { if (cloister.exitCode === null && cloister.signalCode === null) cloister.kill("SIGKILL"); });
   const ids = await importer.held();
   cloister.kill("SIGINT");
-  assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: 130, signal: null }, stderr);
+  assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: null, signal: "SIGINT" }, stderr);
   await bothEnded(ids);
   assert.match(stderr, /cloister runtime import: SIGINT: stopping the import; nothing is recorded/);
 });
@@ -746,7 +747,7 @@ test("cloister install, asked to stop while pnpm installs the dependencies, ends
   ]);
 });
 
-test("cloister install, sent SIGTERM alone while pnpm installs the dependencies, ends pnpm's group and ends with 143", async (t) => {
+test("cloister install, sent SIGTERM alone while pnpm installs the dependencies, ends pnpm's group and ends by SIGTERM", async (t) => {
   const space = scratch(t);
   // A checkout of its own, which holds no dependencies, as one does before its
   // first install: the command, and a package.json that pins pnpm. Nothing the
@@ -780,7 +781,7 @@ test("cloister install, sent SIGTERM alone while pnpm installs the dependencies,
   const exit = new Promise((resolve) => cloister.on("exit", (code, signal) => resolve({ code, signal })));
   const ids = await pnpm.held();
   cloister.kill("SIGTERM");
-  assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: 143, signal: null }, stderr);
+  assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: null, signal: "SIGTERM" }, stderr);
   await bothEnded(ids);
   assert.deepEqual(pnpm.runs(), [["install", "--frozen-lockfile"]]);
   assert.deepEqual(pnpm.cwds(), [realpathSync(root)]);
@@ -839,7 +840,7 @@ test("artifacts pull, asked to stop between two pulls, starts no other and says 
   ]);
 });
 
-test("cloister artifacts pull, sent SIGINT alone while it pulls, ends the pull's group, starts no other, and ends with 130", async (t) => {
+test("cloister artifacts pull, sent SIGINT alone while it pulls, ends the pull's group, starts no other, and ends by SIGINT", async (t) => {
   const space = scratch(t);
   const runtime = fakeTool(space, "container-runtime", "hold", "");
   // It leads a process group of its own, as a terminal's job does, and the
@@ -857,9 +858,36 @@ test("cloister artifacts pull, sent SIGINT alone while it pulls, ends the pull's
   const exit = new Promise((resolve) => cloister.on("exit", (code, signal) => resolve({ code, signal })));
   const ids = await runtime.held();
   cloister.kill("SIGINT");
-  assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: 130, signal: null }, stderr);
+  assert.deepEqual(await within(exit, () => `cloister did not end\n${stderr}`), { code: null, signal: "SIGINT" }, stderr);
   await bothEnded(ids);
   assert.deepEqual(runtime.runs(), [["pull", PULLED[0]]]);
   assert.match(stderr, /^pull-inputs: SIGINT: stopping the pull$/m);
   assert.match(stderr, /^pull-inputs: stopped; pulled 0 of 2 image\(s\)$/m);
+});
+
+test("a script that runs cloister artifacts pull, given Ctrl-C, ends where the pull did and runs nothing after it", async (t) => {
+  const space = scratch(t);
+  const runtime = fakeTool(space, "container-runtime", "hold", "");
+  // bash runs the pull as a script's command, and leads the job a terminal
+  // sends Ctrl-C to, so the signal reaches bash and cloister both. bash waits
+  // for cloister, and ends the script there only when a signal ended it: one
+  // that handled Ctrl-C and exited 130 would let the script run on.
+  const script = spawn("bash", ["-c", '"$@"; echo "the script ran on"', "bash", process.execPath, CLOISTER, "artifacts", "pull", "--yes"], {
+    env: { ...process.env, CLOISTER_LOCKFILE: pullLock(space), CONTAINER_CMD: runtime.path, ...runtime.env },
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+  });
+  space.ends.push(() => { if (script.exitCode === null && script.signalCode === null) process.kill(-script.pid, "SIGKILL"); });
+  let stdout = "";
+  let stderr = "";
+  script.stdout.on("data", (d) => { stdout += d; });
+  script.stderr.on("data", (d) => { stderr += d; });
+  /** @type {Promise<{code: number | null, signal: string | null}>} */
+  const exit = new Promise((resolve) => script.on("close", (code, signal) => resolve({ code, signal })));
+  const ids = await runtime.held();
+  process.kill(-script.pid, "SIGINT");
+  assert.deepEqual(await within(exit, () => `the script did not end\n${stderr}`), { code: null, signal: "SIGINT" }, stderr);
+  assert.doesNotMatch(stdout, /the script ran on/);
+  await bothEnded(ids);
+  assert.match(stderr, /^pull-inputs: SIGINT: stopping the pull$/m);
 });

@@ -89,7 +89,7 @@ function router() {
   });
 }
 
-test("dev serve, asked to stop, stops the router's group and ends with 0 once it has ended", async () => {
+test("dev serve, asked to stop, stops the router's group and ends with the stop's status once it has ended", async () => {
   const child = router();
   const stop = new AbortController();
   const stopped = [];
@@ -100,7 +100,7 @@ test("dev serve, asked to stop, stops the router's group and ends with 0 once it
   stop.abort(new StopRequested("SIGTERM"));
   // The router's own exit after the stop changes nothing: the stop decides.
   child.end(null, "SIGTERM");
-  assert.equal(await waited, 0);
+  assert.equal(await waited, 143);
   assert.deepEqual(stopped, [child]);
 });
 
@@ -129,8 +129,8 @@ test("a router that ends by itself gives dev serve its status, and 1 when a sign
   }
 });
 
-test("a stop before the router starts: dev serve starts nothing and ends with 0; dev wasm ends with the signal's status", async () => {
-  for (const [subcommand, expected] of [["serve", 0], ["wasm", 128 + 15]]) {
+test("a stop before the router starts: dev serve and dev wasm start nothing and end with the stop's status", async () => {
+  for (const [subcommand, expected] of [["serve", 128 + 15], ["wasm", 128 + 15]]) {
     const { signals, listenForStop: listen } = heard();
     const errors = [];
     const code = await main([subcommand, "--dir", CHECKOUT], {

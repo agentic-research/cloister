@@ -288,7 +288,8 @@ content-addressed store under `~/.local/state/cloister/` (`cas/` for root
 filesystems, `run/` for per-run state, cleaned after each run). There is no
 separate storage step. `cloister runtime run` waits for the guest: a workload
 that exits non-zero is reported as a run failure (exit 1), not a launch refusal.
-Ctrl-C stops the run and ends `runtime run` with 130.
+Ctrl-C stops the run and ends `runtime run` by SIGINT, which a shell reports as
+130.
 
 **What runs today, and what does not yet.** The microVM tier runs a plan whose
 root filesystem is in the store, addressed by `blake3-256:` digest. An OCI
@@ -448,9 +449,10 @@ or later exits with its host runtime, SIGKILL included, and takes its VM with it
 (ley-line-open-f963e6). One installed before that can outlive it, so re-run
 `cloister runtime install` after upgrading. If
 any run ends on its own, the rest are stopped and `up` exits non-zero, naming
-the bundle and its status. A stop that was asked for ends `up` with the status
-a shell gives a command the signal ended, 128 plus its number: 130 after
-Ctrl-C, 143 after SIGTERM. After the third signal it ends with 1. Kubernetes-placed bundles are skipped with a pointer
+the bundle and its status. A stop that was asked for ends `up` by its signal
+once the cluster has stopped, which a shell reports as 128 plus its number: 130
+after Ctrl-C, 143 after SIGTERM. SIGQUIT, whose default action writes a core,
+ends it with 131 instead. After the third signal it ends with 1. Kubernetes-placed bundles are skipped with a pointer
 to `cluster k8s`. Every run is also stopped at its wall-clock ceiling, which is
 15 minutes for now; a service cannot yet ask for "no ceiling"
 (ley-line-open-e6b1bb). The host runtime exits 124 for that stop, and `up`

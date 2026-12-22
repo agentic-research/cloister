@@ -175,8 +175,8 @@ The host runtime itself exits 1. Its message carries the guest's exit status,
 - **Signals while stopping:** a second Ctrl-C prints which bundles are still
   stopping and keeps waiting. A third SIGKILLs the host runtimes (see the
   limits above).
-- **Exit status:** a stop ends `up` with 128 plus the signal's number, 130
-  after Ctrl-C, and with 1 after the third signal.
+- **Exit status:** a stop ends `up` by its signal, which a shell reports as
+  128 plus its number, 130 after Ctrl-C, and with 1 after the third signal.
 - **The services are stopped after 15 minutes.** Every run carries a
   wall-clock ceiling. LLO requires one, and cloister's default is 15 minutes.
   A service cannot yet ask for "no ceiling" (ley-line-open-e6b1bb). When the

@@ -110,6 +110,16 @@ export const GLOBAL_OPTIONS = [
   },
 ];
 
+/**
+ * What a shell reports for a command a stop signal stopped, which ends by the
+ * signal once it has stopped what it started (`endWith`,
+ * cli/lib/child-processes.mjs): each command that hears one says it in these
+ * words.
+ */
+const SIGNAL_END =
+  "which a shell reports as 128 plus its number (130 for Ctrl-C, 143 for SIGTERM; " +
+  "SIGQUIT, whose default action writes a core, exits with 131)";
+
 /** @type {Command[]} */
 export const COMMANDS = [
   {
@@ -127,7 +137,7 @@ export const COMMANDS = [
       "pnpm-workspace.yaml. The dependencies' install, the runtime's builds and the " +
       "installed command's checks each run in a process group of its own: SIGINT " +
       "(Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop the one that runs, or the worker's " +
-      "download, and end the command with 128 plus the signal's number. A stop " +
+      `download, and end the command by the signal, ${SIGNAL_END}. A stop ` +
       "before the runtime is in place leaves the installed files as they were, and " +
       "one after says what is installed.",
   },
@@ -159,8 +169,8 @@ export const COMMANDS = [
       "cloister's router or the harness shim ends first or a process the run starts " +
       "cannot start. SIGTERM and SIGHUP stop a run, as SIGINT (Ctrl-C) and SIGQUIT do " +
       "before the harness starts: while it runs, cloister leaves those two to the " +
-      "harness, which the terminal sends them to as well. A run a signal stopped ends with 128 plus the " +
-      "signal's number. However it ends, it stops what it started, each process with " +
+      "harness, which the terminal sends them to as well. A run a signal stopped ends by that signal, " +
+      `${SIGNAL_END}. However it ends, it stops what it started, each process with ` +
       "what that process started (SIGTERM, then SIGKILL after five seconds), and " +
       "removes the files it wrote.",
     flags: [
@@ -199,8 +209,8 @@ export const COMMANDS = [
       "Loads .env.local without a shell, checks for conflicting configuration " +
       "sources, and runs the local Worker directly, in a process group of its own. " +
       "SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop that group (SIGTERM, then " +
-      "SIGKILL after five seconds), and it ends with 0 once the group has ended, or 1 " +
-      "when the group had to be killed. A Worker that ends by itself ends it with the " +
+      "SIGKILL after five seconds), and once the group has ended it ends by the signal, " +
+      `${SIGNAL_END}, or with 1 when the group had to be killed. A Worker that ends by itself ends it with the ` +
       "Worker's status, or 1 when a signal ended the Worker. Run `cloister dev bootstrap` first.",
     flags: [
       { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
@@ -217,7 +227,7 @@ export const COMMANDS = [
       "Run it before a tool that bundles the Worker (wrangler, vitest's Workers pool); " +
       "`cloister dev serve` runs it itself. cargo runs in a process group of its own: " +
       "SIGINT (Ctrl-C), SIGTERM, SIGHUP and SIGQUIT stop it and the download, and end " +
-      "the command with 128 plus the signal's number.",
+      `the command by the signal, ${SIGNAL_END}.`,
     flags: [
       { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
     ],
@@ -232,7 +242,7 @@ export const COMMANDS = [
       "sorts them, and runs them once. Adding a test does not require editing " +
       "the Taskfile or another filename list. The tests run in a process group of their own. " +
       "A signal that asks the run to stop (SIGINT, which is Ctrl-C, SIGTERM, SIGHUP or SIGQUIT) kills " +
-      "that group, removes the run's temp directories, and ends the run with 128 plus the signal's number.",
+      `that group, removes the run's temp directories, and ends the run by the signal, ${SIGNAL_END}.`,
     flags: [
       { flag: "--dir", value: "<checkout>", summary: "Cloister checkout (default: the current directory)" },
     ],
@@ -385,9 +395,8 @@ export const COMMANDS = [
       "SIGINT/SIGTERM/SIGHUP/SIGQUIT stops every run in reverse order; a second signal " +
       "reports progress, a third SIGKILLs the host runtimes (a krun worker from LLO 0.31 " +
       "or later exits with its host runtime; one installed before that can outlive it " +
-      "until `cloister runtime install` is re-run). A stop ends `up` with the status a shell " +
-      "gives a command the signal ended, 128 plus its number (130 for Ctrl-C, 143 for " +
-      "SIGTERM), 141 when its output cannot be written, and 1 after the third signal or when " +
+      "until `cloister runtime install` is re-run). A stop ends `up` by its signal, " +
+      `${SIGNAL_END}, with 141 when its output cannot be written, and with 1 after the third signal or when ` +
       "its error stream cannot be written. If `up` is killed, each host runtime stops on " +
       "stdin EOF. If a run ends on its own, the rest " +
       "are stopped and the command exits non-zero, naming it. Kubernetes-placed bundles " +
@@ -423,11 +432,11 @@ export const COMMANDS = [
       "to the whole process group reaches compose as well, so a service may be sent its " +
       "stop signal twice. A stop before compose starts ends the engine command that runs " +
       "and starts nothing. With -d, a stop waits for compose to end and leaves what it " +
-      "started running, and a third signal stops the wait. `up` exits with compose's " +
-      "status, or 128 plus the number of the signal that stopped `up` or ended compose " +
-      "(130 for Ctrl-C, 143 for SIGTERM, 141 for output that cannot be written), or 1 " +
-      "when the cluster was killed, could not be stopped, or was no longer waited for " +
-      "(ADR-0071).\n\n" +
+      "started running, and a third signal stops the wait. `up` ends by the signal that " +
+      `stopped it, ${SIGNAL_END}, with 141 when its output cannot be written, and with 1 ` +
+      "when the cluster was killed, could not be stopped, or was no longer waited for; " +
+      "otherwise with compose's status, or 128 plus the number of a signal that ended " +
+      "compose (ADR-0071).\n\n" +
       "A scaffolded cluster includes a small Taskfile, and its `task up` command " +
       "delegates to this CLI command. Both paths therefore use one implementation " +
       "of starting a cluster.",
@@ -686,7 +695,7 @@ export const COMMANDS = [
       "given too: consent to download is not consent to weaker provenance. Each pull " +
       "runs in a process group of its own, with no terminal to read: SIGINT (Ctrl-C), " +
       "SIGTERM, SIGHUP and SIGQUIT stop the pull that runs, start no other, say how " +
-      "many images were pulled, and end the command with 128 plus the signal's number.",
+      `many images were pulled, and end the command by the signal, ${SIGNAL_END}.`,
     arguments: [
       { name: "<input>", repeatable: true, summary: "an input whose images to pull (default: every input). Naming inputs does not weaken the check on the others' references" },
     ],
@@ -718,8 +727,7 @@ export const COMMANDS = [
       "digests before execution. Each build runs in a process group of its own, " +
       "as does the CAS volume's provisioning on macOS: SIGINT (Ctrl-C), SIGTERM, " +
       "SIGHUP and SIGQUIT stop the one that runs, or the worker's download, leave " +
-      "the installed files as they were, and end the command with 128 plus the " +
-      "signal's number.",
+      `the installed files as they were, and end the command by the signal, ${SIGNAL_END}.`,
   },
   { name: "runtime import", usage: "cloister runtime import (--bundle <name> [--dir <cluster>] [--layout <dir>] [--image <sha256:…>] | --layout <dir> --image <sha256:…> | --from-registry <reference>) [--symlinks preserve|refuse|resolve]",
     summary: "Import a digest-pinned OCI image (layout or registry) as a microVM rootfs",
@@ -741,7 +749,7 @@ export const COMMANDS = [
       "Without --bundle, imports the image a layout and digest (--layout with --image) or a " +
       "registry reference (--from-registry) names, prints LLO's import record and writes nothing. " +
       "The importer runs in a process group of its own: SIGINT (Ctrl-C), SIGTERM, SIGHUP and " +
-      "SIGQUIT stop it, record nothing, and end the command with 128 plus the signal's number.",
+      `SIGQUIT stop it, record nothing, and end the command by the signal, ${SIGNAL_END}.`,
     flags: [
       { flag: "--layout", value: "<dir>", summary: "an OCI image layout (oci-layout + blobs/sha256); not a docker store. With --bundle, omit it to pull the pinned image by its digest (never a local build)" },
       { flag: "--bundle", value: "<name>", summary: "record the rootfs for this bundle in cluster.lock.toml" },
@@ -771,10 +779,10 @@ export const COMMANDS = [
       "stops the wait and leaves the run to LLO. Ends with 0 for a run that succeeded and " +
       "whose receipt was printed and released, and 1 for any other end. If cloister is " +
       "killed, the run goes on until it ends or reaches its ceiling.\n\n" +
-      "On either provider, a stop ends cloister with 128 plus the signal's number (130 for " +
-      "Ctrl-C, 143 for SIGTERM, and SIGTERM's for standard input closing under " +
-      "--stop-on-stdin-eof), 141 when the reader of its output is gone, and 1 after the " +
-      "third request, whatever the run did then.",
+      `On either provider, a stop ends cloister by its signal, ${SIGNAL_END}, whatever the ` +
+      "run did then. Standard input closing under --stop-on-stdin-eof ends it with " +
+      "SIGTERM's status, 143, the reader of its output going with 141, and the third " +
+      "request with 1.",
     arguments: [{ name: "<plan>", required: true, summary: "a host launch plan (`runtime plan --output`), or an LLO execution envelope when CLOISTER_LLO_CONTROL_SOCKET is set" }],
     flags: [
       { flag: "--stop-on-stdin-eof", summary: "stop the run when standard input closes, as a SIGTERM does" },

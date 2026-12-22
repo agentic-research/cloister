@@ -20,9 +20,17 @@ import { constants } from "node:os";
 export const STOP_SIGNALS = Object.freeze(["SIGINT", "SIGTERM", "SIGHUP", "SIGQUIT"]);
 
 /**
+ * The stop signals whose default action writes a core file as it ends the
+ * process (POSIX <signal.h>, action "A"): SIGQUIT. The other three end it and
+ * write nothing (action "T"). A command a signal stopped ends by it only
+ * where that writes no core (`endWith`, ./child-processes.mjs).
+ */
+export const CORE_DUMP_SIGNALS = Object.freeze(["SIGQUIT"]);
+
+/**
  * The status a shell gives a process that a signal ended: 128 plus the
- * signal's number. A command that stops for a signal exits with it, and so
- * reports a child that a signal ended.
+ * signal's number. A command reports a child a signal ended with it, and a
+ * command a signal stopped ends with it (`endWith`, ./child-processes.mjs).
  *
  * @param {string} signal
  */

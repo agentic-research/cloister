@@ -111,7 +111,7 @@ declare module "node:url" {
 // A command hears a request to stop: a signal, or a standard stream it can no
 // longer write (../child-processes.mjs).
 interface ShimStream {
-  write(s: string): void;
+  write(s: string, done?: () => void): void;
   on(event: "error", cb: (error: { code?: string }) => void): void;
   off(event: "error", cb: (error: { code?: string }) => void): void;
 }
@@ -129,4 +129,8 @@ declare const process: {
   stdout: ShimStream;
   on(event: string, cb: (...args: any[]) => void): void;
   off(event: string, cb: (...args: any[]) => void): void;
+  // A command a signal stopped ends by it, as it exits (../child-processes.mjs).
+  exitCode: number | string | null | undefined;
+  once(event: string, cb: (...args: any[]) => void): void;
+  removeAllListeners(event?: string): void;
 };

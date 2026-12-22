@@ -105,6 +105,11 @@ tasks:
     cmds:
       - node lint/replacement-text.mjs
 
+  lint:stop-listeners:
+    desc: "A stop signal is heard only through listenForStop (cli/lib/child-processes.mjs), which records the first one, so a command it stops ends by it (endWith; ADR-0071, amended 2026-12-22). Every tracked script but a test's is read with TypeScript's parser, and a listener on process for a stop signal, or for an event the call does not write as text, is refused, as is removeAllListeners that would remove listenForStop's."
+    cmds:
+      - node lint/stop-listeners.mjs
+
   lint:layers:
     desc: "Every tracked source file has a layer (core, driver or feature, ADR-0081), by the map in lint/layers.mjs, and every map entry names a tracked file. Prints the inventory: each layer's size, and where core lives today."
     cmds:

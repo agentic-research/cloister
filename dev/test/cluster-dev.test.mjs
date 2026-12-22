@@ -201,6 +201,25 @@ function program(dir, name, lines) {
 /** A program that says `words` on stderr and exits with `status`. */
 const exits = (status, words = "last words") => [`echo "${words}" >&2`, `exit ${status}`];
 
+/** Lines that wait for the file `ready`, for thirty seconds at most. */
+const waitsFor = (ready) => ["i=0", `while [ ! -e "${ready}" ] && [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done`];
+
+/**
+ * Lines that start a sleep of thirty seconds in the background, `$sleeper`,
+ * and go on once it runs as a program of its own. A signal that reaches the
+ * shell's child after the fork and before the program starts is taken by the
+ * handler the child has from the shell, and lost: a program that said it
+ * served before then could leave its sleep running when it is stopped. A
+ * shell started for the sleep marks a file once it runs, which it does with
+ * the handlers a program starts with, and then becomes the sleep.
+ */
+const SLEEPS = [
+  'started="$0.$$.started"',
+  `/bin/sh -c ': > "$1"; exec /bin/sleep 30' sh "$started" &`,
+  "sleeper=$!",
+  ...waitsFor("$started"),
+];
+
 /**
  * A program that serves until it is stopped, for thirty seconds at most. It
  * says which signal stopped it, stops what it started, and exits with a
@@ -211,17 +230,13 @@ const serves = (ready = "") => [
   // A signal can arrive before the sleep is started, and then `$!` names nothing.
   ...["TERM", "INT", "HUP", "QUIT"].map((signal) => `trap 'echo "stopped by ${signal}"; kill $! 2>/dev/null; exit 7' ${signal}`),
   `trap 'echo "still serving" >&2' USR1`,
-  "/bin/sleep 30 &",
-  "sleeper=$!",
+  ...SLEEPS,
   ...(ready === "" ? [] : [`: > "${ready}"`]),
   'echo "serving as $$"',
   // A trapped signal ends `wait`, so it is asked again until the sleep has ended.
   'while kill -0 "$sleeper" 2>/dev/null; do wait "$sleeper"; done',
 ];
 const SERVES = serves();
-
-/** Lines that wait for the file `ready`, for thirty seconds at most. */
-const waitsFor = (ready) => ["i=0", `while [ ! -e "${ready}" ] && [ $i -lt 600 ]; do /bin/sleep 0.05; i=$((i+1)); done`];
 
 /**
  * A program that waits for the file `ready`, then ends as `exits(status)`
@@ -510,18 +525,19 @@ test("the end of a hypervisor-tier bundle's process stops the run, by the tier c
   assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
 });
 
-test("a signal sent to the launcher's process group, as a terminal sends one, reaches the launcher alone, and it stops each bundle's group", { timeout: 120_000 }, async (t) => {
+test("a signal sent to the launcher's process group, as a terminal sends one, reaches the launcher alone, which stops each bundle's group and then ends by the signal", { timeout: 120_000 }, async (t) => {
   for (const signal of STOP_SIGNALS) {
     const { dir } = await checkout(t, clusterToml());
     // What the host starts is in its group: it says so when it is stopped.
-    const started = program(dir, "started", [`trap 'echo "started program stopped by TERM"; kill $! 2>/dev/null; exit 0' TERM`, "/bin/sleep 30 &", 'echo "started program serving"', "wait $!"]);
+    const started = program(dir, "started", [`trap 'echo "started program stopped by TERM"; kill $! 2>/dev/null; exit 0' TERM`, ...SLEEPS, 'echo "started program serving"', 'wait "$sleeper"']);
     const host = program(dir, "host", [`"${started}" &`, ...SERVES]);
     const run = start(t, dir, { [binVariable("front")]: host, [binVariable("tool")]: program(dir, "serves", SERVES) });
     await run.seen("[front]              serving as ", "[front]              started program serving", "[tool]               serving as ");
     process.kill(-run.child.pid, signal);
     const r = await run.over;
-    assert.equal(r.status, 0, `${signal}: ${r.stderr}`);
-    assert.equal(r.signal, null, signal);
+    // SIGQUIT would write a core, so the launcher exits with its status (`endWith`).
+    const ending = signal === "SIGQUIT" ? { status: 131, signal: null } : { status: null, signal };
+    assert.deepEqual({ status: r.status, signal: r.signal }, ending, `${signal}: ${r.stderr}`);
     const stopped = (bundle) => printedBy(r.stdout, bundle).filter((line) => line.includes("stopped by")).sort();
     assert.deepEqual(stopped("front"), ["started program stopped by TERM", "stopped by TERM"], `${signal}: ${r.stdout}`);
     assert.deepEqual(stopped("tool"), ["stopped by TERM"], `${signal}: ${r.stdout}`);
@@ -529,7 +545,7 @@ test("a signal sent to the launcher's process group, as a terminal sends one, re
   }
 });
 
-test("a process that does not stop is killed with its group when the grace period is over, and one that has exited leaving its output open is named and left", { timeout: 60_000 }, async (t) => {
+test("a process that does not stop is killed with its group when the grace period is over, one that has exited leaving its output open is named and left, and the run fails", { timeout: 60_000 }, async (t) => {
   const { dir } = await checkout(t, clusterToml({ others: ["other"] }));
   // Ignores the signal that asks it to stop, and so does what it starts.
   const stubborn = program(dir, "stubborn", ["trap '' TERM", "/bin/sleep 30 &", 'echo "serving as $$ with $!"', "wait $!"]);
@@ -554,8 +570,8 @@ test("a process that does not stop is killed with its group when the grace perio
   const said = r.stderr.split("\n");
   assert.ok(said.includes("cluster-dev: tool didn't exit in 5s — SIGKILL"), r.stderr);
   assert.ok(said.includes("cluster-dev: other has exited, and its output is still open: something it started is still running, and is left running"), r.stderr);
-  // A process the launcher killed gives the run no status.
-  assert.equal(r.status, 0, r.stderr);
+  // A stop that had to kill a process, or left one running, fails the run.
+  assert.deepEqual({ status: r.status, signal: r.signal }, { status: 1, signal: null }, r.stderr);
   assert.equal(existsSync(join(dir, "run")), false, "RUN_DIR was left");
   await until(() => !stillRuns(leader) && !stillRuns(started), "the process that did not stop, or what it started, still runs");
   // What the exited process left is not this launcher's to signal.

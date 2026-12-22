@@ -40,7 +40,7 @@ import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { loadHarnessConfig, targetNames } from "../cli/lib/harness/targets.mjs";
-import { StopRequested } from "../cli/lib/child-processes.mjs";
+import { StopRequested, endWith } from "../cli/lib/child-processes.mjs";
 import { launch, LaunchUsageError, PreconditionError } from "../cli/lib/harness/launch.mjs";
 import { HARNESS_ENV } from "../cli/surface.mjs";
 import { startedAsScript } from "../cli/lib/started-as-script.mjs";
@@ -187,5 +187,6 @@ if (startedAsScript(import.meta)) {
     process.exit(2);
   }
   const code = await runBin(request);
-  if (code !== null) process.exit(code);
+  // A run a signal stopped ends by it, once what was written is written.
+  if (code !== null) endWith(code, { now: true });
 }
