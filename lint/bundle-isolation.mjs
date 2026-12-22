@@ -229,7 +229,7 @@ import { parse as parseToml } from "smol-toml";
 import { resolve, dirname, relative } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import { isCanonicalAbsolutePath } from "../cli/lib/canonical-path.mjs";
+import { isCanonicalAbsolutePath, isCanonicalPrefix } from "../cli/lib/canonical-path.mjs";
 import { declaredDimensions } from "../cli/lib/cluster/confinement.mjs";
 import { CONFINEMENT_VERSION } from "../cli/lib/harness/confinement-lattice.mjs";
 import { UnsupportedSchemaError, validate as validateJsonSchema } from "../cli/lib/runtime/json-schema-subset.mjs";
@@ -2116,9 +2116,10 @@ function confinementDocument(facet) {
  *
  * One rule is the prose's alone. §2 says a runner rejects a prefix that is not
  * canonical, with `.` and `..` collapsed, and the schema's AbsolutePath refuses
- * `..` and a relative path but not a `.` segment. So the rail also holds each
- * path to `isCanonicalAbsolutePath`, cloister's one reading of a canonical
- * path.
+ * `..` and a relative path but not a `.` or empty segment. So the rail also
+ * holds each path to `isCanonicalPrefix`, cloister's one reading of a
+ * canonical prefix (`cli/lib/canonical-path.mjs`), which admits the trailing
+ * slash the spec's canonical vector writes a directory with.
  *
  * A field `confinementDocument` does not read would be checked by nothing, so
  * it is refused. §6 unixSocket.allow is not in the facet: its grants are
@@ -2156,7 +2157,7 @@ function checkInvariant11(cluster, violations, schema) {
     const allow = document.fs?.allow;
     for (const entry of Array.isArray(allow) ? allow : []) {
       const path = entry !== null && typeof entry === "object" ? entry.path : entry;
-      if (typeof path === "string" && !isCanonicalAbsolutePath(path)) {
+      if (typeof path === "string" && !isCanonicalPrefix(path)) {
         violations.push(`${where}: fs.allow ${JSON.stringify(path)} is not an absolute canonical prefix (Inv 11, confinement/v1 §2).`);
       }
     }

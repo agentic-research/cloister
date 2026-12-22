@@ -553,7 +553,7 @@ test("parsePlanArgs: --env and --channel-dir default, and --channel-dir must be 
 test("N3: --channel-dir with a trailing slash is refused (the digest commits to the path string)", () => {
   assert.throws(
     () => parsePlanArgs(["orders", "--workspace", "/repo", "--channel-dir", "/tmp/ch/"]),
-    /--channel-dir must be a canonical absolute path \(no trailing slash\)/,
+    /--channel-dir must be a canonical absolute path: from \/, with no empty, \. or \.\. segment, no trailing slash and no NUL$/,
   );
 });
 

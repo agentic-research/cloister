@@ -309,7 +309,7 @@ impl LaunchPlan {
             }
         }
         for entry in &self.confinement.fs.allow {
-            if !is_canonical_absolute_path(Path::new(&entry.path)) {
+            if !is_canonical_prefix(&entry.path) {
                 return Err(RuntimeError::InvalidPlan(format!(
                     "confinement fs path must be canonical and absolute: {:?}",
                     entry.path
@@ -324,8 +324,9 @@ impl LaunchPlan {
         }
         for entry in &self.confinement.unix_socket.allow {
             // A leaf, not a tree: the microVM tier maps one vsock port per
-            // endpoint, and a directory grant has no endpoint to map.
-            if !is_canonical_absolute_path(Path::new(&entry.path)) || entry.path.ends_with('/') {
+            // endpoint, and a directory grant has no endpoint to map. A
+            // canonical absolute path takes no trailing slash.
+            if !is_canonical_absolute_path(Path::new(&entry.path)) {
                 return Err(RuntimeError::InvalidPlan(format!(
                     "confinement unixSocket path must be a canonical absolute socket path: {:?}",
                     entry.path
@@ -458,11 +459,31 @@ const MAX_UNIX_SOCKET_PATH: usize = 103;
 #[cfg(not(target_os = "macos"))]
 const MAX_UNIX_SOCKET_PATH: usize = 107;
 
+/// A canonical absolute path, in the form realpath(3) returns: from `/`, with
+/// no empty, `.` or `..` segment, no trailing slash but the root's, and no NUL.
+/// The CLI holds the same rule (`cli/lib/canonical-path.mjs`), and
+/// `test/fixtures/canonical-paths.json` holds both to one table.
 fn is_canonical_absolute_path(path: &Path) -> bool {
-    path.is_absolute()
-        && path
-            .to_str()
-            .is_some_and(|value| !value.split('/').any(|part| part == "." || part == ".."))
+    path.to_str().is_some_and(is_canonical_absolute)
+}
+
+fn is_canonical_absolute(value: &str) -> bool {
+    !value.contains('\0')
+        && (value == "/"
+            || value.strip_prefix('/').is_some_and(|rest| {
+                rest.split('/')
+                    .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+            }))
+}
+
+/// A canonical confinement/v1 §2 prefix: a canonical absolute path, or one
+/// other than the root followed by a slash, the spelling the spec's canonical
+/// vector gives a directory (`/var/lib/bundle-X/`).
+fn is_canonical_prefix(value: &str) -> bool {
+    is_canonical_absolute(value)
+        || value
+            .strip_suffix('/')
+            .is_some_and(|directory| directory != "/" && is_canonical_absolute(directory))
 }
 
 fn is_sha256_digest(value: &str) -> bool {

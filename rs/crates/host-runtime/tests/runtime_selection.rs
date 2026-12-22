@@ -1,5 +1,6 @@
 use cloister_host_runtime::{
-    Artifact, Backend, Confinement, EnvVar, ExecutionMode, HostRuntime, LaunchPlan, RuntimeError,
+    Artifact, Backend, Confinement, EnvVar, ExecutionMode, FsAllowEntry, HostRuntime, LaunchPlan,
+    RuntimeError,
 };
 use std::sync::{
     atomic::{AtomicUsize, Ordering},
@@ -90,6 +91,44 @@ fn launch_plan_rejects_non_canonical_paths_instead_of_normalizing_policy() {
     ambiguous_guest_path.artifact.entrypoint = "/usr/bin/../bin/mache".into();
     let err = ambiguous_guest_path.validate().unwrap_err();
     assert!(err.to_string().contains("canonical"), "{err}");
+}
+
+/// The table the CLI's path rules are held to (`cli/lib/canonical-path.mjs`),
+/// so the plan the CLI writes and the plan this runtime reads are read by one
+/// rule: a workspace is a canonical absolute path, and an fs grant a
+/// canonical prefix.
+#[test]
+fn launch_plan_reads_each_path_by_the_table_the_cli_reads_it_by() {
+    let table: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../test/fixtures/canonical-paths.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let cases = table["cases"].as_array().unwrap();
+    assert!(!cases.is_empty());
+    for case in cases {
+        let path = case["path"].as_str().unwrap();
+        let mut workspace = plan(ExecutionMode::Process);
+        workspace.workspace = path.into();
+        assert_eq!(
+            workspace.validate().is_ok(),
+            case["absolute"].as_bool().unwrap(),
+            "workspace {path:?}"
+        );
+        let mut prefix = plan(ExecutionMode::Process);
+        prefix.confinement.fs.allow = vec![FsAllowEntry {
+            path: path.into(),
+            mode: String::new(),
+        }];
+        assert_eq!(
+            prefix.validate().is_ok(),
+            case["prefix"].as_bool().unwrap(),
+            "fs.allow {path:?}"
+        );
+    }
 }
 
 #[test]

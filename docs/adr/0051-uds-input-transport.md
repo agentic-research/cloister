@@ -172,6 +172,24 @@ One function states the rule (`connectionProblem`,
 and the input resolver reads a `uds` input's socket through it, so the two
 refuse the same file in the same words.
 
+**6. Amendment (2026-12-22): a canonical path is written one way.**
+
+§5 named a canonical absolute path by what it lacks, a `.` or `..` segment,
+and admitted three spellings the companion cannot dial as meant:
+`/run//x.sock` is `/run/x.sock` written another way, a trailing slash names a
+directory, and the kernel reads a path only to its first NUL. A canonical
+absolute path is now the form realpath(3) returns: from `/`, with no empty,
+`.` or `..` segment, no trailing slash but the root's, and no NUL
+(`isCanonicalAbsolutePath`, `cli/lib/canonical-path.mjs`). The other paths
+cloister checks are read by the same rule: those `cloister runtime plan`
+takes, and the paths Inv 20 reads.
+
+A confinement/v1 §2 prefix may also end in a slash, the spelling the spec's
+canonical vector gives a directory (`/var/lib/bundle-X/`). Inv 11 reads each
+`fs.allow` path as one (`isCanonicalPrefix`), and refuses an empty segment
+there too. The host runtime holds the same two rules, and one table holds
+both implementations to them (`test/fixtures/canonical-paths.json`).
+
 ## Why this shape (alternatives considered)
 
 - **A flat `socketPath` scalar with transport inferred.** Rejected: it
