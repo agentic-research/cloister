@@ -51,6 +51,11 @@ blake3 = "1"
 # carries for the §8 commitment check.
 base64 = "0.22"
 
+# The capability sets the harness is execed with are emptied through prctl and
+# capset (`drop_capabilities`), which std does not expose.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 # Mint a real Interlace cert in-process for the §7 accept/tamper tests, exactly
 # as rs/crates/cas/examples/mint-dev-cert.rs does — `mint_test_cert` lives in

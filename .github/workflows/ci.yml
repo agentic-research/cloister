@@ -390,6 +390,14 @@ jobs:
           CLOISTER_STRACE_REQUIRED: "1"
         run: task verify
 
+      - name: The confinement binary's tests, started as root
+        # `task verify` ran them as the runner's user, which holds no
+        # capability, so they pass whatever the binary does with them. Root's
+        # harness would hold them all, CAP_SYS_ADMIN and CAP_PERFMON among
+        # them, unless the binary empties its sets (ADR-0064, amended
+        # 2026-12-22). The runner's sudo asks no password.
+        run: task test:harness-binary:root
+
   # Every other test of lowering stops at the YAML. This job runs it: it lowers a
   # cluster.toml, applies the result to a real cluster, and observes that a
   # declared edge works and an UNDECLARED one is refused. The refusal is the

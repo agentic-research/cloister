@@ -37,11 +37,11 @@ SANDBOX=nono task harness:dev
 ```
 
 launches cloister (:8787) + the lease shim (:8799), then the harness
-(`HARNESS_CMD`, default `claude`) under `nono run` with
-`ANTHROPIC_BASE_URL` pointed at the shim and `ANTHROPIC_API_KEY`/
-`AUTH_TOKEN` stripped from the confined env. `SANDBOX` unset keeps the
-existing print-the-export-line behavior. `HARNESS_WORKDIR` overrides the
-workdir (default: cwd).
+(`HARNESS_CMD`, default `claude`) under this binary, as `cloister run` does.
+Its environment holds only what the run's policy names: the target's base-URL
+variable pointed at the shim, and none of the credentials the target reads.
+`SANDBOX` unset keeps the existing print-the-export-line behavior.
+`HARNESS_WORKDIR` overrides the workdir (default: cwd).
 
 Standalone shape:
 
@@ -80,8 +80,8 @@ writes the policy (`buildPolicy`, `cli/lib/harness/launch.mjs`):
     "network": { "connectLocal": 8799 }
   },
   "commitment": { "cert_der_b64url": "…", "master_pub_b64std": "…" },
+  "env_keep": ["HOME", "PATH", "…"],
   "env_set": { "…": "…" },
-  "env_strip": ["…"],
   "harness_bin": "/abs/path/to/harness",
   "harness_args": []
 }
@@ -99,8 +99,16 @@ writes the policy (`buildPolicy`, `cli/lib/harness/launch.mjs`):
 - A dimension the binary does not apply refuses the run: `allowHosts` (nono
   filters by port, not by host), a second port, `port`, `unixSocket` and
   `credentialSource`.
-- `env_set` and `env_strip` are what the manifest does not model: the harness's
-  base URL and scratch directory, and the credentials it must not hold.
+- `env_keep` and `env_set` are what the manifest does not model: the names the
+  harness keeps from the binary's own environment, those of them it has, and
+  the values the run sets, its base URL and scratch directory. The harness
+  starts from an empty environment and is given these alone, so a credential
+  reaches it only if the policy names it, and no run's does (ADR-0064, amended
+  2026-12-22). A name no environment can carry, or one the policy keeps or
+  sets twice, refuses the run.
+- On Linux the binary empties its capability sets and sets `no_new_privs`
+  before it execs the harness, so the harness holds no capability, whoever
+  started it.
 
 ### §8 confinement commitment (cloister-c80953)
 

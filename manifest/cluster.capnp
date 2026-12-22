@@ -1415,14 +1415,16 @@ struct HarnessTarget {
   # Env var the harness reads to find the vault proxy.
   baseUrlEnv @4 :Text;
 
-  # Credential env vars scrubbed before exec, so a confined harness cannot see
-  # a key even if the operator exported one — which would otherwise let it
-  # bypass the proxy by calling the provider directly. Should include
-  # `apiKeyEnv`.
+  # Env vars the harness reads a credential from, beside `apiKeyEnv`, which is
+  # one whether or not it is listed here. A key the harness held would let it
+  # bypass the proxy by calling the provider directly. A confined harness's
+  # environment holds only what its run's policy names, and the policy names
+  # none of these: a declaration that would keep or set one is refused
+  # (ADR-0064, amended 2026-12-22).
   #
-  # UNCONDITIONAL. Everything here is stripped in every mode, which is why the
-  # subscription token below could not live in this list: audit mode REQUIRES
-  # that variable in the harness env. See `subscriptionTokenEnv`.
+  # UNCONDITIONAL. Nothing here is given to the harness in any mode, which is
+  # why the subscription token below could not live in this list: audit mode
+  # REQUIRES that variable in the harness env. See `subscriptionTokenEnv`.
   stripEnv @5 :List(Text);
 
   # Env var carrying a SUBSCRIPTION credential — one the harness authenticates
@@ -1434,9 +1436,9 @@ struct HarnessTarget {
   # inject, because the credential IS the caller's own identity. Audit mode
   # exists for exactly that case.
   #
-  # STRIPPED in custody: the harness already has a vaulted key, and this would
+  # WITHHELD in custody: the harness already has a vaulted key, and this would
   # let it reach the provider on a second, unreceipted path.
-  # RETAINED in audit: it is the only credential the run has.
+  # KEPT in audit: it is the only credential the run has.
   #
   # That conditionality is why this is a field rather than another `stripEnv`
   # entry — a flat list asks "which target", and the question is "which mode".
@@ -1446,7 +1448,10 @@ struct HarnessTarget {
   # for a custody-only target like codex.
   subscriptionTokenEnv @11 :Text;
 
-  # Env var overriding the harness state directory.
+  # Env var the harness reads to move its state directory. A confined harness
+  # is never given it, so it keeps its state in `stateDir`, which the run
+  # grants and whose skills it verifies, and a run refuses when the operator's
+  # environment sets it (ADR-0061, amended 2026-12-22).
   stateDirEnv @6 :Text;
 
   # State directory relative to $HOME; granted rw under confinement.

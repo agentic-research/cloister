@@ -14,12 +14,15 @@
 // the harness dials (`connectLocal`), and a dimension of the manifest this
 // binary does not apply refuses the run rather than being passed over.
 //
-// Credentials are cloister's vault-proxy job: the harness holds none, and the
-// variables the policy names are stripped from its environment.
+// Credentials are cloister's vault-proxy job: the harness holds none. It
+// starts from an empty environment and is given the variables the policy keeps
+// from this process's and the ones it sets, and nothing else, and on Linux it
+// holds no capability (ADR-0064, amended 2026-12-22).
 //
 // Usage: cloister-harness <policy.json>
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsString;
 use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
@@ -32,7 +35,7 @@ use serde_json::Value;
 
 /// The launch policy: the run's confinement/v1 manifest, the identity that
 /// commits to it, and what the manifest does not model: the binary to exec,
-/// and the environment to set and strip.
+/// and its whole environment, the variables kept and the ones set.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HarnessPolicy {
@@ -51,10 +54,12 @@ struct HarnessPolicy {
     /// seam, and its scratch directory).
     #[serde(default)]
     env_set: BTreeMap<String, String>,
-    /// Env vars to STRIP before exec — credentials never enter the confined
-    /// harness's environment (cloister injects them at the proxy).
+    /// Env vars the confined harness KEEPS from this process's environment,
+    /// those of them it has. Its environment holds these and `env_set` and no
+    /// other, so a credential the operator exported reaches it only if the
+    /// policy names it (`harness_environment`).
     #[serde(default)]
-    env_strip: Vec<String>,
+    env_keep: Vec<String>,
     /// The harness binary to exec, confined.
     harness_bin: PathBuf,
     /// Args to pass to the harness.
@@ -223,6 +228,50 @@ fn apply_confinement(caps: &CapabilitySet) -> Result<()> {
              the harness under a supervisor that can service the notify fd."
         ),
     }
+}
+
+/// Empty this process's capability sets, so the harness it execs holds none
+/// (ADR-0064, amended 2026-12-22). A run grants /proc, and Landlock refuses a
+/// confined process the environment and memory map of a process outside its
+/// domain there, unless, as measured on Linux 6.18, it holds CAP_SYS_ADMIN or
+/// CAP_PERFMON: a harness root starts would hold both. bubblewrap leaves a
+/// sandboxed process no capability by default. no_new_privs keeps the exec
+/// from granting the sets back, as it would to root: applying the sandbox sets
+/// it, and it is set here again, so this does not rest on how nono applies it.
+#[cfg(target_os = "linux")]
+fn drop_capabilities() -> Result<()> {
+    use libc::c_ulong;
+    #[repr(C)]
+    struct Header {
+        version: u32,
+        pid: i32,
+    }
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Sets {
+        effective: u32,
+        permitted: u32,
+        inheritable: u32,
+    }
+    // _LINUX_CAPABILITY_VERSION_3, whose sets are two 32-bit words each.
+    let header = Header { version: 0x2008_0522, pid: 0 };
+    let none = [Sets { effective: 0, permitted: 0, inheritable: 0 }; 2];
+    let (one, zero): (c_ulong, c_ulong) = (1, 0);
+    let clear = libc::PR_CAP_AMBIENT_CLEAR_ALL as c_ulong;
+    // SAFETY: each call takes scalars, or pointers to values that outlive it,
+    // and only lowers this process's own privileges.
+    unsafe {
+        if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, one, zero, zero, zero) != 0 {
+            bail!("prctl(PR_SET_NO_NEW_PRIVS): {}", std::io::Error::last_os_error());
+        }
+        if libc::prctl(libc::PR_CAP_AMBIENT, clear, zero, zero, zero) != 0 {
+            bail!("prctl(PR_CAP_AMBIENT_CLEAR_ALL): {}", std::io::Error::last_os_error());
+        }
+        if libc::syscall(libc::SYS_capset, &header as *const Header, none.as_ptr()) != 0 {
+            bail!("capset: {}", std::io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// macOS: Seatbelt is applied inline and returns nothing to service.
@@ -445,6 +494,35 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// The confined harness's whole environment: each variable `keep` names that
+/// this process has (`inherited`), then each `set` gives. A name is refused
+/// when it is empty or holds `=` or NUL, which no environment can carry, and
+/// when the policy names it twice, kept and set or kept twice, since then the
+/// policy says two things of one variable. A value set with a NUL is refused.
+fn harness_environment(
+    keep: &[String],
+    set: &BTreeMap<String, String>,
+    inherited: impl Fn(&str) -> Option<OsString>,
+) -> Result<Vec<(OsString, OsString)>> {
+    let mut named = BTreeSet::new();
+    for name in keep.iter().chain(set.keys()) {
+        if name.is_empty() || name.contains('=') || name.contains('\0') {
+            bail!("{name:?} is not the name of an environment variable");
+        }
+        if !named.insert(name.as_str()) {
+            bail!("the policy names {name} twice: it keeps or sets each variable once");
+        }
+    }
+    if let Some(name) = set.iter().find_map(|(name, value)| value.contains('\0').then_some(name)) {
+        bail!("the value the policy sets for {name} holds a NUL, which no environment can carry");
+    }
+    let kept = keep
+        .iter()
+        .filter_map(|name| inherited(name).map(|value| (OsString::from(name), value)));
+    let given = set.iter().map(|(name, value)| (OsString::from(name), OsString::from(value)));
+    Ok(kept.chain(given).collect())
+}
+
 fn main() -> Result<()> {
     let policy_path = std::env::args()
         .nth(1)
@@ -472,6 +550,9 @@ fn main() -> Result<()> {
 
     let caps = capabilities_from_manifest(&policy.manifest)
         .context("compiling the confinement manifest")?;
+    let environment =
+        harness_environment(&policy.env_keep, &policy.env_set, |name| std::env::var_os(name))
+            .context("the harness's environment")?;
 
     // Apply — IRREVERSIBLE. After this, this process and everything it execs can
     // only touch what the manifest granted (Seatbelt on macOS, Landlock on Linux).
@@ -480,17 +561,15 @@ fn main() -> Result<()> {
     // DIFFERENT types. That is not cosmetic, so they are handled separately
     // rather than papered over with a `let _ =`.
     apply_confinement(&caps).context("applying the nono sandbox")?;
+    #[cfg(target_os = "linux")]
+    drop_capabilities().context("emptying the harness's capability sets")?;
 
-    // Exec the harness, confined: env_strip removes inherited credentials, and
-    // env_set points it at the vault-proxy seam and its scratch directory.
+    // Exec the harness, confined, with the environment the policy states and no
+    // other: nothing this process inherited reaches it unless the policy keeps it.
     let mut cmd = Command::new(&policy.harness_bin);
     cmd.args(&policy.harness_args);
-    for k in &policy.env_strip {
-        cmd.env_remove(k);
-    }
-    for (k, v) in &policy.env_set {
-        cmd.env(k, v);
-    }
+    cmd.env_clear();
+    cmd.envs(environment);
 
     // On success, exec() replaces this process and never returns; it only returns
     // an io::Error on failure.
@@ -681,6 +760,52 @@ mod tests {
             format!("{err:#}").contains("cert chain verify failed"),
             "expected chain-verify rejection, got: {err:#}"
         );
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::*;
+
+    fn names(env: &[(OsString, OsString)]) -> Vec<&str> {
+        env.iter().map(|(name, _)| name.to_str().unwrap()).collect()
+    }
+
+    #[test]
+    fn the_harness_gets_what_is_kept_and_set_and_nothing_else() {
+        let operator = |name: &str| match name {
+            "HOME" => Some(OsString::from("/home/operator")),
+            "PATH" => Some(OsString::from("/usr/bin")),
+            "FAKE_OPERATOR_SECRET" => Some(OsString::from("never-passed")),
+            _ => None,
+        };
+        let keep = vec!["HOME".to_string(), "PATH".to_string(), "LANG".to_string()];
+        let set = BTreeMap::from([("TMPDIR".to_string(), "/tmp/cloister-run-0".to_string())]);
+        let env = harness_environment(&keep, &set, operator).unwrap();
+        // LANG is kept but unset here, so it is absent; the secret is never named.
+        assert_eq!(names(&env), ["HOME", "PATH", "TMPDIR"]);
+        assert_eq!(env[0].1, OsString::from("/home/operator"));
+        assert_eq!(env[2].1, OsString::from("/tmp/cloister-run-0"));
+        let none = harness_environment(&[], &BTreeMap::new(), operator).unwrap();
+        assert!(none.is_empty(), "a policy that keeps and sets nothing gives an empty environment");
+    }
+
+    #[test]
+    fn a_variable_named_twice_or_malformed_is_refused() {
+        let nothing = |_: &str| None;
+        let set = BTreeMap::from([("TMPDIR".to_string(), "/x".to_string())]);
+        for (keep, set, why) in [
+            (vec!["TMPDIR".to_string()], set.clone(), "names TMPDIR twice"),
+            (vec!["HOME".to_string(), "HOME".to_string()], BTreeMap::new(), "names HOME twice"),
+            (vec![String::new()], BTreeMap::new(), "not the name"),
+            (vec!["A=B".to_string()], BTreeMap::new(), "not the name"),
+            (vec!["A\0B".to_string()], BTreeMap::new(), "not the name"),
+            (Vec::new(), BTreeMap::from([("A=B".to_string(), "x".to_string())]), "not the name"),
+            (Vec::new(), BTreeMap::from([("A".to_string(), "x\0y".to_string())]), "holds a NUL"),
+        ] {
+            let error = harness_environment(&keep, &set, nothing).unwrap_err().to_string();
+            assert!(error.contains(why), "{keep:?} {set:?}: {error}");
+        }
     }
 }
 

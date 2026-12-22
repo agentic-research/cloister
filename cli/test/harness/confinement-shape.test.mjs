@@ -30,8 +30,9 @@ const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 import {
   buildPolicy, confinementManifest, LaunchUsageError, PreconditionError, resolveCompanionWorkers,
-  assertPortsFree, envStripFor, resolvePlan,
+  assertPortsFree, resolvePlan,
 } from "../../lib/harness/launch.mjs";
+import { KEPT_EVERYWHERE } from "../../lib/harness/environment.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
 import { validate } from "../../lib/runtime/json-schema-subset.mjs";
 
@@ -213,7 +214,7 @@ test("the policy carries the manifest, and no second list of grants", async (t) 
   const { plan } = machine(t);
   const resolved = await plan([scratch(t, "confinement-shape-repo-")]);
   const policy = buildPolicy(resolved, IDENTITY);
-  assert.deepEqual(Object.keys(policy).sort(), ["commitment", "env_set", "env_strip", "harness_args", "harness_bin", "manifest"]);
+  assert.deepEqual(Object.keys(policy).sort(), ["commitment", "env_keep", "env_set", "harness_args", "harness_bin", "manifest"]);
   assert.deepEqual(policy.manifest, resolved.confinementManifest);
   assert.deepEqual(policy.commitment, { cert_der_b64url: "cert", master_pub_b64std: "master" });
   assert.throws(() => buildPolicy({ ...resolved, sandbox: null, confinementManifest: null }, IDENTITY), /a resolved sandbox/);
@@ -485,58 +486,37 @@ test("the real wrangler.toml resolves one process per distinct service", () => {
     "one entry per distinct service");
 });
 
-// ── ADR-0064 / cloister-67f767: env_strip is a function of the MODE ───────
+// ── ADR-0064, amended 2026-12-22: the harness's environment is named ──────
 
-test("the subscription token is stripped in custody and kept in audit", () => {
-  // The invariant `stripEnv` could not express. A flat list asks "which
-  // target"; the question is "which mode" — so CLAUDE_CODE_OAUTH_TOKEN
-  // appeared in no list at all and was handed to every confined custody run.
-  const target = {
-    stripEnv: ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"],
-    subscriptionTokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
-  };
-  assert.ok(
-    envStripFor(target, { mode: "custody" }).includes("CLAUDE_CODE_OAUTH_TOKEN"),
-    "custody must strip it — the harness has a vaulted key and this is a second, unreceipted path",
-  );
-  assert.ok(
-    !envStripFor(target, { mode: "audit" }).includes("CLAUDE_CODE_OAUTH_TOKEN"),
-    "audit must keep it — it is the only credential the run has",
-  );
-  // The unconditional half is unchanged in both modes.
-  for (const mode of ["custody", "audit"]) {
-    for (const v of target.stripEnv) {
-      assert.ok(envStripFor(target, { mode }).includes(v), `${v} is stripped in ${mode}`);
+test("a confined harness's environment is what its mode keeps and the run sets, for every declared harness", async (t) => {
+  // The run stripped the credentials a target declared and handed every other
+  // variable of the operator's to the agent. The policy names the harness's
+  // whole environment now, and cloister-harness starts it from an empty one
+  // (tools/harness-sandbox/test/cloister-harness-binary.test.mjs). Derived from
+  // cluster.toml, so a third harness is covered without editing this file.
+  const { plan } = machine(t);
+  const repo = scratch(t, "confinement-shape-repo-");
+  const key = "fixture-value-not-a-key";
+  for (const target of SHIPPED.targets) {
+    for (const mode of target.authModes) {
+      const resolved = await plan([repo], {
+        targetName: target.name, wantsAudit: mode === "audit",
+        credentialEnv: mode === "audit" ? {} : { [target.apiKeyEnv]: key },
+      });
+      assert.equal(resolved.auth.mode, mode, `${target.name}: planned in ${mode}`);
+      const policy = buildPolicy(resolved, IDENTITY);
+      // The subscription token in audit alone: it is the one credential an
+      // audit run has, and in custody, where the vault holds a key, a second
+      // path to the provider that no receipt covers.
+      const token = mode === "audit" && target.subscriptionTokenEnv !== "" ? [target.subscriptionTokenEnv] : [];
+      assert.deepEqual(policy.env_keep, [...KEPT_EVERYWHERE, ...token], `${target.name} in ${mode}`);
+      const scratchDir = resolved.sandbox?.scratchDir;
+      assert.deepEqual(policy.env_set, {
+        [target.baseUrlEnv]: resolved.baseUrl, TMPDIR: scratchDir, TMP: scratchDir, TEMP: scratchDir,
+      }, `${target.name} in ${mode}`);
+      assert.ok(!JSON.stringify(policy).includes(key), `${target.name}: the policy holds no value of the operator's`);
     }
   }
-});
-
-test("a target with no subscription lane is unaffected", () => {
-  // codex is custody-only and declares no token. The computed list must equal
-  // the declared one exactly — no undefined, no empty string smuggled in.
-  const codex = { stripEnv: ["OPENAI_API_KEY"], subscriptionTokenEnv: "" };
-  for (const mode of ["custody", "audit"]) {
-    assert.deepEqual(envStripFor(codex, { mode }), ["OPENAI_API_KEY"]);
-  }
-});
-
-test("declaring the token in BOTH places does not duplicate it", () => {
-  const both = {
-    stripEnv: ["ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"],
-    subscriptionTokenEnv: "CLAUDE_CODE_OAUTH_TOKEN",
-  };
-  const out = envStripFor(both, { mode: "custody" });
-  assert.equal(out.filter((v) => v === "CLAUDE_CODE_OAUTH_TOKEN").length, 1);
-});
-
-test("the SHIPPED claude-code target declares the token it must strip", async () => {
-  // Non-vacuity against the real declaration: the tests above would pass on a
-  // fixture while cluster.toml said nothing. This is the half that proves the
-  // field survived the capnp → zod → cluster.ts projection, which silently
-  // dropped it until the field list was derived from the schema.
-  const { targets } = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
-  const claude = targets.find((t) => t.authModes?.includes("audit"));
-  assert.ok(claude, "no audit-capable target declared");
-  assert.equal(claude.subscriptionTokenEnv, "CLAUDE_CODE_OAUTH_TOKEN");
-  assert.ok(envStripFor(claude, { mode: "custody" }).includes("CLAUDE_CODE_OAUTH_TOKEN"));
+  // Not vacuous: a declared harness keeps a subscription token in audit.
+  assert.ok(SHIPPED.targets.some((target) => target.authModes.includes("audit") && target.subscriptionTokenEnv !== ""));
 });

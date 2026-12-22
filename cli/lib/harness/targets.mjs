@@ -24,6 +24,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { parseTomlToCluster } from "../cluster/toml-to-cluster.mjs";
+import { environmentNames } from "./environment.mjs";
 
 /**
  * A skill admitted to the trust boundary (ADR-0061). Verified at LOAD — the
@@ -50,10 +51,12 @@ import { parseTomlToCluster } from "../cluster/toml-to-cluster.mjs";
  *               which is absolute. Per ADR-0060.
  *   apiKeyEnv   Env var supplying a key in custody mode.
  *   baseUrlEnv  Env var the harness reads for the proxy URL.
- *   stripEnv    Credential env vars scrubbed before exec.
- *   subscriptionTokenEnv  The subscription token's env var: stripped in
- *               custody, kept in audit (`envStripFor`, ADR-0064).
- *   stateDirEnv Env var overriding the state dir.
+ *   stripEnv    The other env vars the harness reads a credential from: a
+ *               confined harness is given none (./environment.mjs).
+ *   subscriptionTokenEnv  The subscription token's env var: a confined
+ *               harness keeps it in audit alone (ADR-0064).
+ *   stateDirEnv Env var that moves the state dir: a confined harness is not
+ *               given it, and a run refuses when it is set (ADR-0061).
  *   stateDir    State dir relative to $HOME.
  *   authModes   "custody" and/or "audit".
  *   provenance  The URL of the target's owner.
@@ -69,6 +72,37 @@ export class UsageError extends Error {}
 export const DEFAULT_TARGET = "claude-code";
 
 /**
+ * The modes a run authenticates in (`AuthPlan`, ./types.mjs): custody vaults a
+ * key and injects it, audit receipts the harness's own credential (ADR-0040,
+ * ADR-0064).
+ */
+export const AUTH_MODES = Object.freeze(/** @type {const} */ (["custody", "audit"]));
+
+/**
+ * The modes `target` declares, each one a run authenticates in. A mode no run
+ * has is refused: a run reads only whether audit is declared, so a misspelled
+ * mode would be one nothing reads.
+ *
+ * @param {{name: string, authModes: readonly string[]}} target
+ * @returns {(typeof AUTH_MODES)[number][]}
+ */
+export function declaredModes(target) {
+  /** @type {(typeof AUTH_MODES)[number][]} */
+  const modes = [];
+  for (const mode of target.authModes) {
+    const known = AUTH_MODES.find((name) => name === mode);
+    if (known === undefined) {
+      throw new Error(
+        `harness target "${target.name}" declares auth mode ${JSON.stringify(mode)}, which no run has: ` +
+        `a run authenticates in ${AUTH_MODES.join(" or ")}`,
+      );
+    }
+    modes.push(known);
+  }
+  return modes;
+}
+
+/**
  * Load `[[gateway.harnessTargets]]`, `[[gateway.vaultProxyServices]]` and
  * `[[gateway.skills]]` from the operator surface.
  *
@@ -77,9 +111,12 @@ export const DEFAULT_TARGET = "claude-code";
  * checks it makes of a harness target (a unique name, an owner by URL, a
  * declared service). The harness read the TOML itself before, unchecked, so a
  * `stripEnv` written as one string was spread into its characters, and the
- * variable it named was left in the confined harness's environment. A
- * declaration the reader refuses is a usage error that names the file, the one
- * the operator edits.
+ * variable it named was left in the confined harness's environment. It reads
+ * each target's modes (`declaredModes`), which refuses one no run has, and
+ * asks, in every mode it declares, what its confined harness's environment
+ * holds (`environmentNames`), which refuses a declaration that says two things
+ * of one variable. A declaration the reader refuses is a usage error that
+ * names the file, the one the operator edits.
  *
  * @param {string} clusterTomlPath
  * @returns {Promise<{targets: readonly HarnessTarget[], services: readonly VaultProxyService[], skills: readonly SkillDeclaration[]}>}
@@ -88,6 +125,9 @@ export async function loadHarnessConfig(clusterTomlPath) {
   let cluster;
   try {
     cluster = await parseTomlToCluster(readFileSync(clusterTomlPath, "utf8"));
+    for (const target of cluster.gateway.harnessTargets) {
+      for (const mode of declaredModes(target)) environmentNames(target, { mode });
+    }
   } catch (error) {
     throw new UsageError(`${clusterTomlPath}: ${error instanceof Error ? error.message : String(error)}`);
   }

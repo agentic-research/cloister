@@ -21,7 +21,9 @@
 // asserts the boundary the binary produces. The policy carries the run's
 // confinement/v1 manifest, written by the function `cloister run` writes it
 // with (`confinementManifest`), which the binary compiles into the rules it
-// applies (ADR-0042, amended 2026-12-22).
+// applies (ADR-0042, amended 2026-12-22), and the harness's whole environment:
+// the names it keeps of the binary's, and the values it sets (ADR-0064, amended
+// 2026-12-22).
 //
 // ── What it deliberately does NOT cover ────────────────────────────────────
 //
@@ -39,6 +41,7 @@ import { createServer } from "node:net";
 import { homedir } from "node:os";
 import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { KEPT_EVERYWHERE } from "../../../cli/lib/harness/environment.mjs";
 import { confinementManifest } from "../../../cli/lib/harness/launch.mjs";
 import { canonicalGrants } from "../../../cli/lib/harness/run-filesystem.mjs";
 import { systemGrants } from "../../../cli/lib/harness/system-grants.mjs";
@@ -88,14 +91,18 @@ function manifestFor(roots, { read = [], port = "8799" } = {}) {
   ]), port);
 }
 
-/** Run `bin` with `args` under a policy whose manifest is `manifest`. */
-function runPolicy(manifest, bin, args, { envStrip = [] } = {}) {
-  const policy = { manifest, env_strip: envStrip, env_set: {}, harness_bin: bin, harness_args: args };
+/**
+ * Run `bin` with `args` under a policy whose manifest is `manifest`, which
+ * keeps `keep` of the binary's environment, `env`, and sets `set`, as a run's
+ * policy does (`harnessEnvironment`, cli/lib/harness/environment.mjs).
+ */
+function runPolicy(manifest, bin, args, { keep = KEPT_EVERYWHERE, set = {}, env = process.env } = {}) {
+  const policy = { manifest, env_keep: keep, env_set: set, harness_bin: bin, harness_args: args };
   const policyPath = join(BASE, "policy.json");
   writeFileSync(policyPath, JSON.stringify(policy));
   // cwd inside a granted root: the confined process cannot getcwd() otherwise,
   // which is noise rather than signal for these assertions.
-  return spawnSync(BIN, [policyPath], { cwd: WORK, encoding: "utf8", timeout: 60_000 });
+  return spawnSync(BIN, [policyPath], { cwd: WORK, encoding: "utf8", timeout: 60_000, env });
 }
 
 function runConfined(shellScript, { grants = [WORK] } = {}) {
@@ -255,12 +262,12 @@ test("cloister-harness: the shim's port is dialed and never listened on, and no 
       console.log(JSON.stringify(seen));
     })();
   `;
+  // The test runner's own settings for Node are not the probe's: a policy keeps
+  // none of them.
   const r = runPolicy(
     manifestFor([WORK], { read: [dirname(dirname(node))], port: String(shim) }),
     node,
     ["-e", probe, String(shim), String(other)],
-    // The test runner's own settings for Node, which the probe does not need.
-    { envStrip: ["NODE_OPTIONS", "NODE_COMPILE_CACHE", "NODE_TEST_CONTEXT"] },
   );
   const line = r.stdout.trim().split("\n").pop() ?? "";
   assert.ok(line.startsWith("{"), `the probe printed no result:\n${r.stdout}${r.stderr}`);
@@ -268,6 +275,84 @@ test("cloister-harness: the shim's port is dialed and never listened on, and no 
   assert.equal(seen.shim, "connected", `the shim's port must be reachable: ${line}`);
   assert.match(seen.other, /^(EACCES|EPERM)$/, `any other port must be kernel-denied: ${line}`);
   assert.match(seen.listen, /^(EACCES|EPERM)$/, `the harness must not listen: ${line}`);
+});
+
+test("cloister-harness: the harness's environment is what its policy keeps and sets, and nothing else", { skip: SETUP_SKIP }, () => {
+  // The binary starts the harness from an empty environment: a variable of its
+  // own reaches the harness only if the policy keeps it. The probe prints the
+  // names it was given, never a value of the test's environment, and the two
+  // values that are the test's own. It is Node, whose `process.env` is the
+  // environment exec gave it. awk is no such probe: GNU awk puts AWKPATH and
+  // AWKLIBPATH in its ENVIRON when its environment has neither.
+  const env = { ...process.env, FAKE_KEPT: "kept-by-name", FAKE_DROPPED_SECRET: "never-given" };
+  delete env.FAKE_KEPT_ABSENT;
+  const keep = [...KEPT_EVERYWHERE, "FAKE_KEPT", "FAKE_KEPT_ABSENT"];
+  const set = { FAKE_SET: "set-by-the-run", TMPDIR: WORK };
+  const node = realpathSync(process.execPath);
+  const probe = "console.log(JSON.stringify({ names: Object.keys(process.env), " +
+    "kept: process.env.FAKE_KEPT, set: process.env.FAKE_SET }))";
+  const r = runPolicy(manifestFor([WORK], { read: [dirname(dirname(node))] }), node, ["-e", probe], { keep, set, env });
+  assert.equal(r.status, 0, r.stderr);
+  const line = r.stdout.trim().split("\n").pop() ?? "";
+  assert.ok(line.startsWith("{"), `the probe printed no result:\n${r.stdout}${r.stderr}`);
+  const seen = JSON.parse(line);
+  const names = [...seen.names].sort();
+  // Each kept name the binary's environment holds, and each the policy sets.
+  const expected = [...keep.filter((name) => Object.hasOwn(env, name)), ...Object.keys(set)].sort();
+  assert.deepEqual(names, expected);
+  assert.ok(!names.includes("FAKE_DROPPED_SECRET") && !names.includes("FAKE_KEPT_ABSENT"));
+  assert.equal(seen.kept, "kept-by-name", "a kept variable keeps its value");
+  assert.equal(seen.set, "set-by-the-run", "a set variable has the policy's value");
+});
+
+test("cloister-harness: a policy that names a variable twice is refused, and nothing runs", { skip: SETUP_SKIP }, () => {
+  // Kept and set, the harness would get one of two values; the binary refuses
+  // the policy rather than choose.
+  const r = runPolicy(manifestFor([WORK]), "/bin/sh", ["-c", "echo the-harness-ran"], {
+    keep: ["HOME", "PATH"], set: { HOME: WORK },
+  });
+  assert.notEqual(r.status, 0, "a policy that names a variable twice must be a hard failure");
+  assert.match(r.stderr, /names HOME twice/);
+  assert.doesNotMatch(r.stdout, /the-harness-ran/, "nothing may have been exec'd");
+});
+
+test("cloister-harness: the harness holds no capability, and no_new_privs keeps it so", {
+  skip: SETUP_SKIP || (process.platform !== "linux" && "capabilities are Linux's"),
+}, () => {
+  // Root's harness would otherwise hold every capability, and Landlock lets a
+  // confined process that holds CAP_SYS_ADMIN or CAP_PERFMON read the
+  // environment of each process /proc shows (measured on Linux 6.18; the test
+  // below). Run unprivileged, the sets are empty already, so CI runs this file
+  // as root too (test:harness-binary:root).
+  const r = runConfined("grep -E '^(CapInh|CapPrm|CapEff|CapAmb|NoNewPrivs):' /proc/self/status");
+  const fields = Object.fromEntries(r.stdout.trim().split("\n").map((line) => line.split(/:\s*/)));
+  assert.deepEqual(fields, {
+    CapInh: "0000000000000000", CapPrm: "0000000000000000", CapEff: "0000000000000000",
+    CapAmb: "0000000000000000", NoNewPrivs: "1",
+  }, `${r.stdout}${r.stderr}`);
+});
+
+test("cloister-harness: another process's environment is not readable through /proc", {
+  skip: SETUP_SKIP || (process.platform !== "linux" && "/proc/<pid>/environ is Linux's; this host has none"),
+}, () => {
+  // A run on Linux grants /proc read-only, so what stands between the agent and
+  // the environment of every process of the operator's is the kernel's ptrace
+  // check: Landlock refuses a sandboxed process access to one outside its
+  // domain, the test's own here, which started the binary, unless it holds
+  // CAP_SYS_ADMIN or CAP_PERFMON, and the binary leaves it no capability (the
+  // test above). The content is sent to /dev/null whatever happens: the script
+  // prints only what it was told.
+  const pid = process.pid;
+  const r = runConfined([
+    `cat /proc/${pid}/status >/dev/null && echo status-readable`,
+    "cat /proc/self/environ >/dev/null && echo own-environment-readable",
+    `cat /proc/${pid}/environ 2>&1 >/dev/null || echo environ-refused`,
+  ].join("; "));
+  const out = `${r.stdout}${r.stderr}`;
+  assert.match(out, /status-readable/, "the process is there, and /proc is granted");
+  assert.match(out, /own-environment-readable/, "the harness reads its own environment");
+  assert.match(out, /environ-refused/, "another process's environment must be kernel-denied");
+  assert.match(out, /Operation not permitted|Permission denied/);
 });
 
 test("cloister-harness: MULTI-ROOT — every granted root is live", { skip: SETUP_SKIP }, () => {

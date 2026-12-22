@@ -13,7 +13,9 @@ relates_to:
 
 Amended 2026-12-20, below: one function reads the state of a declared skill,
 and a run, its dry run and `cloister skills` ask it. A skill that cannot be
-read is a state, which a run refuses by name.
+read is a state, which a run refuses by name. Amended 2026-12-22, below: a
+confined harness is never given the variable that moves its state, and a run
+refuses when the operator's environment sets it.
 
 ## Amendment 2026-12-20 — one reader of a skill's state, and a dry run that reads the declaration
 
@@ -113,12 +115,34 @@ installed command, on a machine that may hold no skill yet.
   state directory. Nothing reads it: a run grants and verifies the declared
   `stateDir` whatever that variable holds in the operator's environment, and
   hands the variable on. Whether a run sets it, strips it or follows it needs
-  a harness to try it against.
+  a harness to try it against. *Amended 2026-12-22: a run refuses it, and the
+  harness is never given it (below).*
 - The checkout's `cluster.toml` declares a skill, so a run on a machine that
   does not hold it refuses, as the Decision below says it must. The dry run
   now says so before the run does.
 - A skill is read whole, however large it is and by however many paths its
   links reach the same files. Nothing bounds that but the directory.
+
+## Amendment 2026-12-22 — the state a run verifies is the state its harness reads (`cloister-ca2582`)
+
+A run grants the declared state directory and verifies its skills, and handed
+the harness the operator's `stateDirEnv`, which points the harness at another
+directory: one the run neither granted nor verified. A confined harness's
+environment now holds only what its run's policy names (ADR-0064, amended
+2026-12-22), and the policy never names this variable, so the harness keeps
+its state in the directory its target declares.
+
+A run and its dry run refuse, in the same words, when the operator's
+environment sets the variable to anything but the empty string. The refusal
+names the directory the run grants, not the value, and says how to run
+without the variable (`env -u`). A run that left it set and ran would read
+skills from one directory while the operator's own runs of the harness read
+another, and the operator would not be told. `loadHarnessConfig` refuses a
+declaration that keeps or sets it. Nothing follows the variable instead: the
+directory a run grants is the one the declaration names, so what a run
+verifies is what the declaration says, wherever the operator's shell points.
+`cli/test/harness/describe-run.test.mjs` holds the refusal, the same from a
+run and its dry run, and an empty value admitted.
 
 ## Context
 

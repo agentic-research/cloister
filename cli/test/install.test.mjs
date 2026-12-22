@@ -274,11 +274,16 @@ test("task install bootstraps dependencies before exposing a usable CLI", async 
         stderrIncludes: [`--repo ${root} is the checkout that serves this run.`],
       },
     ];
+    // A fresh machine moves no harness's state: a confined run refuses one
+    // whose environment does (ADR-0061, amended 2026-12-22), and the shell this
+    // runs in may hold one.
+    const movesState = new Set(declared.targets.map((target) => target.stateDirEnv));
+    const machineEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !movesState.has(name)));
     for (const check of smoke) {
       const cli = spawnSync(join(binDir, "cloister"), check.args, {
         cwd: root,
         env: {
-          ...process.env,
+          ...machineEnv,
           HOME: home,
           CLOISTER_BIN_DIR: binDir,
           CLOISTER_LIBEXEC_DIR: libexecDir,

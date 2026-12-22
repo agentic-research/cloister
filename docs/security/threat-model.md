@@ -2032,11 +2032,30 @@ document. No grant holds or lies inside the operator's credential directories
 served from are: nono builds its rules from grants alone, its deny lists
 being its command line's, so a grant is refused rather than narrowed.
 
+**A confined harness's environment is what its policy names, and the harness
+holds no capability (amended 2026-12-22).** The sandbox starts the harness
+from an empty environment and gives it the variables the policy keeps from
+the operator's, by name, and the values the run sets: what sudo's `env_reset`
+keeps, the subscription token in audit, the shim's address and the scratch
+directory (ADR-0064, amended 2026-12-22). A variable the target reads a
+credential from, and the one that moves its state, is never among them, and a
+declaration that would give one is refused where it is read. On Linux the
+sandbox empties the harness's capability sets and sets `no_new_privs` before
+it execs it: a run grants `/proc` read-only, where Landlock keeps a confined
+process from the environment of each process outside its domain, the run's
+own among them, and lets one through that holds `CAP_SYS_ADMIN` or
+`CAP_PERFMON` (measured on Linux 6.18). Open: whether Seatbelt keeps a
+confined process on macOS from another process's environment.
+
 **Related:** ADR-0042; `lint/no-dev-mode.mjs`; `cli/lib/harness/run-filesystem.mjs`
 (`cli/test/harness/checkout-roots.test.mjs`, `cli/test/harness/run-scratch.test.mjs`);
 `confinementManifest` (`cli/lib/harness/launch.mjs`) and `capabilities_from_manifest`
 (`tools/harness-sandbox/src/main.rs`), held by `cli/test/harness/confinement-shape.test.mjs`
-and the crate's own tests; `test/routes/vault-proxy-dev-mode.test.ts`. Open:
+and the crate's own tests; `environmentNames` (`cli/lib/harness/environment.mjs`,
+`cli/test/harness/environment.test.mjs`), and `harness_environment` and
+`drop_capabilities` (`tools/harness-sandbox/src/main.rs`), held by
+`tools/harness-sandbox/test/cloister-harness-binary.test.mjs`, which CI runs
+unprivileged and as root; `test/routes/vault-proxy-dev-mode.test.ts`. Open:
 notme-minting `CertSource` (`cloister-c3c7b9`); prod credential-ingestion surface
 (own ADR).
 

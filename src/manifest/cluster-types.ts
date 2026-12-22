@@ -989,17 +989,22 @@ export interface HarnessTargetConfig {
   /** Env var the harness reads to find the vault proxy. */
   baseUrlEnv:  string;
   /**
-   * Credential env vars scrubbed before exec, UNCONDITIONALLY. Should include
-   * `apiKeyEnv`.
+   * Env vars the harness reads a credential from, beside `apiKeyEnv`. A
+   * confined harness is given none of them, in any mode (ADR-0064, amended
+   * 2026-12-22).
    */
   stripEnv:    readonly string[];
   /**
-   * Env var carrying a SUBSCRIPTION credential (ADR-0064). Stripped in custody,
-   * RETAINED in audit — which is why it cannot live in `stripEnv`, whose
-   * entries apply to every mode. Empty when the target has no subscription lane.
+   * Env var carrying a SUBSCRIPTION credential (ADR-0064). Withheld in custody,
+   * KEPT in audit — which is why it cannot live in `stripEnv`, whose entries
+   * apply to every mode. Empty when the target has no subscription lane.
    */
   subscriptionTokenEnv: string;
-  /** Env var overriding the harness state directory. */
+  /**
+   * Env var the harness reads to move its state directory. A confined harness
+   * is never given it, and a run refuses when the operator's environment sets
+   * it (ADR-0061, amended 2026-12-22).
+   */
   stateDirEnv: string;
   /** State dir relative to `$HOME`; granted rw under confinement. */
   stateDir:    string;
