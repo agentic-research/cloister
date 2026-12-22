@@ -32,30 +32,24 @@
 //                                it serves the run, and holds its keys and the
 //                                code wrangler dev reloads (ADR-0042)
 //   ~/.ssh, ~/.aws, $HOME        EPERM — kernel-denied, not ENOENT, so the
-//                                boundary does not leak whether a path exists
+//                                boundary does not leak whether a path exists;
+//                                a grant that would reach a credential
+//                                directory refuses the run
 //   ANY OTHER REPO on the box    EPERM — this is the "and nothing else" half
 //   outbound network             EPERM before any packet leaves
-//   127.0.0.1                    reachable — cloister is the ONLY egress, which
-//                                is what makes tool delivery go through it
+//   127.0.0.1, the shim's port   reachable to dial, never to listen on —
+//                                cloister is the ONLY egress, which is what
+//                                makes tool delivery go through it
 //
-// ── Why --repo does not break the attestation, but --repo --repo changes it ─
+// ── What the run's identity commits to ─────────────────────────────────────
 //
-// The confinement manifest that gets BLAKE3-digested into the cert keeps
-// symbolic paths (`workspace`, `state`), so its digest is identical no matter
-// WHICH repo you pass — measured: symbolic 5098bcde…, /repo-A b93439f6…,
-// /repo-B e7514fbe…. The absolute path travels only on the nono plane, which is
-// not digested. Attest the shape, bind the path at exec (cloister-d84875).
-//
-// HOW MANY repos you pass is a different question, and the opposite answer.
-// Two writable roots is a materially wider confinement than one, so it is part
-// of the SHAPE: the manifest gains a `workspace.1` entry per extra root and the
-// digest changes. If it did not, a cert minted against a one-repo shape would
-// satisfy the §8 commitment check for a run confined to five — the manifest
-// would be attesting a boundary it no longer describes.
-//
-// The single-repo manifest is byte-identical to before, so its digest is
-// unchanged and the measurement above still holds. Asserted, not assumed:
-// see cli/test/harness/confinement-shape.test.mjs.
+// The confinement/v1 manifest whose digest the run's dev certificate commits
+// is the one declaration its sandbox applies: cloister-harness checks the
+// commitment, compiles the manifest into the kernel's rules, and is given no
+// other list of grants (ADR-0042, amended 2026-12-22). So the manifest names
+// every grant above by the path the kernel resolves, and the shim's port, and
+// its digest names the repos you pass and the run's own scratch directory:
+// each run's differs. Asserted in cli/test/harness/confinement-shape.test.mjs.
 
 import { existsSync, statSync } from "node:fs";
 import { resolve, isAbsolute, dirname } from "node:path";
@@ -173,8 +167,8 @@ export function validateRepos(repos) {
  *
  * The states of the skills are the ones `cloister skills list` prints, from
  * the function it reads them with. What the machine grants every confined run
- * that reaches a tree the run is served from is reported the same way: a run
- * refuses it, and the dry run says so and exits 0.
+ * that reaches a tree no grant may reach is reported the same way: a run
+ * refuses it, and the dry run says so, in the run's words, and exits 0.
  *
  * @param {Awaited<ReturnType<typeof describeRun>>} described
  * @param {string[]} repos  the validated `--repo` set, in the order given
@@ -211,11 +205,12 @@ export function dryRunLines(described, repos) {
     "  read-only:    the harness's install tree, system and tool directories, your",
     "                git configuration",
     "  confinement:  nono (kernel: Seatbelt/Landlock)",
-    "  egress:       127.0.0.1 only (cloister); outbound network kernel-denied",
+    `  egress:       127.0.0.1:${confined.shimPort} only (cloister's shim), to dial, not to listen`,
+    "                on; outbound network kernel-denied",
     "  denied:       every other path, including ~/.ssh and other repos",
-    "  attested:     the confinement SHAPE — symbolic paths, so the digest is",
-    "                identical whichever repos you pass, and DIFFERENT for how",
-    `                many (${repos.length} writable root${repos.length === 1 ? "" : "s"} + state)`,
+    "  attested:     every grant above, as the kernel resolves it, and the shim's",
+    "                port: the run's identity commits to what its sandbox applies,",
+    "                so the digest names the repos you pass and the run's scratch",
     `  skills:       ${confined.skillsDir}`,
   );
   const { declared, undeclared } = confined.skills;
@@ -232,14 +227,15 @@ export function dryRunLines(described, repos) {
       "(ADR-0061). `cloister skills list` says what each state needs.",
     );
   }
-  // What the machine grants every confined run that reaches a tree the run is
-  // served from (ADR-0042, amended 2026-12-21). A `--repo` that does is the
-  // command's, and refused before this is printed.
-  if (confined.served.length) {
+  // What the machine grants every confined run that reaches a tree no grant may
+  // reach: one the run is served from, or a credential directory (ADR-0042,
+  // amended 2026-12-21 and 2026-12-22). A `--repo` that does is the command's,
+  // and refused before this is printed.
+  if (confined.withheld) {
     lines.push(
       "",
-      "A run refuses to start: what it grants reaches a tree it is served from (ADR-0042).",
-      ...confined.served.map((line) => `  ${line}`),
+      "A run refuses to start:",
+      ...confined.withheld.split("\n").map((line) => `  ${line}`),
     );
   }
   return lines;

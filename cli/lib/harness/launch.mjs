@@ -78,16 +78,18 @@ import {
 import { LaunchUsageError, PreconditionError } from "./types.mjs";
 import { systemGrants } from "./system-grants.mjs";
 import {
+  canonicalGrants,
   harnessRuntimeDir,
   makeScratch,
-  refuseServed,
+  refuseWithheld,
   removeScratch,
   runFilesystem,
   SCRATCH_PREFIX,
   scratchPath,
-  servedOverlaps,
-  servingTrees,
   validateWorkdirSet,
+  withheldOverlaps,
+  withheldRefusal,
+  withheldTrees,
 } from "./run-filesystem.mjs";
 
 /** @typedef {import("./types.mjs").LaunchDeps} LaunchDeps */
@@ -96,6 +98,16 @@ export { LaunchUsageError, PreconditionError, validateWorkdirSet };
 
 const CLOISTER_BASE = "http://127.0.0.1:8787";
 const DEFAULT_SHIM_PORT = "8799";
+
+/**
+ * The port the harness shim listens on for a run, which its manifest lets the
+ * agent dial: the one the request names, else the default.
+ *
+ * @param {{shimPort?: string}} request
+ */
+function requestedShimPort(request) {
+  return request.shimPort ?? DEFAULT_SHIM_PORT;
+}
 /**
  * The harness shim, from the checkout's root. A run starts it with the Node
  * the CLI runs on and no loader: Node strips its types, as it does the rest of
@@ -108,105 +120,54 @@ export const HARNESS_SHIM = "src/harness-shim/main.ts";
 const COMPANION_PORT_BASE = 8810;
 
 /**
- * Prefix for the SYMBOLIC roots in the confinement document (cloister-bd6399).
+ * The confinement/v1 manifest a confined run's identity commits to (§8), and
+ * the one declaration its sandbox applies (ADR-0042, amended 2026-12-22):
+ * `cloister-harness` compiles it into the kernel's rules itself, as LLO's
+ * runtime compiles one (ley-line-open's ADR-0035, decision 1), and is given no
+ * other list of grants. So the rules applied and the digest committed are two
+ * projections of one object, and cannot disagree.
  *
- * confinement/v1 §2 requires absolute paths — a relative one has no fixed
- * meaning at the point it is enforced — and the document previously emitted bare
- * `workspace` / `state`, which a conforming runner refuses at parse:
+ * It states every grant the run is given, from the one list a run is held to
+ * (./run-filesystem.mjs), each by the path the kernel resolves
+ * (`canonicalGrants`, which reads `io`), once: a directory with a trailing
+ * slash and a file without,
+ * which is how LLO's runtime reads §2 (nono's `allow_path` against
+ * `allow_file`), a read grant as its path and a read-write grant as
+ * `{path, mode: "rw"}`. Its `network` is the shim's port as `connectLocal`
+ * (§3): the one port on loopback the agent may dial, and may not bind.
  *
- *     §2 fs.allow path "workspace" must be absolute
+ * It names no host, no listener and no `credentialSource`, since the sandbox
+ * applies none. The agent holds no credential: custody vaults the key, and the
+ * vault presents it as the service declares (ADR-0082), so a credential source
+ * would claim a binding the process does not have (cloister-d2ba07, §5: "A
+ * bundle needing no credentials omits the field").
  *
- * The bare names were not sloppiness. They are why `cloister run --repo
- * <anything>` works against one attested shape: no real path appears in the
- * document, so the digest does not vary per repository.
+ * The digest names the run's own paths, its scratch directory among them, so
+ * it differs from run to run: a run mints its identity once its manifest is
+ * built, and nothing compares one run's digest with another's.
  *
- * LLO already solved the same tension and cloister copies the answer:
- * `ATTESTED_RUN_ROOTFS = "/run/rootfs/"` is a path that is SYMBOLIC and
- * ABSOLUTE at once — it goes into the attested bytes, and the real location is
- * substituted at compile time. Both properties survive: repo-independence,
- * because these strings are constants and no workdir reaches them; and §2
- * validity, because they are absolute.
- *
- * These are NOT mount points and nothing resolves them on this plane. The real
- * directories travel on the nono `CapabilityManifest`, which is where an
- * absolute host path belongs and where it is already checked.
+ * @param {import("./run-filesystem.mjs").Grant[]} grants  the run's, as `runFilesystem` gives them
+ * @param {string} shimPort
+ * @param {Parameters<typeof canonicalGrants>[1]} [io]  the file system the paths are resolved on
  */
-const SYMBOLIC_ROOT = "/run/cloister/";
-
-/**
- * The confinement/v1 manifest a harness identity commits to (§8, cloister-c80953).
- *
- * A STABLE profile declaration — never per-run paths — so the digest the minter
- * commits into the cert matches the one the runner recomputes over the SAME
- * manifest inlined in the policy. The nono CapabilityManifest is the kernel-plane
- * enforcement; this is its confinement/v1 shadow (the documented impedance: the
- * localhost vault-proxy egress maps to allowHosts ["127.0.0.1"], no listener →
- * port.bind 0). Both halves are one declaration.
- *
- * NO `credentialSource`, and its absence is the accurate statement (cloister-d2ba07).
- * §5 is "the URL of the vault backend the bundle authenticates against", over a
- * closed set of `nono::keystore` schemes — and a harness authenticates against no
- * keystore. Custody mode vaults the key, and the vault injects it as the service
- * declares (ADR-0082); the harness never holds it. That is the whole point
- * of ADR-0010/0013, so declaring a credentialSource would claim a binding the
- * process does not have. §5: "A bundle needing no credentials omits the field."
- *
- * This used to emit `vault://<service>`, which is not one of the six schemes §5
- * closes over — so every document cloister issued was refused at parse by a
- * conforming runner, verified against LLO b9b800c. The digest conformance test
- * could not see it: it agrees with LLO on LLO's canonical vector and never reads
- * a manifest this builder produced. Inv 11 now checks §5 for the operator-declared
- * facet; this docstring is the check for the one field that is absent.
- *
- * WHICH directories are confined is deliberately absent — that is why the digest
- * is identical whichever repo you pass, and why the absolute path can travel on
- * the nono plane only. HOW MANY is present, because two writable roots is a
- * materially wider boundary than one: a cert that did not distinguish them would
- * satisfy the §8 commitment check for a confinement it no longer describes.
- *
- * The one-root case emits exactly `workspace`, byte-identical to the manifest
- * that predates multi-root — so its digest is unchanged. Asserted in
- * cli/test/harness/confinement-shape.test.mjs, because "unchanged" is the kind of
- * claim that stops being true without anyone noticing.
- *
- * Takes no `service`, and that is the point: the boundary is identical for every
- * harness target, so "all targets are confined identically" is now true by
- * construction rather than asserted by a test. The old signature took one only
- * to interpolate it into the credentialSource above, which made per-target
- * digests differ for a reason nothing read — the shim routes to a vault slice by
- * URL path and the vault authorizes by `allowedSubs`, neither of which consults
- * the confinement digest. Dropping it removes a distinction, not an enforcement.
- *
- * @param {number} rootCount
- */
-
-export function confinementManifest(rootCount) {
-  if (!Number.isInteger(rootCount) || rootCount < 1) {
-    throw new LaunchUsageError(`confinement needs at least one writable root, got ${rootCount}`);
+export function confinementManifest(grants, shimPort, io) {
+  const port = Number(shimPort);
+  if (!/^[0-9]+$/.test(shimPort) || port < 1 || port > 65535) {
+    throw new LaunchUsageError(`the shim's port must be a TCP port (1-65535), got ${JSON.stringify(shimPort)}`);
+  }
+  if (grants.length === 0) {
+    throw new LaunchUsageError("a confined run grants at least the roots it is asked for, and this one grants nothing");
   }
   return {
     version: "cloister/confinement/v1",
     fs: {
-      allow: [
-        ...Array.from({ length: rootCount }, (_, i) => ({
-          path: i === 0 ? `${SYMBOLIC_ROOT}workspace/` : `${SYMBOLIC_ROOT}workspace.${i}/`,
-          mode: "rw",
-        })),
-        { path: `${SYMBOLIC_ROOT}state/`, mode: "rw" },
-      ],
+      allow: canonicalGrants(grants, io).map(({ path, access, type }) => {
+        const written = type === "directory" && !path.endsWith("/") ? `${path}/` : path;
+        return access === "readwrite" ? { path: written, mode: "rw" } : written;
+      }),
     },
-    network: { allowHosts: ["127.0.0.1"] },
-    // NO `port` BLOCK. §4 spells "no listener" as OMISSION, not as zero:
-    // "Omitting `port`, the bundle MUST NOT bind any listener", and the schema
-    // bounds `bind` at `minimum: 1024`. LLO's parser refuses outright —
-    // `if bind < 1024 { return Err(…) }`.
-    //
-    // `port: {bind: 0}` was the third §-refusal in this one document, and it was
-    // invisible until the two before it were fixed: §5 (`vault://`,
-    // cloister-d2ba07) masked §2 (relative paths, cloister-bd6399), which masked
-    // this. A parser stops at its first complaint. That is the whole argument
-    // for validating the emitted document against the schema rather than
-    // inspecting the builder one dimension at a time (ADR-0067).
+    // One port is written as the integer, as §7 writes a list of one.
+    network: { connectLocal: port },
   };
 }
 
@@ -384,7 +345,7 @@ export async function resolvePlan(request, deps = {}) {
 
   let sandbox = null;
   if (request.sandbox) {
-    sandbox = resolveSandbox(request.sandbox, target, root, servingTrees(root, companions), {
+    sandbox = resolveSandbox(request.sandbox, target, root, companions, {
       run,
       env: deps.env ?? process.env,
       deps,
@@ -392,7 +353,7 @@ export async function resolvePlan(request, deps = {}) {
     });
   }
 
-  const shimPort = request.shimPort ?? DEFAULT_SHIM_PORT;
+  const shimPort = requestedShimPort(request);
   return {
     root,
     target,
@@ -406,11 +367,10 @@ export async function resolvePlan(request, deps = {}) {
     // Declared skills, carried so verifySkills can run against the resolved
     // plan — BEFORE performSetup mints anything (ADR-0061).
     skills,
-    // Built from the plan and NOT yet written. The root count comes from the
-    // SAME sandbox object the kernel grants are built from below, so a root
-    // cannot be attested without being granted, or granted without being
-    // attested — they are two projections of one list, not two lists.
-    confinementManifest: confinementManifest(sandbox ? sandbox.workdirs.length : 1),
+    // Built from the grants the run was held to, and NOT yet written. A run
+    // that confines nothing commits to nothing: its identity is minted with no
+    // manifest (ADR-0042, amended 2026-12-22).
+    confinementManifest: sandbox ? confinementManifest(sandbox.filesystem.grants, shimPort) : null,
   };
 }
 
@@ -462,7 +422,7 @@ async function readDeclared(request, deps) {
  * @returns {Promise<{
  *   target: import("./targets.mjs").HarnessTarget,
  *   confined: null | {stateDir: string, configFile: string, scratch: string, skillsDir: string,
- *     skills: ReturnType<typeof readSkills>, served: string[]},
+ *     skills: ReturnType<typeof readSkills>, shimPort: string, withheld: string | null},
  * }>}
  */
 export async function describeRun(request, deps = {}) {
@@ -472,10 +432,13 @@ export async function describeRun(request, deps = {}) {
   const workdirs = sandboxRoots(request.sandbox);
   const companions = request.setupOnly ? [] : companionWorkers(request.root, deps);
   const confined = confinedFilesystem(request.sandbox, workdirs, target, null, deps);
-  const overlaps = servedOverlaps(confined.filesystem.grants, servingTrees(request.root, companions));
+  const overlaps = withheldOverlaps(
+    confined.filesystem.grants,
+    withheldTrees(request.root, companions, confined.home),
+  );
   // A root the command names that reaches a tree is the command's to change,
   // so the dry run refuses it as a run does, in the same words.
-  if (overlaps.some(({ grant }) => grant.workspace)) refuseServed(overlaps);
+  if (overlaps.some(({ grant }) => grant.workspace)) refuseWithheld(overlaps);
   const skillsDir = skillsDirOf(confined.stateDir);
   return {
     target,
@@ -486,7 +449,10 @@ export async function describeRun(request, deps = {}) {
       scratch: join(dirname(confined.scratchDir), `${SCRATCH_PREFIX}<id>`),
       skillsDir,
       skills: readSkills(skillsDir, skills, deps),
-      served: overlaps.map(({ line }) => line),
+      // The port the agent may dial, which its manifest states (`connectLocal`).
+      shimPort: requestedShimPort(request),
+      // What a run refuses of the machine, in the words it refuses it with.
+      withheld: overlaps.length ? withheldRefusal(overlaps) : null,
     },
   };
 }
@@ -542,11 +508,12 @@ function confinedFilesystem(requested, workdirs, target, installDir, deps) {
   const scratchDir = scratchPath((deps.tmpdir ?? tmpdir)());
   const uid = deps.getuid ? deps.getuid() : typeof process.getuid === "function" ? process.getuid() : 0;
   const configFile = harnessConfigFile(stateDir);
-  const filesystem = runFilesystem(
+  const { grants } = runFilesystem(
     { workdirs, label: requested.label ?? "workdir", stateDir, configFile, skillStore, scratchDir, installDir },
-    { home, runtimeDir: harnessRuntimeDir(uid), system: (deps.systemGrants ?? systemGrants)({ home }) },
+    { runtimeDir: harnessRuntimeDir(uid), system: (deps.systemGrants ?? systemGrants)({ home }) },
   );
-  return { stateDir, configFile, skillStore, scratchDir, filesystem };
+  // Each as the kernel resolves it, which is how the run's manifest states it.
+  return { home, stateDir, configFile, skillStore, scratchDir, filesystem: { grants } };
 }
 
 /**
@@ -632,15 +599,16 @@ function resolveAuth(target, request) {
  * @param {import("./types.mjs").SandboxRequest} requested
  * @param {any} target
  * @param {string} root
- * @param {import("./run-filesystem.mjs").ServingTree[]} trees  the trees the run is served from
+ * @param {{service: string, envVar: string, dir: string | null}[]} companions  the Workers the run
+ *   starts, whose directories serve it as the checkout does
  * @param {{run: Function, env: Record<string,string|undefined>, deps: LaunchDeps,
  *          resolveNativeHelper: Function}} io
  * @returns {import("./types.mjs").SandboxPlan}
  */
-function resolveSandbox(requested, target, root, trees, { run, env, deps, resolveNativeHelper }) {
-  // The CONFINEMENT SHAPE is checked first, and what the run grants is held to
-  // the trees it is served from before the installed helper is read and before
-  // the executable's refusal is made. Neither of those is the security
+function resolveSandbox(requested, target, root, companions, { run, env, deps, resolveNativeHelper }) {
+  // The roots are checked first, and what the run grants is held to the trees
+  // no grant may reach before the installed helper is read and before the
+  // executable's refusal is made. Neither of those is the security
   // boundary — and when the executable check ran first, a nested-root request
   // was reported as "could not resolve claude-code on $PATH", which names the
   // wrong problem and hides the real one behind a runtime-provider lookup.
@@ -697,10 +665,12 @@ function resolveSandbox(requested, target, root, trees, { run, env, deps, resolv
     }
   }
 
-  // What the run grants, held to the trees it is served from (ADR-0042,
-  // amended 2026-12-21). One list: the policy writes the grants checked here.
+  // What the run grants, held to the trees no grant may reach: the ones it is
+  // served from, and the operator's credentials (ADR-0042, amended 2026-12-21
+  // and 2026-12-22). One list: the run's manifest states the grants checked
+  // here, and the sandbox applies that manifest.
   const placed = confinedFilesystem(requested, workdirs, target, installDir, deps);
-  refuseServed(servedOverlaps(placed.filesystem.grants, trees));
+  refuseWithheld(withheldOverlaps(placed.filesystem.grants, withheldTrees(root, companions, placed.home)));
   if (unresolved) throw unresolved;
 
   const confineBin = resolveNativeHelper({ root, env });
@@ -769,21 +739,28 @@ export function resolveNativeHelper({ root, env = process.env, access = accessSy
 /**
  * Mint the run's dev identity: cargo runs the minter, in a process group of
  * its own, which `stop` ends (../child-processes.mjs). CLOISTER_CONFINEMENT_MANIFEST
- * points the minter at the manifest's bytes.
+ * points the minter at the manifest's bytes, and the identity commits to them.
+ * A run that confines nothing passes no manifest, and the minter is given no
+ * variable of that name, whatever the operator's environment holds: its
+ * identity commits to no confinement (ADR-0042, amended 2026-12-22).
  *
- * @param {{root: string, manifestPath: string, env: Record<string, string | undefined>,
+ * @param {{root: string, manifestPath: string | null, env: Record<string, string | undefined>,
  *          stop?: AbortSignal, spawn?: Function}} options
  * @returns {Promise<import("./types.mjs").DevIdentity>}
  * @throws the stop's reason when `stop` is aborted
  */
 export async function mintIdentity({ root, manifestPath, env, stop, spawn = nodeSpawn }) {
+  /** @type {Record<string, string | undefined>} */
+  const minterEnv = { ...env };
+  delete minterEnv.CLOISTER_CONFINEMENT_MANIFEST;
+  if (manifestPath !== null) minterEnv.CLOISTER_CONFINEMENT_MANIFEST = manifestPath;
   const { status, signal, stdout } = await runInGroup(
     "cargo",
     ["run", "-q", "-p", "cloister-cas", "--example", "mint-dev-cert"],
     {
       spawn,
       cwd: resolve(root, "rs"),
-      env: { ...env, CLOISTER_CONFINEMENT_MANIFEST: manifestPath },
+      env: minterEnv,
       stdout: "capture",
       stop,
     },
@@ -834,7 +811,8 @@ export function readIdentity(output) {
 }
 
 /**
- * Mint the dev identity and write .dev.vars + the confinement manifest.
+ * Mint the dev identity and write .dev.vars, and for a confined run the
+ * confinement manifest its identity commits to.
  *
  * Requires a LaunchPlan, which only resolvePlan produces — so this cannot run
  * before the preconditions were checked. A mint that fails or is stopped
@@ -856,8 +834,11 @@ export async function performSetup(plan, deps = {}) {
   // cert commits their BLAKE3-256 (Interlace extension OID .1.7), and the runner
   // recomputes it from the manifest in the policy before it confines (§8). One
   // canonicalizer writes the bytes, so the digest is not the minter's opinion.
-  const confinementManifestPath = resolve(plan.root, ".harness-confinement.json");
-  write(confinementManifestPath, canonicalJson(plan.confinementManifest));
+  // A run that confines nothing writes none, and commits to none.
+  const confinementManifestPath = plan.confinementManifest
+    ? resolve(plan.root, ".harness-confinement.json")
+    : null;
+  if (confinementManifestPath) write(confinementManifestPath, canonicalJson(plan.confinementManifest));
 
   log("cloister — minting a fresh ephemeral dev master + cert…");
   /** @type {import("./types.mjs").DevIdentity} */
@@ -873,7 +854,7 @@ export async function performSetup(plan, deps = {}) {
   } catch (error) {
     // The manifest is the mint's input, and no run follows a mint that did
     // not finish.
-    rm(confinementManifestPath, { force: true });
+    if (confinementManifestPath) rm(confinementManifestPath, { force: true });
     throw error;
   }
 
@@ -917,39 +898,34 @@ export async function performSetup(plan, deps = {}) {
     identity,
     devVarsPath,
     confinementManifestPath,
-    ephemeralPaths: [devVarsPath, confinementManifestPath],
+    ephemeralPaths: confinementManifestPath ? [devVarsPath, confinementManifestPath] : [devVarsPath],
   };
 }
 
 /**
- * The nono policy, built from the plan. Pure — writing it is the caller's job.
+ * The confined harness's policy, built from the plan. Pure — writing it is the
+ * caller's job.
+ *
+ * It carries the run's confinement manifest and no other list of grants:
+ * `cloister-harness` compiles the manifest into the rules it applies, after it
+ * checks that the run's identity commits to it (§8), so what the identity
+ * commits to is what the sandbox applies (ADR-0042, amended 2026-12-22). Its
+ * grants were held, when the run was planned, to the trees no grant may reach
+ * (`resolveSandbox`; ./run-filesystem.mjs, where each grant is explained).
+ *
  * @param {import("./types.mjs").LaunchPlan} plan
  * @param {import("./types.mjs").DevIdentity} identity
  */
 export function buildPolicy(plan, identity) {
   const { target } = plan;
   const sandbox = plan.sandbox;
-  if (!sandbox) throw new LaunchUsageError("buildPolicy needs a resolved sandbox");
+  if (!sandbox || !plan.confinementManifest) throw new LaunchUsageError("buildPolicy needs a resolved sandbox");
   return {
-    capabilities: {
-      version: "0.1.0",
-      // What the run grants was computed when it was planned, and held there to
-      // the trees the run is served from (`resolveSandbox`; ./run-filesystem.mjs,
-      // where each grant is explained). The policy writes that list, so what
-      // was checked is what is granted.
-      filesystem: {
-        grants: sandbox.filesystem.grants.map(({ path, access, type }) => ({ path, access, type })),
-        deny: sandbox.filesystem.deny,
-      },
-      // DEFAULT-DENY network: blocked, with the single vault-proxy localhost
-      // port as the only egress. cloister-harness refuses any non-blocked mode.
-      network: { mode: "blocked", ports: { localhost: [Number(plan.shimPort)] } },
-    },
-    // §8 confinement commitment (cloister-c80953): the runner verifies, BEFORE
-    // Sandbox::apply, that this manifest matches the digest committed in dev's
-    // identity cert — fail-closed on drift. Same manifest the minter digested.
-    confinement: {
-      manifest: plan.confinementManifest,
+    manifest: plan.confinementManifest,
+    // The identity the run minted for this manifest: the sandbox verifies the
+    // certificate against the master, and refuses to confine unless the digest
+    // it commits is the manifest's.
+    commitment: {
       cert_der_b64url: identity.certDerB64Url,
       master_pub_b64std: identity.masterPubB64Std,
     },

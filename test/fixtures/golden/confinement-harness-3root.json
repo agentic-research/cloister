@@ -2,27 +2,46 @@
   "version": "cloister/confinement/v1",
   "fs": {
     "allow": [
+      "/usr/bin/",
+      "/usr/lib/",
+      "/home/agent/.gitconfig",
       {
-        "path": "/run/cloister/workspace/",
+        "path": "/dev/",
         "mode": "rw"
       },
       {
-        "path": "/run/cloister/workspace.1/",
+        "path": "/tmp/harness-1000/",
         "mode": "rw"
       },
       {
-        "path": "/run/cloister/workspace.2/",
+        "path": "/work/a/",
         "mode": "rw"
       },
       {
-        "path": "/run/cloister/state/",
+        "path": "/work/b/",
         "mode": "rw"
-      }
+      },
+      {
+        "path": "/work/c/",
+        "mode": "rw"
+      },
+      {
+        "path": "/home/agent/.harness/",
+        "mode": "rw"
+      },
+      "/home/agent/.harness-skills/",
+      {
+        "path": "/tmp/cloister-run-0/",
+        "mode": "rw"
+      },
+      {
+        "path": "/home/agent/.harness.json",
+        "mode": "rw"
+      },
+      "/opt/harness/"
     ]
   },
   "network": {
-    "allowHosts": [
-      "127.0.0.1"
-    ]
+    "connectLocal": 8799
   }
 }

@@ -63,37 +63,64 @@ strictly for filesystem + process confinement. Whether cloister should
 some day *delegate* credential injection to nono's proxy (or keep its
 own) is an open design question — a future ADR, not this wiring.
 
-## §8 confinement commitment (cloister-c80953)
+## The policy: one confinement/v1 manifest (ADR-0042, amended 2026-12-22)
 
-The policy may carry an optional `confinement` block — the confinement/v1
-manifest this workload is bound to, plus its Interlace identity cert and the CA
-master pubkey:
+`cloister-harness <policy.json>` confines the harness to the run's
+confinement/v1 manifest, which the policy carries, and to nothing else: it
+compiles the manifest into the rules it applies itself
+(`capabilities_from_manifest`), as ley-line-open's runtime compiles one, so the
+manifest the run's identity commits to is the one applied. `cloister run`
+writes the policy (`buildPolicy`, `cli/lib/harness/launch.mjs`):
 
 ```json
-"confinement": {
-  "manifest": { "version": "cloister/confinement/v1", "fs": { … }, … },
-  "cert_der_b64url": "…",
-  "master_pub_b64std": "…"
+{
+  "manifest": {
+    "version": "cloister/confinement/v1",
+    "fs": { "allow": ["/usr/bin/", { "path": "/abs/repo/", "mode": "rw" }, "…"] },
+    "network": { "connectLocal": 8799 }
+  },
+  "commitment": { "cert_der_b64url": "…", "master_pub_b64std": "…" },
+  "env_set": { "…": "…" },
+  "env_strip": ["…"],
+  "harness_bin": "/abs/path/to/harness",
+  "harness_args": []
 }
 ```
 
-When present, the runner — **before** the irreversible `Sandbox::apply` —
+- `fs.allow`: a path that ends in `/` is a directory and everything beneath it
+  (nono's `allow_path`), any other a file (`allow_file`); a string grants read,
+  `{"path", "mode": "rw"}` read and write. Each is written as the kernel
+  resolves it (§2), and anything else is refused: nono grants the resolved
+  path, so a link, or a path written with `.`, `..` or `//`, would grant one the
+  manifest does not name.
+- `network.connectLocal`, one port, is the shim's: the harness may dial it on
+  loopback and may not listen on it (nono's one-way `proxy_only`; on macOS it
+  emits outbound alone, `cloister-2d420c`). With none the network is blocked.
+- A dimension the binary does not apply refuses the run: `allowHosts` (nono
+  filters by port, not by host), a second port, `port`, `unixSocket` and
+  `credentialSource`.
+- `env_set` and `env_strip` are what the manifest does not model: the harness's
+  base URL and scratch directory, and the credentials it must not hold.
+
+### §8 confinement commitment (cloister-c80953)
+
+When the policy carries a `commitment`, the run's Interlace identity cert and the
+CA master pubkey, the runner — **before** the irreversible `Sandbox::apply` —
 `verify_cert_chain`s the cert against the master, extracts the committed
 `confinementDigest` (Interlace extension OID `.1.7`), recomputes the BLAKE3-256
-of the §7-canonical manifest it is about to enforce, and **refuses to confine on
+of the §7-canonical manifest it is about to apply, and **refuses to confine on
 any mismatch**. This is fail-closed: a cert that commits *no* digest, a cert that
 doesn't verify, or a manifest that digests differently all `bail!` before the
 harness ever execs.
 
-**Digest-required is expressed by presence of the block.** A policy that carries
-a `confinement` block requires a valid, digest-committing cert — there is no
-opt-out once it's declared. A policy *without* the block runs the harness
-confined but un-attested: that is a deliberate deployment choice (dev / legacy),
-the same **deployment-binding granularity** the lease gate uses with
-`INTERLACE_ROOT_PUBKEY` — NOT a per-request bypass. `dev/harness-dev.mjs`
-always emits the block, so `task harness:dev` is attested end-to-end. A
-per-bundle "digest mandatory in non-dev mode" knob is a future ADR concern
-(multi-bundle confinement), not this wiring.
+**Digest-required is expressed by presence of the commitment.** A policy that
+carries one requires a valid, digest-committing cert — there is no opt-out once
+it's declared. A policy *without* one runs the harness confined but
+un-attested: that is a deliberate deployment choice, the same
+**deployment-binding granularity** the lease gate uses with
+`INTERLACE_ROOT_PUBKEY` — NOT a per-request bypass. `cloister run` always
+writes one, so a confined run is attested end-to-end, and a run with
+`--no-sandbox` writes no policy, and its identity commits to no manifest.
 
 ## Tests
 
@@ -114,9 +141,12 @@ the built binary, the artifact that ships, rather than the nono CLI.
 The crate's own tests run with `task harness:sandbox:test`, in
 `verify:strict`: the commitment check (a manifest that matches the
 certificate's digest runs; a widened one, a certificate that commits no
-digest and one signed by another master are refused), and the §7
+digest and one signed by another master are refused), the §7
 canonicalizer, held to every case of LLO's confinement/v1 vectors, vendored in
-`test/fixtures/llo-confinement-v1` by `gen/vendor-llo-spec.mjs`.
+`test/fixtures/llo-confinement-v1` by `gen/vendor-llo-spec.mjs`, and the
+compile: each grant applied as written and the shim's port one way, the
+network blocked with no port, and each path the kernel resolves to another and
+each dimension it does not apply refused.
 
 ## History: the hand-rolled Seatbelt profile
 

@@ -204,9 +204,8 @@ test("a run stopped before its harness ran exits as the signal ends a command, a
 // ── multi-root argument validation ────────────────────────────────────────
 
 test("validateRepos: a duplicate --repo is refused, not silently collapsed", () => {
-  // Collapsing would be the tempting fix and is wrong: the attested shape is
-  // built from the COUNT, so accepting two grants for one tree means the cert
-  // claims a wider boundary than the kernel enforces.
+  // Collapsing would hide the command's error: one tree is one grant, and the
+  // run's confinement document states it once.
   const d = mkdtempSync(join(tmpdir(), "cli-run-dup-"));
   try {
     assert.throws(() => validateRepos([d, d]), /given twice/);

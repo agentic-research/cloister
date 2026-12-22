@@ -21,7 +21,7 @@ tasks:
   # re-add a spike here; extend LLO's backend and consume it over execution/v1.
 
   harness:sandbox:test:
-    desc: "The cloister-harness crate's own tests: the §8 commitment check (a manifest that matches the certificate's digest runs, a widened one, a certificate that commits no digest and a wrong master are refused), and its §7 canonicalizer held to every case of the confinement/v1 vectors vendored in test/fixtures/llo-confinement-v1. `cargo test` in the crate's own directory, which no other task runs: test:harness-binary drives the built binary with no commitment. Same release profile and target directory as harness:sandbox:build, so the dependencies build once."
+    desc: "The cloister-harness crate's own tests: the §8 commitment check (a manifest that matches the certificate's digest runs, a widened one, a certificate that commits no digest and a wrong master are refused), its §7 canonicalizer held to every case of the confinement/v1 vectors vendored in test/fixtures/llo-confinement-v1, and its compile of a manifest into nono's rules (each grant as written, the shim's port one way, a path the kernel resolves to another and a dimension it does not apply refused). `cargo test` in the crate's own directory, which no other task runs: test:harness-binary drives the built binary with no commitment. Same release profile and target directory as harness:sandbox:build, so the dependencies build once."
     dir: tools/harness-sandbox
     cmds:
       - cargo test --release

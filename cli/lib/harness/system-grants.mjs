@@ -42,9 +42,10 @@ export function systemGrants({
     readWriteDirectories = ["/dev"];
   }
 
-  // CapabilityManifest -> CapabilitySet rejects a typed grant whose path is
-  // absent. A portable policy must not name the other operating system's tree,
-  // or optional user config that is not installed on this machine.
+  // The sandbox resolves each grant before it applies it and refuses one whose
+  // path is absent (`fs_capability`, tools/harness-sandbox/src/main.rs). A
+  // portable policy must not name the other operating system's tree, or
+  // optional user config that is not installed on this machine.
   /** @param {string[]} paths */
   const existing = (paths) => [...new Set(paths)].filter((path) => pathExists(path));
   return {

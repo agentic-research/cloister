@@ -13,10 +13,14 @@
 // stored state). A grant that reaches one of those trees, to read it or to
 // write it, hands the agent what its confinement is for.
 //
-// So a run's grants are one list (`runFilesystem`), which the policy writes and
-// which `servedOverlaps` holds to the trees before anything is minted. Every
-// grant is held, not only the roots a command names: a system directory every
-// run reads holds a checkout placed beneath it as surely as a root does.
+// So a run's grants are one list (`runFilesystem`), which the run's confinement
+// manifest states (`confinementManifest`) and which `withheldOverlaps` holds to
+// the trees before anything is minted. Every grant is held, not only the roots a
+// command names: a system directory every run reads holds a checkout placed
+// beneath it as surely as a root does. The operator's credential directories
+// are held the same way (`credentialTrees`): nono builds its rules from grants
+// alone, so a grant that holds one cannot be narrowed, and is refused
+// (ADR-0042, amended 2026-12-22).
 //
 // Two names of one directory are one directory. A path is read as the kernel
 // resolves it when it applies a grant: every link followed, and each directory
@@ -47,11 +51,13 @@ import { LaunchUsageError, PreconditionError } from "./types.mjs";
  */
 
 /**
- * A tree a run is served from.
+ * A tree no grant of a confined run may reach: one the run is served from, or
+ * a directory that holds the operator's credentials.
  *
- * @typedef {object} ServingTree
+ * @typedef {object} WithheldTree
  * @property {string} path
  * @property {string} what  What the tree is, as a refusal names it.
+ * @property {string} why  Why no grant may reach it, as a refusal ends.
  */
 
 /**
@@ -82,14 +88,15 @@ const FILE_SYSTEM = {
 export const SCRATCH_PREFIX = "cloister-run-";
 
 /**
- * What a confined run grants the agent on the file system, as the confinement
- * helper's policy writes it (`capabilities.filesystem`): each path it may read
- * or write, and the paths it denies.
+ * What a confined run grants the agent on the file system: each path it may
+ * read or write. Nothing else is reachable, since nono grants only what it is
+ * given, so the run's confinement manifest states these and no more
+ * (`confinementManifest`, each as `canonicalGrants` resolves it).
  *
  * @param {{workdirs: string[], label: string, stateDir: string, configFile: string,
  *   skillStore: string | null, scratchDir: string, installDir: string | null}} sandbox
- * @param {{home: string, runtimeDir: string, system: SystemGrants}} host
- * @returns {{grants: Grant[], deny: {path: string}[]}}
+ * @param {{runtimeDir: string, system: SystemGrants}} host
+ * @returns {{grants: Grant[]}}
  */
 export function runFilesystem(sandbox, host) {
   const { system } = host;
@@ -97,8 +104,9 @@ export function runFilesystem(sandbox, host) {
   //
   // Two shared writable paths were reachable by anything the harness runs, and
   // NEITHER is fixable by narrowing a grant: nono's grants are a UNION, so a
-  // read-only grant does not constrain a writable parent, and `deny` is a full
-  // deny rather than a write-deny. Measured, both times.
+  // read-only grant does not constrain a writable parent, and nono's library
+  // applies no deny (a deny rule is its command line's, and a full deny
+  // rather than a write-deny there). Measured, both times.
   //
   // What DOES work is changing where the bytes live:
   //
@@ -138,9 +146,9 @@ export function runFilesystem(sandbox, host) {
     ...system.readWriteDirectories.map((path) =>
       grant(path, "readwrite", "directory", `the system directory ${path}, which every confined run may write,`)),
     grant(host.runtimeDir, "readwrite", "directory", `the harness's runtime directory ${host.runtimeDir}`),
-    // One kernel grant per declared root — the enforcement half of the
-    // `workspace` / `workspace.N` entries in the confinement manifest. Same
-    // list, so the two cannot disagree.
+    // One grant per root the command names, read-write. A refusal blames a
+    // root on the command (`refuseWithheld`), and the manifest states it as it
+    // states the rest of this list.
     ...sandbox.workdirs.map((path) => ({
       ...grant(path, "readwrite", "directory", `${sandbox.label} ${path}`), workspace: true,
     })),
@@ -170,16 +178,7 @@ export function runFilesystem(sandbox, host) {
       ? [grant(sandbox.installDir, "read", "directory", `the harness's install tree ${sandbox.installDir}`)]
       : []),
   ];
-  return {
-    grants,
-    // Belt-and-suspenders: the allow-list already excludes these, but deny
-    // takes precedence on Seatbelt, so name the credential dirs.
-    deny: [
-      { path: join(host.home, ".ssh") },
-      { path: join(host.home, ".aws") },
-      { path: join(host.home, ".config/gcloud") },
-    ],
-  };
+  return { grants };
 }
 
 /**
@@ -205,41 +204,80 @@ export function harnessRuntimeDir(uid) {
   return `/tmp/claude-${uid}`;
 }
 
+/** Why no grant reaches a tree a run is served from, as a refusal ends. */
+const SERVED =
+  "A tree a run is served from holds the source wrangler dev runs, which it reloads when it changes, " +
+  "and the files the run keeps its keys and state in (.dev.vars, .env.local, .wrangler/), so a confined " +
+  "run grants the agent nothing that reaches one (ADR-0042). To have an agent work on cloister itself, " +
+  "give it a checkout of its own (git worktree add) and serve the run from this one.";
+
+/** Why no grant reaches a credential directory, as a refusal ends. */
+const CREDENTIALS =
+  "A directory that holds your credentials is reached by no grant of a confined run: the sandbox " +
+  "applies grants alone, so one cannot be carved out of a grant that holds it (ADR-0042, amended " +
+  "2026-12-22). Name a directory that holds none of them.";
+
 /**
- * The trees a run is served from, which no grant may reach: the checkout the
- * gateway runs from, and the directory of each companion Worker the run starts.
+ * The trees a run is served from: the checkout the gateway runs from, and the
+ * directory of each companion Worker the run starts.
  *
  * @param {string} root
  * @param {{service: string, envVar: string, dir: string | null}[]} companions
- * @returns {ServingTree[]}
+ * @returns {WithheldTree[]}
  */
 export function servingTrees(root, companions) {
   return [
-    { path: root, what: "the checkout that serves this run" },
+    { path: root, what: "the checkout that serves this run", why: SERVED },
     ...companions.flatMap((companion) => (companion.dir
       ? [{
           path: resolve(companion.dir),
           what: `the directory companion Worker ${companion.service} runs from (${companion.envVar})`,
+          why: SERVED,
         }]
       : [])),
   ];
+}
+
+/**
+ * The directories in the operator's home that hold their credentials.
+ *
+ * @param {string} home
+ * @returns {WithheldTree[]}
+ */
+export function credentialTrees(home) {
+  return [".ssh", ".aws", ".config/gcloud"].map((name) => ({
+    path: join(home, name),
+    what: "a directory that holds your credentials",
+    why: CREDENTIALS,
+  }));
+}
+
+/**
+ * The trees no grant of a confined run may reach.
+ *
+ * @param {string} root
+ * @param {{service: string, envVar: string, dir: string | null}[]} companions
+ * @param {string} home
+ */
+export function withheldTrees(root, companions, home) {
+  return [...servingTrees(root, companions), ...credentialTrees(home)];
 }
 
 /** How a grant stands to a tree, as a refusal says it. */
 const STANDING = { same: "is", inside: "lies inside", holds: "holds" };
 
 /**
- * Each way a grant reaches a tree that serves the run: the grant is the tree,
- * lies inside it, or holds it. Each is said as a line of a refusal.
+ * Each way a grant reaches a withheld tree: the grant is the tree, lies inside
+ * it, or holds it. Each is said as a line of a refusal.
  *
  * @param {Grant[]} grants
- * @param {ServingTree[]} trees
+ * @param {WithheldTree[]} trees
  * @param {FileSystem} [io]
- * @returns {{grant: Grant, line: string}[]}
+ * @returns {{grant: Grant, line: string, why: string}[]}
  */
-export function servedOverlaps(grants, trees, io = FILE_SYSTEM) {
+export function withheldOverlaps(grants, trees, io = FILE_SYSTEM) {
   const placed = trees.map((tree) => ({ tree, at: locate(tree.path, io) }));
-  /** @type {{grant: Grant, line: string}[]} */
+  /** @type {{grant: Grant, line: string, why: string}[]} */
   const overlaps = [];
   for (const grant of grants) {
     const at = locate(grant.path, io);
@@ -249,6 +287,7 @@ export function servedOverlaps(grants, trees, io = FILE_SYSTEM) {
       overlaps.push({
         grant,
         line: `${grant.what} ${STANDING[how]} ${tree.what}${how === "same" ? "" : ` (${tree.path})`}.`,
+        why: tree.why,
       });
     }
   }
@@ -256,42 +295,39 @@ export function servedOverlaps(grants, trees, io = FILE_SYSTEM) {
 }
 
 /**
- * The refusal of grants that reach the trees a run is served from: each, and
- * why none may.
+ * The refusal of grants that reach withheld trees: each, and why none may.
  *
- * @param {{line: string}[]} overlaps
+ * @param {{line: string, why: string}[]} overlaps
  */
-export function servedRefusal(overlaps) {
+export function withheldRefusal(overlaps) {
   return [
     ...overlaps.map(({ line }) => line),
-    "A tree a run is served from holds the source wrangler dev runs, which it reloads when it changes, " +
-    "and the files the run keeps its keys and state in (.dev.vars, .env.local, .wrangler/), so a confined " +
-    "run grants the agent nothing that reaches one (ADR-0042). To have an agent work on cloister itself, " +
-    "give it a checkout of its own (git worktree add) and serve the run from this one.",
+    ...new Set(overlaps.map(({ why }) => why)),
   ].join("\n");
 }
 
 /**
- * Refuse grants that reach a tree the run is served from: as a fault of the
- * command when a root it names is among them, and of the machine otherwise.
+ * Refuse grants that reach a withheld tree: as a fault of the command when a
+ * root it names is among them, and of the machine otherwise.
  *
- * @param {{grant: Grant, line: string}[]} overlaps
+ * @param {{grant: Grant, line: string, why: string}[]} overlaps
  */
-export function refuseServed(overlaps) {
+export function refuseWithheld(overlaps) {
   if (!overlaps.length) return;
-  if (overlaps.some(({ grant }) => grant.workspace)) throw new LaunchUsageError(servedRefusal(overlaps));
-  throw new PreconditionError(servedRefusal(overlaps), 2);
+  if (overlaps.some(({ grant }) => grant.workspace)) throw new LaunchUsageError(withheldRefusal(overlaps));
+  throw new PreconditionError(withheldRefusal(overlaps), 2);
 }
 
 /**
  * Validate a set of writable roots, in the order given.
  *
  * Lives HERE, not at a door, because it is a property of the confinement rather
- * than of one command's argument syntax: the attested shape is built from the
- * COUNT of roots, so any door that can add a root can make the manifest claim a
- * boundary wider than the kernel enforces. Putting the check in `cloister run`
- * only would leave HARNESS_WORKDIRS='["/a","/a/b"]' accepted — the same defect,
- * reachable by the other door, with the CLI's tests still green.
+ * than of one command's argument syntax: the run's confinement manifest states
+ * each root it is given, so any door that can add a root can make it name one
+ * tree twice, or a root inside another as if it narrowed something. Putting the
+ * check in `cloister run` only would leave HARNESS_WORKDIRS='["/a","/a/b"]'
+ * accepted — the same defect, reachable by the other door, with the CLI's tests
+ * still green.
  *
  * Two roots are compared as the kernel resolves them (`relation`), so a link
  * to a root, or the root's name in another case on a volume that ignores case,
@@ -312,12 +348,11 @@ export function validateWorkdirSet(dirs, label, io = FILE_SYSTEM) {
   for (let i = 0; i < dirs.length; i++) {
     for (let j = i + 1; j < dirs.length; j++) {
       const how = relation(placed[i], placed[j]);
-      // DUPLICATE: two grants, one tree. The manifest would claim two writable
-      // roots where there is one — a shape wider than the confinement.
+      // DUPLICATE: two roots, one tree, which the document states once.
       if (how === "same") {
         throw new LaunchUsageError(
-          `${label} ${dirs[i]} given twice${dirs[i] === dirs[j] ? "" : ` (as ${dirs[j]})`}. Two grants ` +
-          `for one tree would make the attested shape claim more writable roots than the confinement has.`,
+          `${label} ${dirs[i]} given twice${dirs[i] === dirs[j] ? "" : ` (as ${dirs[j]})`}. One tree is ` +
+          `one grant: name it once.`,
         );
       }
       // NESTED: the same thing in slower motion. The inner grant adds nothing
@@ -326,8 +361,8 @@ export function validateWorkdirSet(dirs, label, io = FILE_SYSTEM) {
         const [inner, outer] = how === "inside" ? [dirs[i], dirs[j]] : [dirs[j], dirs[i]];
         throw new LaunchUsageError(
           `${label} ${inner} is inside ${label} ${outer}. The inner grant adds ` +
-          `nothing — the outer one already covers it — but the attested shape ` +
-          `would claim two independent roots. Drop one.`,
+          `nothing — the outer one already grants it, writable — so it reads as ` +
+          `a narrowing it is not. Drop one.`,
         );
       }
     }
@@ -411,6 +446,40 @@ function relation(a, b) {
  */
 function beneath(child, parent) {
   return child === parent || child.startsWith(parent.endsWith("/") ? parent : `${parent}/`);
+}
+
+/**
+ * The grants as the kernel applies them, which the run's confinement manifest
+ * states (`confinementManifest`; ADR-0042, amended 2026-12-22): each path as
+ * nono resolves it when it applies the grant, every link followed (a path that
+ * does not exist yet, the run's scratch directory, by its nearest ancestor that
+ * does), and two grants that resolve to one path made one, read-write when
+ * either is, since grants are a union. The sandbox refuses a path that resolves
+ * to another.
+ *
+ * @param {Grant[]} grants
+ * @param {FileSystem} [io]
+ * @returns {Grant[]}
+ */
+export function canonicalGrants(grants, io = FILE_SYSTEM) {
+  /** @type {Map<string, Grant>} */
+  const byPath = new Map();
+  for (const grant of grants) {
+    const path = locate(grant.path, io).real;
+    const held = byPath.get(path);
+    if (!held) {
+      byPath.set(path, { ...grant, path });
+    } else if (held.type !== grant.type) {
+      throw new PreconditionError(
+        `${grant.what} and ${held.what} are one path, ${path}, granted as a ${grant.type} and as a ` +
+        `${held.type}, so a run cannot say which it grants.`,
+        2,
+      );
+    } else if (grant.access === "readwrite" && held.access !== "readwrite") {
+      byPath.set(path, { ...grant, path });
+    }
+  }
+  return [...byPath.values()];
 }
 
 /**

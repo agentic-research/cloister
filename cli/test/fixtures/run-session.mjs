@@ -62,7 +62,7 @@ export function confinedSession(t, { companions = [] } = {}) {
       scratchDir,
       configFile: join(root, "fixture-state.json"),
       stateDir: join(root, "fixture-state"),
-      filesystem: { grants: [], deny: [] },
+      filesystem: { grants: [] },
       harnessBin: "/nonexistent-harness/bin/harness",
       harnessArgs: [],
     },

@@ -106,7 +106,9 @@ every document cloister ships today — `confinementManifest()` emits neither
 sorted nor deduplicated. Two byte-different documents can denote the same grant
 set. Equality-on-bytes conflates the representation with the thing represented.
 *Amended 2026-12-22: `normalize` is removed, and this reason now holds for the
-dimensions v1 gives no meet (below).*
+dimensions v1 gives no meet (below). The manifest a run writes now states each
+path once, as the kernel resolves it, in the order the run grants them
+(ADR-0042, amended 2026-12-22).*
 
 Each dimension needs a stated ≤ for this to be implementable on LLO's side, and
 this ADR's table is the proposal. §7 canonical serialization is unaffected — it

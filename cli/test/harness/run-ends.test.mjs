@@ -381,6 +381,23 @@ test("the minter runs in rs/, in a process group of its own, given the manifest,
   }, "the fields a run reads, and only those");
 });
 
+test("an unconfined run's minter is given no manifest, even one the environment names", async (t) => {
+  // --no-sandbox confines nothing, so its identity commits to nothing: a
+  // variable the operator's shell holds would commit it to a file no sandbox
+  // applies.
+  const root = testDirectory(t, "run-ends-mint-");
+  mkdirSync(join(root, "rs"));
+  const script = `process.stdout.write(JSON.stringify({
+    certDerB64Url: "cert", masterPubB64Std: "master", peerFp: process.env.CLOISTER_CONFINEMENT_MANIFEST ?? "unset",
+    epoch: 1, ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub", scope: "harness", notAfter: 2,
+  }))`;
+  const identity = await mintIdentity({
+    root, manifestPath: null, env: { CLOISTER_CONFINEMENT_MANIFEST: join(root, "elsewhere.json") },
+    spawn: minterStandIn(script, []),
+  });
+  assert.equal(identity.peerFp, "unset");
+});
+
 test("a minter that fails is reported by its status, and what it printed is not repeated", async (t) => {
   const root = testDirectory(t, "run-ends-mint-");
   mkdirSync(join(root, "rs"));

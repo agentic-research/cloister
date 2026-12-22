@@ -939,19 +939,22 @@ is complete only up to what has been exercised (`cloister-cd30a6`).
 ### The policy is committed to before it is applied
 
 The policy is not merely built and used. A run mints an ephemeral identity whose
-certificate carries a digest of the confinement **shape**, and `cloister-harness`
-recomputes that digest over the manifest it is about to enforce and compares —
-**before** the irreversible `apply`. A mismatch stops the run.
+certificate carries the digest of the run's confinement/v1 manifest, and
+`cloister-harness` recomputes that digest over the manifest it is about to apply
+and compares — **before** the irreversible `apply`. A mismatch stops the run.
 
 ```
-cloister-harness: §7 confinement commitment verified —
-  the manifest to be enforced matches the identity-committed digest
+cloister-harness: §8 confinement commitment verified — the manifest to be applied
+  matches the identity-committed digest
 ```
 
-The digest covers symbolic paths rather than absolute ones, so it is identical
-whichever repos you pass and different for how *many*. This is what makes "the
-tool ran confined" a checkable claim rather than a launcher's assertion. Per
-ADR-0053 and the threat model's §7.
+The manifest is the one list of grants the sandbox is given: `cloister-harness`
+compiles it into the kernel's rules itself, as ley-line-open's runtime compiles
+one, and refuses a dimension it does not apply. So the manifest names every path
+the run grants, as the kernel resolves it, and the shim's port, and its digest
+differs from run to run. This is what makes "the tool ran confined" a checkable
+claim rather than a launcher's assertion. Per ADR-0042 (amended 2026-12-22) and
+the threat model's §19.
 
 ### Credentials never enter the tool's environment
 

@@ -72,15 +72,15 @@ Removes only a symlink that points to this checkout. It refuses to remove an unr
 cloister run --harness <name> --repo <abs> [--repo <abs> …] [-- <harness args...>]
 ```
 
-Executes a harness with the named repositories as its ONLY readable and writable paths. Every other path is kernel-denied — `~/.ssh`, other repositories, and outbound network — with EPERM rather than ENOENT, so the boundary does not leak whether a path exists. Loopback to cloister stays open, which is what makes cloister the only route tools arrive by.
+Executes a harness with the named repositories as its ONLY readable and writable paths. Every other path is kernel-denied — `~/.ssh`, other repositories, and outbound network — with EPERM rather than ENOENT, so the boundary does not leak whether a path exists. The one loopback port of cloister's shim stays open, to dial and not to listen on, which is what makes cloister the only route tools arrive by.
 
-`--repo` repeats. The first is the primary workspace and becomes the harness's working directory. WHICH repos you name does not change the attested confinement digest — the manifest holds symbolic paths — but HOW MANY does, because more writable roots is a wider boundary and the cert commits to the shape.
+`--repo` repeats. The first is the primary workspace and becomes the harness's working directory. The run's identity commits to the confinement manifest its sandbox applies, which names each repo, every other path the run grants and the shim's port, so its digest differs from run to run (ADR-0042).
 
 A run ends when the harness does, with the harness's status, and with 1 when cloister's router or the harness shim ends first or a process the run starts cannot start. SIGTERM and SIGHUP stop a run, as SIGINT (Ctrl-C) and SIGQUIT do before the harness starts: while it runs, cloister leaves those two to the harness, which the terminal sends them to as well. A run a signal stopped ends by that signal, which a shell reports as 128 plus its number (130 for Ctrl-C, 143 for SIGTERM; SIGQUIT, whose default action writes a core, exits with 131). However it ends, it stops what it started, each process with what that process started (SIGTERM, then SIGKILL after five seconds), and removes the files it wrote.
 
 | Flag | | |
 |---|---|---|
-| `--repo <abs>` | **required**, repeatable | a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: they would make the attested shape claim more roots than the confinement has |
+| `--repo <abs>` | **required**, repeatable | a directory the harness may read and write; repeat for more, and the first is the primary (the harness's cwd). Must be absolute — a relative path is rejected rather than resolved against the current directory, because the confinement boundary is not something to infer. Duplicate or nested paths are refused: one tree is one grant, and an inner root reads as a narrowing it is not. So is a path that is, holds or lies inside the checkout that serves the run or a directory that holds your credentials (~/.ssh, ~/.aws, ~/.config/gcloud) |
 | `--harness <name>` |  | harness to launch (default: the declared default target) |
 | `--target <name>` |  | deprecated spelling of --harness; accepted during migration and warns once |
 | `--dry-run` |  | print what a run would be held to and the state of each declared skill, read from the declaration a run reads; mint nothing, launch nothing. Exits 0 when a declared skill is ABSENT, CHANGED or UNREADABLE, and says a run refuses to start |

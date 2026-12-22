@@ -80,7 +80,6 @@ test("a confined run is described by the declared target's state directory and e
     configFile: `${join(home, target.stateDir)}.json`,
     // Named by the run that makes it, so the dry run names where.
     scratch: join(realpathSync.native(home), "cloister-run-<id>"),
-    served: [],
     skillsDir,
     skills: {
       declared: [
@@ -90,6 +89,9 @@ test("a confined run is described by the declared target's state directory and e
       ],
       undeclared: ["extra"],
     },
+    // The one port the agent may dial, and nothing the run withholds is reached.
+    shimPort: "8799",
+    withheld: null,
   });
 });
 

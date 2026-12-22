@@ -178,7 +178,7 @@ test("the plan grants the config FILE, not just the state directory", async (t) 
   );
 });
 
-test("buildPolicy actually EMITS grants for the config file and install tree", async (t) => {
+test("buildPolicy actually EMITS grants for the config file and install tree, in the manifest", async (t) => {
   // The plan carrying the fields proves nothing if the policy drops them —
   // which is the shape of the original defect one layer down.
   const { resolvePlan, buildPolicy } = await import("../../lib/harness/launch.mjs");
@@ -198,12 +198,18 @@ test("buildPolicy actually EMITS grants for the config file and install tree", a
     certDerB64Url: "x", masterPubB64Std: "y",
     peerFp: "z", epoch: 1, ephemeralPrivSeedB64Url: "a", ephemeralPubB64Url: "b",
   });
-  const granted = policy.capabilities.filesystem.grants.map((g) => g.path);
+  // Each as the kernel resolves it, which is how the manifest states a grant.
+  const { canonicalGrants } = await import("../../lib/harness/run-filesystem.mjs");
+  const stated = (/** @type {string} */ path, /** @type {"directory" | "file"} */ type) => {
+    const [{ path: resolved }] = canonicalGrants([{ path, access: "read", type, what: path, workspace: false }]);
+    return type === "directory" ? `${resolved}/` : resolved;
+  };
+  const granted = policy.manifest.fs.allow.map((/** @type {any} */ entry) => entry.path ?? entry);
   assert.ok(
-    granted.includes(plan.sandbox.configFile),
+    granted.includes(stated(plan.sandbox.configFile, "file")),
     `config file must be granted; got:\n${granted.join("\n")}`,
   );
   if (plan.sandbox.installDir) {
-    assert.ok(granted.includes(plan.sandbox.installDir), "install tree must be granted");
+    assert.ok(granted.includes(stated(plan.sandbox.installDir, "directory")), "install tree must be granted");
   }
 });

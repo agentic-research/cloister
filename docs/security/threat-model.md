@@ -2013,10 +2013,32 @@ and is removed once the agent has ended, without following a link inside it.
 What a path lies beneath is read along its own ancestors, so a tree mounted a
 second time beneath a grant is not seen there.
 
+**What a confined run's identity commits to is what its sandbox applies
+(amended 2026-12-22).** A run's dev identity commits to a confinement/v1
+document (§8), and the sandbox checks the commitment before it confines. The
+document is the policy: the sandbox compiles it into the kernel's rules
+itself, as LLO's runtime compiles one, and is given no other list of grants,
+so the document it checked is the one it applies. The document states every
+grant the run is given, by the path the kernel resolves (the sandbox refuses
+a path written any other way), a directory with a trailing slash and a file
+without, read-only or read-write, and the one loopback port the agent may
+dial and may not bind, the shim's (`connectLocal`). A dimension the sandbox
+does not apply (`allowHosts` §3, `port` §4, `credentialSource` §5,
+`unixSocket` §6), or a second loopback port, refuses the run. A run mints its identity once its document is built, so the digest
+names that run's own directories, its scratch directory among them; a run
+with `--no-sandbox` confines nothing, and its identity commits to no
+document. No grant holds or lies inside the operator's credential directories
+(`~/.ssh`, `~/.aws`, `~/.config/gcloud`), each held as the trees a run is
+served from are: nono builds its rules from grants alone, its deny lists
+being its command line's, so a grant is refused rather than narrowed.
+
 **Related:** ADR-0042; `lint/no-dev-mode.mjs`; `cli/lib/harness/run-filesystem.mjs`
 (`cli/test/harness/checkout-roots.test.mjs`, `cli/test/harness/run-scratch.test.mjs`);
-`test/routes/vault-proxy-dev-mode.test.ts`. Open: notme-minting `CertSource`
-(`cloister-c3c7b9`); prod credential-ingestion surface (own ADR).
+`confinementManifest` (`cli/lib/harness/launch.mjs`) and `capabilities_from_manifest`
+(`tools/harness-sandbox/src/main.rs`), held by `cli/test/harness/confinement-shape.test.mjs`
+and the crate's own tests; `test/routes/vault-proxy-dev-mode.test.ts`. Open:
+notme-minting `CertSource` (`cloister-c3c7b9`); prod credential-ingestion surface
+(own ADR).
 
 ## 20. Bundle→vault identity: DPoP-token verify (ADR-0047)
 
