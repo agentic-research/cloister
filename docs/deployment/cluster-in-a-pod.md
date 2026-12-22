@@ -468,11 +468,12 @@ You do NOT need to install docker. `task cluster:up` auto-detects.
 
 ### Bundle can't reach another bundle's UDS
 
-Check the volume mount:
+Check the volume mounts. Compose names each service's container within the
+cluster's project, and lists them:
 
 ```sh
-nerdctl inspect cloister-cloister-router | grep -A2 Mounts
-nerdctl inspect cloister-mache           | grep -A2 Mounts
+nerdctl compose -f cluster.compose.yaml ps
+nerdctl inspect <container> | grep -A2 Mounts
 ```
 
 Each should show the socket directories it binds in or has a connection

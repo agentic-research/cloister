@@ -253,7 +253,6 @@ test("emitCompose: emits one service per external bundle", () => {
   assert.ok(yaml.includes("services:"));
   assert.ok(yaml.includes("  cloister-router:"));
   assert.ok(yaml.includes("    image: cloister:0.1"));
-  assert.ok(yaml.includes("    container_name: cloister-cloister-router"));
 });
 
 test("emitCompose: workerd-bundle kind does NOT emit a compose service (in-process)", () => {
@@ -570,11 +569,23 @@ test("emitCompose: perTenant=true bundle fans out to one service per tenantDispa
   assert.doesNotMatch(yaml, /^ {2}tenant-app:$/m);
 });
 
-test("emitCompose: perTenant container names + labels + env", () => {
+// Compose scopes what a file names by its project, the cluster's name, but for
+// a `container_name`, which names the container on the whole engine: two
+// clusters whose bundles share a name could not both run (ADR-0078 §7).
+test("emitCompose: names no container, so compose names each one within the cluster's project", () => {
+  const tenants = perTenantCluster([{ name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" }]);
+  for (const cluster of [baseCluster(), tenants]) {
+    const { name, services } = readCompose(emitCompose(cluster));
+    assert.equal(name, cluster.metadata.name);
+    assert.ok(Object.keys(services).length > 0);
+    for (const [service, spec] of Object.entries(services)) assert.equal("container_name" in spec, false, `${service} names its container`);
+  }
+});
+
+test("emitCompose: perTenant labels + env", () => {
   const yaml = emitCompose(perTenantCluster([
     { name: "alice", mode: "sni", matchValue: "alice.example", binding: "T_APP" },
   ]));
-  assert.ok(yaml.includes("container_name: cloister-tenant-app-alice"));
   assert.ok(yaml.includes('"cloister.tenant=alice"'));
   assert.ok(yaml.includes('"cloister.dispatch-mode=sni"'));
   assert.ok(yaml.includes('"cloister.dispatch-match=alice.example"'));

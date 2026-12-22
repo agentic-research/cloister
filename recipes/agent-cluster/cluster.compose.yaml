@@ -20,7 +20,6 @@ services:
   cloister-router:
     image: cloister:0.1.0
     pull_policy: never
-    container_name: cloister-cloister-router
     labels:
       - "cloister.bundle=cloister-router"
       - "cloister.tier=hypervisor"
@@ -47,7 +46,6 @@ services:
   notme-identity:
     image: notme:0.1.0
     pull_policy: never
-    container_name: cloister-notme-identity
     labels:
       - "cloister.bundle=notme-identity"
       - "cloister.tier=hypervisor"
@@ -59,7 +57,6 @@ services:
   mache:
     image: mache:0.8.0
     pull_policy: never
-    container_name: cloister-mache
     labels:
       - "cloister.bundle=mache"
       - "cloister.tier=cluster"
@@ -73,7 +70,6 @@ services:
   companion:
     image: cloister-companion:0.1.0
     pull_policy: never
-    container_name: cloister-companion
     labels:
       - "cloister.bundle=companion"
       - "cloister.tier=cluster"
