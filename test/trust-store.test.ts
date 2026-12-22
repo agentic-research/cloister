@@ -413,3 +413,22 @@ describe("TrustStore.peerHasChain (RPC)", () => {
     expect(await stub.peerHasChain("prefix-" + PEER)).toBe(false);
   });
 });
+
+// The Durable Object has no HTTP surface (threat model §7.1, §11 row T.2):
+// its state is reached through the methods of the binding the gateway holds,
+// so a request that reaches it over HTTP, whatever its method, changes
+// nothing.
+describe("TrustStore.fetch", () => {
+  it("answers 405 to every method: its state is reached through the binding's methods alone", async () => {
+    const stub = freshStub();
+    for (const method of ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+      const bodiless = method === "GET" || method === "HEAD";
+      const res = await stub.fetch("https://trust-store/peer_lease_counters", {
+        method,
+        body: bodiless ? undefined : "{}",
+      });
+      expect(res.status, method).toBe(405);
+      await res.arrayBuffer();
+    }
+  });
+});
