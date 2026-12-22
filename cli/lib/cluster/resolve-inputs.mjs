@@ -917,6 +917,157 @@ class RegistryUnreachable extends Error {}
 /** RFC 6750 §2.1's `b64token`, the text a bearer token is sent as. */
 const B64TOKEN = /^[A-Za-z0-9\-._~+/]+=*$/;
 
+/** RFC 9110 §5.6.2's `tchar`, one character of a token. */
+const TCHAR = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]$/;
+
+/**
+ * A challenge a `WWW-Authenticate` field writes: its scheme in lowercase, and
+ * the token68 or the parameters written after it, each name in lowercase.
+ *
+ * @typedef {{ scheme: string, token68: string|null, params: Map<string, string> }} Challenge
+ */
+
+/**
+ * Read a `WWW-Authenticate` field by RFC 9110's grammar (§11.6.1): a list of
+ * challenges, each a scheme and then, after one or more spaces, a token68 or
+ * a list of parameters (§11.3). A parameter is `name=value`, its value a
+ * token or a quoted-string (§11.2, §5.6.4), so a comma or a quote escaped
+ * inside a quoted-string is the value's. A list may hold empty elements
+ * (§5.6.1). A scheme and a parameter's name are case-insensitive (§11.1,
+ * §11.2), and a name written twice in one challenge is refused (§11.2), as is
+ * any text the grammar does not write: nothing is read from such a field.
+ *
+ * @param {string} text
+ * @returns {{ challenges: Challenge[] } | { problem: string }}
+ */
+export function readChallenges(text) {
+  const n = text.length;
+  let i = 0;
+  const ows = () => {
+    while (i < n && (text[i] === " " || text[i] === "\t")) i += 1;
+  };
+  const token = () => {
+    const start = i;
+    while (i < n && TCHAR.test(text[i])) i += 1;
+    return text.slice(start, i);
+  };
+  // A quoted-string at i, its quoted-pairs read, or null where none is
+  // written. qdtext and quoted-pair as §5.6.4 writes them.
+  const quoted = () => {
+    let value = "";
+    for (let j = i + 1; j < n; j += 1) {
+      const c = text.charCodeAt(j);
+      if (c === 0x22) {
+        i = j + 1;
+        return value;
+      }
+      const escaped = c === 0x5c;
+      const at = escaped ? j + 1 : j;
+      const d = text.charCodeAt(at);
+      const allowed = d === 0x09 || d === 0x20 || (d >= 0x21 && d <= 0x7e && (escaped || (d !== 0x22 && d !== 0x5c))) ||
+        (d >= 0x80 && d <= 0xff);
+      if (at >= n || !allowed) return null;
+      value += text[at];
+      j = at;
+    }
+    return null;
+  };
+  // An auth-param at i as [name, value], or null, with i where it was.
+  const authParam = () => {
+    const start = i;
+    const name = token();
+    ows();
+    if (name === "" || text[i] !== "=") {
+      i = start;
+      return null;
+    }
+    i += 1;
+    ows();
+    const value = text[i] === "\"" ? quoted() : token() || null;
+    if (value === null) {
+      i = start;
+      return null;
+    }
+    return [name.toLowerCase(), value];
+  };
+  // Whether an element ends at i: OWS, then a comma or the end.
+  const ends = () => {
+    const start = i;
+    ows();
+    if (i === n || text[i] === ",") return true;
+    i = start;
+    return false;
+  };
+  const unread = () => ({
+    problem: `is not written as RFC 9110 writes a list of challenges (§11.6.1): character ${i + 1} is not read`,
+  });
+
+  /** @type {Challenge[]} */
+  const challenges = [];
+  // The challenge a parameter after a comma belongs to: one whose scheme is
+  // followed by spaces and no token68.
+  /** @type {Challenge|null} */
+  let listing = null;
+  /**
+   * @param {Challenge} challenge
+   * @param {[string, string]} param
+   */
+  const add = (challenge, [name, value]) => {
+    if (challenge.params.has(name)) {
+      return { problem: `names the parameter ${JSON.stringify(name)} twice in one challenge (RFC 9110 §11.2)` };
+    }
+    challenge.params.set(name, value);
+    return null;
+  };
+  for (;;) {
+    ows();
+    if (i === n) return { challenges };
+    if (text[i] === ",") {
+      i += 1;
+      continue;
+    }
+    if (listing !== null) {
+      const param = authParam();
+      if (param !== null) {
+        if (!ends()) return unread();
+        const refused = add(listing, param);
+        if (refused !== null) return refused;
+        continue;
+      }
+    }
+    const scheme = token();
+    if (scheme === "") return unread();
+    /** @type {Challenge} */
+    const challenge = { scheme: scheme.toLowerCase(), token68: null, params: new Map() };
+    challenges.push(challenge);
+    listing = null;
+    if (text[i] !== " ") {
+      if (!ends()) return unread();
+      continue;
+    }
+    while (text[i] === " ") i += 1;
+    listing = challenge;
+    if (ends()) continue;
+    const first = authParam();
+    if (first !== null) {
+      if (!ends()) return unread();
+      const refused = add(challenge, first);
+      if (refused !== null) return refused;
+      continue;
+    }
+    // A token68, which is RFC 6750's b64token, up to where the element ends.
+    const start = i;
+    while (i < n && text[i] !== "," && text[i] !== " " && text[i] !== "\t") i += 1;
+    const written = text.slice(start, i);
+    if (!B64TOKEN.test(written) || !ends()) {
+      i = start;
+      return unread();
+    }
+    challenge.token68 = written;
+    listing = null;
+  }
+}
+
 /**
  * What a rejected fetch says went wrong. Node's fetch rejects with
  * `TypeError("fetch failed")` and keeps what failed in its `cause` (a refused
@@ -1030,17 +1181,20 @@ export async function probeOciDigest(ref, version, fetchImpl = fetch) {
   try {
     let res = await askRepeatingOnce(fetchImpl, manifestUrl, { method: "HEAD", headers: { Accept: accept } });
     if (res.status === 401) {
-      const challenge = res.headers.get("www-authenticate") || "";
-      const m = /Bearer\s+(.+)/i.exec(challenge);
-      if (!m) return { state: "unauthorized", detail: "401 with no parseable Bearer challenge" };
-      const params = Object.fromEntries(
-        m[1].split(",").map((kv) => {
-          const eq = kv.indexOf("=");
-          return [kv.slice(0, eq).trim(), kv.slice(eq + 1).trim().replace(/^"|"$/g, "")];
-        }),
-      );
-      if (!params.realm) return { state: "unauthorized", detail: "401 challenge names no realm" };
-      const tokenUrl = URL.canParse(params.realm) ? new URL(params.realm) : null;
+      // The challenge is read by RFC 9110's grammar: a scope is a quoted
+      // string, and the one Docker's token service writes holds commas
+      // (`repository:acme/db:pull,push`).
+      const read = readChallenges(res.headers.get("www-authenticate") ?? "");
+      if ("problem" in read) return { state: "unauthorized", detail: `401 whose WWW-Authenticate ${read.problem}` };
+      const offered = read.challenges.filter((challenge) => challenge.scheme === "bearer");
+      if (offered.length === 0) return { state: "unauthorized", detail: "401 with no Bearer challenge" };
+      if (offered.length > 1) {
+        return { state: "unauthorized", detail: "401 with two Bearer challenges, and nothing says which one to answer" };
+      }
+      const params = offered[0].params;
+      const realm = params.get("realm") ?? "";
+      if (realm === "") return { state: "unauthorized", detail: "401 challenge names no realm" };
+      const tokenUrl = URL.canParse(realm) ? new URL(realm) : null;
       if (tokenUrl === null || (tokenUrl.protocol !== "https:" && tokenUrl.protocol !== "http:")) {
         return { state: "unauthorized", detail: "401 challenge's realm is not an http(s) URL" };
       }
@@ -1049,8 +1203,15 @@ export async function probeOciDigest(ref, version, fetchImpl = fetch) {
       if (tokenUrl.username !== "" || tokenUrl.password !== "") {
         return { state: "unauthorized", detail: "401 challenge's realm names a username or password" };
       }
-      if (params.service) tokenUrl.searchParams.set("service", params.service);
-      if (params.scope) tokenUrl.searchParams.set("scope", params.scope);
+      const service = params.get("service") ?? "";
+      if (service !== "") tokenUrl.searchParams.set("service", service);
+      // A scope lists its entries with a space between each, and the token
+      // service reads each as a scope parameter of its own (distribution's
+      // token authentication specification).
+      const scope = params.get("scope") ?? "";
+      if (scope !== "") {
+        for (const entry of scope.split(" ")) tokenUrl.searchParams.append("scope", entry);
+      }
       const tokenRes = await askRepeatingOnce(fetchImpl, tokenUrl.toString());
       if (tokenRes.status >= 500) {
         return { state: "unreachable", detail: `the token endpoint returned ${tokenRes.status}` };

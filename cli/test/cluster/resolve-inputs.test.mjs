@@ -35,6 +35,7 @@ import {
   parseBundlePackageMap,
   isArtifactOnly,
   probeOciDigest,
+  readChallenges,
   pinOperatorImages,
   deriveRequiresSession,
   declaredTransportTypes,
@@ -1663,6 +1664,111 @@ test("probe: a challenge's realm is asked only when it is an http(s) URL that na
   // and the refusal does not repeat it.
   assert.deepEqual(await realm("https://user:pass@ghcr.io/token"),
     { state: "unauthorized", detail: "401 challenge's realm names a username or password" });
+});
+
+// ── A 401's challenge is read by RFC 9110's grammar ───────────────────────
+//
+// The challenge was found by a pattern and split at every comma, so a quoted
+// scope holding one, as Docker's token service writes
+// `repository:samalba/my-app:pull,push`, was cut short, a "Bearer" inside
+// another challenge's quoted parameter was read as the Bearer challenge, and
+// a quoted-pair kept its backslash.
+
+const challenge = (scheme, token68, params) => ({ scheme, token68, params: new Map(Object.entries(params)) });
+
+test("readChallenges: a WWW-Authenticate field is read as RFC 9110 writes one (§11.6.1)", () => {
+  for (const [text, want] of [
+    ['Bearer realm="https://auth.docker.io/token",service="registry.docker.io",scope="repository:samalba/my-app:pull,push"',
+      [challenge("bearer", null, { realm: "https://auth.docker.io/token", service: "registry.docker.io", scope: "repository:samalba/my-app:pull,push" })]],
+    // Two challenges, written in one field or in two, which fetch joins with ", ".
+    ['Basic realm="x", Bearer realm="y",error="invalid_token"',
+      [challenge("basic", null, { realm: "x" }), challenge("bearer", null, { realm: "y", error: "invalid_token" })]],
+    // A scheme and a parameter's name are case-insensitive.
+    ['BEARER Realm="x"', [challenge("bearer", null, { realm: "x" })]],
+    // Empty list elements, spaces around "=" and ",", and a token for a value.
+    [', , Bearer realm="x",, ', [challenge("bearer", null, { realm: "x" })]],
+    ['Bearer realm = "x" , service = y', [challenge("bearer", null, { realm: "x", service: "y" })]],
+    ['Bearer , realm="x"', [challenge("bearer", null, { realm: "x" })]],
+    ["Bearer", [challenge("bearer", null, {})]],
+    ["Bearer ", [challenge("bearer", null, {})]],
+    // A quoted-pair is the character it escapes, and obs-text is text.
+    ['Bearer realm="a\\"b\\\\c"', [challenge("bearer", null, { realm: 'a"b\\c' })]],
+    ['Bearer realm=""', [challenge("bearer", null, { realm: "" })]],
+    ['Bearer realm="caf\u00e9"', [challenge("bearer", null, { realm: "caf\u00e9" })]],
+    // A token68 in place of parameters.
+    ["Negotiate abc==", [challenge("negotiate", "abc==", {})]],
+    ["Bearer realm=", [challenge("bearer", "realm=", {})]],
+    // What a quoted parameter holds is never a challenge.
+    ['Basic realm="Bearer realm=\\"https://elsewhere.example/token\\""',
+      [challenge("basic", null, { realm: 'Bearer realm="https://elsewhere.example/token"' })]],
+    ["", []],
+  ]) {
+    assert.deepEqual(readChallenges(text), { challenges: want }, text);
+  }
+});
+
+test("readChallenges: a field RFC 9110 does not write is refused, and says where", () => {
+  const unread = (at) => ({ problem: `is not written as RFC 9110 writes a list of challenges (§11.6.1): character ${at} is not read` });
+  for (const [text, at] of [
+    // A parameter after a scheme with no space after it, or after a token68.
+    ['Bearer, realm="x"', 14],
+    ['Negotiate abc==, realm="x"', 23],
+    // Text after a parameter, and a tab where a space follows the scheme.
+    ['Bearer realm="x" junk', 17],
+    ['Bearer realm="x", service="y" junk', 30],
+    ['Bearer realm="x";', 17],
+    ["Bearer realm=x y", 15],
+    ['Bearer\trealm="x"', 7],
+    // A quoted-string that does not end, or holds what §5.6.4 does not write.
+    ['Bearer realm="unterminated', 8],
+    ['Bearer realm="a\\"', 8],
+    ['Bearer realm="x\u0001"', 8],
+    ['Bearer realm="\u0100"', 8],
+    // No scheme, and a token68 written with what b64token does not hold.
+    ["=x", 1],
+    ["Bearer @", 8],
+  ]) {
+    assert.deepEqual(readChallenges(text), unread(at), text);
+  }
+  assert.deepEqual(readChallenges('Bearer realm="x", REALM="y"'),
+    { problem: 'names the parameter "realm" twice in one challenge (RFC 9110 §11.2)' });
+});
+
+test("probe: a challenge's scope is sent as written, comma and all, one scope parameter for each entry it lists", async () => {
+  const tokenAsked = async (scope) => {
+    const { asked, fetchImpl } = scripted([
+      fakeRes(401, { "www-authenticate": `Bearer realm="https://auth.example/token",service="registry.example",scope="${scope}"` }),
+      { ...fakeRes(200), json: async () => ({ token: "anonymous" }) },
+      fakeRes(200, { "docker-content-digest": PROBED }),
+    ]);
+    assert.deepEqual(await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl), { state: "present", digest: PROBED });
+    return asked[1];
+  };
+  assert.equal(await tokenAsked("repository:x/y:pull,push"),
+    "GET https://auth.example/token?service=registry.example&scope=repository%3Ax%2Fy%3Apull%2Cpush");
+  assert.equal(await tokenAsked("repository:x/y:pull repository:x/z:pull"),
+    "GET https://auth.example/token?service=registry.example&scope=repository%3Ax%2Fy%3Apull&scope=repository%3Ax%2Fz%3Apull");
+});
+
+test("probe: a 401 whose challenge is not read, or names no one Bearer challenge with a realm, is unauthorized, and nothing more is asked", async () => {
+  const challenged = async (field) => {
+    const { asked, fetchImpl } = scripted([fakeRes(401, field === null ? {} : { "www-authenticate": field })]);
+    const probe = await probeOciDigest("ghcr.io/x/y", "v1", fetchImpl);
+    assert.deepEqual(asked, [MANIFEST], String(field));
+    return probe;
+  };
+  assert.deepEqual(await challenged('Bearer realm="https://ghcr.io/token" junk'), {
+    state: "unauthorized",
+    detail: "401 whose WWW-Authenticate is not written as RFC 9110 writes a list of challenges (§11.6.1): character 37 is not read",
+  });
+  for (const field of [null, "", 'Basic realm="Bearer realm=\\"https://elsewhere.example/token\\""']) {
+    assert.deepEqual(await challenged(field), { state: "unauthorized", detail: "401 with no Bearer challenge" }, String(field));
+  }
+  assert.deepEqual(await challenged('Bearer realm="https://a.example/token", Bearer realm="https://b.example/token"'),
+    { state: "unauthorized", detail: "401 with two Bearer challenges, and nothing says which one to answer" });
+  for (const field of ['Bearer service="ghcr.io"', 'Bearer realm=""', "Bearer abc=="]) {
+    assert.deepEqual(await challenged(field), { state: "unauthorized", detail: "401 challenge names no realm" }, field);
+  }
 });
 
 test("probe: the token is read as the token service writes it, and sent only as RFC 6750 writes a bearer token", async () => {
