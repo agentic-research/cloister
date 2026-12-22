@@ -1,169 +1,245 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
-// The confinement manifest is what the cert commits to. These assert the two
-// halves of that commitment that a reader has to take on faith otherwise:
+// The confinement manifest is what a confined run's identity commits to, and
+// the one declaration its sandbox applies: `cloister-harness` compiles it into
+// the kernel's rules and is given no other list of grants (ADR-0042, amended
+// 2026-12-22). These hold the manifest a run writes to that:
 //
-//   1. WHICH directories you confine does not change the digest. That is why
-//      `cloister run --repo <anything>` works against one attested shape.
-//   2. HOW MANY directories you confine DOES change it. Without this, a cert
-//      minted against a one-root shape would satisfy the §8 commitment check
-//      for a run confined to five — the manifest would be attesting a boundary
-//      it no longer describes, and nothing would say so.
+//   1. It states each grant the run is given, as the run grants it: the path
+//      the kernel resolves, read or read-write, a directory with a trailing
+//      slash and a file without, and the shim's port as `connectLocal`.
+//   2. It is a confinement/v1 document, held to the pinned schema with
+//      ADR-0067's validator, whole: it once used a `credentialSource` scheme §5
+//      does not close over (cloister-d2ba07) and relative paths (cloister-bd6399).
+//   3. The policy the sandbox reads carries it and no second list of grants.
+//   4. WHICH repos a run grants changes it, as HOW MANY does: a certificate
+//      minted for one run's manifest does not hold another's.
 //
-// The third thing a reader would otherwise take on faith, that the document
-// cloister emits CONFORMS to confinement/v1, is held by ADR-0067's L1
-// (dev/test/artifact-conformance.test.mjs), which validates each emitted
-// document whole against the pinned schema. It once did not conform:
-// cloister-d2ba07's `credentialSource: "vault://<service>"` used a scheme §5 does
-// not close over, and cloister-bd6399's bare `workspace` paths were not absolute
-// (§2). Asserting the digest matches LLO's canonical vector never noticed,
-// because that vector is LLO's document, not one this builder produced.
-//
-// Property 2 is the one that only became falsifiable when --repo learned to
-// repeat. Property 1 is older and is asserted here because the multi-root change
-// is exactly the kind that could break it silently.
+// The digest is LLO's BLAKE3 over §7's canonical bytes, taken by the minter and
+// checked by cloister-harness, whose crate tests hold its canonicalizer to
+// LLO's vectors and each refusal of its compile.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { resolve, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 
 import {
-  confinementManifest, resolveCompanionWorkers, assertPortsFree, envStripFor,
+  buildPolicy, confinementManifest, LaunchUsageError, PreconditionError, resolveCompanionWorkers,
+  assertPortsFree, envStripFor, resolvePlan,
 } from "../../lib/harness/launch.mjs";
 import { loadHarnessConfig } from "../../lib/harness/targets.mjs";
+import { validate } from "../../lib/runtime/json-schema-subset.mjs";
 
-// NOT a provider name. The confinement shape is provider-independent — that is
-// the property, and hardcoding one harness's service here would both assert
-// less and put a provider literal outside cli/lib/harness/targets.mjs, which
-// `lint:harness-target-literals` exists to prevent ("a harness is a lattice
-// participant, not a special case"). The declared services are exercised
-// separately, below, against whatever cluster.toml actually declares.
-const SVC = "svc";
+const SCHEMA = JSON.parse(readFileSync(resolve(ROOT, "test/fixtures/llo-confinement-v1/confinement.schema.json"), "utf8"));
+const SHIPPED = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
+const NO_SYSTEM = { readDirectories: [], readWriteDirectories: [], readFiles: [] };
 
-// Not BLAKE3 — the point here is DISTINGUISHABILITY of the manifest bytes, and
-// any collision-resistant digest answers that. The real §7 digest is computed by
-// the Rust minter over the same canonical bytes; asserting equality against a
-// hardcoded BLAKE3 value here would test this file's constant, not the shape.
-const digest = (m) => createHash("sha256").update(JSON.stringify(m)).digest("hex");
+/** A file system whose every path is as written: each exists, and none is a link. */
+const AS_WRITTEN = {
+  realpath: (/** @type {string} */ path) => path,
+  stat: (/** @type {string} */ path) => ({ dev: 1n, ino: BigInt(path.length) }),
+};
 
-test("the one-root manifest is exactly the two dimensions the harness declares", () => {
-  // A pinned literal, so a change to the emitted shape has to be deliberate: the
-  // digest is committed into every minted cert, and a silent change shows up as
-  // an §8 mismatch at exec time with nothing pointing at the cause.
-  //
-  // `credentialSource` is ABSENT, which is the §5-conforming way to say what is
-  // true — the harness authenticates against no keystore, because the vault
-  // proxy injects the credential as a header and the process never holds it. It
-  // previously read `vault://<service>`; see the header note.
-  assert.deepEqual(confinementManifest(1), {
+/**
+ * @param {string} path @param {"read" | "readwrite"} access @param {"directory" | "file"} type
+ */
+const grant = (path, access, type) => ({ path, access, type, what: path, workspace: false });
+
+/** A directory of the test's own, by the path the kernel resolves, removed when it ends. */
+function scratch(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+/** A machine of the test's own, as cli/test/harness/checkout-roots.test.mjs makes one. */
+function machine(t) {
+  const root = scratch(t, "confinement-shape-root-");
+  const home = scratch(t, "confinement-shape-home-");
+  const temporary = scratch(t, "confinement-shape-tmp-");
+  const deps = {
+    env: {},
+    homedir: () => home,
+    tmpdir: () => temporary,
+    getuid: () => 4242,
+    systemGrants: () => NO_SYSTEM,
+    companionWorkers: () => [],
+    loadHarnessConfig: async () => ({ ...SHIPPED, skills: [] }),
+    exists: () => true,
+    execFileSync: (/** @type {string} */ file) => {
+      if (file === "which") return "/nonexistent-harness/bin/harness\n";
+      return assert.fail(`a plan starts nothing: ${file}`);
+    },
+    realpathSync: (/** @type {string} */ path) => path,
+    resolveNativeHelper: () => "/nonexistent-cloister/libexec/cloister-harness",
+    writeFileSync: () => assert.fail("a plan writes nothing"),
+    mkdirSync: () => assert.fail("a plan makes nothing"),
+  };
+  /** @param {string[]} workdirs @param {object} [extra] */
+  const plan = (workdirs, extra = {}) => resolvePlan({
+    root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {},
+    sandbox: { provider: "nono", workdirs, label: "--repo" }, ...extra,
+  }, deps);
+  return { root, home, temporary, deps, plan };
+}
+
+const IDENTITY = {
+  certDerB64Url: "cert", masterPubB64Std: "master", peerFp: "fp",
+  epoch: 1, ephemeralPrivSeedB64Url: "seed", ephemeralPubB64Url: "pub",
+};
+
+test("the manifest states each grant as the run grants it, and the shim's port", () => {
+  // A pinned literal, so a change to how a grant is written has to be
+  // deliberate: the digest is committed into every minted cert, and the
+  // sandbox compiles exactly this.
+  assert.deepEqual(confinementManifest([
+    grant("/usr/bin", "read", "directory"),
+    grant("/etc/gitconfig", "read", "file"),
+    grant("/work/repo", "readwrite", "directory"),
+    grant("/home/agent/.harness.json", "readwrite", "file"),
+    grant("/", "read", "directory"),
+  ], "8799", AS_WRITTEN), {
     version: "cloister/confinement/v1",
     fs: {
+      // In the run's order. A directory ends in a slash, as LLO's runtime reads
+      // §2 (nono's allow_path), and a file does not (allow_file).
       allow: [
-        { path: "/run/cloister/workspace/", mode: "rw" },
-        { path: "/run/cloister/state/", mode: "rw" },
+        "/usr/bin/",
+        "/etc/gitconfig",
+        { path: "/work/repo/", mode: "rw" },
+        { path: "/home/agent/.harness.json", mode: "rw" },
+        "/",
       ],
     },
-    network: { allowHosts: ["127.0.0.1"] },
-    // NO `port` key. §4 spells "no listener" as omission, and the schema bounds
-    // `bind` at 1024-65535 — `port: {bind: 0}` was refused by LLO's parser and
-    // was the THIRD §-refusal in this document, invisible until §5 and §2 were
-    // fixed ahead of it. ADR-0067's L1 found it by validating the whole emitted
-    // document rather than one dimension at a time.
+    // The one port the agent may dial and may not bind, written as the integer
+    // §7 writes a list of one as. No host, no listener, no credential source:
+    // the sandbox applies none, and the agent holds no credential.
+    network: { connectLocal: 8799 },
   });
 });
 
-test("WHICH repo you confine is absent from the manifest entirely", () => {
-  // Non-vacuity for property 1, stated as the absence it actually is: no
-  // absolute path appears anywhere in the serialized manifest. Asserting two
-  // calls agree would prove nothing, since the function takes no path at all —
-  // this asserts the reason that is true.
-  //
-  // RESTATED for cloister-bd6399. The old form asserted no path separator
-  // appeared in an fs.allow entry, which worked only while the roots were bare
-  // names (`workspace`). §2 requires absolute paths, so separators are now
-  // expected and "contains a slash" no longer distinguishes a symbolic root
-  // from a leaked host path.
-  //
-  // The property was never really "no separators" — it is "no CALLER INPUT
-  // reaches the document", and that is what is asserted directly now: the
-  // emitted paths are exactly the symbolic constants, and they are the same
-  // whatever the caller passed. A leaked workdir would have to appear here to
-  // do any harm, and it cannot, because these strings are built from a fixed
-  // prefix and an index.
-  const allow = confinementManifest(3).fs.allow;
-  assert.deepEqual(allow.map((e) => e.path), [
-    "/run/cloister/workspace/",
-    "/run/cloister/workspace.1/",
-    "/run/cloister/workspace.2/",
-    "/run/cloister/state/",
+test("each path is the one the kernel resolves, stated once", (t) => {
+  // nono grants the path a grant resolves to, and the sandbox refuses a
+  // manifest that names another, so the manifest is written resolved.
+  const dir = scratch(t, "confinement-shape-links-");
+  mkdirSync(join(dir, "repo"));
+  symlinkSync(join(dir, "repo"), join(dir, "link"));
+  const manifest = confinementManifest([
+    grant(join(dir, "link"), "read", "directory"),
+    grant(join(dir, "repo"), "readwrite", "directory"),
+    // A path that does not exist yet, the run's scratch directory, is placed by
+    // the nearest ancestor that does.
+    grant(join(dir, "link", "not-yet"), "readwrite", "directory"),
+  ], "8799");
+  assert.deepEqual(manifest.fs.allow, [
+    // One path granted twice is one entry, read-write if either is.
+    { path: `${join(dir, "repo")}/`, mode: "rw" },
+    { path: `${join(dir, "repo", "not-yet")}/`, mode: "rw" },
   ]);
-  // Non-vacuity: the constants above are only meaningful if a real host path
-  // would be visibly different. `process.cwd()` stands in for the workdir a
-  // caller actually passes — no entry may contain it, or any part of $HOME.
-  const serialized = JSON.stringify(confinementManifest(3));
-  assert.doesNotMatch(serialized, new RegExp(process.cwd().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
 });
 
-test("HOW MANY roots changes the digest — one root does not attest three", () => {
-  const one = digest(confinementManifest(1));
-  const two = digest(confinementManifest(2));
-  const three = digest(confinementManifest(3));
-  assert.notEqual(one, two, "a 1-root cert must not satisfy a 2-root confinement");
-  assert.notEqual(two, three);
-  assert.notEqual(one, three);
+test("one path granted as a directory and as a file refuses the run", () => {
+  assert.throws(
+    () => confinementManifest([grant("/x", "read", "directory"), grant("/x", "read", "file")], "8799", AS_WRITTEN),
+    (error) => error instanceof PreconditionError && /one path, \/x, granted as a file and as a directory/.test(error.message),
+  );
 });
 
-test("the root count is the entry count — the shape says how wide it is", () => {
-  for (const n of [1, 2, 5]) {
-    const rw = confinementManifest(n).fs.allow;
-    // n workspaces + state. If these ever diverge, the manifest claims a
-    // different width than the kernel grants it is built alongside.
-    assert.equal(rw.length, n + 1, `${n} roots ⇒ ${n} workspace entries + state`);
-    assert.equal(rw.filter((e) => e.path.startsWith("/run/cloister/workspace")).length, n);
-    assert.ok(rw.every((e) => e.mode === "rw"));
+test("the shim's port is a TCP port, and a run grants something", () => {
+  const one = [grant("/w", "readwrite", "directory")];
+  assert.deepEqual(confinementManifest(one, "65535", AS_WRITTEN).network, { connectLocal: 65535 });
+  for (const port of ["0", "65536", "80a", "", "-1", "8799.0"]) {
+    assert.throws(() => confinementManifest(one, port, AS_WRITTEN), LaunchUsageError, port);
   }
+  // An empty fs.allow is a valid-looking document that grants nothing: the
+  // harness would launch and fail on its first read.
+  assert.throws(() => confinementManifest([], "8799", AS_WRITTEN), /grants nothing/);
 });
 
-test("zero roots is refused, not silently rendered as an empty allow-list", () => {
-  // An empty fs.allow is a VALID-looking confinement/v1 document that grants
-  // nothing — the harness would launch and fail on its first read, which reads
-  // as a broken harness rather than a malformed request.
-  assert.throws(() => confinementManifest(0), /at least one writable root/);
-  assert.throws(() => confinementManifest(-1), /at least one writable root/);
+test("a run's manifest is a confinement/v1 document", async (t) => {
+  const { plan } = machine(t);
+  const repo = scratch(t, "confinement-shape-repo-");
+  const resolved = await plan([repo]);
+  assert.deepEqual(validate(resolved.confinementManifest, SCHEMA), []);
+  // Non-vacuity: the validator refuses what §2 and §3 refuse.
+  assert.notDeepEqual(validate({ ...resolved.confinementManifest, fs: { allow: ["relative/"] } }, SCHEMA), []);
+  assert.notDeepEqual(validate({ ...resolved.confinementManifest, network: { connectLocal: 0 } }, SCHEMA), []);
 });
 
-test("no declared target's service name appears in the manifest at all", async () => {
-  // "Every target is confined identically" is now true BY CONSTRUCTION —
-  // `confinementManifest` takes no service, so it cannot vary by one. Asserting
-  // two calls agree would test nothing, which is exactly the vacuity this file
-  // avoids elsewhere. So assert the stronger fact that makes it true: no service
-  // name reaches the document.
-  //
-  // Derived from cluster.toml rather than a list here, so adding a third harness
-  // is covered without editing this file. `lint:harness-target-literals` is why
-  // no provider name is written down in this test.
-  const { targets } = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
-  assert.ok(targets.length >= 1, "cluster.toml must declare at least one harness target");
-
-  const document = JSON.stringify(confinementManifest(2));
-  for (const t of targets) {
-    assert.doesNotMatch(
-      document,
-      new RegExp(t.service.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
-      `${t.name}: service "${t.service}" reached the confinement document — the boundary ` +
-        `is provider-independent, and a per-provider digest would attest a difference ` +
-        `the sandbox does not enforce`,
-    );
+test("a run's manifest is its grants and its shim's port, and an unconfined run has none", async (t) => {
+  const { plan, deps } = machine(t);
+  const repo = scratch(t, "confinement-shape-repo-");
+  const resolved = await plan([repo], { shimPort: "9123" });
+  assert.deepEqual(
+    resolved.confinementManifest,
+    confinementManifest(resolved.sandbox.filesystem.grants, "9123"),
+  );
+  // Every grant, not only the roots: the system's, the harness's state,
+  // config file, runtime and install tree, and the run's scratch directory.
+  const allow = resolved.confinementManifest.fs.allow.map((/** @type {any} */ entry) => entry.path ?? entry);
+  for (const { path, type } of resolved.sandbox.filesystem.grants) {
+    assert.ok(allow.includes(type === "directory" ? `${path}/` : path), `${path} is granted and not stated`);
   }
-  // Non-vacuity: the guard above only means something if a service name COULD
-  // have appeared. SVC stands in for one that is not declared, proving the
-  // matcher fires on a name the document does contain.
-  assert.match(JSON.stringify({ credentialSource: `vault://${SVC}` }), new RegExp(SVC));
+  assert.ok(allow.includes(`${resolved.sandbox.scratchDir}/`), "the run's scratch directory");
+  // --no-sandbox confines nothing, so there is nothing to commit to.
+  const unconfined = await resolvePlan({
+    root: resolved.root, targetName: null, setupOnly: true, wantsAudit: true, credentialEnv: {}, sandbox: null,
+  }, deps);
+  assert.equal(unconfined.confinementManifest, null);
+});
+
+test("WHICH repos a run grants changes its manifest, as HOW MANY does", async (t) => {
+  // A certificate commits to one manifest. Were the repos absent from it, one
+  // minted for a run over /a would hold a run over /b.
+  const { plan } = machine(t);
+  const [a, b] = [scratch(t, "confinement-shape-a-"), scratch(t, "confinement-shape-b-")];
+  const roots = async (/** @type {string[]} */ workdirs) =>
+    (await plan(workdirs)).confinementManifest.fs.allow.filter((/** @type {any} */ entry) =>
+      workdirs.some((dir) => entry.path === `${dir}/`));
+  assert.deepEqual(await roots([a]), [{ path: `${a}/`, mode: "rw" }]);
+  assert.deepEqual(await roots([b]), [{ path: `${b}/`, mode: "rw" }]);
+  assert.deepEqual(await roots([a, b]), [{ path: `${a}/`, mode: "rw" }, { path: `${b}/`, mode: "rw" }]);
+});
+
+test("the policy carries the manifest, and no second list of grants", async (t) => {
+  // The sandbox applied a nono capability manifest of its own, beside the
+  // document it checked, and nothing compared the two (ADR-0042, amended
+  // 2026-12-22).
+  const { plan } = machine(t);
+  const resolved = await plan([scratch(t, "confinement-shape-repo-")]);
+  const policy = buildPolicy(resolved, IDENTITY);
+  assert.deepEqual(Object.keys(policy).sort(), ["commitment", "env_set", "env_strip", "harness_args", "harness_bin", "manifest"]);
+  assert.deepEqual(policy.manifest, resolved.confinementManifest);
+  assert.deepEqual(policy.commitment, { cert_der_b64url: "cert", master_pub_b64std: "master" });
+  assert.throws(() => buildPolicy({ ...resolved, sandbox: null, confinementManifest: null }, IDENTITY), /a resolved sandbox/);
+});
+
+test("every declared harness's manifest states files, directories and one port, and no credential", async (t) => {
+  // Derived from cluster.toml rather than a list here, so a third harness is
+  // covered without editing this file. `lint:harness-target-literals` is why no
+  // provider name is written down in this test.
+  assert.ok(SHIPPED.targets.length >= 1, "cluster.toml must declare at least one harness target");
+  const { plan } = machine(t);
+  const repo = scratch(t, "confinement-shape-repo-");
+  for (const target of SHIPPED.targets) {
+    // Each in a mode it declares: audit where it may, else custody with a key,
+    // which the vault holds and the manifest never states.
+    const audit = target.authModes.includes("audit");
+    const key = "fixture-value-not-a-key";
+    const { confinementManifest: manifest } = await plan([repo], {
+      targetName: target.name, wantsAudit: audit,
+      credentialEnv: audit ? {} : { [target.apiKeyEnv]: key },
+    });
+    assert.deepEqual(Object.keys(manifest).sort(), ["fs", "network", "version"], target.name);
+    assert.deepEqual(Object.keys(manifest.network), ["connectLocal"], target.name);
+    assert.deepEqual(validate(manifest, SCHEMA), [], target.name);
+    assert.ok(!JSON.stringify(manifest).includes(key), `${target.name}: the manifest states no credential`);
+  }
 });
 
 // ── the set rules belong to the CONFINEMENT, not to one door's flag syntax ──
@@ -172,7 +248,7 @@ test("every door's roots go through ONE validator — no per-door copy", async (
   // The gap this closes: the duplicate/nested refusal was written in
   // cli/commands/run.mjs, so `cloister run --repo /a --repo /a/b` was refused while
   // HARNESS_WORKDIRS='["/a","/a/b"]' sailed through — same defect, other door,
-  // and every CLI test still green. A rule about the attested shape cannot live
+  // and every CLI test still green. A rule about what a run grants cannot live
   // at one entry point.
   const { readFileSync } = await import("node:fs");
   const cliRun = readFileSync(resolve(ROOT, "cli/commands/run.mjs"), "utf8");
@@ -186,13 +262,12 @@ test("every door's roots go through ONE validator — no per-door copy", async (
   assert.match(cliRun, /validateWorkdirSet/, "cloister run must delegate to the shared validator");
 });
 
-test("the shape is validated BEFORE the toolchain — the error names the real problem", async () => {
+test("the roots are validated BEFORE the toolchain — the error names the real problem", async () => {
   // Ordering, asserted because it is invisible: resolveSandbox used to resolve
   // the harness executable first, so a nested-root request was reported as
   // "could not resolve claude-code on $PATH" — the wrong problem, behind a
   // 45-second cargo build. A confinement error must not be shadowed by a
   // toolchain one.
-  const { resolvePlan } = await import("../../lib/harness/launch.mjs");
   await assert.rejects(
     resolvePlan({
       root: ROOT, targetName: null, setupOnly: true, wantsAudit: false, credentialEnv: {},
@@ -217,12 +292,8 @@ test("the shape is validated BEFORE the toolchain — the error names the real p
 // policy, since the mechanism is only correct if the emitted grants say so.
 
 test("scratch is per-run, and the shared /tmp grant is GONE", async (t) => {
-  const { resolvePlan, buildPolicy } = await import("../../lib/harness/launch.mjs");
-  const { mkdtempSync, rmSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const repo = mkdtempSync(resolve(tmpdir(), "confinement-shape-repo-"));
-  t.after(() => rmSync(repo, { recursive: true, force: true }));
-  const shipped = await loadHarnessConfig(resolve(ROOT, "cluster.toml"));
+  const repo = scratch(t, "confinement-shape-repo-");
+  const shipped = SHIPPED;
   const plan = await resolvePlan({
     // The machine's own system grants, which this test is about, are held to
     // the checkout that serves the run: one at a path none of them reaches.
@@ -234,37 +305,29 @@ test("scratch is per-run, and the shared /tmp grant is GONE", async (t) => {
     execFileSync: () => "/usr/bin/true\n",
     resolveNativeHelper: () => "/usr/bin/true",
   });
-  const policy = buildPolicy(plan, {
-    certDerB64Url: "x", masterPubB64Std: "y", peerFp: "z",
-    epoch: 1, ephemeralPrivSeedB64Url: "a", ephemeralPubB64Url: "b",
-  });
-  const paths = policy.capabilities.filesystem.grants.map((g) => g.path);
-
-  // The policy grants what the plan held to the trees the run is served from,
-  // and nothing else.
-  assert.deepEqual(
-    policy.capabilities.filesystem.grants,
-    plan.sandbox.filesystem.grants.map(({ path, access, type }) => ({ path, access, type })),
-  );
+  const policy = buildPolicy(plan, IDENTITY);
+  // The policy grants what the plan's manifest states, and nothing else.
+  assert.deepEqual(policy.manifest, plan.confinementManifest);
+  const paths = policy.manifest.fs.allow.map((/** @type {any} */ entry) => entry.path ?? entry);
 
   // The regression this exists for: /tmp was readwrite, so two confined runs
   // shared a path neither declared — a channel between runs.
-  assert.ok(!paths.includes("/tmp"), `/tmp must not be granted; got: ${paths.join(", ")}`);
-  assert.ok(!paths.includes("/private/tmp"), "/private/tmp must not be granted either");
+  assert.ok(!paths.includes("/tmp/"), `/tmp must not be granted; got: ${paths.join(", ")}`);
+  assert.ok(!paths.includes("/private/tmp/"), "/private/tmp must not be granted either");
 
   // …but the harness's OWN per-uid runtime dir must be, or a real launch dies
   // with `EPERM: mkdir '/tmp/claude-501'`. Claude Code uses a FIXED path there,
   // not a TMPDIR lookup, so redirecting scratch does not cover it. `claude
   // doctor` does not hit this — only a full launch does, which is how it
   // reached a user rather than a test.
-  const runtime = paths.find((p) => /^\/tmp\/claude-\d+$/.test(p));
+  // Scoped to one directory, as the kernel resolves it (macOS's /tmp is
+  // /private/tmp) — granting /tmp wholesale is what opened the cross-run
+  // channel this test exists to keep closed.
+  const runtime = paths.find((p) => /^(\/private)?\/tmp\/claude-\d+\/$/.test(p));
   assert.ok(runtime, `the per-uid runtime dir must be granted; got: ${paths.join(", ")}`);
-  // Scoped to one directory — granting /tmp wholesale is what opened the
-  // cross-run channel this test exists to keep closed.
-  assert.ok(runtime.startsWith("/tmp/claude-"), "scoped to the harness's own runtime dir");
 
   // …and the replacement must actually exist, or tools lose scratch entirely.
-  assert.ok(paths.includes(plan.sandbox.scratchDir), "per-run scratch must be granted");
+  assert.ok(paths.includes(`${plan.sandbox.scratchDir}/`), "per-run scratch must be granted");
   assert.equal(policy.env_set.TMPDIR, plan.sandbox.scratchDir);
   assert.equal(policy.env_set.TMP, plan.sandbox.scratchDir, "TMP too — tools disagree on which they read");
   assert.equal(policy.env_set.TEMP, plan.sandbox.scratchDir);
@@ -277,7 +340,7 @@ test("a relocated skills store is granted READ, never readwrite", async () => {
     stateDir: "/tmp/state", configFile: "/tmp/state.json", installDir: null,
     skillStore: "/tmp/skillstore", scratchDir: "/tmp/scratch",
   }, {
-    home: "/home/someone", runtimeDir: "/tmp/claude-0",
+    runtimeDir: "/tmp/claude-0",
     system: { readDirectories: [], readWriteDirectories: [], readFiles: [] },
   });
 

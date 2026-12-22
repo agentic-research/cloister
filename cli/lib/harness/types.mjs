@@ -102,8 +102,8 @@ export class PreconditionError extends Error {
  *                                     in advance without restating that mapping.
  *                                     Both doors pass process.env: an API key is
  *                                     genuinely an operator-supplied environment
- *                                     value, unlike the confinement shape, which
- *                                     is an argument and travels as one.
+ *                                     value, unlike the roots a run is confined
+ *                                     to, which are arguments and travel as them.
  * @property {SandboxRequest|null} sandbox  null ⇒ unconfined.
  * @property {string} [shimPort]       Defaults to the declared shim port.
  */
@@ -131,12 +131,9 @@ export class PreconditionError extends Error {
  * @typedef {object} SandboxPlan
  * @property {"nono"} provider
  * @property {string} confineBin   Absolute path to cloister-harness; existence-checked.
- * @property {string[]} workdirs   Absolute. The ONLY writable trees, with stateDir.
- *                                 A LIST rather than a string because the count is
- *                                 part of the attested shape: the confinement
- *                                 manifest gains a `workspace.N` entry per extra
- *                                 root, so a cert minted against one root does not
- *                                 satisfy the §8 check for a run confined to five.
+ * @property {string[]} workdirs   Absolute. The roots the run is asked for, in
+ *                                 order: the first is the harness's cwd. The run's
+ *                                 manifest grants each read-write.
  * @property {string} stateDir     Absolute.
  * @property {string|null} skillStore  Where a RELOCATED skills tree lives, when
  *                                 `<stateDir>/skills` is a symlink. Granted
@@ -160,10 +157,11 @@ export class PreconditionError extends Error {
  *                                 — a manifest field would restate it and rot.
  * @property {string} harnessBin   Absolute: declared entryPoint or $PATH-resolved.
  * @property {string[]} harnessArgs
- * @property {{grants: import("./run-filesystem.mjs").Grant[], deny: {path: string}[]}} filesystem
- *                                 What the run grants on the file system, held
- *                                 to the trees it is served from when it was
- *                                 resolved. The policy writes this list.
+ * @property {{grants: import("./run-filesystem.mjs").Grant[]}} filesystem
+ *                                 What the run grants on the file system, each
+ *                                 path as the kernel resolves it, held to the
+ *                                 trees no grant may reach when it was resolved.
+ *                                 The run's manifest states this list.
  */
 
 /**
@@ -188,8 +186,11 @@ export class PreconditionError extends Error {
  * @property {string} shimPort
  * @property {string} baseUrl
  * @property {boolean} setupOnly
- * @property {object} confinementManifest  The confinement/v1 declaration, built
- *                                         from the plan and NOT yet written.
+ * @property {object | null} confinementManifest  The confinement/v1 manifest
+ *                                         a confined run's identity commits to and
+ *                                         its sandbox applies, built from its
+ *                                         grants and NOT yet written; null for a
+ *                                         run that confines nothing.
  */
 
 /**
@@ -215,7 +216,8 @@ export class PreconditionError extends Error {
  * @typedef {object} SetupArtifacts
  * @property {DevIdentity} identity
  * @property {string} devVarsPath
- * @property {string} confinementManifestPath
+ * @property {string | null} confinementManifestPath  null for a run that
+ *                                      confines nothing, which writes none.
  * @property {string[]} ephemeralPaths  Everything teardown removes. DATA, so the
  *                                      cleanup cannot drift from what was written
  *                                      — today it is a hand-mirrored rm list.
@@ -280,7 +282,7 @@ export class PreconditionError extends Error {
  *   is asked to stop (`launch` listens).
  * @property {(options: object) => import("../child-processes.mjs").StopListening} [listenForStop]
  *   Where `launch` hears a request to stop.
- * @property {(options: {root: string, manifestPath: string, env: Record<string, string | undefined>,
+ * @property {(options: {root: string, manifestPath: string | null, env: Record<string, string | undefined>,
  *   stop?: AbortSignal, spawn?: Function}) => Promise<DevIdentity>} [mintIdentity]
  *   Mints the run's dev identity (`mintIdentity`, ./launch.mjs).
  * @property {Record<string,string|undefined>} [env]

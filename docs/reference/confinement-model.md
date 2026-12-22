@@ -64,8 +64,12 @@ unconfined — useful for debugging, but not the isolated path.
 
 ### What it confines to
 
-`cloister run` writes a declared policy (`.harness-policy.json`, a nono
-`CapabilityManifest`) and `cloister-harness` applies it. The harness gets:
+`cloister run` writes the run's confinement/v1 manifest into its policy
+(`.harness-policy.json`), and `cloister-harness` checks that the run's identity
+commits to it, compiles it into the kernel's rules and applies them: the
+manifest is the only list of grants the sandbox is given
+([ADR-0042](../adr/0042-turnkey-harness-dev-run.md), amended 2026-12-22). The
+harness gets:
 
 | Grant | Why |
 |---|---|
@@ -73,12 +77,14 @@ unconfined — useful for debugging, but not the isolated path.
 | **rw** `~/.claude` and `~/.claude.json` (harness state) | sessions, config |
 | **rw** a scratch directory of the run's own, as `TMPDIR` | made for the run and removed when the harness ends, so no two runs share one |
 | **ro** the harness binary + system dirs | so it can actually start (dylibs, `~/.local/bin`) |
-| **network: blocked**, except **localhost `:8799`** | the vault-proxy seam — its *only* egress |
+| **network: blocked**, except **localhost `:8799`**, to dial | the vault-proxy seam — its *only* egress (`connectLocal`); the harness may not listen on it |
 
-Everything else is denied: `~/.ssh`, `~/.aws`, `~/.config/gcloud` (named in an
-explicit deny for good measure), and every outbound host but the proxy. The
-model credential never enters the harness's environment — cloister injects it at
-the proxy and **receipts every call** (`cloister/credential-isolation/v1`).
+Everything else is denied, and every outbound host but the proxy. No grant is,
+holds or lies inside `~/.ssh`, `~/.aws` or `~/.config/gcloud`: the sandbox
+applies grants alone, so a run that would grant one refuses to start rather
+than carve it out. The model credential never enters the harness's
+environment — cloister injects it at the proxy and **receipts every call**
+(`cloister/credential-isolation/v1`).
 
 No grant reaches a tree the run is served from: the cloister checkout, which
 holds the run's keys (`.dev.vars`, `.env.local`), the gateway's state

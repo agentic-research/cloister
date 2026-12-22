@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //
 // No grant of a confined run reaches a tree the run is served from (ADR-0042,
-// amended 2026-12-21). The checkout `wrangler dev` runs the gateway from holds
+// amended 2026-12-21), or a directory that holds the operator's credentials
+// (amended 2026-12-22). The checkout `wrangler dev` runs the gateway from holds
 // the run's keys (.dev.vars, .env.local), the gateway's stored state
 // (.wrangler/) and the code wrangler reloads when it changes, and a companion
 // Worker's directory holds its own. A run once granted the directory it was
 // started in when it was given none, and `task harness:dev` named the checkout
-// itself.
+// itself. The sandbox applies grants alone, so a credential directory inside a
+// grant cannot be carved out of it: the run's deny list of them was never
+// applied.
 //
 // These hold a run and its dry run to the rule on a machine of the test's own:
 // every root a command names, every grant every confined run is given, and
@@ -22,7 +25,7 @@ import { fileURLToPath } from "node:url";
 import {
   describeRun, LaunchUsageError, PreconditionError, resolvePlan, validateWorkdirSet,
 } from "../../lib/harness/launch.mjs";
-import { servedOverlaps, servingTrees } from "../../lib/harness/run-filesystem.mjs";
+import { servingTrees, withheldOverlaps } from "../../lib/harness/run-filesystem.mjs";
 import { DEFAULT_TARGET, loadHarnessConfig } from "../../lib/harness/targets.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -129,7 +132,7 @@ test("a --repo apart from the checkout is planned, and every grant is held, not 
   );
   assert.deepEqual(plan.companions, []);
   const described = await describeRun(request(root, [repo]), deps);
-  assert.deepEqual(described.confined.served, []);
+  assert.equal(described.confined.withheld, null);
 });
 
 test("a directory every confined run is granted that reaches the checkout refuses a run, and the dry run reports it", async (t) => {
@@ -146,9 +149,51 @@ test("a directory every confined run is granted that reaches the checkout refuse
   assert.ok(run instanceof PreconditionError && !(run instanceof LaunchUsageError), String(run));
   assert.equal(run.exitCode, 2);
   assert.ok(run.message.startsWith(`${line}\n`), run.message);
-  // The dry run reports what it finds of the machine, and refuses nothing.
+  // The dry run reports what it finds of the machine, in the run's words, and
+  // refuses nothing.
   const described = await describeRun(request(root, [repo]), held);
-  assert.deepEqual(described.confined.served, [line]);
+  assert.equal(described.confined.withheld, run.message);
+});
+
+test("a --repo that is, holds or lies inside a directory that holds credentials is refused", async (t) => {
+  const { root, home, deps } = machine(t);
+  mkdirSync(join(home, ".ssh"));
+  const why = "A directory that holds your credentials is reached by no grant of a confined run";
+  // The home holds all three, whether each exists or not.
+  const run = await refusal(resolvePlan(request(root, [home]), deps), "--repo $HOME");
+  assert.ok(run instanceof LaunchUsageError, String(run));
+  assert.ok(
+    run.message.startsWith([
+      `--repo ${home} holds a directory that holds your credentials (${join(home, ".ssh")}).`,
+      `--repo ${home} holds a directory that holds your credentials (${join(home, ".aws")}).`,
+      `--repo ${home} holds a directory that holds your credentials (${join(home, ".config/gcloud")}).`,
+      why,
+    ].join("\n")),
+    run.message,
+  );
+  const inside = await refusal(resolvePlan(request(root, [join(home, ".ssh")]), deps), "--repo ~/.ssh");
+  assert.ok(inside instanceof LaunchUsageError, String(inside));
+  assert.ok(inside.message.startsWith(`--repo ${join(home, ".ssh")} is a directory that holds your credentials.\n${why}`), inside.message);
+  const dry = await refusal(describeRun(request(root, [home]), deps), "a dry run with --repo $HOME");
+  assert.equal(dry.message, run.message, "the dry run refuses in the run's words");
+});
+
+test("a directory every confined run is granted that holds credentials refuses a run, which the dry run reports", async (t) => {
+  const { root, home, repo, deps } = machine(t);
+  const held = { ...deps, systemGrants: () => ({ ...NO_SYSTEM, readDirectories: [home] }) };
+  const run = await refusal(resolvePlan(request(root, [repo]), held), "a system grant holding the home");
+  // The machine's, not the command's: a precondition, exit 2.
+  assert.ok(run instanceof PreconditionError && !(run instanceof LaunchUsageError), String(run));
+  assert.equal(run.exitCode, 2);
+  assert.ok(
+    run.message.startsWith(
+      `the system directory ${home}, which every confined run may read, holds a directory that holds ` +
+      `your credentials (${join(home, ".ssh")}).\n`,
+    ),
+    run.message,
+  );
+  const described = await describeRun(request(root, [repo]), held);
+  assert.equal(described.confined.withheld, run.message);
 });
 
 test("a home inside the checkout puts the harness's state there, which a run refuses", async (t) => {
@@ -228,7 +273,7 @@ test("two names the file system gives one directory are one directory", () => {
   const root = (path) => ({ path, access: /** @type {const} */ ("readwrite"), type: /** @type {const} */ ("directory"),
     what: `--repo ${path}`, workspace: true });
   const trees = servingTrees("/srv/cloister", []);
-  const lines = (/** @type {string} */ path) => servedOverlaps([root(path)], trees, io).map(({ line }) => line);
+  const lines = (/** @type {string} */ path) => withheldOverlaps([root(path)], trees, io).map(({ line }) => line);
   assert.deepEqual(lines("/mnt/again"), ["--repo /mnt/again is the checkout that serves this run."]);
   assert.deepEqual(lines("/srv"), ["--repo /srv holds the checkout that serves this run (/srv/cloister)."]);
   // What a path lies beneath is read along its own ancestors, so the

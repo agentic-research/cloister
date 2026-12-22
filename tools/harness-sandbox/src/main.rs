@@ -1,33 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Copyright (c) 2026 cloister contributors
 //
-// cloister-harness — apply kernel confinement from a DECLARED, default-deny
-// capability manifest, then exec the harness. This is the "actual binary" that
-// replaces the hand-assembled `nono run -a … --block-net --open-port … -- claude`
-// CLI flags that used to live in dev/harness-dev.mjs.
+// cloister-harness — confine the harness to its run's confinement/v1 manifest,
+// then exec it. The manifest is the one declaration (ADR-0042, amended
+// 2026-12-22): this binary checks that the run's identity commits to it (§8),
+// compiles it into nono's `CapabilitySet` itself, as ley-line-open's runtime
+// compiles one (ley-line-open's ADR-0035, decision 1), applies that, and execs
+// the harness. No second list of grants reaches it, so what the identity
+// commits to is what is applied.
 //
-// Design commitments (each maps to a user requirement):
-//   - DON'T REINVENT: the filesystem/network capability format IS nono's own
-//     `CapabilityManifest` (JSON-Schema-generated, the same type the CLI compiles
-//     profiles down to). We embed it verbatim and let nono's
-//     `CapabilitySet::try_from` do the derive. cloister only adds the launch
-//     concerns nono's manifest does not model: which binary to exec, the env to
-//     set/strip, and an optional keystore-resolved credential.
-//   - DEFAULT DENY, FAIL CLOSED: a fresh `CapabilitySet` defaults network to
-//     `AllowAll` and nono's manifest makes the network section optional — so a
-//     missing/loose network stanza would silently grant the whole internet and
-//     let the harness bypass the vault proxy. We REFUSE to apply unless the
-//     manifest explicitly declares `network.mode = Blocked | Proxy`. Deny is the
-//     default by refusal, checked at the enforcement point.
-//   - UNISON: the manifest is the kernel-plane half of one declaration; the
-//     cloister plane (vault slice, the single localhost egress = the vault-proxy
-//     seam, lease scope) is the other half. S1b derives this manifest from the
-//     capnp bundle via the schema-bridge IR so both halves share one source.
+// Default deny, fail closed: a fresh `CapabilitySet` allows the whole network,
+// so the network is blocked unless the manifest grants the one loopback port
+// the harness dials (`connectLocal`), and a dimension of the manifest this
+// binary does not apply refuses the run rather than being passed over.
 //
-// Credentials are cloister's vault-proxy job (do NOT use nono's own credential
-// proxy — no double-proxy). The optional keystore field exists only to resolve a
-// secret that would otherwise live in the macOS Keychain (audit mode) BEFORE the
-// sandbox seals Keychain access off, and hand it to the harness narrowly.
+// Credentials are cloister's vault-proxy job: the harness holds none, and the
+// variables the policy names are stripped from its environment.
 //
 // Usage: cloister-harness <policy.json>
 
@@ -37,42 +25,36 @@ use std::path::PathBuf;
 use std::process::Command;
 
 use anyhow::{bail, Context, Result};
-use nono::manifest::{CapabilityManifest, NetworkMode};
-use nono::capability::{CapabilitySet, NetworkMode as CapNetworkMode};
+use nono::capability::{AccessMode, CapabilitySet, FsCapability};
 use nono::Sandbox;
 use serde::Deserialize;
+use serde_json::Value;
 
-/// The launch policy: nono's capability manifest (not reinvented) plus the
-/// cloister-side launch concerns nono's manifest does not model.
+/// The launch policy: the run's confinement/v1 manifest, the identity that
+/// commits to it, and what the manifest does not model: the binary to exec,
+/// and the environment to set and strip.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct HarnessPolicy {
-    /// nono's own capability manifest — filesystem grants + network mode + ports.
-    /// This is the declared, default-deny capability contract; we consume it as-is.
-    capabilities: CapabilityManifest,
-    /// Env vars to SET in the confined harness (e.g. ANTHROPIC_BASE_URL → the
-    /// vault-proxy seam).
+    /// The confinement/v1 manifest, verbatim: everything the harness may reach
+    /// (`capabilities_from_manifest`).
+    manifest: Value,
+    /// §8 (cloister-c80953): the identity whose certificate commits the
+    /// manifest's digest. When present, the manifest is applied only if the
+    /// certificate verifies against the master and commits that digest. Absent
+    /// means there is no identity to hold it to: deployment-binding
+    /// granularity, like the lease gate's `INTERLACE_ROOT_PUBKEY`, not a
+    /// per-request bypass.
+    #[serde(default)]
+    commitment: Option<Commitment>,
+    /// Env vars to SET in the confined harness (its base URL, the vault-proxy
+    /// seam, and its scratch directory).
     #[serde(default)]
     env_set: BTreeMap<String, String>,
-    /// Env vars to STRIP before exec — credentials must never enter the confined
+    /// Env vars to STRIP before exec — credentials never enter the confined
     /// harness's environment (cloister injects them at the proxy).
     #[serde(default)]
     env_strip: Vec<String>,
-    /// Optional: resolve a secret from a nono keystore URI (`keychain://`,
-    /// `op://`, `apple-password://`, `env://`, `file://`) BEFORE confining — the
-    /// keystore is reachable here, deliberately not after `Sandbox::apply` — and
-    /// inject it under `dest_env`. Solves the audit-mode Keychain credential
-    /// without granting the confined harness blanket Keychain access.
-    #[serde(default)]
-    credential: Option<Credential>,
-    /// Optional §8 confinement commitment (cloister-c80953). When present, the
-    /// runner verifies — BEFORE the irreversible `Sandbox::apply` — that the
-    /// confinement it is about to enforce matches the digest committed in the
-    /// workload's Interlace identity cert, and fail-closes on drift. Absent means
-    /// there is no commitment to check: deployment-binding granularity, like the
-    /// lease gate's `INTERLACE_ROOT_PUBKEY` switch — NOT a per-request bypass.
-    #[serde(default)]
-    confinement: Option<ConfinementCommitment>,
     /// The harness binary to exec, confined.
     harness_bin: PathBuf,
     /// Args to pass to the harness.
@@ -80,40 +62,123 @@ struct HarnessPolicy {
     harness_args: Vec<String>,
 }
 
+/// The Interlace identity certificate that commits the manifest's digest, and
+/// the CA master that anchors it. The digest is trusted only because the chain
+/// verifies, and the manifest arrives apart from the certificate, so the check
+/// is not circular.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Credential {
-    service: String,
-    uri: String,
-    dest_env: String,
-}
-
-/// The §8 confinement commitment: the confinement/v1 manifest this workload is
-/// bound to, plus the Interlace identity cert that commits its digest and the CA
-/// master pubkey that anchors the chain. The runner recomputes the manifest's
-/// digest and checks it against the cert-committed one — the manifest and the
-/// cert arrive from independent plumbing, and the digest is only trusted because
-/// the chain verifies, so this is a genuine (non-circular) attestation.
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ConfinementCommitment {
-    /// The confinement/v1 ConfinementManifest, verbatim. Canonicalized (§7) and
-    /// BLAKE3-hashed here; the result must equal the cert-committed digest.
-    manifest: serde_json::Value,
-    /// The workload's Interlace identity cert (DER), base64url no-pad — the
-    /// encoding `mint-dev-cert` emits as `certDerB64Url`.
+struct Commitment {
+    /// DER, base64url no-pad: `mint-dev-cert`'s `certDerB64Url`.
     cert_der_b64url: String,
-    /// The CA master pubkey (Ed25519, 32 bytes), base64 standard — the chain
-    /// verification anchor; `mint-dev-cert`'s `masterPubB64Std`.
+    /// Ed25519, 32 bytes, base64 standard: `mint-dev-cert`'s `masterPubB64Std`.
     master_pub_b64std: String,
 }
 
-/// Verify the §8 confinement commitment, fail-closed. Authenticates the identity
-/// cert against the master pubkey, extracts the committed `confinementDigest`, and
-/// checks it byte-for-byte against the BLAKE3-256 of the §7-canonical manifest the
-/// runner is about to enforce. Any failure — bad encoding, invalid cert chain, no
-/// committed digest, or a digest mismatch — is an error; the caller bails before
-/// `Sandbox::apply`.
+const VERSION: &str = "cloister/confinement/v1";
+
+/// The rules the sandbox applies: the manifest's canonical form (§7, the
+/// object the digest is taken over) compiled into nono's `CapabilitySet`, as
+/// ley-line-open's runtime compiles one (`compile_capabilities`,
+/// `ley-line-open:rs/ll-open/runtime/src/backends/libkrun/confinement.rs`).
+/// Each dimension the manifest declares is applied, or refuses the run by
+/// name, since a sandbox that applied less would not be the one committed. A
+/// null field and a block that grants nothing are not in the canonical form.
+///
+///   fs.allow       A path that ends in `/` is a directory and everything
+///                  beneath it (nono's `allow_path`), any other a file
+///                  (`allow_file`). A string grants read, `{"path", "mode":
+///                  "rw"}` read and write. nono grants the path the kernel
+///                  resolves, so the manifest must write that path (§2).
+///   network        `connectLocal`, one port: the harness may dial it on
+///                  loopback and may not bind (nono's one-way `proxy_only`,
+///                  cloister-2d420c). With none the network is blocked.
+///                  `allowHosts` is refused, since nono filters by port, not
+///                  by host, and so is a second port.
+///   anything else  (`port`, `unixSocket`, `credentialSource`, `workspace`,
+///                  `resources`, …) is refused: this binary applies none.
+fn capabilities_from_manifest(manifest: &Value) -> Result<CapabilitySet> {
+    let canonical = canonical_value(manifest);
+    let fields = canonical.as_object().context("the confinement manifest is not a JSON object")?;
+    let version = fields.get("version").unwrap_or(&Value::Null);
+    if version.as_str() != Some(VERSION) {
+        bail!("the confinement manifest's version is {version}, not \"{VERSION}\"");
+    }
+    let mut caps = CapabilitySet::new();
+    let mut port = None;
+    for (key, value) in fields {
+        match key.as_str() {
+            "version" => {}
+            "fs" => {
+                let fs = value.as_object().context("`fs` is not an object")?;
+                for (key, allow) in fs {
+                    if key != "allow" {
+                        bail!("the confinement manifest declares `fs.{key}`, which cloister-harness does not apply");
+                    }
+                    for entry in allow.as_array().context("`fs.allow` is not a list")? {
+                        caps.add_fs(fs_capability(entry)?);
+                    }
+                }
+            }
+            "network" => {
+                let network = value.as_object().context("`network` is not an object")?;
+                for (key, granted) in network {
+                    port = match (key.as_str(), granted.as_u64()) {
+                        ("connectLocal", Some(n)) => Some(u16::try_from(n).ok().filter(|n| *n > 0).with_context(
+                            || format!("`network.connectLocal` grants {n}, which is not a TCP port"),
+                        )?),
+                        ("connectLocal", None) => bail!(
+                            "`network.connectLocal` grants {granted}; cloister-harness applies one port, \
+                             the one the harness dials, since nono's one-way grant names one"
+                        ),
+                        ("allowHosts", _) => bail!(
+                            "`network.allowHosts` grants {granted}, and nono filters by port, not by \
+                             host, so cloister-harness cannot apply it"
+                        ),
+                        _ => bail!("the confinement manifest declares `network.{key}`, which cloister-harness does not apply"),
+                    };
+                }
+            }
+            other => bail!(
+                "the confinement manifest declares `{other}`, which cloister-harness does not apply, \
+                 so the sandbox would not be the one the manifest states"
+            ),
+        }
+    }
+    Ok(match port {
+        Some(port) => caps.proxy_only(port),
+        None => caps.block_network(),
+    })
+}
+
+/// One `fs.allow` entry as nono grants it, refused unless the manifest writes
+/// the path the kernel resolves (§2): nono grants the resolved path, so a link,
+/// or a path written with `.`, `..` or `//`, would grant one the manifest does
+/// not name.
+fn fs_capability(entry: &Value) -> Result<FsCapability> {
+    let (written, access) = match entry {
+        Value::String(path) => (path.as_str(), AccessMode::Read),
+        Value::Object(grant) => match (grant.get("path").and_then(Value::as_str), grant.get("mode")) {
+            (Some(path), Some(mode)) if grant.len() == 2 && mode == "rw" => (path, AccessMode::ReadWrite),
+            _ => bail!("an `fs.allow` entry is a path, or {{\"path\", \"mode\": \"rw\"}}, not {entry}"),
+        },
+        _ => bail!("an `fs.allow` entry is a path, or {{\"path\", \"mode\": \"rw\"}}, not {entry}"),
+    };
+    let directory = written.ends_with('/');
+    let path = if directory && written != "/" { &written[..written.len() - 1] } else { written };
+    let cap = if directory { FsCapability::new_dir(path, access) } else { FsCapability::new_file(path, access) }
+        .with_context(|| format!("granting {written}"))?;
+    let resolved = cap.resolved.to_string_lossy();
+    let canonical = if directory && resolved != "/" { format!("{resolved}/") } else { resolved.into_owned() };
+    if canonical != written {
+        bail!(
+            "the confinement manifest grants {written}, which the kernel resolves to {canonical}: \
+             a manifest writes each path as the kernel resolves it (§2)"
+        );
+    }
+    Ok(cap)
+}
+
 /// Apply the sandbox, handling the platform split nono 0.70 introduced.
 ///
 /// macOS returns `Result<()>` — Seatbelt is applied inline and there is nothing
@@ -131,15 +196,15 @@ struct ConfinementCommitment {
 /// `cloister-harness` execs the harness immediately and never becomes a
 /// supervisor, so `ProxyOnly` would mean the port allowance silently does not
 /// take effect. We therefore REFUSE it rather than proceed — the same posture as
-/// the non-blocked network mode this binary already rejects, and for the same
-/// reason: a confinement that is weaker than the manifest says is worse than one
-/// that fails loudly.
+/// a network dimension this binary cannot apply, which it refuses, and for the
+/// same reason: a confinement that is weaker than the manifest says is worse than
+/// one that fails loudly.
 ///
-/// Cloister's own policy asks for `network.mode = blocked` with a single
-/// localhost port, so on a Landlock V4+ kernel this returns `None` or
-/// `BlockAll`. `ProxyOnly` means the kernel is older than the policy needs, and
-/// that is a deployment fact worth surfacing at launch rather than discovering
-/// as a connection that should have been denied and was not.
+/// Cloister's manifest grants one loopback port, `connectLocal`, so on a
+/// Landlock V4+ kernel this returns `None` or `BlockAll`. `ProxyOnly` means the
+/// kernel is older than the manifest needs, and that is a deployment fact worth
+/// surfacing at launch rather than discovering as a connection that should have
+/// been denied and was not.
 #[cfg(target_os = "linux")]
 fn apply_confinement(caps: &CapabilitySet) -> Result<()> {
     //  is a PRIVATE module (`mod linux;`); the enum is
@@ -186,8 +251,9 @@ fn apply_confinement(caps: &CapabilitySet) -> Result<()> {
 /// bind/inbound — and nono's `localhost_ports` list, being a BIDIRECTIONAL IPC
 /// grant, emits `(allow network-bind)` + `(allow network-inbound)` unqualified
 /// whenever it is non-empty. The harness only ever dials the shim, so asking for
-/// a two-way channel was the defect. `main()` now derives a one-way
-/// `ProxyOnly { port, bind_ports: [] }` instead, whose macOS emission is a single
+/// a two-way channel was the defect. `capabilities_from_manifest` compiles
+/// `connectLocal` into nono's one-way `proxy_only(port)` instead, which leaves
+/// `localhost_ports` empty and whose macOS emission is a single
 /// `(allow network-outbound (remote tcp "localhost:PORT"))`.
 ///
 /// Measured on macOS 26.6 against that profile shape, with a passing control:
@@ -207,7 +273,13 @@ fn apply_confinement(caps: &CapabilitySet) -> Result<()> {
     Ok(())
 }
 
-fn verify_confinement_commitment(c: &ConfinementCommitment) -> Result<()> {
+/// Verify the §8 confinement commitment, fail-closed. Authenticates the identity
+/// cert against the master pubkey, extracts the committed `confinementDigest`, and
+/// checks it byte-for-byte against the BLAKE3-256 of the §7-canonical manifest the
+/// runner is about to apply. Any failure — bad encoding, invalid cert chain, no
+/// committed digest, or a digest mismatch — is an error; the caller bails before
+/// `Sandbox::apply`.
+fn verify_confinement_commitment(manifest: &Value, c: &Commitment) -> Result<()> {
     use base64::Engine;
 
     let cert_der = base64::engine::general_purpose::URL_SAFE_NO_PAD
@@ -230,7 +302,7 @@ fn verify_confinement_commitment(c: &ConfinementCommitment) -> Result<()> {
         )
     })?;
 
-    let computed = confinement_digest(&c.manifest);
+    let computed = confinement_digest(manifest);
     if computed != committed {
         bail!(
             "confinement drift: the manifest to be enforced digests to {} but the identity cert \
@@ -243,7 +315,7 @@ fn verify_confinement_commitment(c: &ConfinementCommitment) -> Result<()> {
 }
 
 /// BLAKE3-256 of a confinement/v1 manifest's §7 canonical bytes.
-fn confinement_digest(manifest: &serde_json::Value) -> [u8; 32] {
+fn confinement_digest(manifest: &Value) -> [u8; 32] {
     *blake3::hash(canonical_bytes(manifest).as_bytes()).as_bytes()
 }
 
@@ -254,13 +326,17 @@ fn confinement_digest(manifest: &serde_json::Value) -> [u8; 32] {
 /// order at every level, a two-space indent, no trailing newline, a null field
 /// omitted, and each clause in the form `canonical_clauses` gives it. The tests
 /// hold it to every case the vendored vectors pin.
-fn canonical_bytes(manifest: &serde_json::Value) -> String {
-    // Clauses first and keys last: with serde_json's `preserve_order`, which
-    // feature unification can turn on, removing a key moves another into its
-    // place, so nothing is removed once the keys are sorted.
-    let sorted = sort_keys_deep(&canonical_clauses(manifest));
-    let pretty = serde_json::to_string_pretty(&sorted).expect("serialize confinement manifest");
+fn canonical_bytes(manifest: &Value) -> String {
+    let pretty = serde_json::to_string_pretty(&canonical_value(manifest)).expect("serialize confinement manifest");
     pretty.trim_end_matches('\n').to_owned()
+}
+
+/// The canonical form itself, which the digest is taken over and the sandbox
+/// compiles. Clauses first and keys last: with serde_json's `preserve_order`,
+/// which feature unification can turn on, removing a key moves another into
+/// its place, so nothing is removed once the keys are sorted.
+fn canonical_value(manifest: &Value) -> Value {
+    sort_keys_deep(&canonical_clauses(manifest))
 }
 
 /// The address §4 binds when a grant names none.
@@ -272,8 +348,7 @@ const DEFAULT_BIND_ADDRESS: &str = "127.0.0.1";
 /// (rule 5). A block that grants nothing is omitted, as LLO omits it: an empty
 /// `fs.allow`, `unixSocket.allow` or `network.allowHosts`, and a `network` left
 /// with neither clause.
-fn canonical_clauses(manifest: &serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
+fn canonical_clauses(manifest: &Value) -> Value {
     let Value::Object(source) = manifest else {
         return manifest.clone();
     };
@@ -304,18 +379,18 @@ fn canonical_clauses(manifest: &serde_json::Value) -> serde_json::Value {
     Value::Object(doc)
 }
 
-fn is_empty_list(value: &serde_json::Value) -> bool {
+fn is_empty_list(value: &Value) -> bool {
     value.as_array().is_some_and(Vec::is_empty)
 }
 
 /// A list clause in canonical form (§7 rule 5): one element is the element, two
 /// or more a list in `order`, none omitted. A value that is not a list stays.
 fn list_clause(
-    map: &mut serde_json::Map<String, serde_json::Value>,
+    map: &mut serde_json::Map<String, Value>,
     key: &str,
-    order: impl Fn(&serde_json::Value, &serde_json::Value) -> std::cmp::Ordering,
+    order: impl Fn(&Value, &Value) -> std::cmp::Ordering,
 ) {
-    let Some(serde_json::Value::Array(items)) = map.get(key) else {
+    let Some(Value::Array(items)) = map.get(key) else {
         return;
     };
     let mut items = items.clone();
@@ -328,19 +403,19 @@ fn list_clause(
         }
         _ => {
             items.sort_by(|a, b| order(a, b));
-            map.insert(key.to_owned(), serde_json::Value::Array(items));
+            map.insert(key.to_owned(), Value::Array(items));
         }
     }
 }
 
 /// §7 rule 5's order for `port` grants: `bind`, then the address the grant
 /// binds, with §4's default applied. Each grant keeps its own spelling.
-fn port_order(grant: &serde_json::Value) -> (Option<u64>, &str) {
+fn port_order(grant: &Value) -> (Option<u64>, &str) {
     (
-        grant.get("bind").and_then(serde_json::Value::as_u64),
+        grant.get("bind").and_then(Value::as_u64),
         grant
             .get("address")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .unwrap_or(DEFAULT_BIND_ADDRESS),
     )
 }
@@ -349,8 +424,7 @@ fn port_order(grant: &serde_json::Value) -> (Option<u64>, &str) {
 /// order) at every level, leaving out a null field (§7). Sorted explicitly, so
 /// the result does not depend on whether `preserve_order` is on. Array order
 /// is significant and kept; scalars pass through.
-fn sort_keys_deep(value: &serde_json::Value) -> serde_json::Value {
-    use serde_json::Value;
+fn sort_keys_deep(value: &Value) -> Value {
     match value {
         Value::Object(map) => {
             let sorted: serde_json::Map<String, Value> = map
@@ -385,97 +459,19 @@ fn main() -> Result<()> {
         bail!("nono sandbox unsupported on this platform");
     }
 
-    // nono's own semantic validation of the manifest.
-    policy
-        .capabilities
-        .validate()
-        .context("capability manifest failed nono validation")?;
-
-    // DEFAULT-DENY, FAIL CLOSED. `CapabilitySet` defaults network to AllowAll and
-    // the manifest's network section is optional — so we refuse to confine unless
-    // the manifest explicitly declares a deny-by-default network mode. Without
-    // this, an omitted/loose network stanza would let the harness reach the whole
-    // internet and bypass the vault proxy.
-    match policy.capabilities.network.as_ref().map(|n| &n.mode) {
-        Some(NetworkMode::Blocked) | Some(NetworkMode::Proxy) => {}
-        other => bail!(
-            "default-deny violated: capabilities.network.mode must be \"blocked\" or \"proxy\" \
-             (the harness's only egress is the vault-proxy seam); got {other:?}"
-        ),
-    }
-
-    // §8 identity-digest verify (cloister-c80953). BEFORE we confine, prove the
-    // manifest we are about to enforce is the one the workload's Interlace
-    // identity commits to. Fail-closed — drift here means the confinement was
-    // tampered relative to the signed commitment, so we refuse to apply it. No-op
-    // when the policy carries no commitment (deployment-binding granularity).
-    if let Some(commitment) = policy.confinement.as_ref() {
-        verify_confinement_commitment(commitment)
+    // §8 (cloister-c80953): before anything is applied, the manifest about to
+    // be applied is the one the run's identity commits to, or nothing runs.
+    if let Some(commitment) = policy.commitment.as_ref() {
+        verify_confinement_commitment(&policy.manifest, commitment)
             .context("§8 confinement commitment verification failed")?;
         eprintln!(
-            "cloister-harness: §8 confinement commitment verified — the manifest to be enforced \
+            "cloister-harness: §8 confinement commitment verified — the manifest to be applied \
              matches the identity-committed digest"
         );
     }
 
-    // Resolve the credential BEFORE applying the sandbox — the keystore/Keychain
-    // is still reachable here; after Sandbox::apply it deliberately is not.
-    let secret = policy
-        .credential
-        .as_ref()
-        .map(|c| nono::keystore::load_secret_by_ref(&c.service, &c.uri))
-        .transpose()
-        .context("resolving credential from the nono keystore")?;
-
-    // The derive: nono's manifest → CapabilitySet (nono's own converter), then
-    // ONE override that closes cloister-2d420c.
-    //
-    // `ports.localhost` is nono's BIDIRECTIONAL IPC list, and its macOS emitter
-    // adds `(allow network-bind)` + `(allow network-inbound)` UNQUALIFIED
-    // whenever it is non-empty. That is nono's contract working, not a nono bug:
-    // we asked for a two-way channel and were given one. The harness only ever
-    // DIALS the shim, so the request was wrong.
-    //
-    // `NetworkMode::ProxyOnly { port, bind_ports: [] }` is the one-way form. Its
-    // macOS emission is exactly `(allow network-outbound (remote tcp
-    // "localhost:PORT"))` with no bind and no inbound, and on Landlock V4+ it is
-    // a `NetPort` ConnectTcp rule with no BindTcp. Measured on macOS 26.6 with a
-    // passing control: connect to the granted port succeeds, `bind()` is EPERM,
-    // connect to any other port is EPERM.
-    //
-    // Why the port is stripped from the manifest rather than only overriding the
-    // mode: the emitter checks `localhost_ports` NON-EMPTY as its trigger, so
-    // leaving the list populated re-adds bind/inbound underneath the override.
-    // Both halves are required, which is the kind of pairing a comment has to
-    // state because the code cannot.
-    //
-    // Not reachable through the manifest surface alone: `manifest_convert.rs`
-    // hardcodes `ProxyOnly { port: 0 }` ("the CLI fills in the actual proxy
-    // port"), so a library embedder cannot name it. Filed upstream; the override
-    // below is not a workaround for a defect so much as use of the API nono's
-    // own CLI uses.
-    let proxy_port: Option<u16> = policy
-        .capabilities
-        .network
-        .as_ref()
-        .and_then(|n| n.ports.as_ref())
-        .and_then(|p| p.localhost.first())
-        .and_then(|p| u16::try_from(p.get()).ok());
-
-    let mut manifest = policy.capabilities.clone();
-    if let Some(net) = manifest.network.as_mut() {
-        if let Some(ports) = net.ports.as_mut() {
-            ports.localhost.clear();
-        }
-    }
-    let mut caps = CapabilitySet::try_from(&manifest)
-        .context("converting capability manifest to a CapabilitySet")?;
-    if let Some(port) = proxy_port {
-        caps.set_network_mode_mut(CapNetworkMode::ProxyOnly {
-            port,
-            bind_ports: Vec::new(),
-        });
-    }
+    let caps = capabilities_from_manifest(&policy.manifest)
+        .context("compiling the confinement manifest")?;
 
     // Apply — IRREVERSIBLE. After this, this process and everything it execs can
     // only touch what the manifest granted (Seatbelt on macOS, Landlock on Linux).
@@ -485,9 +481,8 @@ fn main() -> Result<()> {
     // rather than papered over with a `let _ =`.
     apply_confinement(&caps).context("applying the nono sandbox")?;
 
-    // Exec the harness, confined. env_strip removes inherited credentials;
-    // env_set points it at the vault-proxy seam; the optional resolved secret is
-    // injected narrowly under its dest env var.
+    // Exec the harness, confined: env_strip removes inherited credentials, and
+    // env_set points it at the vault-proxy seam and its scratch directory.
     let mut cmd = Command::new(&policy.harness_bin);
     cmd.args(&policy.harness_args);
     for k in &policy.env_strip {
@@ -495,9 +490,6 @@ fn main() -> Result<()> {
     }
     for (k, v) in &policy.env_set {
         cmd.env(k, v);
-    }
-    if let (Some(cred), Some(secret)) = (&policy.credential, &secret) {
-        cmd.env(&cred.dest_env, secret.as_str());
     }
 
     // On success, exec() replaces this process and never returns; it only returns
@@ -565,14 +557,13 @@ mod tests {
     ];
 
     /// The confinement/v1 canonical vector, which CONFINEMENT_DIGESTS.blake3 pins.
-    fn canonical_manifest() -> serde_json::Value {
+    fn canonical_manifest() -> Value {
         serde_json::from_str(CANONICAL_VECTOR).expect("the canonical vector is JSON")
     }
 
-    /// Mint a currently-valid dev cert committing `digest`, wrapped as a commitment
-    /// carrying `manifest`. Returns (commitment, master pubkey b64std) so callers
-    /// can swap the master to simulate a bad anchor.
-    fn commitment(manifest: serde_json::Value, digest: Option<[u8; 32]>) -> ConfinementCommitment {
+    /// Mint a currently-valid dev cert committing `digest`, with the master that
+    /// anchors it; callers swap the master to simulate a bad anchor.
+    fn commitment(digest: Option<[u8; 32]>) -> Commitment {
         let master = key();
         let ephemeral = key();
         let cert = mint_test_cert(
@@ -585,8 +576,7 @@ mod tests {
             Some("*"),
             digest,
         );
-        ConfinementCommitment {
-            manifest,
+        Commitment {
             cert_der_b64url: b64url(&cert),
             master_pub_b64std: b64std(master.verifying_key().as_bytes()),
         }
@@ -613,7 +603,7 @@ mod tests {
     fn canonicalizer_reaches_every_pinned_case() {
         let mut checked = 0;
         for (file, text) in CASE_FILES {
-            let vectors: serde_json::Value = serde_json::from_str(text).expect(file);
+            let vectors: Value = serde_json::from_str(text).expect(file);
             let cases = vectors["cases"].as_array().expect("a vector file carries cases");
             assert!(!cases.is_empty(), "{file} carries no cases");
             for case in cases {
@@ -651,9 +641,8 @@ mod tests {
     #[test]
     fn accepts_when_manifest_matches_commitment() {
         let m = canonical_manifest();
-        let d = confinement_digest(&m);
-        let c = commitment(m, Some(d));
-        verify_confinement_commitment(&c).expect("a manifest matching the commitment must verify");
+        let c = commitment(Some(confinement_digest(&m)));
+        verify_confinement_commitment(&m, &c).expect("a manifest matching the commitment must verify");
     }
 
     #[test]
@@ -663,8 +652,8 @@ mod tests {
         let mut tampered = canonical_manifest();
         tampered["fs"]["allow"] =
             serde_json::json!(["/etc/hosts", "/", { "path": "/var/lib/bundle-X/", "mode": "rw" }]);
-        let c = commitment(tampered, Some(committed));
-        let err = verify_confinement_commitment(&c).unwrap_err();
+        let c = commitment(Some(committed));
+        let err = verify_confinement_commitment(&tampered, &c).unwrap_err();
         assert!(
             format!("{err:#}").contains("confinement drift"),
             "expected drift rejection, got: {err:#}"
@@ -673,8 +662,8 @@ mod tests {
 
     #[test]
     fn rejects_when_cert_commits_no_digest() {
-        let c = commitment(canonical_manifest(), None);
-        let err = verify_confinement_commitment(&c).unwrap_err();
+        let c = commitment(None);
+        let err = verify_confinement_commitment(&canonical_manifest(), &c).unwrap_err();
         assert!(
             format!("{err:#}").contains("commits no confinementDigest"),
             "expected no-commitment rejection, got: {err:#}"
@@ -684,11 +673,10 @@ mod tests {
     #[test]
     fn rejects_when_master_pubkey_wrong() {
         let m = canonical_manifest();
-        let d = confinement_digest(&m);
-        let mut c = commitment(m, Some(d));
+        let mut c = commitment(Some(confinement_digest(&m)));
         // Swap in an unrelated master → the chain no longer verifies.
         c.master_pub_b64std = b64std(key().verifying_key().as_bytes());
-        let err = verify_confinement_commitment(&c).unwrap_err();
+        let err = verify_confinement_commitment(&m, &c).unwrap_err();
         assert!(
             format!("{err:#}").contains("cert chain verify failed"),
             "expected chain-verify rejection, got: {err:#}"
@@ -697,79 +685,116 @@ mod tests {
 }
 
 #[cfg(test)]
-mod connect_only_tests {
+mod compile_tests {
+    //! The manifest is compiled whole or refused: each dimension it declares is
+    //! applied as written, or names itself in the refusal.
     use super::*;
+    use nono::capability::NetworkMode;
+    use serde_json::json;
+    use std::path::Path;
 
-    /// cloister-2d420c: the derived CapabilitySet must ask nono for a ONE-WAY
-    /// channel to the shim.
-    ///
-    /// Asserted against the two inputs nono's macOS emitter actually keys on:
-    ///
-    ///   - `network_mode == ProxyOnly { bind_ports: [] }` → emits
-    ///     `(allow network-outbound (remote tcp "localhost:PORT"))`
-    ///   - `localhost_ports` EMPTY → suppresses `(allow network-bind)` and
-    ///     `(allow network-inbound)`, which that emitter adds unqualified
-    ///     whenever the list is non-empty
-    ///
-    /// Either alone is insufficient — leaving the list populated re-adds bind
-    /// underneath the mode override — so both are pinned. nono does not export
-    /// its profile generator, so this asserts the preconditions rather than the
-    /// emitted text; the emitted behaviour was measured on macOS 26.6 (connect
-    /// granted → OK, bind → EPERM, connect ungranted → EPERM, with a
-    /// bind-succeeds-when-granted control).
-    fn derive(port: u16) -> CapabilitySet {
-        let json = format!(
-            r#"{{"harness_bin":"/bin/true","harness_args":[],"env_set":{{}},"env_strip":[],
-                "capabilities":{{"version":"1.0.0","filesystem":{{"read_write":["/tmp"]}},
-                "network":{{"mode":"proxy","ports":{{"localhost":[{port}]}}}}}}}}"#
-        );
-        let policy: HarnessPolicy = serde_json::from_str(&json).expect("policy parses");
-        let proxy_port: Option<u16> = policy
-            .capabilities
-            .network
-            .as_ref()
-            .and_then(|n| n.ports.as_ref())
-            .and_then(|p| p.localhost.first())
-            .and_then(|p| u16::try_from(p.get()).ok());
-        let mut manifest = policy.capabilities.clone();
-        if let Some(net) = manifest.network.as_mut() {
-            if let Some(ports) = net.ports.as_mut() {
-                ports.localhost.clear();
-            }
+    /// A directory of the test's own, by the path the kernel resolves, with a
+    /// file and a link to the directory in it; removed when dropped.
+    struct Tree(PathBuf);
+    impl Tree {
+        fn new(name: &str) -> Tree {
+            let base = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+            let dir = base.join(format!("cloister-harness-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("d")).unwrap();
+            std::fs::write(dir.join("f"), "").unwrap();
+            std::os::unix::fs::symlink(dir.join("d"), dir.join("link")).unwrap();
+            Tree(dir)
         }
-        let mut caps = CapabilitySet::try_from(&manifest).expect("converts");
-        if let Some(p) = proxy_port {
-            caps.set_network_mode_mut(CapNetworkMode::ProxyOnly {
-                port: p,
-                bind_ports: Vec::new(),
-            });
+        fn at(&self, rest: &str) -> String {
+            format!("{}/{rest}", self.0.display())
         }
-        caps
+    }
+    impl Drop for Tree {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn compile(fields: Value) -> Result<CapabilitySet> {
+        let mut manifest = json!({ "version": VERSION });
+        manifest.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        capabilities_from_manifest(&manifest)
+    }
+
+    fn refusal(fields: Value) -> String {
+        format!("{:#}", compile(fields).expect_err("refused"))
     }
 
     #[test]
-    fn the_shim_port_becomes_a_connect_only_proxy_grant() {
-        match derive(8799).network_mode() {
-            CapNetworkMode::ProxyOnly { port, bind_ports } => {
-                assert_eq!(*port, 8799, "the declared shim port must reach nono");
-                assert!(
-                    bind_ports.is_empty(),
-                    "a non-empty bind_ports re-adds network-bind + network-inbound"
-                );
-            }
+    fn each_grant_is_applied_as_written_and_the_shim_port_is_one_way() {
+        let tree = Tree::new("grants");
+        let caps = compile(json!({
+            "fs": { "allow": [tree.at("d/"), { "path": tree.at("f"), "mode": "rw" }] },
+            "network": { "connectLocal": [8799] },
+        }))
+        .expect("compiles");
+        let fs = caps.fs_capabilities();
+        assert_eq!(fs.len(), 2);
+        assert_eq!((fs[0].resolved.as_path(), fs[0].is_file, fs[0].access), (Path::new(&tree.at("d")), false, AccessMode::Read));
+        assert_eq!((fs[1].resolved.as_path(), fs[1].is_file, fs[1].access), (Path::new(&tree.at("f")), true, AccessMode::ReadWrite));
+        // cloister-2d420c: nono's macOS emitter adds bind and inbound when
+        // `localhost_ports` is not empty, so the one-way grant leaves it empty.
+        match caps.network_mode() {
+            NetworkMode::ProxyOnly { port, bind_ports } => assert_eq!((*port, bind_ports.len()), (8799, 0)),
             other => panic!("expected ProxyOnly, got {other:?}"),
         }
+        assert!(caps.localhost_ports().is_empty() && caps.tcp_connect_ports().is_empty());
     }
 
     #[test]
-    fn localhost_ports_is_emptied_or_bind_comes_back() {
-        // The half that is easy to forget: the emitter's trigger is the LIST,
-        // not the mode. This is the regression that would silently restore an
-        // unenforced listener while the mode still read ProxyOnly.
-        assert!(
-            derive(8799).localhost_ports().is_empty(),
-            "localhost_ports must be empty — it is nono's bidirectional-IPC list \
-             and its presence emits (allow network-bind) + (allow network-inbound)"
-        );
+    fn no_network_and_blocks_that_grant_nothing_block_it() {
+        for fields in [
+            json!({}),
+            json!({ "network": { "allowHosts": [], "connectLocal": [] }, "port": null, "unixSocket": { "allow": [] } }),
+        ] {
+            let caps = compile(fields.clone()).expect("compiles");
+            assert!(matches!(caps.network_mode(), NetworkMode::Blocked), "{fields}");
+            assert!(caps.fs_capabilities().is_empty());
+        }
+    }
+
+    #[test]
+    fn a_path_the_kernel_resolves_to_another_is_refused() {
+        let tree = Tree::new("canonical");
+        for (written, says) in [
+            (tree.at("link/"), "resolves to"),
+            (tree.at("d/./"), "resolves to"),
+            (tree.at("d//"), "resolves to"),
+            (tree.at("d/../d/"), "resolves to"),
+            (tree.at("d"), "granting"),
+            (tree.at("f/"), "granting"),
+            (tree.at("absent/"), "granting"),
+            // Relative: cargo runs the tests in the crate's directory, which holds src/.
+            ("src/".to_owned(), "resolves to"),
+        ] {
+            let refused = refusal(json!({ "fs": { "allow": [written] } }));
+            assert!(refused.contains(says), "{written}: {refused}");
+        }
+    }
+
+    #[test]
+    fn a_dimension_it_does_not_apply_is_refused_by_name() {
+        for (fields, names) in [
+            (json!({ "network": { "allowHosts": ["example.com"] } }), "allowHosts"),
+            (json!({ "network": { "connectLocal": [8799, 9443] } }), "connectLocal"),
+            (json!({ "network": { "connectLocal": 70000 } }), "connectLocal"),
+            (json!({ "port": { "bind": 8080 } }), "`port`"),
+            (json!({ "credentialSource": "env://KEY" }), "`credentialSource`"),
+            (json!({ "unixSocket": { "allow": ["/run/x.sock"] } }), "`unixSocket`"),
+            (json!({ "workspace": "/w" }), "`workspace`"),
+            (json!({ "fs": { "allow": [{ "path": "/", "mode": "ro" }] } }), "fs.allow"),
+            (json!({ "fs": { "allow": [{ "path": "/", "mode": "rw", "owner": "x" }] } }), "fs.allow"),
+            (json!({ "fs": { "deny": ["/"] } }), "fs.deny"),
+            (json!({ "version": "cloister/confinement/v2" }), "version"),
+        ] {
+            let refused = refusal(fields.clone());
+            assert!(refused.contains(names), "{fields}: {refused}");
+        }
     }
 }

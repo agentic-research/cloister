@@ -28,14 +28,18 @@ import {
   meet, ratchet, leq, CONFINEMENT_VERSION, DIMENSION_SECTIONS,
 } from "../../lib/harness/confinement-lattice.mjs";
 import { canonicalJson } from "../../lib/harness/confinement-canonical.mjs";
-import { confinementManifest } from "../../lib/harness/launch.mjs";
 import { validate } from "../../lib/runtime/json-schema-subset.mjs";
+import { ARTIFACTS } from "../../../dev/artifact-registry.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
 const SPEC = resolve(ROOT, "test/fixtures/llo-confinement-v1");
 const SCHEMA = JSON.parse(readFileSync(resolve(SPEC, "confinement.schema.json"), "utf8"));
 
 const V = CONFINEMENT_VERSION;
+
+/** The confinement manifests cloister emits, as the artifact registry produces them (ADR-0067 L0). */
+const EMITTED = ARTIFACTS.filter(({ schema }) => schema.endsWith("llo-confinement-v1/confinement.schema.json"))
+  .map(({ produce }) => produce());
 
 /**
  * Every vector file the vendored release carries, parsed.
@@ -110,8 +114,7 @@ test("a refusal names each dimension by the section the pinned schema gives it",
 // for, in values that differ.
 const CORPUS = [
   { version: V },
-  confinementManifest(1),
-  confinementManifest(3),
+  ...EMITTED,
   { version: V, port: { bind: 8443 } },
   { version: V, port: { bind: 8443, address: "127.0.0.1" } },
   { version: V, port: { bind: 8443, address: "0.0.0.0" } },
@@ -144,8 +147,7 @@ const pairs = CORPUS.flatMap((a) => CORPUS.map((b) => [a, b]));
 
 test("the corpus is documents the pinned schema admits, among them the ones cloister emits", () => {
   for (const d of CORPUS) assert.deepEqual(validate(d, SCHEMA), [], canonicalJson(d));
-  assert.ok(CORPUS.some((d) => eq(d, confinementManifest(1))), "1-root document missing");
-  assert.ok(CORPUS.some((d) => eq(d, confinementManifest(3))), "3-root document missing");
+  assert.ok(EMITTED.length >= 2, "the registry lists the manifests a run emits");
   // Vacuity guard: the laws below quantify over pairs the meet refuses and
   // pairs it meets, and a meet that drops a grant.
   const results = pairs.map(([a, b]) => ({ a, b, ...attempt(a, b) }));

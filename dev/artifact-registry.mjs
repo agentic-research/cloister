@@ -34,6 +34,7 @@
 //                   counterparty conformance lands.
 
 import { confinementManifest } from "../cli/lib/harness/launch.mjs";
+import { runFilesystem } from "../cli/lib/harness/run-filesystem.mjs";
 
 /**
  * @typedef {object} Artifact
@@ -45,24 +46,57 @@ import { confinementManifest } from "../cli/lib/harness/launch.mjs";
  * @property {string[]} consumers   systems that parse this artifact
  */
 
+/**
+ * A machine whose every path is as written: each exists, none is a link and
+ * each is a directory of its own, so the manifest a run writes there is the
+ * same wherever this runs.
+ */
+const AS_WRITTEN = {
+  realpath: (/** @type {string} */ path) => path,
+  stat: (/** @type {string} */ path) => ({ dev: 0n, ino: BigInt(path.length) }),
+};
+
+/**
+ * The manifest `cloister run` writes for a run confined to `workdirs` on that
+ * machine (ADR-0042, amended 2026-12-22): the grants `runFilesystem` gives a
+ * run (the system's, the harness's runtime, state, skills store, config file
+ * and install tree, the run's scratch directory and each root), as
+ * `confinementManifest` writes them, with the shim's port.
+ *
+ * @param {string[]} workdirs
+ */
+function harnessManifest(workdirs) {
+  const { grants } = runFilesystem({
+    workdirs,
+    label: "--repo",
+    stateDir: "/home/agent/.harness",
+    configFile: "/home/agent/.harness.json",
+    installDir: "/opt/harness",
+    skillStore: "/home/agent/.harness-skills",
+    scratchDir: "/tmp/cloister-run-0",
+  }, {
+    runtimeDir: "/tmp/harness-1000",
+    system: { readDirectories: ["/usr/bin", "/usr/lib"], readWriteDirectories: ["/dev"], readFiles: ["/home/agent/.gitconfig"] },
+  });
+  return confinementManifest(grants, "8799", AS_WRITTEN);
+}
+
 /** @type {Artifact[]} */
 export const ARTIFACTS = [
-  // One-root and multi-root are separate entries rather than one parameterised
-  // case, because the ROOT COUNT is the only thing that legitimately changes the
-  // digest (cli/test/harness/confinement-shape.test.mjs pins that). Two goldens make
-  // a change to either shape visible on its own line.
+  // One-root and multi-root are separate entries: each root is a grant of its
+  // own, and two goldens make a change to either visible on its own line.
   {
     id: "confinement-harness-1root",
-    description: "confinement/v1 document a single-repo harness identity commits to",
-    produce: () => confinementManifest(1),
+    description: "confinement/v1 manifest a single-repo harness run's identity commits to and its sandbox applies",
+    produce: () => harnessManifest(["/work/repo"]),
     schema: "test/fixtures/llo-confinement-v1/confinement.schema.json",
     golden: "test/fixtures/golden/confinement-harness-1root.json",
     consumers: ["ley-line-open (ConfinementManifest::parse)", "tools/harness-sandbox"],
   },
   {
     id: "confinement-harness-3root",
-    description: "the same document for a three-root run — the width the digest encodes",
-    produce: () => confinementManifest(3),
+    description: "the same manifest for a three-root run",
+    produce: () => harnessManifest(["/work/a", "/work/b", "/work/c"]),
     schema: "test/fixtures/llo-confinement-v1/confinement.schema.json",
     golden: "test/fixtures/golden/confinement-harness-3root.json",
     consumers: ["ley-line-open (ConfinementManifest::parse)", "tools/harness-sandbox"],

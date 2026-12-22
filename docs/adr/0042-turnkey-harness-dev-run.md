@@ -131,7 +131,7 @@ the tree, does not lie inside it and does not hold it. Every grant is held, not
 only the roots a command names: the system directories every confined run is
 given, the harness's runtime, state and install directories, its config file
 and skills store, and the run's scratch directory, which are the one list the
-policy writes (`runFilesystem` and `servedOverlaps`,
+policy writes (`runFilesystem` and `withheldOverlaps`,
 `cli/lib/harness/run-filesystem.mjs`). A path is read as the kernel reads it
 when it applies a grant: every link followed, and each directory known by its
 device and inode, so a link to the checkout, or its name in another case on a
@@ -166,6 +166,65 @@ second time beneath a grant (a bind mount, a firmlink on macOS) is not found
 there. The dry run does not resolve the harness, so it does not hold the
 install tree. `cli/test/harness/checkout-roots.test.mjs` holds the rule, and
 `cli/test/harness/run-scratch.test.mjs` the scratch directory.
+
+### What a confined run's identity commits to (amended 2026-12-22)
+
+A run's dev identity commits to a confinement/v1 document, and
+`cloister-harness` checks the commitment before it confines (confinement/v1
+§8). The document was a profile of the run, built from the number of roots
+it was given: its paths were symbolic (`/run/cloister/workspace/`, `state/`),
+so its digest did not change with the repositories a run named, and the
+sandbox applied a second list, nono's capability manifest, which nothing
+compared with it. The second list granted what the document left out: the
+system directories every run reads, the harness's install tree, skills
+store, config file and runtime directory, and the run's scratch directory.
+And the document granted a host on loopback, every port of it, where the
+sandbox let the agent dial one port.
+
+The document is now the one declaration, as ley-line-open's ADR-0035
+(decision 1) makes it for its runtime: the rules applied and the digest
+committed are projections of one object.
+
+- `confinementManifest` (`cli/lib/harness/launch.mjs`) writes it from the
+  run's grants, each by the path the kernel resolves, every link followed
+  (`canonicalGrants`, `cli/lib/harness/run-filesystem.mjs`): a directory
+  with a trailing slash and a file without, as ley-line-open's runtime reads
+  §2, a read grant as its path and a read-write grant as
+  `{"path": …, "mode": "rw"}`. Two grants that resolve to one path are one
+  entry, read-write if either is. Its `network` is the shim's port as
+  `connectLocal`, which the agent may dial and may not bind.
+- The policy carries the document and no nono manifest, and
+  `cloister-harness` compiles it into the rules it applies
+  (`capabilities_from_manifest`), as ley-line-open's runtime compiles one
+  (`compile_capabilities`,
+  `ley-line-open:rs/ll-open/runtime/src/backends/libkrun/confinement.rs`): a
+  directory through nono's `allow_path`, a file through `allow_file`, and
+  `connectLocal` through `proxy_only`. It refuses a path the kernel resolves
+  to another, since nono grants the path it resolves to, a dimension it does
+  not apply (`allowHosts`, which nono cannot filter by host, `port`,
+  `credentialSource`, `unixSocket`), and a second loopback port.
+- The policy's `credential` field, which no run wrote, is removed: a
+  credential the sandbox put in the agent's environment would be a
+  dimension the document did not state.
+- A run mints its identity once its document is built, so the digest names
+  the run's own directories, its scratch directory among them, and differs
+  from run to run. Nothing compared one across runs: each run mints its own
+  identity, and the gateway reads no confinement digest. A reader of the
+  certificate reads the document with it.
+- A run with `--no-sandbox` confines nothing, so its identity commits to no
+  document: the minter is given none.
+- The policy named three directories to deny (`~/.ssh`, `~/.aws`,
+  `~/.config/gcloud`). nono's library builds its rules from grants alone,
+  and leaves deny rules to its command line, so the denial was never
+  applied, and a v1 document has no denial to state. Those directories are
+  held as the trees a run is served from are: no grant is one, lies inside
+  one or holds one. A root the command names that reaches one is the
+  command's error, and any other grant that reaches one refuses the run
+  before it mints.
+
+`cli/test/harness/confinement-shape.test.mjs` holds the document to the
+grants and to the pinned schema, and the crate's own tests hold each
+refusal of `capabilities_from_manifest`.
 
 ## Consequences
 
